@@ -30,6 +30,7 @@ import com.meteorite.unsuspiciousblock.platform.loot.VillageWeaponsmithLootInjec
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ModLootConditions;
 import com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxTotemProxy;
 import com.meteorite.unsuspiciousblock.core.network.ModPayloads;
+import com.meteorite.unsuspiciousblock.core.potion.PurrmintPotionBrewing;
 import com.meteorite.unsuspiciousblock.platform.OptionalModIntegration;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.fabricmc.api.ModInitializer;
@@ -48,6 +49,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.level.ServerPlayer;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.fabricmc.fabric.api.object.builder.v1.trade.TradeOfferHelper;
+import net.fabricmc.fabric.api.registry.FabricBrewingRecipeRegistryBuilder;
 import net.fabricmc.fabric.api.registry.FuelRegistry;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -118,6 +120,7 @@ public class UnsuspiciousBlockFabric implements ModInitializer {
                 !SpecimenBoxTotemProxy.tryActivate(entity, source, LivingEntity::removeAllEffects));
 
         registerContent();
+        FabricBrewingRecipeRegistryBuilder.BUILD.register(PurrmintPotionBrewing::register);
 
         // 花火粉可作为燃料——800t 可烧炼 4 个物品（煤炭 1600t 烧 8 个）
         FuelRegistry.INSTANCE.add(ModItems.SPARK_DUST, 800);

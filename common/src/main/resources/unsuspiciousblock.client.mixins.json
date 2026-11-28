@@ -9,7 +9,8 @@
     "AbstractContainerScreenAccessor",
     "ClientLanguageMixin",
     "EnchantmentScreenMixin",
-    "HumanoidPanningMixin"
+    "HumanoidPanningMixin",
+    "ItemRendererMixin"
   ],
   "server": [],
   "injectors": {

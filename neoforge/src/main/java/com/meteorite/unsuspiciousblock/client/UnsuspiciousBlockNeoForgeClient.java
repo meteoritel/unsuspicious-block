@@ -3,7 +3,9 @@ package com.meteorite.unsuspiciousblock.client;
 
 import com.meteorite.unsuspiciousblock.Constants;
 
+import com.meteorite.unsuspiciousblock.client.render.PurrmintPotionModels;
 import com.meteorite.unsuspiciousblock.client.tooltip.BreakdownPreview;
+import com.meteorite.unsuspiciousblock.client.tooltip.PurrmintPotionTooltip;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.ModTooltipComponents;
 import com.meteorite.unsuspiciousblock.client.pan.PanningAnimation;
@@ -40,6 +42,8 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
+import net.minecraft.client.resources.model.ModelResourceLocation;
+import net.neoforged.neoforge.client.event.ModelEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -53,6 +57,7 @@ public final class UnsuspiciousBlockNeoForgeClient {
     public static void onClientSetup(FMLClientSetupEvent event) {
         event.enqueueWork(() -> {
             ModClientLifecycle.install(PacketDistributor::sendToServer, () -> true);
+            PurrmintPotionModels.installLookup((manager, id) -> manager.getModel(ModelResourceLocation.standalone(id)));
             NeoForge.EVENT_BUS.addListener(UnsuspiciousBlockNeoForgeClient::onClientTick);
             NeoForge.EVENT_BUS.addListener(UnsuspiciousBlockNeoForgeClient::onRenderHand);
             NeoForge.EVENT_BUS.addListener(UnsuspiciousBlockNeoForgeClient::onClientLogout);
@@ -60,9 +65,17 @@ public final class UnsuspiciousBlockNeoForgeClient {
             NeoForge.EVENT_BUS.addListener(UnsuspiciousBlockNeoForgeClient::onRenderGui);
             NeoForge.EVENT_BUS.addListener(UnsuspiciousBlockNeoForgeClient::onScreenKeyPressed);
             // 注意 ItemTooltipEvent 用 getToolTip()（历史拼写），返回可变列表可直接追加
-            NeoForge.EVENT_BUS.addListener((ItemTooltipEvent tooltipEvent) ->
-                    BreakdownPreview.appendRegistered(tooltipEvent.getItemStack(), tooltipEvent.getToolTip()));
+            NeoForge.EVENT_BUS.addListener((ItemTooltipEvent tooltipEvent) -> {
+                BreakdownPreview.appendRegistered(tooltipEvent.getItemStack(), tooltipEvent.getToolTip());
+                PurrmintPotionTooltip.appendSilenceHint(tooltipEvent.getItemStack(), tooltipEvent.getToolTip());
+            });
         });
+    }
+
+    /** 登记独立于物品注册表的灵猫药水模型。 */
+    @SubscribeEvent
+    public static void registerPotionModels(ModelEvent.RegisterAdditional event) {
+        PurrmintPotionModels.modelIds().forEach(id -> event.register(ModelResourceLocation.standalone(id)));
     }
 
     // NeoForge 原生事件入口，与 Fabric 共用淘盘动画实现。

@@ -50,9 +50,6 @@ public class ModItems {
     public static BlockItem PURRMINT;
     public static ItemNameBlockItem PURRMINT_SEEDS;
     public static Item PURRMINT_SPRIG;
-    public static PurrmintPotionItem PURRMINT_POTION;
-    public static SplashPurrmintPotionItem SPLASH_PURRMINT_POTION;
-    public static LingeringPurrmintPotionItem LINGERING_PURRMINT_POTION;
     public static HalfCarrotItem HALF_CARROT_TOP;
     public static HalfCarrotItem HALF_CARROT_BOTTOM;
     public static BarelyGluedCarrotItem BARELY_GLUED_CARROT;
@@ -149,18 +146,6 @@ public class ModItems {
                     ModItems::createPurrmintSprig,
                     item -> PURRMINT_SPRIG = item,
                     () -> PURRMINT_SPRIG, 21, Category.STANDARD),
-            new ItemEntry("purrmint_potion",
-                    ModItems::createPurrmintPotion,
-                    item -> PURRMINT_POTION = (PurrmintPotionItem) item,
-                    () -> PURRMINT_POTION, null, Category.STANDARD),
-            new ItemEntry("splash_purrmint_potion",
-                    ModItems::createSplashPurrmintPotion,
-                    item -> SPLASH_PURRMINT_POTION = (SplashPurrmintPotionItem) item,
-                    () -> SPLASH_PURRMINT_POTION, null, Category.STANDARD),
-            new ItemEntry("lingering_purrmint_potion",
-                    ModItems::createLingeringPurrmintPotion,
-                    item -> LINGERING_PURRMINT_POTION = (LingeringPurrmintPotionItem) item,
-                    () -> LINGERING_PURRMINT_POTION, null, Category.STANDARD),
             new ItemEntry("copper_pan",
                     ModItems::createCopperPan,
                     item -> COPPER_PAN = (PanItem) item,
@@ -359,21 +344,6 @@ public class ModItems {
     public static Item createPurrmintSprig() {
         return new DescribedItem(new Item.Properties(),
                 "item.unsuspiciousblock.purrmint_sprig.tooltip.desc");
-    }
-
-    /** 创建饮用型灵猫药水实例。 */
-    public static PurrmintPotionItem createPurrmintPotion() {
-        return new PurrmintPotionItem(new Item.Properties().stacksTo(1));
-    }
-
-    /** 创建喷溅型灵猫药水实例。 */
-    public static SplashPurrmintPotionItem createSplashPurrmintPotion() {
-        return new SplashPurrmintPotionItem(new Item.Properties().stacksTo(1));
-    }
-
-    /** 创建滞留型灵猫药水实例。 */
-    public static LingeringPurrmintPotionItem createLingeringPurrmintPotion() {
-        return new LingeringPurrmintPotionItem(new Item.Properties().stacksTo(1));
     }
 
     /** 创建半个胡萝卜（上半）实例。 */

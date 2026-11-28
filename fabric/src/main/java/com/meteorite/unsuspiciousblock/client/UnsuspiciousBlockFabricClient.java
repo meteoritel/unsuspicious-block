@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.client;
 
+import com.meteorite.unsuspiciousblock.client.render.PurrmintPotionModels;
 import com.meteorite.unsuspiciousblock.client.tooltip.BreakdownPreview;
+import com.meteorite.unsuspiciousblock.client.tooltip.PurrmintPotionTooltip;
 import com.meteorite.unsuspiciousblock.core.block.ModBlocks;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.ModTooltipComponents;
@@ -16,6 +18,7 @@ import com.meteorite.unsuspiciousblock.client.network.ClientPayloadBindings;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
+import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -34,10 +37,14 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.client.resources.model.ModelManager;
 
 public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
+        ModelLoadingPlugin.register(context -> context.addModels(PurrmintPotionModels.modelIds()));
+        PurrmintPotionModels.installLookup(ModelManager::getModel);
+
         ModClientLifecycle.install(ClientPlayNetworking::send,
                 () -> ClientPlayNetworking.canSend(RequestJournalLogPayload.TYPE));
         BlockRenderLayerMap.INSTANCE.putBlocks(RenderType.cutout(),
@@ -84,8 +91,10 @@ public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
         // 注册快捷栏状态与解析仪扫描结果 HUD
         HudRenderCallback.EVENT.register((guiGraphics, tickCounter) -> ModHudRenderers.renderAll(guiGraphics));
 
-        ItemTooltipCallback.EVENT.register((stack, context, type, lines) ->
-                BreakdownPreview.appendRegistered(stack, lines));
+        ItemTooltipCallback.EVENT.register((stack, context, type, lines) -> {
+            BreakdownPreview.appendRegistered(stack, lines);
+            PurrmintPotionTooltip.appendSilenceHint(stack, lines);
+        });
     }
 
     // 注册 S2C 客户端接收器

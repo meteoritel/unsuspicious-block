@@ -31,7 +31,7 @@ import com.meteorite.unsuspiciousblock.platform.NeoForgePanningConfig;
 import com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxTotemProxy;
 import com.meteorite.unsuspiciousblock.core.network.ModPayloads;
 import com.meteorite.unsuspiciousblock.platform.OptionalModIntegration;
-import com.meteorite.unsuspiciousblock.platform.brewing.PurrmintNeoForgeBrewingRecipe;
+import com.meteorite.unsuspiciousblock.core.potion.PurrmintPotionBrewing;
 import com.meteorite.unsuspiciousblock.platform.enchantment.NeoForgeEnchantmentEventAdapter;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.MapCodec;
@@ -363,7 +363,7 @@ public class UnsuspiciousBlockNeoForge {
 
     @SubscribeEvent
     public void onRegisterBrewingRecipes(RegisterBrewingRecipesEvent event) {
-        event.getBuilder().addRecipe(new PurrmintNeoForgeBrewingRecipe());
+        PurrmintPotionBrewing.register(event.getBuilder());
     }
 
     // 花火粉可作为燃料——800t 可烧炼 4 个物品（煤炭 1600t 烧 8 个）

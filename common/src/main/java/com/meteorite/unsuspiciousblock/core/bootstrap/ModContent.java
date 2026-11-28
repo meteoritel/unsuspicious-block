@@ -8,7 +8,6 @@ import com.meteorite.unsuspiciousblock.core.entity.EntityRegistrar;
 import com.meteorite.unsuspiciousblock.core.entity.ModEntities;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.potion.ModPotions;
-import com.meteorite.unsuspiciousblock.core.potion.PurrmintPotionBrewing;
 import com.meteorite.unsuspiciousblock.core.pottery.PotteryWheelMenu;
 import com.meteorite.unsuspiciousblock.core.recipe.ModRecipeSerializers;
 import com.meteorite.unsuspiciousblock.core.sound.ModSounds;
@@ -19,7 +18,6 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.alchemy.Potion;
 
 import java.util.function.Consumer;
@@ -90,9 +88,6 @@ public final class ModContent {
                 .displayItems((parameters, output) -> {
                     for (var item : ModItems.CREATIVE_TAB_ITEMS) {
                         output.accept(item.get());
-                    }
-                    for (ItemStack stack : PurrmintPotionBrewing.createCreativeStacks()) {
-                        output.accept(stack);
                     }
                 })
                 .build());

@@ -1,6 +1,8 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "unsuspiciousblock:item/purrmint_potion"
+    "layer0": "unsuspiciousblock:item/potion_empty_layer",
+    "layer1": "unsuspiciousblock:item/purrmint_potion",
+    "particle": "unsuspiciousblock:item/purrmint_potion"
   }
 }
