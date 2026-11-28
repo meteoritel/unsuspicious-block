@@ -12,7 +12,7 @@
 
 | SPI 接口 | 职责范围 |
 |---|---|
-| `IPlatformHelper` | 平台身份判断、可选模组检测、游戏根目录与战利品注入描述 |
+| `IPlatformHelper` | 平台身份判断、可选模组检测、游戏根目录、战利品注入描述与平台剪刀能力查询（`canShearBlock`） |
 | `INetworkHelper` | 服务端向指定玩家发送 S2C 网络包（C2S 发送见[网络与同步](network.md)） |
 | `IAccessoryHelper` | 查询 Trinkets / Curios 饰品栏物品（未安装对应模组时返回未装备或空流） |
 | `ILegacyLootTrackingConfig`、`ISpiritCatConfig` | 读取平台旧追踪配置与灵体猫全局配置；当前世界追踪设置由 common 管理 |

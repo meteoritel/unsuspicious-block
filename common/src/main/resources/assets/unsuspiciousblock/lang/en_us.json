@@ -121,6 +121,8 @@
   "block.unsuspiciousblock.purrmint_crop": "Purrmint Crop",
   "block.unsuspiciousblock.potted_purrmint": "Potted Purrmint",
   "item.unsuspiciousblock.purrmint_seeds": "Purrmint Seeds",
+  "item.unsuspiciousblock.purrmint_sprig": "Purrmint Sprig",
+  "item.unsuspiciousblock.purrmint_sprig.tooltip.desc": "A fragrant flowering sprig clipped from mature Purrmint.",
   "item.unsuspiciousblock.purrmint_potion": "Potion of the Spirit Cat",
   "item.unsuspiciousblock.splash_purrmint_potion": "Splash Potion of the Spirit Cat",
   "item.unsuspiciousblock.lingering_purrmint_potion": "Lingering Potion of the Spirit Cat",

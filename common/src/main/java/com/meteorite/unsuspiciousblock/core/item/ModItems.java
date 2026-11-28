@@ -49,6 +49,7 @@ public class ModItems {
     public static UnfiredDecoratedSherdItem UNFIRED_DECORATED_SHERD;
     public static BlockItem PURRMINT;
     public static ItemNameBlockItem PURRMINT_SEEDS;
+    public static Item PURRMINT_SPRIG;
     public static PurrmintPotionItem PURRMINT_POTION;
     public static SplashPurrmintPotionItem SPLASH_PURRMINT_POTION;
     public static LingeringPurrmintPotionItem LINGERING_PURRMINT_POTION;
@@ -58,6 +59,9 @@ public class ModItems {
 
     // 通用标签的命名空间——由 Fabric API 与 NeoForge 各自的数据包提供并填充原版物品
     private static final String COMMON_TAG_NAMESPACE = "c";
+
+    /** Fabric 与 NeoForge 统一约定的剪刀常规物品标签（{@code #c:tools/shear}）。 */
+    public static final TagKey<Item> COMMON_SHEAR_TOOLS = commonItemTag("tools/shear");
 
     /** 物品分类用于派生客户端模型属性注册视图。 */
     public enum Category { STANDARD, PAN }
@@ -141,6 +145,10 @@ public class ModItems {
                     ModItems::createPurrmintSeeds,
                     item -> PURRMINT_SEEDS = (ItemNameBlockItem) item,
                     () -> PURRMINT_SEEDS, 20, Category.STANDARD),
+            new ItemEntry("purrmint_sprig",
+                    ModItems::createPurrmintSprig,
+                    item -> PURRMINT_SPRIG = item,
+                    () -> PURRMINT_SPRIG, 21, Category.STANDARD),
             new ItemEntry("purrmint_potion",
                     ModItems::createPurrmintPotion,
                     item -> PURRMINT_POTION = (PurrmintPotionItem) item,
@@ -345,6 +353,12 @@ public class ModItems {
     /** 创建使用独立物品名称的幼苗种子。 */
     public static ItemNameBlockItem createPurrmintSeeds() {
         return new ItemNameBlockItem(ModBlocks.PURRMINT_CROP.get(), new Item.Properties());
+    }
+
+    /** 创建从耕地成熟咕噜荆芥上剪下的花枝。 */
+    public static Item createPurrmintSprig() {
+        return new DescribedItem(new Item.Properties(),
+                "item.unsuspiciousblock.purrmint_sprig.tooltip.desc");
     }
 
     /** 创建饮用型灵猫药水实例。 */

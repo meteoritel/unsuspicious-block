@@ -27,7 +27,7 @@
 | 猫之手 | `core/item/HandOfCatItem` | 绑定玩家 UUID 的猫族信物（详见[猫族关系系统](cat-favor.md)） |
 | 标本箱 | `core/item/SpecimenBoxItem` | 5 格便携容器，代理箱内随身物品、图腾与饰品效果 |
 | 回溯粉 | `core/item/RewindDustItem` | 在原位置重新放置世界生成结构 |
-| 古代金币 / 失落书页 / 基页 / 花火粉 | `ModItems` 工厂返回 `Item` 或 `DescribedItem` | 货币、合成材料与燃料（`DescribedItem` 统一按 `TooltipBuilder` 规范输出并支持安全折行） |
+| 古代金币 / 失落书页 / 基页 / 花火粉 / 咕噜荆芥花枝 | `ModItems` 工厂返回 `Item` 或 `DescribedItem` | 货币、合成材料、燃料与采剪产物（`DescribedItem` 统一按 `TooltipBuilder` 规范输出并支持安全折行） |
 | 半截胡萝卜（带缨 / 尖尖）/ 勉强粘好的胡萝卜 | `core/item/HalfCarrotItem`、`core/item/BarelyGluedCarrotItem` | 雨天胡萝卜彩蛋掉落与蜂蜜粘合奖励食物（默认隐藏于创造模式物品栏） |
 
 **数据资源与平台差异**
@@ -144,6 +144,7 @@ flowchart LR
 - **种子来源与掉落**：[`SnifferDiggingLoot`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/injection/SnifferDiggingLoot.java) 提供独立追加池，由两平台的 `SnifferDiggingLootInjection` 接入 `minecraft:gameplay/sniffer_digging`，同名数据包表也追加。原有池保留，咕噜荆芥种子以 `50%` 概率额外掉落。未成熟幼苗破坏返还一个种子；成熟植株掉自身。
 - **盆栽与渲染**：[`PottedPurrmintBlock`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/block/PottedPurrmintBlock.java) 继承原版 `FlowerPotBlock`，保留放入、取出及破坏交互。Fabric 在客户端入口登记 `cutout`，NeoForge 读取模型中的 `render_type`；运行资源统一使用 `unsuspiciousblock` 命名空间。
 - **光环源生命周期**：成熟植株和盆栽通过服务端 `onPlace` / `onRemove` 向 `BlockAuras` 登记实际新状态，幼苗不登记。两平台区块加载恢复存档中的源，卸载移除跨区块覆盖，世界及服务器停止释放瞬态索引。空间查询与怪物驱避见[实体与 AI](entities-world.md)的「区域光环」。
+- **剪刀采剪花枝**：`PurrmintBlock#useItemOn` 结合原版 `Items.SHEARS`、`instanceof ShearsItem`、`#c:tools/shear`（`ModItems.COMMON_SHEAR_TOOLS`）与 `Services.PLATFORM.canShearBlock`（NeoForge 检查 `ItemAbilities.SHEARS_HARVEST` / `SHEARS_TRIM`）识别剪刀，并经目标幼苗状态（`age=1`）的 `canSurvive` 确认植株位于耕地上；满足条件时弹出 1–3 个 `ModItems.PURRMINT_SPRIG`、以 `UPDATE_ALL` 退化回 `PurrmintCropBlock(age=1)`（同步触发 `onRemove` 注销光环源）、播放 `SoundEvents.GROWING_PLANT_CROP` 并扣除 1 点耐久。`ShearsDispenseItemBehaviorMixin` 在原版发射器未命中蜂巢或实体时复用 `PurrmintBlock.tryShearByDispenser` 支持自动修剪。
 
 ## 10. 自定义配方序列化器 (`ModRecipeSerializers`)
 

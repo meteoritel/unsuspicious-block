@@ -7,6 +7,7 @@ Purrmint is an ancient plant whose mature flowers and potted variants create a p
 - **Finding Seeds**: Whenever a Sniffer digs up ancient seeds, there is an extra **50%** chance for it to also uncover 1 **Purrmint Seeds** item (vanilla Torchflower and Pitcher Pod drops are unchanged).
 - **Farming**: Plant Purrmint Seeds on farmland. They grow naturally over time, can be fertilized with bone meal, and can be pollinated by bees carrying pollen.
 - **Harvesting**: Breaking an immature crop returns the seeds; breaking a fully grown Purrmint drops the mature plant itself, which you can place anywhere or put into a vanilla flower pot as **Potted Purrmint**.
+- **Shearing Sprigs**: Using Shears (including modded shear tools that follow vanilla shear conventions, as well as Dispensers loaded with shears) on a mature Purrmint growing **on farmland** drops **1–3 Purrmint Sprigs** and reverts the plant back to **growth stage 1** so it can regrow. Mature Purrmint placed off farmland or inside a flower pot cannot be sheared. One Purrmint Sprig crafts shapelessly into 1 Purple Dye.
 
 ## Protective Area
 

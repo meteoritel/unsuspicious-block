@@ -33,6 +33,7 @@ Create 配置通过 NeoForge 的 `requiredMods` 启用，由配置插件按模�
 | 客户端表现 | 读取受保护界面字段，或转交附魔预览、动态语言与淘盘动画 | [客户端与 GUI](../subsystems/client-ui.md) |
 | Fabric 专用补齐 | 补齐铁砧修复、剪羊毛、耕地变化过滤、方块掉落修改与第一人称手部动画 | [实体与 AI](../subsystems/entities-world.md)、[附魔系统](../subsystems/enchantment.md)、[淘洗系统](../subsystems/panning.md)、[方块与物品](../subsystems/blocks-items.md) |
 | 淘洗生命期 | 在原版结束使用或移除玩家时释放会话，在实体管理器接纳淘洗点时登记账本 | [淘洗系统](../subsystems/panning.md) |
+| 发射器剪刀扩展 | 在原版剪刀发射器未命中蜂巢或实体时，委托 `PurrmintBlock.tryShearByDispenser` 采剪耕地上的成熟咕噜荆芥 | [方块与物品](../subsystems/blocks-items.md) |
 
 ## 3. 三种典型设计模式
 

@@ -38,6 +38,7 @@
     "interaction.NestedLootTableMixin",
     "interaction.PanningEntityLifecycleMixin",
     "interaction.PanningUseMixin",
+    "interaction.ShearsDispenseItemBehaviorMixin",
     "catfavor.LivingEntityFallDamageMixin",
     "catfavor.LivingEntityNineLivesMixin",
     "catfavor.PlayerHurtInvulnMixin",

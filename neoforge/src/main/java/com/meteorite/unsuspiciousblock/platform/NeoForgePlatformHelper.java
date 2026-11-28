@@ -10,9 +10,11 @@ import java.util.Comparator;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.common.ItemAbilities;
 
 import java.nio.file.Path;
 
@@ -67,6 +69,12 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     @Override
     public Path getGameDir() {
         return FMLPaths.GAMEDIR.get();
+    }
+
+    @Override
+    public boolean canShearBlock(ItemStack stack) {
+        return stack.canPerformAction(ItemAbilities.SHEARS_HARVEST)
+                || stack.canPerformAction(ItemAbilities.SHEARS_TRIM);
     }
 
 }
