@@ -1,4 +1,4 @@
-package com.meteorite.unsuspiciousblock.core.mixin.catfavor;
+package com.meteorite.unsuspiciousblock.core.mixin.aura;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -8,9 +8,9 @@ import net.minecraft.world.level.levelgen.PhantomSpawner;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** 在失眠与生成随机判定之前，跳过受猫之威慑或区域光环保护的玩家。 */
+/** 在失眠与生成随机判定之前，跳过咕噜荆芥区域光环内的玩家。 */
 @Mixin(PhantomSpawner.class)
-public abstract class PhantomSpawnerMixin {
+public abstract class PhantomSpawnerAuraMixin {
 
     @WrapOperation(method = "tick", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/server/level/ServerPlayer;isSpectator()Z"))

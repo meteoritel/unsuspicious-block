@@ -6,7 +6,6 @@ public interface CatFavorView {
     int getCatBond();
     int getFavor();
     int getNineLivesCount();
-    boolean isDeterrenceDisabled();
     boolean isLightStepEnabled();
     boolean hadHeroEffect();
     int getNightVisionCheckCooldown();

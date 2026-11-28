@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.entity.ai.aura;
 
-import com.meteorite.unsuspiciousblock.core.cat.CatPassiveAbilities;
 import com.meteorite.unsuspiciousblock.core.world.aura.AuraEffect;
 import com.meteorite.unsuspiciousblock.core.world.aura.BlockAuras;
 import net.minecraft.core.BlockPos;
@@ -26,16 +25,15 @@ public final class AuraRepulsion {
         return !entity.level().isClientSide && (entity instanceof Creeper || entity instanceof Phantom);
     }
 
-    /** 受保护实体按脚部所在格判定，保持原版非战斗观察与猫族恩惠独立。 */
+    /** 受保护实体按脚部所在格判定。 */
     public static boolean isProtectedTarget(LivingEntity attacker, @Nullable LivingEntity target) {
         return isRepelled(attacker) && target != null
                 && BlockAuras.hasEffect(target.level(), target.blockPosition(), AuraEffect.MONSTER_REPULSION);
     }
 
-    /** 生成流程独立于索敌，按被选玩家的脚部位置组合空间保护与猫之威慑。 */
+    /** 生成流程独立于索敌，按被选玩家的脚部位置检查区域光环。 */
     public static boolean hasPhantomSpawnProtection(ServerPlayer player) {
-        return CatPassiveAbilities.hasPhantomDeterrence(player)
-                || BlockAuras.hasEffect(player.level(), player.blockPosition(), AuraEffect.MONSTER_REPULSION);
+        return BlockAuras.hasEffect(player.level(), player.blockPosition(), AuraEffect.MONSTER_REPULSION);
     }
 
     /** 移动目的地须在区外，已处于区内的怪物仍可沿合法边自行离开。 */

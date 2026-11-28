@@ -26,7 +26,7 @@ public final class CatBondLedger {
     public enum Event implements Mutation {
         ESTABLISH_RELATIONSHIP, QUEUE_FEED, CANCEL_FEED, SETTLE_FEED,
         GRANT_INITIAL_LIFE, MESSENGER_GIFT, CONSUME_LIFE,
-        TOGGLE_DETERRENCE, TOGGLE_LIGHT_STEP, RESET
+        TOGGLE_LIGHT_STEP, RESET
     }
 
     /** 调试设置保留夹取规则，不隐式建立关系。 */
@@ -107,7 +107,6 @@ public final class CatBondLedger {
                 yield true;
             }
             case CONSUME_LIFE -> state.consumeOneLife();
-            case TOGGLE_DETERRENCE -> { state.toggleDeterrence(); yield true; }
             case TOGGLE_LIGHT_STEP -> { state.toggleLightStepPressure(); yield true; }
             case RESET -> { state.clear(); yield true; }
         };

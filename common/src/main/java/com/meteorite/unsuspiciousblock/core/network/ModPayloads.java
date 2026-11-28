@@ -13,7 +13,6 @@ import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.ReaderScanLevelHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.ScenarioSimulationHandler;
-import com.meteorite.unsuspiciousblock.core.network.payload.c2s.CatDeterrenceTogglePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.CatLightStepTogglePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.DeleteJournalLogPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
@@ -55,7 +54,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  * 公共网络声明：维护通道类型、codec 与 C2S 服务端处理函数。
  */
 public final class ModPayloads {
-    public static final String PROTOCOL_VERSION = "4.20";
+    public static final String PROTOCOL_VERSION = "4.21";
 
     private ModPayloads() {
     }
@@ -95,8 +94,6 @@ public final class ModPayloads {
                     JournalLogHandler::handleDeleteLogs),
             new C2S<>(UpdateJournalLogRetentionPayload.TYPE, UpdateJournalLogRetentionPayload.STREAM_CODEC,
                     JournalLogHandler::handleUpdateRetention),
-            new C2S<>(CatDeterrenceTogglePayload.TYPE, CatDeterrenceTogglePayload.STREAM_CODEC,
-                    (player, payload) -> CatNetworkHandler.handleDeterrenceToggle(player)),
             new C2S<>(CatLightStepTogglePayload.TYPE, CatLightStepTogglePayload.STREAM_CODEC,
                     (player, payload) -> CatNetworkHandler.handleLightStepToggle(player)),
             new C2S<>(RequestScenarioCachePayload.TYPE, RequestScenarioCachePayload.STREAM_CODEC,

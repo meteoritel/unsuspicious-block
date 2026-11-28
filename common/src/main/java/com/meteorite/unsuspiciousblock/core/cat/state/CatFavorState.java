@@ -17,7 +17,7 @@ import java.util.UUID;
  * 通过 mixin 附加在玩家 NBT 中持久化，并负责从旧版猫之恩惠数据迁移。
  */
 public final class CatFavorState implements CatFavorView {
-    public static final int CURRENT_DATA_VERSION = 2;
+    public static final int CURRENT_DATA_VERSION = 3;
     public static final int MIN_FAVOR = CatBondStage.ACQUAINTED.minimumBond();
     public static final int MAX_FAVOR = CatBondStage.BEST_FRIEND.maximumBond();
 
@@ -26,7 +26,7 @@ public final class CatFavorState implements CatFavorView {
     private static final String CAT_BOND_TAG = "cat_bond";
     private static final String RELATIONSHIP_ESTABLISHED_TAG = "relationship_established";
     private static final String COOLDOWNS_TAG = "cooldowns";
-    private static final String DETERRENCE_DISABLED_TAG = "deterrence_disabled";
+    private static final String LEGACY_DETERRENCE_DISABLED_TAG = "deterrence_disabled";
     private static final String NINE_LIVES_COUNT_TAG = "nine_lives_count";
     private static final String INITIAL_BEST_FRIEND_LIFE_GRANTED_TAG = "initial_best_friend_life_granted";
     private static final String LIGHT_STEP_DISABLED_TAG = "light_step_disabled";
@@ -36,7 +36,8 @@ public final class CatFavorState implements CatFavorView {
 
     private static final NbtMigration MIGRATION = new NbtMigration(
             new MigrationVersions("CatFavorState", 0, CURRENT_DATA_VERSION), DATA_VERSION_TAG,
-            Map.of(0, CatFavorState::migrateLegacy, 1, tag -> {}));
+            Map.of(0, CatFavorState::migrateLegacy, 1, tag -> {},
+                    2, tag -> tag.remove(LEGACY_DETERRENCE_DISABLED_TAG)));
 
     private boolean relationshipEstablished;
     private int catBond;
@@ -44,8 +45,6 @@ public final class CatFavorState implements CatFavorView {
     private final Map<CatFavorAction, Long> lastTriggerGameTime = new EnumMap<>(CatFavorAction.class);
 
     // ========== 持久化的玩家偏好 ==========
-    // 是否手动关闭了「猫的威慑」被动（持久化，随重生保留）
-    private boolean deterrenceDisabled;
     // 猫之九命：当前累积的额外命数（0-9）
     private int nineLivesCount;
     // 轻步总开关：true = 玩家主动关闭整个轻步能力。
@@ -118,16 +117,6 @@ public final class CatFavorState implements CatFavorView {
     // 记录指定行为在给定游戏时间被触发（刷新冷却起点）
     void markTriggered(CatFavorAction action, long gameTime) {
         this.lastTriggerGameTime.put(action, gameTime);
-    }
-
-    // ========== 威慑开关（持久化） ==========
-    public boolean isDeterrenceDisabled() {
-        return this.deterrenceDisabled;
-    }
-
-    // 翻转威慑开关，返回翻转后的新状态
-    void toggleDeterrence() {
-        this.deterrenceDisabled = !this.deterrenceDisabled;
     }
 
     // ========== 猫之九命命数（持久化） ==========
@@ -239,7 +228,6 @@ public final class CatFavorState implements CatFavorView {
         this.relationshipEstablished = false;
         this.catBond = MIN_FAVOR;
         this.lastTriggerGameTime.clear();
-        this.deterrenceDisabled = false;
         this.nineLivesCount = 0;
         this.lightStepDisabled = false;
         this.initialBestFriendLifeGranted = false;
@@ -274,7 +262,6 @@ public final class CatFavorState implements CatFavorView {
         this.lastTriggerGameTime.clear();
         this.lastTriggerGameTime.putAll(other.lastTriggerGameTime);
         // 持久化偏好跟随重生；瞬态运行时状态不拷贝
-        this.deterrenceDisabled = other.deterrenceDisabled;
         this.nineLivesCount = other.nineLivesCount;
         this.lightStepDisabled = other.lightStepDisabled;
         this.initialBestFriendLifeGranted = other.initialBestFriendLifeGranted;
@@ -291,7 +278,6 @@ public final class CatFavorState implements CatFavorView {
             cooldowns.putLong(entry.getKey().name(), entry.getValue());
         }
         tag.put(COOLDOWNS_TAG, cooldowns);
-        tag.putBoolean(DETERRENCE_DISABLED_TAG, this.deterrenceDisabled);
         tag.putInt(NINE_LIVES_COUNT_TAG, this.nineLivesCount);
         tag.putBoolean(INITIAL_BEST_FRIEND_LIFE_GRANTED_TAG, this.initialBestFriendLifeGranted);
         tag.putBoolean(LIGHT_STEP_DISABLED_TAG, this.lightStepDisabled);
@@ -307,7 +293,6 @@ public final class CatFavorState implements CatFavorView {
         if (this.catBond > MIN_FAVOR) {
             this.relationshipEstablished = true;
         }
-        this.deterrenceDisabled = tag.getBoolean(DETERRENCE_DISABLED_TAG);
         if (tag.contains(NINE_LIVES_COUNT_TAG, Tag.TAG_INT)) {
             this.nineLivesCount = Math.clamp(tag.getInt(NINE_LIVES_COUNT_TAG), 0, 9);
         }

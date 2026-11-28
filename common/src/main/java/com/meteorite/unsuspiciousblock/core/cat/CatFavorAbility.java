@@ -8,7 +8,6 @@ package com.meteorite.unsuspiciousblock.core.cat;
  */
 public enum CatFavorAbility {
     CAT_EYE(CatBondStage.ACQUAINTED, "cat_eye"),
-    DETERRENCE(CatBondStage.CLOSE, "deterrence"),
     LIGHT_STEP(CatBondStage.TRUSTED, "light_step"),
     SOFT_PAWS(CatBondStage.FAVORED, "soft_paws"),
     ANCIENT_GIFT(CatBondStage.HONORED_GUEST, "ancient_gift"),

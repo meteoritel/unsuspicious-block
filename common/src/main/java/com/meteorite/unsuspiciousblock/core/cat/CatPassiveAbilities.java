@@ -29,10 +29,9 @@ import net.minecraft.world.entity.player.Player;
 public final class CatPassiveAbilities {
 
     // ========== 能力位掩码（缓存在玩家状态中，供 mixin 免库存扫描查询） ==========
-    public static final int FLAG_DETERRENCE = 1;
-    public static final int FLAG_LIGHT_STEP_TRAMPLE = 1 << 1;
-    public static final int FLAG_LIGHT_STEP_NO_PRESSURE = 1 << 2;
-    public static final int FLAG_SOFT_PAWS = 1 << 3;
+    public static final int FLAG_LIGHT_STEP_TRAMPLE = 1;
+    public static final int FLAG_LIGHT_STEP_NO_PRESSURE = 1 << 1;
+    public static final int FLAG_SOFT_PAWS = 1 << 2;
 
     // 「猫的步伐」步高修饰符：基础 0.6 + 0.65 ≈ 1.25 格
     private static final ResourceLocation STEP_MODIFIER_ID =
@@ -74,9 +73,6 @@ public final class CatPassiveAbilities {
     private static int abilityMask(CatFavorView state, boolean hasHand, int favor) {
         int mask = 0;
         if (hasHand) {
-            if (CatFavorAbility.DETERRENCE.isUnlockedAt(favor) && !state.isDeterrenceDisabled()) {
-                mask |= FLAG_DETERRENCE;
-            }
             if (CatFavorAbility.LIGHT_STEP.isUnlockedAt(favor) && state.isLightStepEnabled()) {
                 mask |= FLAG_LIGHT_STEP_TRAMPLE;
                 mask |= FLAG_LIGHT_STEP_NO_PRESSURE;
@@ -129,16 +125,6 @@ public final class CatPassiveAbilities {
 
     // ========== 客户端请求处理（C2S） ==========
 
-    // 处理「猫的威慑」开关切换，返回切换后是否已关闭
-    public static boolean onDeterrenceToggle(ServerPlayer player) {
-        CatFavorView state = CatFavorManager.view(player);
-        if (state == null) {
-            return false;
-        }
-        CatFavorManager.apply(player, Event.TOGGLE_DETERRENCE);
-        return state.isDeterrenceDisabled();
-    }
-
     // 处理轻步总开关切换，返回切换后是否启用。
     public static boolean onLightStepToggle(ServerPlayer player) {
         CatFavorView state = CatFavorManager.view(player);
@@ -156,12 +142,6 @@ public final class CatPassiveAbilities {
 
     // ========== 供 mixin 查询的能力判定 ==========
 
-    // 苦力怕与幻翼是否应回避该玩家（猫之威慑，羁绊至少 20 且未关闭）。
-    public static boolean hasActiveDeterrence(Player player) {
-        CatFavorView state = CatFavorManager.view(player);
-        return state != null && (state.getAbilityMask() & FLAG_DETERRENCE) != 0;
-    }
-
     // 玩家是否拥有已开启的轻步，用于耕地不退化。
     public static boolean hasLightStep(Player player) {
         CatFavorView state = CatFavorManager.view(player);
@@ -172,11 +152,6 @@ public final class CatPassiveAbilities {
     public static boolean hasLightStepPressurePlateIgnored(Player player) {
         CatFavorView state = CatFavorManager.view(player);
         return state != null && (state.getAbilityMask() & FLAG_LIGHT_STEP_NO_PRESSURE) != 0;
-    }
-
-    // 幻翼生成与索敌复用猫之威慑总开关。
-    public static boolean hasPhantomDeterrence(Player player) {
-        return hasActiveDeterrence(player);
     }
 
     // 玩家是否拥有柔软肉垫（羁绊至少 60），用于摔落减伤。

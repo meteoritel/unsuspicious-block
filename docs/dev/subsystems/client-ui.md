@@ -134,7 +134,6 @@ flowchart TD
 |---|---|---|
 | 切换可疑解析仪扫描等级 | `V` | 客户端 tick 检测 |
 | 打开考古笔记；在背包或 JEI 物品上按注册名搜索 | `C` | tick + GUI 内键盘事件（`ScreenKeyboardEvents` / `ScreenEvent.KeyPressed.Pre`） |
-| 开关猫之威慑 | 未绑定 | 发送 C2S Payload 至 `CatPassiveAbilities` |
 | 开关轻步 | 未绑定 | 发送 C2S Payload 至 `CatPassiveAbilities` |
 | 开关可疑解析仪 HUD | `H` | 客户端 tick 检测 |
 

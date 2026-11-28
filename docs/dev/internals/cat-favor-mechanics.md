@@ -44,11 +44,10 @@ flowchart TD
 
 ### 2.1 能力位掩码与 Mixin 查询接口
 
-为避免高频 Mixin（生物索敌、方块踩踏、压力板触发、摔落结算）每帧扫描玩家背包，系统将权限结果预计算为 4 个位掩码标志缓存在 `CatFavorState.abilityMask`：
+为避免高频 Mixin（方块踩踏、压力板触发、摔落结算）每帧扫描玩家背包，系统将权限结果预计算为位掩码标志缓存在 `CatFavorState.abilityMask`：
 
 | 位掩码标志 | 对应静态查询方法 | Mixin 消费用途 |
 |---|---|---|
-| `FLAG_DETERRENCE` | `hasActiveDeterrence` / `hasPhantomDeterrence` | 苦力怕回避玩家、幻翼不生成/不索敌 |
 | `FLAG_LIGHT_STEP_TRAMPLE` | `hasLightStep` | 阻止踩坏耕地 |
 | `FLAG_LIGHT_STEP_NO_PRESSURE` | `hasLightStepPressurePlateIgnored` | 忽略压力板与绊线触发 |
 | `FLAG_SOFT_PAWS` | `hasSoftPaws` | 减免 80% 摔落伤害 |
@@ -64,7 +63,7 @@ flowchart TD
 
 [`CatFavorState`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/cat/state/CatFavorState.java) 挂载于玩家 NBT（协调器见 `PlayerDataLifecycle`）：
 
-- **持久化字段（随存档保存，跨死亡重生复制）**：`relationshipEstablished`、`catBond`（`0–100`）、`lastTriggerGameTime`（各行为冷却表）、`deterrenceDisabled` / `lightStepDisabled`（玩家偏好）、`nineLivesCount`（`0–9`）、`initialBestFriendLifeGranted`。
+- **持久化字段（随存档保存，跨死亡重生复制）**：`relationshipEstablished`、`catBond`（`0–100`）、`lastTriggerGameTime`（各行为冷却表）、`lightStepDisabled`（玩家偏好）、`nineLivesCount`（`0–9`）、`initialBestFriendLifeGranted`。
 - **瞬态字段（不落盘，重生与登录时重置）**：`abilityMask`、`hadHeroEffect`、`nightVisionCheckCooldown`、`pendingFeedReward`、`recentlyHitCatUuid` / `GameTime`、`activeMessengerUuid` / `activeSwordsmanUuid`。
 - **数据迁移**：`CatFavorState` 向通用 `NbtMigration` 底座注册升版链路（旧版无版本 `favor` 格式迁移时清空历史冷却，并将旧压力板开关映射为统一的轻步偏好；高于当前版本的未来数据在清空前拒绝读取，转换异常时原样保留输入 NBT，详见[本地持久化与数据迁移](../foundation/persistence.md)）。
 

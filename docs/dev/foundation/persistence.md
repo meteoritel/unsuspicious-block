@@ -18,7 +18,7 @@
 | 考古笔记进度 | NBT v2 | `JournalDataVersion.JOURNAL_STATE_NBT`；保留历史连续读取版本 |
 | 考古日志状态、表历史与日志条目 | 各自 NBT v2 | `JournalDataVersion` 中每种格式各自声明版本范围，迁移步骤由 `JournalNbtMigrator` 登记 |
 | 服务端考古日志目录 | 布局 v3 | `JournalDataVersion`；读取旧单文件 v1 与分片索引 v2，首次写入时采用提交索引 v3 |
-| 玩家猫族关系 | NBT v2 | `CatFavorState`；兼容无版本旧格式及历史整数版本读取 |
+| 玩家猫族关系 | NBT v3 | `CatFavorState`；兼容无版本旧格式及历史整数版本读取 |
 | 世界战利品追踪配置 | JSON v1 | 各 Loader 旧配置一次导入，共用 JSON 为世界权威；见[配置与联动](config-and-integrations.md#2-世界战利品追踪配置) |
 | 战利品表补充名称 | 标准语言 JSON | 按语言提交旧世界文件，并在整合包配置目录按源内容记录完成标记；保留世界源文件供旧版本读取 |
 | 战利品表概率模拟缓存 | 格式 v5 | `LootProbabilityData`；版本或标签类型不匹配时整体按缓存未命中重算，不做迁移 |

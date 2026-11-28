@@ -117,7 +117,7 @@ data/unsuspiciousblock/
 
 [`AuraRepulsion`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraRepulsion.java) 统一判断苦力怕与幻翼的目标、目的地和通行条件。地面 Adapter 过滤游走候选、路径目的地和 A* 候选边，提交 waypoint 时复核；幻翼 Adapter 对接原版盘旋选点和俯冲目标。[`AuraMovement`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraMovement.java) 在地面推进、跳跃与幻翼控制器写入速度时复核，只撤回或调整本次 AI 贡献。携带速度继续参与原版物理处理，惯性与外力可将怪物带入区域。幻翼备用盘旋目标保留原版控制器可执行的水平距离。
 
-目标受保护时清空追踪、旧路径和待执行移动。苦力怕分别在自然引信推进前及 `SwellGoal` 缓存目标消费前检查；幻翼俯冲读取目标时复核，随后由原版 Goal 停止逻辑恢复盘旋。幻翼自然生成的玩家筛选同时消费脚部光环与现有猫之威慑，任一成立即跳过该玩家；其他区外玩家保持原版生成机会。
+目标受保护时清空追踪、旧路径和待执行移动。苦力怕分别在自然引信推进前及 `SwellGoal` 缓存目标消费前检查；幻翼俯冲读取目标时复核，随后由原版 Goal 停止逻辑恢复盘旋。幻翼自然生成的玩家筛选检查玩家脚部的咕噜荆芥区域光环，受保护玩家不会触发生成；其他区外玩家保持原版生成机会。
 
 源方块接线见[方块与物品](blocks-items.md)的「咕噜荆芥」。空间算法、性能口径与效果扩展方式见[光环场内部机制](../internals/aura-field.md)。
 

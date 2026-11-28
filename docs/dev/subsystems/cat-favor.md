@@ -14,10 +14,10 @@
 | 猫猫商人 | `core/cat/merchant/`：`MerchantCatSpawner`、`MerchantCatTradeManager`、`MerchantCatTradeDefinition`、`MerchantCatTradePool`、`TaggedMerchantOffer`、`MerchantCatSpawnData` |
 | 纯账本与状态 | `core/cat/state/CatBondLedger.java`（纯规则记账）、`CatFavorView`（只读视图）、`CatFavorState`（持久化状态）、`CatFavorStateHolder`（Mixin 接口） |
 | 信物绑定 | `core/cat/HandOfCatBinding.java`（本人携带校验与首次绑定） |
-| 网络处理 | `core/cat/CatNetworkHandler.java`；Payload 包括 `SyncCatFavorPayload`（S2C）、`CatDeterrenceTogglePayload` / `CatLightStepTogglePayload`（C2S） |
+| 网络处理 | `core/cat/CatNetworkHandler.java`；Payload 包括 `SyncCatFavorPayload`（S2C）与 `CatLightStepTogglePayload`（C2S） |
 | 数据资源 | `data/unsuspiciousblock/merchant_cat_trades/*.json`、`data/unsuspiciousblock/loot_table/gameplay/cat/ghost_gift.json` |
 | 客户端 | `client/hud/CatFavorHud`、`client/state/HandOfCatClientState`、`client/ui/toast/CatBondToast`、`core/item/HandOfCatItem` |
-| Mixin | `core/mixin/catfavor/` 下的喂食、共眠、坐方块、驯服、苦力怕回避、幻翼威慑、轻步、摔落减伤与九命触发注入（清单见[Mixin 边界与接线](../foundation/mixin.md)） |
+| Mixin | `core/mixin/catfavor/` 下的喂食、共眠、坐方块、驯服、轻步、摔落减伤与九命触发注入（清单见[Mixin 边界与接线](../foundation/mixin.md)） |
 | 平台差异 | `platform/services/ICatEventAdapter`（SPI）由 `FabricCatEventAdapter` / `NeoForgeCatEventAdapter` 实现，接入玩家登录、死亡、杀猫与晨礼事件 |
 
 ## 2. 核心数据流
@@ -33,7 +33,7 @@ flowchart TD
     Tick2 --> Buff["应用柔软肉垫步高修饰符 / 猫的眼分级夜视"]
     Tick2 --> Raid["检测村庄英雄上升沿 (REPEL_RAID) / 首次挚友授予 1 命"]
     Mgr --> Sync["状态变更 → SyncCatFavorPayload (S2C) → HandOfCatClientState → Tooltip & CatFavorHud"]
-    Key["玩家按键 (C2S)"] --> Toggle["CatDeterrenceTogglePayload / CatLightStepTogglePayload → CatPassiveAbilities.on*Toggle"]
+    Key["玩家按键 (C2S)"] --> Toggle["CatLightStepTogglePayload → CatPassiveAbilities.onLightStepToggle"]
 ```
 
 > **tick 内执行顺序约束**：`CatFavorManager.serverTick`（建立关系与喂食结算）**必须先于** `CatPassiveAbilities.serverTick` 执行，否则同 tick 刚建立的羁绊不会立即生效。
@@ -49,7 +49,7 @@ flowchart TD
 | `CatBondStage` | 羁绊刻度与 HUD 阶段色；按当前数值实时映射，不保存历史最高 |
 | `CatPassiveAbilities` | 每 tick 评估并缓存位掩码，向 Mixin 提供低开销静态查询接口 |
 | `CatGiftService` / `SwordsmanCatService` | 古国往礼（召唤猫猫信使）与九命保护（召唤/刷新剑士猫猫）服务 |
-| `CatNetworkHandler` | 处理威慑与轻步 C2S 开关切换请求 |
+| `CatNetworkHandler` | 处理轻步 C2S 开关切换请求 |
 | `CatFavorState` | 玩家持久化与瞬态状态载体；只读视图通过 `CatFavorView` 暴露 |
 | `MerchantCatSpawner` / `MerchantCatTradeManager` / `TaggedMerchantOffer` | 服务端 tick 末尾驱动商人村庄生成、JSON 交易池加载及标签化随机商品支持 |
 
@@ -72,7 +72,7 @@ flowchart LR
 | 阶段 | 羁绊范围 | HUD 颜色 | 解锁恩惠 | 能力说明 |
 |---|---|---|---|---|
 | `ACQUAINTED`（初识） | `0–19` | 灰 | `CAT_EYE`（猫的眼） | 黑暗环境分级夜视 |
-| `CLOSE`（亲近） | `20–39` | 绿 | `DETERRENCE`（猫之威慑） | 苦力怕回避 + 幻翼不生成/不索敌（含玩家开关） |
+| `CLOSE`（亲近） | `20–39` | 绿 | — | 本阶段不解锁新增恩惠 |
 | `TRUSTED`（信赖） | `40–59` | 青 | `LIGHT_STEP`（轻步） | 不踩坏耕地、不触发压力板与绊线（含玩家开关） |
 | `FAVORED`（眷顾） | `60–79` | 黄 | `SOFT_PAWS`（柔软肉垫） | 减免 80% 摔落伤害 + 步高提升（潜行取消） |
 | `HONORED_GUEST`（猫国贵客） | `80–99` | 红 | `ANCIENT_GIFT`（猫国往礼） | 晨礼触发猫猫信使送来额外礼物 |
@@ -123,7 +123,7 @@ flowchart TD
 
 - **顺序约束**：同一 tick 内关系建立与喂食结算必须先于被动能力评估。
 - **跌破 `100` 清空全部九命**：属核心关系设计，降到 `99` 时不保留历史命数。
-- **偏好与 HUD 归属**：威慑与轻步开关保存于服务端玩家存档；猫之恩惠 HUD 始终按携带状态绘制，不设客户端隐藏开关。
+- **偏好与 HUD 归属**：轻步开关保存于服务端玩家存档；猫之恩惠 HUD 始终按携带状态绘制，不设客户端隐藏开关。
 - **高频 Mixin 查询必须走位掩码**：禁止在碰撞、耕地踩踏或 AI 索敌 Mixin 中直接遍历背包。
 - **猫之手绑定不可覆盖**：他人信物不可接管，遗失后只能绑定新的空白信物。
 - **猫之手结构自然生成当前停用**：自 `1.4.1` 起已停用自然生成（见[实体与 AI](entities-world.md)）。
