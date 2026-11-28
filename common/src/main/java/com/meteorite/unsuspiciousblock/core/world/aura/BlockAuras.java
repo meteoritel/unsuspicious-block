@@ -22,6 +22,15 @@ public final class BlockAuras {
     private BlockAuras() {
     }
 
+    /** 查询服务端世界是否存在活动光环源。 */
+    public static boolean hasSources(Level level) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return false;
+        }
+        BlockAuraField field = FIELDS.get(serverLevel);
+        return field != null && !field.isEmpty();
+    }
+
     /** 查询指定格子的区域能力；客户端和无源世界直接返回 false。 */
     public static boolean hasEffect(Level level, BlockPos pos, AuraEffect effect) {
         if (!(level instanceof ServerLevel serverLevel)) {

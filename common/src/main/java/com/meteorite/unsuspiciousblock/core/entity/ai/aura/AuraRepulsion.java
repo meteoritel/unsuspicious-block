@@ -4,11 +4,9 @@ import com.meteorite.unsuspiciousblock.core.world.aura.AuraEffect;
 import com.meteorite.unsuspiciousblock.core.world.aura.BlockAuras;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.monster.Creeper;
-import net.minecraft.world.entity.monster.Phantom;
-import net.minecraft.world.level.pathfinder.Node;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -20,15 +18,36 @@ public final class AuraRepulsion {
     private AuraRepulsion() {
     }
 
-    /** 仅对已接入地面或幻翼移动规则的服务端怪物生效。 */
-    public static boolean isRepelled(LivingEntity entity) {
-        return !entity.level().isClientSide && (entity instanceof Creeper || entity instanceof Phantom);
+    /** 按注册类型启用驱避，供原版苦力怕与幻翼在有光环源的服务端世界使用。 */
+    public static boolean isActive(LivingEntity entity) {
+        return supportedType(entity) && BlockAuras.hasSources(entity.level());
+    }
+
+    /** 地面接入只约束原版苦力怕的主动移动。 */
+    public static boolean governsGroundMovement(LivingEntity entity) {
+        return entity.getType() == EntityType.CREEPER && entity instanceof Mob mob && !mob.isNoAi()
+                && BlockAuras.hasSources(entity.level());
     }
 
     /** 受保护实体按脚部所在格判定。 */
     public static boolean isProtectedTarget(LivingEntity attacker, @Nullable LivingEntity target) {
-        return isRepelled(attacker) && target != null
-                && BlockAuras.hasEffect(target.level(), target.blockPosition(), AuraEffect.MONSTER_REPULSION);
+        return target != null && target.level() == attacker.level() && supportedType(attacker)
+                && covers(attacker, target.blockPosition());
+    }
+
+    /** 过滤当前动作实际读取到的攻击目标。 */
+    public static @Nullable LivingEntity attackTarget(LivingEntity attacker, @Nullable LivingEntity target) {
+        return isProtectedTarget(attacker, target) ? null : target;
+    }
+
+    /** 拒绝受保护的新候选时保留仍可追踪的当前目标。 */
+    public static @Nullable LivingEntity selectTarget(Mob mob, @Nullable LivingEntity proposed) {
+        if (!isProtectedTarget(mob, proposed)) {
+            return proposed;
+        }
+        LivingEntity current = mob.getTarget();
+        return current != null && current.isAlive() && current.level() == mob.level()
+                && !covers(mob, current.blockPosition()) ? current : null;
     }
 
     /** 生成流程独立于索敌，按被选玩家的脚部位置检查区域光环。 */
@@ -36,64 +55,21 @@ public final class AuraRepulsion {
         return BlockAuras.hasEffect(player.level(), player.blockPosition(), AuraEffect.MONSTER_REPULSION);
     }
 
-    /** 移动目的地须在区外，已处于区内的怪物仍可沿合法边自行离开。 */
+    /** 启用驱避时，移动目的地须在区外，区内怪物仍可沿合法边自行离开。 */
     public static boolean canMoveTo(Mob mob, BlockPos target) {
-        return !isRepelled(mob)
-                || !BlockAuras.hasEffect(mob.level(), target, AuraEffect.MONSTER_REPULSION);
+        return !covers(mob, target);
     }
 
-    /** 检查实际移动段，包含区外端点之间穿越区域的情况。 */
+    /** 为已启用驱避的实体检查脚部移动段，包含区外端点之间穿越区域的情况。 */
     public static boolean blocksMovement(Mob mob, Vec3 destination) {
-        return isRepelled(mob) && BlockAuras.blocksEntry(mob.level(), mob.position(), destination);
-    }
-
-    /** 下一次寻路、飞行或动作决策发现目标受保护时，统一解除追踪。 */
-    public static boolean clearProtectedTarget(Mob mob) {
-        if (!isProtectedTarget(mob, mob.getTarget())) {
-            return false;
-        }
-        mob.setTarget(null);
-        mob.setAggressive(false);
-        stopMovement(mob);
-        if (mob instanceof Creeper creeper) {
-            stopNaturalSwell(creeper);
-        }
-        return true;
-    }
-
-    /** Goal 的缓存可晚于 Mob 目标清空；单独复核并终止指向受保护实体的自然蓄爆。 */
-    public static boolean shouldStopSwell(Creeper creeper, @Nullable LivingEntity cachedTarget) {
-        if (!isProtectedTarget(creeper, cachedTarget)) {
-            return false;
-        }
-        clearProtectedTarget(creeper);
-        stopNaturalSwell(creeper);
-        return true;
-    }
-
-    private static void stopNaturalSwell(Creeper creeper) {
-        if (!creeper.isIgnited()) {
-            creeper.setSwellDir(-1);
-        }
-    }
-
-    /** 停止旧路径与待执行移动，防止 waypoint 已被撤销后继续主动行走。 */
-    public static void stopMovement(Mob mob) {
-        mob.getNavigation().stop();
-        mob.getMoveControl().setWantedPosition(mob.getX(), mob.getY(), mob.getZ(), 0.0);
-        mob.setSpeed(0.0F);
-        mob.setZza(0.0F);
-        mob.setXxa(0.0F);
+        return BlockAuras.blocksEntry(mob.level(), mob.position(), destination);
     }
 
     /** 保留原目标集合，只有实际出现受保护位置时才复制。 */
     public static Set<BlockPos> filterDestinations(Mob mob, Set<BlockPos> targets) {
-        if (!isRepelled(mob)) {
-            return targets;
-        }
         Set<BlockPos> allowed = null;
         for (BlockPos target : targets) {
-            if (!canMoveTo(mob, target)) {
+            if (covers(mob, target)) {
                 if (allowed == null) {
                     allowed = new HashSet<>(targets);
                 }
@@ -103,20 +79,12 @@ public final class AuraRepulsion {
         return allowed == null ? targets : allowed;
     }
 
-    /** 过滤 A* 候选边而非封死区域内节点，使区内起点能寻找出口。 */
-    public static int filterNeighbors(Mob mob, Node origin, Node[] neighbors, int count) {
-        if (!isRepelled(mob)) {
-            return count;
-        }
-        Vec3 from = new Vec3(origin.x + 0.5, origin.y, origin.z + 0.5);
-        int accepted = 0;
-        for (int index = 0; index < count; index++) {
-            Node next = neighbors[index];
-            Vec3 to = new Vec3(next.x + 0.5, next.y, next.z + 0.5);
-            if (!BlockAuras.blocksEntry(mob.level(), from, to)) {
-                neighbors[accepted++] = next;
-            }
-        }
-        return accepted;
+    private static boolean covers(LivingEntity entity, BlockPos position) {
+        return BlockAuras.hasEffect(entity.level(), position, AuraEffect.MONSTER_REPULSION);
+    }
+
+    private static boolean supportedType(LivingEntity entity) {
+        EntityType<?> type = entity.getType();
+        return type == EntityType.CREEPER || type == EntityType.PHANTOM;
     }
 }

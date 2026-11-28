@@ -15,7 +15,8 @@ public abstract class MonsterWalkAuraMixin {
     @Inject(method = "getWalkTargetValue", at = @At("RETURN"), cancellable = true)
     private void unsuspiciousblock$excludeAuraDestination(BlockPos target, LevelReader level,
                                                         CallbackInfoReturnable<Float> cir) {
-        if (!AuraRepulsion.canMoveTo((Monster) (Object) this, target)) {
+        Monster mob = (Monster) (Object) this;
+        if (AuraRepulsion.governsGroundMovement(mob) && !AuraRepulsion.canMoveTo(mob, target)) {
             cir.setReturnValue(Float.NEGATIVE_INFINITY);
         }
     }

@@ -11,7 +11,7 @@
 | 其他实体 | `core/entity/LanternPet.java`（独立宠物）；`WaterShimmerEntity` / `GlimmerEntity` / `ShimmerEntity`（见[淘洗系统](panning.md)） |
 | 灵体 AI | `core/entity/ai/spiritcat/`：`SpiritRunMode`、`SpiritCatRole`、`SpiritMovementState`、`SpiritFlightController`、各职业 `*Phase`、`MessengerCatBehavior`、`MorningGiftBehavior`、`MessengerCatGiftGoal`、`MessengerCatPositioning` |
 | 宠物 AI | `core/entity/ai/lantern/`：`LanternPetFollowSoulCarrierGoal`、`LanternPetWanderGoal` |
-| 区域光环与驱避 | `core/world/aura/`：`BlockAuras`、`BlockAuraField`、`AuraEffect`；`core/entity/ai/aura/`：`AuraRepulsion`、`AuraMovement` |
+| 区域光环与驱避 | `core/world/aura/` 管理光环源及覆盖，`core/entity/ai/aura/` 提供目标许可、地面路径及飞行决策 |
 | 注册 | `core/entity/ModEntities.java`（`REGISTRY_MANIFEST` 清单见[注册架构](../foundation/registration.md)）、`core/entity/EntityRegistrar.java` |
 | 自然骨块追踪 | `core/world/NaturalBoneBlockTracker.java`（静态门面）、`platform/services/IBoneBlockTracker.java`（SPI） |
 | 世界结构与生成 | `data/unsuspiciousblock/structure/hand_of_cat_cache.nbt`、`worldgen/{structure,template_pool}/hand_of_cat_cache.json`、`tags/worldgen/biome/has_structure/` |
@@ -115,9 +115,9 @@ data/unsuspiciousblock/
 
 [`BlockAuras`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/world/aura/BlockAuras.java) 拥有服务端世界与光环场的关联；[`BlockAuraField`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/world/aura/BlockAuraField.java) 提供位置能力与移动线段查询，集中处理范围、重叠、缓存和卸载。调用限定服务端主线程，客户端与服务端专用逻辑分离。
 
-[`AuraRepulsion`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraRepulsion.java) 统一判断苦力怕与幻翼的目标、目的地和通行条件。地面 Adapter 过滤游走候选、路径目的地和 A* 候选边，提交 waypoint 时复核；幻翼 Adapter 对接原版盘旋选点和俯冲目标。[`AuraMovement`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraMovement.java) 在地面推进、跳跃与幻翼控制器写入速度时复核，只撤回或调整本次 AI 贡献。携带速度继续参与原版物理处理，惯性与外力可将怪物带入区域。幻翼备用盘旋目标保留原版控制器可执行的水平距离。
+[`AuraRepulsion`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraRepulsion.java) 为服务端原版苦力怕和幻翼的注册类型提供目标、目的地和通行判断。战斗 Goal 复用原版生命周期，目标写入使用公共规则保留合法旧目标。苦力怕的自然引信与蓄爆缓存分别在消费时检查。幻翼俯冲停用时由原版 Goal 恢复盘旋。
 
-目标受保护时清空追踪、旧路径和待执行移动。苦力怕分别在自然引信推进前及 `SwellGoal` 缓存目标消费前检查；幻翼俯冲读取目标时复核，随后由原版 Goal 停止逻辑恢复盘旋。幻翼自然生成的玩家筛选检查玩家脚部的咕噜荆芥区域光环，受保护玩家不会触发生成；其他区外玩家保持原版生成机会。
+[`AuraGroundPath`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraGroundPath.java) 按实际脚位和原版路点约定校验地面路径，导航负责进度与重算。[`AuraFlight`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/entity/ai/aura/AuraFlight.java) 保存幻翼的短期受阻状态，供盘旋重选与俯冲退出使用。推进接入处理本次 AI 贡献，惯性与外力继续参与原版物理。幻翼自然生成仍按玩家脚部位置筛选。
 
 源方块接线见[方块与物品](blocks-items.md)的「咕噜荆芥」。空间算法、性能口径与效果扩展方式见[光环场内部机制](../internals/aura-field.md)。
 

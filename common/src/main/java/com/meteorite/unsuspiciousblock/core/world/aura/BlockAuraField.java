@@ -32,6 +32,11 @@ public final class BlockAuraField {
         this.effects = Set.copyOf(effects);
     }
 
+    /** 光环源全部卸载或移除后，实体热路径可以跳过空间查询。 */
+    public boolean isEmpty() {
+        return coverageBySection.isEmpty();
+    }
+
     /** 登记源；同一坐标重复登记保持幂等。 */
     public void addSource(BlockPos pos) {
         long chunk = ChunkPos.asLong(pos.getX() >> SECTION_BITS, pos.getZ() >> SECTION_BITS);

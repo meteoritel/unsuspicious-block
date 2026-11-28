@@ -2,7 +2,7 @@ package com.meteorite.unsuspiciousblock.core.mixin.aura;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.meteorite.unsuspiciousblock.core.entity.ai.aura.AuraMovement;
+import com.meteorite.unsuspiciousblock.core.entity.ai.aura.AuraFlight;
 import net.minecraft.world.entity.monster.Phantom;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
@@ -14,6 +14,7 @@ public abstract class PhantomMovementAuraMixin {
     @WrapOperation(method = "tick", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/monster/Phantom;setDeltaMovement(Lnet/minecraft/world/phys/Vec3;)V"))
     private void unsuspiciousblock$selectFlightVelocity(Phantom phantom, Vec3 proposed, Operation<Void> original) {
-        original.call(phantom, AuraMovement.selectFlightVelocity(phantom, phantom.getDeltaMovement(), proposed));
+        AuraFlight flight = AuraFlight.active(phantom);
+        original.call(phantom, flight == null ? proposed : flight.selectVelocity(phantom, phantom.getDeltaMovement(), proposed));
     }
 }

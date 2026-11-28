@@ -4,6 +4,9 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.entity.ai.aura.AuraRepulsion;
 import com.meteorite.unsuspiciousblock.core.world.aura.BlockAuras;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.living.LivingChangeTargetEvent;
@@ -40,11 +43,17 @@ public final class NeoForgeAuraEvents {
         }
     }
 
-    /** 用空目标替换受保护目标，避免取消事件保留旧仇恨。 */
-    @SubscribeEvent
+    /** 在其他监听器选择候选后应用光环许可，保留事件的取消语义。 */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void selectTarget(LivingChangeTargetEvent event) {
-        if (AuraRepulsion.isProtectedTarget(event.getEntity(), event.getNewAboutToBeSetTarget())) {
-            event.setNewAboutToBeSetTarget(null);
+        if (event.getTargetType() != LivingChangeTargetEvent.LivingTargetType.MOB_TARGET
+                || !(event.getEntity() instanceof Mob mob)) {
+            return;
+        }
+        LivingEntity proposed = event.getNewAboutToBeSetTarget();
+        LivingEntity selected = AuraRepulsion.selectTarget(mob, proposed);
+        if (selected != proposed) {
+            event.setNewAboutToBeSetTarget(selected);
         }
     }
 }
