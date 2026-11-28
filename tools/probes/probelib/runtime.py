@@ -12,9 +12,11 @@ import tomllib
 import zipfile
 
 from .autojs import AutoJS, ProbeError
+from .console import ServerConsole
 
 
 WITH_CLIENT = ('server', 'client')
+RECIPE_CARD_DIR = Path('tools/probes/recipe_cards')
 PORT_DEFAULTS = {'serverMcpPort': 25585, 'clientMcpPort': 25586, 'gamePort': 25575}
 
 
@@ -24,9 +26,16 @@ class LaunchNeeds:
     fixtures: tuple[str, ...] = ()
     recipe_cards: bool = False
     own_world: bool = False
+    autojs: tuple[str, ...] | None = None
+    language: str = 'en_us'
+
+    @property
+    def script_sides(self):
+        return self.sides if self.autojs is None else self.autojs
 
     def describe(self):
-        return dict(sides=self.sides, fixtures=self.fixtures, recipeCards=self.recipe_cards, ownWorld=self.own_world)
+        return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
+                    recipeCards=self.recipe_cards, ownWorld=self.own_world, language=self.language)
 
 
 def write_json(path: Path, value):
@@ -39,20 +48,25 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def read_config(path: Path, sides: tuple[str, ...]) -> dict:
+def validate_mod_jar(path: Path, mod_id: str) -> Path:
+    jar = path.resolve(strict=True)
+    with zipfile.ZipFile(jar) as archive:
+        metadata = tomllib.loads(archive.read('META-INF/neoforge.mods.toml').decode('utf-8'))
+        if mod_id not in {mod['modId'] for mod in metadata['mods']}:
+            raise ProbeError(f'JAR 缺少 NeoForge 模组 {mod_id}: {jar}')
+    return jar
+
+
+def read_config(path: Path, script_sides: tuple[str, ...]) -> dict:
     config = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(config, dict):
         raise ProbeError('探针配置须为 JSON 对象')
-    for key, mod_id in (('autojsJar', 'autojs'), ('rhinoJar', 'rhino')):
-        jar = Path(config[key]).resolve(strict=True)
-        with zipfile.ZipFile(jar) as archive:
-            metadata = tomllib.loads(archive.read('META-INF/neoforge.mods.toml').decode())
-            if mod_id not in {mod['modId'] for mod in metadata['mods']}:
-                raise ProbeError(f'{key} 不是预期 NeoForge 模组: {jar}')
-        config[key] = str(jar)
+    if script_sides:
+        for key, mod_id in (('autojsJar', 'autojs'), ('rhinoJar', 'rhino')):
+            config[key] = str(validate_mod_jar(Path(config[key]), mod_id))
     if config.get('acceptEula') is not True:
         raise ProbeError('首次运行需接受 Minecraft EULA，并在本地配置显式设置 acceptEula=true')
-    keys = ('gamePort', *(f'{side}McpPort' for side in sides))
+    keys = ('gamePort', *(f'{side}McpPort' for side in script_sides))
     ports = [config.setdefault(key, PORT_DEFAULTS[key]) for key in keys]
     if any(type(port) is not int or not 1024 <= port <= 65535 for port in ports) or len(set(ports)) != len(ports):
         raise ProbeError('游戏与 MCP 端口需互异且位于 1024..65535')
@@ -88,11 +102,7 @@ def read_recipe_card_artifact(path: Path, host: dict) -> dict:
     if (artifact['minecraft'], artifact['neoforge']) != (host['minecraft'], host['neoforge']) \
             or (expected_jei is not None and artifact['jei'] != expected_jei):
         raise ProbeError('配方卡片工具与宿主 Minecraft、NeoForge 或 JEI 版本不一致')
-    jar = Path(artifact['jar']).resolve(strict=True)
-    with zipfile.ZipFile(jar) as archive:
-        metadata = tomllib.loads(archive.read('META-INF/neoforge.mods.toml').decode('utf-8'))
-        if 'usb_recipe_cards' not in {entry['modId'] for entry in metadata.get('mods', [])}:
-            raise ProbeError(f'配方卡片产物缺少 usb_recipe_cards：{jar}')
+    jar = validate_mod_jar(Path(artifact['jar']), 'usb_recipe_cards')
     return dict(artifact, jar=str(jar), sha256=digest(jar))
 
 
@@ -106,7 +116,8 @@ def gradle(root: Path, arguments: list[str], log: Path):
 
 
 class Runtime:
-    def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None, loot_profile=None):
+    def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
+                 loot_profile=None, compatibility_jar=None):
         self.root, self.directory, self.config = root, directory, config
         self.needs = needs
         self.processes = {}
@@ -116,7 +127,9 @@ class Runtime:
         self.manifest = {}
         self.history = []
         self.desktop = None
+        self.console = None
         self.recipe_cards = recipe_cards
+        self.compatibility_jar = compatibility_jar
         self.loot_profile = loot_profile
         self.recipe_card_artifact = None
 
@@ -129,11 +142,11 @@ class Runtime:
             if not any('meteos-ui-kit' in name for name in nested):
                 raise ProbeError('宿主发布 JAR 未内嵌 kit')
         if self.recipe_cards is not None:
-            tool_runtime = self.root / 'tools/recipe_cards/runtime'
+            tool_runtime = self.root / RECIPE_CARD_DIR / 'runtime'
             tool_manifest = recipe_card_artifact or tool_runtime / 'build/artifact.json'
             if recipe_card_artifact is not None and not tool_manifest.exists():
                 raise ProbeError(f'指定的配方卡片工具产物清单不存在：{tool_manifest}')
-            if recipe_card_artifact is None and not tool_manifest.exists():
+            if recipe_card_artifact is None:
                 gradle(self.root, ['-p', str(tool_runtime), 'writeToolArtifact'],
                       self.directory / 'recipe-cards-build.log')
             self.recipe_card_artifact = read_recipe_card_artifact(tool_manifest, host)
@@ -156,10 +169,16 @@ class Runtime:
             text = path.read_text(encoding='utf-8').replace('\\\\', '/').replace('\\', '/')
             if '/classes/java/main' in text or '/resources/main' in text or 'unsuspiciousBlock-1.21.1-multi/neoforge/build' in text:
                 raise ProbeError(f'运行面混入宿主源码: {path}')
-        jars = [host_jar, Path(self.config['autojsJar']), Path(self.config['rhinoJar'])]
+        scripts = []
+        if self.needs.script_sides:
+            scripts = [Path(self.config['autojsJar']), Path(self.config['rhinoJar'])]
+        jars = [host_jar, *scripts]
         self.manifest = dict(artifactMode='jar', host=host, nested=nested,
                              dependencies=[dict(path=str(jar), sha256=digest(jar)) for jar in jars],
                              launch=self.launch, processes=self.history, needs=self.needs.describe(), fixtures={})
+        if self.compatibility_jar is not None:
+            self.manifest['compatibilityDependencies'] = [
+                dict(path=str(self.compatibility_jar), sha256=digest(self.compatibility_jar))]
         if self.recipe_card_artifact is not None:
             self.manifest['recipeCardTool'] = self.recipe_card_artifact
             jei = Path(self.launch['jeiJar'])
@@ -171,7 +190,9 @@ class Runtime:
         for side in self.needs.sides:
             game = self.directory / side
             (game / 'mods').mkdir(parents=True)
-            side_jars = self.manifest['dependencies']
+            scripted = side in self.needs.script_sides
+            side_jars = self.manifest['dependencies'] if scripted else self.manifest['dependencies'][:1]
+            side_jars = side_jars + self.manifest.get('compatibilityDependencies', [])
             if side == 'client':
                 side_jars = side_jars + self.manifest.get('clientDependencies', [])
             for entry in side_jars:
@@ -179,16 +200,18 @@ class Runtime:
                 shutil.copy2(jar, game / 'mods' / jar.name)
                 if digest(game / 'mods' / jar.name) != entry['sha256']:
                     raise ProbeError(f'复制期间发布物变化: {jar}')
-            write_json(game / 'config/autojs.json', dict(enabled=True, unrestricted=True,
-                       bindAddress='127.0.0.1', port=self.config[f'{side}McpPort'],
-                       enableServerSide=True, enableClientSide=True, evalTimeoutMs=3000,
-                       maxResultChars=100000, logEval=True))
+            if scripted:
+                write_json(game / 'config/autojs.json', dict(enabled=True, unrestricted=True,
+                           bindAddress='127.0.0.1', port=self.config[f'{side}McpPort'],
+                           enableServerSide=True, enableClientSide=True, evalTimeoutMs=3000,
+                           maxResultChars=100000, logEval=True))
         server = self.directory / 'server'
         (server / 'eula.txt').write_text('eula=true\n', encoding='utf-8')
         (server / 'server.properties').write_text(
             f'server-ip=127.0.0.1\nserver-port={self.config["gamePort"]}\nonline-mode=false\n'
             'level-type=minecraft:flat\nlevel-seed=1\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\n'
-            'max-players=1\nallow-flight=true\ngamemode=survival\ndifficulty=peaceful\n', encoding='utf-8')
+            'max-players=1\nallow-flight=true\ngamemode=survival\ndifficulty=peaceful\n'
+            'function-permission-level=2\n', encoding='utf-8')
         resources = self.root / 'tools/probes/datapack'
         if self.needs.fixtures:
             pack = server / 'world/datapacks/usb_probe'
@@ -200,7 +223,7 @@ class Runtime:
         if 'client' in self.needs.sides:
             (self.directory / 'client/options.txt').write_text(
                 'pauseOnLostFocus:false\nguiScale:2\nrenderDistance:3\nmaxFps:30\nfullscreen:false\n'
-                'tutorialStep:none\nlang:en_us\n', encoding='utf-8')
+                f'onboardAccessibility:false\ntutorialStep:none\nlang:{self.needs.language}\n', encoding='utf-8')
         write_json(self.directory / 'manifest.json', self.manifest)
 
     def start(self, side: str):
@@ -210,8 +233,10 @@ class Runtime:
             raise ProbeError(f'{side} 已在运行')
         output = (self.directory / f'{side}-process-{time.time_ns()}.log').open('w', encoding='utf-8')
         self.outputs[side] = output
-        argv = [self.config.get('java', self.launch['java']), '-Xmx2G',
-                f'-Dautojs.port={self.config[f"{side}McpPort"]}', *self.launch[side]]
+        argv = [self.config.get('java', self.launch['java']), '-Xmx2G']
+        if side in self.needs.script_sides:
+            argv.append(f'-Dautojs.port={self.config[f"{side}McpPort"]}')
+        argv.extend(self.launch[side])
         if self.loot_profile is not None:
             argv[1:1] = ['-Xlog:gc=info', '-Dusb.loot.profile=' + self.loot_profile]
         if side == 'client':
@@ -238,6 +263,11 @@ class Runtime:
         self.history.append(dict(side=side, pid=process.pid, argv=argv, gameDir=str(self.directory / side),
                                  log=Path(output.name).name, exitCode=None))
         write_json(self.directory / 'manifest.json', self.manifest)
+        if side == 'server':
+            self.console = ServerConsole(process, Path(output.name))
+            self.console.wait_ready()
+        if side not in self.needs.script_sides:
+            return
         control = AutoJS(self.config[f'{side}McpPort'], side)
         self.controls[side] = control
         control.connect(process)
@@ -251,7 +281,7 @@ class Runtime:
         if side == 'client':
             source += (self.root / 'tools/probes/scripts/ui.js').read_text(encoding='utf-8')
             if self.recipe_cards is not None:
-                source += '\n' + (self.root / 'tools/recipe_cards/scripts/export.js').read_text(encoding='utf-8')
+                source += '\n' + (self.root / RECIPE_CARD_DIR / 'export.js').read_text(encoding='utf-8')
         self.controls[side].install(source)
 
     def stop(self, side: str):
@@ -266,7 +296,7 @@ class Runtime:
                     process.stdin.flush()
                 except BrokenPipeError:
                     pass  # 退出码仍由自有进程报告。
-            else:
+            elif side in self.controls:
                 try:
                     self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)')
                 except ProbeError:
@@ -281,6 +311,8 @@ class Runtime:
         process.stdin.close()
         self.controls.pop(side, None)
         self.processes.pop(side, None)
+        if side == 'server':
+            self.console = None
         next(entry for entry in reversed(self.history) if entry['pid'] == process.pid)['exitCode'] = process.returncode
         write_json(self.directory / 'manifest.json', self.manifest)
         if forced:

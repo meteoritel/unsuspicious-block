@@ -58,14 +58,13 @@ var RecipeCards = {
                 budget--;
                 var registryName = category.getRegistryName(recipe);
                 var recipeId = registryName === null ? null : String(registryName);
-                var namespace = (recipeId || categoryId).split(':')[0];
-                if (session.filters.namespaces.indexOf('*') < 0 && session.filters.namespaces.indexOf(namespace) < 0) continue;
-                if (session.filters.recipes.length && session.filters.recipes.indexOf(recipeId) < 0) continue;
+                if (!this.matches(session.filters, categoryId, recipeId)) continue;
                 session.entries.push({category: category, recipe: recipe, descriptor: {
                     category: categoryId, recipe: recipeId, sourceIndex: sourceIndex,
                     anonymous: recipeId === null, title: String(category.getTitle().getString())}});
             }
             if (session.categoryIndex === session.categories.size()) {
+                if (session.filters.sealingPreviews) this.addSealingPreviews(session);
                 session.entries.sort(function(a, b) {
                     var left = a.descriptor, right = b.descriptor;
                     var keyA = left.category + '/' + (left.recipe || ''), keyB = right.category + '/' + (right.recipe || '');
@@ -86,6 +85,33 @@ var RecipeCards = {
             session.error = String(error);
         }
         return this.summary(token);
+    },
+    matches: function(filters, categoryId, recipeId) {
+        var namespace = (recipeId || categoryId).split(':')[0];
+        return (filters.namespaces.indexOf('*') >= 0 || filters.namespaces.indexOf(namespace) >= 0)
+            && (!filters.recipes.length || filters.recipes.indexOf(recipeId) >= 0);
+    },
+    addSealingPreviews: function(session) {
+        var categoryId = 'minecraft:crafting';
+        if (session.filters.categories.length && session.filters.categories.indexOf(categoryId) < 0) return;
+        var carriers = ['unsuspiciousblock:unsuspicious_sand', 'unsuspiciousblock:unsuspicious_gravel'];
+        var selected = carriers.filter(function(carrier) {
+            var id = carrier + '_sealing';
+            return RecipeCards.matches(session.filters, categoryId, id)
+                && !session.entries.some(function(entry) { return entry.descriptor.recipe === id; });
+        });
+        if (!selected.length) return;
+        var crafting = session.categories.stream().filter(function(category) {
+            return String(category.getRecipeType().getUid()) === categoryId;
+        }).findFirst().orElseThrow();
+        var preview = Java.loadClass('com.meteorite.tools.recipecards.client.SealingPreview');
+        selected.forEach(function(carrier) {
+            var id = carrier + '_sealing';
+            session.entries.push({category: crafting, recipe: preview.create(id, carrier), descriptor: {
+                category: categoryId, recipe: id, sourceIndex: null, anonymous: false,
+                title: String(crafting.getTitle().getString()), preview: 'assembled_sealing_example',
+                payload: 'minecraft:diamond'}});
+        });
     },
     page: function(token, offset) {
         var session = this.requireSession(token);

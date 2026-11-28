@@ -18,12 +18,18 @@ def render(directory: Path):
                        errors=str(sum(case['status'] == 'error' for case in cases)))
     sections = []
     for case in cases:
-        node = ET.SubElement(suite, 'testcase', name=case['name'], classname=case['surface'], time=str(case['duration']))
+        name = f'{case["name"]} [{case["language"]}]' if 'language' in case else case['name']
+        node = ET.SubElement(suite, 'testcase', name=name, classname=case['surface'], time=str(case['duration']))
         if case['status'] != 'pass':
             ET.SubElement(node, 'failure' if case['status'] == 'fail' else 'error', message=case['message']).text = case['message']
-        links = ''.join(f'<li><a href="{quote((Path(case.get("session", "")) / shot["relative"]).as_posix())}">'
-                        f'{html.escape(shot["relative"])}</a></li>' for shot in case['screenshots'])
-        sections.append(f'<section><h2>{html.escape(case["name"])}: {case["status"]}</h2>'
+        paths = [shot['relative'] for shot in case['screenshots']]
+        if 'recipeCardManifest' in case:
+            paths.append(case['recipeCardManifest'])
+        if 'commandLog' in case:
+            paths.append(case['commandLog']['relative'])
+        links = ''.join(f'<li><a href="{quote((Path(case.get("session", "")) / path).as_posix())}">'
+                        f'{html.escape(path)}</a></li>' for path in paths)
+        sections.append(f'<section><h2>{html.escape(name)}: {case["status"]}</h2>'
                         f'<p>阶段: {html.escape(case.get("phase", record["phase"]))}</p>'
                         f'<p>{html.escape(case.get("message", ""))}</p><ul>{links}</ul>'
                         f'<pre>{html.escape(json.dumps(case.get("checks", []) + case["assertions"], ensure_ascii=False, indent=2))}</pre></section>')

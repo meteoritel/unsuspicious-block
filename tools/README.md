@@ -1,6 +1,6 @@
 # 仓库工具
 
-`tools/` 统一收纳源码与发布校验、纹理生成、运行诊断和 wiki 配方卡片导出。命令入口统一基于 Python 3.12+ 与 Git（`drawer/` 额外依赖 Pillow，`recipe_cards/` 使用工具专属 Java/JEI 插件），默认从自身位置向上定位仓库根目录，中文诊断输出统一使用 UTF-8。
+`tools/` 统一收纳源码与发布校验、纹理生成、运行诊断及 NeoForge 探针。命令入口基于 Python 3.12+ 与 Git（`drawer/` 额外依赖 Pillow，探针按用例使用 AutoJS 或独立 Java/JEI 插件），默认从自身位置向上定位仓库根目录，中文诊断输出统一使用 UTF-8。
 
 ## 目录分包与依赖架构
 
@@ -10,8 +10,7 @@
 | [`checks/`](checks/) | 源码、文档、i18n、隔离、UI Kit 与发布物校验 | 独占 [`checkslib/`](checks/checkslib/) 解析源码与配置，不修改被检文件 |
 | [`drawer/`](drawer/) | 程序化像素艺术与 UI 纹理生成框架及脚本 | 基于 [`drawlib/`](drawer/drawlib/) 封装画布、色板、ASCII 字形、九宫格、防重叠图集与预览 |
 | [`diagnostics/`](diagnostics/) | 游戏运行期日志性能分析与存档检验 | 读取指定或最新测试日志与 `.dat` 缓存，只读源存档、仅向显式路径输出报告 |
-| [`probes/`](probes/README.md) | NeoForge 功能探针、专项巡检与性能基准 | 按任务准备隔离会话，采集真实客户端与服务端证据 |
-| [`recipe_cards/`](recipe_cards/README.md) | NeoForge JEI 配方卡片导出 PNG，供 wiki Markdown 排版 | JS 自动筛选、独立 Java 插件帧末绘制；主 Mod 发布物保持隔离 |
+| [`probes/`](probes/README.md) | NeoForge 功能探针、素材采集、专项巡检与性能基准 | 按用例准备隔离会话，采集游戏日志、客户端截图和 JEI 卡片 |
 
 ```mermaid
 flowchart LR
@@ -19,8 +18,7 @@ flowchart LR
     DR["drawer/ (贴图生成与 --check)"] --> DL["drawer/drawlib/"]
     DG["diagnostics/ (日志与存档诊断)"] --> TL["toolslib/ (仓库定位与 CLI)"]
     PR["probes/ (本地开发探针)"] --> TL
-    RC["recipe_cards/ (wiki 配方 PNG)"] --> TL
-    RC --> AT["probes/probelib/autojs.py (HTTP 传输)"]
+    PR --> RC["probes/recipe_cards/ (JEI 卡片插件)"]
     CL --> TL
     DL --> TL
 ```

@@ -56,8 +56,7 @@ Probe.catalogView = function(table) {
                 : probability instanceof Measured ? 'MEASURED' : String(probability);
         items.push({id: String(item.id()), state: kind});
     }
-    var logs = this.type('com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalLogLocalStore').getState();
     return {ready: state.isReadingReady(), generation: Number(dto.options().generation()),
             measured: entry.simulationCount(), sharedSamples: dto.simulationCount(), items: items,
-            fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: logs.getTotalEntryCount()};
+            fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: this.journalMirror().totals().count()};
 };

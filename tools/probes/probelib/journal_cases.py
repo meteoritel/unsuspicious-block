@@ -17,7 +17,9 @@ CATALOG_FIXTURE = {
 
 
 def journal_snapshot(value):
-    return {key: value[key] for key in ('unlocked', 'claimed', 'items', 'logs', 'history')}
+    history = value['history']
+    return dict(unlocked=value['unlocked'], claimed=value['claimed'], items=value['items'], logs=value['logs'],
+                history={key: history[key] for key in ('retentionLimit', 'firstUnlock')} if history is not None else None)
 
 
 def new_logs(case, before, after):
@@ -69,10 +71,11 @@ def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
     repeated = case.server.evaluate(f'Probe.scanState({json.dumps(table)})')
     for key in ('unlocked', 'claimed', 'items', 'logs', 'history', 'pending', 'loot', 'iron', 'emerald', 'coins'):
         case.equal('重复右键保持 ' + key, repeated[key], taken[key])
-    mirrored = case.expect('客户端自然同步', lambda: client.evaluate(f'Probe.journal({json.dumps(table)})'),
-                        lambda value: value == journal_snapshot(taken), expected=journal_snapshot(taken))
-    case.action('client', 'Probe.openJournal()')
-    wait_for(lambda: client.evaluate('Probe.ready()'), lambda value: (value['screen'] or '').endswith('ArchaeologyJournalScreen'))
+    open_journal_history(case, table)
+    snapshot = journal_snapshot(taken)
+    case.expect('客户端按需同步', lambda: client.evaluate(f'Probe.journal({json.dumps(table)})'),
+                lambda value: value == snapshot, expected=snapshot)
+    case.click('journal/tab/archaeology')
     return taken
 
 
@@ -95,6 +98,14 @@ def open_log_list(case):
     case.click('journal/tab/log')
     if any(node['key'] == 'journal/log-back' and node['visible'] for node in case.stable_layout()['nodes']):
         case.click('journal/log-back')
+
+
+def open_journal_history(case, table):
+    case.action('client', 'Probe.openJournal()')
+    wait_for(lambda: case.client.evaluate('Probe.ready()'),
+             lambda value: (value['screen'] or '').endswith('ArchaeologyJournalScreen'))
+    select_probe_table(case, table)
+    open_log_list(case)
 
 
 def active_log_detail(case):
@@ -208,8 +219,11 @@ def journal_restart(case):
     case.equal('恢复基线备注', entry['note'], 'Probe recovery note')
     case.equal('恢复基线保留设置', expected['history']['retentionLimit'], 7)
     case.equal('记录实际游戏时间', int(entry['created']['gameTime']) > 0, True)
-    case.expect('重启前元数据自然同步', lambda: case.client.evaluate(f'Probe.journal({json.dumps(COMPLETE_TABLE)})'),
-                lambda value: value == expected, expected=expected)
+    table = json.dumps(COMPLETE_TABLE)
+    open_log_list(case)
+    mirror = journal_snapshot(expected)
+    case.expect('重启前元数据同步', lambda: case.client.evaluate(f'Probe.journal({table})'),
+                lambda value: value == mirror, expected=mirror)
     case.record['savedBeforeRestart'] = expected
     case.runtime.stop('client')
     case.runtime.stop('server')
@@ -218,15 +232,13 @@ def journal_restart(case):
     client = case.client
     restored = case.server.evaluate(f'Probe.journal({json.dumps(COMPLETE_TABLE)})')
     case.check('restored-server', restored, expected)
-    case.await_check('restored-client', lambda: client.evaluate(f'Probe.journal({json.dumps(COMPLETE_TABLE)})'), expected)
+    open_journal_history(case, COMPLETE_TABLE)
+    case.await_check('restored-client', lambda: client.evaluate(f'Probe.journal({table})'), mirror)
     case.equal('重启登录不重复奖励', case.server.evaluate('Probe.inventoryCount("unsuspiciousblock:ancient_coin")'), 1)
     case.runtime.stop('client')
     client = case.client
     case.equal('再次登录不重复奖励', case.server.evaluate('Probe.inventoryCount("unsuspiciousblock:ancient_coin")'), 1)
-    case.action('client', 'Probe.openJournal()')
-    wait_for(lambda: client.evaluate('Probe.ready()'), lambda value: (value['screen'] or '').endswith('ArchaeologyJournalScreen'))
-    select_probe_table(case, COMPLETE_TABLE)
-    open_log_list(case)
+    open_journal_history(case, COMPLETE_TABLE)
     case.click('log/' + expected['logs'][-1]['id'])
     case.screenshot('restored-log')
 

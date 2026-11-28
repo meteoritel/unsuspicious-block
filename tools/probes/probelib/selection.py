@@ -1,9 +1,9 @@
 """选择用例并按启动需求组织隔离会话。"""
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import groupby
 
-from . import cases, journal_cases, world_cases
+from . import cases, command_cases, journal_cases, recipe_cards, wiki_scenes, world_cases
 from .runtime import LaunchNeeds, WITH_CLIENT
 from .verdicts import Check
 
@@ -28,6 +28,9 @@ class ProbeSpec:
     purpose: str
     required: tuple[Check, ...]
     needs: LaunchNeeds = LaunchNeeds()
+    evidence: tuple[str, ...] = ()
+    manual: bool = False
+    asset: bool = False
 
 
 CASES = {
@@ -98,20 +101,34 @@ CASES = {
     'creative-tab': ProbeSpec(cases.creative_tab, 'gui', '创造模式物品栏标签与物品',
                               (Check('creative-tab-items', '模组标签名称、图标与物品清单', 'NeoForge 创造模式注册表'),),
                               LaunchNeeds(WITH_CLIENT)),
-    'recipe-card-export': ProbeSpec(cases.recipe_card_export, 'gui', 'JEI 配方和 PNG 导出',
+    'recipe-card-export': ProbeSpec(recipe_cards.export_recipe_cards, 'gui', 'JEI 配方和 PNG 导出',
                                     (Check('exported-files', '选中配方的预期输出路径', '写入磁盘的 PNG 文件'),),
-                                    LaunchNeeds(WITH_CLIENT, recipe_cards=True)),
+                                    LaunchNeeds(WITH_CLIENT, recipe_cards=True),
+                                    evidence=('recipeCardManifest',), asset=True),
+    'cat-bond-command': ProbeSpec(
+        command_cases.cat_bond_command, 'server', '真实玩家羁绊命令的日志回显',
+        (Check('bond-command-result', '真实玩家羁绊设置 17 后增加 5', '服务端控制台的函数存储读回'),),
+        LaunchNeeds(fixtures=(command_cases.CAT_BOND_FUNCTION,), own_world=True, autojs=()),
+        evidence=('commandLog',), manual=True),
+    'wiki-workshop-screenshot': ProbeSpec(
+        wiki_scenes.workshop_screenshot, 'gui', '猫之瞳铁砧、附魔台和砂轮截图',
+        (Check('workshop-screens', '三个独立工作台的界面类型', 'UI Kit 的实际 Screen 回执'),),
+        LaunchNeeds(WITH_CLIENT, wiki_scenes.WORKSHOP_FIXTURES, own_world=True), asset=True),
+    'wiki-reader-screenshot': ProbeSpec(
+        wiki_scenes.scan_screenshot, 'gui', '可疑读取器范围扫描 HUD 截图',
+        (Check('scan-targets', '场景中固定坐标、物品和数量', '客户端实际范围扫描结果'),),
+        LaunchNeeds(WITH_CLIENT, wiki_scenes.SCAN_FIXTURES, own_world=True), manual=True, asset=True),
 }
 
 SUITES = {
     'core': ('runtime-artifact', 'scan-take-journal', 'journal-restart', 'panning-settlement', 'cat-player-journey'),
     'journal-catalog': ('journal-catalog-loading', 'simulation-reload'),
     'journal-ui': ('scan-take-journal', 'journal-viewport', 'ui-member-tree', 'ui-form-bodies'),
-    'all': tuple(CASES),
+    'all': tuple(name for name, spec in CASES.items() if not spec.asset and not spec.manual) + ('recipe-card-export',),
+    'assets': tuple(name for name, spec in CASES.items() if spec.asset and not spec.manual),
 }
 
-
-def sessions(selected):
+def sessions(selected, languages=('en_us',)):
     def session_key(name):
         needs = CASES[name].needs
         return name if needs.own_world else needs
@@ -119,13 +136,18 @@ def sessions(selected):
     plan = []
     for _, group in groupby(selected, session_key):
         names = list(group)
-        plan.append((CASES[names[0]].needs, names))
+        spec = CASES[names[0]]
+        if spec.asset:
+            plan.extend((replace(spec.needs, language=language), names) for language in languages)
+        else:
+            plan.append((spec.needs, names))
     return plan
 
 
 def describe_cases():
     return [
-        dict(id=name, purpose=spec.purpose, surface=spec.surface,
+        dict(id=name, purpose=spec.purpose, surface=spec.surface, manual=spec.manual, asset=spec.asset,
+             evidence=spec.evidence,
              suites=[suite for suite, members in SUITES.items() if name in members],
              checks=[dict(id=check.id, basis=check.basis, source=check.source) for check in spec.required],
              **spec.needs.describe())

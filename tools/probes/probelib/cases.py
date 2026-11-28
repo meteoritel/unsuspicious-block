@@ -1,27 +1,13 @@
 """普通函数表达核心链路，准备场景与断言保持同一层控制流。"""
 from pathlib import Path
-import hashlib
 import json
-import re
 import shutil
-import struct
 import time
-import zlib
 
 from .autojs import ProbeError
 from .runtime import digest, write_json
-from .verdicts import Verdict
-
-
-def wait_for(query, accept, timeout=45):
-    deadline = time.monotonic() + timeout
-    last = None
-    while time.monotonic() < deadline:
-        last = query()
-        if accept(last):
-            return last
-        time.sleep(.15)
-    raise ProbeError(f'等待超时，最后状态: {last}')
+from .screenshots import capture_frame
+from .verdicts import Verdict, wait_for
 
 
 class Case:
@@ -174,11 +160,9 @@ class Case:
         self.action('client', 'Probe.dismissNotifications()')
         layout = self.stable_layout()
         path = self.runtime.directory / f'{self.record["name"]}-{name}.png'
-        self.action('client', f'Probe.capture({json.dumps(str(path))})')
-        result = wait_for(lambda: self.client.evaluate('Probe.captureResult()'), lambda value: value is not None)
+        result = capture_frame(self, path)
         self.equal('截图目标 Screen', result['screen'], layout['screen'])
         self.equal('截图世界', result['dimension'], 'minecraft:overworld')
-        self.equal('PNG 原始尺寸', png_dimensions(path), [result['width'], result['height']])
         result['relative'] = path.name
         self.record['screenshots'].append(result)
         self.record.setdefault('layouts', []).append(layout)
@@ -188,14 +172,15 @@ class Case:
         if 'client' not in self.runtime.controls:
             return
         path = self.runtime.directory / f'{self.record["name"]}-failure.png'
+        phase = self.record.get('phase', 'capture')
         try:
-            self.client.evaluate(f'Probe.capture({json.dumps(str(path))})')
-            result = wait_for(lambda: self.client.evaluate('Probe.captureResult()'), lambda value: value is not None, timeout=10)
-            png_dimensions(path)
+            result = capture_frame(self, path, timeout=10)
             result.update(relative=path.name, diagnostic=True)
             self.record['screenshots'].append(result)
         except (ProbeError, OSError, ValueError) as error:
             self.record['diagnosticCaptureError'] = str(error)
+        finally:
+            self.record['phase'] = phase
 
 
 def creative_tab(case):
@@ -279,55 +264,11 @@ def creative_tab(case):
     case.record['creativeTabPageTwo'] = visible_tabs
     case.action('client', 'Probe.dismissNotifications()')
     path = case.runtime.directory / 'creative-tab.png'
-    case.action('client', f'Probe.capture({json.dumps(str(path))})')
-    capture = wait_for(lambda: case.client.evaluate('Probe.captureResult()'), lambda value: value is not None)
+    capture = capture_frame(case, path)
     case.equal('创造栏截图 Screen', capture['screen'], 'net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen')
     case.equal('截图世界', capture['dimension'], 'minecraft:overworld')
-    case.equal('PNG 原始尺寸', png_dimensions(path), [capture['width'], capture['height']])
     capture['relative'] = path.name
     case.record['screenshots'].append(capture)
-
-
-def png_dimensions(path):
-    data = path.read_bytes()
-    if data[:8] != b'\x89PNG\r\n\x1a\n':
-        raise ProbeError(f'PNG 签名无效: {path}')
-    offset, compressed, dimensions, channels, ended = 8, bytearray(), None, 0, False
-    while offset < len(data):
-        if len(data) - offset < 12:
-            raise ProbeError(f'PNG 数据截断: {path}')
-        length = struct.unpack_from('>I', data, offset)[0]
-        if offset + length + 12 > len(data):
-            raise ProbeError(f'PNG 块截断: {path}')
-        kind = data[offset + 4:offset + 8]
-        content = data[offset + 8:offset + 8 + length]
-        crc = struct.unpack_from('>I', data, offset + 8 + length)[0]
-        if zlib.crc32(kind + content) != crc:
-            raise ProbeError(f'PNG CRC 错误: {path}')
-        if kind == b'IHDR':
-            if length != 13:
-                raise ProbeError(f'PNG IHDR 无效: {path}')
-            dimensions = list(struct.unpack_from('>II', content))
-            depth, color, compression, filtering, interlace = content[8:]
-            if depth != 8 or color not in (2, 6) or (compression, filtering, interlace) != (0, 0, 0):
-                raise ProbeError(f'截图需为非交错 RGB/RGBA PNG: {path}')
-            channels = 3 if color == 2 else 4
-        if kind == b'IDAT':
-            compressed.extend(content)
-        offset += length + 12
-        if kind == b'IEND':
-            ended = True
-            break
-    if dimensions is None or min(dimensions) <= 0 or not ended:
-        raise ProbeError(f'PNG 像素无效: {path}')
-    try:
-        pixels = zlib.decompress(compressed)
-    except zlib.error as error:
-        raise ProbeError(f'PNG 像素压缩无效: {path}') from error
-    stride = dimensions[0] * channels + 1
-    if len(pixels) != dimensions[1] * stride or any(pixels[row * stride] > 4 for row in range(dimensions[1])):
-        raise ProbeError(f'PNG 像素行无效: {path}')
-    return dimensions
 
 
 def runtime_artifact(case):
@@ -338,73 +279,6 @@ def runtime_artifact(case):
     case.equal('发布 JAR 来源', str(path.parent), str(runtime.directory / 'server/mods'))
     case.check('artifact-digest', digest(path), expected['sha256'])
     case.equal('Minecraft 版本', artifact['minecraft'], runtime.launch['minecraft'])
-
-
-def recipe_card_filename(entry, variant):
-    """为探针证据生成稳定文件名，具名配方不依赖清单当前顺序。"""
-    position = int(entry['sourceIndex'] if entry['recipe'] is None else entry.get('occurrence', 0))
-    identity = json.dumps([entry['category'], entry['recipe'], position, variant], separators=(',', ':'))
-    suffix = hashlib.sha256(identity.encode()).hexdigest()[:12]
-    stem = entry['recipe'] or f"{entry['category']}-anonymous-{int(entry['sourceIndex'])}"
-    stem = re.sub(r'[^a-zA-Z0-9._-]', '_', stem)[:90].rstrip('. ')
-    return f'card-{stem}-v{variant}-{suffix}.png'
-
-
-def recipe_card_export(case):
-    """通过已装载的 JEI bridge 导出本分支筛选到的全部配方。"""
-    client = case.client
-    options = case.runtime.recipe_cards
-    output = case.runtime.directory / 'recipe-cards'
-    output.mkdir(parents=True, exist_ok=False)
-    filters = {key: options[key] for key in ('namespaces', 'categories', 'recipes')}
-    token = f'{case.record["name"]}/{case.runtime.directory.name}'
-    encoded_token = json.dumps(token)
-    encoded_filters = json.dumps(filters, ensure_ascii=False)
-    started = case.action('client', f'RecipeCards.begin({json.dumps(token)},{encoded_filters})')
-    case.equal('配方卡片扫描启动', started['state'], 'scanning')
-    state = wait_for(lambda: client.evaluate(f'RecipeCards.step({encoded_token})'),
-                     lambda value: value['state'] != 'scanning', timeout=90)
-    if state['state'] != 'ready':
-        raise ProbeError(f'配方卡片清单失败: {state}')
-    entries = []
-    for offset in range(0, int(state['total']), 64):
-        entries.extend(client.evaluate(f'RecipeCards.page({encoded_token},{offset})'))
-    case.equal('配方卡片清单分页完整', len(entries), state['total'])
-    if not entries:
-        raise AssertionError(f'配方卡片筛选结果为空: {filters}')
-
-    cards = []
-    manifest = dict(schemaVersion=1, filters=filters, scale=options['scale'],
-                    variant=options['variant'], cards=cards)
-    write_json(output / 'recipe-cards.json', manifest)
-    case.record['recipeCardManifest'] = str((output / 'recipe-cards.json').relative_to(case.runtime.directory))
-    for entry in entries:
-        index = int(entry['index'])
-        request_id = f'{token}/{index}'
-        path = output / recipe_card_filename(entry, options['variant'])
-        submit_options = dict(id=request_id, path=str(path), scale=options['scale'],
-                              variant=options['variant'], overwrite=False)
-        case.action('client', f'RecipeCards.submit({encoded_token},{index},{json.dumps(submit_options, ensure_ascii=False)})')
-        result = wait_for(lambda: client.evaluate(f'RecipeCards.status({json.dumps(request_id)})'),
-                          lambda value: value['state'] in ('done', 'failed'), timeout=60)
-        card = dict(entry, requestId=request_id, file=path.name, result=result, state=result['state'])
-        if result['state'] == 'done':
-            if not path.is_file():
-                raise ProbeError(f'配方卡片 PNG 缺失: {path}')
-            dimensions = png_dimensions(path)
-            case.equal(f'PNG 尺寸 {path.name}', dimensions, [result['width'], result['height']])
-            card['sha256'] = digest(path)
-            case.record['screenshots'].append(dict(relative=str(path.relative_to(case.runtime.directory)),
-                                                   width=dimensions[0], height=dimensions[1], recipeCard=True))
-        cards.append(card)
-        case.record.setdefault('recipeCards', []).append(card)
-        write_json(output / 'recipe-cards.json', manifest)
-        if result['state'] == 'failed':
-            raise ProbeError(f'配方卡片导出失败: {result}')
-
-    write_json(output / 'recipe-cards.json', manifest)
-    case.check('exported-files', sorted(path.name for path in output.glob('*.png')),
-               sorted(recipe_card_filename(entry, options['variant']) for entry in entries))
 
 
 def core_architecture_inventory(case):

@@ -1,6 +1,6 @@
 # 探针使用与诊断指南
 
-本指南说明项目开发阶段如何授权使用、运行与编写 NeoForge 运行时探针（AutoJS + Rhino + kit 帧末截图）。核心回归套件内部架构、用例清单与模块选跑矩阵见[核心探针](../../tools/probes/README.md)。
+本指南说明 NeoForge 探针的授权、运行与场景编写。会话架构、素材入口和选跑矩阵见[探针工具](../../tools/probes/README.md)。
 
 ## 1. 授权与工具选择
 
@@ -12,6 +12,7 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 | 探针形态 | 存放位置 | 用途与生命周期 |
 |---|---|---|
 | **核心回归探针** | [`tools/probes/`](../../tools/probes/README.md) | 覆盖主链路记账、同步、持久化与关键视口；随代码长期演进并纳入 Git |
+| **命令日志 / Wiki 素材** | [`tools/probes/`](../../tools/probes/README.md#命令日志与素材) | 数据包函数与真实玩家验证、工作台和范围扫描截图、JEI 配方卡片 |
 | **可复用专项巡检模板** | [`tools/probes/inspect_tooltips.py`](../../tools/probes/inspect_tooltips.py) | 纯检查全部物品 Tooltip 双语文案、色值、像素行宽与真实容器悬停 PNG |
 | **性能基准** | [`tools/probes/benchmark.py`](../../tools/probes/benchmark.py) | 单独采集真实负载并比较同口径原始记录 |
 | **临时诊断 / 截图探针** | 会话 `scratch/` 目录或 `.local/`（不入库） | 定向复现 UI 缺陷、切换语言截多图、排查崩溃；任务验收后随临时目录清理，勿污染 `tools/probes/` |
@@ -21,9 +22,9 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 首次在本机运行探针前完成以下步骤：
 
 1. **构建宿主 JAR 与 Manifest**：从远程 Maven 解析固定的 UI Kit 版本，运行 `./gradlew.bat build writeProbeArtifact --no-daemon` 生成 `build/probes/artifact.json`。
-2. **本地探针配置**：复制 [`config.example.json`](../../tools/probes/config.example.json) 为仓库根目录 `.local/probes.json`（已纳入 Git 忽略），填入本机 `autojsJar` 与 `rhinoJar` 绝对路径；接受 Minecraft EULA 后显式设置 `"acceptEula": true`。
+2. **本地探针配置**。复制 [`config.example.json`](../../tools/probes/config.example.json) 为 `.local/probes.json`，接受 Minecraft EULA 后设置 `"acceptEula": true`。所选用例需要 AutoJS 时，填写本机 `autojsJar` 与 `rhinoJar` 的绝对路径。
 3. **后台客户端**：Windows 在本地配置设置 `"background": true`，或命令行传入 `--background`。客户端在独立 desktop 内渲染，主桌面与系统鼠标保持原有归属；运行结果见 `manifest.json` 的 `desktop` 字段。
-4. **检查端口与配置**。所选服务端使用 `serverMcpPort`（25585）和 `gamePort`（25575）。需要客户端的会话还使用 `clientMcpPort`（25586），本轮用到的端口须互异且空闲。
+4. **检查端口与配置**。游戏服务端使用 `gamePort`，默认 25575。声明 AutoJS 的端独占对应 MCP 端口，服务端默认 25585，客户端默认 25586。选定端口须互异且空闲。
 
 快速干跑验证配置与产物配对（不启动游戏进程）：
 
@@ -45,7 +46,7 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 python tools/probes/run.py --background --suite journal-catalog
 python tools/probes/run.py --background --suite core
 
-# 使用同一发布物运行全部注册专项
+# 使用同一发布物运行自动功能回归与配方导出
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite all
 ```
 
@@ -57,11 +58,15 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 
 运行时显式选择套件或用例。修改判定前先写下业务预期、观察来源及应失败的反例。性能采样与对照的命令、范围和接入见[性能基准](../../tools/probes/README.md#性能基准)。
 
-`recipe-card-export` 在专属会话加载 JEI 与导出工具。结果位于该会话的 `recipe-cards/`，由 `probe-run.json` 关联。筛选与倍率参数见[核心探针](../../tools/probes/README.md)。
+### 选择场景和观察方式
+
+优先把固定世界搭建写入 `tools/probes/datapack/data/usb_probe/function/`，在用例中声明所需函数和夹具。世界方块、实体和命令返回可以经 stdin 执行命令后读取本轮日志。运行存储只写实际观察，业务期望留在 `Verdict` 中。`cat-bond-command` 展示真实玩家接入、运行标识和日志读回。
+
+需要读取应用状态、真实客户端输入或验证双端同步时，在相应端接入 AutoJS。发布用素材通过 `--suite assets` 或明确的用例 ID 获取，`wiki-reader-screenshot` 需要可见客户端按 F2。 [命令日志与素材](../../tools/probes/README.md#命令日志与素材)
 
 ## 4. 编写临时诊断与 GUI 截图探针
 
-当需要多语言截图、滚动手感排查或复现特定战利品表崩溃时，在会话 `scratch/` 目录编写独立 Python 诊断脚本，直接复用 [`probelib`](../../tools/probes/probelib/) 提供的 [`Runtime`](../../tools/probes/probelib/runtime.py) 与 [`Case`](../../tools/probes/probelib/cases.py)。
+需要临时排查 UI 输入或复现特定战利品表崩溃时，在会话 `.scratch/` 目录编写 Python 脚本，复用 [`Runtime`](../../tools/probes/probelib/runtime.py) 与 [`Case`](../../tools/probes/probelib/cases.py)。
 
 ### 4.1 最小脚本骨架
 
@@ -76,7 +81,7 @@ from probelib.cases import Case, wait_for
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_config
 
 needs = LaunchNeeds(WITH_CLIENT)
-config = read_config(ROOT / '.local/probes.json', needs.sides)
+config = read_config(ROOT / '.local/probes.json', needs.script_sides)
 run_dir = Path(r'<全新临时运行目录>')
 run_dir.mkdir(parents=True, exist_ok=False)
 

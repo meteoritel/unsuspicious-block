@@ -52,7 +52,7 @@ Probe.journal = function(table) {
     var player = this.player();
     var state = this.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder').getState(player);
     var logs = this.type('com.meteorite.unsuspiciousblock.core.world.JournalLogStorage').getPlayerState(this.server(), player.getUUID());
-    return this.progress(state, logs, table);
+    return this.serverJournalSnapshot(state, logs, table);
 };
 Probe.scanState = function(table) {
     var player = this.player();
@@ -99,7 +99,8 @@ Probe.prepareRestartMetadata = function(table, entry) {
     var Note = this.type('com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogNotePayload');
     var Retention = this.type('com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogRetentionPayload');
     var Action = this.type('com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogRetentionPayload$Action');
-    handler.handleUpdateNote(this.player(), new Note(this.id(table), this.type('java.util.UUID').fromString(entry), 'Probe recovery note'));
-    handler.handleUpdateRetention(this.player(), new Retention(this.id(table), Action.SET_LIMIT, 7));
+    var uuid = this.type('java.util.UUID');
+    handler.handleUpdateNote(this.player(), new Note(uuid.randomUUID(), this.id(table), uuid.fromString(entry), 'Probe recovery note'));
+    handler.handleUpdateRetention(this.player(), new Retention(uuid.randomUUID(), this.id(table), Action.SET_LIMIT, 7));
     return this.journal(table);
 };

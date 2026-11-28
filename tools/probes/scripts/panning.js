@@ -74,7 +74,7 @@ Probe.panningClientState = function() {
 };
 Probe.panningClientProgress = function() {
     var state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState').getState();
-    var snapshot = this.progress(state, null, 'unsuspiciousblock:gameplay/panning/river');
+    var snapshot = this.progress(state, 'unsuspiciousblock:gameplay/panning/river');
     return {unlocked: snapshot.unlocked, claimed: snapshot.claimed, items: snapshot.items};
 };
 Probe.panningClientLogCount = function() {

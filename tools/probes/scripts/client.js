@@ -53,8 +53,20 @@ Probe.openJournal = function() {
 };
 Probe.journal = function(table) {
     var state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState').getState();
-    var logs = this.type('com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalLogLocalStore').getState();
-    return this.progress(state, logs, table);
+    var mirror = this.journalMirror(), id = this.id(table), summary = mirror.summary(id);
+    var result = this.progress(state, table);
+    if (summary !== null) {
+        var tag = summary.toTag();
+        result.history = {retentionLimit: summary.retention(),
+            firstUnlock: {gameTime: tag.contains('first_game') ? this.longTag(tag.get('first_game')) : null,
+                dayTime: tag.contains('first_day') ? this.longTag(tag.get('first_day')) : null,
+                source: summary.firstSource() === null ? null : String(summary.firstSource().id())}};
+    }
+    if (mirror.isDisplaying(id) && String(mirror.status()) === 'READY') result.logs = this.logEntries(mirror.history());
+    return result;
+};
+Probe.journalMirror = function() {
+    return this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').log();
 };
 Probe.capture = function(path) {
     this.captureFuture = this.type('com.meteorite.meteosuikit.api.render.UiFrameCapture').capture(

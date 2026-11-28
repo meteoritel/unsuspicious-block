@@ -23,7 +23,7 @@ Probe.map = function(map) {
 };
 // SNBT long literals preserve all 64 bits across Rhino; remove only the type suffix.
 Probe.longTag = function(tag) { return String(tag.getAsString()).replace(/[lL]$/, ''); };
-Probe.progress = function(state, logs, table) {
+Probe.progress = function(state, table) {
     var progress = state.getTable(this.id(table));
     var result = {unlocked: progress !== null && progress.isUnlocked(), claimed: progress !== null && progress.isCompletionRewardClaimed(),
                   items: {}, logs: [], history: null};
@@ -36,7 +36,12 @@ Probe.progress = function(state, logs, table) {
                 unlocked: progress.isItemUnlocked(signature), count: progress.getItemCount(signature)};
         }
     }
-    var history = logs === null ? null : logs.getTable(this.id(table));
+    return result;
+};
+
+Probe.serverJournalSnapshot = function(state, logs, table) {
+    var result = this.progress(state, table);
+    var history = logs.getTable(this.id(table));
     if (history !== null) {
         var tag = history.toTag(), counts = tag.getCompound('lifetime_source_counts'), sources = {};
         var keys = counts.getAllKeys().iterator();
@@ -46,23 +51,28 @@ Probe.progress = function(state, logs, table) {
             firstUnlock: {gameTime: tag.contains('first_unlocked_game_time') ? Probe.longTag(tag.get('first_unlocked_game_time')) : null,
                 dayTime: tag.contains('first_unlocked_day_time') ? Probe.longTag(tag.get('first_unlocked_day_time')) : null,
                 source: history.getFirstUnlockLootSource() === null ? null : String(history.getFirstUnlockLootSource().id())}};
-        var iterator = history.getEntries().iterator();
-        while (iterator.hasNext()) {
-            var entry = iterator.next(), context = entry.context(), position = context.pos(), entryTag = entry.toTag();
-            var stack = null;
-            if (entry.tableStack() !== null) {
-                stack = []; var tables = entry.tableStack().iterator();
-                while (tables.hasNext()) stack.push(String(tables.next()));
-            }
-            result.logs.push({id: String(entry.entryId()), expected: this.map(entry.expectedLoot()),
-                actual: this.map(entry.actualLoot()), source: entry.lootSource() === null ? null : String(entry.lootSource().id()),
-                context: {dimension: String(context.dimensionId()), block: context.sourceBlockId() === null ? null : String(context.sourceBlockId()),
-                    structure: context.structureId() === null ? null : String(context.structureId()), biome: String(context.biomeId()),
-                    pos: [position.getX(), position.getY(), position.getZ()]},
-                created: {gameTime: Probe.longTag(entryTag.get('created_game_time')), dayTime: Probe.longTag(entryTag.get('created_day_time'))},
-                updated: {gameTime: Probe.longTag(entryTag.get('last_updated_game_time')), dayTime: Probe.longTag(entryTag.get('last_updated_day_time'))},
-                note: String(entry.note()), tableStack: stack});
+        result.logs = this.logEntries(history.getEntries());
+    }
+    return result;
+};
+
+Probe.logEntries = function(entries) {
+    var result = [], iterator = entries.iterator();
+    while (iterator.hasNext()) {
+        var entry = iterator.next(), context = entry.context(), position = context.pos(), entryTag = entry.toTag();
+        var stack = null;
+        if (entry.tableStack() !== null) {
+            stack = []; var tables = entry.tableStack().iterator();
+            while (tables.hasNext()) stack.push(String(tables.next()));
         }
+        result.push({id: String(entry.entryId()), expected: this.map(entry.expectedLoot()),
+            actual: this.map(entry.actualLoot()), source: entry.lootSource() === null ? null : String(entry.lootSource().id()),
+            context: {dimension: String(context.dimensionId()), block: context.sourceBlockId() === null ? null : String(context.sourceBlockId()),
+                structure: context.structureId() === null ? null : String(context.structureId()), biome: String(context.biomeId()),
+                pos: [position.getX(), position.getY(), position.getZ()]},
+            created: {gameTime: Probe.longTag(entryTag.get('created_game_time')), dayTime: Probe.longTag(entryTag.get('created_day_time'))},
+            updated: {gameTime: Probe.longTag(entryTag.get('last_updated_game_time')), dayTime: Probe.longTag(entryTag.get('last_updated_day_time'))},
+            note: String(entry.note()), tableStack: stack});
     }
     return result;
 };

@@ -5,6 +5,17 @@ import time
 from .autojs import ProbeError
 
 
+def wait_for(query, accept, timeout=45):
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        last = query()
+        if accept(last):
+            return last
+        time.sleep(.15)
+    raise ProbeError(f'等待超时，最后状态: {last}')
+
+
 @dataclass(frozen=True)
 class Check:
     id: str

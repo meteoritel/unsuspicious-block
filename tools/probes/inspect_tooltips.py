@@ -9,8 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolslib.cli import configure_console
 from toolslib.repo import repo_root
 from probelib.autojs import ProbeError
-from probelib.cases import Case, png_dimensions, wait_for
+from probelib.cases import Case, wait_for
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, read_config, write_json
+from probelib.screenshots import capture_frame
 
 DEFAULT_MAX_LINE_PX = 240
 CAT_STATES = [
@@ -18,18 +19,6 @@ CAT_STATES = [
     ('trusted', 45, 0),
     ('best_friend', 100, 9),
 ]
-
-
-def capture_container_screenshot(case: Case, png_path: Path):
-    """在原版容器界面采帧末截图，并校验 PNG 原始尺寸。"""
-    png_path.parent.mkdir(parents=True, exist_ok=True)
-    case.action('client', 'Probe.dismissNotifications()')
-    case.client.evaluate(f'Probe.capture({json.dumps(str(png_path))})')
-    result = wait_for(lambda: case.client.evaluate('Probe.captureResult()'), lambda value: value is not None)
-    dims = png_dimensions(png_path)
-    if dims != [result['width'], result['height']]:
-        raise AssertionError(f'PNG 尺寸不一致: expected={[result["width"], result["height"]]}, actual={dims}')
-    return result
 
 
 def check_sample_issues(sample_id: str, shift: bool, cat_tag: str | None, data: dict, max_line_px: int) -> list[str]:
@@ -51,16 +40,12 @@ def run_locale(root: Path, config: dict, artifact: Path, base_dir: Path, lang: s
     """在独立全新目录运行单一语种的 Tooltip 全量检查。"""
     run_dir = (base_dir / lang).resolve()
     run_dir.mkdir(parents=True)
-    runtime = Runtime(root, run_dir, config, LaunchNeeds(WITH_CLIENT))
+    runtime = Runtime(root, run_dir, config, LaunchNeeds(WITH_CLIENT, language=lang))
     record = dict(name=f'tooltip-{lang}', phase='prepare', actions=[], assertions=[], screenshots=[])
     results = []
     warnings = []
     try:
         runtime.prepare(artifact)
-        options_file = runtime.directory / 'client/options.txt'
-        options_text = options_file.read_text(encoding='utf-8').replace('lang:en_us', f'lang:{lang}')
-        options_file.write_text(options_text, encoding='utf-8')
-
         runtime.start('server')
         script_path = root / 'tools/probes/scripts/tooltip_inspect.js'
         script = script_path.read_text(encoding='utf-8')
@@ -97,7 +82,8 @@ def run_locale(root: Path, config: dict, artifact: Path, base_dir: Path, lang: s
                         png_path = base_dir / 'screenshots' / lang / f'{sample_id}{suffix}.png'
                         case.client.evaluate(f'Probe.hoverContainerSlot({idx})')
                         wait_for(lambda: case.client.evaluate(f'Probe.isContainerSlotHovered({idx})'), bool, timeout=10)
-                        capture_container_screenshot(case, png_path)
+                        case.action('client', 'Probe.dismissNotifications()')
+                        capture_frame(case, png_path)
                         screenshot_rel = f'screenshots/{lang}/{png_path.name}'
 
                     results.append(dict(

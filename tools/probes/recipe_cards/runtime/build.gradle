@@ -6,7 +6,7 @@ plugins {
 }
 
 def host = new Properties()
-file('../../../gradle.properties').withInputStream { host.load(it) }
+file('../../../../gradle.properties').withInputStream { host.load(it) }
 group = 'com.meteorite.tools'
 version = '0.1.0'
 base { archivesName = 'usb-recipe-cards-neoforge' }

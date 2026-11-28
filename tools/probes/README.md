@@ -1,12 +1,12 @@
-# NeoForge 核心探针
+# NeoForge 探针
 
-探针用于开发阶段的本地测试，release 流程不运行探针。运行器使用独立 NeoForge 启动工程和指定构建 JAR，AutoJS 在各端主线程执行共享 JS 场景。服务端权威状态、客户端镜像与实际 PNG 分别记录；界面外观与手感由用户复核。
+探针使用独立 NeoForge 启动工程和指定构建 JAR，采集真实游戏内的命令返回、服务端状态、客户端镜像和 PNG。用例按需使用控制台日志或 AutoJS。界面外观和操作手感由用户复核。
 
 ## 本地运行
 
 Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授权范围。
 
-将[配置示例](config.example.json)复制到被忽略的 `.local/probes.json`，填写 AutoJS 与 Rhino NeoForge JAR 的绝对路径。接受 [Minecraft EULA](https://aka.ms/MinecraftEULA) 后显式设置 `acceptEula: true`，工具仅在本次隔离服务器写入 `eula=true`。可指定 `java`，默认使用独立运行工程的 Java 21 Toolchain。宿主构建从远程 Maven 解析固定的 UI Kit 版本。
+将[配置示例](config.example.json)复制到 `.local/probes.json`。接受 Minecraft EULA 后设置 `acceptEula: true`。使用 AutoJS 的用例需要 AutoJS 和 Rhino NeoForge JAR 的绝对路径，命令日志用例只需要 `acceptEula`。可指定 `java`，默认使用独立运行工程的 Java 21 Toolchain。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
 
 AutoJS 使用 `/mcp` 的 `initialize → tools/list → status → eval_js`；每端独立进程、端口和 JS 作用域。脚本使用 `Java.loadClass`，仅依赖 Rhino，无需安装 KubeJS。客户端需要可用的桌面与 OpenGL 环境。Windows 使用 `--background` 或本地配置 `background: true` 在独立 desktop 启动客户端；启动器保留原生进程所有权，不切换用户输入 desktop。服务端与 Gradle 隐藏控制台运行。游戏与 MCP 仅监听 loopback，端口须互异且空闲。
 
@@ -20,16 +20,21 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite all
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only ui-member-tree --only ui-form-bodies
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only recipe-card-export
+python tools/probes/run.py --background --artifact build/probes/artifact.json --suite assets --recipe-card-sealing-previews
+python tools/probes/run.py --artifact build/probes/artifact.json --only cat-bond-command
+python tools/probes/run.py --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
 python tools/probes/inspect_tooltips.py --background --artifact build/probes/artifact.json --lang both --shift both
 ```
 
 宿主构建和各会话串行执行。已有本次构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本次全新运行目录，目录中保存原始记录、分会话清单和派生报告。
 
-运行前用 `--list` 查看任务、套件、所需游戏端和夹具。通过 `--only` 精确选例，重复指定时自动去重并保留输入顺序。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行全部功能用例。`--validate` 校验所选运行环境并输出会话计划。原始记录保存选择来源、执行顺序及会话关联。
+运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行自动功能回归和配方导出。`--validate` 输出会话计划。
 
-`recipe-card-export` 可单独选择，也随 `--suite all` 执行。运行器按需构建 `tools/recipe_cards/runtime`，将工具 JAR 与 JEI runtime 装入对应会话的客户端。默认筛选 `unsuspiciousblock` 命名空间的 JEI 配方，使用三倍整数倍率和第一个候选材料。筛选与倍率参数见 `--help`。已有工具产物时可传 `--recipe-card-artifact tools/recipe_cards/runtime/build/artifact.json`。
+## 命令日志与素材
 
-该分支通过同一 AutoJS 客户端会话调用 JEI bridge，串行提交每张卡片，并将 PNG、`recipe-cards/recipe-cards.json`、请求状态和摘要写入运行目录；`probe-run.json` 的 `recipeCards` 与 `recipeCardManifest` 字段保存对应证据。传输超时只查询原请求，不重复提交。分支失败保留已经完成的 PNG，按探针退出码记录为业务失败或环境错误。
+- `cat-bond-command` 启动隔离服务端。看到提示后，用已安装相同宿主 Mod 的 Minecraft 1.21.1 NeoForge 客户端连接显示的地址。实际玩家进服后，运行器经 stdin 触发数据包函数并核对羁绊返回值。`commandLog` 保存本轮日志及字节位置。
+- `--suite assets` 各使用独立客户端会话生成 `en_us`、`zh_cn` 的工作台截图和配方卡片。可重复指定 `--language` 选择语言顺序。单个素材用例默认 `en_us`。工作台 PNG 记录实际 Screen、维度和像素尺寸。配方筛选及专用输入见 [JEI 配方卡片](recipe_cards/README.md)。
+- `wiki-reader-screenshot` 使用可见客户端。看到运行器提示后，在扫描 HUD 保持聚焦时按 F2。运行器收取等待阶段产生的有效 PNG。手动用例用 `--only` 选择。
 
 > **专项巡检模板**：[`inspect_tooltips.py`](inspect_tooltips.py) 配合 [`scripts/tooltip_inspect.js`](scripts/tooltip_inspect.js) 提供纯检查全部物品 Tooltip 的独立入口（支持 `--lang zh_cn|en_us|both`、`--shift up|down|both`、`--items` 与 `--no-screenshots`），输出 `tooltip-report.json` / `tooltip-report.md` 及容器槽位悬停 PNG，不拖慢日常核心回归套件。
 
@@ -42,12 +47,14 @@ flowchart TD
     Gate["专项选择与隔离会话规划"] --> Artifact["校验环境并确定发布 JAR"]
     Artifact --> Stage["独立 NeoForge 启动材料与隔离 mods"]
     Stage --> Server["专用服务器：独立存档和测试数据包"]
+    Server --> Logs["mcfunction、stdin 与服务端日志"]
     Server --> Control["AutoJS 短调用与动作结果登记"]
     Control --> Assert["核心逻辑、真实 tick 与服务器断言"]
     Control --> Client["真实客户端进入世界与正常输入"]
-    Client --> PNG["kit 帧末采集原尺寸 PNG"]
+    Client --> PNG["UI Kit 帧末 PNG 或原版 F2"]
     Client -. "可选 recipe-card-export" .-> Cards["JEI bridge 帧末导出 PNG"]
     Assert --> Record["probe-run.json 与 manifest.json"]
+    Logs --> Record
     PNG --> Record
     Cards --> Record
     Record --> Report["JUnit XML、HTML 与日志链接"]
@@ -55,9 +62,9 @@ flowchart TD
 
 `probelib/selection.py` 登记用例及启动需求。启动需求匹配的相邻用例可以共享会话，改写世界的用例使用独立会话。每个会话单独暂存所需端的启动参数、Mod 和数据包夹具。独立 ModDevGradle 工程提供 Minecraft 与 NeoForge 运行材料，宿主使用指定 JAR。会话的 `manifest.json` 记录产物、夹具摘要、进程与图形环境。
 
-`scripts/` 构造场景并读取真实业务对象。Python 场景按考古笔记、世界玩法与 UI 组织，复用 Case 编排动作、等待和截图。扫描、淘洗和猫族旅程经正常客户端输入触发，服务端读取真实结算，客户端单独读取镜像。UI 从活动布局按业务 key 或唯一语义选择器解析命中，经 Screen 和 NeoForge Hook 派发。kit 在后续完成帧采集截图，Case 校验文件格式和原始尺寸。
+`datapack/` 保存世界搭建函数和固定夹具，控制台或 JS 可调用同一函数。`scripts/` 负责读取游戏状态、操作真实客户端和检查双端同步。Python 场景复用 Case 编排动作和等待，`probelib/screenshots.py` 统一采集和校验 PNG。UI 从活动布局按业务 key 或语义选择器解析命中，经 Screen 和 NeoForge Hook 派发。
 
-`scripts/shared.js` 统一双端的业务观察：物品按完整稳定签名索引，条目保留 itemId/type/data；日志保留身份、来源、位置/维度/生物群系/结构、创建/更新时间、预期/实得、备注和 tableStack。history 为 null 表示不存在，空日志仍保留自动保留设置、终身及来源累计、首次解锁。Java long 经十进制字符串传递，Python 计算时转 int。扫描和淘洗的实物数量预期来自固定场景；日志身份差集与 lifetime 增量用于识别新结算。
+`scripts/shared.js` 统一双端的物品签名和日志条目表示。服务端保存完整历史、终身累计与来源统计。客户端从 `JournalMirror` 读取日志摘要，并在实际日志页打开后核对已同步的条目。Java long 经十进制字符串传递，Python 计算时转 int。扫描和淘洗的实物数量预期来自固定场景，日志身份差集与终身累计增量用于识别新结算。
 
 Case 负责一次场景的状态所有权：使用正式命令重置自有表，登记自有材料并在 finally 逆序清理；释放输入与采集，恢复窗口、GUI scale 和原 op 权限。表单专项使用 `usb_probe:archaeology/ui_forms`，猫族清理先移除信物再重置关系，自有实体和掉落限定在场景区域。重启场景内部保留服务端存档，外部清理通过 Runtime 当前连接执行。`Case.expect` 对业务条件只轮询读取，超时记录最后观察并产生 fail；`wait_for` 用于启动、布局和采集前置，异常归 error。
 
@@ -92,7 +99,10 @@ UI 场景位于 `probelib/ui_cases.py`，使用既有 Case 的动作记账、等
 | `core-architecture-catalog` | 专项 / server | 组合条目、内联引用、目录重建与投影结果 |
 | `merchant-trade-pool` | 专项 / server | 高权重报价与无效条目过滤 |
 | `core-architecture-storage` | 专项 / server | 商人与淘洗点旧 NBT 的一次迁移、正常停服与重启读取 |
-| `recipe-card-export` | 可选 / gui | JEI public layout、筛选清单、串行 PNG、请求状态与来源清单 |
+| `cat-bond-command` | 手动 / server | 真实玩家进入后，经储存读回固定命令的羁绊值 |
+| `wiki-workshop-screenshot` | assets / gui | 中英工作台、Tooltip 或附魔候选、UI Kit 帧末 PNG |
+| `wiki-reader-screenshot` | 手动素材 / gui | 沙地范围扫描、埋藏物实测与 F2 截图 |
+| `recipe-card-export` | assets / gui | JEI 布局、筛选清单、串行 PNG、请求状态与来源清单 |
 
 `model` 通过独立状态和显式时间调用真实 Java 规则。模拟拒绝例用未签发工具触发真实网络回执。重载后的接收检查分别投递旧代和同代的对照负载，除代次外，两份负载的表、哈希、输入键与样本标记相同。两次分别读取客户端缓存，以验证接收或丢弃。
 
