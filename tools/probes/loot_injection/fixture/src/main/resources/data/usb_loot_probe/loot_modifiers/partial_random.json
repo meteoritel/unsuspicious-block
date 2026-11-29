@@ -1,0 +1,14 @@
+{
+  "type": "usb_loot_probe:random_branches",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/partial_random"
+    }
+  ],
+  "independent": false,
+  "use_game_time": true,
+  "replacement": "minecraft:iron_ingot",
+  "alternate": "minecraft:diamond",
+  "middle": "minecraft:gold_ingot"
+}

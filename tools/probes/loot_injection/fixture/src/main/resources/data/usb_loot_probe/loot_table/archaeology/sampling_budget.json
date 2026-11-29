@@ -1,0 +1,25 @@
+{
+  "type": "minecraft:archaeology",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 1, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 2, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 4, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 8, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 16, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 32, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 64, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 128, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot", "weight": 256, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot"}
+      ],
+      "functions": [{"function": "minecraft:set_count", "count": 130}]
+    },
+    {
+      "rolls": 1,
+      "entries": [{"type": "minecraft:item", "name": "minecraft:apple"}]
+    }
+  ]
+}

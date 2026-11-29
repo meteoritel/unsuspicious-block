@@ -21,6 +21,8 @@ python tools/probes/run.py loot-injection --background --fixture `
 | --- | --- | --- |
 | `fixture.json` | `--fixture` | 加载期追加与替换、改名 GLM、同类实例参数、直接实现、条件禁用、Mixin 转换、真实抽取 |
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
+| `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
+| `sampling-budget.json` | `--fixture` | 权重状态溢出、固定预算下的完整抽样次数、同表独立精确证据 |
 | `archaion.json` | Archaion 及 AAA Particles | 真实第三方 GLM 的有效定义、raw 子表和地图区间 |
 | `artifacts.json` | Artifacts、Curios、`--datapack tools/probes/loot_injection/ordered-probability` | 非空替换、追加、循环引用、关闭饰品掉落后的概率 |
 | `artifacts-ui.json` | Artifacts、Curios、`--language zh_cn` | 真实客户端同步、概率卡片文案和截图 |
@@ -30,6 +32,8 @@ python tools/probes/run.py loot-injection --background --fixture `
 断言 JSON 用 `tables` 声明待观察的表及预期字段。每个表会校验调用位点身份唯一且带有位置。`audit` 声明规则 ID 和实现类型供探针定位。`draws` 通过 loot API 按指定种子获取返回列表，`worldDraws` 则经 mcfunction 执行服务端 `/loot` 并读取真实掉落实体。`configuration` 是隔离配置文本的替换及下一资源代次的预期结果。带 `client` 的场景通过开发运行器启动双端，`search` 用于定位截图页面。
 
 Archaion 用例可加 `--native-map tools/probes/loot_injection/archaion-map.json`。此用例使用全新普通世界，保存概率重建后的地图文件列表，再用固定种子的真实箱子确认探索地图可以生成并入档。
+
+指定 `--structure-facts minecraft:desert_pyramid` 可在全新普通世界定位真实结构，核对已加载部件的命中与缺席，并用隔离引用验证缺失起始区块时的返回值和加载状态。
 
 `python tools/probes/run.py loot-injection hosts --lootr $lootrJar` 启动双端，在同一个世界核对钓鱼场景回包、真实抽取和 Lootr 开箱记账。
 

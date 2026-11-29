@@ -3,12 +3,24 @@ Probe.lootInjection = function (tableId) {
     var worker = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
     var id = Probe.id(tableId), table = catalog.displayTable(id);
     var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
-                  status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {}};
+                  status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {}, evidence: {}};
     function describe(probability) {
         return [Number(probability.lowerBound()), Number(probability.upperBound())];
     }
     if (table !== null) {
-        table.items().forEach(function (entry) { result.items[String(entry.id())] = describe(entry.probability()); });
+        var model = 'com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$';
+        var Exact = Probe.type(model + 'Exact'), Interval = Probe.type(model + 'Interval');
+        var Sampled = Probe.type(model + 'Sampled'), Unknown = Probe.type(model + 'Unknown');
+        table.items().forEach(function (entry) {
+            var item = String(entry.id()), probability = entry.probability();
+            result.items[item] = describe(probability);
+            if (probability instanceof Sampled) {
+                result.evidence[item] = {kind: 'Sampled', hits: Number(probability.hits()), draws: Number(probability.draws())};
+            } else if (probability instanceof Exact) result.evidence[item] = {kind: 'Exact'};
+            else if (probability instanceof Interval) result.evidence[item] = {kind: 'Interval', reason: String(probability.reason())};
+            else if (probability instanceof Unknown) result.evidence[item] = {kind: 'Unknown', reason: String(probability.reason())};
+            else result.evidence[item] = {kind: 'NeedsCondition'};
+        });
         table.childTableProbabilities().forEach(function (entry) {
             result.children[String(entry.tableId())] = describe(entry.probability());
         });
@@ -33,7 +45,8 @@ Probe.lootInjection = function (tableId) {
             });
             var parameters = [];
             path.parameters().forEach(function (test) {
-                parameters.push({id: String(test.parameter().getName()), present: Boolean(test.present())});
+                parameters.push({id: String(test.parameter().getName()), present: Boolean(test.matches()),
+                                 type: test.type() === null ? null : String(test.type().getName())});
             });
             paths.push({tests: tests, parameters: parameters, operation: String(path.operation()), chance: Number(path.chance()),
                         child: path.child() === null ? null : String(path.child()),
@@ -90,6 +103,44 @@ Probe.lootInjectionTicks = function () {
     var server = Probe.server(), id = Probe.type('java.util.UUID').fromString('00000001-0000-0002-0000-000300000004');
     var entity = server.overworld().getEntity(id);
     return {server: Number(server.getTickCount()), entity: entity === null ? null : Number(entity.tickCount)};
+};
+
+Probe.lootLocationFacts = function (structureId, x, z) {
+    var level = Probe.server().overworld(), chunks = level.getChunkSource();
+    var registry = level.registryAccess().registryOrThrow(Probe.type('net.minecraft.core.registries.Registries').STRUCTURE);
+    var structure = registry.get(Probe.id(structureId));
+    var holder = registry.getHolder(registry.getId(structure)).orElseThrow();
+    var Position = Probe.type('net.minecraft.world.phys.Vec3');
+    var Block = Probe.type('net.minecraft.core.BlockPos'), Chunk = Probe.type('net.minecraft.world.level.ChunkPos');
+    var predicate = Probe.type('net.minecraft.advancements.critereon.LocationPredicate$Builder').inStructure(holder);
+    var check = Probe.type('net.minecraft.world.level.storage.loot.predicates.LocationCheck').checkLocation(predicate).build();
+    var read = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation');
+    var nearest = new Chunk(new Block(x, 0, z));
+    for (var dx = -2; dx <= 2; dx++) {
+        for (var dz = -2; dz <= 2; dz++) {
+            var startChunk = chunks.getChunkNow(nearest.x + dx, nearest.z + dz);
+            if (startChunk === null) continue;
+            var start = startChunk.getStartForStructure(structure);
+            if (start === null || !start.isValid()) continue;
+            var center = start.getPieces().getFirst().getBoundingBox().getCenter();
+            var pos = new Chunk(center), local = chunks.getChunkNow(pos.x, pos.z);
+            if (local === null) continue;
+            var present = read.test(level, Position.atCenterOf(center), check);
+            var outside = new Position(center.getX(), level.getMaxBuildHeight() + 1, center.getZ());
+            var absent = read.test(level, outside, check);
+            var missing = new Chunk(62500, -62500), key = missing.toLong();
+            var loadedBefore = chunks.getChunkNow(missing.x, missing.z) !== null;
+            local.addReferenceForStructure(structure, key);
+            try {
+                var unavailable = read.test(level, outside, check);
+                return {present: present, absent: absent, unavailable: unavailable, loadedBefore: loadedBefore,
+                        loadedAfter: chunks.getChunkNow(missing.x, missing.z) !== null};
+            } finally {
+                local.getReferencesForStructure(structure).remove(key);
+            }
+        }
+    }
+    return null;
 };
 
 Probe.lootInjectionDraw = function (tableId) {

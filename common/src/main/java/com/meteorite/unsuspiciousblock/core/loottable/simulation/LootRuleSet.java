@@ -9,6 +9,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableIds;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TablePrefix;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTarget;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTest;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
 import com.meteorite.unsuspiciousblock.platform.Services;
@@ -73,6 +77,8 @@ public final class LootRuleSet {
                 for (ResourceLocation table : tables) {
                     if (rule.scope().includes(table)) this.exact.computeIfAbsent(table, ignored -> new BitSet()).set(index);
                 }
+            } else if (indexPathTargets(rule.paths(), index)) {
+                continue;
             } else if (rule.scope().all()) {
                 this.global.set(index);
             } else {
@@ -122,6 +128,33 @@ public final class LootRuleSet {
         return result;
     }
 
+    private boolean indexPathTargets(List<LootModifierRule.Path> paths, int index) {
+        List<TableTarget> targets = new ArrayList<>();
+        for (var path : paths) {
+            if (path.chance() == 0) continue;
+            Set<ResourceLocation> ids = restrictedTables(path.conditions());
+            if (ids != null) {
+                targets.add(new TableIds(ids));
+                continue;
+            }
+            TableTarget target = null;
+            for (var test : path.tables()) {
+                if (!test.matches()) continue;
+                target = test.target();
+                if (target instanceof TableIds) break;
+            }
+            if (target == null) return false;
+            targets.add(target);
+        }
+        for (var target : targets) {
+            switch (target) {
+                case TableIds ids -> ids.ids().forEach(id -> this.exact.computeIfAbsent(id, ignored -> new BitSet()).set(index));
+                case TablePrefix prefix -> this.prefixes.computeIfAbsent(prefix.prefix(), ignored -> new BitSet()).set(index);
+            }
+        }
+        return true;
+    }
+
     /** 已证明的表集合。null 表示需要从范围索引继续判断。 */
     private @Nullable Set<ResourceLocation> restrictedTables(List<LootItemCondition> conditions) {
         Set<ResourceLocation> intersection = null;
@@ -169,9 +202,10 @@ public final class LootRuleSet {
                 captureConditions(path.conditions(), config);
                 var tests = path.tests().stream().map(LootRuleSet::inputTestKey).toList();
                 var parameters = path.parameters().stream().map(LootRuleSet::parameterTestKey).toList();
+                var tables = path.tables().stream().map(LootRuleSet::tableTestKey).toList();
                 var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
                 paths.add(path.operation() + "|" + path.chance() + "|" + path.child() + "|"
-                        + items + "|" + gates + "|" + tests + "|" + parameters + "|" + removed);
+                        + items + "|" + gates + "|" + tests + "|" + parameters + "|" + tables + "|" + removed);
             }
             return entry.id() + "|" + conditions + "|" + config + "|" + scope.requiresPlayer()
                     + "|" + required + "|" + absent + "|" + paths;
@@ -308,9 +342,12 @@ public final class LootRuleSet {
         }
         for (var test : path.parameters()) {
             String key = "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter."
-                    + (test.present() ? "present" : "absent");
+                    + (test.type() == null ? (test.matches() ? "present" : "absent")
+                    : test.matches() ? "instance" : "not_instance");
             String parameter = test.parameter().getName().toString();
-            result.add(new LootConditionInfo(rule.id(), Component.translatable(key, parameter), null,
+            Component description = test.type() == null ? Component.translatable(key, parameter)
+                    : Component.translatable(key, parameter, test.type().getSimpleName());
+            result.add(new LootConditionInfo(rule.id(), description, null,
                     ConditionTree.Kind.LEAF, List.of(), List.of(), Map.of("parameter", parameter), null,
                     new ConditionIdentity("context_parameter:" + parameterTestKey(test), true),
                     new ConditionSemantics.Unknown("context_parameter")));
@@ -323,7 +360,14 @@ public final class LootRuleSet {
     }
 
     private static String parameterTestKey(LootModifierRule.ParameterTest test) {
-        return test.present() + ":" + test.parameter().getName();
+        return test.matches() + ":" + test.parameter().getName() + (test.type() == null ? "" : ":" + test.type().getName());
+    }
+
+    private static String tableTestKey(TableTest test) {
+        return test.matches() + ":" + switch (test.target()) {
+            case TableIds ids -> "ids:" + ids.ids().stream().sorted().toList();
+            case TablePrefix prefix -> "prefix:" + prefix.prefix();
+        };
     }
 
     private static String mode(LootModifierRule.Path path) {
@@ -340,7 +384,8 @@ public final class LootRuleSet {
     }
 
     private boolean applies(LootModifierRule.Path path, ResourceLocation id) {
-        return path.chance() > 0 && path.conditions().stream().noneMatch(condition -> truth(condition, id) == Truth.FALSE);
+        return path.chance() > 0 && path.tables().stream().allMatch(test -> test.passes(id))
+                && path.conditions().stream().noneMatch(condition -> truth(condition, id) == Truth.FALSE);
     }
 
     private Optional<ResourceLocation> tableCondition(LootItemCondition condition) {

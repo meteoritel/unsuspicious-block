@@ -145,6 +145,25 @@ def save_cold_profile(runtime):
     return saved.pop().relative_to(runtime.directory).as_posix()
 
 
+def locate_structure(runtime, structure):
+    runtime.console.command(f'execute positioned 0 64 0 run locate structure {structure}')
+    location = runtime.console.wait(
+        lambda line, _: re.search(rf'{re.escape(structure)}.*?\[(-?\d+),\s*(?:-?\d+|~),\s*(-?\d+)\]', line),
+        timeout=55, description=f'定位结构 {structure}')
+    return tuple(int(part) for part in location.groups())
+
+
+def location_facts(runtime, control, structure):
+    x, z = locate_structure(runtime, structure)
+    runtime.console.command(f'forceload add {x - 32} {z - 32} {x + 32} {z + 32}')
+    actual = wait_for(lambda: control.evaluate(expression('lootLocationFacts', structure, x, z)),
+                      lambda observation: observation is not None, timeout=45)
+    expected = {'present': True, 'absent': False, 'unavailable': None, 'loadedBefore': False, 'loadedAfter': False}
+    if not contains(actual, expected):
+        raise AssertionError(f'已加载地点事实不匹配: {actual}')
+    return actual
+
+
 def native_map(runtime, control, scenario):
     def save_maps():
         runtime.console.command('save-all flush')
@@ -154,11 +173,7 @@ def native_map(runtime, control, scenario):
     structure, table = scenario['structure'], scenario['table']
     if save_maps():
         raise AssertionError('概率求值期间产生了地图存档')
-    runtime.console.command(f'execute positioned 0 64 0 run locate structure {structure}')
-    location = runtime.console.wait(
-        lambda line, _: re.search(rf'{re.escape(structure)}.*?\[(-?\d+),\s*(?:-?\d+|~),\s*(-?\d+)\]', line),
-        timeout=45, description='定位地图结构')
-    x, z = (int(part) for part in location.groups())
+    x, z = locate_structure(runtime, structure)
     y = 100
     runtime.console.command(f'forceload add {x} {z}')
     for seed in scenario['seeds']:
@@ -213,6 +228,7 @@ def parse(argv):
     parser.add_argument('--spark-seconds', type=int)
     parser.add_argument('--spark-cold', action='store_true')
     parser.add_argument('--native-map', type=Path)
+    parser.add_argument('--structure-facts', help='对指定结构验证已加载地点事实')
     parser.add_argument('--heap-gib', type=int, default=2)
     parser.add_argument('--language', default='en_us')
     args = parser.parse_args(argv)
@@ -259,9 +275,9 @@ def main(argv=None):
             datapacks=[str(source.resolve()) for source in args.datapack],
             assertions=str(args.expect.resolve()))
         server = runtime.directory / 'server'
-        if args.native_map:
+        if args.native_map or args.structure_facts:
             if args.world:
-                raise ProbeError('真实开箱地图夹具使用全新普通世界')
+                raise ProbeError('结构夹具使用全新普通世界')
             properties = server / 'server.properties'
             settings = properties.read_text(encoding='utf-8').replace('level-type=minecraft:flat', 'level-type=minecraft:normal')
             properties.write_text(settings, encoding='utf-8')
@@ -315,6 +331,8 @@ def main(argv=None):
             result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
         if args.native_map:
             result['nativeMap'] = native_map(runtime, control, json.loads(args.native_map.read_text(encoding='utf-8')))
+        if args.structure_facts:
+            result['locationFacts'] = location_facts(runtime, control, args.structure_facts)
         result['passed'] = True
     finally:
         result['cleanupErrors'] = runtime.close()

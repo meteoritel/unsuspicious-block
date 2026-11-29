@@ -13,6 +13,12 @@
     "usb_loot_probe:joint_empty",
     "usb_loot_probe:joint_multi_branch",
     "usb_loot_probe:joint_call_sites",
-    "usb_loot_probe:joint_replacement"
+    "usb_loot_probe:joint_replacement",
+    "usb_loot_probe:shared_random",
+    "usb_loot_probe:independent_random",
+    "usb_loot_probe:partial_random",
+    "usb_loot_probe:seeded_hit",
+    "usb_loot_probe:seeded_miss",
+    "usb_loot_probe:after_random"
   ]
 }

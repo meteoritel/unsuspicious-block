@@ -1,0 +1,31 @@
+{
+  "type": "usb_loot_probe:roll",
+  "conditions": [
+    {
+      "condition": "minecraft:any_of",
+      "terms": [
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/shared_random"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/independent_random"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/partial_random"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/seeded_hit"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/seeded_miss"
+        }
+      ]
+    }
+  ],
+  "source": "usb_loot_probe:extra/apple"
+}

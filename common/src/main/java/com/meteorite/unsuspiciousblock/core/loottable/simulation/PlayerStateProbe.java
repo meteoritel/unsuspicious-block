@@ -11,6 +11,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -25,7 +27,7 @@ import java.util.Set;
  */
 public final class PlayerStateProbe {
     private static final Set<String> READABLE_SCENARIO_TYPES = Set.of(
-            "location_check", "weather_check", "time_check", "entity_properties", "entity_scores");
+            "weather_check", "time_check", "entity_properties", "entity_scores");
 
     private PlayerStateProbe() {
     }
@@ -73,29 +75,31 @@ public final class PlayerStateProbe {
             LootConditionInfo info = option.condition();
             var source = info.source();
             String type = info.conditionType().getPath();
-            boolean readable = READABLE_SCENARIO_TYPES.contains(type)
-                    && source != null
-                    && source.getReferencedContextParams().stream().allMatch(context::hasParam);
-            if (!readable) {
+            Boolean value = source instanceof LocationCheck check
+                    ? LoadedLootLocation.test(player.serverLevel(), player.position(), check)
+                    : readCondition(info, type, context);
+            if (value == null) {
                 if (previousEnabled.contains(option.id())) {
                     desired.add(option.id());
                 }
                 notes.add(note("probe_missing", info.description()));
-                continue;
-            }
-            try {
-                if (source.test(context)) {
-                    desired.add(option.id());
-                }
-            } catch (RuntimeException ignored) {
-                if (previousEnabled.contains(option.id())) {
-                    desired.add(option.id());
-                }
-                notes.add(note("probe_missing", info.description()));
+            } else if (value) {
+                desired.add(option.id());
             }
         }
         var params = new ScenarioParams(luck, tool, levels);
         return new Result(catalog.resolve(List.copyOf(desired), params).orElse(previous), List.copyOf(notes));
+    }
+
+    private static @Nullable Boolean readCondition(LootConditionInfo info, String type, LootContext context) {
+        var source = info.source();
+        if (!READABLE_SCENARIO_TYPES.contains(type) || source == null
+                || !source.getReferencedContextParams().stream().allMatch(context::hasParam)) return null;
+        try {
+            return source.test(context);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private static Component note(String key, Object... args) {

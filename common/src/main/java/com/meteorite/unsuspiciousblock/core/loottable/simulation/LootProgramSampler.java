@@ -7,8 +7,6 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.Map;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -24,7 +22,6 @@ final class LootProgramSampler {
     private final Predicate<ItemStack> enabled;
     private final Random random = new Random();
     private final Set<ResourceLocation> children = new HashSet<>();
-    private final Map<LootProgram.Table, Boolean> supported = new IdentityHashMap<>();
     private int operations = MAX_OPERATIONS;
 
     LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled) {
@@ -32,32 +29,12 @@ final class LootProgramSampler {
         this.enabled = enabled;
     }
 
-    boolean supportsProgram() {
-        return supports(this.program.root()) && this.program.modifiers().stream().allMatch(modifier ->
-                modifier.paths().stream().allMatch(path -> path.gate().known() && supports(path.child())));
-    }
-
-    private boolean supports(LootProgram.Call call) {
-        return call == null || supports(call.table());
-    }
-
-    private boolean supports(LootProgram.Table table) {
-        Boolean cached = supported.get(table);
-        if (cached != null) return cached;
-        boolean result = supports(table.functions()) && table.pools().stream().allMatch(pool -> pool.gate().known()
-                && !pool.opaque() && supports(pool.functions()) && pool.entries().stream().allMatch(this::supports));
-        supported.put(table, result);
-        return result;
-    }
-
-    private boolean supports(LootProgram.Entry entry) {
-        return entry.gate().known() && entry.mode() != LootProgram.Expansion.OPAQUE && entry.children().stream().allMatch(this::supports)
-                && entry.tickets().stream().allMatch(ticket -> supports(ticket.functions()) && supports(ticket.child()));
-    }
-
-    private boolean supports(List<LootProgram.Function> functions) {
-        return functions.stream().allMatch(function -> function.gate().known()
-                && !function.worldDependent() && !function.outcomes().isEmpty());
+    int batchSize(int requested) {
+        try {
+            return new LootSampleBudget(MAX_OPERATIONS).batchSize(this.program, requested);
+        } catch (Unavailable unavailable) {
+            return 0;
+        }
     }
 
     Roll roll() {
@@ -65,6 +42,7 @@ final class LootProgramSampler {
         List<ItemStack> items = new ArrayList<>();
         table(this.program.root(), stack -> append(items, stack, true), true);
         for (var modifier : this.program.modifiers()) {
+            double draw = -1;
             for (var path : modifier.paths()) {
                 charge();
                 boolean selected = true;
@@ -76,8 +54,16 @@ final class LootProgramSampler {
                     }
                 }
                 if (!selected) continue;
-                if (passes(path.gate())) apply(path, items);
-                break;
+                if (path.gate().chance() == 1) {
+                    apply(path, items);
+                    break;
+                }
+                if (draw < 0) draw = random.nextDouble();
+                if (draw < path.gate().chance()) {
+                    apply(path, items);
+                    break;
+                }
+                draw -= path.gate().chance();
             }
         }
         return new Roll(items, Set.copyOf(this.children));

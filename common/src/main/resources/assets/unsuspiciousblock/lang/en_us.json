@@ -1044,6 +1044,8 @@
   "screen.unsuspiciousblock.archaeology_journal.condition.world_fact": "World location and progression",
   "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.present": "Loot context provides %s",
   "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.absent": "Loot context omits %s",
+  "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.instance": "Loot context provides %s of type %s",
+  "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.not_instance": "Loot context has no %s of type %s",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.empty": "The previous drop list is empty",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.nonempty": "The previous drop list has entries",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.contains": "Previous drops contain %s",

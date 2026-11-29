@@ -82,7 +82,18 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         }
     }
 
-    record Outcome(double chance, UnaryOperator<ItemStack> transform) {}
+    record Outcome(double chance, UnaryOperator<ItemStack> transform, CountEffect count) {
+        Outcome(double chance, UnaryOperator<ItemStack> transform) {
+            this(chance, transform, new CountEffect(true, 0));
+        }
+    }
+
+    record CountEffect(boolean add, int value) {
+        int upperBound(int incoming) {
+            return (int) Math.clamp((add ? (long) incoming : 0) + (add ? Math.max(value, 0) : value),
+                    0, Integer.MAX_VALUE);
+        }
+    }
 
     record Modifier(ResourceLocation id, List<Effect> paths) {
         boolean readsList() {

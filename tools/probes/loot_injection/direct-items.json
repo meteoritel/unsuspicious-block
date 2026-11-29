@@ -25,7 +25,6 @@
       ]
     },
     "usb_probability:archaeology/independent": {
-      "rules": [{"id": "usb_probability:independent", "operation": "APPEND_INDEPENDENT_ITEMS", "child": null}],
       "items": {
         "minecraft:apple": [1, 1],
         "flame_chase_artifacts:lucky_star": [0.109375, 0.109375],

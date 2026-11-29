@@ -1,0 +1,14 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/sampling_budget": {
+      "items": {
+        "minecraft:apple": [1, 1],
+        "minecraft:gold_ingot": [1, 1]
+      },
+      "evidence": {
+        "minecraft:apple": {"kind": "Exact"},
+        "minecraft:gold_ingot": {"kind": "Sampled"}
+      }
+    }
+  }
+}

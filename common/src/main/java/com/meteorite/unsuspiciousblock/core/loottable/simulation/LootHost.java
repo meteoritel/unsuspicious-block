@@ -4,6 +4,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -33,9 +35,20 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
     }
 
     Gate test(LootModifierRule.ParameterTest test) {
-        boolean present = test.present();
-        if (!mightProvide(test.parameter())) return present ? Gate.NEVER : Gate.ALWAYS;
-        if (provides(test.parameter())) return present ? Gate.ALWAYS : Gate.NEVER;
+        if (!mightProvide(test.parameter())) return test.matches() ? Gate.NEVER : Gate.ALWAYS;
+        if (test.type() == null && provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;
+        if (test.type() != null && test.parameter() == LootContextParams.THIS_ENTITY) {
+            Class<?> type = switch (actor) {
+                case PLAYER -> ServerPlayer.class;
+                case FISHING_HOOK -> FishingHook.class;
+                case OTHER, UNRESOLVED -> null;
+            };
+            if (type != null && test.type().isAssignableFrom(type)) {
+                if (provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;
+            } else if (type != null && !test.type().isInterface() && !type.isAssignableFrom(test.type())) {
+                return test.matches() ? Gate.NEVER : Gate.ALWAYS;
+            }
+        }
         return new Gate(1, UnknownReason.WORLD_FACT);
     }
 

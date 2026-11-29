@@ -1044,6 +1044,8 @@
   "screen.unsuspiciousblock.archaeology_journal.condition.world_fact": "生成地点与世界进度",
   "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.present": "抽取上下文提供 %s",
   "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.absent": "抽取上下文缺少 %s",
+  "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.instance": "抽取上下文提供 %s，类型为 %s",
+  "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.not_instance": "抽取上下文没有类型为 %2$s 的 %1$s",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.empty": "前序掉落列表为空",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.nonempty": "前序掉落列表有条目",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.contains": "前序掉落包含 %s",

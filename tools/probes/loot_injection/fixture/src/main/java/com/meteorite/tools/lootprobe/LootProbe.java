@@ -31,6 +31,8 @@ public final class LootProbe {
         modifiers.register("fill_empty", () -> FillEmpty.CODEC);
         modifiers.register("observed_multi_branch", () -> ObservedMultiBranch.CODEC);
         modifiers.register("observed_replacement", () -> ObservedReplacement.CODEC);
+        modifiers.register("random_branches", () -> RandomBranches.CODEC);
+        modifiers.register("seeded_selection", () -> SeededSelection.CODEC);
         modifiers.register(bus);
         NeoForge.EVENT_BUS.addListener(this::loaded);
     }

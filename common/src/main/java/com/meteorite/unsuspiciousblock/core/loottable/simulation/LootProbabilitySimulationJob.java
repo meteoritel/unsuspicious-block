@@ -93,7 +93,8 @@ final class LootProbabilitySimulationJob {
         var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
         var compiler = new LootProgramCompiler(this.level, profile, host, tables, rules);
         LootProgram program = compiler.compile(this.tableId);
-        this.diagnostics = program.modifiers().stream().filter(rule -> rule.paths().stream().anyMatch(path -> !path.gate().known()))
+        this.diagnostics = program.modifiers().stream().filter(rule -> rule.paths().stream()
+                        .anyMatch(path -> !path.gate().known() || path.operation().opaque()))
                 .map(rule -> rule.id().toString()).collect(Collectors.joining("|"));
         if (this.diagnostics.isEmpty()) this.diagnostics = "compiled";
         else this.diagnostics = "unsupported=" + this.diagnostics;
@@ -156,12 +157,13 @@ final class LootProbabilitySimulationJob {
                                                 SimulationMeasurement partial,
                                                 Function<ItemStack, LootResultSignature> match) {
         var sampler = new LootProgramSampler(program, enabled);
-        if (!sampler.supportsProgram()) return partial;
+        int draws = sampler.batchSize(SAMPLE_BUDGET);
+        if (draws == 0) return partial;
         Map<String, Integer> hits = new HashMap<>();
         Map<ResourceLocation, Integer> childHits = new HashMap<>();
         Map<String, LootResultSignature> discovered = new LinkedHashMap<>(partial.discoveredSignatures());
         try {
-            for (int sample = 0; sample < SAMPLE_BUDGET; sample++) {
+            for (int sample = 0; sample < draws; sample++) {
                 var roll = sampler.roll();
                 Set<String> seen = new HashSet<>();
                 for (ItemStack stack : roll.items()) {
@@ -176,7 +178,6 @@ final class LootProbabilitySimulationJob {
         } catch (LootProgramSampler.Unavailable unavailable) {
             return partial;
         }
-        int draws = SAMPLE_BUDGET;
         Map<String, Evidence> items = new LinkedHashMap<>(partial.itemProbabilities());
         items.replaceAll((key, value) -> exhausted(value)
                 ? new Probability.Sampled(hits.getOrDefault(key, 0), draws) : value);

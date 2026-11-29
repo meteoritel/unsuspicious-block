@@ -1,0 +1,12 @@
+{
+  "type": "usb_loot_probe:seeded_selection",
+  "conditions": [],
+  "tables": ["usb_loot_probe:archaeology/seeded_miss"],
+  "seed": 0,
+  "threshold": 0.5,
+  "candidates": [
+    "minecraft:diamond",
+    "minecraft:emerald",
+    "minecraft:gold_ingot"
+  ]
+}

@@ -167,9 +167,11 @@ classDiagram
 
 NeoForge 的通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 读取控制流。支持生效条件字段、同上下文 raw 子表追加、非空替换、确定物品追加及逐件独立抽签。字段绑定只读取已证明参与路径的值，子表入口来自确实执行的抽取调用。修改器按精确表 ID、路径前缀和全局范围索引，求值仍保持活跃顺序。代码来源无法确认的规则保留未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
-通用 GLM 编译器提取互斥路径，识别前序列表的空判断、物品类型匹配以及 `LootContext.hasParam` 的存在性判断。`LootHost` 绑定可确定的参数条件，其余参数条件产生带原因的概率证据。列表条件可与追加、清空、过滤和子表非空替换组合。场景页从规则路径读取这些条件。 [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java)
+通用 GLM 编译器提取互斥路径，识别前序列表的空判断、物品类型匹配、上下文参数的存在性及类型测试。`LootHost` 用代表宿主提供的参数和角色信息绑定条件，需要现场事实时产生带原因的概率证据。列表读取可与追加、清空、过滤和子表非空替换组合。随机路径与局部未知效果按同一份前序列表求值，场景页从规则路径读取条件。 [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
-精确求值从目标签名、来源及入口逆向推导列表观测，通过同一加权池计算所需的并集概率。子表入口观察子表回调送入父表函数前的非空产物。替换与过滤更新存活物品的来源，保留已发生的入口事件。抽样达到预定次数后发布结果，预算中断时沿用已有概率证据。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
+精确求值从目标签名、来源及入口逆向推导列表观测，通过同一加权池计算所需的并集概率。子表入口观察子表回调送入父表函数前的非空产物。替换与过滤更新存活物品的来源，保留已发生的入口事件。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
+
+笔记读取玩家当前状态时，地点条件使用玩家服务端坐标和条件偏移。结构部件查询读取已加载的区块引用和起始区块。缺少所需的区块或条件涉及方块实体 NBT 时，未取得的结果保留原勾选状态。 [地点读取](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LoadedLootLocation.java)
 
 ### 6.2 自定义条件 (`unsuspiciousblock:tool_enchantment`)
 

@@ -1,0 +1,140 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/shared_random": {
+      "itemIds": ["minecraft:apple", "minecraft:gold_ingot", "minecraft:iron_ingot", "minecraft:stone"],
+      "items": {
+        "minecraft:stone": [
+          0.75,
+          0.75
+        ],
+        "minecraft:iron_ingot": [
+          0.25,
+          0.25
+        ],
+        "minecraft:gold_ingot": [
+          0.5,
+          0.5
+        ],
+        "minecraft:apple": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/independent_random": {
+      "items": {
+        "minecraft:stone": [
+          0.8125,
+          0.8125
+        ],
+        "minecraft:iron_ingot": [
+          0.1875,
+          0.1875
+        ],
+        "minecraft:diamond": [
+          0.0625,
+          0.0625
+        ],
+        "minecraft:gold_ingot": [
+          0.5,
+          0.5
+        ],
+        "minecraft:apple": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/partial_random": {
+      "items": {
+        "minecraft:stone": [0.25, 0.75],
+        "minecraft:iron_ingot": [0.25, 0.75],
+        "minecraft:apple": [1, 1]
+      }
+    },
+    "usb_loot_probe:archaeology/seeded_hit": {
+      "itemIds": ["minecraft:apple", "minecraft:emerald", "minecraft:stone"],
+      "rules": [
+        {
+          "id": "usb_loot_probe:seeded_hit",
+          "operation": "REPLACE",
+          "paths": [{
+            "parameters": [
+              {"id": "minecraft:origin", "present": true, "type": null},
+              {"id": "minecraft:damage_source", "present": false, "type": null},
+              {"id": "minecraft:this_entity", "present": false, "type": "net.minecraft.world.entity.projectile.FishingHook"}
+            ]
+          }]
+        },
+        {
+          "id": "usb_loot_probe:after_random",
+          "operation": "APPEND_RAW_TABLE"
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          0,
+          0
+        ],
+        "minecraft:emerald": [
+          1,
+          1
+        ],
+        "minecraft:apple": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/outside_prefix": {
+      "rules": [],
+      "itemIds": ["minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/seeded_miss": {
+      "itemIds": ["minecraft:apple", "minecraft:stone"],
+      "rules": [
+        {
+          "id": "usb_loot_probe:after_random",
+          "operation": "APPEND_RAW_TABLE"
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          1,
+          1
+        ],
+        "minecraft:apple": [
+          1,
+          1
+        ]
+      }
+    }
+  },
+  "client": {
+    "usb_loot_probe:archaeology/shared_random": {
+      "search": "shared_random",
+      "items": {
+        "minecraft:iron_ingot": {"state": "EXACT", "card": "25%"},
+        "minecraft:stone": {"state": "EXACT", "card": "75%"}
+      }
+    },
+    "usb_loot_probe:archaeology/independent_random": {
+      "items": {
+        "minecraft:iron_ingot": {"state": "EXACT", "card": "18.8%"},
+        "minecraft:diamond": {"state": "EXACT", "card": "6.25%"}
+      }
+    }
+  },
+  "worldDraws": {
+    "usb_loot_probe:archaeology/seeded_hit": [
+      "minecraft:apple:1",
+      "minecraft:emerald:1"
+    ],
+    "usb_loot_probe:archaeology/outside_prefix": ["minecraft:stone:1"],
+    "usb_loot_probe:archaeology/seeded_miss": [
+      "minecraft:apple:1",
+      "minecraft:stone:1"
+    ]
+  }
+}

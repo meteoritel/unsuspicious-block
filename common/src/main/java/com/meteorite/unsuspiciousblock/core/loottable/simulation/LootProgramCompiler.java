@@ -102,6 +102,7 @@ final class LootProgramCompiler {
             List<LootProgram.Effect> paths = new ArrayList<>(rule.paths().size());
             for (int index = 0; index < rule.paths().size(); index++) {
                 var path = rule.paths().get(index);
+                if (path.tables().stream().anyMatch(test -> !test.passes(id))) continue;
                 var operation = path.operation();
                 boolean independent = operation == Operation.APPEND_INDEPENDENT_ITEMS;
                 this.queriedTable = id;
@@ -114,7 +115,6 @@ final class LootProgramCompiler {
                     if (!host.origin()) continue;
                     gate = gate.and(new Gate(1, UnknownReason.WORLD_FACT));
                 }
-                if (operation == Operation.UNKNOWN || operation == Operation.OPAQUE_APPEND) gate = gate.and(Gate.OPAQUE);
                 if (operation == Operation.APPEND_FRESH_RAW_TABLE) this.queriedTable = initialQuery;
                 LootProgram.Call child = path.child() == null ? null
                         : new LootProgram.Call(indexed.call(id, index), namedTable(path.child(), 0));
@@ -230,11 +230,17 @@ final class LootProgramCompiler {
         if (type == SetItemCountFunction.class) {
             var count = (SetItemCountFunction) function;
             boolean add = count.add;
-            return new LootProgram.Function(gate, integers(count.value).entrySet().stream().map(entry ->
+            Map<Integer, Double> values;
+            try {
+                values = integers(count.value);
+            } catch (UnsupportedRule exception) {
+                return new LootProgram.Function(gate, List.of(), false, Items.AIR);
+            }
+            return new LootProgram.Function(gate, values.entrySet().stream().map(entry ->
                     new LootProgram.Outcome(entry.getValue(), stack -> {
                         stack.setCount((add ? stack.getCount() : 0) + entry.getKey());
                         return stack;
-                    })).toList());
+                    }, new LootProgram.CountEffect(add, entry.getKey()))).toList());
         }
         if (type == SetNameFunction.class && ((SetNameFunction) function).resolutionContext.isEmpty()) {
             var name = (SetNameFunction) function;

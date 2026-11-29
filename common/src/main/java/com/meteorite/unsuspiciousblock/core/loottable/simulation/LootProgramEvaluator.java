@@ -59,7 +59,7 @@ final class LootProgramEvaluator {
                     .anyMatch(path -> path.removedItem() != null);
             Vector result = table(program.root(), new TableUse(List.of(), true, true, null));
             for (var modifier : program.modifiers()) {
-                for (var path : modifier.paths()) result = modify(result, path);
+                result = modify(result, modifier);
             }
             if (collectSignatureItems || program.modifiers().stream().anyMatch(LootProgram.Modifier::readsList)) {
                 result = projectListReads(program, result);
@@ -70,17 +70,42 @@ final class LootProgramEvaluator {
         }
     }
 
-    private Vector modify(Vector old, LootProgram.Effect rule) {
-        Gate gate = rule.gate();
+    private Vector modify(Vector before, LootProgram.Modifier modifier) {
+        var paths = modifier.paths();
+        if (paths.size() == 1) return modify(before, paths.getFirst(), paths.getFirst().gate());
+        if (paths.stream().allMatch(path -> path.tests().isEmpty() && path.gate().known())) {
+            Vector result = Vector.ZERO;
+            double unchanged = 1;
+            for (var path : paths) {
+                double mass = path.gate().chance();
+                result = result.plus(modify(before, path, Gate.ALWAYS).scale(mass));
+                unchanged -= mass;
+            }
+            return result.plus(before.scale(Math.max(0, unchanged)));
+        }
+        // 互斥效果必须比较同一份前序列表，缺少联合证据时取各臂包络。
+        Vector result = before;
+        for (var path : paths) {
+            var changed = modify(before, path, Gate.ALWAYS);
+            result = result.combine(changed, (first, second) -> first.equals(second) ? first
+                    : first.envelope(second, first.reason() != null ? first.reason()
+                            : second.reason() != null ? second.reason() : UnknownReason.UNSUPPORTED_EXECUTION));
+        }
+        return result;
+    }
+
+    private Vector modify(Vector old, LootProgram.Effect rule, Gate gate) {
         if (!rule.tests().isEmpty()) {
             gate = new Gate(gate.chance(), gate.known() ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason());
         }
         if (rule.removedItem() != null) return remove(old, rule.removedItem(), gate);
         if (rule.operation() == LootModifierRule.Operation.UNKNOWN) {
-            return old.replaceItems(new Vector(Map.of(), Bounds.unknown(gate.reason()), Bounds.ZERO), gate, false);
+            UnknownReason reason = gate.known() ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason();
+            return old.replaceItems(new Vector(Map.of(), Bounds.unknown(reason), Bounds.ZERO), gate, false);
         }
         if (rule.operation() == LootModifierRule.Operation.OPAQUE_APPEND) {
-            var change = new Vector(Map.of(), Bounds.unknown(gate.reason()), Bounds.ZERO);
+            UnknownReason reason = gate.known() ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason();
+            var change = new Vector(Map.of(), Bounds.unknown(reason), Bounds.ZERO);
             return old.unionConservative(change.scale(gate.chance()));
         }
         Vector extra = generated(rule);
@@ -172,7 +197,12 @@ final class LootProgramEvaluator {
             if (pool.gate().chance() == 0) continue;
             charge(1);
             var current = use.withFunctions(join(pool.functions(), outer));
-            Vector perRoll = pool(pool, current);
+            Vector perRoll;
+            try {
+                perRoll = pool(pool, current);
+            } catch (StateLimit exceeded) {
+                perRoll = Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
+            }
             Vector repeated = perRoll.map(value -> value.repeat(pool.rolls()));
             if (pool.opaque()) repeated = repeated.possible(UnknownReason.UNSUPPORTED_EXECUTION);
             Vector gated = repeated.gate(pool.gate());
@@ -217,7 +247,7 @@ final class LootProgramEvaluator {
                     charge(before.size() + branch.hits().size() + 1);
                     long weight = state.getKey() + branch.state().weight();
                     accumulate(next.computeIfAbsent(weight, ignored -> new Mass()), state.getValue().chance, before, branch);
-                    if (next.size() > MAX_WEIGHT_STATES) throw new BudgetExceeded();
+                    if (next.size() > MAX_WEIGHT_STATES) throw new StateLimit();
                 }
             }
             states = next;
@@ -294,7 +324,7 @@ final class LootProgramEvaluator {
                     charge(branch.hits().size() + outcome.hits().size() + 1);
                     var combined = new State(state.weight() + outcome.state().weight(), outcome.state().success());
                     accumulate(next.computeIfAbsent(combined, ignored -> new Mass()), branch.chance(), branch.hits(), outcome);
-                    if (next.size() > MAX_WEIGHT_STATES) throw new BudgetExceeded();
+                    if (next.size() > MAX_WEIGHT_STATES) throw new StateLimit();
                 }
             }
             branches = next.entrySet().stream().map(value -> new Branch(value.getKey(), value.getValue().chance,
@@ -638,4 +668,6 @@ final class LootProgramEvaluator {
     }
 
     private static final class BudgetExceeded extends RuntimeException {}
+
+    private static final class StateLimit extends RuntimeException {}
 }
