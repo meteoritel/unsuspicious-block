@@ -14,16 +14,25 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationCompositeConditionAccess;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import net.minecraft.advancements.critereon.BlockPredicate;
 import net.minecraft.advancements.critereon.DamageSourcePredicate;
+import net.minecraft.advancements.critereon.EntityEquipmentPredicate;
+import net.minecraft.advancements.critereon.EntityFlagsPredicate;
 import net.minecraft.advancements.critereon.EntityPredicate;
 import net.minecraft.advancements.critereon.EntitySubPredicate;
 import net.minecraft.advancements.critereon.EntityTypePredicate;
 import net.minecraft.advancements.critereon.FishingHookPredicate;
+import net.minecraft.advancements.critereon.FluidPredicate;
+import net.minecraft.advancements.critereon.ItemDamagePredicate;
 import net.minecraft.advancements.critereon.ItemPredicate;
 import net.minecraft.advancements.critereon.ItemEnchantmentsPredicate;
 import net.minecraft.advancements.critereon.EnchantmentPredicate;
+import net.minecraft.advancements.critereon.LightPredicate;
 import net.minecraft.advancements.critereon.LocationPredicate;
 import net.minecraft.advancements.critereon.MinMaxBounds;
+import net.minecraft.advancements.critereon.MobEffectsPredicate;
+import net.minecraft.advancements.critereon.RaiderPredicate;
+import net.minecraft.advancements.critereon.SlimePredicate;
 import net.minecraft.advancements.critereon.StatePropertiesPredicate;
 import net.minecraft.advancements.critereon.TagPredicate;
 import net.minecraft.core.BlockPos;
@@ -31,15 +40,13 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageType;
+import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.LevelBasedValue;
-import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.storage.loot.IntRange;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
@@ -251,6 +258,9 @@ public final class LootConditionHandlers {
     }
 
     private static final ThreadLocal<DynamicOps<JsonElement>> ANALYSIS_OPS = new ThreadLocal<>();
+    private static final ThreadLocal<Set<ResourceLocation>> ACTIVE_REFERENCES = ThreadLocal.withInitial(LinkedHashSet::new);
+    private static final int MAX_REFERENCE_DEPTH = 4;
+    private static final int MAX_ENTITY_PREDICATE_DEPTH = 2;
 
     /**
      * 同一次递归分析共用解析时的注册表上下文，离开后恢复外层上下文。
@@ -428,65 +438,80 @@ public final class LootConditionHandlers {
         return BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
     }
 
-    // 将 Component 列表拼成逗号分隔文本，保留每个元素自己的本地化信息
-    private static Component joinComponents(List<Component> components) {
-        if (components.isEmpty()) {
-            return Component.empty();
-        }
-        MutableComponent result = Component.empty().append(components.getFirst());
-        for (int i = 1; i < components.size(); i++) {
-            result.append(", ").append(components.get(i));
-        }
-        return result;
-    }
-
-    // 用原版 Codec 提取 IntRange 的常量边界；动态 NumberProvider 回落为紧凑 JSON，
-    // 并由 lossy 告知调用方"这一行没把约束说全"
+    // 用原版 Codec 提取 IntRange 的常量边界；动态 NumberProvider 转为玩家可读提示，不暴露原始 JSON
     private static RangeDescription describeRange(IntRange range) {
         JsonElement encoded = IntRange.CODEC.encodeStart(JsonOps.INSTANCE, range).result().orElse(null);
         if (encoded == null) {
-            return new RangeDescription("?", true);
+            return new RangeDescription("?", true, null, null);
         }
         if (encoded.isJsonPrimitive()) {
-            return new RangeDescription(encoded.getAsString(), false);
+            Long exact = asLongOrNull(encoded);
+            return new RangeDescription(encoded.getAsString(), false, exact, exact);
         }
         if (!encoded.isJsonObject()) {
-            return new RangeDescription(encoded.toString(), true);
+            return new RangeDescription("?", true, null, null);
         }
         JsonObject object = encoded.getAsJsonObject();
         JsonElement min = object.get("min");
         JsonElement max = object.get("max");
-        String minText = compactJsonValue(min);
-        String maxText = compactJsonValue(max);
+        boolean minDynamic = isDynamicJsonValue(min);
+        boolean maxDynamic = isDynamicJsonValue(max);
+        String minText = readableBoundValue(min);
+        String maxText = readableBoundValue(max);
+        Long minVal = asLongOrNull(min);
+        Long maxVal = asLongOrNull(max);
         if (min != null && max != null) {
-            return new RangeDescription(minText + " - " + maxText,
-                    isDynamicJsonValue(min) || isDynamicJsonValue(max));
+            return new RangeDescription(minText + "–" + maxText, minDynamic || maxDynamic, minVal, maxVal);
         }
         if (min != null) {
-            return new RangeDescription(">= " + minText, isDynamicJsonValue(min));
+            return new RangeDescription("≥ " + minText, minDynamic, minVal, null);
         }
         if (max != null) {
-            return new RangeDescription("<= " + maxText, isDynamicJsonValue(max));
+            return new RangeDescription("≤ " + maxText, maxDynamic, null, maxVal);
         }
         // 两端都缺失即无界，描述完整
-        return new RangeDescription("*", false);
+        return new RangeDescription("*", false, null, null);
     }
 
     private static boolean isDynamicJsonValue(@Nullable JsonElement element) {
         return element != null && !element.isJsonPrimitive();
     }
 
+    private static @Nullable Long asLongOrNull(@Nullable JsonElement element) {
+        if (element != null && element.isJsonPrimitive() && element.getAsJsonPrimitive().isNumber()) {
+            return element.getAsLong();
+        }
+        return null;
+    }
+
+    private static String readableBoundValue(@Nullable JsonElement element) {
+        if (element == null) {
+            return "?";
+        }
+        if (!element.isJsonPrimitive()) {
+            return "?";
+        }
+        if (element.getAsJsonPrimitive().isNumber()) {
+            try {
+                return new BigDecimal(element.getAsString()).stripTrailingZeros().toPlainString();
+            } catch (NumberFormatException ignored) {
+                return element.getAsString();
+            }
+        }
+        return element.getAsString();
+    }
+
     /**
-     * IntRange 的文本描述，以及该描述是否回落到机器可读 JSON（即没说全）。
+     * IntRange 的文本描述、是否含动态边界，以及可选的常量整数上下界。
      */
-    private record RangeDescription(String text, boolean lossy) {
+    private record RangeDescription(String text, boolean lossy, @Nullable Long min, @Nullable Long max) {
     }
 
     private static String compactJsonValue(@Nullable JsonElement element) {
         if (element == null) {
             return "?";
         }
-        return element.isJsonPrimitive() ? element.getAsString() : element.toString();
+        return element.isJsonPrimitive() ? element.getAsString() : "?";
     }
 
     private static String describeStateProperties(StatePropertiesPredicate properties) {
@@ -532,7 +557,7 @@ public final class LootConditionHandlers {
     // ==================== 通用简单描述 handler 工厂 ====================
 
     /**
-     * 展示 value_check 的范围和数值提供器类型；动态提供器参数仍保留。
+     * 展示 value_check 的范围和数值提供器类型；动态提供器以友好名称呈现，不暴露内部类型 ID。
      */
     private static final class ValueCheckHandler implements LootConditionHandler {
         @Override
@@ -542,13 +567,12 @@ public final class LootConditionHandlers {
             }
             RangeDescription describedRange = describeRange(range);
             JsonElement encoded = NumberProviders.CODEC.encodeStart(JsonOps.INSTANCE, provider).result().orElse(null);
-            String providerType = provider instanceof ConstantValue(float value)
-                    ? Float.toString(value)
-                    : encoded != null && encoded.isJsonObject() && encoded.getAsJsonObject().has("type")
-                    ? compactJsonValue(encoded.getAsJsonObject().get("type")) : "?";
+            Component providerLabel = provider instanceof ConstantValue(float value)
+                    ? Component.literal(new BigDecimal(Float.toString(value)).stripTrailingZeros().toPlainString())
+                    : LootReadableFormat.numberProviderLabel(encoded);
             LootConditionInfo info = new LootConditionInfo(keyOf(condition),
                     Component.translatable(I18N_PREFIX + "value_check_detail",
-                            describedRange.text(), providerType), null);
+                            describedRange.text(), providerLabel), null);
             return describedRange.lossy() || !(provider instanceof ConstantValue) ? partial(info) : info;
         }
 
@@ -656,7 +680,7 @@ public final class LootConditionHandlers {
     // ==================== 类别 A：概率型条件 ====================
 
     /**
-     * 处理 random_chance：只在能读出确定数值时展示比例，其余形态一律承认"动态"，不编造百分比。
+     * 处理 random_chance：精确保留声明的小数百分比，其余动态形态明确说明“动态”。
      * <p>
      * uniform 两端都是常量时可以完整给出区间；只有一端是常量时另一端写 {@code ?} 并标记有保留。
      */
@@ -668,7 +692,8 @@ public final class LootConditionHandlers {
                     : null;
             if (provider instanceof ConstantValue(float value)) {
                 return new LootConditionInfo(keyOf(condition),
-                        Component.translatable(I18N_PREFIX + "random_chance", Math.round(value * 100)),
+                        Component.translatable(I18N_PREFIX + "random_chance",
+                                LootReadableFormat.exactPercentNumber(value)),
                         value)
                         .withMetadata(DeclaredChance.MIN_KEY,
                                 Float.toString(value))
@@ -699,10 +724,9 @@ public final class LootConditionHandlers {
                     Component.translatable(I18N_PREFIX + "random_chance_dynamic"), null));
         }
 
-        // 与 condition.random_chance 保持同一精度口径：整数百分比
         private String percentOf(NumberProvider provider) {
             return provider instanceof ConstantValue(float value)
-                    ? Math.round(value * 100) + "%"
+                    ? ProbabilityFormat.exactPercent(value)
                     : "?";
         }
 
@@ -718,7 +742,7 @@ public final class LootConditionHandlers {
     }
 
     /**
-     * 处理 random_chance_with_enchanted_bonus：只展示基础概率，附魔加成从未展示
+     * 处理 random_chance_with_enchanted_bonus：精确展示基础概率与按附魔等级变化的概率规则。
      */
     private static final class RandomChanceWithEnchantedBonusHandler implements LootConditionHandler {
         @Override
@@ -728,16 +752,20 @@ public final class LootConditionHandlers {
             ))) {
                 return null;
             }
-            JsonElement encoded = LevelBasedValue.CODEC.encodeStart(JsonOps.INSTANCE, enchantedChance)
-                    .result().orElse(null);
-            LootConditionInfo enchanted = partial(new LootConditionInfo(keyOf(condition),
+            LootReadableFormat.FormattedValue formatted = LootReadableFormat.levelBasedChance(enchantedChance);
+            LootConditionInfo enchanted = new LootConditionInfo(keyOf(condition),
                     Component.translatable(I18N_PREFIX + "random_chance_with_enchanted_bonus_enchanted",
-                            enchantment.value().description(),
-                            encoded != null ? compactJsonValue(encoded) : "?"), null));
-            LootConditionInfo info = partial(new LootConditionInfo(keyOf(condition),
+                            enchantment.value().description(), formatted.text()), null);
+            if (formatted.partial()) {
+                enchanted = partial(enchanted);
+            }
+            LootConditionInfo info = new LootConditionInfo(keyOf(condition),
                     Component.translatable(I18N_PREFIX + "random_chance_with_enchanted_bonus",
-                            Math.round(baseChance * 100)),
-                    baseChance, List.of(enchanted)));
+                            LootReadableFormat.exactPercentNumber(baseChance)),
+                    baseChance, List.of(enchanted));
+            if (formatted.partial()) {
+                info = partial(info);
+            }
             String enchantmentId = enchantment.unwrapKey().map(key -> key.location().toString()).orElse(null);
             if (enchantmentId != null && baseChance <= 0.0F) {
                 info = info.withMetadata(ScenarioConditionEvaluator.METADATA_ENCHANTMENT, enchantmentId)
@@ -776,8 +804,12 @@ public final class LootConditionHandlers {
         }
     }
 
+    /** 谓词展开结果：可读子条件与是否存在未覆盖的高级约束。 */
+    private record PredicateDetails(List<LootConditionInfo> children, boolean partial) {
+    }
+
     /**
-     * 处理 match_tool：优先展示物品或物品标签；count / 组件谓词等未展示约束时标记有保留。
+     * 处理 match_tool：完整展开物品/标签、数量范围、附魔要求与耐久约束；仅存在未覆盖组件或子谓词时标有保留。
      */
     private static final class MatchToolHandler implements LootConditionHandler {
         @Override
@@ -788,29 +820,11 @@ public final class LootConditionHandlers {
                         Component.translatable(I18N_PREFIX + "match_tool"), null);
             }
             ItemPredicate predicate = itemPredicate.get();
-            LootConditionInfo info = describeItems(condition, predicate);
-            return hasNonItemConstraints(predicate) ? partial(info) : info;
-        }
-
-        private LootConditionInfo describeItems(LootItemCondition condition, ItemPredicate predicate) {
-            Optional<HolderSet<Item>> items = predicate.items();
-            if (items.isEmpty()) {
-                return new LootConditionInfo(keyOf(condition),
-                        Component.translatable(I18N_PREFIX + "match_tool"), null);
-            }
-            List<Component> names = new ArrayList<>();
-            items.get().unwrap().ifLeft(tag -> names.add(Component.literal("#" + tag.location())));
-            items.get().unwrap().ifRight(holders -> holders.forEach(holder ->
-                    names.add(Component.translatable(holder.value().getDescriptionId()))));
-            return new LootConditionInfo(keyOf(condition),
-                    Component.translatable(I18N_PREFIX + "match_tool_items", joinComponents(names)), null);
-        }
-
-        // 除 items 外还有 count / 组件 / 子谓词约束时，只说"需要特定工具"是有保留的
-        private boolean hasNonItemConstraints(ItemPredicate predicate) {
-            return !MinMaxBounds.Ints.ANY.equals(predicate.count())
-                    || !predicate.components().alwaysMatches()
-                    || !predicate.subPredicates().isEmpty();
+            ResourceLocation id = keyOf(condition);
+            Component head = describeItemTitle(predicate);
+            PredicateDetails details = describeItemSubConstraints(id, predicate);
+            LootConditionInfo info = new LootConditionInfo(id, head, null, details.children());
+            return details.partial() ? partial(info) : info;
         }
 
         @Override
@@ -822,6 +836,114 @@ public final class LootConditionHandlers {
         public UncertaintyLevel uncertaintyLevel() {
             return UncertaintyLevel.RUNTIME;
         }
+    }
+
+    private static Component describeItemTitle(ItemPredicate predicate) {
+        Optional<HolderSet<Item>> items = predicate.items();
+        if (items.isEmpty()) {
+            return Component.translatable(I18N_PREFIX + "match_tool");
+        }
+        return Component.translatable(I18N_PREFIX + "match_tool_items", describeItemNames(items.get()));
+    }
+
+    private static Component describeItemNames(HolderSet<Item> items) {
+        List<Component> names = new ArrayList<>();
+        items.unwrap().ifLeft(tag -> names.add(LootReadableFormat.tagDisplay("item", tag.location())));
+        items.unwrap().ifRight(holders -> holders.forEach(holder ->
+                names.add(Component.translatable(holder.value().getDescriptionId()))));
+        return LootReadableFormat.joinList(names);
+    }
+
+    private static PredicateDetails describeItemSubConstraints(ResourceLocation ownerId, ItemPredicate predicate) {
+        List<LootConditionInfo> children = new ArrayList<>();
+        boolean hasPartial = !predicate.components().alwaysMatches();
+        String countText = LootReadableFormat.intBounds(predicate.count());
+        if (countText != null) {
+            children.add(new LootConditionInfo(ownerId,
+                    Component.translatable(I18N_PREFIX + "match_tool_count", countText), null));
+        }
+        DynamicOps<JsonElement> ops = ANALYSIS_OPS.get();
+        for (var subPredicate : predicate.subPredicates().values()) {
+            if (subPredicate instanceof ItemEnchantmentsPredicate.Enchantments enchantments && ops != null) {
+                hasPartial |= appendEnchantmentRequirements(ownerId, children,
+                        ItemEnchantmentsPredicate.Enchantments.CODEC.encodeStart(ops, enchantments).result().orElse(null),
+                        ops, false);
+            } else if (subPredicate instanceof ItemEnchantmentsPredicate.StoredEnchantments stored && ops != null) {
+                hasPartial |= appendEnchantmentRequirements(ownerId, children,
+                        ItemEnchantmentsPredicate.StoredEnchantments.CODEC.encodeStart(ops, stored).result().orElse(null),
+                        ops, true);
+            } else if (subPredicate instanceof ItemDamagePredicate(var durability, var damage)) {
+                String durabilityText = LootReadableFormat.intBounds(durability);
+                if (durabilityText != null) {
+                    children.add(new LootConditionInfo(ownerId,
+                            Component.translatable(I18N_PREFIX + "match_tool_durability", durabilityText), null));
+                }
+                String damageText = LootReadableFormat.intBounds(damage);
+                if (damageText != null) {
+                    children.add(new LootConditionInfo(ownerId,
+                            Component.translatable(I18N_PREFIX + "match_tool_damage", damageText), null));
+                }
+            } else {
+                hasPartial = true;
+            }
+        }
+        return new PredicateDetails(children, hasPartial);
+    }
+
+    private static boolean appendEnchantmentRequirements(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                                         @Nullable JsonElement encoded, DynamicOps<JsonElement> ops,
+                                                         boolean stored) {
+        if (encoded == null || !encoded.isJsonArray()) {
+            return true;
+        }
+        String key = stored ? "match_tool_stored_enchantment" : "match_tool_enchantment";
+        boolean anyFailed = false;
+        for (JsonElement element : encoded.getAsJsonArray()) {
+            EnchantmentPredicate requirement = EnchantmentPredicate.CODEC.parse(ops, element).result().orElse(null);
+            if (requirement == null) {
+                anyFailed = true;
+                continue;
+            }
+            Component enchantText;
+            if (requirement.enchantments().isEmpty()) {
+                enchantText = Component.translatable(I18N_PREFIX + "match_tool_any_enchantment");
+            } else {
+                List<Component> names = new ArrayList<>();
+                requirement.enchantments().get().unwrap()
+                        .ifLeft(tag -> names.add(LootReadableFormat.tagDisplay("enchantment", tag.location())))
+                        .ifRight(holders -> holders.forEach(holder -> names.add(holder.value().description())));
+                enchantText = LootReadableFormat.joinList(names);
+            }
+            Component levelPart = formatEnchantmentBounds(requirement.level());
+            Component full = levelPart != null
+                    ? Component.empty().append(enchantText).append(" ").append(levelPart)
+                    : enchantText;
+            children.add(new LootConditionInfo(ownerId,
+                    Component.translatable(I18N_PREFIX + key, full), null));
+        }
+        return anyFailed;
+    }
+
+    private static @Nullable Component formatEnchantmentBounds(MinMaxBounds.Ints bounds) {
+        if (bounds.isAny()) {
+            return null;
+        }
+        Optional<Integer> min = bounds.min();
+        Optional<Integer> max = bounds.max();
+        if (min.isPresent() && max.isPresent()) {
+            if (min.get().equals(max.get())) {
+                return LootReadableFormat.levelDisplay(min.get());
+            }
+            return Component.empty().append(LootReadableFormat.levelDisplay(min.get()))
+                    .append("–").append(LootReadableFormat.levelDisplay(max.get()));
+        }
+        if (min.isPresent()) {
+            if (min.get() <= 1) {
+                return null;
+            }
+            return Component.literal("≥ ").append(LootReadableFormat.levelDisplay(min.get()));
+        }
+        return Component.literal("≤ ").append(LootReadableFormat.levelDisplay(max.orElse(1)));
     }
 
     /**
@@ -857,7 +979,7 @@ public final class LootConditionHandlers {
     }
 
     /**
-     * 处理 location_check：展示群系、维度和结构约束。
+     * 处理 location_check：展开群系、维度、结构、坐标范围、光照、方块、流体、天空与烟雾约束。
      */
     private static final class LocationCheckHandler implements LootConditionHandler {
         @Override
@@ -865,86 +987,15 @@ public final class LootConditionHandlers {
             if (!(condition instanceof LocationCheck(Optional<LocationPredicate> predicate, BlockPos offset))) {
                 return null;
             }
+            ResourceLocation id = keyOf(condition);
             if (predicate.isEmpty()) {
-                return new LootConditionInfo(keyOf(condition),
+                return new LootConditionInfo(id,
                         Component.translatable(I18N_PREFIX + "location_check"), null);
             }
-            LocationPredicate locPred = predicate.get();
-            List<LootConditionInfo> children = new ArrayList<>();
-            locPred.biomes().ifPresent(biomes -> {
-                List<Component> biomeNames = extractBiomeNames(biomes);
-                if (!biomeNames.isEmpty()) {
-                    children.add(new LootConditionInfo(keyOf(condition),
-                            Component.translatable(I18N_PREFIX + "location_check_biomes",
-                                    joinComponents(biomeNames)), null));
-                }
-            });
-            locPred.dimension().ifPresent(dimension -> children.add(new LootConditionInfo(keyOf(condition),
-                    Component.translatable(I18N_PREFIX + "location_check_dimension",
-                            dimension.location().getNamespace().equals("minecraft")
-                                    ? Component.translatable("dimension.minecraft." + dimension.location().getPath())
-                                    : Component.literal(dimension.location().toString())), null)));
-            locPred.structures().ifPresent(structures -> {
-                List<Component> structureNames = extractStructureNames(structures);
-                if (!structureNames.isEmpty()) {
-                    children.add(new LootConditionInfo(keyOf(condition),
-                            Component.translatable(I18N_PREFIX + "location_check_structures",
-                                    joinComponents(structureNames)), null));
-                }
-            });
-            // 以下四行只说明"有约束"，不给约束内容，因此逐行标记有保留
-            if (locPred.position().isPresent()) {
-                children.add(partial(simpleChild(condition, "location_check_position")));
-            }
-            if (!offset.equals(BlockPos.ZERO)) {
-                children.add(new LootConditionInfo(keyOf(condition),
-                        Component.translatable(I18N_PREFIX + "location_check_offset",
-                                offset.getX(), offset.getY(),
-                                offset.getZ()), null));
-            }
-            locPred.smokey().ifPresent(value -> children.add(simpleChild(condition,
-                    value ? "location_check_smokey" : "location_check_not_smokey")));
-            locPred.canSeeSky().ifPresent(value -> children.add(simpleChild(condition,
-                    value ? "location_check_can_see_sky" : "location_check_cannot_see_sky")));
-            if (locPred.light().isPresent()) {
-                children.add(partial(simpleChild(condition, "location_check_light")));
-            }
-            if (locPred.block().isPresent()) {
-                children.add(partial(simpleChild(condition, "location_check_block")));
-            }
-            if (locPred.fluid().isPresent()) {
-                children.add(partial(simpleChild(condition, "location_check_fluid")));
-            }
-            return new LootConditionInfo(keyOf(condition),
-                    Component.translatable(I18N_PREFIX + "location_check"), null, children);
-        }
-
-        private LootConditionInfo simpleChild(LootItemCondition condition, String key) {
-            return new LootConditionInfo(keyOf(condition), Component.translatable(I18N_PREFIX + key), null);
-        }
-
-        private List<Component> extractBiomeNames(HolderSet<Biome> biomeSet) {
-            List<Component> names = new ArrayList<>();
-            biomeSet.unwrap().ifLeft(tag -> {
-                // 标签引用
-                names.add(Component.literal("#" + tag.location()));
-            }).ifRight(directHolders -> {
-                for (Holder<Biome> holder : directHolders) {
-                    holder.unwrapKey().ifPresent(key -> {
-                        ResourceLocation rl = key.location();
-                        names.add(Component.translatable("biome." + rl.getNamespace() + "." + rl.getPath()));
-                    });
-                }
-            });
-            return names;
-        }
-
-        private List<Component> extractStructureNames(HolderSet<Structure> structureSet) {
-            List<Component> names = new ArrayList<>();
-            structureSet.unwrap().ifLeft(tag -> names.add(Component.literal("#" + tag.location())));
-            structureSet.unwrap().ifRight(holders -> holders.forEach(holder -> holder.unwrapKey()
-                    .ifPresent(key -> names.add(Component.literal(key.location().toString())))));
-            return names;
+            PredicateDetails details = describeLocationPredicate(id, predicate.get(), offset);
+            LootConditionInfo info = new LootConditionInfo(id,
+                    Component.translatable(I18N_PREFIX + "location_check"), null, details.children());
+            return details.partial() ? partial(info) : info;
         }
 
         @Override
@@ -958,8 +1009,146 @@ public final class LootConditionHandlers {
         }
     }
 
+    private static PredicateDetails describeLocationPredicate(ResourceLocation ownerId,
+                                                              LocationPredicate locPred,
+                                                              @Nullable BlockPos offset) {
+        List<LootConditionInfo> children = new ArrayList<>();
+        boolean hasPartial = false;
+        locPred.biomes().ifPresent(biomes -> {
+            List<Component> biomeNames = LootReadableFormat.biomeNames(biomes);
+            if (!biomeNames.isEmpty()) {
+                children.add(new LootConditionInfo(ownerId,
+                        Component.translatable(I18N_PREFIX + "location_check_biomes",
+                                LootReadableFormat.joinList(biomeNames)), null));
+            }
+        });
+        locPred.dimension().ifPresent(dimension -> children.add(new LootConditionInfo(ownerId,
+                Component.translatable(I18N_PREFIX + "location_check_dimension",
+                        Component.translatableWithFallback(
+                                "dimension." + dimension.location().getNamespace() + "." + dimension.location().getPath(),
+                                LootReadableFormat.humanizePath(dimension.location().getPath()))), null)));
+        locPred.structures().ifPresent(structures -> {
+            List<Component> structureNames = LootReadableFormat.structureNames(structures);
+            if (!structureNames.isEmpty()) {
+                children.add(new LootConditionInfo(ownerId,
+                        Component.translatable(I18N_PREFIX + "location_check_structures",
+                                LootReadableFormat.joinList(structureNames)), null));
+            }
+        });
+        if (locPred.position().isPresent()) {
+            hasPartial |= appendPositionConstraints(ownerId, children, locPred);
+        }
+        if (offset != null && !offset.equals(BlockPos.ZERO)) {
+            children.add(new LootConditionInfo(ownerId,
+                    LootReadableFormat.offsetDescription(offset), null));
+        }
+        locPred.smokey().ifPresent(value -> children.add(simpleChild(ownerId,
+                value ? "location_check_smokey" : "location_check_not_smokey")));
+        locPred.canSeeSky().ifPresent(value -> children.add(simpleChild(ownerId,
+                value ? "location_check_can_see_sky" : "location_check_cannot_see_sky")));
+        if (locPred.light().isPresent()) {
+            LightPredicate light = locPred.light().get();
+            String lightRange = LootReadableFormat.intBounds(light.composite());
+            if (lightRange != null) {
+                children.add(new LootConditionInfo(ownerId,
+                        Component.translatable(I18N_PREFIX + "location_check_light_value", lightRange), null));
+            } else {
+                children.add(simpleChild(ownerId, "location_check_light"));
+            }
+        }
+        if (locPred.block().isPresent()) {
+            hasPartial |= appendBlockConstraints(ownerId, children, locPred.block().get());
+        }
+        if (locPred.fluid().isPresent()) {
+            appendFluidConstraints(ownerId, children, locPred.fluid().get());
+        }
+        return new PredicateDetails(children, hasPartial);
+    }
+
+    private static boolean appendPositionConstraints(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                                     LocationPredicate locPred) {
+        DynamicOps<JsonElement> ops = ANALYSIS_OPS.get();
+        JsonElement encoded = LocationPredicate.CODEC.encodeStart(ops != null ? ops : JsonOps.INSTANCE, locPred)
+                .result().orElse(null);
+        JsonObject posObj = encoded != null && encoded.isJsonObject() && encoded.getAsJsonObject().has("position")
+                && encoded.getAsJsonObject().get("position").isJsonObject()
+                ? encoded.getAsJsonObject().getAsJsonObject("position") : null;
+        if (posObj == null) {
+            children.add(partial(simpleChild(ownerId, "location_check_position")));
+            return true;
+        }
+        List<String> axes = new ArrayList<>();
+        appendAxisRange(axes, "X", posObj.get("x"));
+        appendAxisRange(axes, "Y", posObj.get("y"));
+        appendAxisRange(axes, "Z", posObj.get("z"));
+        if (axes.isEmpty()) {
+            children.add(partial(simpleChild(ownerId, "location_check_position")));
+            return true;
+        }
+        if (axes.size() == 1 && axes.getFirst().startsWith("Y ")) {
+            children.add(new LootConditionInfo(ownerId,
+                    Component.translatable(I18N_PREFIX + "location_check_altitude",
+                            axes.getFirst().substring(2)), null));
+        } else {
+            children.add(new LootConditionInfo(ownerId,
+                    Component.translatable(I18N_PREFIX + "location_check_position_value",
+                            String.join(", ", axes)), null));
+        }
+        return false;
+    }
+
+    private static void appendAxisRange(List<String> target, String axis, @Nullable JsonElement element) {
+        if (element == null || element.isJsonNull()) {
+            return;
+        }
+        MinMaxBounds.Doubles bounds = MinMaxBounds.Doubles.CODEC.parse(JsonOps.INSTANCE, element).result().orElse(null);
+        String formatted = bounds != null ? LootReadableFormat.doubleBounds(bounds) : null;
+        if (formatted != null) {
+            target.add(axis + " " + formatted);
+        }
+    }
+
+    private static boolean appendBlockConstraints(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                                  BlockPredicate blockPred) {
+        List<Component> names = blockPred.blocks().map(LootReadableFormat::blockNames).orElse(List.of());
+        String props = blockPred.properties().map(LootConditionHandlers::describeStateProperties).orElse("");
+        boolean hasNbt = blockPred.nbt().isPresent();
+        if (!names.isEmpty()) {
+            Component text = props.isEmpty()
+                    ? Component.translatable(I18N_PREFIX + "location_check_block_value", LootReadableFormat.joinList(names))
+                    : Component.translatable(I18N_PREFIX + "location_check_block_state_value",
+                    LootReadableFormat.joinList(names), props);
+            LootConditionInfo info = new LootConditionInfo(ownerId, text, null);
+            children.add(hasNbt ? partial(info) : info);
+        } else if (!props.isEmpty()) {
+            LootConditionInfo info = new LootConditionInfo(ownerId,
+                    Component.translatable(I18N_PREFIX + "block_state_properties", props), null);
+            children.add(hasNbt ? partial(info) : info);
+        } else {
+            children.add(partial(simpleChild(ownerId, "location_check_block")));
+            return true;
+        }
+        return hasNbt;
+    }
+
+    private static void appendFluidConstraints(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                               FluidPredicate fluidPred) {
+        List<Component> names = fluidPred.fluids().map(LootReadableFormat::fluidNames).orElse(List.of());
+        if (!names.isEmpty()) {
+            children.add(new LootConditionInfo(ownerId,
+                    Component.translatable(I18N_PREFIX + "location_check_fluid_value",
+                            LootReadableFormat.joinList(names)), null));
+        } else {
+            children.add(simpleChild(ownerId, "location_check_fluid"));
+        }
+    }
+
+    private static LootConditionInfo simpleChild(ResourceLocation ownerId, String key) {
+        return new LootConditionInfo(ownerId, Component.translatable(I18N_PREFIX + key), null);
+    }
+
     /**
-     * 处理 time_check：展示时间范围与周期；范围回落到 JSON 时标记有保留。
+     * 处理 time_check：对 24000 刻日循环转换为直观的游戏时段或时钟表达，其余展示时间范围与周期。
      */
     private static final class TimeCheckHandler implements LootConditionHandler {
         @Override
@@ -967,11 +1156,17 @@ public final class LootConditionHandlers {
             if (!(condition instanceof TimeCheck(Optional<Long> periodOption, IntRange value))) {
                 return null;
             }
+            RangeDescription range = describeRange(value);
+            Component dayTime = LootReadableFormat.formatDayTimeRange(
+                    periodOption.orElse(null), range.min(), range.max());
+            if (dayTime != null) {
+                return new LootConditionInfo(keyOf(condition),
+                        Component.translatable(I18N_PREFIX + "time_check_day_period", dayTime), null);
+            }
             List<LootConditionInfo> children = periodOption
                     .map(period -> List.of(new LootConditionInfo(keyOf(condition),
                             Component.translatable(I18N_PREFIX + "time_check_period", period), null)))
                     .orElseGet(List::of);
-            RangeDescription range = describeRange(value);
             LootConditionInfo info = new LootConditionInfo(keyOf(condition),
                     Component.translatable(I18N_PREFIX + "time_check_range", range.text()),
                     null, children);
@@ -1026,7 +1221,8 @@ public final class LootConditionHandlers {
     // ==================== 类别 C：纯运行时 ====================
 
     /**
-     * 处理 entity_properties：解析 type_specific 中的已知谓词（如 fishing_hook 的 in_open_water）
+     * 处理 entity_properties：展开实体类型、状态标志、所在位置、药水效果、装备与常见子谓词；
+     * 仅存在未覆盖的 NBT/运动/自定义子谓词时才标记有保留。
      */
     private static final class EntityPropertiesHandler implements LootConditionHandler {
         @Override
@@ -1037,49 +1233,18 @@ public final class LootConditionHandlers {
             ))) {
                 return null;
             }
+            ResourceLocation id = keyOf(condition);
             if (predicate.isEmpty()) {
-                return genericInfo(condition, entityTarget);
+                return new LootConditionInfo(id,
+                        Component.translatable(I18N_PREFIX + "entity_properties_target",
+                                entityTargetName(entityTarget)), null);
             }
-            EntityPredicate entityPred = predicate.get();
             Component targetName = entityTargetName(entityTarget);
-            List<LootConditionInfo> children = new ArrayList<>();
-            Optional<EntityTypePredicate> entityType = entityPred.entityType();
-            if (entityType.isPresent()) {
-                List<Component> typeNames = new ArrayList<>();
-                entityType.get().types().unwrap().ifLeft(tag ->
-                        typeNames.add(Component.literal("#" + tag.location())));
-                entityType.get().types().unwrap().ifRight(holders -> holders.forEach(holder ->
-                        typeNames.add(holder.value().getDescription())));
-                if (!typeNames.isEmpty()) {
-                    children.add(new LootConditionInfo(keyOf(condition),
-                            Component.translatable(I18N_PREFIX + "entity_properties_types",
-                                    targetName, joinComponents(typeNames)), null));
-                }
-            }
-            Optional<EntitySubPredicate> subPredicate = entityPred.subPredicate();
-            if (subPredicate.isPresent()) {
-                EntitySubPredicate sub = subPredicate.get();
-                // 使用记录模式判断具体子谓词类型，读取对应字段
-                if (sub instanceof FishingHookPredicate(Optional<Boolean> inOpenWater)) {
-                    String key = inOpenWater.map(openWater -> openWater
-                                    ? "entity_properties_fishing_open_water"
-                                    : "entity_properties_fishing_not_open_water")
-                            .orElse("entity_properties_fishing");
-                    children.add(new LootConditionInfo(keyOf(condition),
-                            Component.translatable(I18N_PREFIX + key), null));
-                }
-            }
-            // 其它实体字段仍未展示，保留 partial；已读到的两类约束都作为子行呈现。
-            return partial(new LootConditionInfo(keyOf(condition),
+            PredicateDetails details = describeEntityPredicate(id, predicate.get(), targetName, 0);
+            LootConditionInfo info = new LootConditionInfo(id,
                     Component.translatable(I18N_PREFIX + "entity_properties_target", targetName),
-                    null, children));
-        }
-
-        // 除 entityType 与 fishing_hook 分支外，整个实体谓词都塌成一句话，因此标记有保留
-        private LootConditionInfo genericInfo(LootItemCondition condition, LootContext.EntityTarget target) {
-            return partial(new LootConditionInfo(keyOf(condition),
-                    Component.translatable(I18N_PREFIX + "entity_properties_target", entityTargetName(target)),
-                    null));
+                    null, details.children());
+            return details.partial() ? partial(info) : info;
         }
 
         @Override
@@ -1091,6 +1256,165 @@ public final class LootConditionHandlers {
         public UncertaintyLevel uncertaintyLevel() {
             return UncertaintyLevel.RUNTIME;
         }
+    }
+
+    private static PredicateDetails describeEntityPredicate(ResourceLocation ownerId, EntityPredicate entityPred,
+                                                            Component targetName, int depth) {
+        List<LootConditionInfo> children = new ArrayList<>();
+        boolean hasPartial = entityPred.distanceToPlayer().isPresent()
+                || entityPred.movement().isPresent()
+                || entityPred.nbt().isPresent()
+                || entityPred.periodicTick().isPresent()
+                || entityPred.slots().isPresent()
+                || entityPred.targetedEntity().isPresent();
+
+        Optional<EntityTypePredicate> entityType = entityPred.entityType();
+        if (entityType.isPresent()) {
+            List<Component> typeNames = new ArrayList<>();
+            entityType.get().types().unwrap()
+                    .ifLeft(tag -> typeNames.add(LootReadableFormat.tagDisplay("entity_type", tag.location())))
+                    .ifRight(holders -> holders.forEach(holder -> typeNames.add(holder.value().getDescription())));
+            if (!typeNames.isEmpty()) {
+                children.add(new LootConditionInfo(ownerId,
+                        Component.translatable(I18N_PREFIX + "entity_properties_types",
+                                targetName, LootReadableFormat.joinList(typeNames)), null));
+            }
+        }
+        entityPred.flags().ifPresent(flags -> appendEntityFlags(ownerId, children, flags));
+        entityPred.location().located().ifPresent(loc -> {
+            PredicateDetails locDetails = describeLocationPredicate(ownerId, loc, null);
+            children.addAll(locDetails.children());
+            if (locDetails.partial()) {
+                children.add(partial(simpleChild(ownerId, "location_check")));
+            }
+        });
+        entityPred.location().steppingOn().ifPresent(stepping -> {
+            PredicateDetails stepDetails = describeLocationPredicate(ownerId, stepping, null);
+            if (!stepDetails.children().isEmpty()) {
+                LootConditionInfo wrapper = new LootConditionInfo(ownerId,
+                        Component.translatable(I18N_PREFIX + "entity_properties_stepping_on"),
+                        null, stepDetails.children());
+                children.add(stepDetails.partial() ? partial(wrapper) : wrapper);
+            }
+        });
+        if (entityPred.location().affectsMovement().isPresent()) {
+            hasPartial = true;
+        }
+        entityPred.effects().ifPresent(effects -> appendMobEffects(ownerId, children, effects));
+        entityPred.equipment().ifPresent(equipment -> appendEntityEquipment(ownerId, children, equipment));
+        entityPred.team().ifPresent(team -> children.add(new LootConditionInfo(ownerId,
+                Component.translatable(I18N_PREFIX + "entity_properties_team", team), null)));
+
+        Optional<EntitySubPredicate> subPredicate = entityPred.subPredicate();
+        if (subPredicate.isPresent()) {
+            EntitySubPredicate sub = subPredicate.get();
+            if (sub instanceof FishingHookPredicate(Optional<Boolean> inOpenWater)) {
+                String key = inOpenWater.map(openWater -> openWater
+                                ? "entity_properties_fishing_open_water"
+                                : "entity_properties_fishing_not_open_water")
+                        .orElse("entity_properties_fishing");
+                children.add(new LootConditionInfo(ownerId, Component.translatable(I18N_PREFIX + key), null));
+            } else if (sub instanceof SlimePredicate(MinMaxBounds.Ints size)) {
+                String sizeText = LootReadableFormat.intBounds(size);
+                if (sizeText != null) {
+                    children.add(new LootConditionInfo(ownerId,
+                            Component.translatable(I18N_PREFIX + "entity_properties_slime_size", sizeText), null));
+                }
+            } else if (sub instanceof RaiderPredicate(boolean hasRaid, boolean isCaptain)) {
+                if (isCaptain) {
+                    children.add(simpleChild(ownerId, "entity_properties_raider_captain"));
+                }
+                if (hasRaid) {
+                    children.add(simpleChild(ownerId, "entity_properties_raider_in_raid"));
+                }
+            } else {
+                hasPartial = true;
+            }
+        }
+        if (entityPred.vehicle().isPresent()) {
+            if (depth < MAX_ENTITY_PREDICATE_DEPTH) {
+                Component vehicleLabel = Component.translatable(I18N_PREFIX + "entity_properties_vehicle");
+                PredicateDetails vehicleDetails = describeEntityPredicate(ownerId, entityPred.vehicle().get(),
+                        vehicleLabel, depth + 1);
+                LootConditionInfo vehicleNode = new LootConditionInfo(ownerId, vehicleLabel, null, vehicleDetails.children());
+                children.add(vehicleDetails.partial() ? partial(vehicleNode) : vehicleNode);
+            } else {
+                hasPartial = true;
+            }
+        }
+        if (entityPred.passenger().isPresent()) {
+            if (depth < MAX_ENTITY_PREDICATE_DEPTH) {
+                Component passengerLabel = Component.translatable(I18N_PREFIX + "entity_properties_passenger");
+                PredicateDetails passengerDetails = describeEntityPredicate(ownerId, entityPred.passenger().get(),
+                        passengerLabel, depth + 1);
+                LootConditionInfo passengerNode = new LootConditionInfo(ownerId, passengerLabel, null, passengerDetails.children());
+                children.add(passengerDetails.partial() ? partial(passengerNode) : passengerNode);
+            } else {
+                hasPartial = true;
+            }
+        }
+        return new PredicateDetails(children, hasPartial);
+    }
+
+    private static void appendEntityFlags(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                          EntityFlagsPredicate flags) {
+        flags.isOnFire().ifPresent(v -> children.add(simpleChild(ownerId,
+                v ? "entity_flag.on_fire" : "entity_flag.not_on_fire")));
+        flags.isCrouching().ifPresent(v -> children.add(simpleChild(ownerId,
+                v ? "entity_flag.sneaking" : "entity_flag.not_sneaking")));
+        flags.isSprinting().ifPresent(v -> children.add(simpleChild(ownerId,
+                v ? "entity_flag.sprinting" : "entity_flag.not_sprinting")));
+        flags.isSwimming().ifPresent(v -> children.add(simpleChild(ownerId,
+                v ? "entity_flag.swimming" : "entity_flag.not_swimming")));
+        flags.isBaby().ifPresent(v -> children.add(simpleChild(ownerId,
+                v ? "entity_flag.baby" : "entity_flag.adult")));
+        flags.isOnGround().ifPresent(v -> children.add(simpleChild(ownerId,
+                v ? "entity_flag.on_ground" : "entity_flag.airborne")));
+        flags.isFlying().ifPresent(v -> children.add(simpleChild(ownerId,
+                v ? "entity_flag.flying" : "entity_flag.not_flying")));
+    }
+
+    private static void appendMobEffects(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                         MobEffectsPredicate effects) {
+        for (Map.Entry<Holder<MobEffect>, MobEffectsPredicate.MobEffectInstancePredicate> entry
+                : effects.effectMap().entrySet()) {
+            Component name = entry.getKey().value().getDisplayName();
+            MinMaxBounds.Ints amp = entry.getValue().amplifier();
+            if (amp.min().isPresent() && amp.min().get() > 0) {
+                name = Component.empty().append(name).append(" ≥ ")
+                        .append(LootReadableFormat.levelDisplay(amp.min().get() + 1));
+            }
+            children.add(new LootConditionInfo(ownerId,
+                    Component.translatable(I18N_PREFIX + "entity_properties_effect", name), null));
+        }
+    }
+
+    private static void appendEntityEquipment(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                              EntityEquipmentPredicate equipment) {
+        appendEquipmentSlot(ownerId, children, "head", equipment.head().orElse(null));
+        appendEquipmentSlot(ownerId, children, "chest", equipment.chest().orElse(null));
+        appendEquipmentSlot(ownerId, children, "legs", equipment.legs().orElse(null));
+        appendEquipmentSlot(ownerId, children, "feet", equipment.feet().orElse(null));
+        appendEquipmentSlot(ownerId, children, "body", equipment.body().orElse(null));
+        appendEquipmentSlot(ownerId, children, "mainhand", equipment.mainhand().orElse(null));
+        appendEquipmentSlot(ownerId, children, "offhand", equipment.offhand().orElse(null));
+    }
+
+    private static void appendEquipmentSlot(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                            String slotKey, @Nullable ItemPredicate predicate) {
+        if (predicate == null) {
+            return;
+        }
+        Component slotName = Component.translatable(
+                "screen.unsuspiciousblock.archaeology_journal.function.param.slot." + slotKey);
+        Component itemText = predicate.items().isPresent()
+                ? describeItemNames(predicate.items().get())
+                : Component.translatable(I18N_PREFIX + "match_tool");
+        PredicateDetails sub = describeItemSubConstraints(ownerId, predicate);
+        LootConditionInfo info = new LootConditionInfo(ownerId,
+                Component.translatable(I18N_PREFIX + "entity_properties_equipment", slotName, itemText),
+                null, sub.children());
+        children.add(sub.partial() ? partial(info) : info);
     }
 
     /**
@@ -1133,37 +1457,52 @@ public final class LootConditionHandlers {
     }
 
     /**
-     * 处理 damage_source_properties：展示伤害类型标签与直接伤害要求。
+     * 处理 damage_source_properties：展示本地化伤害类型标签、直接/间接伤害与伤害实体摘要。
      */
     private static final class DamageSourcePropertiesHandler implements LootConditionHandler {
         @Override
         public LootConditionInfo analyze(LootItemCondition condition) {
+            ResourceLocation id = keyOf(condition);
             if (!(condition instanceof DamageSourceCondition(Optional<DamageSourcePredicate> predicateOptional))
                     || predicateOptional.isEmpty()) {
-                return new LootConditionInfo(keyOf(condition),
+                return new LootConditionInfo(id,
                         Component.translatable(I18N_PREFIX + "damage_source_properties"), null);
             }
             DamageSourcePredicate predicate = predicateOptional.get();
             List<LootConditionInfo> children = new ArrayList<>();
+            boolean hasPartial = false;
             for (TagPredicate<DamageType> tag : predicate.tags()) {
-                children.add(new LootConditionInfo(keyOf(condition),
+                children.add(new LootConditionInfo(id,
                         Component.translatable(I18N_PREFIX
                                         + (tag.expected() ? "damage_source_tag" : "damage_source_not_tag"),
-                                Component.literal("#" + tag.tag().location())), null));
+                                LootReadableFormat.tagDisplay("damage_type", tag.tag().location())), null));
             }
-            predicate.isDirect().ifPresent(direct -> children.add(new LootConditionInfo(keyOf(condition),
+            predicate.isDirect().ifPresent(direct -> children.add(new LootConditionInfo(id,
                     Component.translatable(I18N_PREFIX
                             + (direct ? "damage_source_direct" : "damage_source_indirect")), null)));
             if (predicate.directEntity().isPresent()) {
-                children.add(partial(new LootConditionInfo(keyOf(condition),
-                        Component.translatable(I18N_PREFIX + "damage_source_direct_entity"), null)));
+                Component label = Component.translatable(I18N_PREFIX + "damage_source_direct_entity");
+                PredicateDetails entityDetails = describeEntityPredicate(id, predicate.directEntity().get(), label, 0);
+                LootConditionInfo node = new LootConditionInfo(id, label, null, entityDetails.children());
+                if (entityDetails.partial() || entityDetails.children().isEmpty()) {
+                    node = partial(node);
+                    hasPartial = true;
+                }
+                children.add(node);
             }
             if (predicate.sourceEntity().isPresent()) {
-                children.add(partial(new LootConditionInfo(keyOf(condition),
-                        Component.translatable(I18N_PREFIX + "damage_source_source_entity"), null)));
+                Component label = Component.translatable(I18N_PREFIX + "damage_source_source_entity");
+                PredicateDetails entityDetails = describeEntityPredicate(id, predicate.sourceEntity().get(), label, 0);
+                LootConditionInfo node = new LootConditionInfo(id, label, null, entityDetails.children());
+                if (entityDetails.partial() || entityDetails.children().isEmpty()) {
+                    node = partial(node);
+                    hasPartial = true;
+                }
+                children.add(node);
             }
-            return new LootConditionInfo(keyOf(condition),
+            LootConditionInfo info = new LootConditionInfo(id,
                     Component.translatable(I18N_PREFIX + "damage_source_properties"), null, children);
+            return hasPartial ? partial(info) : info;
         }
 
         @Override
@@ -1267,17 +1606,44 @@ public final class LootConditionHandlers {
     // ==================== 类别 E：引用 ====================
 
     /**
-     * 处理 reference：只给出被引用的条件 id，不解析其内容，因此标记有保留
+     * 处理 reference：若当前存在只读预览上下文，则安全展开被引用的数据包条件（限深防环）；
+     * 无法解析或发生循环引用时退回可读占位提示并标记有保留。
      */
     private static final class ReferenceHandler implements LootConditionHandler {
         @Override
         public LootConditionInfo analyze(LootItemCondition condition) {
-            String name = "?";
-            if (condition instanceof ConditionReference(ResourceKey<LootItemCondition> name1)) {
-                name = name1.location().toString();
+            ResourceLocation refId = condition instanceof ConditionReference(ResourceKey<LootItemCondition> key)
+                    ? key.location() : null;
+            LootFunctionPreviewContext previewContext = LootFunctionDescriptions.previewContext();
+            if (refId != null && previewContext != null) {
+                Set<ResourceLocation> active = ACTIVE_REFERENCES.get();
+                if (active.size() < MAX_REFERENCE_DEPTH && active.add(refId)) {
+                    try {
+                        LootItemCondition target = previewContext.predicate(refId);
+                        if (target != null) {
+                            List<LootConditionInfo> expanded = analyzeAll(List.of(target));
+                            if (!expanded.isEmpty()) {
+                                LootConditionInfo resolved = expanded.getFirst();
+                                // 保留 reference 条件类型与原始身份，只借用展开后的可读描述与子行，避免破坏场景求解器语义
+                                LootConditionInfo display = LootConditionInfo.withDisplayOf(keyOf(condition), resolved);
+                                String fidelity = resolved.metadata().get(FIDELITY_METADATA_KEY);
+                                if (FIDELITY_UNREADABLE.equals(fidelity)) {
+                                    return unreadable(display);
+                                }
+                                return FIDELITY_PARTIAL.equals(fidelity) ? partial(display) : display;
+                            }
+                        }
+                    } finally {
+                        active.remove(refId);
+                        if (active.isEmpty()) {
+                            ACTIVE_REFERENCES.remove();
+                        }
+                    }
+                }
             }
+            String display = refId != null ? LootReadableFormat.humanizePath(refId.getPath()) : "?";
             return partial(new LootConditionInfo(keyOf(condition),
-                    Component.translatable(I18N_PREFIX + "reference", name),
+                    Component.translatable(I18N_PREFIX + "reference", display),
                     null));
         }
 

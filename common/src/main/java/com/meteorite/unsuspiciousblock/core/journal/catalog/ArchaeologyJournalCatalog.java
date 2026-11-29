@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
@@ -65,9 +66,11 @@ public final class ArchaeologyJournalCatalog {
         excluded.addAll(cycleTables);
         Set<ResourceLocation> validClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
 
-        // 编译每张表的上下文无关语义，再由投影器沿 JSON 引用把它们链接成静态投影
-        Map<ResourceLocation, CompiledLootTable> compiledTables =
-                resources.compiler().compile(validClosure);
+        // 编译每张表的上下文无关语义，再由投影器沿 JSON 引用把它们链接成静态投影；
+        // 安装只读预览上下文使编译期和注入声明期也能展开数据包中的 reference 条件
+        Map<ResourceLocation, CompiledLootTable> compiledTables = new LinkedHashMap<>();
+        LootFunctionDescriptions.withPreviewContext(previewContext,
+                () -> compiledTables.putAll(resources.compiler().compile(validClosure)));
         LootTableProjector projector = new LootTableProjector(compiledTables, excluded, registries,
                 previewContext, signatureExclusions);
 

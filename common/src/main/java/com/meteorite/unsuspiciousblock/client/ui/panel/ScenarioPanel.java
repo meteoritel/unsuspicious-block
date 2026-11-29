@@ -122,7 +122,9 @@ public final class ScenarioPanel implements UiInputContainer {
         var result = JournalClientConnection.scenario().result(table, input);
         String coverage = result == null ? "" : result.coverage();
         List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(status, presentation.failure(), canCalculate));
-        if (!coverage.isEmpty()) tooltip.add(text("results.coverage." + coverage + ".hint"));
+        if (!coverage.isEmpty()) {
+            tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
+        }
         Component displayStatus = coverage.isEmpty() || "full".equals(coverage)
                 ? text(labelKey) : text("results.coverage." + coverage);
         calculate.configure(font, displayStatus,

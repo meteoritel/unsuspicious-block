@@ -92,7 +92,6 @@ import static com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFuncti
 import static com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescribeSupport.typeName;
 import static com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescribeSupport.withChildren;
 import static com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescribeSupport.withFidelity;
-import static com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescribeSupport.yesNo;
 
 /**
  * 战利品函数处理器注册表——管理所有已知 loot function 的静态解析逻辑。
@@ -351,7 +350,7 @@ public final class LootFunctionHandlers {
             }
         }
 
-        // 描述：只写组件条目数量与效果类别，不把大型组件内容塞进描述
+        // 描述：只写组件条目数量与效果类别，标记为底层技术细节（普通玩家默认隐藏，F3+H 展示）
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             int count = listSize(source, "components");
@@ -359,7 +358,8 @@ public final class LootFunctionHandlers {
             return FunctionSemantics.deterministic(info(typeId(function, "set_components"), description,
                     count >= 0 ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
                     FunctionEffectKind.COMPONENT,
-                    "component_count", count >= 0 ? Integer.toString(count) : "dynamic"));
+                    "component_count", count >= 0 ? Integer.toString(count) : "dynamic",
+                    LootFunctionInfo.METADATA_TECHNICAL, "true"));
         }
 
     }
@@ -379,18 +379,22 @@ public final class LootFunctionHandlers {
             return new FunctionPreviewResult.Applied(previewStack);
         }
 
-        // 描述：写出声明的键集合；这是"声明的自定义数据"，不从运行时实体复制
+        // 描述：写出声明的键集合，标记为底层技术细节（普通玩家默认隐藏，F3+H 展示）
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             JsonObject tag = objectOf(field(source, "tag"));
             if (tag == null) {
                 return FunctionSemantics.deterministic(info(typeId(function, "set_custom_data"), fnVariant("set_custom_data", "empty"),
-                        FunctionFidelity.PARTIAL, FunctionEffectKind.COMPONENT, "tag_keys", "unknown"));
+                        FunctionFidelity.PARTIAL, FunctionEffectKind.COMPONENT,
+                        "tag_keys", "unknown",
+                        LootFunctionInfo.METADATA_TECHNICAL, "true"));
             }
             List<String> keys = new ArrayList<>(tag.keySet());
             return FunctionSemantics.deterministic(info(typeId(function, "set_custom_data"),
                     fn("set_custom_data", Component.literal(joinIds(keys))),
-                    FunctionEffectKind.COMPONENT, "tag_keys", joinIds(keys)));
+                    FunctionEffectKind.COMPONENT,
+                    "tag_keys", joinIds(keys),
+                    LootFunctionInfo.METADATA_TECHNICAL, "true"));
         }
 
     }
@@ -456,11 +460,12 @@ public final class LootFunctionHandlers {
             return new FunctionPreviewResult.Applied(previewStack);
         }
 
-        // 描述：写出药水 id
+        // 描述：按原版药水名本地化展示，不再直接裸露注册 ID
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             ResourceLocation potionId = idOf(field(source, "id"));
-            return FunctionSemantics.deterministic(info(typeId(function, "set_potion"), fn("set_potion", literalOf(potionId)),
+            return FunctionSemantics.deterministic(info(typeId(function, "set_potion"),
+                    fn("set_potion", LootReadableFormat.potionDisplay(potionId)),
                     potionId != null ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
                     FunctionEffectKind.COMPONENT,
                     "potion", potionId != null ? potionId.toString() : "dynamic"));
@@ -476,14 +481,22 @@ public final class LootFunctionHandlers {
             return new FunctionPreviewResult.Applied(promoteBookPreviewIfNeeded(previewStack));
         }
 
-        // 描述：可选附魔集合必须区分"缺省"与"显式空"，并写出 only_compatible
+        // 描述：缺省附魔池用简洁表述，显式附魔集合或允许不兼容时补充说明
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             Options optionSummary = options(source, "options");
             boolean onlyCompatible = bool(source, "only_compatible", true);
-            Component description = onlyCompatible
-                    ? fn("enchant_randomly", optionSummary.text())
-                    : fnVariant("enchant_randomly", "incompatible", optionSummary.text());
+            boolean absent = "absent".equals(optionSummary.metadata());
+            Component description;
+            if (absent) {
+                description = onlyCompatible
+                        ? fnVariant("enchant_randomly", "any")
+                        : fnVariant("enchant_randomly", "any_incompatible");
+            } else {
+                description = onlyCompatible
+                        ? fn("enchant_randomly", optionSummary.text())
+                        : fnVariant("enchant_randomly", "incompatible", optionSummary.text());
+            }
             return FunctionSemantics.enchanting(info(typeId(function, "enchant_randomly"), description, FunctionEffectKind.COMPONENT,
                     "options", optionSummary.metadata(),
                     "only_compatible", Boolean.toString(onlyCompatible)));
@@ -502,13 +515,16 @@ public final class LootFunctionHandlers {
             return new FunctionPreviewResult.Applied(promoteBookPreviewIfNeeded(previewStack));
         }
 
-        // 描述：levels 是附魔过程的等级输入，不是最终附魔等级的承诺；动态等级仍算完整描述
+        // 描述：缺省附魔池时省略冗余的“可选附魔 未指定”，让玩家直观看懂附魔台等级
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             JsonElement levels = field(source, "levels");
             Options optionSummary = options(source, "options");
+            Component description = "absent".equals(optionSummary.metadata())
+                    ? fnVariant("enchant_with_levels", "simple", numberText(levels))
+                    : fn("enchant_with_levels", numberText(levels), optionSummary.text());
             return FunctionSemantics.enchanting(info(typeId(function, "enchant_with_levels"),
-                    fn("enchant_with_levels", numberText(levels), optionSummary.text()),
+                    description,
                     FunctionEffectKind.COMPONENT,
                     "levels", numberMeta(levels),
                     "options", optionSummary.metadata()));
@@ -707,13 +723,15 @@ public final class LootFunctionHandlers {
             return new FunctionPreviewResult.NeedsContext(description.semantics().failureUncertainty());
         }
 
-        // 描述：写出模型数据提供器；其他可选字段不影响本函数的类型与效果
+        // 描述：模型数据属于底层资源包技术字段，普通玩家模式下默认隐藏
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             JsonElement value = field(source, "value");
             return FunctionSemantics.number(info(typeId(function, "set_custom_model_data"),
                     fn("set_custom_model_data", numberText(value)),
-                    FunctionEffectKind.COMPONENT, "value", numberMeta(value)), value);
+                    FunctionEffectKind.COMPONENT,
+                    "value", numberMeta(value),
+                    LootFunctionInfo.METADATA_TECHNICAL, "true"), value);
         }
 
     }
@@ -781,7 +799,7 @@ public final class LootFunctionHandlers {
                 String operation = string(modifier, "operation", "add_value");
                 JsonElement amount = field(modifier, "amount");
                 JsonElement slot = field(modifier, "slot");
-                parts.add(fnVariant("set_attributes", "entry", Component.literal(attribute),
+                parts.add(fnVariant("set_attributes", "entry", LootReadableFormat.attributeDisplay(attribute),
                         operationParam(operation), numberText(amount), slotList(slot)));
                 metaParts.add(attribute + "/" + operation + "/" + numberMeta(amount) + "/" + slotNames(slot));
             }
@@ -820,7 +838,8 @@ public final class LootFunctionHandlers {
             }
             return FunctionSemantics.deterministic(info(typeId(function, "toggle_tooltips"), description, FunctionEffectKind.COMPONENT,
                     "toggle_count", count >= 0 ? Integer.toString(count) : "dynamic",
-                    "toggles", joinIds(metaParts)));
+                    "toggles", joinIds(metaParts),
+                    LootFunctionInfo.METADATA_TECHNICAL, "true"));
         }
 
     }
@@ -840,12 +859,26 @@ public final class LootFunctionHandlers {
             return new FunctionPreviewResult.NeedsContext(description.semantics().failureUncertainty());
         }
 
-        // 描述：增幅同样是 NumberProvider，常量与动态分开表达
+        // 描述：按原版游戏显示习惯将 0 基 amplifier 映射为不祥之兆等级（I–V）
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             JsonElement amplifier = field(source, "amplifier");
+            double[] range = knownRange(amplifier);
+            Component levelText;
+            if (range != null && range.length == 1) {
+                levelText = LootReadableFormat.levelDisplay((int) Math.round(range[0]) + 1);
+            } else if (range != null && range.length == 2) {
+                int lo = (int) Math.round(range[0]) + 1;
+                int hi = (int) Math.round(range[1]) + 1;
+                levelText = lo == hi
+                        ? LootReadableFormat.levelDisplay(lo)
+                        : fnVariant("set_enchantments", "level_range",
+                        LootReadableFormat.levelDisplay(lo), LootReadableFormat.levelDisplay(hi));
+            } else {
+                levelText = numberText(amplifier);
+            }
             return FunctionSemantics.number(info(typeId(function, "set_ominous_bottle_amplifier"),
-                    fn("set_ominous_bottle_amplifier", numberText(amplifier)),
+                    fn("set_ominous_bottle_amplifier", levelText),
                     FunctionEffectKind.COMPONENT, "amplifier", numberMeta(amplifier)), amplifier);
         }
 
@@ -882,7 +915,7 @@ public final class LootFunctionHandlers {
     private static final class CopyCustomDataHandler implements LootFunctionDescription {
 
 
-        // 描述：来源提供器与复制路径数量
+        // 描述：复制自定义 NBT 数据属于底层技术字段，普通玩家模式下默认隐藏
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             String sourceName = nbtSourceName(field(source, "source"));
@@ -892,7 +925,8 @@ public final class LootFunctionHandlers {
                     fn("copy_custom_data", sourceParam(sourceName), operationText),
                     FunctionEffectKind.COMPONENT,
                     "source", sourceName,
-                    "op_count", operations >= 0 ? Integer.toString(operations) : "dynamic"));
+                    "op_count", operations >= 0 ? Integer.toString(operations) : "dynamic",
+                    LootFunctionInfo.METADATA_TECHNICAL, "true"));
         }
 
     }
@@ -915,13 +949,16 @@ public final class LootFunctionHandlers {
     private static final class CopyStateHandler implements LootFunctionDescription {
 
 
-        // 描述：方块与声明的属性名集合
+        // 描述：方块本地化名与声明的属性名集合
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             ResourceLocation blockId = idOf(field(source, "block"));
             List<String> properties = stringArray(source, "properties");
+            Component blockDisplay = blockId != null && BuiltInRegistries.BLOCK.containsKey(blockId)
+                    ? BuiltInRegistries.BLOCK.get(blockId).getName()
+                    : literalOf(blockId);
             return FunctionSemantics.contextual(info(typeId(function, "copy_state"),
-                    fn("copy_state", literalOf(blockId), Component.literal(joinIds(properties))),
+                    fn("copy_state", blockDisplay, Component.literal(joinIds(properties))),
                     blockId != null ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
                     FunctionEffectKind.COMPONENT,
                     "block", blockId != null ? blockId.toString() : "dynamic",
@@ -934,13 +971,21 @@ public final class LootFunctionHandlers {
     private static final class SetInstrumentHandler implements LootFunctionDescription {
 
 
-        // 描述：乐器标签池
+        // 描述：本地化乐器标签池，避免向玩家裸露 #minecraft:regular_goat_horns
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             String options = string(source, "options", "");
-            Component description = options.isEmpty()
-                    ? fnVariant("set_instrument", "dynamic")
-                    : fn("set_instrument", Component.literal(options));
+            Component description;
+            if (options.isEmpty()) {
+                description = fnVariant("set_instrument", "dynamic");
+            } else {
+                String raw = options.startsWith("#") ? options.substring(1) : options;
+                ResourceLocation tagId = ResourceLocation.tryParse(raw);
+                Component label = tagId != null
+                        ? LootReadableFormat.tagDisplay("instrument", tagId)
+                        : Component.literal(options);
+                description = fn("set_instrument", label);
+            }
             return FunctionSemantics.unknown(info(typeId(function, "set_instrument"), description, FunctionEffectKind.COMPONENT,
                     "options", options.isEmpty() ? "dynamic" : options));
         }
@@ -951,7 +996,7 @@ public final class LootFunctionHandlers {
     private static final class SetFireworkExplosionHandler implements LootFunctionDescription {
 
 
-        // 描述：形状、颜色/褪色数量与拖尾、闪烁开关
+        // 描述：复用原版烟花形状本地化，只展示实际启用的特征，避免“拖尾 否，闪烁 否”类冗余
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             String shape = string(source, "shape", "small_ball");
@@ -959,11 +1004,22 @@ public final class LootFunctionHandlers {
             int fadeColors = listSize(source, "fade_colors");
             boolean trail = bool(source, "trail", false);
             boolean twinkle = bool(source, "twinkle", false);
-            Component colorText = colors >= 0 ? Component.literal(Integer.toString(colors)) : param("dynamic");
-            Component fadeText = fadeColors >= 0 ? Component.literal(Integer.toString(fadeColors)) : param("dynamic");
+            List<Component> traits = new ArrayList<>();
+            traits.add(LootReadableFormat.fireworkShapeDisplay(shape));
+            if (colors > 0) {
+                traits.add(fnVariant("set_firework_explosion", "colors", colors));
+            }
+            if (fadeColors > 0) {
+                traits.add(fnVariant("set_firework_explosion", "fade_colors", fadeColors));
+            }
+            if (trail) {
+                traits.add(Component.translatable("item.minecraft.firework_star.trail"));
+            }
+            if (twinkle) {
+                traits.add(Component.translatable("item.minecraft.firework_star.flicker"));
+            }
             return FunctionSemantics.deterministic(info(typeId(function, "set_firework_explosion"),
-                    fn("set_firework_explosion", Component.literal(shape), colorText, fadeText,
-                            yesNo(trail), yesNo(twinkle)),
+                    fnVariant("set_firework_explosion", "summary", LootReadableFormat.joinList(traits)),
                     FunctionEffectKind.COMPONENT,
                     "shape", shape,
                     "colors", colors >= 0 ? Integer.toString(colors) : "dynamic",
@@ -1284,12 +1340,12 @@ public final class LootFunctionHandlers {
     private static final class ExplorationMapHandler implements LootFunctionDescription {
 
 
-        // 描述：目的地 id；缺省时复用"默认目的地"文案
+        // 描述：目的地结构标签走本地化展示；缺省时复用"默认目的地"文案
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             ResourceLocation destination = idOf(field(source, "destination"));
             Component description = destination != null
-                    ? hint("exploration_map", Component.literal(destination.getPath()))
+                    ? hint("exploration_map", LootReadableFormat.explorationMapDestination(destination))
                     : hint("exploration_map_default");
             return FunctionSemantics.contextual(info(typeId(function, "exploration_map"), description, FunctionEffectKind.COMPONENT,
                     "destination", destination != null ? destination.toString() : "default"));

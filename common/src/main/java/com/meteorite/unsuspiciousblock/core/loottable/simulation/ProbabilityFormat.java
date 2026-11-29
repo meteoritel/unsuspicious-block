@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresenta
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -11,7 +12,9 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /** 条件、声明触发率与幸运值的共享文本格式。 */
 public final class ProbabilityFormat {
@@ -39,16 +42,44 @@ public final class ProbabilityFormat {
 
     /** 将声明概率转为百分比，保留配置小数。 */
     public static String exactPercent(double fraction) {
+        if (!Double.isFinite(fraction)) {
+            return "?%";
+        }
         return BigDecimal.valueOf(fraction).movePointRight(2).stripTrailingZeros().toPlainString() + "%";
+    }
+
+    /** 将单精度声明概率转为百分比，使用最短十进制表示避免 {@code float -> double} 精度尾数。 */
+    public static String exactPercent(float fraction) {
+        if (!Float.isFinite(fraction)) {
+            return "?%";
+        }
+        return new BigDecimal(Float.toString(fraction)).movePointRight(2).stripTrailingZeros().toPlainString() + "%";
     }
 
     /** 静态信息性提示的逐行文案；只说"这条路径引用了什么"，不承诺可达成（决策 34）。 */
     public static List<Component> describePathHints(List<PathHint> hints) {
+        Set<String> enchantDetails = new HashSet<>();
+        for (PathHint hint : hints) {
+            if (hint instanceof PathHint.ReferencesParameter(ParameterKind kind, Component detail)
+                    && kind == ParameterKind.ENCHANT_LEVEL && detail != null) {
+                String text = detail.getString();
+                if (!text.isBlank()) {
+                    enchantDetails.add(text);
+                }
+            }
+        }
         List<Component> lines = new ArrayList<>(hints.size());
         for (PathHint hint : hints) {
             switch (hint) {
-                case PathHint.ReferencesParameter parameter ->
-                        lines.add(describeParameterReference(parameter));
+                case PathHint.ReferencesParameter parameter -> {
+                    // 工具附魔条件同时声明 TOOL 与 ENCHANT_LEVEL 能力时，避免重复列出相同附魔名
+                    if (parameter.kind() == ParameterKind.TOOL
+                            && parameter.detail() != null
+                            && enchantDetails.contains(parameter.detail().getString())) {
+                        continue;
+                    }
+                    lines.add(describeParameterReference(parameter));
+                }
                 case PathHint.ReferencesScenario scenario ->
                         lines.add(Component.translatable(KEY_PREFIX + "path_hint.scenario",
                                 joinConditionDescriptions(scenario)));
@@ -71,13 +102,29 @@ public final class ProbabilityFormat {
         return switch (parameter.kind()) {
             case LUCK -> Component.translatable(KEY_PREFIX
                     + (hasDetail ? "path_hint.luck_detail" : "path_hint.luck"), hasDetail ? detail : Component.empty());
-            case TOOL -> Component.translatable(KEY_PREFIX
-                            + (hasDetail ? "path_hint.tool" : "path_hint.tool_unspecified"),
-                    hasDetail ? detail : Component.empty());
-            case ENCHANT_LEVEL -> Component.translatable(KEY_PREFIX
-                            + (hasDetail ? "path_hint.enchant_level" : "path_hint.enchant_level_unspecified"),
-                    hasDetail ? detail : Component.empty());
+            case TOOL -> {
+                if (!hasDetail) {
+                    yield Component.translatable(KEY_PREFIX + "path_hint.tool_unspecified");
+                }
+                yield hasSelfPrefix(detail, "match_tool")
+                        ? detail
+                        : Component.translatable(KEY_PREFIX + "path_hint.tool", detail);
+            }
+            case ENCHANT_LEVEL -> {
+                if (!hasDetail) {
+                    yield Component.translatable(KEY_PREFIX + "path_hint.enchant_level_unspecified");
+                }
+                yield hasSelfPrefix(detail, "table_bonus")
+                        || hasSelfPrefix(detail, "random_chance_with_enchanted_bonus")
+                        ? detail
+                        : Component.translatable(KEY_PREFIX + "path_hint.enchant_level", detail);
+            }
         };
+    }
+
+    private static boolean hasSelfPrefix(Component detail, String conditionPrefix) {
+        return detail.getContents() instanceof TranslatableContents contents
+                && contents.getKey().startsWith(LootConditionHandlers.I18N_PREFIX + conditionPrefix);
     }
 
     /**
@@ -130,7 +177,9 @@ public final class ProbabilityFormat {
         String key = contents.getKey();
         return (LootConditionHandlers.I18N_PREFIX + "location_check").equals(key)
                 || (LootConditionHandlers.I18N_PREFIX + "weather_check").equals(key)
-                || (LootConditionHandlers.I18N_PREFIX + "entity_properties_fishing").equals(key);
+                || (LootConditionHandlers.I18N_PREFIX + "entity_properties_fishing").equals(key)
+                || (LootConditionHandlers.I18N_PREFIX + "entity_properties_target").equals(key)
+                || (LootConditionHandlers.I18N_PREFIX + "damage_source_properties").equals(key);
     }
 
     private static Component joinDescriptions(List<LootConditionInfo> conditions) {

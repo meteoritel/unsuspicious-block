@@ -378,7 +378,7 @@ final class CatalogStreamCodec {
         return List.copyOf(hints);
     }
 
-    // 逐路径幸运门槛：只在门槛非空（即与幸运无关的路径除外）时多写 1 字节 + 可选数值
+    // 逐路径幸运门槛与趋势：仅在非空时写入状态与枚举
     private static void writeLuckGate(RegistryFriendlyByteBuf buf, @Nullable LuckGate gate) {
         buf.writeBoolean(gate != null);
         if (gate == null) {
@@ -390,6 +390,7 @@ final class CatalogStreamCodec {
         buf.writeBoolean(gate.rangeLimited());
         buf.writeBoolean(gate.bonusRollsGate().isPresent());
         gate.bonusRollsGate().ifPresent(buf::writeDouble);
+        buf.writeEnum(gate.trend());
     }
 
     @Nullable
@@ -403,7 +404,8 @@ final class CatalogStreamCodec {
         boolean rangeLimited = buf.readBoolean();
         OptionalDouble bonusRollsGate = buf.readBoolean()
                 ? OptionalDouble.of(buf.readDouble()) : OptionalDouble.empty();
-        return new LuckGate(impossible, minLuck, rangeLimited, bonusRollsGate);
+        LuckGate.Trend trend = buf.readEnum(LuckGate.Trend.class);
+        return new LuckGate(impossible, minLuck, rangeLimited, bonusRollsGate, trend);
     }
 
     // ==================== 函数观测摘要 ====================

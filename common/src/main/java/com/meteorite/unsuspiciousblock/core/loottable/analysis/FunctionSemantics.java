@@ -20,7 +20,7 @@ public record FunctionSemantics(FunctionEffectKind effect, FunctionFidelity fide
     public static final int MAX_METADATA = 32;
     private static final List<String> REQUIRED_KEYS = List.of(METADATA_KEY,
             LootFunctionInfo.METADATA_ANALYSIS_INCOMPLETE, LootFunctionInfo.METADATA_TRUNCATED,
-            LootFunctionInfo.METADATA_DISPLAY_NO_OP);
+            LootFunctionInfo.METADATA_DISPLAY_NO_OP, LootFunctionInfo.METADATA_TECHNICAL);
 
     public enum Randomness { NONE, RANDOM, UNKNOWN }
     public enum IdentityImpact { NONE, COMPONENTS, ITEM, UNKNOWN }

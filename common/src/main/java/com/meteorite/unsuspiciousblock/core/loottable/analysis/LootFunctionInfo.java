@@ -43,6 +43,8 @@ public record LootFunctionInfo(
     public static final String METADATA_ANALYSIS_INCOMPLETE = "analysis_incomplete";
     /** 已结合输入物品证明无效果的节点，普通 tooltip 可省略。 */
     public static final String METADATA_DISPLAY_NO_OP = "display_no_op";
+    /** 底层数据/组件类技术函数标记；普通玩家模式下默认隐藏以减少干扰，开启 F3+H 时展示。 */
+    public static final String METADATA_TECHNICAL = "technical_detail";
 
     public LootFunctionInfo {
         if (functionType == null) {
@@ -106,6 +108,11 @@ public record LootFunctionInfo(
     /** 该函数是否带自己的条件——函数条件与产物出现条件必须分开解释。 */
     public boolean hasConditions() {
         return !this.conditions.isEmpty();
+    }
+
+    /** 是否属于面向开发者/数据包作者的底层技术性函数（如组件/自定义 NBT/模型数据/Tooltip 开关）。 */
+    public boolean isTechnicalDetail() {
+        return "true".equals(this.metadata.get(METADATA_TECHNICAL));
     }
 
 }

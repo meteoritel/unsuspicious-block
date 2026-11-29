@@ -137,7 +137,7 @@ GUI 覆盖范围 = 屏幕内的 **hover tooltip**（按钮 / 条目 / 帮助等�
 
 浅色羊皮纸（约 `#E8DCBC`）无阴影文字要求至少达到 WCAG AA（≥ 4.5:1）：次要提示与辅助标签统一取 `UiTextScheme.PARCHMENT.label()`（5.03:1），概率四色与合集绿色已按浅底亮度校准，新增自绘文本需按实际底色核对对比度。
 
-> **概率文字的分工**：数值沿用不确定度等级的色相（`JournalTextColors.PROB_*`）；**状态词**——`?`、「需要条件」、「未命中」——走深暖灰/灰色槽位（网格 `JournalTextColors.PROB_UNKNOWN`，tooltip 里的 `LABEL` 语义），因为此时没有数值得着色相可表达。状态由服务端派生的 `Probability` 决定，客户端只做这一层映射：不要因为等级为 `NONE` 就把状态词按数值色画，也不要为「需要条件」补一个数字。
+> **概率文字的分工**：浅底羊皮纸网格按概率类型取 `JournalTextColors.PROB_*`，暗底 Tooltip 走 `JournalProbability.tooltipValue`（精确值取 `TITLE`、区间取 `NAME`、抽样估算取 `ACCENT + ITALIC`），通过颜色与样式直接区分概率类型而不堆砌冗长说明；**状态词**——`?`、「需要条件」、「未命中」——统一走深暖灰/灰色槽位（网格 `JournalTextColors.PROB_UNKNOWN`，tooltip 里的 `LABEL` 语义），因为此时没有数值色相可表达。状态由服务端派生的 `Probability` 决定，客户端只做这一层映射：不要把浅底 `JournalTextColors` 传进暗底 Tooltip，也不要为「需要条件」补一个数字。
 
 ### 8.3 归并与边界规则
 

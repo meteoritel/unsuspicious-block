@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -24,6 +25,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
@@ -32,6 +34,7 @@ import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer
 import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
@@ -340,19 +343,46 @@ public final class LootRuleSet {
                     Map.of(), null, new ConditionIdentity("previous_drops:" + identity, true),
                     new ConditionSemantics.Unknown("previous_drops")));
         }
-        for (var test : path.parameters()) {
-            String key = "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter."
-                    + (test.type() == null ? (test.matches() ? "present" : "absent")
-                    : test.matches() ? "instance" : "not_instance");
-            String parameter = test.parameter().getName().toString();
-            Component description = test.type() == null ? Component.translatable(key, parameter)
-                    : Component.translatable(key, parameter, test.type().getSimpleName());
-            result.add(new LootConditionInfo(rule.id(), description, null,
-                    ConditionTree.Kind.LEAF, List.of(), List.of(), Map.of("parameter", parameter), null,
-                    new ConditionIdentity("context_parameter:" + parameterTestKey(test), true),
-                    new ConditionSemantics.Unknown("context_parameter")));
+        if (!path.parameters().isEmpty()) {
+            boolean requiresPlayer = false;
+            boolean hasOpaqueContextConstraint = false;
+            for (var test : path.parameters()) {
+                Constants.LOG.debug("{} 修改器 {} 上下文参数条件: param={}, type={}, matches={}",
+                        Constants.LOG_TAG, rule.id(), test.parameter().getName(),
+                        test.type() == null ? "any" : test.type().getName(), test.matches());
+                if (isPlayerContextCheck(test)) {
+                    requiresPlayer = true;
+                } else {
+                    hasOpaqueContextConstraint = true;
+                }
+            }
+            if (requiresPlayer) {
+                result.add(new LootConditionInfo(rule.id(),
+                        Component.translatable("screen.unsuspiciousblock.archaeology_journal.condition.mod_requires_player"),
+                        null, ConditionTree.Kind.LEAF, List.of(), List.of(), Map.of(), null,
+                        new ConditionIdentity("context_parameter:player:" + rule.id(), true),
+                        new ConditionSemantics.Unknown("context_parameter")));
+            }
+            if (hasOpaqueContextConstraint) {
+                // 仅保留面向玩家的抽象提示，同时维持 Unknown 语义防止推荐求解器误判；底层参数名与 Java 类型只记日志
+                result.add(new LootConditionInfo(rule.id(),
+                        Component.translatable("screen.unsuspiciousblock.archaeology_journal.condition.mod_special_context"),
+                        null, ConditionTree.Kind.LEAF, List.of(), List.of(), Map.of(), null,
+                        new ConditionIdentity("context_parameter:special:" + rule.id(), true),
+                        new ConditionSemantics.Unknown("context_parameter")));
+            }
         }
         return List.copyOf(result);
+    }
+
+    private static boolean isPlayerContextCheck(LootModifierRule.ParameterTest test) {
+        if (!test.matches()) {
+            return false;
+        }
+        if (test.parameter() == LootContextParams.LAST_DAMAGE_PLAYER) {
+            return true;
+        }
+        return test.type() != null && Player.class.isAssignableFrom(test.type());
     }
 
     private static String inputTestKey(LootModifierRule.InputTest test) {

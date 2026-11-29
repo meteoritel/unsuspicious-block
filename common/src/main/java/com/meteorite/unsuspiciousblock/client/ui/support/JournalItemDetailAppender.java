@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
-import net.minecraft.ChatFormatting;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
+import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
@@ -15,7 +16,12 @@ import net.minecraft.world.item.LingeringPotionItem;
 import net.minecraft.world.item.TippedArrowItem;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.alchemy.PotionContents;
+import net.minecraft.world.item.armortrim.ArmorTrim;
+import net.minecraft.world.item.component.Fireworks;
+import net.minecraft.world.item.component.SuspiciousStewEffects;
+import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +31,8 @@ import java.util.List;
  */
 public final class JournalItemDetailAppender {
 
+    private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
+
     private JournalItemDetailAppender() {
     }
 
@@ -32,8 +40,14 @@ public final class JournalItemDetailAppender {
     public static void append(List<Component> lines, ItemStack stack) {
         Item.TooltipContext context = Item.TooltipContext.of(Minecraft.getInstance().level);
         appendPotionEffects(lines, stack, context);
+        appendSuspiciousStew(lines, stack, context);
+        appendOminousBottle(lines, stack);
         appendJukeboxSong(lines, stack, context);
         appendInstrument(lines, stack);
+        appendArmorTrim(lines, stack, context);
+        appendBannerPatterns(lines, stack);
+        appendFireworks(lines, stack, context);
+        appendWrittenBook(lines, stack);
         appendEnchantments(lines, stack, context);
     }
 
@@ -53,6 +67,33 @@ public final class JournalItemDetailAppender {
             }
             lines.add(line);
         }
+    }
+
+    private static void appendSuspiciousStew(List<Component> lines, ItemStack stack,
+                                             Item.TooltipContext context) {
+        SuspiciousStewEffects stew = stack.get(DataComponents.SUSPICIOUS_STEW_EFFECTS);
+        if (stew == null || stew.effects().isEmpty()) {
+            return;
+        }
+        List<Component> stewLines = new ArrayList<>();
+        PotionContents.addPotionTooltip(
+                stew.effects().stream().map(SuspiciousStewEffects.Entry::createEffectInstance).toList(),
+                stewLines::add, 1.0F, context.tickRate());
+        for (Component line : stewLines) {
+            if (line.getString().isEmpty()) {
+                break;
+            }
+            lines.add(line);
+        }
+    }
+
+    private static void appendOminousBottle(List<Component> lines, ItemStack stack) {
+        Integer amplifier = stack.get(DataComponents.OMINOUS_BOTTLE_AMPLIFIER);
+        if (amplifier == null) {
+            return;
+        }
+        lines.add(Component.translatable(KEY_PREFIX + "function.set_ominous_bottle_amplifier",
+                LootReadableFormat.levelDisplay(amplifier + 1)).withStyle(TooltipBuilder.LABEL));
     }
 
     // 原版滞留药水与药箭展示的是实际生效时长，需使用对应的持续时间倍率
@@ -82,8 +123,43 @@ public final class JournalItemDetailAppender {
         instrument.unwrapKey()
                 .map(ResourceKey::location)
                 .map(id -> Component.translatable(Util.makeDescriptionId("instrument", id))
-                        .withStyle(ChatFormatting.GRAY))
+                        .withStyle(TooltipBuilder.LABEL))
                 .ifPresent(lines::add);
+    }
+
+    private static void appendArmorTrim(List<Component> lines, ItemStack stack, Item.TooltipContext context) {
+        ArmorTrim trim = stack.get(DataComponents.TRIM);
+        if (trim != null) {
+            trim.addToTooltip(context, lines::add, TooltipFlag.NORMAL);
+        }
+    }
+
+    private static void appendBannerPatterns(List<Component> lines, ItemStack stack) {
+        BannerPatternLayers patterns = stack.get(DataComponents.BANNER_PATTERNS);
+        if (patterns != null && !patterns.layers().isEmpty()) {
+            lines.add(Component.translatable(KEY_PREFIX + "function.set_banner_pattern",
+                    patterns.layers().size()).withStyle(TooltipBuilder.LABEL));
+        }
+    }
+
+    private static void appendFireworks(List<Component> lines, ItemStack stack, Item.TooltipContext context) {
+        Fireworks fireworks = stack.get(DataComponents.FIREWORKS);
+        if (fireworks == null) {
+            return;
+        }
+        List<Component> fwLines = new ArrayList<>();
+        fireworks.addToTooltip(context, fwLines::add, TooltipFlag.NORMAL);
+        int limit = Math.min(fwLines.size(), 3);
+        for (int i = 0; i < limit; i++) {
+            lines.add(fwLines.get(i));
+        }
+    }
+
+    private static void appendWrittenBook(List<Component> lines, ItemStack stack) {
+        WrittenBookContent book = stack.get(DataComponents.WRITTEN_BOOK_CONTENT);
+        if (book != null && !book.author().isBlank()) {
+            lines.add(Component.translatable("book.byAuthor", book.author()).withStyle(TooltipBuilder.LABEL));
+        }
     }
 
     private static void appendEnchantments(List<Component> lines, ItemStack stack,

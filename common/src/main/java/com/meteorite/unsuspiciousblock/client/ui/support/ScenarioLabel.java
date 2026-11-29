@@ -19,7 +19,6 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.item.ItemStack;
 
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -165,17 +164,32 @@ public final class ScenarioLabel {
     public static Component expression(ConditionPresentation condition) {
         ConditionTree.Kind kind = condition instanceof LootConditionInfo node ? node.kind() : ConditionTree.Kind.LEAF;
         if (kind == ConditionTree.Kind.NOT && condition.displayChildren().size() == 1) {
-            return symbol("¬(").copy().append(expression(condition.displayChildren().getFirst())).append(symbol(")"));
+            ConditionPresentation child = condition.displayChildren().getFirst();
+            boolean childAlreadyGrouped = child instanceof LootConditionInfo info
+                    && (info.kind() == ConditionTree.Kind.ANY || info.kind() == ConditionTree.Kind.ALL)
+                    && child.displayChildren().size() > 1;
+            boolean wrapChild = child instanceof LootConditionInfo info
+                    && info.kind() != ConditionTree.Kind.LEAF
+                    && !childAlreadyGrouped;
+            MutableComponent result = operator("op.not");
+            if (wrapChild) {
+                return result.append(symbol("(")).append(expression(child)).append(symbol(")"));
+            }
+            return result.append(expression(child));
         }
         if (kind == ConditionTree.Kind.ANY || kind == ConditionTree.Kind.ALL) {
-            var result = Component.empty().append(symbol("("));
+            MutableComponent result = Component.empty();
+            boolean multi = condition.displayChildren().size() > 1;
+            if (multi) {
+                result.append(symbol("("));
+            }
             for (int index = 0; index < condition.displayChildren().size(); index++) {
                 if (index > 0) {
-                    result.append(symbol(kind == ConditionTree.Kind.ANY ? " ∨ " : " ∧ "));
+                    result.append(operator(kind == ConditionTree.Kind.ANY ? "op.or" : "op.and"));
                 }
                 result.append(expression(condition.displayChildren().get(index)));
             }
-            return result.append(symbol(")"));
+            return multi ? result.append(symbol(")")) : result;
         }
         var label = conditionText(condition).copy();
         if (!condition.displayChildren().isEmpty()) {
@@ -189,6 +203,11 @@ public final class ScenarioLabel {
             label.append(symbol(")"));
         }
         return label;
+    }
+
+    private static MutableComponent operator(String key) {
+        return Component.translatable(CONDITION_PREFIX + key)
+                .withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.accent()));
     }
 
     public static Component conditionText(ConditionPresentation condition) {
@@ -211,18 +230,7 @@ public final class ScenarioLabel {
     }
 
     public static Component displayDescription(ConditionPresentation node) {
-        Component description = node.description();
-        if (description.getContents() instanceof TranslatableContents contents
-                && contents.getKey().equals(CONDITION_PREFIX + "location_check_biomes")
-                && contents.getArgs().length == 1) {
-            Object value = contents.getArgs()[0];
-            String id = value instanceof Component component ? component.getString() : String.valueOf(value);
-            if (id.equals("#c:is_swamp")) {
-                return Component.translatable(contents.getKey(),
-                        Component.translatable(CONDITION_PREFIX + "tag.c.is_swamp")).setStyle(description.getStyle());
-            }
-        }
-        return description.copy();
+        return node.description().copy();
     }
 
     /**

@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantic
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTypeDescriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
@@ -113,14 +114,9 @@ public final class ModLootConditions {
         }
 
         private LootConditionInfo chanceRow(LevelBasedValue chance) {
-            if (chance instanceof LevelBasedValue.Constant(float value)) {
-                return row("tool_enchantment_chance_constant", Math.round(value * 100));
-            }
-            if (chance instanceof LevelBasedValue.Linear(float base, float perLevelAboveFirst)) {
-                return row("tool_enchantment_chance_linear",
-                        Math.round(base * 100), Math.round(perLevelAboveFirst * 100));
-            }
-            return LootConditionHandlers.partial(row("tool_enchantment_chance_dynamic"));
+            LootReadableFormat.FormattedValue formatted = LootReadableFormat.levelBasedChance(chance);
+            LootConditionInfo info = row("tool_enchantment_chance_value", formatted.text());
+            return formatted.partial() ? LootConditionHandlers.partial(info) : info;
         }
 
         private LootConditionInfo row(String key, Object... args) {

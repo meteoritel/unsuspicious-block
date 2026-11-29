@@ -6,7 +6,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -51,33 +53,74 @@ public final class JournalProbability {
         };
     }
 
-    /** 卡片文字颜色随证据变化。 */
+    /** 羊皮纸浅底卡片的文字颜色，随概率类型区分。 */
     public static int color(Probability probability) {
         return switch (probability) {
             case Probability.Exact ignored -> JournalTextColors.PROB_DEFAULT;
             case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
-            case Probability.Sampled ignored -> JournalTextColors.PROB_PROBABILISTIC;
+            case Probability.Sampled sampled -> sampled.hits() == 0
+                    ? JournalTextColors.PROB_UNKNOWN
+                    : JournalTextColors.PROB_PROBABILISTIC;
             case Probability.Unknown ignored -> JournalTextColors.PROB_UNKNOWN;
             case Probability.NeedsCondition ignored -> JournalTextColors.PROB_UNKNOWN;
         };
     }
 
-    /** 追加当前抽取口径、证据来源及未知原因。 */
+    /** 暗底 Tooltip 中按概率类型着色的数值文本（用颜色与字重区分精确、估算、区间与状态）。 */
+    public static MutableComponent tooltipValue(Probability probability) {
+        MutableComponent text = card(probability).copy();
+        return switch (probability) {
+            case Probability.Exact ignored -> text.withStyle(TooltipBuilder.TITLE);
+            case Probability.Interval ignored -> text.withStyle(TooltipBuilder.NAME);
+            case Probability.Sampled sampled -> sampled.hits() == 0
+                    ? text.withStyle(TooltipBuilder.LABEL)
+                    : text.withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
+            case Probability.Unknown ignored -> text.withStyle(TooltipBuilder.LABEL);
+            case Probability.NeedsCondition ignored -> text.withStyle(TooltipBuilder.LABEL);
+        };
+    }
+
+    /** 追加当前抽取口径与必要说明；精确值与常规估算值通过颜色与样式直接区分，技术明细仅在 F3+H 下显示。 */
     public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability) {
-        spec.labelValue(scope.key, card(probability).copy().withColor(color(probability)));
+        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        spec.labelValue(scope.key, tooltipValue(probability));
         switch (probability) {
-            case Probability.Exact ignored -> spec.line(text("probability_exact_detail"), TooltipBuilder.HINT);
-            case Probability.Interval interval -> spec.line(reason(interval.reason()), TooltipBuilder.HINT);
-            case Probability.Sampled sampled -> {
-                spec.line(text("probability_samples_detail", sampled.hits(), sampled.draws()), TooltipBuilder.HINT);
-                if (sampled.hits() == 0) spec.line(text("probability_miss_hint"), TooltipBuilder.HINT);
+            case Probability.Exact ignored -> {
             }
-            case Probability.Unknown unknown -> spec.line(reason(unknown.reason()), TooltipBuilder.HINT);
-            case Probability.NeedsCondition ignored -> {}
+            case Probability.Interval interval -> {
+                if (interval.reason() == UnknownReason.WORLD_FACT) {
+                    spec.line(playerReason(interval.reason()), TooltipBuilder.HINT);
+                } else if (advanced) {
+                    spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
+                }
+            }
+            case Probability.Sampled sampled -> {
+                if (sampled.hits() == 0) {
+                    spec.line(text("probability_miss_hint"), TooltipBuilder.HINT);
+                }
+                if (advanced) {
+                    spec.line(text("probability_samples_detail", sampled.hits(), sampled.draws()), TooltipBuilder.HINT);
+                }
+            }
+            case Probability.Unknown unknown ->
+                    spec.line(advanced ? advancedReason(unknown.reason()) : playerReason(unknown.reason()),
+                            TooltipBuilder.HINT);
+            case Probability.NeedsCondition ignored -> {
+            }
         }
     }
 
-    private static Component reason(UnknownReason reason) {
+    private static Component playerReason(UnknownReason reason) {
+        return text(switch (reason) {
+            case NOT_SIMULATED -> "unknown_reason.not_simulated";
+            case WORLD_FACT -> "unknown_reason.world_fact";
+            case UNCOVERED -> "unknown_reason.uncovered";
+            case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED ->
+                    "unknown_reason.unavailable";
+        });
+    }
+
+    private static Component advancedReason(UnknownReason reason) {
         return text(switch (reason) {
             case UNCOVERED -> "unknown_reason.uncovered";
             case UNPARSED -> "unknown_reason.unparsed";

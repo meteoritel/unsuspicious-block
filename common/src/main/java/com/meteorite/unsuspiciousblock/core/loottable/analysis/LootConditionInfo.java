@@ -123,6 +123,17 @@ public record LootConditionInfo(
         return List.copyOf(result);
     }
 
+    /**
+     * 以 {@code type} 为条件类型创建一个逻辑叶子，复用 {@code resolved} 的可读描述与展示子行（用于 reference 静态展开）。
+     */
+    static LootConditionInfo withDisplayOf(ResourceLocation type, LootConditionInfo resolved) {
+        List<ConditionDisplayRow> rows = new ArrayList<>();
+        resolved.logicChildren.forEach(child -> rows.add(child.asDisplayRow()));
+        rows.addAll(resolved.displayRows);
+        return new LootConditionInfo(type, resolved.description, resolved.probability,
+                ConditionTree.Kind.LEAF, List.of(), rows, Map.of(), null);
+    }
+
     private ConditionDisplayRow asDisplayRow() {
         List<ConditionDisplayRow> children = new ArrayList<>();
         logicChildren.forEach(child -> children.add(child.asDisplayRow()));

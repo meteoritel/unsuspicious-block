@@ -496,8 +496,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         }
 
         renderTagPreview(guiGraphics, group, cellX + cellW / 2, cellY + ICON_TOP);
-        PanelTextMetrics.Measured groupId = this.metrics.measure(group.id().toString(), font);
-        TextScroll.draw(guiGraphics, font, groupId.text(), groupId.width(),
+        PanelTextMetrics.Measured groupName = this.metrics.measure(
+                JournalTooltipBuilder.localizedTagName(group.id()).getString(), font);
+        TextScroll.draw(guiGraphics, font, groupName.text(), groupName.width(),
                 cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
 
@@ -590,7 +591,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 new UiRect(cellX, cellY, cellW, cellH));
         UiAtlas.icon(UiAtlas.Icon.BACK).render(guiGraphics,
                 cellX + (cellW - UiAtlas.ICON_SIZE) / 2, cellY + ICON_TOP + 4);
-        PanelTextMetrics.Measured tagText = this.metrics.measure(tagId.toString(), font);
+        PanelTextMetrics.Measured tagText = this.metrics.measure(
+                JournalTooltipBuilder.localizedTagName(tagId).getString(), font);
         TextScroll.draw(guiGraphics, font, tagText.text(), tagText.width(),
                 cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);

@@ -385,7 +385,7 @@ public final class LootTableProjector {
     // 同时保留叶子条目自身的 bonusRollsGate。
     private static LuckGate luckGate(CompiledLootTable.ItemPath path, List<LuckSpec> luckSpecs) {
         LuckGate gate = LuckGateAnalysis.analyzeMergedPath(path.luckSpec(), luckSpecs);
-        return gate.isTrivial() ? null : gate;
+        return gate.isEmpty() ? null : gate;
     }
 
     // 多个函数取最保守等级，不能让后续的纯数量函数覆盖前面的未知效果。

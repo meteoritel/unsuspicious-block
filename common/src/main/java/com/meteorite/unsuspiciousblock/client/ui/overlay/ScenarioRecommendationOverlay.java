@@ -24,7 +24,9 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
@@ -133,13 +135,16 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         var snapshot = session.snapshot(table);
         String kind = target.kind() == SimulationAssistTarget.Kind.CHILD_TABLE ? "table" : "item";
         String value = target.value();
+        boolean advanced = JournalTooltipSpec.showAdvancedIds();
         if (target.kind() == SimulationAssistTarget.Kind.BRANCH && snapshot != null) {
             var branch = snapshot.structure().branches().stream().filter(b -> b.reference().equals(target.value())).findFirst().orElse(null);
             if (branch != null) {
                 kind = branch.kind();
                 value = branch.target();
             }
-            content.add(text("recommend.branch_scope", target.value()));
+            if (advanced) {
+                content.add(text("recommend.branch_scope", target.value()));
+            }
         }
         if (snapshot != null) {
             var display = snapshot.target(kind, value);
@@ -147,7 +152,9 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         }
         var witness = session.recommendationWitness(table);
         if (witness != null) {
-            content.add(text("recommend.path", witness.branchReference(), witness.pathId()));
+            if (advanced) {
+                content.add(text("recommend.path", witness.branchReference(), witness.pathId()));
+            }
             if (!witness.itemSignature().isEmpty() && snapshot != null) {
                 var display = snapshot.target("item", witness.itemSignature());
                 content.add(text("recommend.actual_item", display.visible() ? display.name() : text("conditions.undiscovered")));
@@ -220,24 +227,41 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
 
     private void appendComparison(List<Component> content, List<ConditionOption> conditions, ScenarioSelection recommendation) {
         content.add(text("recommend.compare"));
-        appendConditionDiff(content, conditions, original.enabledConditions(), recommendation.enabledConditions());
-        content.add(text("recommend.change", text("params.tool"), toolName(original.toolId()), toolName(recommendation.toolId())));
-        content.add(text("recommend.change", text("params.luck"), original.luck(), recommendation.luck()));
+        boolean anyDiff = appendConditionDiff(content, conditions,
+                original.enabledConditions(), recommendation.enabledConditions());
+        if (!original.toolId().equals(recommendation.toolId())) {
+            anyDiff = true;
+            content.add(text("recommend.change", text("params.tool"),
+                    toolName(original.toolId()), toolName(recommendation.toolId())));
+        }
+        if (Float.compare(original.luck(), recommendation.luck()) != 0) {
+            anyDiff = true;
+            content.add(text("recommend.change", text("params.luck"),
+                    ProbabilityFormat.formatLuck(original.luck()),
+                    ProbabilityFormat.formatLuck(recommendation.luck())));
+        }
         Set<ResourceLocation> enchantments = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
         enchantments.addAll(original.toolEnchantments().keySet());
         enchantments.addAll(recommendation.toolEnchantments().keySet());
         for (var enchantment : enchantments) {
-            content.add(text("recommend.change", ScenarioParamsOverlay.enchantmentName(enchantment),
-                    original.toolEnchantments().getOrDefault(enchantment, 0),
-                    recommendation.toolEnchantments().getOrDefault(enchantment, 0)));
+            int before = original.toolEnchantments().getOrDefault(enchantment, 0);
+            int after = recommendation.toolEnchantments().getOrDefault(enchantment, 0);
+            if (before != after) {
+                anyDiff = true;
+                content.add(text("recommend.change", ScenarioParamsOverlay.enchantmentName(enchantment),
+                        before, after));
+            }
+        }
+        if (!anyDiff) {
+            content.add(text("recommend.already_satisfied"));
         }
         content.add(text("recommend.help"));
     }
 
-    private static void appendConditionDiff(List<Component> content, List<ConditionOption> conditions,
-                                            List<String> current, List<String> recommended) {
+    private static boolean appendConditionDiff(List<Component> content, List<ConditionOption> conditions,
+                                               List<String> current, List<String> recommended) {
         if (conditions.isEmpty()) {
-            return;
+            return false;
         }
         Set<String> currentSet = new LinkedHashSet<>(current);
         Set<String> recommendedSet = new LinkedHashSet<>(recommended);
@@ -252,9 +276,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
             content.add(text(will ? "recommend.check_condition" : "recommend.uncheck_condition",
                     ScenarioLabel.shortConditionLabel(option.condition())));
         }
-        if (!anyDiff) {
-            content.add(text("recommend.conditions_unchanged"));
-        }
+        return anyDiff;
     }
 
     private static Component toolName(ResourceLocation id) {

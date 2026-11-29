@@ -65,6 +65,7 @@ public final class LuckGateAnalysis {
         boolean rangeLimited = leafGate.rangeLimited();
         boolean hasMinLuck = leafGate.minLuck().isPresent();
         double maxMinLuck = hasMinLuck ? leafGate.minLuck().getAsDouble() : Double.NEGATIVE_INFINITY;
+        LuckGate.Trend trend = leafGate.trend();
         boolean skippedLeaf = leafSpec == null;
         for (LuckSpec spec : allSpecs) {
             if (!skippedLeaf && spec.equals(leafSpec)) {
@@ -72,6 +73,7 @@ public final class LuckGateAnalysis {
                 continue;
             }
             LuckGate ancestorGate = analyze(spec);
+            trend = trend.combine(ancestorGate.trend());
             if (ancestorGate.impossible()) {
                 return unreachable();
             }
@@ -87,13 +89,13 @@ public final class LuckGateAnalysis {
             }
         }
         if (rangeLimited) {
-            return RANGE_LIMITED;
+            return RANGE_LIMITED.withTrend(trend);
         }
         OptionalDouble minLuck = hasMinLuck ? OptionalDouble.of(maxMinLuck) : OptionalDouble.empty();
-        if (minLuck.isEmpty() && leafGate.bonusRollsGate().isEmpty()) {
+        if (minLuck.isEmpty() && leafGate.bonusRollsGate().isEmpty() && trend == LuckGate.Trend.NONE) {
             return LuckGate.NONE;
         }
-        return new LuckGate(false, minLuck, false, leafGate.bonusRollsGate());
+        return new LuckGate(false, minLuck, false, leafGate.bonusRollsGate(), trend);
     }
 
     /** 合并外层祖先序列与当前叶子/引用位置各自的 {@link LuckSpec}。 */
@@ -105,9 +107,11 @@ public final class LuckGateAnalysis {
         boolean rangeLimited = leafGate.rangeLimited();
         boolean hasMinLuck = leafGate.minLuck().isPresent();
         double maxMinLuck = hasMinLuck ? leafGate.minLuck().getAsDouble() : Double.NEGATIVE_INFINITY;
+        LuckGate.Trend trend = leafGate.trend();
         if (ancestorSpecs != null) {
             for (LuckSpec ancestor : ancestorSpecs) {
                 LuckGate ancestorGate = analyze(ancestor);
+                trend = trend.combine(ancestorGate.trend());
                 if (ancestorGate.impossible()) {
                     return unreachable();
                 }
@@ -124,13 +128,13 @@ public final class LuckGateAnalysis {
             }
         }
         if (rangeLimited) {
-            return RANGE_LIMITED;
+            return RANGE_LIMITED.withTrend(trend);
         }
         OptionalDouble minLuck = hasMinLuck ? OptionalDouble.of(maxMinLuck) : OptionalDouble.empty();
-        if (minLuck.isEmpty() && leafGate.bonusRollsGate().isEmpty()) {
+        if (minLuck.isEmpty() && leafGate.bonusRollsGate().isEmpty() && trend == LuckGate.Trend.NONE) {
             return LuckGate.NONE;
         }
-        return new LuckGate(false, minLuck, false, leafGate.bonusRollsGate());
+        return new LuckGate(false, minLuck, false, leafGate.bonusRollsGate(), trend);
     }
 
     /** 合并指向同一子表的多个引用入口门槛：任一入口无门槛则整张子表无入口门槛，否则取最宽松入口。 */
@@ -176,11 +180,12 @@ public final class LuckGateAnalysis {
         return gate.minLuck().isPresent() ? gate.minLuck() : gate.bonusRollsGate();
     }
 
-    /** 判定单条路径的幸运门槛；{@code spec} 为空或与幸运无关时返回 {@link LuckGate#NONE}。 */
+    /** 判定单条路径的幸运门槛与影响趋势；{@code spec} 为空或与幸运无关时返回 {@link LuckGate#NONE}。 */
     public static LuckGate analyze(@Nullable LuckSpec spec) {
         if (spec == null || spec.luckNeutral()) {
             return LuckGate.NONE;
         }
+        LuckGate.Trend trend = trendOf(spec);
         boolean atZero = weightPositive(spec, 0.0);
         boolean atMin = weightPositive(spec, MIN_LUCK);
         boolean atMax = weightPositive(spec, MAX_LUCK);
@@ -191,12 +196,12 @@ public final class LuckGateAnalysis {
                 return unreachable();
             }
             if (atZero) {
-                return weightFree(spec);
+                return weightFree(spec, trend);
             }
             OptionalDouble gate = firstSatisfyingLuck(spec);
             return gate.isPresent()
-                    ? new LuckGate(false, gate, false, bonusRollsGate(spec))
-                    : RANGE_LIMITED;
+                    ? new LuckGate(false, gate, false, bonusRollsGate(spec), trend)
+                    : RANGE_LIMITED.withTrend(trend);
         }
 
         // 负 quality：权重随幸运单调不增，满足集合有上限，因此不能写成"需要幸运 ≥ x"
@@ -204,17 +209,40 @@ public final class LuckGateAnalysis {
             return unreachable();
         }
         if (atZero && atMax) {
-            return weightFree(spec);
+            return weightFree(spec, trend);
         }
-        return RANGE_LIMITED;
+        return RANGE_LIMITED.withTrend(trend);
     }
 
-    /** 幸运 0 就能通过权重竞争：门槛只剩奖励抽取一侧。 */
-    private static LuckGate weightFree(LuckSpec spec) {
+    /** 根据单条路径的 {@code quality} 与 {@code bonus_rolls} 推导幸运变化趋势。 */
+    public static LuckGate.Trend trendOf(LuckSpec spec) {
+        boolean hasIncrease = spec.quality() > 0;
+        boolean hasDecrease = spec.quality() < 0;
+        Double bonus = spec.bonusRolls();
+        if (bonus == null) {
+            return hasIncrease || hasDecrease ? LuckGate.Trend.MIXED : LuckGate.Trend.NONE;
+        }
+        if (bonus > 0.0) {
+            hasIncrease = true;
+        } else if (bonus < 0.0) {
+            hasDecrease = true;
+        }
+        if (hasIncrease && hasDecrease) {
+            return LuckGate.Trend.MIXED;
+        }
+        if (hasIncrease) {
+            return LuckGate.Trend.INCREASES;
+        }
+        return hasDecrease ? LuckGate.Trend.DECREASES : LuckGate.Trend.NONE;
+    }
+
+    /** 幸运 0 就能通过权重竞争：门槛只剩奖励抽取一侧，但仍保留方向趋势。 */
+    private static LuckGate weightFree(LuckSpec spec, LuckGate.Trend trend) {
         OptionalDouble bonus = bonusRollsGate(spec);
-        return bonus.isPresent()
-                ? new LuckGate(false, OptionalDouble.empty(), false, bonus)
-                : LuckGate.NONE;
+        if (bonus.isEmpty() && trend == LuckGate.Trend.NONE) {
+            return LuckGate.NONE;
+        }
+        return new LuckGate(false, OptionalDouble.empty(), false, bonus, trend);
     }
 
     /**
