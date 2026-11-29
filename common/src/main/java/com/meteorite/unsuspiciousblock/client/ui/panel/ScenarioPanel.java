@@ -6,7 +6,6 @@ import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
-import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
@@ -120,8 +119,14 @@ public final class ScenarioPanel implements UiInputContainer {
             case "uncomputed", "failed", "query_failed" -> "calculate";
             default -> "results.status." + status;
         };
-        calculate.configure(font, text(labelKey),
-                null, buildCalculateTooltipLines(status, presentation.failure(), canCalculate),
+        var result = JournalClientConnection.scenario().result(table, input);
+        String coverage = result == null ? "" : result.coverage();
+        List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(status, presentation.failure(), canCalculate));
+        if (!coverage.isEmpty()) tooltip.add(text("results.coverage." + coverage + ".hint"));
+        Component displayStatus = coverage.isEmpty() || "full".equals(coverage)
+                ? text(labelKey) : text("results.coverage." + coverage);
+        calculate.configure(font, displayStatus,
+                null, List.copyOf(tooltip),
                 () -> JournalClientConnection.scenario().request(table, true));
         calculate.setEnabled(canCalculate);
 

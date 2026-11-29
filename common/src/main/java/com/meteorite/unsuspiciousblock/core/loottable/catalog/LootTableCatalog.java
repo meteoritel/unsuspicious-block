@@ -32,13 +32,19 @@ public final class LootTableCatalog {
     public record TableDefinition(ResourceLocation id, Component displayName, String type,
                                   List<ItemDefinition> items, EvaluationStatus evaluationStatus,
                                   List<ResourceLocation> childTables,
-                                  List<ChildTableProbability> childTableProbabilities) {
+                                  List<ChildTableProbability> childTableProbabilities, boolean possibleUnlisted) {
         public TableDefinition {
             items = List.copyOf(items);
             childTables = List.copyOf(childTables);
             childTableProbabilities = List.copyOf(childTableProbabilities);
         }
 
+
+        public TableDefinition(ResourceLocation id, Component displayName, String type,
+                               List<ItemDefinition> items, EvaluationStatus evaluationStatus,
+                               List<ResourceLocation> childTables, List<ChildTableProbability> childTableProbabilities) {
+            this(id, displayName, type, items, evaluationStatus, childTables, childTableProbabilities, false);
+        }
 
         public TableDefinition(ResourceLocation id, Component displayName, String type,
                                List<ItemDefinition> items, EvaluationStatus evaluationStatus,

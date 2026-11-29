@@ -39,6 +39,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationProfile;
@@ -67,7 +69,6 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
-import java.io.IOException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -83,7 +84,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -110,7 +110,8 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v32";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v34";
+    private static final int CONFIGURATION_POLL_TICKS = 100;
 
     /**
      * 唯一发布点：整代目录状态一次成型后整体替换。
@@ -132,6 +133,15 @@ public final class ArchaeologyJournalServerCatalog {
         if (!loadAttempted) {
             rebuild(server, ServerLootTableConfigManager.snapshot(), false);
         }
+    }
+
+    /** 检查 Loader 的运行配置是否需要发布新代。 */
+    public static void refreshLootConfiguration(MinecraftServer server) {
+        if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()
+                || server.getTickCount() % CONFIGURATION_POLL_TICKS != 0
+                || !resourceAnalysis.rules().configurationChanged()) return;
+        resourceAnalysis = null;
+        rebuild(server, ServerLootTableConfigManager.snapshot(), false);
     }
 
     /** 资源或配置更新后构建并发布新目录。手动重建可替换旧概率缓存。 */
@@ -192,26 +202,36 @@ public final class ArchaeologyJournalServerCatalog {
         ReloadableServerRegistries.Holder registries = server.reloadableRegistries();
         if (resourceAnalysis == null || resourceAnalysis.registries() != registries) {
             ResourceManager manager = server.getResourceManager();
-            LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager,
-                    registries.getKeys(Registries.LOOT_TABLE));
-            List<InjectionEdge> injectionEdges = Services.PLATFORM.activeLootTableInjections(server).stream()
-                    .filter(edge -> sources.tableIds().contains(edge.source()) && sources.tableIds().contains(edge.target()))
-                    .toList();
+            LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager, registries);
+            LootRuleSet rules = new LootRuleSet(Services.PLATFORM.captureLootRules(server), server.registryAccess());
+            List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
             LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, RuntimeLootLinks.syntheticEdges(injectionEdges));
-            Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new HashMap<>();
-            resourceAnalysis = new ResourceAnalysis(registries, sources, graph, injectionEdges, readInjectionInputs(manager),
+            resourceAnalysis = new ResourceAnalysis(registries, sources, graph, injectionEdges, rules,
                     UUID.randomUUID().toString(), new LootTableCompiler(server.registryAccess(), sources),
-                    JournalCategoryLoader.load(manager), id -> declarations.computeIfAbsent(id,
-                            table -> List.copyOf(Services.PLATFORM.describeLootInjections(table))));
+                    JournalCategoryLoader.load(manager));
         }
         return resourceAnalysis;
     }
 
+    /** 返回当代已经捕获的修改器，保留当前根表的实际执行顺序。 */
+    public static List<LootModifierRule> effectiveModifiers(MinecraftServer server, ResourceLocation table) {
+        return resources(server).rules().forTable(table);
+    }
+
+    /** 当前资源代次的生效表及平台规则。 */
+    public static LootTableSourceSnapshot effectiveTables(MinecraftServer server) {
+        return resources(server).sources();
+    }
+
+    /** 当前资源代次捕获的条件配置。 */
+    public static LootRuleSet effectiveRules(MinecraftServer server) {
+        return resources(server).rules();
+    }
+
     record ResourceAnalysis(ReloadableServerRegistries.Holder registries, LootTableSourceSnapshot sources,
                                     LootTableReferenceGraph graph, List<InjectionEdge> injectionEdges,
-                                    List<String> injectionInputs, String reloadSalt, LootTableCompiler compiler,
-                                    JournalCategoryLoader.CategorySet categories,
-                                    Function<ResourceLocation, List<DeclaredLootInjection>> declarations) {}
+                                    LootRuleSet rules, String reloadSalt, LootTableCompiler compiler,
+                                    JournalCategoryLoader.CategorySet categories) {}
 
     private record Applied(Snapshot config, SignatureExcludedComponents signatureExclusions,
                            CatalogGeneration catalog) {}
@@ -730,13 +750,12 @@ public final class ArchaeologyJournalServerCatalog {
             Map<String, LootProbabilityData.DiscoveryRecord> discoveredNow = new LinkedHashMap<>();
             for (String signatureKey : measurement.discoveredSignatures().keySet()) {
                 boolean hasDirectSource = measurement.discoveredDirectly().contains(signatureKey);
-                ResourceLocation childSource = measurement.discoveredChildSources().get(signatureKey);
                 discoveredNow.put(signatureKey, new LootProbabilityData.DiscoveryRecord(
-                        hasDirectSource, childSource == null ? List.of() : List.of(childSource)));
+                        hasDirectSource, measurement.discoveredChildSources().getOrDefault(signatureKey, List.of())));
             }
             probabilityData.putMeasurement(tableId, hash, inputKey,
                     new LootProbabilityData.InputMeasurement(
-                            measurement.itemProbabilities(), measurement.childProbabilities()),
+                            measurement.itemProbabilities(), measurement.childProbabilities(), measurement.possibleUnlisted()),
                     discoveredNow);
         }
 
@@ -922,15 +941,6 @@ public final class ArchaeologyJournalServerCatalog {
         return false;
     }
 
-    private static List<String> readInjectionInputs(ResourceManager resources) {
-        try {
-            return Services.PLATFORM.lootInjectionHashInputs(resources);
-        } catch (IOException | RuntimeException exception) {
-            LOGGER.warn("读取平台注入摘要失败，本代不复用旧缓存", exception);
-            return List.of("injection-unavailable", UUID.randomUUID().toString());
-        }
-    }
-
     private static Map<ResourceLocation, String> computeTableHashes(
             ResourceAnalysis resources, Map<ResourceLocation, TableDefinition> tables,
             Map<ResourceLocation, CompiledLootTable> compiledTables, HolderLookup.Provider registries,
@@ -938,7 +948,6 @@ public final class ArchaeologyJournalServerCatalog {
             Map<ResourceLocation, ResourceLocation> defaultTools) {
         MessageDigest digest = LootTableSourceSnapshot.newDigest();
         LootTableSourceSnapshot.updateDigest(digest, SIMULATION_CACHE_VERSION);
-        resources.injectionInputs().forEach(value -> LootTableSourceSnapshot.updateDigest(digest, value));
         signatureExclusions.stream().sorted()
                 .forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id));
         byte[] sharedDigest = digest.digest();
@@ -947,12 +956,15 @@ public final class ArchaeologyJournalServerCatalog {
         Map<ResourceLocation, String> hashes = new LinkedHashMap<>();
         for (ResourceLocation tableId : tables.keySet()) {
             digest.update(sharedDigest);
+            resources.rules().fingerprint(tableId).forEach(rule -> LootTableSourceSnapshot.updateDigest(digest, rule));
             LootTableSourceSnapshot.updateDigest(digest, defaultTools.get(tableId).toString());
             for (ResourceLocation node : resources.graph().descendantsInclusive(tableId)) {
                 byte[] localDigest = nodeDigests.computeIfAbsent(node, id -> {
                     MessageDigest local = LootTableSourceSnapshot.newDigest();
                     LootTableSourceSnapshot.updateDigest(local, id.toString());
                     resources.sources().updateSourceDigest(id, local);
+                    resources.rules().configurationFingerprint(resources.sources().table(id))
+                            .forEach(value -> LootTableSourceSnapshot.updateDigest(local, value));
                     for (var edge : resources.graph().directEdges(id)) {
                         LootTableSourceSnapshot.updateDigest(local, edge.kind().name());
                         LootTableSourceSnapshot.updateDigest(local, edge.target().toString());
@@ -986,7 +998,7 @@ public final class ArchaeologyJournalServerCatalog {
 
     private static void updateInjectionDigest(MessageDigest digest, List<DeclaredLootInjection> declarations) {
         for (var rule : declarations) {
-            LootTableSourceSnapshot.updateDigest(digest, rule.item() + "|" + rule.source()
+            LootTableSourceSnapshot.updateDigest(digest, rule.signature().toStoredKey() + "|" + rule.source()
                     + "|" + rule.mode() + "|" + rule.chance());
             for (var condition : rule.conditions()) {
                 LootTableSourceSnapshot.updateDigest(digest, ConditionIdentity.of(condition).key());
@@ -1000,7 +1012,11 @@ public final class ArchaeologyJournalServerCatalog {
         Set<ResourceLocation> enchantments = new HashSet<>();
         if (compiled != null) enchantments.addAll(compiled.referencedEnchantments());
         for (InjectionEdge edge : resources.injectionEdges()) {
-            if (edge.source().equals(table) && edge.gate() != null) enchantments.add(edge.gate().enchantmentId());
+            if (!edge.source().equals(table)) continue;
+            for (var condition : edge.conditions()) ConditionTree.walkLogic(condition, leaf -> {
+                if (leaf.semantics() instanceof ConditionSemantics.EnchantedChance chance)
+                    enchantments.add(chance.enchantment());
+            });
         }
         return enchantments;
     }

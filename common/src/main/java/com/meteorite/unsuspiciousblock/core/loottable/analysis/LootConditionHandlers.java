@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
@@ -278,6 +280,13 @@ public final class LootConditionHandlers {
                 continue;
             }
             ResourceLocation conditionId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+            Double configured = Services.PLATFORM.lootConfigurationChance(condition);
+            if (configured != null) {
+                var info = new LootConditionInfo(conditionId, Component.translatable(
+                        I18N_PREFIX + "loot_config", ProbabilityFormat.exactPercent(configured)), configured.floatValue());
+                results.add(withSimulationMetadata(info, condition).withSemantics(new ConditionSemantics.Chance(configured.floatValue())));
+                continue;
+            }
             LootConditionHandler handler = get(conditionId);
             if (handler != null) {
                 LootConditionInfo info;

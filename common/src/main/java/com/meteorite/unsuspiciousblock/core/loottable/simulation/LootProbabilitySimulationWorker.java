@@ -276,6 +276,7 @@ public final class LootProbabilitySimulationWorker {
      * 所有操作（模拟、写 SavedData、写 catalog、广播、回调）均在主线程完成，无并发风险。
      */
     public void tick(MinecraftServer server) {
+        ArchaeologyJournalServerCatalog.refreshLootConfiguration(server);
         if (!ArchaeologyJournalServerCatalog.canExecute(server)) return;
         long deadlineNanos = System.nanoTime() + TICK_BUDGET_NANOS;
         long drainedGeneration = 0L;

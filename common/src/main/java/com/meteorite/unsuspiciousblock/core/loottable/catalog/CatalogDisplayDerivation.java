@@ -77,7 +77,7 @@ public final class CatalogDisplayDerivation {
         }
 
         return new TableDefinition(raw.id(), raw.displayName(), raw.type(), items,
-                EvaluationStatus.COMPLETE, raw.childTables(), childProbabilities);
+                EvaluationStatus.COMPLETE, raw.childTables(), childProbabilities, reading.possibleUnlisted());
     }
 
     private static Probability display(Probability.Evidence evidence, List<PathHint> hints) {

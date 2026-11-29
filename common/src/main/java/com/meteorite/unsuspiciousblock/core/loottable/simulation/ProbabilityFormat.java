@@ -37,7 +37,8 @@ public final class ProbabilityFormat {
         return result;
     }
 
-    private static String exactPercent(double fraction) {
+    /** 将声明概率转为百分比，保留配置小数。 */
+    public static String exactPercent(double fraction) {
         return BigDecimal.valueOf(fraction).movePointRight(2).stripTrailingZeros().toPlainString() + "%";
     }
 

@@ -1,12 +1,15 @@
 package com.meteorite.unsuspiciousblock.platform;
 
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Scope;
+import com.meteorite.unsuspiciousblock.platform.loot.LootInjection;
+import net.minecraft.world.item.Item;
+import java.util.Set;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
-import com.meteorite.unsuspiciousblock.platform.loot.FabricLootInjectionDescriptions;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
@@ -23,18 +26,16 @@ public class FabricPlatformHelper implements IPlatformHelper {
     }
 
     @Override
-    public List<DeclaredLootInjection> describeLootInjections(
-            ResourceLocation table) {
-        return FabricLootInjectionDescriptions.describe(table);
+    public List<LootModifierRule> captureLootRules(MinecraftServer server) {
+        return List.of(
+                archaeologyReplacement(LootInjection.TRAIL_RUINS_COMMON_ID, ModItems.ANCIENT_COIN, LootInjection.ANCIENT_COIN_CHANCE),
+                archaeologyReplacement(LootInjection.TRAIL_RUINS_RARE_ID, ModItems.LOST_PAGE, LootInjection.LOST_PAGE_CHANCE));
     }
 
-    @Override
-    public List<LootModifierRule> lootSimulationModifiers(MinecraftServer server, ResourceLocation root) {
-        return FabricLootInjectionDescriptions.describe(root).stream()
-                .filter(injection -> injection.mode().equals("replace"))
-                .map(injection -> new LootModifierRule(root, List.of(), Operation.REPLACE, injection.chance(),
-                        List.of(new ItemStack(BuiltInRegistries.ITEM.get(injection.item()))), null))
-                .toList();
+    private static LootModifierRule archaeologyReplacement(ResourceLocation table, Item item, float chance) {
+        return new LootModifierRule(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "replace/" + table.getPath()),
+                List.of(), Operation.REPLACE, chance, List.of(new ItemStack(item)), null,
+                new Scope(false, Set.of(table), ""));
     }
 
     @Override

@@ -1,13 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.services;
 
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
-import java.io.IOException;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.ResourceManager;
 import java.nio.file.Path;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
@@ -38,24 +33,14 @@ public interface IPlatformHelper {
         return false;
     }
 
-    default List<DeclaredLootInjection> describeLootInjections(
-            ResourceLocation table) {
-        return List.of();
-    }
-
-    /** 返回当前资源代次中的平台表引用。 */
-    default List<InjectionEdge> activeLootTableInjections(MinecraftServer server) {
-        return RuntimeLootLinks.injectionEdges();
-    }
-
-    default List<String> lootInjectionHashInputs(ResourceManager resources)
-            throws IOException {
-        return List.of();
-    }
-
     /** 取得本次重载实际启用的修改器，保留执行次序。 */
-    default List<LootModifierRule> lootSimulationModifiers(MinecraftServer server, ResourceLocation root) {
+    default List<LootModifierRule> captureLootRules(MinecraftServer server) {
         return List.of();
+    }
+
+    /** 返回已核实的纯配置条件概率。缺失值交由通用条件解释。 */
+    default @Nullable Double lootConfigurationChance(LootItemCondition condition) {
+        return null;
     }
 
     /** 识别平台自己的表 ID 条件。 */
@@ -63,4 +48,8 @@ public interface IPlatformHelper {
         return null;
     }
 
+    /** 返回新建战利品上下文的初始查询 ID。 */
+    default @Nullable ResourceLocation initialLootQueryId() {
+        return null;
+    }
 }

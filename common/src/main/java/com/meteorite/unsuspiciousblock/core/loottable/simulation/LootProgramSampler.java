@@ -1,10 +1,14 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -20,6 +24,7 @@ final class LootProgramSampler {
     private final Predicate<ItemStack> enabled;
     private final Random random = new Random();
     private final Set<ResourceLocation> children = new HashSet<>();
+    private final Map<LootProgram.Table, Boolean> supported = new IdentityHashMap<>();
     private int operations = MAX_OPERATIONS;
 
     LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled) {
@@ -28,27 +33,30 @@ final class LootProgramSampler {
     }
 
     boolean supportsProgram() {
-        return supports(this.program.root()) && this.program.tables().values().stream().allMatch(this::supports)
-                && this.program.modifiers().stream().allMatch(modifier ->
-                !Double.isNaN(modifier.gate()) && supports(modifier.child()));
+        return supports(this.program.root()) && this.program.modifiers().stream().allMatch(modifier ->
+                modifier.gate().known() && supports(modifier.child()));
     }
 
     private boolean supports(LootProgram.Call call) {
-        return call == null || call.inline() == null || supports(call.inline());
+        return call == null || supports(call.table());
     }
 
     private boolean supports(LootProgram.Table table) {
-        return supports(table.functions()) && table.pools().stream().allMatch(pool -> !Double.isNaN(pool.gate())
-                && supports(pool.functions()) && pool.entries().stream().allMatch(this::supports));
+        Boolean cached = supported.get(table);
+        if (cached != null) return cached;
+        boolean result = supports(table.functions()) && table.pools().stream().allMatch(pool -> pool.gate().known()
+                && !pool.opaque() && supports(pool.functions()) && pool.entries().stream().allMatch(this::supports));
+        supported.put(table, result);
+        return result;
     }
 
     private boolean supports(LootProgram.Entry entry) {
-        return !Double.isNaN(entry.gate()) && entry.children().stream().allMatch(this::supports)
+        return entry.gate().known() && entry.mode() != LootProgram.Expansion.OPAQUE && entry.children().stream().allMatch(this::supports)
                 && entry.tickets().stream().allMatch(ticket -> supports(ticket.functions()) && supports(ticket.child()));
     }
 
     private boolean supports(List<LootProgram.Function> functions) {
-        return functions.stream().allMatch(function -> !Double.isNaN(function.gate())
+        return functions.stream().allMatch(function -> function.gate().known()
                 && !function.worldDependent() && !function.outcomes().isEmpty());
     }
 
@@ -59,9 +67,18 @@ final class LootProgramSampler {
         for (var modifier : this.program.modifiers()) {
             charge();
             if (!passes(modifier.gate())) continue;
-            if (modifier.replace()) items.clear();
-            modifier.items().forEach(item -> append(items, item.copy(), false));
             var child = modifier.child();
+            if (modifier.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
+                List<ItemStack> added = new ArrayList<>();
+                call(child, added::add, true);
+                if (!added.isEmpty()) {
+                    items.clear();
+                    items.addAll(added);
+                }
+                continue;
+            }
+            if (modifier.operation() == Operation.REPLACE) items.clear();
+            modifier.items().forEach(item -> append(items, item.copy(), false));
             if (child != null) call(child, stack -> append(items, stack, child.split()), true);
         }
         return new Roll(items, Set.copyOf(this.children));
@@ -90,8 +107,7 @@ final class LootProgramSampler {
     }
 
     private void call(LootProgram.Call call, Consumer<ItemStack> output, boolean direct) {
-        var table = call.inline() == null ? this.program.tables().get(call.id()) : call.inline();
-        table(table, stack -> {
+        table(call.table(), stack -> {
             if (direct && call.id() != null && !stack.isEmpty() && (!call.split() || this.enabled.test(stack))) {
                 this.children.add(call.id());
             }
@@ -103,6 +119,7 @@ final class LootProgramSampler {
         charge();
         if (!passes(entry.gate())) return false;
         return switch (entry.mode()) {
+            case OPAQUE -> throw new Unavailable();
             case LEAF -> {
                 output.addAll(entry.tickets());
                 yield true;
@@ -139,9 +156,9 @@ final class LootProgramSampler {
         return choices.getLast();
     }
 
-    private boolean passes(double gate) {
-        if (Double.isNaN(gate)) throw new Unavailable();
-        return gate == 1 || gate > 0 && this.random.nextDouble() < gate;
+    private boolean passes(Gate gate) {
+        if (!gate.known()) throw new Unavailable();
+        return gate.chance() == 1 || gate.chance() > 0 && this.random.nextDouble() < gate.chance();
     }
 
     private void append(List<ItemStack> items, ItemStack stack, boolean split) {

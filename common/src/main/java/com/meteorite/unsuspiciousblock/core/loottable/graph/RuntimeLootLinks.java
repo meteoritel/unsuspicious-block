@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.graph;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.enchantment.ModEnchantments;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ToolEnchantmentCondition;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
@@ -56,17 +57,6 @@ public final class RuntimeLootLinks {
             ModEnchantments.MUD_DREDGING.location(), ToolEnchantmentCondition.DEFAULT_MIN_LEVEL,
             Optional.of(MUD_DREDGING_CHANCE));
 
-    /**
-     * 平台注入关系的**唯一声明**。
-     * <p>
-     * 引用图（{@link #syntheticEdges(List)}）、门槛判定（两端的注入实现）、每表哈希与附魔等级旋钮、
-     * 以及父表页子表入口的"需要什么条件"，全部从这一个列表派生——不另立副本，
-     * 因为"同一条边写两遍"的后果是它们会各自漂移，而漂移的症状（图里有边但门槛不判、
-     * 或 tooltip 说的和玩法不同）都很难从现象反推成因。
-     */
-    private static final List<InjectionEdge> INJECTION_EDGES = List.of(
-            new InjectionEdge(FISHING_TABLE, MUD_DREDGING_TABLE, MUD_DREDGING_GATE, Constants.MOD_ID, "append"));
-
     private RuntimeLootLinks() {
     }
 
@@ -74,10 +64,16 @@ public final class RuntimeLootLinks {
      * 一条平台注入边：{@code source} 在运行时把 {@code target} 注入自己的产出，
      * 并由 {@code gate} 决定"进不进得去"。
      */
-    public record InjectionEdge(ResourceLocation source, ResourceLocation target, @Nullable InjectionGate gate, String owner, String mode) {
+    public record InjectionEdge(ResourceLocation source, ResourceLocation target, ResourceLocation modifier,
+                                String mode, List<LootConditionInfo> conditions) {
         public InjectionEdge {
             Objects.requireNonNull(source, "source");
             Objects.requireNonNull(target, "target");
+            conditions = List.copyOf(conditions);
+        }
+
+        public String owner() {
+            return modifier.getNamespace();
         }
     }
 
@@ -109,11 +105,6 @@ public final class RuntimeLootLinks {
                     .getOrThrow(ResourceKey.create(Registries.ENCHANTMENT, this.enchantmentId));
             return new ToolEnchantmentCondition(holder, this.minLevel, this.chance);
         }
-    }
-
-    /** 原始注入边及其来源，由目录构建统一展开。 */
-    public static List<InjectionEdge> injectionEdges() {
-        return INJECTION_EDGES;
     }
 
     /** 按来源合并当前 Loader 的注入边，供资源引用图使用。 */

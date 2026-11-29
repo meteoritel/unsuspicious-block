@@ -83,10 +83,10 @@ public abstract class AnvilMenuMixin {
 
 ## 5. 约束与陷阱
 
-- **优先选择范围可控的注入点**：尽量避免对编译器生成的合成 lambda 名或不稳定调用点硬编码注入（例如 `LootTableSplitterMixin` 选择包装稳定的 `createStackSplitter` 参数与返回值，避开映射与 Loader 差异）；需要覆盖全分支时使用 `@At("RETURN")`。
+- **优先选择范围可控的注入点**：优先定位稳定的原版方法与调用点。需要覆盖全分支时使用 `@At("RETURN")`。
 - **兼容优先，不抢占已有结果**：如铁砧与工具交互仅在原版未处理时介入。
 - **高频查询读取位掩码缓存**：轻步等猫族能力通过 `CatPassiveAbilities` 每 tick 预计算位掩码，Mixin 中禁止直接扫描玩家背包（见[猫族关系系统](../subsystems/cat-favor.md)）。
-- **模拟条件 Mixin 保持单目标**：`Simulation*ConditionMixin` 一对多注入在 Fabric remap 阶段会出错，每个目标类必须单独编写 Mixin。
+- **组合条件读取**：`SimulationCompositeConditionMixin` 暴露组合条件的子项，供静态分析构建条件树。
 - **查找完整 Mixin 类清单**：以各 `.mixins.json` 配置及其插件为准。
 
 ## 6. AccessTransformer / AccessWidener

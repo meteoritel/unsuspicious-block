@@ -547,7 +547,7 @@ public final class ScenarioSession {
             return false;
         state.TABLES.put(baseline.id(), new CatalogTableDto(baseline.id(), baseline.hash(), baseline.displayName(),
                 baseline.type(), baseline.evaluationStatus(), baseline.childTables(), List.copyOf(items.values()),
-                baseline.childProbabilities(), baseline.options(), List.copyOf(branches)));
+                baseline.childProbabilities(), baseline.options(), List.copyOf(branches), baseline.possibleUnlisted()));
         return true;
     }
 

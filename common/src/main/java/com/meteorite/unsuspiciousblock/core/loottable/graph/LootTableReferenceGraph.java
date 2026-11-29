@@ -13,7 +13,7 @@ import java.util.Set;
 
 /**
  * 战利品表引用关系图——引用关系的唯一权威：直接子表、可达集、子树（含自身）、
- * 强连通环集合。解析器、目录加载器与哈希计算共用这份拓扑。
+ * 原生调用的强连通环集合。解析器、目录加载器与哈希计算共用这份拓扑。
  * <p>
  * 邻接表按目标表去重并保持出现顺序（JSON 引用在前、合成边在后）；但需要保留每个
  * 引用出现位置语义的场合（同一子表在多处的 conditions / functions 不同）由编译层
@@ -128,14 +128,15 @@ public final class LootTableReferenceGraph {
     }
 
     /**
-     * scope 内的循环分量列表，每个分量是一个环上的节点集合（稳定顺序）。
+     * scope 内的原生调用循环分量列表。平台注入在根表抽取完成后调用子表，
+     * 子表内部的原生引用不会再次运行平台修改器。
      * <p>
      * 分量即强连通分量（SCC）：非平凡分量（成员数 &gt; 1）与带自环的单点分量都算循环。
      * 供调用方按分量输出一次性日志、并把分量成员合并为排除集，避免同一环重复刷屏。
      * SCC 可全局计算，但排除与日志策略只作用于调用方给定的 scope（追踪根的初始可达集），
      * 与考古目录无关的第三方表循环不得新增告警。
      */
-    public List<Set<ResourceLocation>> cyclicComponentsIn(Set<ResourceLocation> scope) {
+    public List<Set<ResourceLocation>> nativeCyclesIn(Set<ResourceLocation> scope) {
         Map<ResourceLocation, Integer> indexByNode = new HashMap<>();
         Map<ResourceLocation, Integer> lowLinkByNode = new HashMap<>();
         Deque<ResourceLocation> stack = new ArrayDeque<>();
@@ -163,7 +164,8 @@ public final class LootTableReferenceGraph {
         stack.push(node);
         onStack.add(node);
 
-        for (ResourceLocation child : directChildren(node)) {
+        Set<ResourceLocation> references = this.snapshot.directReferences(node);
+        for (ResourceLocation child : references) {
             if (!scope.contains(child)) {
                 continue;
             }
@@ -188,7 +190,7 @@ public final class LootTableReferenceGraph {
 
         if (component.size() > 1) {
             components.add(component);
-        } else if (directChildren(node).contains(node)) {
+        } else if (references.contains(node)) {
             components.add(component);
         }
     }

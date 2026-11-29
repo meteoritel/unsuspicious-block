@@ -59,7 +59,7 @@ public final class ArchaeologyJournalCatalog {
 
         Set<ResourceLocation> initialClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
         Set<ResourceLocation> cycleTables = new LinkedHashSet<>();
-        for (var component : referenceGraph.cyclicComponentsIn(initialClosure)) {
+        for (var component : referenceGraph.nativeCyclesIn(initialClosure)) {
             cycleTables.addAll(component);
         }
         excluded.addAll(cycleTables);
@@ -88,7 +88,7 @@ public final class ArchaeologyJournalCatalog {
                             .filter(compiledTables::containsKey).toList()));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
-        tables.keySet().forEach(id -> declarations.put(id, resources.declarations().apply(id)));
+        tables.keySet().forEach(id -> declarations.put(id, resources.rules().items(id, signatureExclusions)));
         Map<ResourceLocation, ExpandedTable> expansions = DeclaredInjectionExpansion.build(
                 tables, declarations, resources.injectionEdges(), registries);
         Map<ResourceLocation, TableDefinition> collected = collectMembers(trackedRoots, expansions);

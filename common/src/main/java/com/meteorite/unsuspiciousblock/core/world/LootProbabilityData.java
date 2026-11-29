@@ -27,7 +27,7 @@ import java.util.Map;
 public final class LootProbabilityData extends SavedData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "unsuspiciousblock_loot_probability";
-    private static final int FORMAT_VERSION = 6;
+    private static final int FORMAT_VERSION = 7;
     private static final int MAX_PARAMETER_COMBINATIONS = 8;
 
     private static final String TAG_FORMAT_VERSION = "format_version";
@@ -44,6 +44,7 @@ public final class LootProbabilityData extends SavedData {
     private static final String TAG_INPUT_KEY = "input_key";
     private static final String TAG_ITEMS = "items";
     private static final String TAG_CHILDREN = "children";
+    private static final String TAG_POSSIBLE_UNLISTED = "possible_unlisted";
     private static final String STATE_UNKNOWN = "unknown";
     private static final String STATE_SAMPLED = "sampled";
     private static final String STATE_EXACT = "exact";
@@ -163,7 +164,7 @@ public final class LootProbabilityData extends SavedData {
                 }
                 children.put(childId, value);
             }
-            inputs.put(inputKey, new InputMeasurement(items, children));
+            inputs.put(inputKey, new InputMeasurement(items, children, inputTag.getBoolean(TAG_POSSIBLE_UNLISTED)));
         }
         return inputs;
     }
@@ -261,6 +262,7 @@ public final class LootProbabilityData extends SavedData {
             InputMeasurement measurement = input.getValue();
             CompoundTag inputTag = new CompoundTag();
             inputTag.putString(TAG_INPUT_KEY, input.getKey());
+            inputTag.putBoolean(TAG_POSSIBLE_UNLISTED, measurement.possibleUnlisted());
             inputTag.put(TAG_ITEMS, writeItems(measurement.items()));
             ListTag childrenTag = new ListTag();
             for (Map.Entry<ResourceLocation, Evidence> child : measurement.children().entrySet()) {
@@ -413,7 +415,8 @@ public final class LootProbabilityData extends SavedData {
     }
 
     /** 一个已完成输入的证据，按物品签名和直接子表索引。 */
-    public record InputMeasurement(Map<String, Evidence> items, Map<ResourceLocation, Evidence> children) {
+    public record InputMeasurement(Map<String, Evidence> items, Map<ResourceLocation, Evidence> children,
+                                   boolean possibleUnlisted) {
         public InputMeasurement {
             items = Collections.unmodifiableMap(new LinkedHashMap<>(items));
             children = Collections.unmodifiableMap(new LinkedHashMap<>(children));

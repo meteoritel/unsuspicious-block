@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * 目录的网络传输形态——承载表级静态结构、物品/子表展示概率、可勾选条件约束与条件分支清单。
@@ -30,13 +31,32 @@ public record CatalogTableDto(
         List<ItemEntry> items,
         List<ChildTableEntry> childProbabilities,
         @Nullable SimulationOptions options,
-        List<ScenarioBranch> branches) {
+        List<ScenarioBranch> branches, boolean possibleUnlisted) {
+
+    public CatalogTableDto(ResourceLocation id, String hash, Component displayName, String type,
+                           EvaluationStatus evaluationStatus, List<ResourceLocation> childTables, List<ItemEntry> items,
+                           List<ChildTableEntry> childProbabilities, @Nullable SimulationOptions options, List<ScenarioBranch> branches) {
+        this(id, hash, displayName, type, evaluationStatus, childTables, items, childProbabilities, options, branches, false);
+    }
 
     public CatalogTableDto {
         childTables = List.copyOf(childTables);
         items = List.copyOf(items);
         childProbabilities = List.copyOf(childProbabilities);
         branches = List.copyOf(branches);
+    }
+
+    /** 已发布输入中的证据覆盖，独立于请求和计算状态。 */
+    public String coverage() {
+        if (evaluationStatus != EvaluationStatus.COMPLETE) return "";
+        var probabilities = Stream.concat(items.stream().map(ItemEntry::probability),
+                childProbabilities.stream().map(ChildTableEntry::probability)).toList();
+        if (probabilities.isEmpty()) return possibleUnlisted ? "unknown" : "empty";
+        boolean numeric = probabilities.stream().anyMatch(value -> value.upperBound() >= 0);
+        if (!numeric) return "unknown";
+        boolean incomplete = probabilities.stream().anyMatch(value -> value.upperBound() < 0
+                || value instanceof Probability.Interval);
+        return incomplete || possibleUnlisted ? "partial" : "full";
     }
 
     /** 物品的目录证据与规则。 */
@@ -80,7 +100,7 @@ public record CatalogTableDto(
         return new CatalogTableDto(table.id(), hash, table.displayName(), table.type(),
                 table.evaluationStatus(), table.childTables(), items, children,
                 constraints == null ? null : SimulationOptions.from(generation, constraints),
-                constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames));
+                constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames), table.possibleUnlisted());
     }
 
     /** 还原为内部表定义。 */
@@ -98,7 +118,7 @@ public record CatalogTableDto(
         }
 
         return new TableDefinition(this.id, this.displayName, this.type(), items,
-                this.evaluationStatus, this.childTables, children);
+                this.evaluationStatus, this.childTables, children, this.possibleUnlisted);
     }
 
 }

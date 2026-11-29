@@ -747,7 +747,7 @@ public class JournalViewModel {
                 else if (path.luckAffected()) luckAffectedChildren.add(path.sourceChildTable());
             }
             if (item.acquisitionPaths().isEmpty() || !direct.isEmpty()) {
-                gridItems.add(buildDirectGridItem(item, List.copyOf(direct), progress));
+                gridItems.add(buildDirectGridItem(item, progress));
             }
         }
         gridItems.sort(Comparator.comparing(ItemGridPanel.GridItem::probability, JournalProbability.ORDER));
@@ -831,7 +831,7 @@ public class JournalViewModel {
                 .iterator();
     }
 
-    private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item, List<LootAcquisitionPath> directPaths,
+    private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
             @Nullable ArchaeologyJournalState.TableProgress progress) {
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || currentSearch.matchesItem(item.id(), item.displayName().getString());
@@ -839,8 +839,8 @@ public class JournalViewModel {
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
                 item.probability(), unlocked, count, item.signature(), highlighted,
-                directPaths, item.injected(),
-                DeclaredChance.fromPaths(directPaths), item.adjustmentHints());
+                item.acquisitionPaths(), item.injected(),
+                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints());
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

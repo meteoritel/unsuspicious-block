@@ -99,6 +99,7 @@ final class CatalogStreamCodec {
         buf.writeUtf(componentJson(table.displayName(), buf));
         buf.writeUtf(table.type());
         buf.writeEnum(table.evaluationStatus());
+        buf.writeBoolean(table.possibleUnlisted());
 
         buf.writeVarInt(table.childTables().size());
         table.childTables().forEach(buf::writeResourceLocation);
@@ -151,6 +152,7 @@ final class CatalogStreamCodec {
         Component displayName = Component.Serializer.fromJson(buf.readUtf(), buf.registryAccess());
         String type = buf.readUtf();
         EvaluationStatus evaluationStatus = buf.readEnum(EvaluationStatus.class);
+        boolean possibleUnlisted = buf.readBoolean();
 
         int childCount = readCount(buf);
         List<ResourceLocation> childTables = new ArrayList<>(childCount);
@@ -195,7 +197,7 @@ final class CatalogStreamCodec {
                     buf.readBoolean(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readUtf()));
         }
         return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
-                childTables, items, childProbabilities, options, branches);
+                childTables, items, childProbabilities, options, branches, possibleUnlisted);
     }
 
     private static void writeOptions(RegistryFriendlyByteBuf buf, @Nullable SimulationOptions options) {

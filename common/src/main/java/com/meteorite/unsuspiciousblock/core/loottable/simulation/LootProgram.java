@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -10,7 +12,7 @@ import java.util.Map;
 import java.util.function.UnaryOperator;
 
 /** 已绑定场景的概率规则。抽取时只操作隔离的物品副本。 */
-record LootProgram(Table root, Map<ResourceLocation, Table> tables, List<Modifier> modifiers) {
+record LootProgram(Table root, List<Modifier> modifiers) {
     static ItemStack copyForFunction(ItemStack stack) {
         if (!stack.isEmpty()) return stack.copy();
         if (stack == ItemStack.EMPTY) return new ItemStack(Items.AIR, 0);
@@ -22,23 +24,55 @@ record LootProgram(Table root, Map<ResourceLocation, Table> tables, List<Modifie
         static final Table EMPTY = new Table(List.of(), List.of());
     }
 
-    record Pool(double gate, Map<Integer, Double> rolls, List<Entry> entries, List<Function> functions) {}
+    record Gate(double chance, UnknownReason reason) {
+        static final Gate NEVER = new Gate(0, null);
+        static final Gate ALWAYS = new Gate(1, null);
+        static final Gate OPAQUE = new Gate(1, UnknownReason.UNSUPPORTED_EXECUTION);
 
-    record Entry(double gate, Expansion mode, List<Entry> children, List<Ticket> tickets) {}
+        static Gate probability(double chance) {
+            return new Gate(chance, null);
+        }
 
-    enum Expansion { LEAF, GROUP, SEQUENCE, ALTERNATIVES }
+        boolean known() { return reason == null; }
+
+        Gate and(Gate other) {
+            if (chance == 0 || other.chance == 0) return NEVER;
+            double upper = known() && other.known() ? chance * other.chance : Math.min(chance, other.chance);
+            return new Gate(upper, reason == null ? other.reason : reason);
+        }
+
+        Gate or(Gate other) {
+            if (equals(ALWAYS) || other.equals(ALWAYS)) return ALWAYS;
+            if (!known() || !other.known()) return new Gate(1, reason == null ? other.reason : reason);
+            return probability(LootProbabilityMath.union(chance, other.chance));
+        }
+
+        Gate not() {
+            return known() ? probability(1 - chance) : new Gate(1, reason);
+        }
+    }
+
+    record Pool(Gate gate, Map<Integer, Double> rolls, List<Entry> entries, List<Function> functions, boolean opaque) {
+        Pool(Gate gate, Map<Integer, Double> rolls, List<Entry> entries, List<Function> functions) {
+            this(gate, rolls, entries, functions, false);
+        }
+    }
+
+    record Entry(Gate gate, Expansion mode, List<Entry> children, List<Ticket> tickets) {}
+
+    enum Expansion { LEAF, GROUP, SEQUENCE, ALTERNATIVES, OPAQUE }
 
     record Ticket(int weight, List<ItemStack> items, Call child, List<Function> functions) {}
 
-    record Call(ResourceLocation id, Table inline, boolean split) {}
+    record Call(ResourceLocation id, Table table, boolean split) {}
 
-    record Function(double gate, List<Outcome> outcomes, boolean worldDependent, Item uncertainReplacement) {
-        Function(double gate, List<Outcome> outcomes) {
+    record Function(Gate gate, List<Outcome> outcomes, boolean worldDependent, Item uncertainReplacement) {
+        Function(Gate gate, List<Outcome> outcomes) {
             this(gate, outcomes, false, null);
         }
     }
 
     record Outcome(double chance, UnaryOperator<ItemStack> transform) {}
 
-    record Modifier(ResourceLocation id, double gate, boolean replace, List<ItemStack> items, Call child) {}
+    record Modifier(ResourceLocation id, Gate gate, Operation operation, List<ItemStack> items, Call child) {}
 }

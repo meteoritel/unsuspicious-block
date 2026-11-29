@@ -16,7 +16,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.RegistryOps;
@@ -83,7 +82,7 @@ public final class DeclaredInjectionExpansion {
                 List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
                 if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
                         LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops));
-                ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(LootResultSignature.plain(rule.item()),
+                ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
                         Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
                 item = withPaths(item, List.of(new LootAcquisitionPath(null, conditions, List.of())));
                 contributions.add(new ExpandedContribution(id, rule.source(), rule.mode(), null,
@@ -94,19 +93,20 @@ public final class DeclaredInjectionExpansion {
         Map<InjectionEdge, List<LootConditionInfo>> gates = new LinkedHashMap<>();
         for (InjectionEdge edge : edges) {
             if (tables.containsKey(edge.source()) && tables.containsKey(edge.target()))
-                gates.put(edge, edge.gate() == null ? List.of()
-                        : SimulationConstraintCatalog.describeGate(edge.gate(), registries));
+                gates.put(edge, edge.conditions());
         }
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
         tables.forEach((id, raw) -> {
             List<ExpandedContribution> contributions = new ArrayList<>(direct.getOrDefault(id, List.of()));
-            expandChildren(id, id, null, List.of(), tables, direct, gates, new LinkedHashSet<>(), contributions);
+            expandChildren(id, tables, gates, contributions);
             Map<ResourceLocation, List<LootConditionInfo>> childGates = new LinkedHashMap<>();
             gates.forEach((edge, conditions) -> {
-                if (edge.source().equals(id)) childGates.put(edge.target(), conditions);
+                if (edge.source().equals(id)) childGates.merge(edge.target(), conditions, (first, second) ->
+                        first.stream().filter(condition -> second.stream()
+                                .anyMatch(other -> condition.identity().equals(other.identity()))).toList());
             });
-            TableDefinition display = merge(raw, direct.getOrDefault(id, List.of()));
             TableDefinition planning = merge(raw, contributions);
+            TableDefinition display = planning;
             List<ResourceLocation> childTables = raw.childTables();
             List<ChildTableProbability> children = childTables.stream().map(child ->
                     new ChildTableProbability(child, Probability.unknown(UnknownReason.NOT_SIMULATED),
@@ -121,19 +121,14 @@ public final class DeclaredInjectionExpansion {
         return Map.copyOf(result);
     }
 
-    private static void expandChildren(ResourceLocation parent, ResourceLocation source,
-            @Nullable ResourceLocation firstChild, List<LootConditionInfo> inherited,
-            Map<ResourceLocation, TableDefinition> tables, Map<ResourceLocation, List<ExpandedContribution>> direct,
-            Map<InjectionEdge, List<LootConditionInfo>> gates, Set<ResourceLocation> stack,
-            List<ExpandedContribution> result) {
-        if (!stack.add(source)) return;
+    private static void expandChildren(ResourceLocation parent, Map<ResourceLocation, TableDefinition> tables,
+            Map<InjectionEdge, List<LootConditionInfo>> gates, List<ExpandedContribution> result) {
         for (var entry : gates.entrySet()) {
             InjectionEdge edge = entry.getKey();
-            if (!edge.source().equals(source) || stack.contains(edge.target())) continue;
-            ResourceLocation child = firstChild == null ? edge.target() : firstChild;
-            List<LootConditionInfo> conditions = CatalogProjection.mergeConditions(inherited, entry.getValue());
-            TableDefinition target = edge.gate() == null ? tables.get(edge.target())
-                    : merge(tables.get(edge.target()), direct.getOrDefault(edge.target(), List.of()));
+            if (!edge.source().equals(parent)) continue;
+            ResourceLocation child = edge.target();
+            List<LootConditionInfo> conditions = entry.getValue();
+            TableDefinition target = tables.get(child);
             List<ItemDefinition> items = target.items().stream().map(item -> withPaths(item,
                     item.acquisitionPaths().stream().map(path -> new LootAcquisitionPath(child,
                             path.sourceItemTag(), path.entryConditions(),
@@ -141,11 +136,7 @@ public final class DeclaredInjectionExpansion {
                             path.functionUncertainty(), path.luckAffected(), path.luckGate(),
                             path.luckRequirements(), path.functions())).toList())).toList();
             result.add(new ExpandedContribution(parent, edge.owner(), edge.mode(), child, items, conditions));
-            if (edge.gate() != null) {
-                expandChildren(parent, edge.target(), child, conditions, tables, direct, gates, stack, result);
-            }
         }
-        stack.remove(source);
     }
 
     private static TableDefinition merge(TableDefinition table, List<ExpandedContribution> contributions) {

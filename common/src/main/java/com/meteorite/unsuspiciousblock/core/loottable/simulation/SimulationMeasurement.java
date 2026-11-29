@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Eviden
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -12,7 +13,8 @@ public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
                                     Map<ResourceLocation, Evidence> childProbabilities,
                                     Map<String, LootResultSignature> discoveredSignatures,
                                     Set<String> discoveredDirectly,
-                                    Map<String, ResourceLocation> discoveredChildSources) {
+                                    Map<String, List<ResourceLocation>> discoveredChildSources,
+                                    boolean possibleUnlisted) {
     public SimulationMeasurement {
         itemProbabilities = Map.copyOf(itemProbabilities);
         childProbabilities = Map.copyOf(childProbabilities);
@@ -23,6 +25,6 @@ public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
 
     /** 空输入的已完成证据。 */
     public static SimulationMeasurement empty() {
-        return new SimulationMeasurement(Map.of(), Map.of(), Map.of(), Set.of(), Map.of());
+        return new SimulationMeasurement(Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), false);
     }
 }
