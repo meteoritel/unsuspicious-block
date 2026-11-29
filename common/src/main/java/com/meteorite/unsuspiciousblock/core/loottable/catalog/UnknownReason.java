@@ -16,6 +16,10 @@ public enum UnknownReason {
     NOT_SIMULATED,
     /** 计算失败（模拟抛异常或注册表中没有该表）；不自动重试，等下次数据包重载。 */
     SIMULATION_FAILED,
-    /** 当前规则含有未建模的操作，或超出求值预算。 */
-    UNSUPPORTED_EXECUTION
+    /** 当前规则含有可达的未建模操作。 */
+    UNSUPPORTED_EXECUTION,
+    /** 求值工作量超过上限。 */
+    BUDGET_EXHAUSTED,
+    /** 概率依赖尚未取得的世界事实。 */
+    WORLD_FACT
 }

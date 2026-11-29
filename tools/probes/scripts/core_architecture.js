@@ -257,7 +257,7 @@ Probe.archCatalogState = function() {
     var resource = this.id('usb_probe:archaeology/architecture_ordered');
     var snapshot = catalog.readSnapshot();
     var table = catalog.displayTable(resource);
-    var cached = table !== null && Number(table.simulationCount()) > 0;
+    var cached = table !== null && String(table.evaluationStatus()) === 'COMPLETE';
     var worker = this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
     return {generation: Number(snapshot.identity().generation()), hash: String(snapshot.identity().hash()),
             canExecute: catalog.canExecute(this.server()), failed: catalog.hasRebuildFailed(), cached: cached,

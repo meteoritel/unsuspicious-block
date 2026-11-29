@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -17,7 +18,7 @@ final class LootProgramEvaluator {
     private static final int MAX_STEPS = 65_536;
     private final LootProgram program;
     private int steps;
-    private boolean exhausted;
+    private UnknownReason uncertainty;
 
     LootProgramEvaluator(LootProgram program) {
         this.program = program;
@@ -40,11 +41,12 @@ final class LootProgramEvaluator {
 
     private Bounds evaluate(Query query) {
         this.steps = MAX_STEPS;
+        this.uncertainty = UnknownReason.WORLD_FACT;
         try {
             Bounds result = table(this.program.root(), List.of(), query, true, true);
             for (LootProgram.Modifier modifier : this.program.modifiers()) {
                 if (modifier.gate() == 0) continue;
-                if (Double.isNaN(modifier.gate())) return Bounds.UNKNOWN;
+                if (Double.isNaN(modifier.gate())) return unresolved();
                 Bounds added = emitted(modifier.items(), List.of(), query, false);
                 if (modifier.child() != null) {
                     added = added.union(call(modifier.child(), List.of(), query, true, false));
@@ -57,15 +59,20 @@ final class LootProgramEvaluator {
             }
             return result;
         } catch (BudgetExceeded exceeded) {
-            this.exhausted = true;
+            this.uncertainty = UnknownReason.BUDGET_EXHAUSTED;
             return Bounds.UNKNOWN;
         } catch (UnresolvedGate unresolved) {
-            return Bounds.UNKNOWN;
+            return unresolved();
         }
     }
 
-    boolean exhausted() {
-        return this.exhausted;
+    UnknownReason uncertainty() {
+        return this.uncertainty;
+    }
+
+    private Bounds unresolved() {
+        this.uncertainty = UnknownReason.UNSUPPORTED_EXECUTION;
+        return Bounds.UNKNOWN;
     }
 
     private Bounds table(LootProgram.Table table, List<LootProgram.Function> outer,
@@ -75,7 +82,7 @@ final class LootProgramEvaluator {
         for (LootProgram.Pool pool : table.pools()) {
             charge();
             if (pool.gate() == 0) continue;
-            if (Double.isNaN(pool.gate())) return Bounds.UNKNOWN;
+            if (Double.isNaN(pool.gate())) return unresolved();
             List<LootProgram.Function> transforms = join(pool.functions(), functions);
             List<List<LootProbabilityMath.Choice>> lowers = new ArrayList<>();
             List<List<LootProbabilityMath.Choice>> uppers = new ArrayList<>();
@@ -182,7 +189,7 @@ final class LootProgramEvaluator {
                     ? Bounds.ONE : Bounds.ZERO;
         }
         LootProgram.Function function = functions.get(index);
-        if (Double.isNaN(function.gate())) return Bounds.UNKNOWN;
+        if (Double.isNaN(function.gate())) return unresolved();
         Bounds missedGate = function.gate() == 1 && !function.worldDependent()
                 ? Bounds.ZERO : stack(stack, functions, index + 1, query, split);
         Bounds hitGate;
@@ -207,15 +214,15 @@ final class LootProgramEvaluator {
 
     private Bounds uncertainStack(ItemStack stack, List<LootProgram.Function> functions, int index, Query query) {
         Item replacement = functions.get(index).uncertainReplacement();
-        if (replacement == null || query.item == null) return Bounds.UNKNOWN;
+        if (replacement == null || query.item == null) return unresolved();
         boolean relevant = stack.is(query.item) || stack.is(Items.BOOK) && replacement == query.item;
         for (LootProgram.Function later : functions.subList(index + 1, functions.size())) {
-            if (later.outcomes().isEmpty() && later.uncertainReplacement() == null) return Bounds.UNKNOWN;
+            if (later.outcomes().isEmpty() && later.uncertainReplacement() == null) return unresolved();
             relevant |= later.worldDependent() && stack.is(Items.MAP) && query.item == Items.FILLED_MAP;
             relevant |= later.uncertainReplacement() == Items.ENCHANTED_BOOK
                     && stack.is(Items.BOOK) && query.item == Items.ENCHANTED_BOOK;
         }
-        return relevant ? Bounds.UNKNOWN : Bounds.ZERO;
+        return relevant ? unresolved() : Bounds.ZERO;
     }
 
     private void charge() {

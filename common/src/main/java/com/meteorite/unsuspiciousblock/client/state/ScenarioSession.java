@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation.Witness;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
@@ -308,7 +309,7 @@ public final class ScenarioSession {
         }
         ScenarioParams params = saved.params();
         return new SimulationPreferenceStore.Selection(saved.conditions(),
-                new ScenarioParams(ScenarioParams.DEFAULT_LUCK, params.toolId(), params.toolEnchantments(), params.sampleCount()));
+                new ScenarioParams(ScenarioParams.DEFAULT_LUCK, params.toolId(), params.toolEnchantments()));
     }
 
     private static boolean isLuckAffected(CatalogTableDto table) {
@@ -409,7 +410,7 @@ public final class ScenarioSession {
         }
         var p = selection.params();
         return new ScenarioSelection(dto.options().generation(), table, dto.hash(),
-                selection.conditions(), p.luck(), p.toolId(), p.toolEnchantments(), p.sampleCount());
+                selection.conditions(), p.luck(), p.toolId(), p.toolEnchantments());
     }
 
     /**
@@ -430,15 +431,9 @@ public final class ScenarioSession {
             return;
         }
 
-        if (base.simulationCount() == 0
-                && (base.items().stream().anyMatch(item -> isWaitingForSimulation(item.probability()))
-                || base.childProbabilities().stream().anyMatch(child -> isWaitingForSimulation(child.probability())))) {
+        if (base.evaluationStatus() == EvaluationStatus.PENDING) {
             request(table, false);
         }
-    }
-
-    private static boolean isWaitingForSimulation(Probability probability) {
-        return probability instanceof Probability.Unknown(var reason) && reason == UnknownReason.NOT_SIMULATED;
     }
 
     /**
@@ -510,17 +505,6 @@ public final class ScenarioSession {
         String key = keyOf(table.id(), payload.inputKey());
         Pending pending = state.PENDING.get(key);
         boolean completes = payload.simulation() && pending != null && pending.id() == payload.requestId();
-        boolean failed = payload.table().items().stream().anyMatch(item ->
-                item.probability() instanceof Probability.Unknown(var reason)
-                        && reason == UnknownReason.SIMULATION_FAILED);
-        if (failed) {
-            if (completes) {
-                state.PENDING.remove(key);
-                state.FAILURES.put(key, "simulation_failed");
-            }
-            presentationChanged(table.id());
-            return;
-        }
         state.RESULTS.put(key, payload.table());
         boolean structureChanged = mergeStructure(table, payload.table());
         while (state.RESULTS.size() > 64) {
@@ -547,8 +531,7 @@ public final class ScenarioSession {
         for (var item : incoming.items()) {
             items.putIfAbsent(item.signature(), new CatalogTableDto.ItemEntry(
                     item.id(), item.displayName(), item.tooltipHint(), Probability.unknown(UnknownReason.NOT_SIMULATED),
-                    item.signature(), item.acquisitionPaths(), item.injected(), List.of(), item.origins(),
-                    null));
+                    item.signature(), item.acquisitionPaths(), item.origins(), List.of()));
         }
         Set<ScenarioBranch> branches = new LinkedHashSet<>(baseline.branches());
         branches.addAll(incoming.branches());
@@ -563,7 +546,7 @@ public final class ScenarioSession {
         if (items.size() == baseline.items().size() && branches.equals(new LinkedHashSet<>(baseline.branches())))
             return false;
         state.TABLES.put(baseline.id(), new CatalogTableDto(baseline.id(), baseline.hash(), baseline.displayName(),
-                baseline.type(), baseline.simulationCount(), baseline.childTables(), List.copyOf(items.values()),
+                baseline.type(), baseline.evaluationStatus(), baseline.childTables(), List.copyOf(items.values()),
                 baseline.childProbabilities(), baseline.options(), List.copyOf(branches)));
         return true;
     }
@@ -600,7 +583,7 @@ public final class ScenarioSession {
             return found;
         }
         var base = state.TABLES.get(id);
-        return base != null && base.simulationCount() > 0 && isBaselineInput(base, input) ? base : null;
+        return base != null && base.evaluationStatus() == EvaluationStatus.COMPLETE && isBaselineInput(base, input) ? base : null;
     }
 
     private static boolean isBaselineInput(CatalogTableDto table, String input) {
@@ -631,7 +614,7 @@ public final class ScenarioSession {
                 var structure = state.TABLES.get(id);
                 var table = structure == null ? base.get(id) : structure.toTableDefinition();
                 output.put(id, structure != null && isBaselineInput(structure, input)
-                        ? table : table.withUnknownProbabilities(UnknownReason.NOT_SIMULATED));
+                        ? table : table.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED));
             }
             projections.put(id, output.get(id));
         });
@@ -706,7 +689,7 @@ public final class ScenarioSession {
     private boolean validAssist(SyncSimulationAssistPayload payload) {
         var p = payload.selection();
         var dto = table(p.tableId());
-        ScenarioParams params = new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments(), p.sampleCount());
+        ScenarioParams params = new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments());
         if (dto == null || dto.options() == null || dto.options().rejects(p.enabledConditions(), params)) return false;
         if (!payload.recommendation()) return payload.witness() == null;
         Witness witness = payload.witness();
@@ -779,13 +762,13 @@ public final class ScenarioSession {
         if (!hasRecommendation(table)) return new CommitResult(false, text("assist_stale"));
         var p = Objects.requireNonNull(state.assist).selection();
         return applyDraft(Objects.requireNonNull(state.assistDraft).withInput(new SimulationInput(p.enabledConditions(),
-                new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments(), p.sampleCount()))));
+                new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments()))));
     }
 
     private void apply(SyncSimulationAssistPayload payload) {
         var p = payload.selection();
         select(p.tableId(), p.enabledConditions(),
-                new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments(), p.sampleCount()));
+                new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments()));
     }
 
     public List<Component> notes() {

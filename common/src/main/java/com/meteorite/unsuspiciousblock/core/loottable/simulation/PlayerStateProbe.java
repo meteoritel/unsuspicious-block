@@ -94,7 +94,7 @@ public final class PlayerStateProbe {
                 notes.add(note("probe_missing", info.description()));
             }
         }
-        var params = new ScenarioParams(luck, tool, levels, previous.params().sampleCount());
+        var params = new ScenarioParams(luck, tool, levels);
         return new Result(catalog.resolve(List.copyOf(desired), params).orElse(previous), List.copyOf(notes));
     }
 

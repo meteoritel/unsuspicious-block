@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.loottable.signature;
 
-import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootSimulationMetrics;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -78,11 +77,6 @@ public final class LootResultMatcher {
                     ambiguous = true;
                 }
             }
-        }
-        // 本循环无提前返回，累计实际访问的候选数，包含未匹配的候选。
-        LootSimulationMetrics metrics = LootSimulationMetrics.current();
-        if (metrics != null) {
-            metrics.add(LootSimulationMetrics.Count.SCANS, first.size() + second.size());
         }
         // 取最高优先级候选；同优先级出现不同签名时视为歧义。
         return best == null || ambiguous ? null : best;

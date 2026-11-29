@@ -17,23 +17,22 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.FunctionObservationSummary;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.client.gui.Font;
@@ -104,7 +103,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     }
                 }
                 case GridItem item -> {
-                    if (item.unlocked() && item.probability() instanceof Probability.NeedsCondition) {
+                    if (item.unlocked() && !item.adjustmentHints().isEmpty()) {
                         String storedKey = item.signature().toStoredKey();
                         configureRecommendation(cell, "recommend:item:" + storedKey,
                                 () -> onRecommend.accept(SimulationAssistTarget.item(storedKey)));
@@ -150,7 +149,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         hit = hit.within(this).withRow(this, cell.index(), identity, cell.bounds());
         return switch (cell.content()) {
             case GridItem item -> {
-                if (item.unlocked() && item.probability() instanceof Probability.NeedsCondition
+                if (item.unlocked() && !item.adjustmentHints().isEmpty()
                         && recommendationBounds(cell).contains(x, y)) {
                     Component name = item.displayName() != null ? item.displayName() : stack.getHoverName();
                     yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRecommendRich(name));
@@ -246,10 +245,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private static final int CORNER_BADGE_GAP = 2;
     // 物品名/数量角标颜色
     private static final int NAME_COLOR = JournalTextColors.NAME;
-    private static final int PROB_COLOR = JournalTextColors.PROB_DEFAULT;
-    private static final int PROB_COLOR_PROBABILISTIC = JournalTextColors.PROB_PROBABILISTIC;
-    private static final int PROB_COLOR_RUNTIME = JournalTextColors.PROB_RUNTIME;
-    private static final int PROB_COLOR_UNKNOWN = JournalTextColors.PROB_UNKNOWN;
     private static final int PENDING_COLOR = JournalTextColors.PROB_UNKNOWN;
     private static final int BADGE_COLOR_NORMAL = JournalPalette.ITEM_COUNT_NORMAL;
     private static final int BADGE_COLOR_ABBR = JournalPalette.ITEM_COUNT_ABBR;
@@ -545,10 +540,10 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
         PanelTextMetrics.Measured probability = this.metrics.measure(
-                probabilityText(child, child.probability(), List.of()), font);
+                probabilityText(child, child.probability()), font);
         TextScroll.draw(guiGraphics, font, probability.text(), probability.width(),
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
-                TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
+                JournalProbability.color(child.probability()), hovered, scrollTicks, true);
     }
 
     private void renderPreviewStacks(GuiGraphics guiGraphics, List<ItemStack> stacks, int centerX, int iconY) {
@@ -657,7 +652,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             UiRenderLayers.draw(guiGraphics, UiRenderLayers.FOREGROUND,
                     () -> guiGraphics.drawString(font, countText, badgeX, badgeY, badgeColor, true));
         }
-        boolean hasRecommendationBadge = item.probability() instanceof Probability.NeedsCondition;
+        boolean hasRecommendationBadge = !item.adjustmentHints().isEmpty();
         if (hasRecommendationBadge) {
             UiAtlas.icon(UiAtlas.Icon.RECOMMEND)
                     .render(guiGraphics, cellX + cellW - 12, cellY + 2);
@@ -675,11 +670,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 cellX + 3, cellY + NAME_Y_OFFSET, nameMaxWidth,
                 NAME_COLOR, hovered, scrollTicks, true);
 
-        // 概率（居中，颜色根据状态与不确定性等级区分）——显示优先级链见 formatProbability
-        PanelTextMetrics.Measured probText = this.metrics.measure(
-                probabilityText(item, item.probability(), item.declaredChances()), font);
-        int probColor = probabilityColor(item.probability(), item.uncertaintyLevel(),
-                !item.declaredChances().isEmpty());
+        PanelTextMetrics.Measured probText = this.metrics.measure(probabilityText(item, item.probability()), font);
+        int probColor = JournalProbability.color(item.probability());
         TextScroll.draw(guiGraphics, font, probText.text(), probText.width(),
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 probColor, hovered, scrollTicks, true);
@@ -715,58 +707,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         return s;
     }
 
-    /**
-     * 网格概率文案的**显示优先级链**（决策 44）：
-     * <ol>
-     *   <li>可适用性状态优先——「需要条件」与未知一律不显示任何数字（含声明触发率），
-     *       否则一个"当前拿不到"的条目会顶着最有利场景的数字出现；</li>
-     *   <li>模拟状态可展示（已测量 / 静态不可达）时优先显示**声明触发率**——
-     *       {@code random_chance} 类条目的模拟值常是零命中，声明值反而是唯一有信息量的数字；</li>
-     *   <li>最后才是模拟值本身。</li>
-     * </ol>
-     * 客户端只做这一层渲染分派，四种状态的判定全部来自服务端派生结果。
-     */
-    private static Component formatProbability(@Nullable Probability probability,
-                                               List<DeclaredChance> declaredChances) {
-        if (probability == null) {
-            return Component.translatable(
-                    "screen.unsuspiciousblock.archaeology_journal.probability_question");
-        }
-        if (!probability.isDisplayable()) {
-            // 需要条件 / 未知：状态词直接表达"现在没有数字可给"
-            return ProbabilityFormat.formatComponent(probability);
-        }
-        if (!declaredChances.isEmpty()) {
-            return Component.translatable(
-                    "screen.unsuspiciousblock.archaeology_journal.probability_trigger_short",
-                    ProbabilityFormat.formatDeclaredChances(declaredChances));
-        }
-        return ProbabilityFormat.formatComponent(probability);
-    }
-
-    // 概率文字的颜色：状态词用灰色，数值沿用不确定性等级的既有色相语义
-    private static int probabilityColor(@Nullable Probability probability,
-                                        LootConditionHandler.UncertaintyLevel uncertaintyLevel,
-                                        boolean hasDeclaredChance) {
-        if (probability == null || !probability.isDisplayable()) {
-            return PROB_COLOR_UNKNOWN;
-        }
-        if (hasDeclaredChance) {
-            return PROB_COLOR_PROBABILISTIC;
-        }
-        return switch (uncertaintyLevel) {
-            case PROBABILISTIC -> PROB_COLOR_PROBABILISTIC;
-            case RUNTIME -> PROB_COLOR_RUNTIME;
-            case NONE -> PROB_COLOR;
-        };
-    }
-
     private static TooltipData tooltipData(GridItem item, ItemStack stack) {
         if (!item.unlocked()) return new TooltipData(ItemStack.EMPTY, null, -1, null, List.of(), false,
-                LootConditionHandler.UncertaintyLevel.NONE, false, List.of(), 0, null, null, null);
+                false, List.of(), List.of(), null, null);
         return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.acquisitionPaths(),
-                item.injected(), item.uncertaintyLevel(), true, item.declaredChances(),
-                item.simulationCount(), item.observedFunctions(), item.displayName(), item.signature());
+                item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(), item.signature());
     }
 
     @Nullable
@@ -801,7 +746,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             return JournalTooltipBuilder.buildRecommendRich(child.displayName());
         }
         return JournalTooltipBuilder.buildChildTableRich(child.displayName(), child.tableId(), child.probability(),
-                child.conditions(), child.luckAffected());
+                child.conditions(), child.luckAffected(), child.adjustmentHints());
     }
 
     private void rebuildTagGroups() {
@@ -848,10 +793,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     // 概率文案按数据实例缓存：实例字段（概率/声明触发率/不确定性等级）不可变，只随语言变化。
-    private String probabilityText(Object key, @Nullable Probability probability,
-                                   List<DeclaredChance> declaredChances) {
+    private String probabilityText(Object key, Probability probability) {
         return this.probabilityTextCache.computeIfAbsent(key,
-                ignored -> formatProbability(probability, declaredChances).getString());
+                ignored -> JournalProbability.card(probability).getString());
     }
 
     // 名称文案按数据实例缓存：Component 的解析结果只随语言变化。
@@ -883,10 +827,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                   List<LootConditionInfo> conditions,
                                   List<ItemStack> previewItems,
                                   boolean luckAffected,
-                                  int simulationCount) implements GridContent {
+                                  List<PathHint> adjustmentHints) implements GridContent {
         public ChildTableEntry {
             conditions = List.copyOf(conditions);
             previewItems = List.copyOf(previewItems);
+            adjustmentHints = List.copyOf(adjustmentHints);
         }
     }
 
@@ -900,11 +845,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     public record TooltipData(ItemStack stack, @Nullable Component hint, int count, @Nullable Probability probability,
                               List<LootAcquisitionPath> acquisitionPaths,
                               boolean injected,
-                              LootConditionHandler.UncertaintyLevel uncertaintyLevel,
                               boolean discovered,
                               List<DeclaredChance> declaredChances,
-                              int simulationCount,
-                              @Nullable FunctionObservationSummary observedFunctions,
+                              List<PathHint> adjustmentHints,
                               @Nullable Component displayName,
                               @Nullable LootResultSignature signature) {
     }
@@ -915,10 +858,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                            LootResultSignature signature, boolean highlighted,
                            List<LootAcquisitionPath> acquisitionPaths,
                            boolean injected,
-                           LootConditionHandler.UncertaintyLevel uncertaintyLevel,
                            List<DeclaredChance> declaredChances,
-                           int simulationCount,
-                           @Nullable FunctionObservationSummary observedFunctions) implements GridContent {
+                           List<PathHint> adjustmentHints) implements GridContent {
 
         public ItemStack stack() {
             if (this.signature != null) {

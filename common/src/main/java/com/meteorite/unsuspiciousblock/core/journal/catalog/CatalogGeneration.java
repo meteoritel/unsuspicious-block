@@ -4,6 +4,7 @@ import net.minecraft.core.RegistryAccess;
 
 import java.util.HashMap;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
@@ -202,26 +203,11 @@ public final class CatalogGeneration {
         return Map.copyOf(tables);
     }
 
-    /** 本代静态表的基准抽样状态。 */
-    public enum BaselineStatus {
-        PENDING, MEASURED, FAILED, UNAVAILABLE
-    }
-
-    /** 汇总当前发布代次中各基准状态的表数。 */
-    public synchronized Map<BaselineStatus, Integer> baselineCounts() {
-        Map<BaselineStatus, Integer> counts = new EnumMap<>(BaselineStatus.class);
-        for (ResourceLocation id : this.staticTables.keySet()) {
-            BaselineStatus status;
-            if (!this.constraintCatalogs.containsKey(id)) {
-                status = BaselineStatus.UNAVAILABLE;
-            } else if (this.simulatedTables.containsKey(id)) {
-                status = BaselineStatus.MEASURED;
-            } else if (this.failedBaselines.containsKey(id)) {
-                status = BaselineStatus.FAILED;
-            } else {
-                status = BaselineStatus.PENDING;
-            }
-            counts.merge(status, 1, Integer::sum);
+    /** 汇总当前基准输入的计算状态。 */
+    public synchronized Map<EvaluationStatus, Integer> baselineCounts() {
+        Map<EvaluationStatus, Integer> counts = new EnumMap<>(EvaluationStatus.class);
+        for (ResourceLocation table : this.staticTables.keySet()) {
+            counts.merge(displayTable(table).evaluationStatus(), 1, Integer::sum);
         }
         return Map.copyOf(counts);
     }
@@ -255,7 +241,7 @@ public final class CatalogGeneration {
      * 发布基准抽样失败的展示状态，保留静态候选与获取规则。
      */
     public synchronized void publishBaselineFailure(TableDefinition table) {
-        this.failedBaselines.put(table.id(), table.withUnknownProbabilities(UnknownReason.SIMULATION_FAILED));
+        this.failedBaselines.put(table.id(), table.withEvaluationStatus(EvaluationStatus.FAILED, UnknownReason.SIMULATION_FAILED));
         this.overlayRevision++;
         this.readSnapshot = null;
     }

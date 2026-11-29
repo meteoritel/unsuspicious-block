@@ -1,10 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.world;
 
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulatedValue;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.FunctionObservationSummary;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ObservedFunctionChain;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInputKey;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -21,76 +19,15 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalDouble;
-import java.util.Set;
 
-/**
- * 战利品概率数据持久化——按表存储内容哈希、表级发现记录与**按输入**的测量值。
- * <p>
- * 存储格式（{@code format_version = 5}）：
- * <pre>
- * root tag:
- *   "format_version" -> int
- *   "entries" -> ListTag, 每个 CompoundTag 包含:
- *     "table_id"  -> String (ResourceLocation)
- *     "hash"      -> String (SHA-256 hex)
- *     "discovery" -> CompoundTag: "items" -> ListTag of {
- *                       "key" -> String (signature storedKey),
- *                       "has_direct_source" -> boolean,
- *                       "source_child_tables" -> ListTag&lt;StringTag&gt; }
- *     "inputs"    -> ListTag of {
- *                       "input_key" -> String,
- *                       "sample_count" -> int,
- *                       "items"    -> ListTag of { "key" -> String, "value" -> valueTag },
- *                       "children" -> ListTag of { "table_id" -> String, "value" -> valueTag },
- *                       "observations" -> ListTag of {   // 本输入的函数观测摘要（规划 §4.8）
- *                           "key" -> String (signature storedKey),
- *                           "chains" -> ListTag of { "functions" -> ListTag&lt;StringTag&gt;,
- *                                                    "state" -> String, "content_expanded" -> boolean },
- *                           "truncated" / "incomplete" / "unavailable" -> boolean } }
-
- * 观测摘要属于**输入级测量层**：它随该输入一起被 LRU 淘汰，绝不提升到表级 discovery。
- * 理由与发现记录恰好相反——观测回答的是"这个输入算出过什么"，换个输入就不成立（规划 D13）。
- * 它也只承载"观测事实"（进过哪些函数执行体、是否截断/未完整），不含任何静态派生结论。
- *
- * 测量值 valueTag（{@link SimulatedValue}，只表达"算没算、算出多少"）:
- *   { "state": "unknown" }
- *   { "state": "measured", "lower": double [, "upper": double] }
- * </pre>
- * 三条分层规则是本格式的重点（决策 37/46）：
- * <ol>
- *   <li><b>发现记录挂表级、LRU 不淘汰</b>：动态条目（GLM / LootTableEvents.MODIFY 注入）没有静态路径，
- *       它的"直接来源 / 来源子表"只能从模拟观测里得到。若把它放进会被淘汰的测量值里，
- *       淘汰一次就会让这批条目在重启后**从网格里消失**——那是信息丢失，不是缓存失效。
- *       因此它是"发现过什么"的持久事实，与"算出了多少"分开存。</li>
- *   <li><b>测量值按输入键索引</b>：键是 {@code (表哈希, inputKey)}（表哈希在条目级）。
- *       于是"同一张表换个幸运值"是新增一条，而不是覆盖旧的一条。</li>
- *   <li><b>LRU 按参数组合计数</b>：每个参数组合（不含抽样次数）最多保留全部次数档位，
- *       参数组合数上限 {@link #MAX_PARAMETER_COMBINATIONS}，实际条目 ≤ 8 × 档位数。
- *       理由是换参数是换**问题**，换次数是换**答案的精度**——高精度答案不该把问题本身挤出缓存。</li>
- * </ol>
- * 兼容策略：**不做数值迁移**。根缺少 {@code format_version}、版本不匹配、概率仍是旧的
- * {@code StringTag}（注意这不是"字段缺失"，必须显式按类型判定），或单个表条目无法解析时，
- * 一律把对应表视为<b>缓存未命中</b>——既不报错中断，也不把类型不匹配解成 0。
- */
+/** 战利品表逐输入求值证据与表级目录发现的可重建缓存。 */
 public final class LootProbabilityData extends SavedData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "unsuspiciousblock_loot_probability";
-    /**
-     * 概率存储格式版本；旧文件没有该字段，因此"缺失"即视为不兼容。
-     * <p>
-     * v5：输入级测量新增函数观测摘要（规划 §4.8）。旧测量按缓存未命中处理、不迁移——
-     * 观测是"依据哪一版函数描述规则算出来的"结论之一，沿用旧文件会展示过期口径。
-     */
-    private static final int FORMAT_VERSION = 5;
-    /**
-     * 每表最多保留的参数组合数（决策 46，可调实现参数）。
-     * 抽样次数的档位不占用这个额度：同一个"问题"的不同精度一起保留。
-     */
+    private static final int FORMAT_VERSION = 6;
     private static final int MAX_PARAMETER_COMBINATIONS = 8;
 
     private static final String TAG_FORMAT_VERSION = "format_version";
@@ -105,24 +42,14 @@ public final class LootProbabilityData extends SavedData {
     private static final String TAG_SOURCE_CHILD_TABLES = "source_child_tables";
     private static final String TAG_INPUTS = "inputs";
     private static final String TAG_INPUT_KEY = "input_key";
-    private static final String TAG_SAMPLE_COUNT = "sample_count";
     private static final String TAG_ITEMS = "items";
     private static final String TAG_CHILDREN = "children";
-    private static final String TAG_OBSERVATIONS = "observations";
-    private static final String TAG_CHAINS = "chains";
-    private static final String TAG_CHAIN_FUNCTIONS = "functions";
-    private static final String TAG_CHAIN_STATE = "state";
-    private static final String TAG_CHAIN_CONTENT_EXPANDED = "content_expanded";
-    private static final String TAG_TRUNCATED = "truncated";
-    private static final String TAG_INCOMPLETE = "incomplete";
-    private static final String TAG_UNAVAILABLE = "unavailable";
-    /** 读端硬上限，与写入端的捕获预算同源；越界即按该表缓存未命中，不把异常数据交给下游。 */
-    private static final int MAX_OBSERVED_CHAINS = 16;
-    private static final int MAX_CHAIN_NODES = 64;
-
     private static final String STATE_UNKNOWN = "unknown";
-    private static final String STATE_MEASURED = "measured";
-    private static final String STATE_MODELED = "modeled";
+    private static final String STATE_SAMPLED = "sampled";
+    private static final String STATE_EXACT = "exact";
+    private static final String STATE_INTERVAL = "interval";
+    private static final String TAG_HITS = "hits";
+    private static final String TAG_DRAWS = "draws";
     private static final String TAG_REASON = "reason";
     private static final String TAG_STATE = "state";
     private static final String TAG_LOWER = "lower";
@@ -221,89 +148,34 @@ public final class LootProbabilityData extends SavedData {
             if (inputKey.isEmpty()) {
                 return null;
             }
-            Map<String, SimulatedValue> items = readValueMap(inputTag.getList(TAG_ITEMS, Tag.TAG_COMPOUND));
+            Map<String, Evidence> items = readValueMap(inputTag.getList(TAG_ITEMS, Tag.TAG_COMPOUND));
             if (items == null) {
                 return null;
             }
-            Map<ResourceLocation, SimulatedValue> children = new LinkedHashMap<>();
+            Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
             ListTag childrenTag = inputTag.getList(TAG_CHILDREN, Tag.TAG_COMPOUND);
             for (int k = 0; k < childrenTag.size(); k++) {
                 CompoundTag childTag = childrenTag.getCompound(k);
                 ResourceLocation childId = ResourceLocation.tryParse(childTag.getString(TAG_TABLE_ID));
-                SimulatedValue value = readSimulatedValue(childTag);
+                Evidence value = readEvidence(childTag);
                 if (childId == null || value == null) {
                     return null;
                 }
                 children.put(childId, value);
             }
-            Map<String, FunctionObservationSummary> observations = readObservations(inputTag);
-            if (observations == null) {
-                return null;
-            }
-            inputs.put(inputKey, new InputMeasurement(inputTag.getInt(TAG_SAMPLE_COUNT), items, children,
-                    observations));
+            inputs.put(inputKey, new InputMeasurement(items, children));
         }
         return inputs;
     }
 
-    // 读取函数观测摘要；**缺失即视为空**（本版本之前写入的条目本已被整体作废），
-    // 但结构存在却无法解析时返回 null，让该表按缓存未命中处理
-    @Nullable
-    private static Map<String, FunctionObservationSummary> readObservations(CompoundTag inputTag) {
-        Map<String, FunctionObservationSummary> observations = new LinkedHashMap<>();
-        if (!inputTag.contains(TAG_OBSERVATIONS, Tag.TAG_LIST)) {
-            return observations;
-        }
-        ListTag listTag = inputTag.getList(TAG_OBSERVATIONS, Tag.TAG_COMPOUND);
-        for (int i = 0; i < listTag.size(); i++) {
-            CompoundTag summaryTag = listTag.getCompound(i);
-            String key = summaryTag.getString(TAG_KEY);
-            if (key.isEmpty()) {
-                return null;
-            }
-            ListTag chainsTag = summaryTag.getList(TAG_CHAINS, Tag.TAG_COMPOUND);
-            if (chainsTag.size() > MAX_OBSERVED_CHAINS) {
-                return null;
-            }
-            List<ObservedFunctionChain> chains = new ArrayList<>(chainsTag.size());
-            for (int k = 0; k < chainsTag.size(); k++) {
-                CompoundTag chainTag = chainsTag.getCompound(k);
-                ListTag functionsTag = chainTag.getList(TAG_CHAIN_FUNCTIONS, Tag.TAG_STRING);
-                if (functionsTag.size() > MAX_CHAIN_NODES) {
-                    return null;
-                }
-                List<ResourceLocation> functionTypes = new ArrayList<>(functionsTag.size());
-                for (int n = 0; n < functionsTag.size(); n++) {
-                    ResourceLocation functionId = ResourceLocation.tryParse(functionsTag.getString(n));
-                    if (functionId == null) {
-                        return null;
-                    }
-                    functionTypes.add(functionId);
-                }
-                ObservedFunctionChain.State state;
-                try {
-                    state = ObservedFunctionChain.State.valueOf(chainTag.getString(TAG_CHAIN_STATE));
-                } catch (IllegalArgumentException exception) {
-                    return null;
-                }
-                chains.add(new ObservedFunctionChain(functionTypes, state,
-                        chainTag.getBoolean(TAG_CHAIN_CONTENT_EXPANDED)));
-            }
-            observations.put(key, new FunctionObservationSummary(chains,
-                    summaryTag.getBoolean(TAG_TRUNCATED), summaryTag.getBoolean(TAG_INCOMPLETE),
-                    summaryTag.getBoolean(TAG_UNAVAILABLE)));
-        }
-        return observations;
-    }
-
     // 条目列表里每项形如 { "key": String, "value": valueTag }
     @Nullable
-    private static Map<String, SimulatedValue> readValueMap(ListTag listTag) {
-        Map<String, SimulatedValue> values = new LinkedHashMap<>();
+    private static Map<String, Evidence> readValueMap(ListTag listTag) {
+        Map<String, Evidence> values = new LinkedHashMap<>();
         for (int i = 0; i < listTag.size(); i++) {
             CompoundTag itemTag = listTag.getCompound(i);
             String key = itemTag.getString(TAG_KEY);
-            SimulatedValue value = readSimulatedValue(itemTag);
+            Evidence value = readEvidence(itemTag);
             if (key.isEmpty() || value == null) {
                 return null;
             }
@@ -314,7 +186,7 @@ public final class LootProbabilityData extends SavedData {
 
     // 严格读取测量值：非 CompoundTag（含旧版 StringTag）一律返回 null，不猜测、不转换
     @Nullable
-    private static SimulatedValue readSimulatedValue(CompoundTag parent) {
+    private static Evidence readEvidence(CompoundTag parent) {
         if (!parent.contains(TAG_VALUE, Tag.TAG_COMPOUND)) {
             return null;
         }
@@ -326,18 +198,15 @@ public final class LootProbabilityData extends SavedData {
         try {
             return switch (state) {
                 case STATE_UNKNOWN -> value.contains(TAG_REASON, Tag.TAG_STRING)
-                        ? new SimulatedValue.Unknown(UnknownReason.valueOf(value.getString(TAG_REASON)))
-                        : SimulatedValue.Unknown.INSTANCE;
-                case STATE_MEASURED, STATE_MODELED -> {
-                    if (!value.contains(TAG_LOWER, Tag.TAG_DOUBLE)) {
-                        yield null;
-                    }
-                    double lower = value.getDouble(TAG_LOWER);
-                    OptionalDouble upper = value.contains(TAG_UPPER, Tag.TAG_DOUBLE)
-                            ? OptionalDouble.of(value.getDouble(TAG_UPPER))
-                            : OptionalDouble.empty();
-                    yield new SimulatedValue.Measured(lower, upper, state.equals(STATE_MEASURED));
-                }
+                        ? Probability.unknown(UnknownReason.valueOf(value.getString(TAG_REASON))) : null;
+                case STATE_EXACT -> value.contains(TAG_LOWER, Tag.TAG_DOUBLE)
+                        ? new Probability.Exact(value.getDouble(TAG_LOWER)) : null;
+                case STATE_INTERVAL -> value.contains(TAG_LOWER, Tag.TAG_DOUBLE)
+                        && value.contains(TAG_UPPER, Tag.TAG_DOUBLE) && value.contains(TAG_REASON, Tag.TAG_STRING)
+                        ? new Probability.Interval(value.getDouble(TAG_LOWER), value.getDouble(TAG_UPPER),
+                                UnknownReason.valueOf(value.getString(TAG_REASON))) : null;
+                case STATE_SAMPLED -> value.contains(TAG_HITS, Tag.TAG_INT) && value.contains(TAG_DRAWS, Tag.TAG_INT)
+                        ? new Probability.Sampled(value.getInt(TAG_HITS), value.getInt(TAG_DRAWS)) : null;
                 default -> null;
             };
         } catch (IllegalArgumentException exception) {
@@ -392,73 +261,53 @@ public final class LootProbabilityData extends SavedData {
             InputMeasurement measurement = input.getValue();
             CompoundTag inputTag = new CompoundTag();
             inputTag.putString(TAG_INPUT_KEY, input.getKey());
-            inputTag.putInt(TAG_SAMPLE_COUNT, measurement.sampleCount());
             inputTag.put(TAG_ITEMS, writeItems(measurement.items()));
             ListTag childrenTag = new ListTag();
-            for (Map.Entry<ResourceLocation, SimulatedValue> child : measurement.children().entrySet()) {
+            for (Map.Entry<ResourceLocation, Evidence> child : measurement.children().entrySet()) {
                 CompoundTag childTag = new CompoundTag();
                 childTag.putString(TAG_TABLE_ID, child.getKey().toString());
-                childTag.put(TAG_VALUE, writeSimulatedValue(child.getValue()));
+                childTag.put(TAG_VALUE, writeEvidence(child.getValue()));
                 childrenTag.add(childTag);
             }
             inputTag.put(TAG_CHILDREN, childrenTag);
-            inputTag.put(TAG_OBSERVATIONS, writeObservations(measurement.observations()));
             inputsTag.add(inputTag);
         }
         return inputsTag;
     }
 
-    private static ListTag writeItems(Map<String, SimulatedValue> items) {
+    private static ListTag writeItems(Map<String, Evidence> items) {
         ListTag itemsTag = new ListTag();
-        for (Map.Entry<String, SimulatedValue> item : items.entrySet()) {
+        for (Map.Entry<String, Evidence> item : items.entrySet()) {
             CompoundTag itemTag = new CompoundTag();
             itemTag.putString(TAG_KEY, item.getKey());
-            itemTag.put(TAG_VALUE, writeSimulatedValue(item.getValue()));
+            itemTag.put(TAG_VALUE, writeEvidence(item.getValue()));
             itemsTag.add(itemTag);
         }
         return itemsTag;
     }
 
     // 函数观测摘要：只写"进过哪些函数执行体"与捕获状态，不写任何静态派生结论
-    private static ListTag writeObservations(Map<String, FunctionObservationSummary> observations) {
-        ListTag listTag = new ListTag();
-        for (Map.Entry<String, FunctionObservationSummary> entry : observations.entrySet()) {
-            FunctionObservationSummary summary = entry.getValue();
-            CompoundTag summaryTag = new CompoundTag();
-            summaryTag.putString(TAG_KEY, entry.getKey());
-            ListTag chainsTag = new ListTag();
-            for (ObservedFunctionChain chain : summary.chains()) {
-                CompoundTag chainTag = new CompoundTag();
-                ListTag functionsTag = new ListTag();
-                for (ResourceLocation functionId : chain.functionTypes()) {
-                    functionsTag.add(StringTag.valueOf(functionId.toString()));
-                }
-                chainTag.put(TAG_CHAIN_FUNCTIONS, functionsTag);
-                chainTag.putString(TAG_CHAIN_STATE, chain.state().name());
-                chainTag.putBoolean(TAG_CHAIN_CONTENT_EXPANDED, chain.contentExpanded());
-                chainsTag.add(chainTag);
-            }
-            summaryTag.put(TAG_CHAINS, chainsTag);
-            summaryTag.putBoolean(TAG_TRUNCATED, summary.truncated());
-            summaryTag.putBoolean(TAG_INCOMPLETE, summary.incomplete());
-            summaryTag.putBoolean(TAG_UNAVAILABLE, summary.unavailable());
-            listTag.add(summaryTag);
-        }
-        return listTag;
-    }
-
-    // 只写测量事实：Unknown 与 Measured 两态，派生结论（不可达 / 需要条件）绝不落盘
-    private static CompoundTag writeSimulatedValue(SimulatedValue value) {
+    private static CompoundTag writeEvidence(Evidence value) {
         CompoundTag tag = new CompoundTag();
         switch (value) {
-            case SimulatedValue.Unknown unknown -> {
+            case Probability.Unknown unknown -> {
                 tag.putString(TAG_STATE, STATE_UNKNOWN);
                 tag.putString(TAG_REASON, unknown.reason().name());
             }
-            case SimulatedValue.Measured measured -> {
-                tag.putString(TAG_STATE, measured.sampled() ? STATE_MEASURED : STATE_MODELED);
-                tag.putDouble(TAG_LOWER, measured.lower());
-                measured.upper().ifPresent(upper -> tag.putDouble(TAG_UPPER, upper));
+            case Probability.Exact exact -> {
+                tag.putString(TAG_STATE, STATE_EXACT);
+                tag.putDouble(TAG_LOWER, exact.fraction());
+            }
+            case Probability.Interval interval -> {
+                tag.putString(TAG_STATE, STATE_INTERVAL);
+                tag.putDouble(TAG_LOWER, interval.lower());
+                tag.putDouble(TAG_UPPER, interval.upper());
+                tag.putString(TAG_REASON, interval.reason().name());
+            }
+            case Probability.Sampled sampled -> {
+                tag.putString(TAG_STATE, STATE_SAMPLED);
+                tag.putInt(TAG_HITS, sampled.hits());
+                tag.putInt(TAG_DRAWS, sampled.draws());
             }
         }
         return tag;
@@ -527,39 +376,12 @@ public final class LootProbabilityData extends SavedData {
             inputs.putAll(existing.inputs());
         }
         inputs.put(inputKey, measurement);
-        evictBeyondParameterCombinationLimit(inputs);
+        while (inputs.size() > MAX_PARAMETER_COMBINATIONS) {
+            inputs.remove(inputs.keySet().iterator().next());
+        }
 
         entries.put(tableId, new TableProbabilityEntry(hash, discovery, inputs));
         setDirty();
-    }
-
-    /**
-     * 按**参数组合**淘汰（决策 46）：换参数是换问题，换抽样次数是换答案的精度。
-     * <p>
-     * 因此额度按"去掉 {@code n=} 那一段之后的键"计算，同一组合的不同次数档位整体保留。
-     * 被淘汰的是**最久未使用**的那个组合（{@link LinkedHashMap} 按访问顺序迭代，最旧在前）。
-     */
-    private static void evictBeyondParameterCombinationLimit(Map<String, InputMeasurement> inputs) {
-        while (distinctParameterGroups(inputs) > MAX_PARAMETER_COMBINATIONS) {
-            String oldestGroup = null;
-            for (String inputKey : inputs.keySet()) {
-                oldestGroup = SimulationInputKey.parameterGroup(inputKey);
-                break;
-            }
-            if (oldestGroup == null) {
-                return;
-            }
-            final String group = oldestGroup;
-            inputs.keySet().removeIf(key -> group.equals(SimulationInputKey.parameterGroup(key)));
-        }
-    }
-
-    private static int distinctParameterGroups(Map<String, InputMeasurement> inputs) {
-        Set<String> groups = new HashSet<>();
-        for (String inputKey : inputs.keySet()) {
-            groups.add(SimulationInputKey.parameterGroup(inputKey));
-        }
-        return groups.size();
     }
 
     // 清空全部概率缓存（强制下次加载时重新模拟所有表）
@@ -590,27 +412,11 @@ public final class LootProbabilityData extends SavedData {
         }
     }
 
-    /**
-     * 单个输入下的测量值——只有"算没算、算出多少"与"观测到哪些函数执行"，没有派生结论。
-     *
-     * @param observations 签名存储键 → 该结果的函数观测摘要；随本输入一起被 LRU 淘汰，
-     *                     绝不提升到表级（决策 13）。空表表示"该输入没有观测"，不是"没有函数"
-     */
-    public record InputMeasurement(int sampleCount, Map<String, SimulatedValue> items,
-                                   Map<ResourceLocation, SimulatedValue> children,
-                                   Map<String, FunctionObservationSummary> observations) {
+    /** 一个已完成输入的证据，按物品签名和直接子表索引。 */
+    public record InputMeasurement(Map<String, Evidence> items, Map<ResourceLocation, Evidence> children) {
         public InputMeasurement {
             items = Collections.unmodifiableMap(new LinkedHashMap<>(items));
             children = Collections.unmodifiableMap(new LinkedHashMap<>(children));
-            observations = observations == null
-                    ? Map.of()
-                    : Collections.unmodifiableMap(new LinkedHashMap<>(observations));
-        }
-
-        // 兼容既有调用方：该输入没有函数观测摘要
-        public InputMeasurement(int sampleCount, Map<String, SimulatedValue> items,
-                                Map<ResourceLocation, SimulatedValue> children) {
-            this(sampleCount, items, children, Map.of());
         }
     }
 }

@@ -8,7 +8,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckSpec;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.FunctionObservationSummary;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -31,7 +30,7 @@ public final class LootTableCatalog {
 
     /** 战利品表定义 */
     public record TableDefinition(ResourceLocation id, Component displayName, String type,
-                                  List<ItemDefinition> items, int simulationCount,
+                                  List<ItemDefinition> items, EvaluationStatus evaluationStatus,
                                   List<ResourceLocation> childTables,
                                   List<ChildTableProbability> childTableProbabilities) {
         public TableDefinition {
@@ -42,31 +41,31 @@ public final class LootTableCatalog {
 
 
         public TableDefinition(ResourceLocation id, Component displayName, String type,
-                               List<ItemDefinition> items, int simulationCount,
+                               List<ItemDefinition> items, EvaluationStatus evaluationStatus,
                                List<ResourceLocation> childTables) {
-            this(id, displayName, type, items, simulationCount, childTables,
+            this(id, displayName, type, items, evaluationStatus, childTables,
                     childTables.stream().map(ChildTableProbability::pending).toList());
         }
 
         public TableDefinition withChildTables(List<ResourceLocation> children) {
             return new TableDefinition(this.id, this.displayName, this.type, this.items,
-                    this.simulationCount, children,
+                    this.evaluationStatus, children,
                     children.stream().map(ChildTableProbability::pending).toList());
         }
 
         /**
          * 保留静态候选、路径和条件，使用指定原因表达缺少测量的条目。
          */
-        public TableDefinition withUnknownProbabilities(UnknownReason reason) {
+        public TableDefinition withEvaluationStatus(EvaluationStatus status, UnknownReason reason) {
             Probability unknown = Probability.unknown(reason);
             List<ItemDefinition> items = this.items.stream()
                     .map(item -> new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
                             unknown, item.signature(), item.acquisitionPaths(), item.origins()))
                     .toList();
             List<ChildTableProbability> children = this.childTableProbabilities.stream()
-                    .map(child -> new ChildTableProbability(child.tableId(), unknown, List.of(), child.conditions()))
+                    .map(child -> new ChildTableProbability(child.tableId(), unknown, child.conditions(), List.of()))
                     .toList();
-            return new TableDefinition(this.id, this.displayName, this.type, items, 0, this.childTables, children);
+            return new TableDefinition(this.id, this.displayName, this.type, items, status, this.childTables, children);
         }
     }
 
@@ -190,27 +189,12 @@ public final class LootTableCatalog {
         }
     }
 
-    /** 单个自洽模拟场景下，物品在一次抽取中至少出现一次的概率。 */
-    public record ScenarioProbability(String scenarioKey, Probability probability,
-                                      List<LootConditionInfo> conditions) {
-        public ScenarioProbability {
-            conditions = List.copyOf(conditions);
-        }
-    }
-
-    /**
-     * 父表一次抽取中，直接引用的子表至少产出一个物品的概率。
-     *
-     * @param conditions 该入口的**条件树**：通往它的各条路径共同成立的静态条件，加上注入边门槛
-     *                   （后者不在任何 JSON 里，只能由服务端给出）。客户端只渲染这一份，
-     *                   不在本地重新推导语义
-     */
+    /** 父表一次抽取中，直接子表至少产出一个物品的结果与入口条件。 */
     public record ChildTableProbability(ResourceLocation tableId, Probability probability,
-                                        List<ScenarioProbability> scenarioProbabilities,
-                                        List<LootConditionInfo> conditions) {
+                                        List<LootConditionInfo> conditions, List<PathHint> adjustmentHints) {
         public ChildTableProbability {
-            scenarioProbabilities = List.copyOf(scenarioProbabilities);
             conditions = List.copyOf(conditions);
+            adjustmentHints = List.copyOf(adjustmentHints);
         }
 
         public static ChildTableProbability pending(ResourceLocation tableId) {
@@ -219,95 +203,26 @@ public final class LootTableCatalog {
         }
     }
 
-    /**
-     * 战利品表物品条目定义。
-     * <p>
-     * {@code origins} 是**来源真实语义**（一个结果可同时有普通静态来源与确认的模组联动来源，规划 §4.2 / D09）；
-     * {@code injected} 保留为它的**兼容投影**，只回答"是否含已确认的平台注入"，不再承担全部来源表达。
-     * 两者在规范构造器里一次归一化，不会出现"布尔说注入、集合说不是"的分叉。
-     */
+    /** 目录中的产物身份、来源、当前概率与获取规则。 */
     public record ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
                                  Probability probability, LootResultSignature signature,
-                                 List<LootAcquisitionPath> acquisitionPaths,
-                                 boolean injected,
-                                 List<ScenarioProbability> scenarioProbabilities,
-                                 Set<LootOriginKind> origins,
-                                 @Nullable FunctionObservationSummary observedFunctions) {
+                                 List<LootAcquisitionPath> acquisitionPaths, Set<LootOriginKind> origins,
+                                 List<PathHint> adjustmentHints) {
         public ItemDefinition {
             acquisitionPaths = List.copyOf(acquisitionPaths);
-            scenarioProbabilities = List.copyOf(scenarioProbabilities);
-            // 先按兼容布尔补齐来源（injected=true ⇒ 集合必含 MOD_INTEGRATION），再由集合反投影布尔，
-            // 使 injected 始终与来源语义一致；集合为空时按既有口径回退（静态来源）
-            origins = LootOriginKind.normalize(origins, injected);
-            injected = origins.contains(LootOriginKind.MOD_INTEGRATION);
+            origins = LootOriginKind.normalize(origins, false);
+            adjustmentHints = List.copyOf(adjustmentHints);
         }
 
-        /** 该条目在当前输入下观测到的函数执行摘要；{@code null} 表示无观测（不是"没有函数"）。 */
-        @Nullable
-        public FunctionObservationSummary observedFunctions() {
-            return this.observedFunctions;
-        }
-
-        // 兼容既有调用方：来源由注入布尔投影，分场景概率为空
-        public ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                              Probability probability, LootResultSignature signature,
-                              List<LootAcquisitionPath> acquisitionPaths, boolean injected) {
-            this(id, displayName, tooltipHint, probability, signature,
-                    acquisitionPaths, injected, List.of(), null, null);
-        }
-
-        // 兼容既有调用方：显式分场景概率 + 注入布尔
-        public ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                              Probability probability, LootResultSignature signature,
-                              List<LootAcquisitionPath> acquisitionPaths, boolean injected,
-                              List<ScenarioProbability> scenarioProbabilities) {
-            this(id, displayName, tooltipHint, probability, signature,
-                    acquisitionPaths, injected, scenarioProbabilities, null, null);
-        }
-
-        // 显式来源集合入口：不经过互斥的注入布尔（D09），injected 由集合投影
         public ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
                               Probability probability, LootResultSignature signature,
                               List<LootAcquisitionPath> acquisitionPaths, Set<LootOriginKind> origins) {
-            this(id, displayName, tooltipHint, probability, signature,
-                    acquisitionPaths, false, List.of(), origins, null);
+            this(id, displayName, tooltipHint, probability, signature, acquisitionPaths, origins, List.of());
         }
 
-        // 显式来源集合 + 分场景概率
-        public ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                              Probability probability, LootResultSignature signature,
-                              List<LootAcquisitionPath> acquisitionPaths, Set<LootOriginKind> origins,
-                              List<ScenarioProbability> scenarioProbabilities) {
-            this(id, displayName, tooltipHint, probability, signature,
-                    acquisitionPaths, false, scenarioProbabilities, origins, null);
-        }
-
-        // 服务端派生：来源集合 + 分场景概率 + 本输入的函数观测摘要
-        public ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                              Probability probability, LootResultSignature signature,
-                              List<LootAcquisitionPath> acquisitionPaths, Set<LootOriginKind> origins,
-                              List<ScenarioProbability> scenarioProbabilities,
-                              @Nullable FunctionObservationSummary observedFunctions) {
-            this(id, displayName, tooltipHint, probability, signature,
-                    acquisitionPaths, false, scenarioProbabilities, origins, observedFunctions);
-        }
-
-        // 覆盖观测摘要，其余字段保持不变（派生期逐输入挂接）
-        public ItemDefinition withObservedFunctions(@Nullable FunctionObservationSummary value) {
-            return new ItemDefinition(this.id, this.displayName, this.tooltipHint, this.probability,
-                    this.signature, this.acquisitionPaths, this.injected, this.scenarioProbabilities,
-                    this.origins, value);
-        }
-
-
-        public ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                              Probability probability, LootResultSignature signature,
-                              @Nullable ResourceLocation sourceChildTable,
-                              List<LootConditionInfo> conditions,
-                              List<LootConditionInfo> inheritedConditions,
-                              boolean injected) {
-            this(id, displayName, tooltipHint, probability, signature,
-                    List.of(new LootAcquisitionPath(sourceChildTable, conditions, inheritedConditions)), injected);
+        /** 是否含有已知的模组注入来源。 */
+        public boolean injected() {
+            return this.origins.contains(LootOriginKind.MOD_INTEGRATION);
         }
 
         @Nullable
@@ -393,53 +308,12 @@ public final class LootTableCatalog {
     private static final String ENCHANTED_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted";
     private static final String APPROXIMATE_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.approximate";
 
-    /** 为带多场景概率的运行时注入条目构建目录定义。 */
+    /** 为已取得签名的新增产物构建目录条目。 */
     public static ItemDefinition buildDiscoveredDefinition(LootResultSignature signature, Probability probability,
-                                                            boolean injected,
-                                                            List<ScenarioProbability> scenarioProbabilities) {
-        return buildDiscoveredDefinition(signature, probability, injected, scenarioProbabilities,
-                signature.createPreviewStack());
-    }
-
-    // 已有预览的调用方可复用解码结果；传入独占副本，避免物品名称扩展逻辑修改共享匹配预览。
-    public static ItemDefinition buildDiscoveredDefinition(LootResultSignature signature, Probability probability,
-                                                            boolean injected,
-                                                            List<ScenarioProbability> scenarioProbabilities,
-                                                            ItemStack previewStack) {
+                                                            Set<LootOriginKind> origins) {
         ResourceLocation itemId = signature.itemId();
-        Component displayName = resolveMergedDisplayName(itemId, previewStack);
-        Component tooltipHint = resolveMergedTooltipHint(signature);
-        return new ItemDefinition(itemId, displayName, tooltipHint, probability, signature,
-                List.of(), injected, scenarioProbabilities);
-    }
-
-    /**
-     * 为带多场景概率的**动态发现**条目构建目录定义，来源由调用方显式声明。
-     * <p>
-     * 动态发现 ≠ 平台注入（规划 F07 / D09）：原版未理解的变换、第三方后处理同样会产生动态条目，
-     * 因此这里不默认 {@code MOD_INTEGRATION}；调用方未声明来源时保守记为
-     * {@link LootOriginKind#UNKNOWN_RUNTIME}。
-     */
-    public static ItemDefinition buildDiscoveredDefinition(LootResultSignature signature, Probability probability,
-                                                            Set<LootOriginKind> origins,
-                                                            List<ScenarioProbability> scenarioProbabilities) {
-        return buildDiscoveredDefinition(signature, probability, origins, scenarioProbabilities,
-                signature.createPreviewStack());
-    }
-
-    // 显式来源版本；已有预览的调用方复用解码结果
-    public static ItemDefinition buildDiscoveredDefinition(LootResultSignature signature, Probability probability,
-                                                            Set<LootOriginKind> origins,
-                                                            List<ScenarioProbability> scenarioProbabilities,
-                                                            ItemStack previewStack) {
-        ResourceLocation itemId = signature.itemId();
-        Component displayName = resolveMergedDisplayName(itemId, previewStack);
-        Component tooltipHint = resolveMergedTooltipHint(signature);
-        Set<LootOriginKind> declared = origins == null || origins.isEmpty()
-                ? Set.of(LootOriginKind.UNKNOWN_RUNTIME)
-                : origins;
-        return new ItemDefinition(itemId, displayName, tooltipHint, probability, signature,
-                List.of(), declared, scenarioProbabilities);
+        return new ItemDefinition(itemId, resolveMergedDisplayName(itemId, signature),
+                resolveMergedTooltipHint(signature), probability, signature, List.of(), origins);
     }
 
     // 根据签名解析合并后的展示名（取预览栈的 hoverName）

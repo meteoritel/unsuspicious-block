@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.signature;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootSimulationMetrics;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
@@ -68,6 +67,21 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return stable;
     }
 
+    /** 对已有地图签名移除随地图实例变化的字段。 */
+    public LootResultSignature withoutMapInstance() {
+        if (this.type != SignatureType.COMPONENT_EXACT || !this.itemId.equals(BuiltInRegistries.ITEM.getKey(Items.FILLED_MAP))) {
+            return this;
+        }
+        DataComponentPatch patch = decodeComponentPatch(this.data);
+        if (patch == null) return this;
+        DataComponentPatch stable = patch.forget(type -> type == DataComponents.MAP_ID
+                || type == DataComponents.MAP_DECORATIONS);
+        if (stable.equals(patch)) return this;
+        if (stable.isEmpty()) return plain(this.itemId);
+        String encoded = encodeComponentPatch(stable);
+        return encoded == null ? this : new LootResultSignature(this.itemId, this.type, encoded);
+    }
+
     // 构造近似回退签名
     public static LootResultSignature approximateItemOnly(ResourceLocation itemId, @Nullable String reason) {
         return new LootResultSignature(itemId, SignatureType.APPROX_ITEM_ONLY, reason);
@@ -75,19 +89,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 
     // 返回用于 NBT / 网络 / Map 键的稳定字符串
     public String toStoredKey() {
-        LootSimulationMetrics metrics = LootSimulationMetrics.current();
-        long start = metrics != null ? LootSimulationMetrics.now() : 0L;
-        try {
-            return STORED_KEY_PREFIX
-                    + "|" + this.type.name()
-                    + "|" + this.itemId
-                    + "|" + encodeData(this.data);
-        } finally {
-            if (metrics != null) {
-                metrics.add(LootSimulationMetrics.Count.STORED_KEY_CALLS, 1);
-                metrics.end(LootSimulationMetrics.Stage.STORED_KEY_DETAIL, start);
-            }
-        }
+        return STORED_KEY_PREFIX + "|" + this.type.name() + "|" + this.itemId + "|" + encodeData(this.data);
     }
 
     // 从持久化字符串恢复签名；兼容旧版仅以 item id 存储的 key
@@ -173,19 +175,8 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 
     @Nullable
     private static String encodeComponentPatch(DataComponentPatch patch) {
-        LootSimulationMetrics metrics = LootSimulationMetrics.current();
-        long start = metrics != null ? LootSimulationMetrics.now() : 0L;
-        try {
-            return DataComponentPatch.CODEC.encodeStart(JsonOps.INSTANCE, patch)
-                    .result()
-                    .map(JsonElement::toString)
-                    .orElse(null);
-        } finally {
-            if (metrics != null) {
-                metrics.add(LootSimulationMetrics.Count.EXACT_SERIALIZATIONS, 1);
-                metrics.end(LootSimulationMetrics.Stage.SERIALIZE_DETAIL, start);
-            }
-        }
+        return DataComponentPatch.CODEC.encodeStart(JsonOps.INSTANCE, patch).result()
+                .map(JsonElement::toString).orElse(null);
     }
 
     @Nullable

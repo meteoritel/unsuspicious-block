@@ -13,7 +13,5 @@ public enum ParameterKind {
     /** 工具基座：由 {@code match_tool} 谓词决定资格。 */
     TOOL,
     /** 工具附魔等级：由读 {@code TOOL} 的机制（{@code apply_bonus} / {@code table_bonus} / {@code tool_enchantment}）读取。 */
-    ENCHANT_LEVEL,
-    /** 抽样次数：历史路径提示与兼容类型，当前固定为 10,000，不是玩家旋钮。 */
-    SAMPLE_COUNT
+    ENCHANT_LEVEL
 }

@@ -9,8 +9,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -21,107 +19,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 从获取路径的条件树派生**静态信息性提示**，并据此把测量值提升为「需要条件」。
- * <p>
- * 只做静态判定：它回答的是"这条路径的条件树里出现没出现过可调整的旋钮或场景控制条件"，
- * 答案就在编译产物里，不需要任何搜索。**它不承诺可达成**——按决策 34，可点击的推荐必须由
- * 联合见证搜索产出，搜不到就只渲染本类给出的纯文本。
- * <p>
- * 本类同时承担"测量值 → 展示值"的派生（见 {@link #deriveDisplay}）。派生规则刻意保持保守：
- * <ol>
- *   <li>测到了非零值就报测量值——这是玩家最想要的那个事实；</li>
- *   <li>静态不可达照实报 {@code 0%}（全部路径都被逐路径幸运门槛证明不可达时）；</li>
- *   <li>表级失败（规则未解析、计算失败、尚未请求、已淘汰）原样透传，不被"需要条件"覆盖；</li>
- *   <li>零命中且路径引用了旋钮 → 「需要条件」，并逐条列出引用目标（P1 起带**逐路径幸运门槛**的
- *       具体数值，可直接照着填）；</li>
- *   <li>零命中且路径不引用任何旋钮 → 「未命中」——这是老实的抽样陈述。</li>
- * </ol>
- * 子表入口走同构的 {@link #deriveEntryDisplay}：入口没有逐路径幸运门槛，但"零命中 + 有可陈述的
- * 入口门槛 → 需要条件"这条规则一致。
- */
+/** 从已编译的获取路径提取可调整参数和条件提示。 */
 public final class PathHintAnalyzer {
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
     private static final String KEY_LUCK_AT_LEAST = KEY_PREFIX + "path_hint.luck_at_least";
     private static final String KEY_LUCK_RANGE_LIMITED = KEY_PREFIX + "path_hint.luck_range_limited";
     private static final String KEY_LUCK_BONUS_ROLLS = KEY_PREFIX + "path_hint.luck_bonus_rolls";
     private PathHintAnalyzer() {
-    }
-
-    /** 把基准输入的测量值派生为展示值。 */
-    public static Probability deriveDisplay(Probability baseline, List<LootAcquisitionPath> paths) {
-        // 静态可证明的不可达优先（规划 §4.3 的静态判据：有效权重恒为 0）。只有**全部**路径都
-        // 在任何可表示的幸运下拿不到时才成立；任一条路径可达就不能写 0%。
-        if (isStaticallyUnreachable(paths)) {
-            return Probability.unreachable();
-        }
-        if (baseline instanceof Probability.NeedsCondition) {
-            return baseline;
-        }
-        if (baseline instanceof Probability.Measured measured && measured.upperBound() > 0.0) {
-            return baseline;
-        }
-        if (baseline instanceof Probability.Unreachable) {
-            return baseline;
-        }
-        // 表级失败优先于"需要条件"：规则没解析出来时，说"需要某个条件"同样是编造
-        if (baseline instanceof Probability.Unknown(UnknownReason reason)
-                && reason != UnknownReason.UNCOVERED) {
-            return baseline;
-        }
-        List<PathHint> hints = hintsFor(paths);
-        if (!hints.isEmpty()) {
-            return Probability.needsCondition(hints);
-        }
-        // 适用、抽样零命中、且路径不引用任何旋钮：这是真正的抽样结论
-        return baseline instanceof Probability.Measured ? baseline : Probability.uncovered();
-    }
-
-    // 该条目的全部获取路径是否都被逐路径幸运门槛证明不可达；无静态路径的动态条目不算
-    private static boolean isStaticallyUnreachable(List<LootAcquisitionPath> paths) {
-        if (paths.isEmpty()) {
-            return false;
-        }
-        for (LootAcquisitionPath path : paths) {
-            if (!path.luckImpossible()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * 某条路径在当前场景下不可用时该展示什么。
-     * <p>
-     * D2 的拆分点：**不是**"静态不可达"，而是"这个场景的布尔赋值下不成立"。引用了可调整的
-     * 旋钮或场景条件时展示为「需要条件」并列出引用目标，否则如实报"未覆盖"。
-     * 模拟与存档恢复两条路径共用这一份判定，避免两处各写一套而漂移。
-     */
-    public static Probability inapplicableScenarioDisplay(List<PathHint> hints) {
-        return hints.isEmpty() ? Probability.uncovered() : Probability.needsCondition(hints);
-    }
-
-    /**
-     * 子表入口的展示派生——与 {@link #deriveDisplay} 同构，区别只是入口没有逐路径幸运门槛。
-     * <p>
-     * 为什么零命中要报「需要条件」：子表入口被入口门槛（附魔、群系等）挡住时，"抽样零命中"是
-     * **错误归因**——它把一个确定的原因说成了运气，玩家看不到自己缺什么。反过来说，把这一项
-     * 与物品用同一条规则派生，也让"调好条件后它变成数字"这件事不需要另一套逻辑。
-     */
-    public static Probability deriveEntryDisplay(Probability measured, List<PathHint> hints) {
-        if (measured instanceof Probability.Measured value && value.upperBound() > 0.0) {
-            return measured;
-        }
-        if (measured instanceof Probability.Unreachable) {
-            return measured;
-        }
-        // 表级失败（规则未解析、计算失败、尚未请求、已淘汰）原样透传：那些时候说"需要某个条件"
-        // 同样是编造
-        if (measured instanceof Probability.Unknown(UnknownReason reason)
-                && reason != UnknownReason.UNCOVERED) {
-            return measured;
-        }
-        return hints.isEmpty() ? measured : Probability.needsCondition(hints);
     }
 
     /**

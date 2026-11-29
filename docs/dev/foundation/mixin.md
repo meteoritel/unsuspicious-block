@@ -76,7 +76,7 @@ public abstract class AnvilMenuMixin {
    - `common` 客户端注入 → `client/mixin/`
    - 平台公共注入 → 对应平台模块的 `platform/mixin/`；Fabric 客户端 → `client/mixin/fabric/`
    - Lootr 兼容注入 → `core/mixin/compat/lootr/`
-2. **编写薄入口**：只负责捕获时机与整理参数，随即转交普通业务类（如 `CatFavorManager`、`PanningAnimation`、`LootSimulationScope`、`FunctionTraceSession`）。
+2. **编写薄入口**：只负责捕获时机与整理参数，随即转交普通业务类（如 `CatFavorManager`、`PanningAnimation`）。
 3. **登记配置文件**：添加到对应 JSON 的 `mixins` 或 `client` 数组，保持配置 `package` 限定在专属 Mixin 包下。
 4. **同步文档**：在对应子系统文档中注明新增入口及业务所有者。
 5. **检查成员可见性**：若需访问原版私有字段或方法，同步更新 AccessTransformer / AccessWidener。

@@ -44,7 +44,7 @@ The catalog supports continuous scrolling, `WASD` / arrow-key navigation, `Shift
 ### Item Cards and Spoiler Protection
 
 - **Undiscovered items** appear with an unknown icon ("Unparsed") and hide their name, drop odds, and exact rules until you find them.
-- **Discovered items** display both **simulated drop odds** and any **configured trigger chance**, along with luck dependency and item modifiers (enchantments, durability ranges, stack counts, etc.).
+- **Discovered items** show their **drop chance** on the card. Hover for the calculation details, configured trigger chance, and loot rules. A subtable card shows the chance that the parent draw obtains anything from that subtable.
 - Items drawn from the same tag collapse into a group card; child tables referenced by a parent table appear as clickable subtable entries.
 - With **JEI** installed, unlocked items on the Intro page and item grid support `U` (uses) and `R` (recipes); closing JEI returns you to the journal.
 
@@ -54,7 +54,7 @@ Many drops depend on biomes, weather, open water, tool enchantments, or luck. Us
 
 - **Combine World Conditions**: Click the scenario selector to check conditions together (such as biome, rain, or open water).
 - **Adjust Tool, Enchantments, and Luck**: Click **Params…** to choose a tool, set enchantment levels, and adjust luck (`-5` to `10`), or click **Sync self** to auto-fill your current location, weather, held tool, enchantments, and luck.
-- **Calculate**: Click **Run** to run a 10,000-sample simulation on the server for those inputs (results are cached).
+- **Calculate**: Click **Run** to evaluate the current rules on the server. The cached result can be an exact value, a range, a sample estimate, or an explanation of what is unknown.
 - **Condition Tree & Recommended Setup**: Expand the **Condition tree** (including a zoomable, draggable lightbox view) to inspect branch status, or request a **Recommended setup** for a discovered item or branch to see what conditions and loadout will unlock it.
 
 ## Logs and Coordinates

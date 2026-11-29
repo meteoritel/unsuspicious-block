@@ -1,152 +1,96 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import java.util.List;
-import java.util.OptionalDouble;
+import java.util.Objects;
 
-/**
- * 概率值类型——把原先共用一个字符串的五种语义拆成互斥状态，使"没算到"（未知）与
- * "算出来是零"（不可达）不再可能混淆，也让概率可以被数值比较与聚合。
- * <p>
- * 语义边界：
- * <ul>
- *   <li>{@link Unknown}：没有可展示的测量值，成因由 {@link UnknownReason} 分述——<b>不是</b>不可达；</li>
- *   <li>{@link Unreachable}：静态判定不可达，即该输入下确实不可能产出（展示为 {@code 0%}）；</li>
- *   <li>{@link Measured}：实际抽样得到的比例；{@code upper} 为空表示单值，非空表示区间；</li>
- *   <li>{@link NeedsCondition}：当前输入下没有可用路径，但路径引用了可调整的旋钮或条件——
- *       这是"需要条件"，<b>不是</b>"拿不到"，更不是"没算过"。</li>
- * </ul>
- * 展示文本只在 UI 边界生成（见 {@code ProbabilityFormat}），本类型不携带任何格式化结果。
- * <p>
- * 特别注意"抽样 N 次一次未出现"是 {@code Measured(0.0)} 而非 {@link Unreachable}——
- * 前者是测量结果，展示为「未命中」并附当前抽样次数；后者是静态结论，展示为 {@code 0%}
- * （决策 40：绝不用 {@code <0.01%} 之类的写法把抽样分辨率说成概率上界）。
- */
+/** 一次完整抽取至少产出一次的概率，以及目录中的条件提示。 */
 public sealed interface Probability {
-    /** 未知：没有可展示的测量值，成因见 {@link UnknownReason}。 */
-    record Unknown(UnknownReason reason) implements Probability {
+    /** 可随已完成输入缓存的求值证据。 */
+    sealed interface Evidence extends Probability permits Exact, Interval, Sampled, Unknown {}
+
+    /** 当前输入下由生效规则确定的数值。 */
+    record Exact(double fraction) implements Evidence {
+        public Exact {
+            requireFraction(fraction);
+        }
+    }
+
+    /** 保守上下界及其不确定来源。 */
+    record Interval(double lower, double upper, UnknownReason reason) implements Evidence {
+        public Interval {
+            requireFraction(lower);
+            requireFraction(upper);
+            if (lower >= upper) throw new IllegalArgumentException("概率区间下界必须小于上界");
+            Objects.requireNonNull(reason);
+        }
+    }
+
+    /** 有界抽样的命中次数及已完整执行的次数。 */
+    record Sampled(int hits, int draws) implements Evidence {
+        public Sampled {
+            if (draws <= 0 || hits < 0 || hits > draws) {
+                throw new IllegalArgumentException("无效的抽样计数 " + hits + "/" + draws);
+            }
+        }
+
+        public double fraction() {
+            return (double) hits / draws;
+        }
+    }
+
+    /** 无可用数值，原因随结果传输。 */
+    record Unknown(UnknownReason reason) implements Evidence {
         public Unknown {
-            if (reason == null) {
-                throw new IllegalArgumentException("未知概率必须携带原因");
-            }
+            Objects.requireNonNull(reason);
         }
     }
 
-    /** 不可达：静态判定该输入下不可能产出。 */
-    record Unreachable() implements Probability {
-        public static final Unreachable INSTANCE = new Unreachable();
-    }
-
-    /**
-     * 已测量：{@code lower} 为下界或单值，{@code upper} 非空时表示区间上界。
-     * 构造时强制有限数值与 {@code 0 <= lower <= upper <= 1}。
-     */
-    record Measured(double lower, OptionalDouble upper, boolean sampled) implements Probability {
-        public Measured(double lower, OptionalDouble upper) {
-            this(lower, upper, true);
-        }
-        public Measured {
-            requireFraction(lower, "lower");
-            if (upper.isPresent()) {
-                requireFraction(upper.getAsDouble(), "upper");
-                if (upper.getAsDouble() < lower) {
-                    throw new IllegalArgumentException(
-                            "概率区间上界不得小于下界: lower=" + lower + ", upper=" + upper.getAsDouble());
-                }
-            }
-        }
-
-        // 拒绝 NaN / Infinity / 越界值：非法概率必须在构造点暴露，而不是流到 UI 才显示成乱码
-        private static void requireFraction(double value, String name) {
-            if (Double.isNaN(value) || Double.isInfinite(value)) {
-                throw new IllegalArgumentException("概率必须是有限数值: " + name + "=" + value);
-            }
-            if (value < 0.0 || value > 1.0) {
-                throw new IllegalArgumentException("概率必须落在 [0, 1]: " + name + "=" + value);
-            }
-        }
-    }
-
-    /** 需要条件：当前输入下无可用路径，但路径引用了可调整的旋钮或条件。 */
+    /** 已确认要调整的路径条件。 */
     record NeedsCondition(List<PathHint> hints) implements Probability {
         public NeedsCondition {
             hints = List.copyOf(hints);
         }
-
-
     }
 
-    /** 单值测量结果。 */
-    static Probability measured(double fraction) {
-        return new Measured(fraction, OptionalDouble.empty());
-    }
-
-    /** 区间测量结果。 */
-    static Probability measuredRange(double lower, double upper) {
-        return new Measured(lower, OptionalDouble.of(upper));
-    }
-
-    /** 未知值。 */
-    static Probability unknown(UnknownReason reason) {
+    /** 当前目标无可用数值。 */
+    static Unknown unknown(UnknownReason reason) {
         return new Unknown(reason);
     }
 
-    /** 未覆盖的未知值（最常用的一档）。 */
-    static Probability uncovered() {
-        return new Unknown(UnknownReason.UNCOVERED);
+    /** 当前输入未覆盖该目录目标。 */
+    static Unknown uncovered() {
+        return unknown(UnknownReason.UNCOVERED);
     }
 
-    /** 不可达值（单例，便于复用）。 */
-    static Probability unreachable() {
-        return Unreachable.INSTANCE;
-    }
-
-    /** 需要条件。 */
-    static Probability needsCondition(List<PathHint> hints) {
+    /** 需要调整输入条件的目录提示。 */
+    static NeedsCondition needsCondition(List<PathHint> hints) {
         return new NeedsCondition(hints);
     }
 
-    /**
-     * 数值下界，用于排序与聚合：未知与需要条件为 {@code -1}（排在末尾），不可达为 {@code 0}，
-     * 已测量为 {@code lower}。
-     */
+    /** 给出数值证据的下界。 */
     default double lowerBound() {
         return switch (this) {
-            case Unknown ignored -> -1.0;
-            case NeedsCondition ignored -> -1.0;
-            case Unreachable ignored -> 0.0;
-            case Measured measured -> measured.lower();
+            case Exact exact -> exact.fraction();
+            case Sampled sampled -> sampled.fraction();
+            case Interval interval -> interval.lower();
+            case Unknown ignored -> -1;
+            case NeedsCondition ignored -> -1;
         };
     }
 
-    /**
-     * 数值上界：未知、需要条件与不可达同 {@link #lowerBound()}，已测量在无区间时为 {@code lower}。
-     */
+    /** 给出数值证据的上界。 */
     default double upperBound() {
-        return switch (this) {
-            case Unknown ignored -> -1.0;
-            case NeedsCondition ignored -> -1.0;
-            case Unreachable ignored -> 0.0;
-            case Measured measured -> measured.upper().orElse(measured.lower());
-        };
+        return this instanceof Interval interval ? interval.upper() : lowerBound();
     }
 
-    /**
-     * 是否"已测量但抽样中一次未出现"——展示为「未命中」。
-     * 与 {@link Unreachable} 区分开，是"未知不等于零"之外的第二处语义边界。
-     */
+    /** 当前结果是否来自抽样且未命中。 */
     default boolean isZeroHit() {
-        return this instanceof Measured measured && measured.sampled()
-                && measured.upper().isEmpty() && measured.lower() == 0.0;
+        return this instanceof Sampled sampled && sampled.hits() == 0;
     }
 
-    /** 是否为未知值。 */
-    default boolean isUnknown() {
-        return this instanceof Unknown;
+    private static void requireFraction(double value) {
+        if (!Double.isFinite(value) || value < 0 || value > 1) {
+            throw new IllegalArgumentException("概率必须落在 [0, 1]: " + value);
+        }
     }
-
-    /** 是否已经得出一个可展示的确定结论（已测量或静态不可达）。 */
-    default boolean isDisplayable() {
-        return this instanceof Measured || this instanceof Unreachable;
-    }
-
 }

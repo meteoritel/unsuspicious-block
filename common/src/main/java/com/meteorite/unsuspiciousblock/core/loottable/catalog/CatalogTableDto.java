@@ -4,11 +4,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ScenarioProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.FunctionObservationSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -27,7 +25,7 @@ public record CatalogTableDto(
         String hash,
         Component displayName,
         String type,
-        int simulationCount,
+        EvaluationStatus evaluationStatus,
         List<ResourceLocation> childTables,
         List<ItemEntry> items,
         List<ChildTableEntry> childProbabilities,
@@ -41,40 +39,24 @@ public record CatalogTableDto(
         branches = List.copyOf(branches);
     }
 
-    /** 同参数下已缓存条件组合的概率引用（用于 Tooltip 汇总最小/最大产出区间）。 */
-    public record ScenarioRef(String scenarioKey, Probability probability) {
-    }
-
-    /** 物品条目网络传输记录。 */
+    /** 物品的目录证据与规则。 */
     public record ItemEntry(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
                             Probability probability, LootResultSignature signature,
-                            List<LootAcquisitionPath> acquisitionPaths, boolean injected,
-                            List<ScenarioRef> scenarioProbabilities, Set<LootOriginKind> origins,
-                            @Nullable FunctionObservationSummary observedFunctions) {
+                            List<LootAcquisitionPath> acquisitionPaths, Set<LootOriginKind> origins,
+                            List<PathHint> adjustmentHints) {
         public ItemEntry {
             acquisitionPaths = List.copyOf(acquisitionPaths);
-            scenarioProbabilities = List.copyOf(scenarioProbabilities);
-            origins = LootOriginKind.normalize(origins, injected);
-            injected = origins.contains(LootOriginKind.MOD_INTEGRATION);
-        }
-
-        /** 兼容构造：无观测摘要。 */
-        public ItemEntry(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                         Probability probability, LootResultSignature signature,
-                         List<LootAcquisitionPath> acquisitionPaths, boolean injected,
-                         List<ScenarioRef> scenarioProbabilities, Set<LootOriginKind> origins) {
-            this(id, displayName, tooltipHint, probability, signature, acquisitionPaths, injected,
-                    scenarioProbabilities, origins, null);
+            origins = Set.copyOf(origins);
+            adjustmentHints = List.copyOf(adjustmentHints);
         }
     }
 
-    /** 子表入口网络传输记录。 */
+    /** 直接子表的入口概率与条件。 */
     public record ChildTableEntry(ResourceLocation tableId, Probability probability,
-                                  List<ScenarioRef> scenarioProbabilities,
-                                  List<LootConditionInfo> conditions) {
+                                  List<LootConditionInfo> conditions, List<PathHint> adjustmentHints) {
         public ChildTableEntry {
-            scenarioProbabilities = List.copyOf(scenarioProbabilities);
             conditions = List.copyOf(conditions);
+            adjustmentHints = List.copyOf(adjustmentHints);
         }
     }
 
@@ -86,19 +68,17 @@ public record CatalogTableDto(
         List<ItemEntry> items = new ArrayList<>(table.items().size());
         for (ItemDefinition item : table.items()) {
             items.add(new ItemEntry(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
-                    item.signature(), item.acquisitionPaths(), item.injected(),
-                    toRefs(item.scenarioProbabilities()), item.origins(),
-                    item.observedFunctions()));
+                    item.signature(), item.acquisitionPaths(), item.origins(), item.adjustmentHints()));
         }
 
         List<ChildTableEntry> children = new ArrayList<>(table.childTableProbabilities().size());
         for (ChildTableProbability child : table.childTableProbabilities()) {
             children.add(new ChildTableEntry(child.tableId(), child.probability(),
-                    toRefs(child.scenarioProbabilities()), child.conditions()));
+                    child.conditions(), child.adjustmentHints()));
         }
 
         return new CatalogTableDto(table.id(), hash, table.displayName(), table.type(),
-                table.simulationCount(), table.childTables(), items, children,
+                table.evaluationStatus(), table.childTables(), items, children,
                 constraints == null ? null : SimulationOptions.from(generation, constraints),
                 constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames));
     }
@@ -108,35 +88,17 @@ public record CatalogTableDto(
         List<ItemDefinition> items = new ArrayList<>(this.items.size());
         for (ItemEntry item : this.items) {
             items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
-                    item.signature(), item.acquisitionPaths(), item.injected(),
-                    fromRefs(item.scenarioProbabilities()),
-                    item.origins(), item.observedFunctions()));
+                    item.signature(), item.acquisitionPaths(), item.origins(), item.adjustmentHints()));
         }
 
         List<ChildTableProbability> children = new ArrayList<>(this.childProbabilities.size());
         for (ChildTableEntry child : this.childProbabilities) {
             children.add(new ChildTableProbability(child.tableId(), child.probability(),
-                    fromRefs(child.scenarioProbabilities()),
-                    child.conditions()));
+                    child.conditions(), child.adjustmentHints()));
         }
 
         return new TableDefinition(this.id, this.displayName, this.type(), items,
-                this.simulationCount, this.childTables, children);
+                this.evaluationStatus, this.childTables, children);
     }
 
-    private static List<ScenarioRef> toRefs(List<ScenarioProbability> probabilities) {
-        List<ScenarioRef> refs = new ArrayList<>(probabilities.size());
-        for (ScenarioProbability probability : probabilities) {
-            refs.add(new ScenarioRef(probability.scenarioKey(), probability.probability()));
-        }
-        return List.copyOf(refs);
-    }
-
-    private static List<ScenarioProbability> fromRefs(List<ScenarioRef> refs) {
-        List<ScenarioProbability> probabilities = new ArrayList<>(refs.size());
-        for (ScenarioRef ref : refs) {
-            probabilities.add(new ScenarioProbability(ref.scenarioKey(), ref.probability(), List.of()));
-        }
-        return List.copyOf(probabilities);
-    }
 }

@@ -223,7 +223,6 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         appendConditionDiff(content, conditions, original.enabledConditions(), recommendation.enabledConditions());
         content.add(text("recommend.change", text("params.tool"), toolName(original.toolId()), toolName(recommendation.toolId())));
         content.add(text("recommend.change", text("params.luck"), original.luck(), recommendation.luck()));
-        content.add(text("recommend.change", text("params.samples"), original.sampleCount(), recommendation.sampleCount()));
         Set<ResourceLocation> enchantments = new TreeSet<>(Comparator.comparing(ResourceLocation::toString));
         enchantments.addAll(original.toolEnchantments().keySet());
         enchantments.addAll(recommendation.toolEnchantments().keySet());

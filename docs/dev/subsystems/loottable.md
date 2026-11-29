@@ -1,7 +1,7 @@
 # 战利品表系统
 
 > `core/loottable/` 包的架构：战利品表的解析收录、平台注入、物品稳定签名与概率模拟估算。
-> 本文件是战利品表子系统的技术路线入口。解析细则、签名机制、场景规划与缓存设计见[战利品表机制细节](../internals/loottable-mechanics.md)；函数规则、执行捕获与展示派生见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md)；目录整代构建与玩家进度见[考古笔记系统](journal.md)。
+> 本文件是战利品表子系统的技术路线入口。解析细则、签名机制、场景规划与缓存设计见[战利品表机制细节](../internals/loottable-mechanics.md)；函数规则与概率展示见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md)；目录整代构建与玩家进度见[考古笔记系统](journal.md)。
 
 ## 1. 代码地图
 
@@ -12,7 +12,7 @@
 | 编译 | `core/loottable/analysis/`：`LootTableCompiler`、`CompiledLootTable`、`LuckSpec`、`LuckGateAnalysis`、`LuckGate`、`LootConditionHandler(s)`、`LootConditionInfo`、`ConditionSemantics`、`LootFunctionHandler(s)`、`LootFunctionInfo`、`LootFunctionDescriptions`、`LootFunctionDescribeSupport`、`LootParseUtil` |
 | 读模型与查询 | `core/loottable/catalog/`：`LootTableCatalog`（跨模块共享记录类型）、`LootOriginKind`、`Probability`、`DeclaredChance`、`LootTableProjector`、`StaticTableProjection`、`ItemDefinitionAccumulator`、`CatalogQueryIndex`、`CatalogTableDto`、`LootTablePattern`、`LootTableNames`、`LootTableTranslationStore`、`MissingTranslationKeyExporter` |
 | 签名 | `core/loottable/signature/`：`LootResultSignature`、`LootResultMatcher`、`LootResultPreviewCache`、`LootCounts`、`SignatureExcludedComponents` |
-| 模拟 | `core/loottable/simulation/`：输入参数（`SimulationInput` / `ScenarioParams` / `SimulationInputKey`）、条件规划与求值（`SimulationScenarioPlanner` / `ConditionOption` / `ScenarioConditionEvaluator` / `SimulationScenario`）、引擎调度（`LootProbabilitySimulator` / `LootProbabilitySimulationJob` / `SimulationMeasurement` / `LootProbabilitySimulationWorker`）、约束目录（`SimulationConstraintCatalog` / `ToolOption`）、上下文填充（`SimulationProfile` / `LootContextParamFiller` / `SimulationFakePlayer` / `SimulationFishingHook` / `LootSimulationScope` / `PlayerStateProbe`）、推荐与捕获（`SimulationAssistTarget` / `RecommendationSolver` / `FunctionTraceSession` / `ObservedFunctionChain`）、展示派生（`PathHintAnalyzer` / `ProbabilityFormat`） |
+| 概率 | `LootProgramCompiler` 捕获生效规则，`LootProgramEvaluator` 求值，`LootProgramSampler` 执行受限抽样，`LootProbabilitySimulationWorker` 排队及发布。目录由 `CatalogDisplayDerivation` 投影当前输入。 |
 | 注入 | `core/loottable/injection/`：`ArchaeologyLootInjector`、`ArchaeologyLootInjectors` |
 | 自定义条件 | `core/loottable/condition/`：`ModLootConditions`、`ToolEnchantmentCondition` |
 | 诊断 | `core/loottable/diagnostics/`：`LootSimulationMetrics`、`LootDebugMode` |
@@ -47,7 +47,7 @@ flowchart LR
 ```mermaid
 flowchart TD
     Boot["服务端启动 / 重载"] --> Base["每表仅运行基准输入 (baseline + 默认工具 / 幸运 0 / 无附魔)"]
-    Base --> Low["LOW 队列 → 主线程 Worker 分片填充"]
+    Base --> Low["LOW 队列 → 工作线程求值"]
     Req["玩家切场景 / 改参数 — RequestScenarioSimulationPayload"] --> Handler["ScenarioSimulationHandler (限流 + ScenarioParams 校验)"]
     Handler --> Catalog["SimulationConstraintCatalog 逐项核验"]
     Catalog -->|"越权或代次过期"| Reject["返回 ScenarioRequestRejectedPayload"]
@@ -66,17 +66,16 @@ flowchart TD
 | `LootTableCompiler` | 将单表 JSON 编译为上下文无关的 `CompiledLootTable` |
 | `LootParseUtil` | 条件分析、函数链拼接与表类型规范化的唯一实现 |
 | `LootTableProjector` | 沿引用图链接编译产物（首跳归属、条件继承顺序、函数继承与签名降级） |
-| `Probability` | sealed 概率值类型（4 种互斥状态），构造即执行不变量校验 |
+| `Probability` | 概率证据与条件提示，构造即执行不变量校验 |
 | `CatalogQueryIndex` | 子树物品集合等跨表聚合查询的唯一入口 |
 | `LootResultSignature` | 玩家进度匹配与存档持久化的物品身份核心 |
-| `LootProbabilitySimulator` | 单输入抽取模拟引擎 |
 | `LootProbabilitySimulationWorker` | 双优先级调度、后台规则求值、主线程发布与代次校验 |
-| `SimulationConstraintCatalog` | 签发单表可选约束（原子条件选项 `ConditionOption`、工具、附魔上限、抽样档位），不预先枚举组合 |
+| `SimulationConstraintCatalog` | 签发单表可选约束（原子条件选项 `ConditionOption`、工具、附魔上限），不预先枚举组合 |
 | `ConditionSemantics` / `ScenarioConditionEvaluator` | 冻结叶子事实并一次解释完整条件树，供场景阅读与推荐回验共用；实际抽取执行活谓词 |
 | `ScenarioBranchCatalog` | 同源派生展示分支与完整候选路径，绑定内容版本内的分支引用及原始注入来源 |
 | `RecommendationSolver` | 在请求范围内沿树构造需求，搜索相关工具/附魔与幸运，返回输入及路径见证或明确终态 |
 | `PathHintAnalyzer` | 静态获取提示生成与「基准测值 → 展示模型」派生 |
-| `ProbabilityFormat` | 概率与声明触发率的展示格式化唯一入口（仅在 UI 边界调用） |
+| `JournalProbability` | 考古笔记概率卡片、Tooltip 与排序 |
 | `ArchaeologyLootInjectors` | 全局平台注入器单例 |
 | `ModLootConditions` | 自定义条件类型注册与展示描述符绑定 |
 
@@ -93,7 +92,7 @@ classDiagram
         +Component displayName
         +ResourceLocation type
         +List~ItemDefinition~ items
-        +int simulationCount
+        +EvaluationStatus evaluationStatus
         +List~ResourceLocation~ childTables
         +Map childTableProbabilities
     }
@@ -127,19 +126,9 @@ classDiagram
 - **`origins` 与 `injected`**：`origins` 为 `LootOriginKind`（`STATIC` / `MOD_INTEGRATION` / `UNKNOWN_RUNTIME`）集合，同一签名可兼有多个来源；`injected` 仅是其兼容投影。**模拟期动态发现不等于平台注入**。
 - **`sourceChildTable`**：仅记录**第一跳**直接子表（孙表的条件归并到直接子表下），确保父表页签中的子表入口与归属一一对应。
 
-### 4.2 四态概率值 (`Probability`)
+### 4.2 结果证据与输入状态
 
-[`Probability`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/catalog/Probability.java) 以 sealed 类型表达四种互斥语义：
-
-| 状态 | 含义 | 网格展示文本 |
-|---|---|---|
-| `Unknown(reason)` | 缺少可展示的测量值（`UNCOVERED` / `UNPARSED` / `NOT_SIMULATED` / `SIMULATION_FAILED`），**不表示不可达** | `?` |
-| `Unreachable` | 经静态分析证明在任何可表示输入下有效权重恒为 0 | `0%` |
-| `Measured(lower, upper?)` | 实际抽样比例；非空 `upper` 表示跨场景区间；`0.0` 表示适用但零命中 | `12%` / `3%-7%` / `未命中` |
-| `NeedsCondition(hints)` | 当前输入不可用或零命中，但获取路径引用了可调整旋钮或场景条件 | 「需要条件」 |
-
-- **可适用性与计算状态双轴分离**：均由服务端派生，客户端严格按显示优先级渲染（不可用状态 → 可展示的声明触发率 → 模拟测值）。
-- **窄类型落盘**：存档持久化只保存窄类型 `SimulatedValue`（`Unknown` / `Measured`），排序、比较与网络传输全程使用数值；格式化只发生在 UI 边界 `ProbabilityFormat`。
+`Probability.Evidence` 表示精确值、保守区间、抽样命中与完成次数，或带有原因的未知结果。SavedData、目录快照与单表回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成、失败或机制不可用，已完成的表允许为空或全部为未知。 [呈现规则](../internals/loottable-functions-and-display.md)
 
 ## 5. 收录范围与自定义表名
 
@@ -168,10 +157,10 @@ classDiagram
 
 [`ArchaeologyLootInjectors`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/injection/ArchaeologyLootInjectors.java) 提供统一注入接口（Fabric 实现位于 `fabric/.../loot/`，NeoForge GLM 位于 `neoforge/.../loot/`）：
 
-| 平台 | 实现机制 | 模拟期行为 |
-|---|---|---|
-| Fabric | `FabricArchaeologyLootInjector` | 模拟器在每次抽取后显式调用 `maybeReplace`，将模组注入物品纳入统计与签名 |
-| NeoForge | 默认空实现 | 注入由 `IGlobalLootModifier` 在 `LootTable.getRandomItems` 内部自动执行 |
+| 平台 | 真实掉落接线 | 生效概率规则 |
+| --- | --- | --- |
+| Fabric | 表加载事件与刷扫替换 | 生效表与已声明的替换操作 |
+| NeoForge | Global Loot Modifier | 生效表与实际顺序的已建模修改器 |
 
 真实掉落通过 Loader 执行。概率引擎捕获生效表和已启用修改器，按根表与 raw 子表各自的调用语义求值。NeoForge 内置子表追加经过功能旗标筛选和分栈。
 
@@ -181,18 +170,15 @@ classDiagram
 - **单一门槛声明**：钓鱼额外掉落门槛 `RuntimeLootLinks.MUD_DREDGING_GATE` 由 Fabric 注入池与 NeoForge `FishingLootModifier` 共用；被注入子表 `gameplay/fishing/mud_dredging` 自身不重复书写该门槛。
 - **时序前提**：条件类型注册必须在 `UnsuspiciousBlockCommon.init()` 之前完成（见[架构总览](../foundation/architecture.md)）。未注册的条件类型会导致整张表 JSON 解析失败。
 
-## 7. 函数规则与运行时观测概要
+## 7. 函数规则
 
-战利品函数存在两条相互独立、不可互相推导的信息轴，详细捕获机制、策略模型与展示派生规则见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md)：
-
-- **静态规则 (`LootFunctionInfo`)**：编译投影阶段从表结构与 `LootFunctionPreviewContext` 解析“声明了什么效果与生效条件”，用于客户端展示物品获取规则与推导空操作（`display_no_op`）。
-- **运行时观测 (`FunctionObservationSummary`)**：模拟抽取时通过 Mixin 捕获“实际进入了哪些执行体”，按输入随测量结果下发用于开发与诊断（不在玩家普通 Tooltip 展示）。
+`LootFunctionInfo` 从表结构与预览上下文解析声明的函数、效果和条件，供考古笔记说明获取规则。 [函数与展示规则](../internals/loottable-functions-and-display.md)
 
 ## 8. 扩展点
 
 - **调整收录范围或实例态排除组件**：修改内置规则、世界规则覆盖或 `signature_excluded_components`（默认 `relics:data`）。排除组件变化触发概率重算。当前候选可按组件排除证据读取历史精确记录，原始签名仍用于恢复变体。
 - **新增签名类型**：扩展 `LootResultSignature.SignatureType` 与 `fromStoredKey` 解析，并在 `JournalNbtMigrator` 补充连续迁移步骤。
-- **新增战利品条件 / 场景控制类型**：在 `ModLootConditions` 注册类型，并在 `LootConditionHandlers` 统一登记描述器、能力标识与所需上下文参数；需受代表场景控制的叶子条件须登记 `SCENARIO` 能力并补写单目标 `test` 转交 Mixin。
+- **新增战利品条件 / 场景控制类型**：在 `ModLootConditions` 注册类型，并在 `LootConditionHandlers` 统一登记描述器、能力标识与所需上下文参数；需受代表场景控制的叶子条件须登记 `SCENARIO` 能力并在生效规则的编译中读取场景赋值。
 - **新增函数描述或预览**：在 `LootFunctionHandlers` 注册 `LootFunctionDescription` 与可选 `LootFunctionPreview`，通过 `withSemantics` 提供类型化策略，并在 `en_us.json` / `zh_cn.json` 同步 `function.*` 键（详见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md)）。
 - **新增模拟参数旋钮（四处同步扩展）**：`ScenarioParams` 加字段 → `SimulationInputKey.of` 按固定顺序编码 → `SimulationConstraintCatalog.resolve` 加校验 → `SimulationProfile` 加 `withXxx` 并在 `ScenarioParams.applyTo` 套用。
 - **新增运行时联动边**：在 `RuntimeLootLinks` 声明边并选用 `LootTableEdge.Kind`（`RUNTIME_INJECTION` 仅参与收录闭包与哈希，不构建静态路径；合成边带双端存在守卫）。
@@ -201,8 +187,7 @@ classDiagram
 ## 9. 约束与陷阱
 
 - **禁止从原始 JSON 重建模拟表**：必须从服务端 `ReloadableServerRegistries` 读取运行时表，否则会丢失 Fabric `LootTableEvents.MODIFY` 修改。
-- **模拟在服务端主线程 tick 分片运行**：每项模拟使用独立抽样随机源，真实表、Loot 参数填充及函数仍会访问服务端世界。
-- **参数填充须覆盖 `allowed` 内的 required 与 optional 参数**：遗漏 optional 参数会把“未填充”伪装成“条件不成立”。
+- 主线程捕获生效规则和发布结果，后台工作线程计算已绑定场景的隔离规则。
 - **空 `type` 等价于 `generic`**：判断 `paramSet` 时遵循原版缺省语义，避免误伤未显式写 `type` 的第三方模组表。
 - **不可用 `stack.has(ENCHANTMENTS)` 判定附魔**：工具默认携带空组件，应使用 `isActuallyEnchanted`。
 - **展示值只能由服务端派生**：客户端不得本地重推概率或注入门槛。

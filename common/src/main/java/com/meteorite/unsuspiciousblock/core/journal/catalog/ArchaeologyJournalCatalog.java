@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
@@ -83,7 +84,7 @@ public final class ArchaeologyJournalCatalog {
             StaticTableProjection projection = projector.project(tableId);
             if (!projection.foldedItems().isEmpty()) foldedItems.put(tableId, projection.foldedItems());
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
-                    projection.items(), 0, referenceGraph.directChildren(tableId).stream()
+                    projection.items(), EvaluationStatus.PENDING, referenceGraph.directChildren(tableId).stream()
                             .filter(compiledTables::containsKey).toList()));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();

@@ -6,7 +6,6 @@ import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.event.LootTrackingEvents;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootSimulationScope;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -87,7 +86,7 @@ public final class LootCapture {
 
     private static CaptureHandle beginTracking(Source source) {
         ServerPlayer player = source.player();
-        if (player == null || LootSimulationScope.isActive()
+        if (player == null
                 || !ArchaeologyJournalServerCatalog.tracked(player.server, source.table())
                 || ArchaeologyJournalStateHolder.getState(player) == null) {
             return new CaptureHandle(null, null, true);
@@ -99,9 +98,7 @@ public final class LootCapture {
 
     /** 记录玩家领取已经生成的扫描来源。 */
     public static void recordEncounter(@Nullable ServerPlayer player, ResourceLocation tableId) {
-        if (!LootSimulationScope.isActive()) {
-            RecentLootTableService.record(player, tableId);
-        }
+        RecentLootTableService.record(player, tableId);
     }
 
     /** 每个根入口独占一个句柄；嵌套表继续使用栈顶会话。 */

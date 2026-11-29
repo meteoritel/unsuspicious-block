@@ -6,7 +6,7 @@ import net.minecraft.resources.ResourceLocation;
 /**
  * 战利品**调试模式**开关——只在开发/验收时让"函数捕获调试表"与它的目录分类进入考古笔记。
  * <p>
- * 开启口径与 {@link LootSimulationMetrics} 一致（系统属性优先，其次环境变量），因此 common 层直接可读，
+ * 系统属性优先于环境变量，
  * 不需要任何平台类，两端行为一致：
  * <pre>
  *   -Dusb.loot.debug=true      或      USB_LOOT_DEBUG=true

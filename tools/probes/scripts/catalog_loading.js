@@ -26,7 +26,7 @@ Probe.catalogSnapshot = function(table) {
         var root = rootIds.next();
         categories.put(root, catalog.catalogCategory(root));
     }
-    return {generation: Number(catalog.currentGenerationId()), measured: row === null ? null : Number(row.simulationCount()),
+    return {generation: Number(catalog.currentGenerationId()), measured: row === null ? null : String(row.evaluationStatus()),
             fixtures: this.fixtureCatalog(display.values(), {rootCategories: function() { return categories; }}),
             busy: this.catalogProgress(table).busy};
 };
@@ -44,7 +44,7 @@ Probe.catalogProgress = function(table) {
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var display = catalog.displayTable(this.id(table));
     return {generation: Number(catalog.currentGenerationId()), busy: worker.isBusy(),
-            measured: display !== null && Number(display.simulationCount()) > 0};
+            measured: display !== null && String(display.evaluationStatus()) === 'COMPLETE'};
 };
 
 Probe.catalogView = function(table) {
@@ -54,14 +54,68 @@ Probe.catalogView = function(table) {
     if (dto === null || dto.options() === null || entry === null) return null;
     var items = [], iterator = entry.items().iterator();
     var Unknown = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Unknown');
-    var Measured = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Measured');
+    var Exact = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
     while (iterator.hasNext()) {
         var item = iterator.next(), probability = item.probability();
         var kind = probability instanceof Unknown ? String(probability.reason())
-                : probability instanceof Measured ? 'MEASURED' : String(probability);
-        items.push({id: String(item.id()), state: kind});
+                : probability instanceof Exact ? 'EXACT' : String(probability);
+        var view = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
+        items.push({id: String(item.id()), state: kind, card: String(view.card(probability).getString())});
     }
     return {ready: state.isReadingReady(), generation: Number(dto.options().generation()),
-            measured: entry.simulationCount(), sharedSamples: dto.simulationCount(), items: items,
+            measured: String(entry.evaluationStatus()), shared: String(dto.evaluationStatus()), items: items,
             fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: this.journalMirror().totals().count()};
+};
+
+Probe.probabilityPresentation = function() {
+    var root = 'com.meteorite.unsuspiciousblock.';
+    var model = root + 'core.loottable.catalog.';
+    var Exact = this.type(model + 'Probability$Exact');
+    var Interval = this.type(model + 'Probability$Interval');
+    var Sampled = this.type(model + 'Probability$Sampled');
+    var Reason = this.type(model + 'UnknownReason');
+    var view = this.type(root + 'client.ui.support.JournalProbability');
+    var Scope = this.type(root + 'client.ui.support.JournalProbability$Scope');
+    var spec = this.type(root + 'client.ui.tooltip.JournalTooltipSpec');
+    var zero = new Exact(0), miss = new Sampled(0, 10000), range = new Interval(0, 0.4, Reason.WORLD_FACT);
+    var tooltip = spec.builder();
+    view.appendSummary(tooltip, Scope.CHILD, range);
+    return {exact: String(view.card(new Exact(0.0125)).getString()),
+            zero: String(view.card(zero).getString()), miss: String(view.card(miss).getString()),
+            estimate: String(view.card(new Sampled(125, 10000)).getString()),
+            range: String(view.card(range).getString()),
+            missBeforeZero: view.ORDER.compare(miss, zero) < 0,
+            subtable: String(tooltip.build().lines().getFirst().getString())};
+};
+
+Probe.legacyMapProgress = function() {
+    var root = 'com.meteorite.unsuspiciousblock.core.';
+    var Progress = this.type(root + 'journal.state.ArchaeologyJournalState$TableProgress');
+    var Signature = this.type(root + 'loottable.signature.LootResultSignature');
+    var Kind = this.type(root + 'loottable.signature.LootResultSignature$SignatureType');
+    var Tag = this.type('net.minecraft.nbt.CompoundTag');
+    var Patch = this.type('net.minecraft.core.component.DataComponentPatch');
+    var Components = this.type('net.minecraft.core.component.DataComponents');
+    var Component = this.type('net.minecraft.network.chat.Component');
+    var MapId = this.type('net.minecraft.world.level.saveddata.maps.MapId');
+    var JsonOps = this.type('com.mojang.serialization.JsonOps');
+    var table = new Tag(), items = new Tag();
+    var map = this.id('minecraft:filled_map');
+    function signature(name, id) {
+        var patch = Patch.builder().set(Components.CUSTOM_NAME, Component.literal(name))
+                .set(Components.MAP_ID, new MapId(id)).build();
+        var encoded = Patch.CODEC.encodeStart(JsonOps.INSTANCE, patch).getOrThrow();
+        return new Signature(map, Kind.COMPONENT_EXACT, String(encoded));
+    }
+    [['Keep', 1, 2], ['Keep', 2, 3], ['Tower', 3, 7]].forEach(function(row) {
+        var entry = new Tag();
+        entry.putBoolean('unlocked', true);
+        entry.putInt('count', row[2]);
+        items.put(signature(row[0], row[1]).toStoredKey(), entry);
+    });
+    table.put('items', items);
+    var loaded = Progress.fromTag(table), keys = loaded.getItemSignatures();
+    var counts = [];
+    for (var i = 0; i < keys.size(); i++) counts.push(Number(loaded.getItemCount(keys.get(i))));
+    return counts.sort(function(left, right) { return left - right; });
 };

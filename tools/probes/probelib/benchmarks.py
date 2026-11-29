@@ -102,7 +102,7 @@ def journal_simulation(case):
             raise ProbeError('完整轮次缺少固定表的基准结果')
         projection = case.server.evaluate('Probe.simulationWorkload()')
         workload = {table: projection[table] for table in tables}
-        if any(samples <= 0 for _, samples in workload.values()):
+        if any(status != 'COMPLETE' for _, status in workload.values()):
             raise ProbeError('模拟轮次的已发布样本不完整')
         metrics = dict(round_observed_ns=elapsed, total_active_ms=sum(row['active_ms'] for row in rows),
                        max_table_elapsed_ms=max(row['elapsed_ms'] for row in rows))
@@ -137,7 +137,7 @@ def journal_visible(case):
     query = catalog_query(case)
     client = lambda: case.client.evaluate(f'Probe.catalogView({json.dumps(SCAN_TABLE)})')
     click = (f'(function(){{var view=Probe.catalogView({json.dumps(SCAN_TABLE)});'
-             f'Probe.click({json.dumps("table/" + SCAN_TABLE)}); return view.measured > 0;}})()')
+             f'Probe.click({json.dumps("table/" + SCAN_TABLE)}); return view.measured === "COMPLETE";}})()')
 
     def sample():
         prepare_table_selection(case)
@@ -149,7 +149,7 @@ def journal_visible(case):
         generation = cold['generation']
         selection = time.perf_counter_ns()
         measured_before_selection = case.action('client', click)
-        ready, table = milestone(selection, client, lambda value: same(value) and value['measured'] > 0)
+        ready, table = milestone(selection, client, lambda value: same(value) and value['measured'] == 'COMPLETE')
         shared, sync = milestone(started, client, lambda value: same(value) and value['sharedSamples'] > 0)
         if cold['fixtures'] != CATALOG_FIXTURE or ready['generation'] != generation or shared['generation'] != generation:
             raise ProbeError('目录可见性采样的夹具或目录代次异常')

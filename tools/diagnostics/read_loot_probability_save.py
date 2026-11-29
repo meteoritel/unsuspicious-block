@@ -160,9 +160,8 @@ def load(path: Path):
             values = {}
             for value in item.get("items", []):
                 payload = value.get("value", {})
-                values[value.get("key")] = (payload.get("state"), payload.get("lower"))
+                values[value.get("key")] = (payload.get("state"), {key: payload[key] for key in ("lower", "upper", "hits", "draws", "reason") if key in payload})
             inputs[item.get("input_key")] = {
-                "sample_count": item.get("sample_count"),
                 "items": values,
                 "children": [c.get("table_id") for c in item.get("children", [])],
             }
@@ -201,7 +200,7 @@ def main() -> int:
     print("表数 = %d" % len(entries))
 
     multi = {t: d for t, d in entries.items() if len(d["inputs"]) > 1}
-    print("存有多个输入键的表 = %d（>1 表示该表的输入键跨运行不稳定，每次都会新增一条）" % len(multi))
+    print("存有多个输入键的表 = %d" % len(multi))
     for table, data in sorted(multi.items()):
         print("  - %s：%d 个输入，discovery %d 项" % (table, len(data["inputs"]), data["discovery"]))
         for key in data["inputs"]:
@@ -223,11 +222,11 @@ def main() -> int:
         print("hash = %s" % data["hash"])
         for key, value in data["inputs"].items():
             print("input: %s" % key)
-            print("  抽样次数=%s，测量条目 %d，子表 %s"
-                  % (value["sample_count"], len(value["items"]), value["children"]))
+            print("  物品证据 %d，子表 %s"
+                  % (len(value["items"]), value["children"]))
             if args.show_items:
-                for signature, (state, lower) in sorted(value["items"].items()):
-                    print("    %-70s %s %s" % (signature[:70], state, lower))
+                for signature, (state, evidence) in sorted(value["items"].items()):
+                    print("    %-70s %s %s" % (signature[:70], state, evidence))
     return 0
 
 

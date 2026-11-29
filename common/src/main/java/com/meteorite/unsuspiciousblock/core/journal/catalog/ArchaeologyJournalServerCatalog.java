@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInputKey;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
@@ -17,7 +16,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootMechanismSupport;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
-import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BaselineStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
@@ -37,8 +37,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManag
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.PathHintAnalyzer;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
@@ -112,7 +110,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v31";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v32";
 
     /**
      * 唯一发布点：整代目录状态一次成型后整体替换。
@@ -314,7 +312,7 @@ public final class ArchaeologyJournalServerCatalog {
         if (!unavailableReasons.isEmpty()) {
             Map<ResourceLocation, TableDefinition> marked = new LinkedHashMap<>(staticTables);
             unavailableReasons.keySet().forEach(tableId ->
-                    marked.put(tableId, marked.get(tableId).withUnknownProbabilities(UnknownReason.UNPARSED)));
+                    marked.put(tableId, marked.get(tableId).withEvaluationStatus(EvaluationStatus.UNAVAILABLE, UnknownReason.UNPARSED)));
             staticTables = Map.copyOf(marked);
         }
         Map<ResourceLocation, String> tableHashes = computeTableHashes(
@@ -504,34 +502,9 @@ public final class ArchaeologyJournalServerCatalog {
     // 新代发布时废弃旧队列，提交与排空回调仍校验代次。
     private static void enqueueSimulation(MinecraftServer server, CatalogGeneration generation,
                                           List<LootProbabilitySimulationWorker.SimulationRequest> uncached) {
-        long generationId = generation.generation();
         LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
-        if (worker == null) {
-            // 工作线程未启动（异常情况）：回退到主线程同步模拟，避免功能缺失
-            LOGGER.warn("模拟工作线程未启动，回退到主线程同步模拟 {} 个基准输入", uncached.size());
-            simulateSynchronously(server, uncached);
-            JournalCatalogHandler.broadcast(server, generationId);
-            return;
-        }
-
+        if (worker == null) throw new IllegalStateException("发布目录前须启动概率工作队列");
         worker.enqueueBatch(uncached);
-    }
-
-    // 同步回退模拟（仅在 worker 未启动时使用）
-    private static void simulateSynchronously(MinecraftServer server,
-                                              List<LootProbabilitySimulationWorker.SimulationRequest> requests) {
-        CatalogGeneration generation = currentGeneration();
-        if (generation == null) {
-            return;
-        }
-        for (LootProbabilitySimulationWorker.SimulationRequest request : requests) {
-            LootProbabilitySimulator.SimResult result = LootProbabilitySimulator.simulateOne(
-                    request.tableId(), request.rawTable(), server.overworld(),
-                    request.input(), request.scenario());
-            CatalogSimulationDelivery.deliver(server, commitSimulated(result,
-                    new CatalogSimulationSubmission(request, request.requester() == null
-                            ? Map.of() : Map.of(request.requester(), Objects.requireNonNull(request.ticket()))), server));
-        }
     }
 
     /**
@@ -601,18 +574,7 @@ public final class ArchaeologyJournalServerCatalog {
 
         SimulationScenario scenario = constraint.buildExecutionScenario(input.enabledConditions(), planningTable);
         LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
-        if (worker == null) {
-            LootProbabilitySimulator.SimResult result = LootProbabilitySimulator.simulateOne(
-                    tableId, raw, player.server.overworld(), input, scenario);
-            if (!result.successful()) {
-                return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
-            }
-            var request = new LootProbabilitySimulationWorker.SimulationRequest(tableId, raw, input, scenario,
-                    generation.generation(), hash, player.getUUID(), ticket);
-            SubmissionResult committed = commitSimulated(result,
-                    new CatalogSimulationSubmission(request, Map.of(player.getUUID(), ticket)), player.server);
-            return new OnDemandResult(OnDemandOutcome.SIMULATED_INLINE, input, committed.scenario());
-        }
+        if (worker == null) return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
         LootProbabilitySimulationWorker.EnqueueOutcome outcome = worker.enqueuePlayerRequest(
                 new LootProbabilitySimulationWorker.SimulationRequest(
                         tableId, raw, input, scenario, generation.generation(), hash, player.getUUID(), ticket));
@@ -699,7 +661,6 @@ public final class ArchaeologyJournalServerCatalog {
         /**
          * worker 未启动，已在主线程同步算完并下发。
          */
-        SIMULATED_INLINE,
         /**
          * 表未收录或不可用。
          */
@@ -737,7 +698,7 @@ public final class ArchaeologyJournalServerCatalog {
     /**
      * 校验提交凭据、代次、表哈希与输入归属，成功后才写缓存及共享基准。
      */
-    public static SubmissionResult commitSimulated(LootProbabilitySimulator.SimResult result,
+    public static SubmissionResult commitSimulated(SimResult result,
                                                    CatalogSimulationSubmission submission, MinecraftServer server) {
         var request = submission.request();
         if (!submission.claim()) return submissionResult(SubmissionOutcome.DUPLICATE, submission, null);
@@ -773,12 +734,9 @@ public final class ArchaeologyJournalServerCatalog {
                 discoveredNow.put(signatureKey, new LootProbabilityData.DiscoveryRecord(
                         hasDirectSource, childSource == null ? List.of() : List.of(childSource)));
             }
-            // 函数观测属于**输入级测量**：它与概率一起按 (表哈希, 输入键) 落盘、一起被 LRU 淘汰。
-            // 动态条目的存在性仍在表级 discovery 里，不因观测被淘汰而消失（决策 13）。
             probabilityData.putMeasurement(tableId, hash, inputKey,
-                    new LootProbabilityData.InputMeasurement(input.params().sampleCount(),
-                            measurement.itemProbabilities(), measurement.childProbabilities(),
-                            measurement.observedFunctions()),
+                    new LootProbabilityData.InputMeasurement(
+                            measurement.itemProbabilities(), measurement.childProbabilities()),
                     discoveredNow);
         }
 
@@ -823,7 +781,7 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     /** 汇总本代静态目录的基准状态。 */
-    public static Map<BaselineStatus, Integer> baselineCounts() {
+    public static Map<EvaluationStatus, Integer> baselineCounts() {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? Map.of() : generation.baselineCounts();
     }
@@ -908,44 +866,14 @@ public final class ArchaeologyJournalServerCatalog {
         return generation != null && generation.isTracked(tableId);
     }
 
-    /**
-     * 由静态结构与缓存中的测量值派生**展示用**的表定义。
-     * <p>
-     * 这是本轮唯一的展示派生入口：从缓存恢复与刚刚算完都走它，因此不可能出现"两条路径两套口径"。
-     * 派生输入有三样——该表的场景规划（含每个场景适用的签名集合）、指定输入下的测量值、
-     * 以及表级发现记录（动态条目）。
-     * <p>
-     * 展示值的派生规则集中在 {@link PathHintAnalyzer#deriveDisplay}：**只有**测到非零值才报数字，
-     * 零命中报「未命中」，被旋钮挡住报「需要条件」，全部路径静态不可达才报 {@code 0%}。
-     * 分场景列表仅包含同参数下有测量缓存的场景，且采用相同展示派生；缺少引用表示尚未计算。
-     */
     private static TableDefinition deriveTable(CatalogGeneration generation, ResourceLocation tableId,
                                                SimulationConstraintCatalog constraint, SimulationInput input, LootProbabilityData probabilityData) {
         TableDefinition raw = generation.staticTable(tableId);
         TableDefinition planning = generation.planningTable(tableId);
         if (raw == null || planning == null) throw new IllegalStateException("表不在当代目录中: " + tableId);
         return CatalogDisplayDerivation.derive(raw, constraint, planning, input,
-                new CatalogDisplayDerivation.Readings(measurementsByScenario(tableId, input.params(),
-                        probabilityData), probabilityData.getDiscovery(tableId)));
-    }
-
-    private static Map<String, LootProbabilityData.InputMeasurement> measurementsByScenario(
-            ResourceLocation tableId, ScenarioParams params, LootProbabilityData probabilityData) {
-        String marker = SimulationInputKey.ofScenarioSegment("", params);
-        String paramsSuffix = marker.substring(marker.indexOf('|'));
-        Map<String, LootProbabilityData.InputMeasurement> result = new LinkedHashMap<>();
-        for (Map.Entry<String, LootProbabilityData.InputMeasurement> entry :
-                probabilityData.getMeasurements(tableId).entrySet()) {
-            String key = entry.getKey();
-            if (!key.startsWith("scenario=") || !key.endsWith(paramsSuffix)) {
-                continue;
-            }
-            int separator = key.indexOf('|');
-            if (separator > "scenario=".length()) {
-                result.put(key.substring("scenario=".length(), separator), entry.getValue());
-            }
-        }
-        return result;
+                Objects.requireNonNull(probabilityData.getMeasurement(tableId, input.key())),
+                probabilityData.getDiscovery(tableId));
     }
 
     // 外部依赖按代失效：reference 的间接引用与 furnace_smelt 的配方、标签、组件

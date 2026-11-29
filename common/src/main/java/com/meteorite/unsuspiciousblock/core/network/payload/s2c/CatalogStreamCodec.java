@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 
 import java.util.Comparator;
@@ -22,7 +23,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
 import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ChildTableEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ItemEntry;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ScenarioRef;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
@@ -32,8 +32,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.FunctionObservationSummary;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ObservedFunctionChain;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -46,8 +44,8 @@ import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.OptionalDouble;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -100,7 +98,7 @@ final class CatalogStreamCodec {
         buf.writeUtf(table.hash());
         buf.writeUtf(componentJson(table.displayName(), buf));
         buf.writeUtf(table.type());
-        buf.writeVarInt(table.simulationCount());
+        buf.writeEnum(table.evaluationStatus());
 
         buf.writeVarInt(table.childTables().size());
         table.childTables().forEach(buf::writeResourceLocation);
@@ -119,21 +117,16 @@ final class CatalogStreamCodec {
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
                 writePath(buf, path);
             }
-            buf.writeBoolean(item.injected());
-            // 来源集合追加在注入布尔之后：injected 是兼容投影，origins 才是真实语义（D09）
             writeOrigins(buf, item.origins());
-            writeScenarioRefs(buf, item.scenarioProbabilities());
-            // 观测摘要追加在最后：它是"当前输入观测到的事实"，与静态规则分开传输（规划 §4.8）
-            writeObservedFunctions(buf, item.observedFunctions());
+            writePathHints(buf, item.adjustmentHints());
         }
 
         buf.writeVarInt(table.childProbabilities().size());
         for (ChildTableEntry child : table.childProbabilities()) {
             buf.writeResourceLocation(child.tableId());
             writeProbability(buf, child.probability());
-            writeScenarioRefs(buf, child.scenarioProbabilities());
-            // 条件树追加在最后：条件列表的顺序由本类独裁，追加字段必须同步升协议版本
             writeConditionList(buf, child.conditions());
+            writePathHints(buf, child.adjustmentHints());
         }
         buf.writeVarInt(table.branches().size());
         for (var branch : table.branches()) {
@@ -157,7 +150,7 @@ final class CatalogStreamCodec {
         String hash = buf.readUtf();
         Component displayName = Component.Serializer.fromJson(buf.readUtf(), buf.registryAccess());
         String type = buf.readUtf();
-        int simulationCount = buf.readVarInt();
+        EvaluationStatus evaluationStatus = buf.readEnum(EvaluationStatus.class);
 
         int childCount = readCount(buf);
         List<ResourceLocation> childTables = new ArrayList<>(childCount);
@@ -182,20 +175,17 @@ final class CatalogStreamCodec {
             for (int k = 0; k < pathCount; k++) {
                 paths.add(readPath(buf));
             }
-            boolean injected = buf.readBoolean();
             Set<LootOriginKind> origins = readOrigins(buf);
-            List<ScenarioRef> scenarioRefs = readScenarioRefs(buf);
-            FunctionObservationSummary observedFunctions = readObservedFunctions(buf);
             items.add(new ItemEntry(itemId, itemName, tooltipHint, probability,
-                    signature, paths, injected, scenarioRefs, origins, observedFunctions));
+                    signature, paths, origins, readPathHints(buf)));
         }
 
         int childProbabilityCount = readCount(buf);
         List<ChildTableEntry> childProbabilities = new ArrayList<>(childProbabilityCount);
         for (int i = 0; i < childProbabilityCount; i++) {
             childProbabilities.add(new ChildTableEntry(
-                    buf.readResourceLocation(), readProbability(buf), readScenarioRefs(buf),
-                    readConditionList(buf)));
+                    buf.readResourceLocation(), readProbability(buf),
+                    readConditionList(buf), readPathHints(buf)));
         }
         int branchCount = readCount(buf);
         List<ScenarioBranch> branches = new ArrayList<>(branchCount);
@@ -204,7 +194,7 @@ final class CatalogStreamCodec {
                     buf.readUtf(), buf.readUtf(), readConditionList(buf), readConditionList(buf), readLuckGate(buf),
                     buf.readBoolean(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readUtf()));
         }
-        return new CatalogTableDto(tableId, hash, displayName, type, simulationCount,
+        return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
                 childTables, items, childProbabilities, options, branches);
     }
 
@@ -232,8 +222,6 @@ final class CatalogStreamCodec {
                     buf.writeResourceLocation(entry.getKey());
                     buf.writeVarInt(entry.getValue());
                 });
-        buf.writeVarInt(options.samples().size());
-        options.samples().forEach(buf::writeVarInt);
         buf.writeBoolean(options.budgetExhausted());
         buf.writeBoolean(options.toolSelectionAllowed());
     }
@@ -258,10 +246,7 @@ final class CatalogStreamCodec {
         count = SimulationInputCodec.count(buf, 256);
         Map<ResourceLocation, Integer> enchantments = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) enchantments.put(buf.readResourceLocation(), buf.readVarInt());
-        count = SimulationInputCodec.count(buf, 3);
-        List<Integer> samples = new ArrayList<>();
-        for (int i = 0; i < count; i++) samples.add(buf.readVarInt());
-        return new SimulationOptions(generation, conditions, tools, enchantments, samples,
+        return new SimulationOptions(generation, conditions, tools, enchantments,
                 buf.readBoolean(), buf.readBoolean());
     }
 
@@ -302,23 +287,6 @@ final class CatalogStreamCodec {
         return count;
     }
 
-    private static void writeScenarioRefs(RegistryFriendlyByteBuf buf, List<ScenarioRef> refs) {
-        buf.writeVarInt(refs.size());
-        for (ScenarioRef ref : refs) {
-            buf.writeUtf(ref.scenarioKey());
-            writeProbability(buf, ref.probability());
-        }
-    }
-
-    private static List<ScenarioRef> readScenarioRefs(RegistryFriendlyByteBuf buf) {
-        int count = readCount(buf);
-        List<ScenarioRef> refs = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) {
-            refs.add(new ScenarioRef(buf.readUtf(), readProbability(buf)));
-        }
-        return List.copyOf(refs);
-    }
-
     // ==================== 概率与提示 ====================
 
     static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
@@ -327,12 +295,20 @@ final class CatalogStreamCodec {
                 buf.writeByte(0);
                 buf.writeEnum(unknown.reason());
             }
-            case Probability.Unreachable ignored -> buf.writeByte(1);
-            case Probability.Measured measured -> {
-                buf.writeByte(measured.sampled() ? 2 : 4);
-                buf.writeDouble(measured.lower());
-                buf.writeBoolean(measured.upper().isPresent());
-                measured.upper().ifPresent(buf::writeDouble);
+            case Probability.Exact exact -> {
+                buf.writeByte(1);
+                buf.writeDouble(exact.fraction());
+            }
+            case Probability.Sampled sampled -> {
+                buf.writeByte(2);
+                buf.writeVarInt(sampled.hits());
+                buf.writeVarInt(sampled.draws());
+            }
+            case Probability.Interval interval -> {
+                buf.writeByte(4);
+                buf.writeDouble(interval.lower());
+                buf.writeDouble(interval.upper());
+                buf.writeEnum(interval.reason());
             }
             case Probability.NeedsCondition needsCondition -> {
                 buf.writeByte(3);
@@ -345,15 +321,11 @@ final class CatalogStreamCodec {
         int kind = buf.readByte();
         return switch (kind) {
             case 0 -> Probability.unknown(buf.readEnum(UnknownReason.class));
-            case 1 -> Probability.unreachable();
+            case 1 -> new Probability.Exact(buf.readDouble());
+            case 2 -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
             case 3 -> Probability.needsCondition(readPathHints(buf));
-            default -> {
-                double lower = buf.readDouble();
-                if (!buf.readBoolean()) {
-                    yield new Probability.Measured(lower, OptionalDouble.empty(), kind != 4);
-                }
-                yield new Probability.Measured(lower, OptionalDouble.of(buf.readDouble()), kind != 4);
-            }
+            case 4 -> new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
+            default -> throw new IllegalArgumentException("未知概率类型 " + kind);
         };
     }
 
@@ -433,57 +405,6 @@ final class CatalogStreamCodec {
     }
 
     // ==================== 函数观测摘要 ====================
-
-    // 单结果最多 16 条观测链、每条链最多 64 个节点——与捕获预算和存档读端同源，
-    // 让"有界结构化摘要"三处（捕获 / 存档 / 网络）用同一组上限
-    private static final int MAX_OBSERVED_CHAINS = 16;
-    private static final int MAX_CHAIN_NODES = 64;
-
-    private static void writeObservedFunctions(RegistryFriendlyByteBuf buf,
-                                               @Nullable FunctionObservationSummary summary) {
-        buf.writeBoolean(summary != null);
-        if (summary == null) {
-            return;
-        }
-        List<ObservedFunctionChain> chains = summary.chains().size() > MAX_OBSERVED_CHAINS
-                ? summary.chains().subList(0, MAX_OBSERVED_CHAINS)
-                : summary.chains();
-        buf.writeVarInt(chains.size());
-        for (ObservedFunctionChain chain : chains) {
-            List<ResourceLocation> functions = chain.functionTypes().size() > MAX_CHAIN_NODES
-                    ? chain.functionTypes().subList(0, MAX_CHAIN_NODES)
-                    : chain.functionTypes();
-            buf.writeVarInt(functions.size());
-            for (ResourceLocation functionId : functions) {
-                buf.writeResourceLocation(functionId);
-            }
-            buf.writeEnum(chain.state());
-            buf.writeBoolean(chain.contentExpanded());
-        }
-        buf.writeBoolean(summary.truncated());
-        buf.writeBoolean(summary.incomplete());
-        buf.writeBoolean(summary.unavailable());
-    }
-
-    @Nullable
-    private static FunctionObservationSummary readObservedFunctions(RegistryFriendlyByteBuf buf) {
-        if (!buf.readBoolean()) {
-            return null;
-        }
-        int chainCount = SimulationInputCodec.count(buf, MAX_OBSERVED_CHAINS);
-        List<ObservedFunctionChain> chains = new ArrayList<>(chainCount);
-        for (int i = 0; i < chainCount; i++) {
-            int functionCount = SimulationInputCodec.count(buf, MAX_CHAIN_NODES);
-            List<ResourceLocation> functions = new ArrayList<>(functionCount);
-            for (int k = 0; k < functionCount; k++) {
-                functions.add(buf.readResourceLocation());
-            }
-            chains.add(new ObservedFunctionChain(functions,
-                    buf.readEnum(ObservedFunctionChain.State.class), buf.readBoolean()));
-        }
-        return new FunctionObservationSummary(chains, buf.readBoolean(), buf.readBoolean(),
-                buf.readBoolean());
-    }
 
     // ==================== 来源集合 ====================
 

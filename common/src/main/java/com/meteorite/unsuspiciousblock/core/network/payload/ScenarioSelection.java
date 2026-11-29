@@ -19,8 +19,7 @@ public record ScenarioSelection(long generation,
                                 List<String> enabledConditions,
                                 float luck,
                                 ResourceLocation toolId,
-                                Map<ResourceLocation, Integer> toolEnchantments,
-                                int sampleCount) {
+                                Map<ResourceLocation, Integer> toolEnchantments) {
 
     public ScenarioSelection {
         enabledConditions = List.copyOf(enabledConditions);
@@ -45,7 +44,6 @@ public record ScenarioSelection(long generation,
             buf.writeResourceLocation(enchantmentId);
             buf.writeVarInt(level);
         });
-        buf.writeVarInt(payload.sampleCount());
     }
 
     private static ScenarioSelection decode(RegistryFriendlyByteBuf buf) {
@@ -64,8 +62,7 @@ public record ScenarioSelection(long generation,
         for (int i = 0; i < enchantmentCount; i++) {
             toolEnchantments.put(buf.readResourceLocation(), buf.readVarInt());
         }
-        int sampleCount = buf.readVarInt();
         return new ScenarioSelection(generation, tableId, tableHash, enabledConditions,
-                luck, toolId, toolEnchantments, sampleCount);
+                luck, toolId, toolEnchantments);
     }
 }

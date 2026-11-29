@@ -4,7 +4,8 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulatedValue;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -27,7 +28,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -38,7 +38,8 @@ import java.util.function.Function;
 
 /** 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。 */
 final class LootProbabilitySimulationJob {
-    private static final SimulatedValue UNKNOWN = new SimulatedValue.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
+    private static final int SAMPLE_BUDGET = 10_000;
+    private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
     private final ResourceLocation tableId;
     private final TableDefinition rawTable;
     private final ServerLevel level;
@@ -46,6 +47,7 @@ final class LootProbabilitySimulationJob {
     private final SimulationInput input;
     private SimResult result;
     private FutureTask<SimulationMeasurement> computation;
+    private long captureNanos;
     private String diagnostics = "";
 
     LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable,
@@ -61,7 +63,12 @@ final class LootProbabilitySimulationJob {
         if (this.result != null) return true;
         try {
             if (this.computation == null) {
-                prepare();
+                long start = System.nanoTime();
+                try {
+                    prepare();
+                } finally {
+                    this.captureNanos = System.nanoTime() - start;
+                }
                 executor.execute(this.computation);
             }
             if (!this.computation.isDone()) return false;
@@ -95,14 +102,11 @@ final class LootProbabilitySimulationJob {
         SignatureExcludedComponents exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
         FeatureFlagSet features = this.level.enabledFeatures();
         TableDefinition definition = this.rawTable;
-        Set<String> applicable = this.scenario.applicableSignatures();
-        int samples = this.input.params().sampleCount();
-        this.computation = new FutureTask<>(() -> measure(program, definition, applicable, exclusions, features, samples));
+        this.computation = new FutureTask<>(() -> measure(program, definition, exclusions, features));
     }
 
     private static SimulationMeasurement measure(LootProgram program, TableDefinition rawTable,
-                                                 Set<String> applicable, SignatureExcludedComponents exclusions,
-                                                 FeatureFlagSet features, int samples) {
+                                                 SignatureExcludedComponents exclusions, FeatureFlagSet features) {
         var evaluator = new LootProgramEvaluator(program);
         Predicate<ItemStack> enabled = stack -> stack.isItemEnabled(features);
         Map<String, LootResultSignature> signatures = new LinkedHashMap<>();
@@ -130,31 +134,34 @@ final class LootProbabilitySimulationJob {
             candidates.computeIfAbsent(BuiltInRegistries.ITEM.get(signature.itemId()), ignored -> new ArrayList<>()).add(signature);
         });
 
-        Map<String, SimulatedValue> items = new LinkedHashMap<>();
+        Map<String, Evidence> items = new LinkedHashMap<>();
         signatures.forEach((key, signature) -> {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
-            if (!applicable.contains(key) && !discovered.containsKey(key)) return;
             Item item = BuiltInRegistries.ITEM.get(signature.itemId());
             var options = candidates.get(item);
             var bounds = evaluator.item(stack -> signature.equals(LootResultMatcher.resolve(stack, options,
                             candidate -> previews.computeIfAbsent(candidate, LootResultSignature::createPreviewStack))),
                     item, enabled);
             if (discovered.containsKey(key) && bounds.upper() == 0) return;
-            items.put(key, value(bounds));
+            items.put(key, value(bounds, evaluator.uncertainty()));
         });
         discovered.keySet().retainAll(items.keySet());
-        Map<ResourceLocation, SimulatedValue> children = new LinkedHashMap<>();
-        rawTable.childTables().forEach(child -> children.put(child, value(evaluator.child(child, enabled))));
+        Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
+        rawTable.childTables().forEach(child -> {
+            var bounds = evaluator.child(child, enabled);
+            children.put(child, value(bounds, evaluator.uncertainty()));
+        });
         var exact = new SimulationMeasurement(items, children, discovered, discovered.keySet(), Map.of());
-        if (!evaluator.exhausted()) return exact;
-        return sample(program, enabled, samples, exact, stack -> {
+        if (items.values().stream().noneMatch(LootProbabilitySimulationJob::exhausted)
+                && children.values().stream().noneMatch(LootProbabilitySimulationJob::exhausted)) return exact;
+        return sample(program, enabled, exact, stack -> {
             var signature = LootResultMatcher.resolve(stack, candidates.getOrDefault(stack.getItem(), List.of()),
                     candidate -> previews.computeIfAbsent(candidate, LootResultSignature::createPreviewStack));
             return signature == null ? LootResultSignature.componentExact(stack, exclusions) : signature;
         });
     }
 
-    private static SimulationMeasurement sample(LootProgram program, Predicate<ItemStack> enabled, int samples,
+    private static SimulationMeasurement sample(LootProgram program, Predicate<ItemStack> enabled,
                                                 SimulationMeasurement partial,
                                                 Function<ItemStack, LootResultSignature> match) {
         var sampler = new LootProgramSampler(program, enabled);
@@ -163,7 +170,7 @@ final class LootProbabilitySimulationJob {
         Map<ResourceLocation, Integer> childHits = new HashMap<>();
         Map<String, LootResultSignature> discovered = new LinkedHashMap<>(partial.discoveredSignatures());
         try {
-            for (int i = 0; i < samples; i++) {
+            for (int i = 0; i < SAMPLE_BUDGET; i++) {
                 var roll = sampler.roll();
                 Set<String> seen = new HashSet<>();
                 for (ItemStack stack : roll.items()) {
@@ -178,31 +185,35 @@ final class LootProbabilitySimulationJob {
         } catch (LootProgramSampler.Unavailable unavailable) {
             return partial;
         }
-        Map<String, SimulatedValue> items = new LinkedHashMap<>(partial.itemProbabilities());
-        items.replaceAll((key, value) -> value instanceof SimulatedValue.Unknown
-                ? new SimulatedValue.Measured((double) hits.getOrDefault(key, 0) / samples, OptionalDouble.empty()) : value);
+        Map<String, Evidence> items = new LinkedHashMap<>(partial.itemProbabilities());
+        items.replaceAll((key, value) -> exhausted(value)
+                ? new Probability.Sampled(hits.getOrDefault(key, 0), SAMPLE_BUDGET) : value);
         discovered.forEach((key, signature) -> items.putIfAbsent(key,
-                new SimulatedValue.Measured((double) hits.getOrDefault(key, 0) / samples, OptionalDouble.empty())));
-        Map<ResourceLocation, SimulatedValue> children = new LinkedHashMap<>(partial.childProbabilities());
-        children.replaceAll((child, value) -> value instanceof SimulatedValue.Unknown
-                ? new SimulatedValue.Measured((double) childHits.getOrDefault(child, 0) / samples, OptionalDouble.empty()) : value);
+                new Probability.Sampled(hits.getOrDefault(key, 0), SAMPLE_BUDGET)));
+        Map<ResourceLocation, Evidence> children = new LinkedHashMap<>(partial.childProbabilities());
+        children.replaceAll((child, value) -> exhausted(value)
+                ? new Probability.Sampled(childHits.getOrDefault(child, 0), SAMPLE_BUDGET) : value);
         return new SimulationMeasurement(items, children, discovered, discovered.keySet(), Map.of());
     }
 
     private SimulationMeasurement unknownMeasurement() {
-        Map<String, SimulatedValue> items = new LinkedHashMap<>();
-        for (String key : this.scenario.applicableSignatures()) items.put(key, UNKNOWN);
-        Map<ResourceLocation, SimulatedValue> children = new LinkedHashMap<>();
+        Map<String, Evidence> items = new LinkedHashMap<>();
+        for (ItemDefinition item : this.rawTable.items()) items.put(item.signature().toStoredKey(), UNKNOWN);
+        Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
         for (var child : this.rawTable.childTables()) children.put(child, UNKNOWN);
         return new SimulationMeasurement(items, children, Map.of(), Set.of(), Map.of());
     }
 
-    private static SimulatedValue value(LootProgramEvaluator.Bounds bounds) {
+    private static Evidence value(LootProgramEvaluator.Bounds bounds, UnknownReason uncertainty) {
         double lower = LootProbabilityMath.clamp(bounds.lower());
         double upper = LootProbabilityMath.clamp(Math.max(lower, bounds.upper()));
-        if (lower == 0 && upper == 1) return UNKNOWN;
-        return new SimulatedValue.Measured(lower,
-                upper > lower ? OptionalDouble.of(upper) : OptionalDouble.empty(), false);
+        if (lower == upper) return new Probability.Exact(lower);
+        if (lower == 0 && upper == 1) return Probability.unknown(uncertainty);
+        return new Probability.Interval(lower, upper, uncertainty);
+    }
+
+    private static boolean exhausted(Evidence evidence) {
+        return evidence instanceof Probability.Unknown(var reason) && reason == UnknownReason.BUDGET_EXHAUSTED;
     }
 
     void cancel() {
@@ -214,6 +225,6 @@ final class LootProbabilitySimulationJob {
     }
 
     String metricsSummary() {
-        return this.diagnostics;
+        return this.diagnostics + ", capture_us=" + this.captureNanos / 1_000;
     }
 }

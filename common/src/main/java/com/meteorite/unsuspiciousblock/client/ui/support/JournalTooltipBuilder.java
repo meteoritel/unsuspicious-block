@@ -13,7 +13,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.L
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
@@ -69,13 +68,15 @@ public final class JournalTooltipBuilder {
                     Component.literal(Integer.toString(data.count())).withStyle(countColor));
         }
 
+        if (data.probability() != null) {
+            JournalProbability.appendSummary(spec, JournalProbability.Scope.ITEM, data.probability());
+        }
+        appendAdjustmentHints(spec, data.adjustmentHints(), hasAcquisitionDetails(data.acquisitionPaths()));
         if (!data.declaredChances().isEmpty()) {
             spec.labelValue(KEY_PREFIX + "probability_trigger",
                     ProbabilityFormat.formatDeclaredChances(data.declaredChances())
                             .copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
         }
-
-        appendProbabilitySummary(spec, data);
 
         if (data.acquisitionPaths().stream().anyMatch(LootAcquisitionPath::luckAffected)) {
             spec.line(Component.translatable(KEY_PREFIX + "probability_luck_dependent"), TooltipBuilder.ACCENT);
@@ -98,12 +99,14 @@ public final class JournalTooltipBuilder {
     public static JournalTooltipSpec buildChildTableRich(Component displayName, ResourceLocation tableId,
                                                            Probability probability,
                                                            List<LootConditionInfo> conditions,
-                                                           boolean luckAffected) {
+                                                           boolean luckAffected, List<PathHint> adjustmentHints) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
         spec.line(displayName, TooltipBuilder.BODY);
         if (JournalTooltipSpec.showAdvancedIds()) {
             spec.line(Component.literal(tableId.toString()), TooltipBuilder.HINT);
         }
+        JournalProbability.appendSummary(spec, JournalProbability.Scope.CHILD, probability);
+        appendAdjustmentHints(spec, adjustmentHints, !conditions.isEmpty());
         if (luckAffected) {
             spec.line(Component.translatable(KEY_PREFIX + "probability_luck_dependent"), TooltipBuilder.ACCENT);
         }
@@ -161,16 +164,6 @@ public final class JournalTooltipBuilder {
     }
 
     /**
-     * 构建子表入口纯文本 Tooltip 行列表。
-     */
-    public static List<Component> buildChildTable(Component displayName, ResourceLocation tableId,
-                                                   Probability probability,
-                                                   List<LootConditionInfo> conditions,
-                                                   boolean luckAffected) {
-        return buildChildTableRich(displayName, tableId, probability, conditions, luckAffected).lines();
-    }
-
-    /**
      * 将物品标签 ID 转换为本地化名称，缺省时退回 {@code #namespace:path}。
      */
     public static Component localizedTagName(ResourceLocation tagId) {
@@ -179,68 +172,19 @@ public final class JournalTooltipBuilder {
                 "#" + tagId);
     }
 
-    private static void appendProbabilitySummary(JournalTooltipSpec.Builder spec, ItemGridPanel.TooltipData data) {
-        switch (data.probability()) {
-            case null -> {
-            }
-            case Probability.Measured measured -> {
-                if (measured.isZeroHit()) {
-                    spec.line(ProbabilityFormat.describeZeroHit(data.simulationCount()), TooltipBuilder.LABEL);
-                    spec.line(ProbabilityFormat.describeZeroHitHint(), TooltipBuilder.HINT);
-                } else {
-                    spec.labelValue(KEY_PREFIX + "probability",
-                            ProbabilityFormat.formatComponent(measured).copy()
-                                    .withStyle(numericProbabilityColor(data, measured)));
-                }
-            }
-            case Probability.Unreachable ignored ->
-                    spec.labelValue(KEY_PREFIX + "probability", Component.literal("0%").withStyle(TooltipBuilder.NEGATIVE));
-            case Probability.Unknown(UnknownReason reason) ->
-                    spec.line(ProbabilityFormat.describeUnknown(reason), TooltipBuilder.LABEL);
-            case Probability.NeedsCondition(List<PathHint> hints) -> {
-                // 下方已有获取路径条件树时，只补充条件树未表达的旋钮要求（如具体的 LuckGate 数值门槛或抽样精度），
-                // 避免把 path.allConditions() 以“未满足：...”形式在顶部再复述一遍，也避免把无门槛的“幸运加成”标成未满足。
-                boolean hasTree = hasAcquisitionDetails(data.acquisitionPaths());
-                List<Component> extraHints = collectNeedsConditionHints(hints, hasTree);
-                if (!extraHints.isEmpty()) {
-                    spec.blank();
-                    spec.line(Component.translatable(KEY_PREFIX
-                                    + (ProbabilityFormat.hasUnresolvedConditions(hints)
-                                    ? "probability_unresolved_condition_detail"
-                                    : "probability_needs_condition_detail")),
-                            TooltipBuilder.NEGATIVE);
-                    for (Component hint : extraHints) {
-                        spec.line(Component.literal("• ").withStyle(TooltipBuilder.HINT)
-                                .append(hint.copy().withStyle(TooltipBuilder.BODY)));
-                    }
-                }
-            }
+    private static void appendAdjustmentHints(JournalTooltipSpec.Builder spec, List<PathHint> hints, boolean hasTree) {
+        List<PathHint> additional = hasTree ? hints.stream()
+                .filter(hint -> hint instanceof PathHint.ReferencesParameter parameter
+                        && parameter.kind() == ParameterKind.LUCK && parameter.detail() != null)
+                .toList() : hints;
+        List<Component> lines = ProbabilityFormat.describePathHints(additional);
+        if (lines.isEmpty()) return;
+        spec.blank();
+        spec.line(Component.translatable(KEY_PREFIX + "probability_needs_condition_detail"), TooltipBuilder.NEGATIVE);
+        for (Component hint : lines) {
+            spec.line(Component.literal("• ").withStyle(TooltipBuilder.HINT)
+                    .append(hint.copy().withStyle(TooltipBuilder.BODY)));
         }
-    }
-
-    private static List<Component> collectNeedsConditionHints(List<PathHint> hints, boolean hasAcquisitionTree) {
-        if (!hasAcquisitionTree) {
-            return ProbabilityFormat.describePathHints(hints);
-        }
-        List<PathHint> nonConditionHints = new ArrayList<>();
-        for (PathHint hint : hints) {
-            if (hint instanceof PathHint.ReferencesParameter parameter
-                    && ((parameter.kind() == ParameterKind.LUCK
-                    && parameter.detail() != null && !parameter.detail().getString().isBlank())
-                    || parameter.kind() == ParameterKind.SAMPLE_COUNT)) {
-                nonConditionHints.add(hint);
-            }
-        }
-        return ProbabilityFormat.describePathHints(nonConditionHints);
-    }
-
-    private static ChatFormatting numericProbabilityColor(ItemGridPanel.TooltipData data, Probability probability) {
-        boolean probUncertain = probability.isUnknown();
-        return switch (data.uncertaintyLevel()) {
-            case PROBABILISTIC -> TooltipBuilder.CONDITION_PROBABILISTIC;
-            case RUNTIME -> TooltipBuilder.CONDITION_RUNTIME;
-            default -> probUncertain ? TooltipBuilder.LABEL : TooltipBuilder.POSITIVE;
-        };
     }
 
     private static boolean hasAcquisitionDetails(List<LootAcquisitionPath> paths) {

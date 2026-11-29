@@ -38,7 +38,7 @@ Probe.simulationWorkload = function() {
     var rows = catalog.readSnapshot().payload().catalog().iterator(), workload = {};
     while (rows.hasNext()) {
         var row = rows.next();
-        workload[String(row.id())] = [String(row.hash()), row.simulationCount()];
+        workload[String(row.id())] = [String(row.hash()), String(row.evaluationStatus())];
     }
     return workload;
 };

@@ -196,7 +196,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
             error = text("luck_invalid");
             return;
         }
-        ScenarioParams params = new ScenarioParams(value.floatValue(), tool.id(), levels, ScenarioParams.DEFAULT_SAMPLE_COUNT);
+        ScenarioParams params = new ScenarioParams(value.floatValue(), tool.id(), levels);
         var draft = baseDraft.withInput(new SimulationInput(conditions, params));
         var result = submit.apply(draft);
         if (!result.applied()) {
@@ -259,11 +259,6 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     private void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         ScenarioUi.renderPage(graphics, bounds);
         graphics.drawString(font, text("params.title"), bounds.x() + 8, bounds.y() + 9, UiTextScheme.PARCHMENT.title(), false);
-        Component samples = text("params.fixed_samples");
-        int samplesW = font.width(samples);
-        JournalPalette.drawStatPill(graphics, bounds.right() - 12 - samplesW, bounds.y() + 6, samplesW + 8, 14, false);
-        graphics.drawString(font, samples, bounds.right() - 8 - samplesW, bounds.y() + 9,
-                UiTextScheme.PARCHMENT.label(), false);
         graphics.fill(bounds.x() + 8, bounds.y() + 23, bounds.right() - 8, bounds.y() + 24, JournalPalette.SEPARATOR);
         int toolDividerY = toolSectionDividerY(font);
         graphics.fill(bounds.x() + 8, toolDividerY, bounds.right() - 8, toolDividerY + 1, JournalPalette.SEPARATOR);

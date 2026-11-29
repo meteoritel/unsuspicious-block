@@ -84,7 +84,7 @@ public final class DeclaredInjectionExpansion {
                 if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
                         LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops));
                 ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(LootResultSignature.plain(rule.item()),
-                        Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION), List.of());
+                        Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
                 item = withPaths(item, List.of(new LootAcquisitionPath(null, conditions, List.of())));
                 contributions.add(new ExpandedContribution(id, rule.source(), rule.mode(), null,
                         List.of(item), conditions));
@@ -109,13 +109,13 @@ public final class DeclaredInjectionExpansion {
             TableDefinition planning = merge(raw, contributions);
             List<ResourceLocation> childTables = raw.childTables();
             List<ChildTableProbability> children = childTables.stream().map(child ->
-                    new ChildTableProbability(child, Probability.unknown(UnknownReason.NOT_SIMULATED), List.of(),
+                    new ChildTableProbability(child, Probability.unknown(UnknownReason.NOT_SIMULATED),
                             CatalogProjection.mergeConditions(CatalogProjection.commonChildConditions(planning, child),
-                                    childGates.getOrDefault(child, List.of())))).toList();
+                                    childGates.getOrDefault(child, List.of())), List.of())).toList();
             display = new TableDefinition(id, raw.displayName(), raw.type(), display.items(),
-                    raw.simulationCount(), childTables, children);
+                    raw.evaluationStatus(), childTables, children);
             TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), planning.items(),
-                    raw.simulationCount(), childTables, children);
+                    raw.evaluationStatus(), childTables, children);
             result.put(id, new ExpandedTable(raw, display, planned, contributions, childGates));
         });
         return Map.copyOf(result);
@@ -161,10 +161,10 @@ public final class DeclaredInjectionExpansion {
             origins.add(LootOriginKind.MOD_INTEGRATION);
             items.put(previous.signature(), new ItemDefinition(previous.id(), previous.displayName(), previous.tooltipHint(),
                     previous.probability(), previous.signature(), List.copyOf(paths.values()), origins,
-                    previous.scenarioProbabilities(), previous.observedFunctions()));
+                    previous.adjustmentHints()));
         }
         return new TableDefinition(table.id(), table.displayName(), table.type(), List.copyOf(items.values()),
-                table.simulationCount(), table.childTables(), table.childTableProbabilities());
+                table.evaluationStatus(), table.childTables(), table.childTableProbabilities());
     }
 
     private static Object pathKey(LootAcquisitionPath path) {
@@ -184,6 +184,6 @@ public final class DeclaredInjectionExpansion {
     private static ItemDefinition withPaths(ItemDefinition item, List<LootAcquisitionPath> paths) {
         return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
                 item.signature(), paths, Set.of(LootOriginKind.MOD_INTEGRATION),
-                item.scenarioProbabilities(), item.observedFunctions());
+                item.adjustmentHints());
     }
 }

@@ -529,7 +529,11 @@ public final class ArchaeologyJournalState {
                         continue;
                     }
 
-                    progress.items.put(signature.toStoredKey(), ItemProgress.fromTag(itemsTag.getCompound(key)));
+                    String stableKey = signature.withoutMapInstance().toStoredKey();
+                    progress.items.merge(stableKey, ItemProgress.fromTag(itemsTag.getCompound(key)), (present, loaded) -> {
+                        present.mergeFrom(loaded);
+                        return present;
+                    });
                 }
             }
 

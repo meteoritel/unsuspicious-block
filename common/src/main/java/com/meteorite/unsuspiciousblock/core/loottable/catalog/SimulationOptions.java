@@ -18,14 +18,12 @@ public record SimulationOptions(long generation,
                                 List<ConditionOption> conditions,
                                 List<ToolOption> tools,
                                 Map<ResourceLocation, Integer> enchantments,
-                                List<Integer> samples,
                                 boolean budgetExhausted,
                                 boolean toolSelectionAllowed) {
     public SimulationOptions {
         conditions = List.copyOf(conditions);
         tools = List.copyOf(tools);
         enchantments = Map.copyOf(enchantments);
-        samples = List.copyOf(samples);
     }
 
     /** 由服务端约束目录构造网络同步用的只读选项。 */
@@ -35,7 +33,6 @@ public record SimulationOptions(long generation,
                 catalog.conditions(),
                 catalog.tools(),
                 catalog.enchantmentMaxLevels(),
-                catalog.sampleCounts(),
                 catalog.scenarioBudgetExhausted(),
                 catalog.toolSelectionAllowed());
     }
@@ -56,7 +53,6 @@ public record SimulationOptions(long generation,
             }
         }
         return !(tools.stream().anyMatch(tool -> tool.id().equals(params.toolId()))
-                && samples.contains(params.sampleCount())
                 && params.toolEnchantments().entrySet().stream()
                 .allMatch(entry -> entry.getValue() <= enchantments.getOrDefault(entry.getKey(), -1)));
     }

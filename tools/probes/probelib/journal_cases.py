@@ -252,7 +252,7 @@ def simulation_reload(case):
     table = json.dumps(SCAN_TABLE)
     case.action('client', f'Probe.requestSimulation({table})')
     normal = case.expect('模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({table})'), lambda value: value['status'] == 'cached', expected='status=cached')
-    case.equal('真实模拟抽样完成', normal['measured'], 10000)
+    case.equal('本次求值已完成', normal['evaluation'], 'COMPLETE')
     case.action('client', f'Probe.requestUnissuedTool({table})')
     rejected = case.expect('未签发输入被拒绝', lambda: case.client.evaluate(f'Probe.simulationState({table})'), lambda value: value['status'] == 'failed', expected='status=failed')
     case.check('simulation-rejection', rejected['failure'], 'rejected_input')
@@ -269,17 +269,17 @@ def simulation_reload(case):
                           expected={'generationGreaterThan': normal['generation']})
     case.action('client', f'Probe.requestSimulation({table})')
     result = case.expect('重载后模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({table})'), lambda value: value['status'] == 'cached', expected='status=cached')
-    case.equal('重载后合法输入仍完成', result['measured'], 10000)
+    case.equal('重载后合法输入仍完成', result['evaluation'], 'COMPLETE')
     offset = normal['generation'] - current['generation']
-    replay_samples = 10001
+    replay_name = json.dumps('Current reply')
     replayed = case.action('client', f'''(function() {{
-        Probe.replaySimulation({table},{offset},{replay_samples});
-        var stale = Probe.simulationState({table}).measured;
-        Probe.replaySimulation({table},0,{replay_samples});
-        return {{stale: stale, current: Probe.simulationState({table}).measured}};
+        Probe.replaySimulation({table},{offset},{replay_name});
+        var stale = Probe.simulationState({table}).name;
+        Probe.replaySimulation({table},0,{replay_name});
+        return {{stale: stale, current: Probe.simulationState({table}).name}};
     }})()''')
-    case.check('stale-samples', replayed['stale'], 10000)
-    case.check('current-samples', replayed['current'], replay_samples)
+    case.check('stale-reply', replayed['stale'], result['name'])
+    case.check('current-reply', replayed['current'], 'Current reply')
     select_probe_table(case)
     case.click('journal/tab/scenario')
     case.screenshot('after-reload')
@@ -292,6 +292,15 @@ def journal_catalog_loading(case):
     case.server.install(script)
     case.client.install(script)
     table = json.dumps(SCAN_TABLE)
+    probability = case.client.evaluate('Probe.probabilityPresentation()')
+    case.equal('概率数值、区间与零命中采用各自语义',
+               tuple(probability[key] for key in ('exact', 'zero', 'range', 'missBeforeZero')),
+               ('1.25%', '0%', '0%–40%', True))
+    case.equal('抽样估计与子表入口 Tooltip',
+               (probability['estimate'], probability['range'] in probability['subtable'],
+                probability['zero'] != probability['miss']),
+               ('≈1.25%', True, True))
+    case.equal('旧地图实例按稳定名称归并且保留计数', case.client.evaluate('Probe.legacyMapProgress()'), [5, 7])
     initial = case.client.evaluate(f'Probe.catalogView({table})')
     case.defer('server', 'Probe.command("tick rate 20")')
     case.action('server', 'Probe.command("tick rate 2")')
@@ -299,7 +308,7 @@ def journal_catalog_loading(case):
     generation = cold['generation']
     case.record['coldSnapshot'] = cold
     case.check('static-server', cold['fixtures'], CATALOG_FIXTURE)
-    case.equal('重建完成后基准尚未模拟', (cold['generation'], cold['busy'], cold['measured']), (generation, True, 0))
+    case.equal('重建完成后基准尚未模拟', (cold['generation'], cold['busy'], cold['measured']), (generation, True, 'PENDING'))
 
     query = lambda: case.client.evaluate(f'Probe.catalogView({table})')
     pending = case.expect('客户端自然收到新代完整静态目录', query,
@@ -327,23 +336,23 @@ def journal_catalog_loading(case):
              lambda layout: any(node['key'] == log_key and node['visible'] for node in layout['nodes']))
     case.click(log_key)
 
-    ready = case.expect('抽样后当前表概率单独回填', query,
-                        lambda value: value and value['measured'] > 0,
-                        expected='simulationCount > 0')
+    ready = case.expect('求值后当前表概率单独回填', query,
+                        lambda value: value and value['measured'] == 'COMPLETE',
+                        expected='evaluation=COMPLETE')
     progress = case.server.evaluate(f'Probe.catalogProgress({table})')
     case.check('individual-delivery', (ready['generation'], progress['generation'], progress['measured'],
-                                      progress['busy'], ready['sharedSamples']), (generation, generation, True, True, 0))
+                                      progress['busy'], ready['shared']), (generation, generation, True, True, 'PENDING'))
     case.equal('下一次更新保留目录成员', ready['fixtures'], CATALOG_FIXTURE)
-    case.equal('冷缓存重新抽样所得物品概率',
-               {item['id']: item['state'] for item in ready['items']}.get('minecraft:iron_ingot'), 'MEASURED')
+    case.equal('冷缓存重新求值所得物品概率',
+               {item['id']: item['state'] for item in ready['items']}.get('minecraft:iron_ingot'), 'EXACT')
     case.check('individual-reading', active_log_detail(case), detail_key)
     case.screenshot('catalog-after-measurement')
 
     case.action('server', 'Probe.command("tick rate 20")')
     committed = case.expect('队列排空后客户端收到共享基准', query,
                             lambda value: value and value['generation'] == generation
-                            and value['sharedSamples'] == ready['measured'],
-                            expected={'sharedSamples': ready['measured']})
+                            and value['shared'] == ready['measured'],
+                            expected={'shared': ready['measured']})
     case.equal('共享更新保留已显示的概率状态', committed['items'], ready['items'])
     case.check('shared-reading', active_log_detail(case), detail_key)
     case.record['readySnapshot'] = case.server.evaluate(f'Probe.catalogSnapshot({table})')

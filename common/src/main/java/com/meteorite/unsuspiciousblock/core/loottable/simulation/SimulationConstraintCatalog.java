@@ -33,7 +33,6 @@ public record SimulationConstraintCatalog(
         List<ToolOption> tools,
         boolean toolSelectionAllowed,
         Map<ResourceLocation, Integer> enchantmentMaxLevels,
-        List<Integer> sampleCounts,
         Map<ResourceLocation, List<LootConditionInfo>> childEntryGates,
         Map<ResourceLocation, LuckGate> childEntryLuckGates,
         Set<ResourceLocation> luckAffectedChildren,
@@ -46,11 +45,10 @@ public record SimulationConstraintCatalog(
             List<ToolOption> tools,
             boolean toolSelectionAllowed,
             Map<ResourceLocation, Integer> enchantmentMaxLevels,
-            List<Integer> sampleCounts,
             Map<ResourceLocation, List<LootConditionInfo>> childEntryGates,
             SimulationProfile baseProfile) {
         this(conditions, scenarioBudgetExhausted, tools, toolSelectionAllowed, enchantmentMaxLevels,
-                sampleCounts, childEntryGates, Map.of(), Set.of(), baseProfile);
+                childEntryGates, Map.of(), Set.of(), baseProfile);
     }
 
 
@@ -60,7 +58,6 @@ public record SimulationConstraintCatalog(
         conditions = List.copyOf(conditions);
         tools = List.copyOf(tools);
         enchantmentMaxLevels = Map.copyOf(enchantmentMaxLevels);
-        sampleCounts = List.copyOf(sampleCounts);
         Map<ResourceLocation, List<LootConditionInfo>> gates = new LinkedHashMap<>();
         childEntryGates.forEach((childTable, gateConditions) ->
                 gates.put(childTable, List.copyOf(gateConditions)));
@@ -86,7 +83,7 @@ public record SimulationConstraintCatalog(
                 enchantmentMaxLevels, childEntryGates);
         return new SimulationConstraintCatalog(
                 base.conditions(), base.scenarioBudgetExhausted(), base.tools(), base.toolSelectionAllowed(),
-                base.enchantmentMaxLevels(), base.sampleCounts(), base.childEntryGates(),
+                base.enchantmentMaxLevels(), base.childEntryGates(),
                 childEntryLuckGates, luckAffectedChildren, base.baseProfile());
     }
 
@@ -114,7 +111,7 @@ public record SimulationConstraintCatalog(
         }
         return new SimulationConstraintCatalog(plan.conditions(), plan.budgetExhausted(),
                 tools, toolSelectionAllowed, enchantmentMaxLevels,
-                ScenarioParams.SAMPLE_COUNT_TIERS, childEntryGates, baseProfile);
+                childEntryGates, baseProfile);
     }
 
     /**
@@ -217,9 +214,6 @@ public record SimulationConstraintCatalog(
                 return Optional.empty();
             }
         }
-        if (!this.sampleCounts.contains(params.sampleCount())) {
-            return Optional.empty();
-        }
         if (tool(params.toolId()) == null) {
             return Optional.empty();
         }
@@ -247,7 +241,6 @@ public record SimulationConstraintCatalog(
         Map<String, Integer> levels = new LinkedHashMap<>();
         this.enchantmentMaxLevels.forEach((id, level) -> levels.put(id.toString(), level));
         return "conditions=" + this.conditions.size()
-                + ",tools=" + this.tools.size() + ",ench=" + levels
-                + ",samples=" + this.sampleCounts;
+                + ",tools=" + this.tools.size() + ",ench=" + levels;
     }
 }

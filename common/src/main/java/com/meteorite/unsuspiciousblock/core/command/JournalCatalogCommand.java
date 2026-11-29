@@ -2,7 +2,7 @@ package com.meteorite.unsuspiciousblock.core.command;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
-import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BaselineStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
@@ -59,8 +59,8 @@ public final class JournalCatalogCommand {
                 : worker != null && worker.isBusy() ? "busy" : "idle";
         Component queue = Component.translatable(KEY + status);
         source.sendSuccess(() -> Component.translatable(KEY + "status", queue,
-                counts.getOrDefault(BaselineStatus.MEASURED, 0), counts.getOrDefault(BaselineStatus.PENDING, 0),
-                counts.getOrDefault(BaselineStatus.FAILED, 0), counts.getOrDefault(BaselineStatus.UNAVAILABLE, 0)), false);
+                counts.getOrDefault(EvaluationStatus.COMPLETE, 0), counts.getOrDefault(EvaluationStatus.PENDING, 0),
+                counts.getOrDefault(EvaluationStatus.FAILED, 0), counts.getOrDefault(EvaluationStatus.UNAVAILABLE, 0)), false);
         return 1;
     }
 

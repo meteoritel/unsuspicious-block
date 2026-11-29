@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.command;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
-import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BaselineStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -212,7 +212,7 @@ public final class JournalCommand {
         ArchaeologyJournalServerCatalog.ensureLoaded(source.getServer());
         LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
         if (worker != null && worker.isBusy()
-                || ArchaeologyJournalServerCatalog.baselineCounts().containsKey(BaselineStatus.PENDING)) {
+                || ArchaeologyJournalServerCatalog.baselineCounts().containsKey(EvaluationStatus.PENDING)) {
             source.sendFailure(Component.translatable(
                     "command.unsuspiciousblock.usb.journal.error.simulation_in_progress"));
             return true;

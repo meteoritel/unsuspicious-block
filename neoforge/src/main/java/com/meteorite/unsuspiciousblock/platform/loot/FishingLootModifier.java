@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.ArchaeologyLootRuntimeTracker;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootSimulationScope;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.JsonOps;
@@ -31,7 +30,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -90,19 +88,6 @@ public class FishingLootModifier extends LootModifier {
         LootParams mudParams = paramsBuilder.create(LootContextParamSets.FISHING);
         LootTable lootTable = context.getLevel().getServer().reloadableRegistries()
                 .getLootTable(RuntimeLootLinks.MUD_DREDGING_TABLE_KEY);
-
-        if (LootSimulationScope.isActive()) {
-            LootContext simulationContext = new LootContext.Builder(mudParams)
-                    .withOptionalRandomSource(context.getRandom()).create(Optional.empty());
-            lootTable.getRandomItemsRaw(simulationContext, stack -> {
-                if (!stack.isEmpty()) {
-                    LootSimulationScope.recordChildTableDrop(
-                            RuntimeLootLinks.MUD_DREDGING_TABLE_KEY.location(), stack);
-                }
-                generatedLoot.add(stack);
-            });
-            return generatedLoot;
-        }
 
         ServerPlayer player = entity instanceof FishingHook hook
                 && hook.getPlayerOwner() instanceof ServerPlayer serverPlayer ? serverPlayer : null;

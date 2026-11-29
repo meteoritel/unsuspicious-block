@@ -365,16 +365,18 @@ public final class LootProbabilitySimulationWorker {
             }
         }
         CatalogSimulationSubmission submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
+        long publishStart = System.nanoTime();
         CatalogSimulationDelivery.deliver(server, ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server));
+        long publishMicros = (System.nanoTime() - publishStart) / 1_000;
         if (result.successful()) {
             // 三个时间各有用处：线程 CPU 回答"这张表本身有多贵"；"有效计算"是墙钟，在服务端启动阶段
             // 会因与区块生成等工作争抢 CPU 而虚高；"跨 tick 历时"还包含 tick 之间的等待。
             LOGGER.info("已完成战利品表 {} 的输入模拟（publication={}, scenario={}, {}），有效计算 {}ms（线程 CPU {}ms），"
-                            + "跨 tick 历时 {}ms，剩余队列 {}{}",
+                            + "跨 tick 历时 {}ms，剩余队列 {}，publish_us={}，{}",
                     item.request.tableId(), item.publication, item.request.scenario().key(),
                     item.request.input().params().describe(),
                     activeElapsedMs, cpuElapsedMs, wallElapsedMs,
-                    enqueued.size(), item.job != null ? item.job.metricsSummary() : "");
+                    enqueued.size(), publishMicros, item.job != null ? item.job.metricsSummary() : "");
         } else {
             // 失败输入不会在本轮重试：能确定性失败的情形（注册表中没有该表、条件求值抛异常）
             // 用同一份输入重跑只会再失败一次并持续占用 tick 预算。这里只如实记录，

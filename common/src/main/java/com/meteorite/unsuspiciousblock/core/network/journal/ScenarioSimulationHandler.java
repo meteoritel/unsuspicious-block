@@ -37,7 +37,7 @@ public final class ScenarioSimulationHandler {
         boolean cached = false;
         try {
             ScenarioParams params = new ScenarioParams(request.luck(), request.toolId(),
-                    request.toolEnchantments(), request.sampleCount());
+                    request.toolEnchantments());
             inputKey = SimulationInputKey.of(request.enabledConditions(), params);
             long now = System.currentTimeMillis();
             Long last = CACHE_REQUESTS.put(player, now);
@@ -76,7 +76,7 @@ public final class ScenarioSimulationHandler {
         ScenarioParams params;
         try {
             params = new ScenarioParams(request.luck(), request.toolId(),
-                    request.toolEnchantments(), request.sampleCount());
+                    request.toolEnchantments());
         } catch (IllegalArgumentException exception) {
             LOGGER.debug("拒绝越界的模拟参数请求（{}）：{}",
                     player.getGameProfile().getName(), exception.getMessage());
@@ -92,7 +92,7 @@ public final class ScenarioSimulationHandler {
         switch (result.outcome()) {
             case QUEUED -> {
             }
-            case SIMULATED_INLINE, CACHE_HIT -> CatalogSimulationDelivery.deliverSimulation(
+            case CACHE_HIT -> CatalogSimulationDelivery.deliverSimulation(
                     player, Objects.requireNonNull(result.scenario()), payload.requestId());
             case UNKNOWN_TABLE -> reject(player, payload, inputKey,
                     ScenarioRequestRejectedPayload.Reason.UNKNOWN_TABLE);

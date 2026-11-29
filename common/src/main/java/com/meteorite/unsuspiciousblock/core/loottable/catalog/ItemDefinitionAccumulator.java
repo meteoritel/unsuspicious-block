@@ -9,6 +9,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 单条签名的物品定义累加器——把一个物品在同一张表里的多条获取路径合并成一条 {@link ItemDefinition}。
@@ -74,6 +75,6 @@ public final class ItemDefinitionAccumulator {
     public ItemDefinition build() {
         return new ItemDefinition(this.id, this.displayName, mergedTooltipHint(),
                 Probability.unknown(UnknownReason.NOT_SIMULATED),
-                this.signature, this.acquisitionPaths, false);
+                this.signature, this.acquisitionPaths, Set.of(LootOriginKind.STATIC));
     }
 }

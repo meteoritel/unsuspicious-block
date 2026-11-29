@@ -234,10 +234,11 @@ public final class ArchaeologyLootRuntimeTracker {
         }
 
         LinkedHashSet<LootResultSignature> matchingItem = new LinkedHashSet<>();
+        LootResultSignature stableSignature = signature.withoutMapInstance();
         for (ItemDefinition item : table.items()) {
             LootResultSignature candidate = item.signature();
-            if (candidate.equals(signature)) {
-                return signature;
+            if (candidate.equals(stableSignature)) {
+                return stableSignature;
             }
             if (candidate.itemId().equals(signature.itemId())) {
                 matchingItem.add(candidate);

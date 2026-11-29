@@ -105,7 +105,7 @@ flowchart TD
 
 | 条件类型 | 实际模拟处理 |
 |---|---|
-| `location_check`、`weather_check`、`time_check`、`entity_scores` | 注册 `SCENARIO` 能力，提取为 `ConditionOption`；单目标 Mixin 在 `LootSimulationScope` 内使用玩家勾选赋值，世界天气、区块和计分板保持原状 |
+| `location_check`、`weather_check`、`time_check`、`entity_scores` | 注册 `SCENARIO` 能力，提取为 `ConditionOption`；规则编译使用已规范化的场景条件赋值 |
 | `match_tool`、`tool_enchantment`、`table_bonus` | 使用 `SimulationProfile` 填充的真实 `TOOL` 栈和附魔执行原版或自定义谓词 |
 | `block_state_property`、`damage_source_properties`、`entity_properties` | 使用填充的方块状态、伤害来源或假玩家/鱼钩上下文执行活谓词；静态未覆盖语义显示未知 |
 
@@ -143,7 +143,7 @@ flowchart TD
 |---|---|---|
 | `hash` | 整棵子树内容与依赖摘要（SHA-256） | 变化即整表作废 |
 | `discovery` | 表级动态发现签名及来源标记（`hasDirectSource` / `sourceChildTables`） | **永不进入 LRU**（防止动态条目在重启后消失） |
-| `inputs` | `inputKey → { 抽样数, 签名测量, 直接子表测量, 函数观测摘要 }` | 按参数组合（不含抽样数）执行上限 `8` 的 LRU 淘汰 |
+| `inputs` | `inputKey → { 物品签名证据, 直接子表证据 }` | 按规范输入的最近访问顺序淘汰 |
 
 ### 内容哈希、重载盐与分析版本
 
@@ -161,7 +161,7 @@ flowchart TD
 
 ## 6. 约束目录与按需请求链路
 
-[`SimulationConstraintCatalog`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java) 签发原子环境条件、基座工具、被引用附魔最高等级与抽样档位，按完整输入校验而不预先枚举组合。默认工具复用分类 `default_tool`，缺省为空手；工具来自整棵子树的 `match_tool`，标签取代表成员并保留谓词说明。附魔引用覆盖路径和子表入口的冻结语义，工具选项仅承载选择域，当前附魔真值由完整输入解释。
+[`SimulationConstraintCatalog`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java) 签发原子环境条件、基座工具、被引用附魔最高等级，按完整输入校验而不预先枚举组合。默认工具复用分类 `default_tool`，缺省为空手；工具来自整棵子树的 `match_tool`，标签取代表成员并保留谓词说明。附魔引用覆盖路径和子表入口的冻结语义，工具选项仅承载选择域，当前附魔真值由完整输入解释。
 
 ```mermaid
 sequenceDiagram

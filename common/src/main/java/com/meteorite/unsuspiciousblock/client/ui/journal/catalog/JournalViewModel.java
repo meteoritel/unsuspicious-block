@@ -16,7 +16,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.CatalogSorter;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
@@ -747,10 +747,10 @@ public class JournalViewModel {
                 else if (path.luckAffected()) luckAffectedChildren.add(path.sourceChildTable());
             }
             if (item.acquisitionPaths().isEmpty() || !direct.isEmpty()) {
-                gridItems.add(buildDirectGridItem(item, List.copyOf(direct), progress, definition.simulationCount()));
+                gridItems.add(buildDirectGridItem(item, List.copyOf(direct), progress));
             }
         }
-        gridItems.sort(Comparator.comparingDouble(item -> -gridItemSortKey(item)));
+        gridItems.sort(Comparator.comparing(ItemGridPanel.GridItem::probability, JournalProbability.ORDER));
 
         List<ItemGridPanel.ChildTableEntry> childEntries = new ArrayList<>();
         for (ChildTableProbability child : definition.childTableProbabilities()) {
@@ -759,7 +759,7 @@ public class JournalViewModel {
             childEntries.add(new ItemGridPanel.ChildTableEntry(child.tableId(),
                     ClientLootTableLanguageStore.displayName(child.tableId()), !preview.isEmpty(),
                     child.probability(), child.conditions(), preview, luckAffectedChildren.contains(child.tableId()),
-                    definition.simulationCount()));
+                    child.adjustmentHints()));
         }
         List<ItemDefinition> required = completionItemsCache.computeIfAbsent(table,
                 id -> CatalogQueryIndex.completionItems(catalogDefinitions, id));
@@ -832,24 +832,15 @@ public class JournalViewModel {
     }
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item, List<LootAcquisitionPath> directPaths,
-            @Nullable ArchaeologyJournalState.TableProgress progress, int simulationCount) {
+            @Nullable ArchaeologyJournalState.TableProgress progress) {
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || currentSearch.matchesItem(item.id(), item.displayName().getString());
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
                 item.probability(), unlocked, count, item.signature(), highlighted,
-                directPaths, item.injected(), item.uncertaintyLevel(),
-                DeclaredChance.fromPaths(directPaths), simulationCount, item.observedFunctions());
-    }
-
-    // 排序按服务端派生的当前输入值：未知与「需要条件」排到末尾，零命中排在 0%（不可达）之前。
-    private static double gridItemSortKey(ItemGridPanel.GridItem item) {
-        Probability probability = item.probability();
-        if (probability == null || probability.isUnknown() || probability instanceof Probability.NeedsCondition) {
-            return -1.0;
-        }
-        return probability.upperBound();
+                directPaths, item.injected(),
+                DeclaredChance.fromPaths(directPaths), item.adjustmentHints());
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

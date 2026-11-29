@@ -81,7 +81,7 @@ public final class RecommendationSolver {
             Float luck = jointLuck(path, current.params().luck(), budget, unknown);
             if (luck == null) continue;
             SimulationInput preferred = new SimulationInput(current.enabledConditions(), new ScenarioParams(luck,
-                    current.params().toolId(), current.params().toolEnchantments(), current.params().sampleCount()));
+                    current.params().toolId(), current.params().toolEnchantments()));
             if (catalog.resolve(preferred.enabledConditions(), preferred.params()).isPresent()
                     && ScenarioConditionEvaluator.evaluate(path.allConditions(), preferred) == ConditionTree.Truth.TRUE)
                 return found(candidate, preferred, unknown);
@@ -95,7 +95,7 @@ public final class RecommendationSolver {
                 if (!requirement.equipment()) tools.removeIf(tool -> !tool.id().equals(current.params().toolId()));
                 Map<ResourceLocation, List<Integer>> domains = levelDomains(requirement, catalog, current.params());
                 for (ToolOption tool : tools) {
-                    Search search = new Search(path, catalog, enabled, luck, tool.id(), current.params().sampleCount(),
+                    Search search = new Search(path, catalog, enabled, luck, tool.id(),
                             List.copyOf(domains.entrySet()), budget, unknown);
                     SimulationInput found = search.levels(0, new LinkedHashMap<>(current.params().toolEnchantments()));
                     if (found != null) return found(candidate, found, unknown);
@@ -228,7 +228,7 @@ public final class RecommendationSolver {
     }
 
     private record Search(LootAcquisitionPath path, SimulationConstraintCatalog catalog, List<String> enabled,
-                          float luck, ResourceLocation tool, int samples,
+                          float luck, ResourceLocation tool,
                           List<Map.Entry<ResourceLocation, List<Integer>>> domains, Budget budget,
                           Set<String> unknown) {
         @Nullable SimulationInput levels(int index, Map<ResourceLocation, Integer> values) {
@@ -247,7 +247,7 @@ public final class RecommendationSolver {
                 else values.put(domain.getKey(), previous);
                 return null;
             }
-            var input = catalog.resolve(enabled, new ScenarioParams(luck, tool, values, samples));
+            var input = catalog.resolve(enabled, new ScenarioParams(luck, tool, values));
             if (input.isEmpty()) return null;
             ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(path.allConditions(), input.get());
             if (truth == ConditionTree.Truth.TRUE) return input.get();

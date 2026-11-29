@@ -51,8 +51,7 @@ public final class SimulationPreferenceStore {
             return new Selection(conditions, new ScenarioParams(
                     object.get("luck").getAsFloat(),
                     ResourceLocation.parse(object.get("tool").getAsString()),
-                    levels,
-                    object.get("samples").getAsInt()));
+                    levels));
         } catch (RuntimeException ignored) {
             return null;
         }
@@ -68,7 +67,6 @@ public final class SimulationPreferenceStore {
         object.add("conditions", conditions);
         object.addProperty("luck", selection.params().luck());
         object.addProperty("tool", selection.params().toolId().toString());
-        object.addProperty("samples", selection.params().sampleCount());
         JsonObject levels = new JsonObject();
         selection.params().toolEnchantments().forEach((id, value) -> levels.addProperty(id.toString(), value));
         object.add("enchantments", levels);

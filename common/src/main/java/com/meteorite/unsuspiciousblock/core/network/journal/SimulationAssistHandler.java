@@ -52,7 +52,7 @@ public final class SimulationAssistHandler {
             if (catalog != null && raw != null && branches != null) {
                 try {
                     var params = new ScenarioParams(selected.luck(), selected.toolId(),
-                            selected.toolEnchantments(), selected.sampleCount());
+                            selected.toolEnchantments());
                     var previous = catalog.resolve(selected.enabledConditions(), params);
                     boolean validTarget = switch (request.target().kind()) {
                         case PLAYER_STATE -> request.target().value().isEmpty();
@@ -103,7 +103,7 @@ public final class SimulationAssistHandler {
                             var p = result.params();
                             response = new ScenarioSelection(generation.generation(), table.id(),
                                     selected.tableHash(), result.enabledConditions(), p.luck(), p.toolId(),
-                                    p.toolEnchantments(), p.sampleCount());
+                                    p.toolEnchantments());
                         }
                     } else {
                         Constants.LOG.warn("{} 辅助请求校验失败: table={}, resolved={}, validTarget={}",

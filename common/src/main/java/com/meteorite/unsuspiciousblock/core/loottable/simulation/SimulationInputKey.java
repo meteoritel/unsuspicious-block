@@ -16,11 +16,11 @@ import java.util.Map;
  * <p>
  * 编码形态是 {@code 字段=值} 用 {@code |} 连接、字段顺序固定：
  * <pre>
- * scenario=baseline|luck=0.00|tool=minecraft:brush|ench=|n=10000
- * scenario=cond:3a9f10c2e48b1102|luck=3.00|tool=minecraft:fishing_rod|ench=minecraft:luck_of_the_sea:3|n=10000
+ * scenario=baseline|luck=0.00|tool=minecraft:brush|ench=
+ * scenario=cond:3a9f10c2e48b1102|luck=3.00|tool=minecraft:fishing_rod|ench=minecraft:luck_of_the_sea:3
  * </pre>
  * 基准场景保持字面量 {@code baseline}，勾选至少一项环境条件时对规范排序后的条件 ID 列表取 SHA-256 前 16 位，
- * 保证键长度有界且跨重启确定一致，同时与末段 {@code |n=...} 的 LRU 分组逻辑兼容。
+ * 保证键长度有界且跨重启确定一致。
  */
 public final class SimulationInputKey {
     private static final char FIELD_SEPARATOR = '|';
@@ -52,21 +52,10 @@ public final class SimulationInputKey {
         builder.append(FIELD_SEPARATOR).append("tool=").append(params.toolId());
         builder.append(FIELD_SEPARATOR).append("ench=");
         appendEnchantments(builder, params.toolEnchantments());
-        builder.append(FIELD_SEPARATOR).append("n=").append(params.sampleCount());
         return builder.toString();
     }
 
-    /**
-     * 输入的参数组合键——去掉抽样次数段 {@code |n=...} 后的键，用于缓存 LRU 淘汰分组。
-     */
-    public static String parameterGroup(String inputKey) {
-        int lastSeparator = inputKey.lastIndexOf(FIELD_SEPARATOR);
-        if (lastSeparator <= 0) {
-            return inputKey;
-        }
-        String lastField = inputKey.substring(lastSeparator + 1);
-        return lastField.startsWith("n=") ? inputKey.substring(0, lastSeparator) : inputKey;
-    }
+
 
     private static void appendEnchantments(StringBuilder builder, Map<ResourceLocation, Integer> levels) {
         boolean first = true;
