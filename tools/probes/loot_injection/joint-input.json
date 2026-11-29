@@ -1,0 +1,379 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/joint_together": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_append",
+          "operation": "APPEND_RAW_TABLE",
+          "child": "usb_loot_probe:extra/gold"
+        },
+        {
+          "id": "usb_loot_probe:joint_read",
+          "operation": "REPLACE",
+          "child": null,
+          "paths": [
+            {
+              "tests": [
+                {
+                  "item": "minecraft:stone",
+                  "present": true
+                }
+              ],
+              "operation": "REPLACE",
+              "chance": 1.0
+            }
+          ]
+        }
+      ],
+      "children": {
+        "usb_loot_probe:extra/stone_and_apple": [
+          0.5,
+          0.5
+        ],
+        "usb_loot_probe:extra/gold": [
+          1,
+          1
+        ]
+      },
+      "items": {
+        "minecraft:stone": [
+          0,
+          0
+        ],
+        "minecraft:apple": [
+          0,
+          0
+        ],
+        "minecraft:gold_ingot": [
+          0.5,
+          0.5
+        ]
+      },
+      "calls": [
+        {
+          "source": "usb_loot_probe:archaeology/joint_together",
+          "target": "usb_loot_probe:extra/stone_and_apple",
+          "kind": "NATIVE_RAW"
+        },
+        {
+          "source": "usb_loot_probe:archaeology/joint_together",
+          "target": "usb_loot_probe:extra/gold",
+          "kind": "MODIFIER_RAW"
+        }
+      ]
+    },
+    "usb_loot_probe:archaeology/joint_separate": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_append",
+          "operation": "APPEND_RAW_TABLE",
+          "child": "usb_loot_probe:extra/gold"
+        },
+        {
+          "id": "usb_loot_probe:joint_read",
+          "operation": "REPLACE",
+          "child": null
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          0,
+          0
+        ],
+        "minecraft:apple": [
+          0.5,
+          0.5
+        ],
+        "minecraft:gold_ingot": [
+          0.5,
+          0.5
+        ]
+      },
+      "calls": [
+        {
+          "source": "usb_loot_probe:archaeology/joint_separate",
+          "target": "usb_loot_probe:extra/gold",
+          "kind": "MODIFIER_RAW"
+        }
+      ]
+    },
+    "usb_loot_probe:archaeology/joint_filter_together": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_append",
+          "operation": "APPEND_RAW_TABLE",
+          "child": "usb_loot_probe:extra/gold"
+        },
+        {
+          "id": "usb_loot_probe:joint_filter",
+          "operation": "REMOVE_ITEM",
+          "child": null
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          0.5,
+          0.5
+        ],
+        "minecraft:apple": [
+          0,
+          0
+        ],
+        "minecraft:gold_ingot": [
+          1,
+          1
+        ]
+      },
+      "children": {
+        "usb_loot_probe:extra/stone_and_apple": [
+          0.5,
+          0.5
+        ],
+        "usb_loot_probe:extra/gold": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/joint_filter_order": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_append",
+          "operation": "APPEND_RAW_TABLE",
+          "child": "usb_loot_probe:extra/gold"
+        },
+        {
+          "id": "usb_loot_probe:joint_filter_order",
+          "operation": "REMOVE_ITEM",
+          "child": null
+        }
+      ],
+      "items": {
+        "minecraft:apple": [
+          0,
+          0
+        ],
+        "minecraft:gold_ingot": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/joint_empty": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_empty",
+          "operation": "APPEND",
+          "child": null
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          0.5,
+          0.5
+        ],
+        "minecraft:apple": [
+          0.5,
+          0.5
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/joint_multi_branch": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_multi_branch",
+          "paths": [
+            {
+              "tests": [
+                {
+                  "item": "minecraft:stone",
+                  "present": true
+                },
+                {
+                  "item": "minecraft:apple",
+                  "present": true
+                }
+              ],
+              "operation": "REPLACE",
+              "chance": 1.0
+            },
+            {
+              "tests": [
+                {
+                  "item": "minecraft:stone",
+                  "present": true
+                },
+                {
+                  "item": "minecraft:apple",
+                  "present": false
+                }
+              ],
+              "operation": "REPLACE",
+              "chance": 1.0
+            },
+            {
+              "tests": [
+                {
+                  "item": "minecraft:stone",
+                  "present": false
+                },
+                {
+                  "item": "minecraft:apple",
+                  "present": true
+                }
+              ],
+              "operation": "REPLACE",
+              "chance": 1.0
+            },
+            {
+              "tests": [
+                {
+                  "item": "minecraft:stone",
+                  "present": false
+                },
+                {
+                  "item": "minecraft:apple",
+                  "present": false
+                }
+              ],
+              "operation": "REPLACE",
+              "chance": 1.0
+            }
+          ]
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          0,
+          0
+        ],
+        "minecraft:apple": [
+          0,
+          0
+        ],
+        "minecraft:emerald": [
+          0.5,
+          0.5
+        ],
+        "minecraft:diamond": [
+          0.5,
+          0.5
+        ],
+        "minecraft:gold_ingot": [
+          0,
+          0
+        ],
+        "minecraft:amethyst_shard": [
+          0,
+          0
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/joint_replacement": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_replacement",
+          "operation": "REPLACE_NONEMPTY_RAW_TABLE",
+          "paths": [
+            {
+              "tests": [{"item": "minecraft:stone", "present": true}],
+              "parameters": [
+                {"id": "minecraft:origin", "present": true},
+                {"id": "minecraft:damage_source", "present": false}
+              ],
+              "operation": "REPLACE_NONEMPTY_RAW_TABLE"
+            }
+          ]
+        }
+      ],
+      "children": {
+        "usb_loot_probe:extra/stone_or_apple": [1, 1],
+        "usb_loot_probe:extra/gold_or_empty": [0.25, 0.25]
+      },
+      "items": {
+        "minecraft:stone": [0.25, 0.25],
+        "minecraft:apple": [0.5, 0.5],
+        "minecraft:gold_ingot": [0.25, 0.25]
+      }
+    },
+    "usb_loot_probe:archaeology/joint_call_sites": {
+      "items": {
+        "minecraft:stone": [
+          0.34375,
+          0.34375
+        ],
+        "minecraft:apple": [
+          0.34375,
+          0.34375
+        ]
+      },
+      "children": {
+        "usb_loot_probe:extra/stone_or_apple": [
+          0.625,
+          0.625
+        ]
+      },
+      "calls": [
+        {
+          "source": "usb_loot_probe:archaeology/joint_call_sites",
+          "target": "usb_loot_probe:extra/stone_or_apple",
+          "kind": "NATIVE_RAW"
+        },
+        {
+          "source": "usb_loot_probe:archaeology/joint_call_sites",
+          "target": "usb_loot_probe:extra/stone_or_apple",
+          "kind": "MODIFIER_RAW"
+        }
+      ],
+      "rules": [
+        {
+          "id": "usb_loot_probe:joint_call_sites",
+          "operation": "APPEND_RAW_TABLE",
+          "child": "usb_loot_probe:extra/stone_or_apple"
+        }
+      ]
+    }
+  },
+  "draws": {
+    "usb_loot_probe:archaeology/joint_filter_order": [
+      "minecraft:gold_ingot:1"
+    ]
+  },
+  "worldDraws": {
+    "usb_loot_probe:archaeology/load_replace": [
+      "minecraft:gold_ingot:1"
+    ],
+    "usb_loot_probe:archaeology/disabled": [
+      "minecraft:stone:1"
+    ]
+  },
+  "client": {
+    "usb_loot_probe:archaeology/joint_call_sites": {
+      "search": "joint_call_sites",
+      "items": {
+        "minecraft:stone": {"state": "EXACT", "card": "34.4%"},
+        "minecraft:apple": {"state": "EXACT", "card": "34.4%"}
+      },
+      "branches": [
+        {
+          "kind": "table",
+          "target": "usb_loot_probe:extra/stone_or_apple",
+          "requirements": [{"type": "minecraft:random_chance", "chance": 0.25}]
+        },
+        {
+          "kind": "table",
+          "target": "usb_loot_probe:extra/stone_or_apple",
+          "requirements": [{"type": "minecraft:random_chance", "chance": 0.5}]
+        }
+      ],
+      "children": [
+        {
+          "target": "usb_loot_probe:extra/stone_or_apple",
+          "conditions": [],
+          "lower": 0.625,
+          "upper": 0.625
+        }
+      ]
+    }
+  }
+}

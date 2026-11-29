@@ -12,6 +12,7 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 | 探针形态 | 存放位置 | 用途与生命周期 |
 |---|---|---|
 | **核心回归探针** | [`tools/probes/`](../../tools/probes/README.md) | 覆盖主链路记账、同步、持久化与关键视口；随代码长期演进并纳入 Git |
+| **战利品数据流探针** | [`tools/probes/loot_injection/`](../../tools/probes/loot_injection/README.md) | 从主入口运行 GLM、真实抽取、宿主场景和考古笔记概率验证，按需采集 Spark |
 | **命令日志 / Wiki 素材** | [`tools/probes/`](../../tools/probes/README.md#命令日志与素材) | 数据包函数与真实玩家验证、工作台和范围扫描截图、JEI 配方卡片 |
 | **可复用专项巡检模板** | [`tools/probes/inspect_tooltips.py`](../../tools/probes/inspect_tooltips.py) | 纯检查全部物品 Tooltip 双语文案、色值、像素行宽与真实容器悬停 PNG |
 | **性能基准** | [`tools/probes/benchmark.py`](../../tools/probes/benchmark.py) | 单独采集真实负载并比较同口径原始记录 |

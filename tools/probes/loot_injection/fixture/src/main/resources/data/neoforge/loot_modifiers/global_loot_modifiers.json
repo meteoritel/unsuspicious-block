@@ -1,0 +1,18 @@
+{
+  "replace": false,
+  "entries": [
+    "usb_loot_probe:plain",
+    "usb_loot_probe:other",
+    "usb_loot_probe:transformed",
+    "usb_loot_probe:direct",
+    "usb_loot_probe:disabled",
+    "usb_loot_probe:joint_append",
+    "usb_loot_probe:joint_read",
+    "usb_loot_probe:joint_filter",
+    "usb_loot_probe:joint_filter_order",
+    "usb_loot_probe:joint_empty",
+    "usb_loot_probe:joint_multi_branch",
+    "usb_loot_probe:joint_call_sites",
+    "usb_loot_probe:joint_replacement"
+  ]
+}

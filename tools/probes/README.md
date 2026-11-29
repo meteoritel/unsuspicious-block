@@ -2,6 +2,8 @@
 
 探针使用独立 NeoForge 启动工程和指定构建 JAR，采集真实游戏内的命令返回、服务端状态、客户端镜像和 PNG。用例按需使用控制台日志或 AutoJS。界面外观和操作手感由用户复核。
 
+实装 GLM、加载期注入和整包概率回归使用[战利品注入探针](loot_injection/README.md)。
+
 ## 本地运行
 
 Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授权范围。
@@ -23,12 +25,17 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite assets --recipe-card-sealing-previews
 python tools/probes/run.py --artifact build/probes/artifact.json --only cat-bond-command
 python tools/probes/run.py --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
+python tools/probes/run.py loot-injection --background --fixture --expect tools/probes/loot_injection/joint-input.json
 python tools/probes/inspect_tooltips.py --background --artifact build/probes/artifact.json --lang both --shift both
 ```
 
 宿主构建和各会话串行执行。已有本次构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本次全新运行目录，目录中保存原始记录、分会话清单和派生报告。
 
 运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行自动功能回归和配方导出。`--validate` 输出会话计划。
+
+## 战利品数据流
+
+`run.py loot-injection` 运行战利品数据流模块，按场景核对加载的战利品表和修改器、真实抽取、服务端概率及客户端笔记显示。模块与回归用例共用 NeoForge 会话运行器。整包、原生宿主和 Spark 采样由该模块按需启动，场景与参数见[战利品数据流探针](loot_injection/README.md)。
 
 ## 命令日志与素材
 

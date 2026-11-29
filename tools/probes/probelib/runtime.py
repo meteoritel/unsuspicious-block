@@ -134,7 +134,8 @@ class Runtime:
         self.neoforge_version = neoforge_version
         self.recipe_card_artifact = None
 
-    def prepare(self, artifact: Path, recipe_card_artifact: Path | None = None):
+    def prepare(self, artifact: Path, recipe_card_artifact: Path | None = None, *,
+                installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (), offline: bool = False):
         host = read_artifact(artifact)
         host_jar = Path(host['jar']).resolve(strict=True)
         with zipfile.ZipFile(host_jar) as archive:
@@ -152,17 +153,22 @@ class Runtime:
                       self.directory / 'recipe-cards-build.log')
             self.recipe_card_artifact = read_recipe_card_artifact(tool_manifest, host)
 
-        runtime = self.root / 'tools/probes/runtime'
         launch_dir = self.directory / 'launch'
         launch_version = self.neoforge_version or host['neoforge']
-        runtime_args = ['-p', str(runtime), f'-Pprobe_sides={",".join(self.needs.sides)}',
-                        f'-Pprobe_neoforge_version={launch_version}',
-                        f'-Pprobe_launch_dir={launch_dir}']
-        if self.recipe_cards is not None:
-            runtime_args.append('-Pinclude_recipe_cards=true')
-        runtime_args.append('prepareProbeRuntime')
-        gradle(self.root, runtime_args, self.directory / 'prepare.log')
-        self.launch = json.loads((launch_dir / 'launch.json').read_text(encoding='utf-8'))
+        if installed_server is None:
+            runtime = self.root / 'tools/probes/runtime'
+            runtime_args = ['-p', str(runtime), f'-Pprobe_sides={",".join(self.needs.sides)}',
+                            f'-Pprobe_neoforge_version={launch_version}',
+                            f'-Pprobe_launch_dir={launch_dir}']
+            if self.recipe_cards is not None:
+                runtime_args.append('-Pinclude_recipe_cards=true')
+            if offline:
+                runtime_args.append('--offline')
+            runtime_args.append('prepareProbeRuntime')
+            gradle(self.root, runtime_args, self.directory / 'prepare.log')
+            self.launch = json.loads((launch_dir / 'launch.json').read_text(encoding='utf-8'))
+        else:
+            self.launch = self.installed_launch(installed_server, launch_dir, host['minecraft'], launch_version)
         if (host['minecraft'], launch_version) != (self.launch['minecraft'], self.launch['neoforge']):
             raise ProbeError('当前探针启动材料的 Minecraft 或 NeoForge 版本不符')
         if self.recipe_cards is not None and self.launch.get('jei') != self.recipe_card_artifact['jei']:
@@ -176,9 +182,14 @@ class Runtime:
         if self.needs.script_sides:
             scripts = [Path(self.config['autojsJar']), Path(self.config['rhinoJar'])]
         jars = [host_jar, *scripts]
+        extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in extra_mods]
+        filenames = [jar.name for jar in jars] + [Path(entry['path']).name for entry in extras]
+        if len(set(filenames)) != len(filenames):
+            raise ProbeError('宿主、脚本依赖和附加模组的文件名须互异')
         self.manifest = dict(artifactMode='jar', host=host, nested=nested,
                              dependencies=[dict(path=str(jar), sha256=digest(jar)) for jar in jars],
-                             launch=self.launch, processes=self.history, needs=self.needs.describe(), fixtures={})
+                             launch=self.launch, processes=self.history, needs=self.needs.describe(), fixtures={},
+                             extraMods=extras)
         if self.compatibility_jar is not None:
             self.manifest['compatibilityDependencies'] = [
                 dict(path=str(self.compatibility_jar), sha256=digest(self.compatibility_jar))]
@@ -195,7 +206,7 @@ class Runtime:
             (game / 'mods').mkdir(parents=True)
             scripted = side in self.needs.script_sides
             side_jars = self.manifest['dependencies'] if scripted else self.manifest['dependencies'][:1]
-            side_jars = side_jars + self.manifest.get('compatibilityDependencies', [])
+            side_jars = side_jars + extras + self.manifest.get('compatibilityDependencies', [])
             if side == 'client':
                 side_jars = side_jars + self.manifest.get('clientDependencies', [])
             for entry in side_jars:
@@ -229,14 +240,40 @@ class Runtime:
                 f'onboardAccessibility:false\ntutorialStep:none\nlang:{self.needs.language}\n', encoding='utf-8')
         write_json(self.directory / 'manifest.json', self.manifest)
 
-    def start(self, side: str):
+    def installed_launch(self, installed: Path, directory: Path, minecraft: str, version: str):
+        if self.needs.sides != ('server',) or self.recipe_cards is not None:
+            raise ProbeError('普通 NeoForge 安装入口只支持独立服务端探针')
+        libraries = installed.resolve(strict=True) / 'libraries'
+        name = 'win_args.txt' if os.name == 'nt' else 'unix_args.txt'
+        source = libraries / 'net/neoforged/neoforge' / version / name
+        original = source.read_text(encoding='utf-8')
+        if f'--fml.mcVersion {minecraft}\n' not in original or f'--fml.neoForgeVersion {version}\n' not in original:
+            raise ProbeError(f'普通安装的 Minecraft 或 NeoForge 版本不符: {source}')
+        path = libraries.as_posix()
+        lines = []
+        for line in original.splitlines():
+            if line.startswith('-p libraries/'):
+                line = '-p "' + line[3:].replace('libraries/', path + '/') + '"'
+            if line.startswith('-DlegacyClassPath=libraries/') or line == '-DlibraryDirectory=libraries':
+                line = '"' + line.replace('=libraries', '=' + path, 1).replace(os.pathsep + 'libraries/',
+                             os.pathsep + path + '/') + '"'
+            lines.append(line)
+        directory.mkdir()
+        args = directory / name
+        args.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        launch = dict(java='java', minecraft=minecraft, neoforge=version, source=str(source),
+                      server=['@' + str(args), 'nogui'])
+        write_json(directory / 'launch.json', launch)
+        return launch
+
+    def start(self, side: str, *, wait_for_tick: bool = False):
         if side not in self.needs.sides:
             raise ProbeError(f'会话未声明 {side}')
         if side in self.processes and self.processes[side].poll() is None:
             raise ProbeError(f'{side} 已在运行')
         output = (self.directory / f'{side}-process-{time.time_ns()}.log').open('w', encoding='utf-8')
         self.outputs[side] = output
-        argv = [self.config.get('java', self.launch['java']), '-Xmx2G']
+        argv = [self.config.get('java', self.launch['java']), '-Xmx' + str(self.config.get('heapGib', 2)) + 'G']
         if side in self.needs.script_sides:
             argv.append(f'-Dautojs.port={self.config[f"{side}McpPort"]}')
         argv.extend(self.launch[side])
@@ -269,6 +306,11 @@ class Runtime:
         if side == 'server':
             self.console = ServerConsole(process, Path(output.name))
             self.console.wait_ready()
+            if wait_for_tick:
+                marker = f'usb-probe-ready-{process.pid}'
+                self.console.command('say ' + marker)
+                self.console.wait(lambda line, _: line.endswith('[Server] ' + marker) or None,
+                                  timeout=150, description='等待首个可用的服务端 tick')
         if side not in self.needs.script_sides:
             return
         control = AutoJS(self.config[f'{side}McpPort'], side)

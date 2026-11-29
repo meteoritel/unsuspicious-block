@@ -1,0 +1,14 @@
+{
+  "tables": {
+    "minecraft:archaeology/ocean_ruin_cold": {
+      "status": "COMPLETE",
+      "items": {"minecraft:blade_pottery_sherd": [0.0625, 0.0625]}
+    }
+  },
+  "client": {
+    "minecraft:archaeology/ocean_ruin_cold": {
+      "search": "冷水海底废墟",
+      "items": {"minecraft:blade_pottery_sherd": {"state": "EXACT", "card": "6.25%"}}
+    }
+  }
+}

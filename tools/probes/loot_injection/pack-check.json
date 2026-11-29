@@ -1,0 +1,7 @@
+{
+  "tables": {
+    "minecraft:chests/ancient_city": {"status": "COMPLETE"},
+    "minecraft:archaeology/ocean_ruin_cold": {"status": "COMPLETE"},
+    "minecraft:archaeology/desert_well": {"status": "COMPLETE"}
+  }
+}

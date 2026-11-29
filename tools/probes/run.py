@@ -109,7 +109,11 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
 
 def main():
     configure_console()
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['loot-injection']:
+        from loot_injection import run
+        return run.main(sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     epilog='战利品数据流专项：run.py loot-injection --help')
     parser.add_argument('--config', type=Path, help='本地依赖配置，默认 .local/probes.json')
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--list', action='store_true', help='列出用例、套件和启动需求')

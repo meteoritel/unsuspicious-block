@@ -1,0 +1,15 @@
+{
+  "type": "artifacts:roll_loot_table",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_probability:archaeology/browse_cycle"
+    },
+    {
+      "condition": "minecraft:random_chance",
+      "chance": 1
+    }
+  ],
+  "lootTable": "usb_probability:browse_child",
+  "replace": false
+}
