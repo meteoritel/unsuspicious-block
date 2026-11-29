@@ -1,0 +1,272 @@
+"""Run a published host against explicit NeoForge loot scenarios and collect raw evidence."""
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+
+SOURCE = Path(__file__).resolve().parent
+ROOT = SOURCE.parents[2]
+sys.path.insert(0, str(SOURCE.parent))
+
+from probelib.autojs import ProbeError
+from probelib.cases import Case
+from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_config, write_json
+from probelib.verdicts import wait_for
+
+
+def expression(name, *args):
+    arguments = ', '.join(json.dumps(value) for value in args)
+    return f'Probe.{name}({arguments})'
+
+
+def contains(actual, expected):
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(key in actual and contains(actual[key], value)
+                                                for key, value in expected.items())
+    if isinstance(expected, list):
+        return isinstance(actual, list) and len(actual) == len(expected) and all(
+            contains(left, right) for left, right in zip(actual, expected, strict=True))
+    if type(expected) is float:
+        return isinstance(actual, (int, float)) and abs(actual - expected) < 1e-10
+    return actual == expected
+
+
+def observe(control, tables):
+    return {table: wait_for(lambda: control.evaluate(expression('lootInjection', table)),
+                            lambda row: not row['busy'] and row['status'] != 'PENDING', timeout=150)
+            for table in tables}
+
+
+def update_configuration(runtime, control, changes, previous):
+    root = (runtime.directory / 'server/config').resolve()
+    results = []
+    for change in changes:
+        path = (root / change['file']).resolve(strict=True)
+        if not path.is_relative_to(root):
+            raise ProbeError(f'配置夹具须位于隔离目录: {path}')
+        content = path.read_text(encoding='utf-8')
+        updated = content.replace(change['find'], change['replace'])
+        if updated == content:
+            raise ProbeError(f'配置夹具未找到待替换文本: {path}')
+        path.write_text(updated, encoding='utf-8')
+        current = wait_for(lambda: observe(control, change['expect']['tables']),
+                           lambda data: all(row['generation'] > previous for row in data.values()), timeout=75)
+        results.append({'tables': current})
+        previous = max(row['generation'] for row in current.values())
+    return results
+
+
+def observe_client(runtime, expected, result):
+    client = runtime.start('client')
+    client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
+    wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
+    runtime.console.command('op UsbProbe', 'execute as UsbProbe run usb journal unlock tables all',
+                            'execute as UsbProbe run usb journal unlock items all',
+                            'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
+    wait_for(lambda: client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
+             lambda name: 'archaeology_journal' in name)
+    record = dict(name='loot-injection-ui', phase='assert', actions=[], assertions=[], screenshots=[])
+    case = Case(runtime, record)
+    case.action('client', 'Probe.openJournal()')
+    wait_for(lambda: client.evaluate('Probe.ready()'),
+             lambda state: (state['screen'] or '').endswith('ArchaeologyJournalScreen'))
+    observations = {}
+    for table, wanted in expected.items():
+        view = wait_for(lambda: client.evaluate(expression('catalogView', table)),
+                        lambda row: row and row['measured'] == 'COMPLETE')
+        view['items'] = {item['id']: item for item in view['items']}
+        observations[table] = view
+        if 'search' in wanted:
+            case.click('journal/search-toggle')
+            case.click('journal/search')
+            case.action('client', expression('replaceText', wanted['search']))
+            case.click(f'table/{table}')
+            case.click('journal/tab/archaeology')
+            case.screenshot('loot-' + table.replace(':', '-').replace('/', '-'))
+    result['client'] = observations
+    result['screenshots'] = record['screenshots']
+
+
+def profile(runtime, control, tables, seconds):
+    runtime.console.command('forceload add 0 0',
+                            'summon minecraft:armor_stand 0 100 0 {NoGravity:1b,UUID:[I;1,2,3,4]}')
+    before = wait_for(lambda: control.evaluate(expression('lootInjectionTicks')),
+                      lambda state: state['entity'] is not None)
+    directory = runtime.directory / 'server/config/spark'
+    existing = set(directory.glob('*.sparkprofile'))
+    runtime.console.command(f'spark profiler start --timeout {seconds} --save-to-file')
+    runtime.console.wait(lambda line, _: 'profiler is now running' in line.lower() or None,
+                         timeout=20, description='启动 spark profiler')
+    old = max(row['generation'] for row in tables.values())
+    runtime.console.command('usb journal catalog rebuild')
+    table = next(iter(tables))
+    wait_for(lambda: control.evaluate(expression('lootInjection', table)),
+             lambda row: row['generation'] > old and not row['busy'], timeout=150)
+    saved = wait_for(lambda: set(directory.glob('*.sparkprofile')) - existing, bool, timeout=seconds + 30)
+    after = control.evaluate(expression('lootInjectionTicks'))
+    runtime.console.command('spark tps')
+    spark_log = []
+    def summary(line, _):
+        if '[spark-worker-pool-' in line and (spark_log or 'TPS from last' in line):
+            spark_log.append(line.split(']: ', 1)[-1])
+            if len(spark_log) == 5:
+                return spark_log
+        return None
+    tps = runtime.console.wait(summary, timeout=20, description='取得 spark TPS 和 MSPT')
+    if after['entity'] is None or after['entity'] <= before['entity'] or after['server'] <= before['server']:
+        raise AssertionError(f'重建过程中服务端或探针实体停滞: {before} -> {after}')
+    server_log = runtime.console.log.read_text(encoding='utf-8', errors='replace')
+    behind = re.findall(r'Running (\d+)ms or (\d+) ticks behind', server_log)
+    return dict(before=before, after=after, tps=tps,
+                behind=[{'ms': int(ms), 'ticks': int(ticks)} for ms, ticks in behind],
+                files=[path.relative_to(runtime.directory).as_posix() for path in sorted(saved)])
+
+
+def save_cold_profile(runtime):
+    existing = set((runtime.directory / 'server/config/spark').glob('*.sparkprofile'))
+    runtime.console.command('spark profiler stop --save-to-file')
+    runtime.console.wait(lambda line, _: line if 'Data has been written to:' in line else None,
+                         timeout=35, description='保存 spark 的启动采样')
+    saved = set((runtime.directory / 'server/config/spark').glob('*.sparkprofile')) - existing
+    if len(saved) != 1:
+        raise ProbeError(f'预期取得一个启动采样文件，实际取得 {len(saved)} 个')
+    return saved.pop().relative_to(runtime.directory).as_posix()
+
+
+def native_map(runtime, control, scenario):
+    def save_maps():
+        runtime.console.command('save-all flush')
+        runtime.console.wait(lambda line, _: 'Saved the game' in line or None, timeout=25, description='保存世界')
+        return sorted(path.name for path in (runtime.directory / 'server/world/data').glob('map_*.dat'))
+
+    structure, table = scenario['structure'], scenario['table']
+    if save_maps():
+        raise AssertionError('概率求值期间产生了地图存档')
+    runtime.console.command(f'execute positioned 0 64 0 run locate structure {structure}')
+    location = runtime.console.wait(
+        lambda line, _: re.search(rf'{re.escape(structure)}.*?\[(-?\d+),\s*(?:-?\d+|~),\s*(-?\d+)\]', line),
+        timeout=45, description='定位地图结构')
+    x, z = (int(part) for part in location.groups())
+    y = 100
+    runtime.console.command(f'forceload add {x} {z}')
+    for seed in scenario['seeds']:
+        marker = f'usb-probe-chest-{seed}'
+        runtime.console.command(f'setblock {x} {y} {z} air',
+                                f'setblock {x} {y} {z} minecraft:chest{{LootTable:"{table}",LootTableSeed:{seed}L}}',
+                                'say ' + marker)
+        runtime.console.wait(lambda line, _: line.endswith('[Server] ' + marker) or None,
+                             timeout=20, description='放置真实开箱夹具')
+        maps = control.evaluate(expression('readGeneratedMaps', x, y, z))
+        if not maps:
+            continue
+        files = save_maps()
+        if not files or not all(entry['id'] and entry['saved'] for entry in maps):
+            raise AssertionError(f'已生成的探索地图缺少存档: {maps}')
+        return dict(seed=seed, maps=maps, files=files)
+    raise AssertionError('固定种子的真实开箱均未产出已填充地图')
+
+
+def parse():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--artifact', required=True, type=Path)
+    parser.add_argument('--config', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--expect', required=True, type=Path)
+    parser.add_argument('--mod', action='append', type=Path, default=[])
+    parser.add_argument('--mods-dir', type=Path)
+    parser.add_argument('--datapack', action='append', type=Path, default=[])
+    parser.add_argument('--server-config', type=Path)
+    parser.add_argument('--world', type=Path)
+    parser.add_argument('--installed-server', type=Path)
+    parser.add_argument('--neoforge')
+    parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--spark-seconds', type=int)
+    parser.add_argument('--spark-cold', action='store_true')
+    parser.add_argument('--native-map', type=Path)
+    parser.add_argument('--heap-gib', type=int, default=2)
+    parser.add_argument('--language', default='en_us')
+    args = parser.parse_args()
+    if args.spark_seconds is not None and args.spark_seconds <= 0:
+        parser.error('--spark-seconds 须大于零')
+    if args.heap_gib <= 0:
+        parser.error('--heap-gib 须大于零')
+    if args.mods_dir is not None and not args.mods_dir.is_dir():
+        parser.error('--mods-dir 须指向模组目录')
+    return args
+
+
+def main():
+    args = parse()
+    expected = json.loads(args.expect.read_text(encoding='utf-8'))
+    tables = expected['tables']
+    if not tables:
+        raise ProbeError('至少声明一个待观察的表')
+    needs = LaunchNeeds(WITH_CLIENT, language=args.language) if 'client' in expected else LaunchNeeds()
+    config = read_config(args.config, needs.script_sides)
+    config['heapGib'] = args.heap_gib
+    args.output.mkdir(parents=True, exist_ok=False)
+    runtime = Runtime(ROOT, args.output.resolve(), config, needs, loot_profile='true', neoforge_version=args.neoforge)
+    result = dict(expected=expected)
+    try:
+        mods = [*args.mod]
+        if args.mods_dir:
+            mods.extend(sorted(args.mods_dir.glob('*.jar')))
+        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(mods), offline=args.offline)
+        runtime.manifest['scenarioInputs'] = dict(
+            world=str(args.world.resolve()) if args.world else None,
+            serverConfig=str(args.server_config.resolve()) if args.server_config else None,
+            datapacks=[str(source.resolve()) for source in args.datapack],
+            assertions=str(args.expect.resolve()))
+        server = runtime.directory / 'server'
+        if args.native_map:
+            if args.world:
+                raise ProbeError('真实开箱地图夹具使用全新普通世界')
+            properties = server / 'server.properties'
+            settings = properties.read_text(encoding='utf-8').replace('level-type=minecraft:flat', 'level-type=minecraft:normal')
+            properties.write_text(settings, encoding='utf-8')
+        if args.server_config:
+            shutil.copytree(args.server_config, server / 'config', dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns('autojs.json'))
+        if args.world:
+            shutil.copytree(args.world, server / 'world', ignore=shutil.ignore_patterns('session.lock',
+                            'unsuspiciousblock_loot_probability.dat'))
+        for source in args.datapack:
+            shutil.copytree(source, server / 'world/datapacks' / source.name)
+        control = runtime.start('server', wait_for_tick=True)
+        control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
+        result['tables'] = observe(control, tables)
+        if 'audit' in expected:
+            rows = control.evaluate(expression('lootModifierAudit', {key: rule['type'] for key, rule in expected['audit'].items()}))
+            result['audit'] = {row['id']: row for row in rows}
+        if 'draws' in expected:
+            result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in expected['draws']}
+        if 'client' in expected:
+            observe_client(runtime, expected['client'], result)
+        verdict = {key: value for key, value in expected.items() if key != 'configuration'}
+        if 'client' in verdict:
+            verdict['client'] = {table: {key: value for key, value in wanted.items() if key != 'search'}
+                                 for table, wanted in verdict['client'].items()}
+        if not contains(result, verdict):
+            raise AssertionError('有效规则或概率不匹配，见 result.json')
+        if 'configuration' in expected:
+            result['configuration'] = update_configuration(runtime, control, expected['configuration'],
+                                                           max(row['generation'] for row in result['tables'].values()))
+            if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
+                raise AssertionError('配置生效后的概率不匹配，见 result.json')
+        if args.spark_cold:
+            result['sparkCold'] = save_cold_profile(runtime)
+        if args.spark_seconds:
+            result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
+        if args.native_map:
+            result['nativeMap'] = native_map(runtime, control, json.loads(args.native_map.read_text(encoding='utf-8')))
+        result['passed'] = True
+    finally:
+        result['cleanupErrors'] = runtime.close()
+        write_json(runtime.directory / 'result.json', result)
+    return 2 if result['cleanupErrors'] else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

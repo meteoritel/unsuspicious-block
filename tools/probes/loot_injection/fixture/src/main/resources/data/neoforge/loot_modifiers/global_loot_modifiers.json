@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "entries": [
+    "usb_loot_probe:plain",
+    "usb_loot_probe:other",
+    "usb_loot_probe:transformed",
+    "usb_loot_probe:direct",
+    "usb_loot_probe:disabled"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "type": "usb_loot_probe:direct",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/disabled"
+    }
+  ],
+  "source": "usb_loot_probe:extra/apple",
+  "neoforge:conditions": [
+    {
+      "type": "neoforge:mod_loaded",
+      "modid": "usb_loot_probe_absent"
+    }
+  ]
+}

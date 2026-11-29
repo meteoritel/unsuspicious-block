@@ -1,0 +1,10 @@
+{
+  "type": "usb_loot_probe:changed",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/transformed"
+    }
+  ],
+  "source": "usb_loot_probe:extra/apple"
+}

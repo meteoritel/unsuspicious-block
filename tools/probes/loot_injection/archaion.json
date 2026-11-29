@@ -1,0 +1,15 @@
+{
+  "tables": {
+    "minecraft:chests/ancient_city": {
+      "rules": [{"id": "archaion:ancient_keep_map_in_ancient_city", "operation": "APPEND_RAW_TABLE", "child": "archaion:chests/ancient_keep_map"}],
+      "items": {
+        "minecraft:map": [0.0, 0.40000003576278687],
+        "minecraft:filled_map": [0.0, 0.40000003576278687],
+        "minecraft:silence_armor_trim_smithing_template": [0.0125, 0.0125]
+      }
+    }
+  },
+  "audit": {
+    "archaion:ancient_keep_map_in_ancient_city": {"type": "com.ratrod.archaion.loot.AddLootTableModifier", "liveDefinition": true}
+  }
+}

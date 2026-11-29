@@ -1,0 +1,44 @@
+package com.meteorite.tools.lootprobe;
+
+import com.mojang.serialization.MapCodec;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.storage.loot.LootPool;
+import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.entries.LootItem;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
+import net.neoforged.neoforge.event.LootTableLoadEvent;
+import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+/** 提供同一结构不同运行行为的 GLM 和加载期追加夹具。 */
+@Mod(LootProbe.ID)
+public final class LootProbe {
+    static final String ID = "usb_loot_probe";
+
+    public LootProbe(IEventBus bus) {
+        var modifiers = DeferredRegister.<MapCodec<? extends IGlobalLootModifier>>create(
+                NeoForgeRegistries.Keys.GLOBAL_LOOT_MODIFIER_SERIALIZERS, ID);
+        modifiers.register("roll", () -> RenamedDraw.CODEC);
+        modifiers.register("changed", () -> ChangedDraw.CODEC);
+        modifiers.register("direct", () -> DirectDraw.CODEC);
+        modifiers.register(bus);
+        NeoForge.EVENT_BUS.addListener(this::loaded);
+    }
+
+    private void loaded(LootTableLoadEvent event) {
+        if (!event.getName().getNamespace().equals(ID)) return;
+        if (event.getName().getPath().equals("archaeology/load")) event.getTable().addPool(gold().build());
+        if (event.getName().getPath().equals("archaeology/load_replace")) {
+            event.setTable(LootTable.lootTable().setParamSet(LootContextParamSets.CHEST).withPool(gold()).build());
+        }
+    }
+
+    private LootPool.Builder gold() {
+        return LootPool.lootPool().setRolls(ConstantValue.exactly(1)).add(LootItem.lootTableItem(Items.GOLD_INGOT));
+    }
+}

@@ -1,0 +1,11 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "usb_loot_probe"
+version = "1"
+displayName = "Loot Injection Probe"
+
+[[mixins]]
+config = "usb_loot_probe.mixins.json"

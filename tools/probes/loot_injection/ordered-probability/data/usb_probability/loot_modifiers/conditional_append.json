@@ -1,0 +1,15 @@
+{
+  "type": "artifacts:roll_loot_table",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_probability:archaeology/conditional_append"
+    },
+    {
+      "condition": "minecraft:random_chance",
+      "chance": 0.5
+    }
+  ],
+  "lootTable": "usb_probability:conditional_child",
+  "replace": false
+}

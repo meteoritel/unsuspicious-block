@@ -1,0 +1,19 @@
+{
+  "type": "flame_chase_artifacts:add_item",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_probability:archaeology/independent"
+    },
+    {
+      "condition": "minecraft:random_chance",
+      "chance": 0.5
+    }
+  ],
+  "chance": 0.25,
+  "items": [
+    "flame_chase_artifacts:lucky_star",
+    "flame_chase_artifacts:lucky_star",
+    "flame_chase_artifacts:folding_knife"
+  ]
+}

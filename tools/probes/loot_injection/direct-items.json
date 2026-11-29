@@ -1,0 +1,36 @@
+{
+  "tables": {
+    "minecraft:archaeology/ocean_ruin_warm": {
+      "rules": [
+        {
+          "id": "nautec:suspicious_ruins_sand_modifier",
+          "operation": "APPEND",
+          "child": null
+        }
+      ],
+      "items": {
+        "nautec:crate": [
+          0.0025000011920930376,
+          0.0025000011920930376
+        ]
+      }
+    },
+    "minecraft:chests/nether_bridge": {
+      "rules": [
+        {
+          "id": "flame_chase_artifacts:nether_bridge_additions",
+          "operation": "APPEND_INDEPENDENT_ITEMS",
+          "child": null
+        }
+      ]
+    },
+    "usb_probability:archaeology/independent": {
+      "rules": [{"id": "usb_probability:independent", "operation": "APPEND_INDEPENDENT_ITEMS", "child": null}],
+      "items": {
+        "minecraft:apple": [1, 1],
+        "flame_chase_artifacts:lucky_star": [0.109375, 0.109375],
+        "flame_chase_artifacts:folding_knife": [0.0625, 0.0625]
+      }
+    }
+  }
+}

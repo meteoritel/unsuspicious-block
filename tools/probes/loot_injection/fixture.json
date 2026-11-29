@@ -1,0 +1,104 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/plain": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:plain",
+          "operation": "APPEND_RAW_TABLE",
+          "child": "usb_loot_probe:extra/apple"
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          1,
+          1
+        ],
+        "minecraft:apple": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/other": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:other",
+          "operation": "APPEND_RAW_TABLE",
+          "child": "usb_loot_probe:extra/gold"
+        }
+      ],
+      "items": {
+        "minecraft:stone": [
+          1,
+          1
+        ],
+        "minecraft:gold_ingot": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/transformed": {
+      "rules": [
+        {
+          "id": "usb_loot_probe:transformed",
+          "operation": "UNKNOWN",
+          "child": null
+        }
+      ]
+    },
+    "usb_loot_probe:archaeology/load": {
+      "rules": [],
+      "items": {
+        "minecraft:stone": [
+          1,
+          1
+        ],
+        "minecraft:gold_ingot": [
+          1,
+          1
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/load_replace": {
+      "rules": [],
+      "itemIds": ["minecraft:gold_ingot"],
+      "items": {"minecraft:gold_ingot": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/direct": {
+      "rules": [{"id": "usb_loot_probe:direct", "operation": "APPEND_RAW_TABLE", "child": "usb_loot_probe:extra/apple"}],
+      "items": {"minecraft:stone": [1, 1], "minecraft:apple": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/disabled": {
+      "rules": [],
+      "itemIds": ["minecraft:stone"]
+    }
+  },
+  "audit": {
+    "usb_loot_probe:plain": {
+      "type": "com.meteorite.tools.lootprobe.RenamedDraw",
+      "liveDefinition": true
+    },
+    "usb_loot_probe:transformed": {
+      "type": "com.meteorite.tools.lootprobe.ChangedDraw",
+      "liveDefinition": true
+    }
+  },
+  "draws": {
+    "usb_loot_probe:archaeology/plain": [
+      "minecraft:stone:1",
+      "minecraft:apple:1"
+    ],
+    "usb_loot_probe:archaeology/transformed": [
+      "minecraft:stone:1",
+      "minecraft:emerald:1"
+    ],
+    "usb_loot_probe:archaeology/load": [
+      "minecraft:stone:1",
+      "minecraft:gold_ingot:1"
+    ],
+    "usb_loot_probe:archaeology/load_replace": ["minecraft:gold_ingot:1"],
+    "usb_loot_probe:archaeology/direct": ["minecraft:stone:1", "minecraft:apple:1"],
+    "usb_loot_probe:archaeology/disabled": ["minecraft:stone:1"]
+  }
+}
