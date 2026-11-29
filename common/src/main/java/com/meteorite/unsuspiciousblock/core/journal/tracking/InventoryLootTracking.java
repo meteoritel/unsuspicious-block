@@ -1,7 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
@@ -144,7 +143,6 @@ public final class InventoryLootTracking {
                     JournalLogHandler.recordFirstUnlock(player, table, source.lootSource(),
                             timestamp.gameTime(), timestamp.dayTime());
                     stateChanged = true;
-                    ArchaeologyJournalServerCatalog.enqueueBaselinePriority(player.server, table);
                 }
                 stateChanged |= state.recordItemsAcquired(table, ArchaeologyLootRuntimeTracker.toSignatureCounts(tableLoot));
                 JournalLogHandler.mergeAcquisition(player,

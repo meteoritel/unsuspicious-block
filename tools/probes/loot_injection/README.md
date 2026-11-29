@@ -22,7 +22,8 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `fixture.json` | `--fixture` | 加载期追加与替换、改名 GLM、同类实例参数、直接实现、条件禁用、Mixin 转换、真实抽取 |
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
 | `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
-| `sampling-budget.json` | `--fixture` | 权重状态溢出、固定预算下的完整抽样次数、同表独立精确证据 |
+| `sampling-budget.json` | `--fixture` | 随机权重同产物的精确概率、同表独立精确证据 |
+| `probability-cutover.json` | `--fixture`、Archaion 和 AAA Particles | 解锁前状态与请求权限、全精确及空表零抽样、局部抽样、幸运次数分布、真实抽取和客户端卡片 |
 | `archaion.json` | Archaion 及 AAA Particles | 真实第三方 GLM 的有效定义、raw 子表和地图区间 |
 | `artifacts.json` | Artifacts、Curios、`--datapack tools/probes/loot_injection/ordered-probability` | 非空替换、追加、循环引用、关闭饰品掉落后的概率 |
 | `artifacts-ui.json` | Artifacts、Curios、`--language zh_cn` | 真实客户端同步、概率卡片文案和截图 |

@@ -33,9 +33,6 @@ public final class LuckGateAnalysis {
     /** 门槛对齐网格；与玩家输入精度一致，因此门槛值可以直接填进输入框（决策 7/27/34）。 */
     public static final double GRID = 0.01;
     private static final int MAX_GRID_STEP = (int) Math.round(MAX_LUCK / GRID);
-    /** 回验步进的预算——覆盖整个可表示范围还有余量，触顶即降级为"区间受限"。 */
-    private static final int MAX_GRID_STEPS = MAX_GRID_STEP + 1;
-    private static final double EPSILON = 1e-9;
     /** 满足集合有上限或多段不连续、因此**不给数值**的那一档结论（负 quality 造成）。 */
     private static final LuckGate RANGE_LIMITED =
             new LuckGate(false, OptionalDouble.empty(), true, OptionalDouble.empty());
@@ -222,12 +219,10 @@ public final class LuckGateAnalysis {
 
     /**
      * 使 {@code floor(weight + quality × luck) ≥ 1} 成立的最小 0.01 网格点。
-     * 代数解给出起点，真实公式回验；回验不过则逐格上探。
+     * 在正幸运的界面网格上按原版浮点公式搜索最小值。
      */
     private static OptionalDouble firstSatisfyingLuck(LuckSpec spec) {
-        double exact = (1.0 - spec.weight()) / (double) spec.quality();
-        int startStep = (int) Math.ceil(exact / GRID - EPSILON);
-        return stepUntilSatisfied(Math.max(startStep, 1), luck -> weightPositive(spec, luck));
+        return firstSatisfyingStep(luck -> weightPositive(spec, luck));
     }
 
     /**
@@ -239,20 +234,19 @@ public final class LuckGateAnalysis {
         if (bonusRolls == null || bonusRolls <= 0.0) {
             return OptionalDouble.empty();
         }
-        int startStep = (int) Math.ceil((1.0 / bonusRolls) / GRID - EPSILON);
-        return stepUntilSatisfied(Math.max(startStep, 1),
-                luck -> bonusRollTriggered(bonusRolls, luck));
+        return firstSatisfyingStep(luck -> bonusRollTriggered(bonusRolls, luck));
     }
 
-    // 从 startStep 起逐格上探；触顶或超预算即返回空，由调用方降级为"区间受限"而不是编一个数
-    private static OptionalDouble stepUntilSatisfied(int startStep, DoublePredicate satisfied) {
-        for (int step = startStep; step <= MAX_GRID_STEP && step - startStep <= MAX_GRID_STEPS; step++) {
-            double luck = gridLuck(step);
-            if (satisfied.test(luck)) {
-                return OptionalDouble.of(luck);
-            }
+    private static OptionalDouble firstSatisfyingStep(DoublePredicate satisfied) {
+        if (!satisfied.test(gridLuck(MAX_GRID_STEP))) return OptionalDouble.empty();
+        int first = 1;
+        int last = MAX_GRID_STEP;
+        while (first < last) {
+            int mid = (first + last) >>> 1;
+            if (satisfied.test(gridLuck(mid))) last = mid;
+            else first = mid + 1;
         }
-        return OptionalDouble.empty();
+        return OptionalDouble.of(gridLuck(first));
     }
 
     // 网格点回写：34 → 0.34（而不是 34 × 0.01 的浮点残差），使门槛值可直接写进缓存键与输入框
@@ -262,7 +256,7 @@ public final class LuckGateAnalysis {
 
     /** 原版权重公式：{@code max(floor(weight + quality × luck), 0)}。 */
     static int effectiveWeight(LuckSpec spec, double luck) {
-        return (int) Math.max(Math.floor(spec.weight() + spec.quality() * luck), 0.0);
+        return LootLuck.weight(spec.weight(), spec.quality(), (float) luck);
     }
 
     /** 该幸运下条目是否仍有正权重（即还能参与抽取）。 */
@@ -272,7 +266,7 @@ public final class LuckGateAnalysis {
 
     /** 原版奖励抽取公式：额外抽取只在 {@code floor(bonus_rolls × luck) ≥ 1} 时出现。 */
     static boolean bonusRollTriggered(double bonusRolls, double luck) {
-        return Math.floor(bonusRolls * luck) >= 1.0;
+        return LootLuck.bonusRolls((float) bonusRolls, (float) luck) >= 1;
     }
 
     private static LuckGate unreachable() {

@@ -23,11 +23,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 战利品表逐输入求值证据与表级目录发现的可重建缓存。 */
+/** 战利品表逐输入求值证据及其候选来源的可重建缓存。 */
 public final class LootProbabilityData extends SavedData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "unsuspiciousblock_loot_probability";
-    private static final int FORMAT_VERSION = 7;
+    private static final int FORMAT_VERSION = 8;
     private static final int MAX_PARAMETER_COMBINATIONS = 8;
 
     private static final String TAG_FORMAT_VERSION = "format_version";
@@ -62,7 +62,7 @@ public final class LootProbabilityData extends SavedData {
             DataFixTypes.LEVEL
     );
 
-    // tableId -> 该表的哈希、发现记录与按输入索引的测量值
+    // 表内容哈希与逐输入测量。
     private final Map<ResourceLocation, TableProbabilityEntry> entries = new LinkedHashMap<>();
 
     public static LootProbabilityData get(ServerLevel level) {
@@ -95,15 +95,13 @@ public final class LootProbabilityData extends SavedData {
                 skipped++;
                 continue;
             }
-            Map<String, DiscoveryRecord> discovery = readDiscovery(entryTag);
             Map<String, InputMeasurement> inputs = readInputs(entryTag);
-            if (discovery == null || inputs == null) {
+            if (inputs == null) {
                 // 单表条目不完整：整表按缓存未命中跳过，其它表照常恢复
                 skipped++;
                 continue;
             }
-            data.entries.put(tableId, new TableProbabilityEntry(entryTag.getString(TAG_HASH),
-                    discovery, inputs));
+            data.entries.put(tableId, new TableProbabilityEntry(entryTag.getString(TAG_HASH), inputs));
         }
         if (skipped > 0) {
             LOGGER.info("概率缓存有 {} 个表条目不完整，已按缓存未命中跳过", skipped);
@@ -164,7 +162,9 @@ public final class LootProbabilityData extends SavedData {
                 }
                 children.put(childId, value);
             }
-            inputs.put(inputKey, new InputMeasurement(items, children, inputTag.getBoolean(TAG_POSSIBLE_UNLISTED)));
+            Map<String, DiscoveryRecord> discovery = readDiscovery(inputTag);
+            if (discovery == null) return null;
+            inputs.put(inputKey, new InputMeasurement(items, children, inputTag.getBoolean(TAG_POSSIBLE_UNLISTED), discovery));
         }
         return inputs;
     }
@@ -229,7 +229,6 @@ public final class LootProbabilityData extends SavedData {
                 CompoundTag entryTag = new CompoundTag();
                 entryTag.putString(TAG_TABLE_ID, entry.getKey().toString());
                 entryTag.putString(TAG_HASH, entry.getValue().hash());
-                entryTag.put(TAG_DISCOVERY, writeDiscovery(entry.getValue().discovery()));
                 entryTag.put(TAG_INPUTS, writeInputs(entry.getValue().inputs()));
                 entriesTag.add(entryTag);
             }
@@ -263,6 +262,7 @@ public final class LootProbabilityData extends SavedData {
             CompoundTag inputTag = new CompoundTag();
             inputTag.putString(TAG_INPUT_KEY, input.getKey());
             inputTag.putBoolean(TAG_POSSIBLE_UNLISTED, measurement.possibleUnlisted());
+            inputTag.put(TAG_DISCOVERY, writeDiscovery(measurement.discovery()));
             inputTag.put(TAG_ITEMS, writeItems(measurement.items()));
             ListTag childrenTag = new ListTag();
             for (Map.Entry<ResourceLocation, Evidence> child : measurement.children().entrySet()) {
@@ -324,12 +324,6 @@ public final class LootProbabilityData extends SavedData {
         return !entry.hash().equals(currentHash);
     }
 
-    /** 表级发现记录（表哈希变化时为空——旧记录属于旧内容，不能混用）。 */
-    public synchronized Map<String, DiscoveryRecord> getDiscovery(ResourceLocation tableId) {
-        TableProbabilityEntry entry = entries.get(tableId);
-        return entry == null ? Map.of() : Collections.unmodifiableMap(entry.discovery());
-    }
-
     /**
      * 取某个输入的测量值；未缓存时返回 {@code null}。
      * <p>
@@ -356,23 +350,11 @@ public final class LootProbabilityData extends SavedData {
         return entry == null ? Map.of() : Map.copyOf(entry.inputs());
     }
 
-    /**
-     * 写入一次模拟的结果：表哈希、表级发现记录与该输入的测量值。
-     * <p>
-     * 发现记录按"只增不减"合并：同一次模拟只会发现新的动态签名，旧记录在哈希未变时依然有效，
-     * 且它不受 LRU 淘汰影响（见类注释）。
-     */
+    /** 写入本次输入的测量，动态发现和数值使用相同的失效条件。 */
     public synchronized void putMeasurement(ResourceLocation tableId, String hash, String inputKey,
-                                            InputMeasurement measurement,
-                                            Map<String, DiscoveryRecord> discoveredNow) {
+                                            InputMeasurement measurement) {
         TableProbabilityEntry existing = entries.get(tableId);
         boolean sameContent = existing != null && existing.hash().equals(hash);
-        Map<String, DiscoveryRecord> discovery = new LinkedHashMap<>();
-        if (sameContent) {
-            discovery.putAll(existing.discovery());
-        }
-        discovery.putAll(discoveredNow);
-
         Map<String, InputMeasurement> inputs = new LinkedHashMap<>();
         if (sameContent) {
             inputs.putAll(existing.inputs());
@@ -382,32 +364,27 @@ public final class LootProbabilityData extends SavedData {
             inputs.remove(inputs.keySet().iterator().next());
         }
 
-        entries.put(tableId, new TableProbabilityEntry(hash, discovery, inputs));
+        entries.put(tableId, new TableProbabilityEntry(hash, inputs));
         setDirty();
     }
 
-    // 清空全部概率缓存（强制下次加载时重新模拟所有表）
+    // 清空派生结果，由后续解锁需求重新求值。
     public synchronized void clear() {
         entries.clear();
         setDirty();
     }
 
-    /** 单个战利品表的概率数据条目：哈希 + 表级发现记录 + 按输入索引的测量值。 */
-    public record TableProbabilityEntry(String hash, Map<String, DiscoveryRecord> discovery,
-                                        Map<String, InputMeasurement> inputs) {
+    /** 单个战利品表的内容哈希和按输入索引的测量值。 */
+    public record TableProbabilityEntry(String hash, Map<String, InputMeasurement> inputs) {
         public TableProbabilityEntry {
             // 访问顺序 = LRU 顺序（最旧在前）：getMeasurement 的命中会把条目移到最近端
             Map<String, InputMeasurement> ordered = new LinkedHashMap<>(16, 0.75F, true);
             ordered.putAll(inputs);
             inputs = ordered;
-            discovery = Collections.unmodifiableMap(new LinkedHashMap<>(discovery));
         }
     }
 
-    /**
-     * 动态条目的发现事实——没有静态获取路径的条目靠它在下一次启动后仍然留在网格里。
-     * 挂表级、LRU 不淘汰（决策 37）。
-     */
+    /** 动态条目在对应输入下的直接来源与子表来源。 */
     public record DiscoveryRecord(boolean hasDirectSource, List<ResourceLocation> sourceChildTables) {
         public DiscoveryRecord {
             sourceChildTables = List.copyOf(sourceChildTables);
@@ -416,10 +393,11 @@ public final class LootProbabilityData extends SavedData {
 
     /** 一个已完成输入的证据，按物品签名和直接子表索引。 */
     public record InputMeasurement(Map<String, Evidence> items, Map<ResourceLocation, Evidence> children,
-                                   boolean possibleUnlisted) {
+                                   boolean possibleUnlisted, Map<String, DiscoveryRecord> discovery) {
         public InputMeasurement {
             items = Collections.unmodifiableMap(new LinkedHashMap<>(items));
             children = Collections.unmodifiableMap(new LinkedHashMap<>(children));
+            discovery = Map.copyOf(discovery);
         }
     }
 }

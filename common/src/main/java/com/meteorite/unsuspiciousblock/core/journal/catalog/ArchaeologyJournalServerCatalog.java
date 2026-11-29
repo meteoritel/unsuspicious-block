@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
@@ -55,9 +56,7 @@ import java.util.stream.Stream;
  * <p>
  * 生命周期：
  * <ul>
- *   <li>{@link #ensureLoaded(MinecraftServer)}：非阻塞，构建并发布新一代目录 + 从 SavedData 恢复已缓存的
- *       **基准输入** + 把未缓存的基准输入排进低优先级队列分 tick 模拟。构建失败时保留上一代完整状态；
- *       无上一代可用时进入明确的空状态。</li>
+ *   <li>{@link #ensureLoaded(MinecraftServer)}：构建并发布新一代目录，恢复已缓存的基准证据。</li>
  *   <li>{@link #requestSimulation(ServerPlayer, ResourceLocation, String, List, ScenarioParams, SimulationTicket)}：
  *       由网络层在主线程调用，校验后把玩家的按需输入排进高优先级队列。</li>
  *   <li>{@link #invalidate()}：释放当代目录（含资源快照与投影），下次 ensureLoaded 重新构建。</li>
@@ -69,7 +68,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v40";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v42";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     /**
@@ -113,12 +112,12 @@ public final class ArchaeologyJournalServerCatalog {
     public static boolean rebuild(MinecraftServer server, Snapshot settings, boolean discardMeasurements) {
         CachePolicy policy = discardMeasurements ? CachePolicy.REPLACE : CachePolicy.REUSE;
         loadAttempted = true;
-        BuildResult buildResult;
+        CatalogGeneration generation;
         SignatureExcludedComponents signatureExclusions = SignatureExcludedComponents.resolve(
                 settings.settings().signatureExclusions());
         try {
-            buildResult = buildGeneration(server, settings, signatureExclusions, policy);
-            buildResult.generation().readSnapshot();
+            generation = buildGeneration(server, settings, signatureExclusions, policy);
+            generation.readSnapshot();
         } catch (RuntimeException exception) {
             rebuildFailed = true;
             LOGGER.error("加载考古战利品表目录失败", exception);
@@ -132,12 +131,14 @@ public final class ArchaeologyJournalServerCatalog {
             LootProbabilityData.get(server.overworld()).clear();
         }
         LootResultPreviewCache.clear();
-        CatalogGeneration generation = buildResult.generation();
         applied = new Applied(settings, signatureExclusions, generation);
         rebuildFailed = false;
         retireSimulations(server);
-        enqueueSimulation(server, generation, buildResult.uncachedRequests());
         JournalCatalogHandler.broadcast(server, generation.generation());
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            var state = ArchaeologyJournalStateHolder.getState(player);
+            if (state != null) demandBaseline(player, state.getTables().keySet());
+        }
         return true;
     }
 
@@ -257,7 +258,7 @@ public final class ArchaeologyJournalServerCatalog {
                 new LootFunctionPreviewContext(server.overworld()), config.rules(), signatureExclusions);
     }
 
-    private static BuildResult buildGeneration(MinecraftServer server, Snapshot config,
+    private static CatalogGeneration buildGeneration(MinecraftServer server, Snapshot config,
                                                SignatureExcludedComponents signatureExclusions, CachePolicy policy) {
         long generation = ++generationCounter;
         ResourceAnalysis resources = resources(server);
@@ -277,25 +278,9 @@ public final class ArchaeologyJournalServerCatalog {
                 sourceNames.computeIfAbsent(rule.source(), Services.PLATFORM::getModDisplayName)));
         LOGGER.info("解析到 {} 个考古战利品表原始目录", staticTables.size());
 
-        // 3. 先判不可用机制（决策 31）：这类表不能入队模拟，否则会在 getRandomItems 里抛异常后
-        //    静默失败，玩家只看到满屏问号。判定结果同时决定它们的条目展示为「规则未解析」。
-        Map<ResourceLocation, String> unavailableReasons = new LinkedHashMap<>();
-        for (Map.Entry<ResourceLocation, TableDefinition> entry : staticTables.entrySet()) {
-            String diagnosis = LootMechanismSupport.diagnoseUnavailable(
-                    entry.getValue().type(),
-                    loadResult.session().sourceSnapshot().effectiveJson(entry.getKey()));
-            if (diagnosis != null) {
-                unavailableReasons.put(entry.getKey(), diagnosis);
-            }
-        }
-        // 5. 为全部可模拟表算好约束描述（含场景规划）——启动只跑基准输入，而"基准输入是哪一个"
-        //    需要先知道基准场景的条件赋值，因此这一步是缓存查询的前置条件而不是可省的预计算。
         ServerLevel level = server.overworld();
         Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs = new LinkedHashMap<>();
         for (Map.Entry<ResourceLocation, TableDefinition> entry : staticTables.entrySet()) {
-            if (unavailableReasons.containsKey(entry.getKey())) {
-                continue;
-            }
             SimulationConstraintCatalog constraint = buildConstraintCatalog(
                     resources, loadResult.session(), entry.getKey(), expansions.get(entry.getKey()), level,
                     loadResult.defaultTools().get(entry.getKey()));
@@ -305,68 +290,36 @@ public final class ArchaeologyJournalServerCatalog {
                         entry.getKey(), constraint.describe(), constraint.parameterKinds());
             }
             if (constraint.scenarioBudgetExhausted()) {
-                unavailableReasons.put(entry.getKey(), "函数/条件分析不完整或超预算");
-                LOGGER.warn("战利品表 {} 的函数/条件分析不完整或超预算，已停止数值模拟",
+                LOGGER.warn("战利品表 {} 的场景选项分析不完整或超预算",
                         entry.getKey());
-            } else {
-                // 按需请求与只读缓存查询都通过约束目录准入；不可用表不发布可执行输入。
-                constraintCatalogs.put(entry.getKey(), constraint);
             }
-        }
-        // 语义不完整的表保留静态规则，但不读缓存、不入队、不接受按需模拟。
-        if (!unavailableReasons.isEmpty()) {
-            Map<ResourceLocation, TableDefinition> marked = new LinkedHashMap<>(staticTables);
-            unavailableReasons.keySet().forEach(tableId ->
-                    marked.put(tableId, marked.get(tableId).withEvaluationStatus(EvaluationStatus.UNAVAILABLE, UnknownReason.UNPARSED)));
-            staticTables = Map.copyOf(marked);
+            constraintCatalogs.put(entry.getKey(), constraint);
         }
         Map<ResourceLocation, String> tableHashes = computeTableHashes(
                 resources, staticTables, loadResult.session().compiledTables(), server.registryAccess(), declarations,
                 config.settings().signatureExclusions(), loadResult.defaultTools());
-        if (!unavailableReasons.isEmpty()) LOGGER.warn("战利品表不可用原因：{}", unavailableReasons);
         CatalogGeneration catalogGeneration = new CatalogGeneration(
                 loadResult.session(), loadResult.structure(), staticTables, tableHashes, constraintCatalogs,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
                 config.settings().signatureExclusions(), loadResult.foldedItems());
 
-        // 6. 从 SavedData 恢复已缓存的**基准输入**，写入当代 overlay；不可用的表既不入队也不读缓存
+        // 从 SavedData 恢复与生效规则一致的基准证据。
         LootProbabilityData probabilityData = LootProbabilityData.get(level);
-        List<LootProbabilitySimulationWorker.SimulationRequest> uncached = new ArrayList<>();
         int restored = 0;
-        // 未命中按原因分账：这两类原因的处置完全不同（哈希变化＝内容变了，本该重算；
-        // 缺少该输入的测量值＝内容没变但这条输入没算过），混成一个数字时无法判断缓存机制是否正常。
-        int hashChanged = 0;
-        int missingInput = 0;
-        for (Map.Entry<ResourceLocation, TableDefinition> entry : staticTables.entrySet()) {
-            ResourceLocation tableId = entry.getKey();
-            if (unavailableReasons.containsKey(tableId)) {
-                continue;
-            }
-            String hash = tableHashes.getOrDefault(tableId, "");
-            SimulationConstraintCatalog constraint = constraintCatalogs.get(tableId);
-            SimulationInput baseline = constraint.baselineInput();
-            if (policy == CachePolicy.REPLACE || probabilityData.needsResimulation(tableId, hash)) {
-                hashChanged++;
-            } else if (probabilityData.getMeasurement(tableId, baseline.key()) != null) {
+        if (policy == CachePolicy.REUSE) {
+            for (var entry : constraintCatalogs.entrySet()) {
+                ResourceLocation tableId = entry.getKey();
+                SimulationConstraintCatalog constraint = entry.getValue();
+                SimulationInput baseline = constraint.baselineInput();
+                if (probabilityData.needsResimulation(tableId, tableHashes.get(tableId))
+                        || !probabilityData.hasMeasurement(tableId, baseline.key())) continue;
                 catalogGeneration.publishSimulated(deriveTable(
                         catalogGeneration, tableId, constraint, baseline, probabilityData));
                 restored++;
-                continue;
-            } else {
-                missingInput++;
-            }
-            {
-                uncached.add(new LootProbabilitySimulationWorker.SimulationRequest(
-                        tableId, entry.getValue(), baseline,
-                        constraint.baselineScenario(expansions.get(tableId).planning()),
-                        generation, hash, null, null));
             }
         }
-        LOGGER.info("概率缓存命中 {} 个表的基准输入，{} 个待模拟（未命中原因：哈希变化 {} 个、缺少该输入的测量值 {} 个），"
-                        + "{} 个不可用（共 {} 个表）",
-                restored, uncached.size(), hashChanged, missingInput,
-                unavailableReasons.size(), staticTables.size());
-        return new BuildResult(catalogGeneration, List.copyOf(uncached));
+        LOGGER.info("恢复 {} 张表的基准概率缓存", restored);
+        return catalogGeneration;
     }
 
     /**
@@ -508,21 +461,13 @@ public final class ArchaeologyJournalServerCatalog {
         return generation == null ? null : generation.displayTable(id);
     }
 
-    // 未缓存的**基准输入**入队分 tick 模拟；提交与排空回调都捕获本代 generation，提交时校验。
-    // 新代发布时废弃旧队列，提交与排空回调仍校验代次。
-    private static void enqueueSimulation(MinecraftServer server, CatalogGeneration generation,
-                                          List<LootProbabilitySimulationWorker.SimulationRequest> uncached) {
-        LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
-        if (worker == null) throw new IllegalStateException("发布目录前须启动概率工作队列");
-        worker.enqueueBatch(uncached);
-    }
-
     /**
      * 查询当前选定条件组合与参数的服务端缓存状态，并在请求时直接下发命中结果。
      */
     public static CachedStatus cachedStatus(ServerPlayer player, ResourceLocation tableId, String hash,
                                             List<String> enabledConditions, ScenarioParams params,
                                             boolean fetchSelected) {
+        if (!canReadProbability(player, tableId)) throw new IllegalArgumentException("rejected_input");
         CatalogGeneration generation = currentGeneration();
         if (generation == null || !generation.matchesResources(player.server)
                 || !generation.isTracked(tableId) || !hash.equals(generation.tableHash(tableId))) {
@@ -552,7 +497,7 @@ public final class ArchaeologyJournalServerCatalog {
                                                    String expectedTableHash, List<String> enabledConditions,
                                                    ScenarioParams params, SimulationTicket ticket) {
         CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.isTracked(tableId)) {
+        if (generation == null || !generation.isTracked(tableId) || !canReadProbability(player, tableId)) {
             return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
         }
         if (!generation.matchesResources(player.server)) {
@@ -595,27 +540,26 @@ public final class ArchaeologyJournalServerCatalog {
         };
     }
 
-    /**
-     * 玩家解锁一张表时的插队模拟——把它基准输入提到高优先级队列。
-     */
-    public static void enqueueBaselinePriority(MinecraftServer server, ResourceLocation tableId) {
+    /** 服务端个人进度决定场景查询和基准需求的可见性。 */
+    public static boolean canReadProbability(ServerPlayer player, ResourceLocation tableId) {
+        var state = ArchaeologyJournalStateHolder.getState(player);
+        return state != null && state.isTableUnlocked(tableId);
+    }
+
+    /** 从已提交的玩家进度请求缺失的共享基准。多个玩家共享相同基准任务。 */
+    public static void demandBaseline(ServerPlayer player, Collection<ResourceLocation> tableIds) {
         CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(server) || generation.hasSimulated(tableId)) {
-            return;
-        }
-        TableDefinition raw = generation.staticTable(tableId);
-        TableDefinition planningTable = generation.planningTable(tableId);
-        SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
-        if (raw == null || planningTable == null || constraint == null) {
-            return;
-        }
         LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
-        if (worker == null) {
-            return;
+        if (generation == null || worker == null || !generation.matchesResources(player.server)) return;
+        for (ResourceLocation tableId : tableIds) {
+            if (!canReadProbability(player, tableId) || generation.hasSimulated(tableId)) continue;
+            SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
+            if (constraint == null) continue;
+            worker.enqueueBaseline(new LootProbabilitySimulationWorker.SimulationRequest(
+                    tableId, generation.staticTable(tableId), constraint.baselineInput(),
+                    constraint.baselineScenario(generation.planningTable(tableId)),
+                    generation.generation(), generation.tableHash(tableId), null, null));
         }
-        worker.enqueuePriority(new LootProbabilitySimulationWorker.SimulationRequest(
-                tableId, raw, constraint.baselineInput(), constraint.baselineScenario(planningTable),
-                generation.generation(), generation.tableHash(tableId), null, null));
     }
 
     /**
@@ -669,10 +613,7 @@ public final class ArchaeologyJournalServerCatalog {
          */
         CACHE_HIT,
         /**
-         * worker 未启动，已在主线程同步算完并下发。
-         */
-        /**
-         * 表未收录或不可用。
+         * 表未收录、尚未解锁或不可用。
          */
         UNKNOWN_TABLE,
         /**
@@ -732,21 +673,17 @@ public final class ArchaeologyJournalServerCatalog {
         String hash = request.tableHash();
         SimulationInput input = result.input();
         String inputKey = input.key();
+        if (!result.complete()) {
+            var preview = CatalogDisplayDerivation.derive(request.rawTable(), constraint, generation.planningTable(tableId),
+                    input, cacheMeasurement(result.measurement()), EvaluationStatus.PENDING);
+            return submissionResult(SubmissionOutcome.COMMITTED, submission,
+                    new ScenarioResult(generation.generation(), hash, inputKey, generation.project(preview)));
+        }
         // 当前内容哈希下的测量才可复用；不同哈希由 putMeasurement 替换旧输入集。
         boolean alreadyStored = !probabilityData.needsResimulation(tableId, hash)
                 && probabilityData.getMeasurement(tableId, inputKey) != null;
         if (!alreadyStored) {
-            SimulationMeasurement measurement = result.measurement();
-            Map<String, LootProbabilityData.DiscoveryRecord> discoveredNow = new LinkedHashMap<>();
-            for (String signatureKey : measurement.discoveredSignatures().keySet()) {
-                boolean hasDirectSource = measurement.discoveredDirectly().contains(signatureKey);
-                discoveredNow.put(signatureKey, new LootProbabilityData.DiscoveryRecord(
-                        hasDirectSource, measurement.discoveredChildSources().getOrDefault(signatureKey, List.of())));
-            }
-            probabilityData.putMeasurement(tableId, hash, inputKey,
-                    new LootProbabilityData.InputMeasurement(
-                            measurement.itemProbabilities(), measurement.childProbabilities(), measurement.possibleUnlisted()),
-                    discoveredNow);
+            probabilityData.putMeasurement(tableId, hash, inputKey, cacheMeasurement(result.measurement()));
         }
 
         TableDefinition derived = deriveTable(generation, tableId, constraint, input, probabilityData);
@@ -754,6 +691,17 @@ public final class ArchaeologyJournalServerCatalog {
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
         return submissionResult(SubmissionOutcome.COMMITTED, submission,
                 new ScenarioResult(generation.generation(), hash, inputKey, generation.project(derived)));
+    }
+
+    private static LootProbabilityData.InputMeasurement cacheMeasurement(SimulationMeasurement measurement) {
+        Map<String, LootProbabilityData.DiscoveryRecord> discoveries = new LinkedHashMap<>();
+        for (String signatureKey : measurement.discoveredSignatures().keySet()) {
+            discoveries.put(signatureKey, new LootProbabilityData.DiscoveryRecord(
+                    measurement.discoveredDirectly().contains(signatureKey),
+                    measurement.discoveredChildSources().getOrDefault(signatureKey, List.of())));
+        }
+        return new LootProbabilityData.InputMeasurement(measurement.itemProbabilities(),
+                measurement.childProbabilities(), measurement.possibleUnlisted(), discoveries);
     }
 
     private static SubmissionResult submissionResult(SubmissionOutcome outcome,
@@ -901,8 +849,7 @@ public final class ArchaeologyJournalServerCatalog {
         TableDefinition planning = generation.planningTable(tableId);
         if (raw == null || planning == null) throw new IllegalStateException("表不在当代目录中: " + tableId);
         return CatalogDisplayDerivation.derive(raw, constraint, planning, input,
-                Objects.requireNonNull(probabilityData.getMeasurement(tableId, input.key())),
-                probabilityData.getDiscovery(tableId));
+                Objects.requireNonNull(probabilityData.getMeasurement(tableId, input.key())), EvaluationStatus.COMPLETE);
     }
 
     // 外部依赖按代失效：reference 的间接引用与 furnace_smelt 的配方、标签、组件
@@ -995,7 +942,7 @@ public final class ArchaeologyJournalServerCatalog {
                     }
                     updateInjectionDigest(local, declarations.getOrDefault(id, List.of()));
                     updateEnchantmentDigest(local, registries, summaryEnchantments(resources, compiled, id));
-                    if (hasReloadSensitiveFunctions(compiled)) {
+                    if (resources.sources().hasPartialEncoding(id) || hasReloadSensitiveFunctions(compiled)) {
                         LootTableSourceSnapshot.updateDigest(local, resources.reloadSalt());
                     }
                     return local.digest();
@@ -1079,10 +1026,4 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
-    /**
-     * 一轮构建的产物：可发布的当代目录、待入队模拟的基准输入，以及无法模拟的表。
-     */
-    private record BuildResult(CatalogGeneration generation,
-                               List<LootProbabilitySimulationWorker.SimulationRequest> uncachedRequests) {
-    }
 }

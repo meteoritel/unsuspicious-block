@@ -7,7 +7,7 @@
       },
       "evidence": {
         "minecraft:apple": {"kind": "Exact"},
-        "minecraft:gold_ingot": {"kind": "Sampled"}
+        "minecraft:gold_ingot": {"kind": "Exact"}
       }
     }
   }

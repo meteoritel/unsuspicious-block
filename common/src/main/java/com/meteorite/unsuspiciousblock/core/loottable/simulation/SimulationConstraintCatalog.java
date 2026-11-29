@@ -105,7 +105,7 @@ public record SimulationConstraintCatalog(
     }
 
     /**
-     * 启动时每表运行的基准输入：空勾选集合 + 基准参数。
+     * 共享基准使用空勾选集合及基准参数。
      */
     public SimulationInput baselineInput() {
         return new SimulationInput(List.of(), baselineParams());

@@ -65,7 +65,6 @@ public final class ArchaeologyLootRuntimeTracker {
         }
         if (changed) {
             JournalStateHandler.syncState(player);
-            ArchaeologyJournalServerCatalog.enqueueBaselinePriority(player.server, commit.rootContext().rootTableId());
         }
     }
 

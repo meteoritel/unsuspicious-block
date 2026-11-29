@@ -57,11 +57,7 @@ public final class CatalogGeneration {
     private final Map<ResourceLocation, TableDefinition> simulatedTables = new ConcurrentHashMap<>();
     private final Map<ResourceLocation, TableDefinition> failedBaselines = new ConcurrentHashMap<>();
     /**
-     * 每表的约束描述与场景规划结果。
-     * <p>
-     * 在构建这一代时就为**全部**收录表算好，不是懒加载：启动只跑基准输入，而"基准输入是什么"
-     * 需要先知道该表的场景规划结果（基准场景的条件赋值），因此这一步是缓存查询的前置条件，
-     * 不做它就无法判断某张表是否已缓存。
+     * 每表在当前资源代签发的场景选项，用于恢复缓存和验证玩家输入。
      */
     private final Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs;
     private final Map<ResourceLocation, ExpandedTable> expansions;

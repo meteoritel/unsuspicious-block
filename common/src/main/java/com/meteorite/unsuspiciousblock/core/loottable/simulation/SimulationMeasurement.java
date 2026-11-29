@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Exact;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.resources.ResourceLocation;
 
@@ -26,5 +27,12 @@ public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
     /** 空输入的已完成证据。 */
     public static SimulationMeasurement empty() {
         return new SimulationMeasurement(Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), false);
+    }
+
+    /** 候选覆盖闭合且每项概率观测均已有精确值。 */
+    public boolean isExact() {
+        return !this.possibleUnlisted
+                && this.itemProbabilities.values().stream().allMatch(Exact.class::isInstance)
+                && this.childProbabilities.values().stream().allMatch(Exact.class::isInstance);
     }
 }

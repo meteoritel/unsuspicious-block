@@ -1,0 +1,114 @@
+package com.meteorite.unsuspiciousblock.core.loottable.simulation;
+
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.storage.loot.providers.number.BinomialDistributionGenerator;
+import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
+import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
+import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** 有限 NumberProvider 的概率质量及其原版取整结果。 */
+final class LootNumberDistribution {
+    private static final int MAX_VALUES = 256;
+
+    private LootNumberDistribution() {}
+
+    static Map<Integer, Double> integers(NumberProvider provider) {
+        if (provider instanceof ConstantValue(var value)) return Map.of(Mth.floor(value), 1.0);
+        if (provider instanceof UniformGenerator(ConstantValue(var min), ConstantValue(var max))) {
+            int first = Mth.floor(min);
+            int last = Math.max(first, Mth.floor(max));
+            long size = (long) last - first + 1;
+            if (size > MAX_VALUES) throw unsupported(provider);
+            Map<Integer, Double> result = new LinkedHashMap<>();
+            for (int i = 0; i < size; i++) result.put(first + i, 1.0 / size);
+            return result;
+        }
+        if (provider instanceof BinomialDistributionGenerator(ConstantValue(var n), ConstantValue(var p))) {
+            return binomial(Math.max(0, Mth.floor(n)), LootProbabilityMath.floatChance(p), provider);
+        }
+        throw unsupported(provider);
+    }
+
+    static Map<Integer, Double> bonusRolls(NumberProvider provider, float luck) {
+        if (provider instanceof ConstantValue(var value)) return Map.of(LootLuck.bonusRolls(value, luck), 1.0);
+        if (provider instanceof UniformGenerator(ConstantValue(var min), ConstantValue(var max))) {
+            return uniformBonus(min, max, luck, provider);
+        }
+        Map<Integer, Double> result = new LinkedHashMap<>();
+        integers(provider).forEach((value, mass) ->
+                result.merge(LootLuck.bonusRolls(value, luck), mass, Double::sum));
+        return result;
+    }
+
+    static Map<Integer, Double> rolls(NumberProvider base, NumberProvider bonus, float luck) {
+        Map<Integer, Double> extra = bonusRolls(bonus, luck);
+        Map<Integer, Double> result = new LinkedHashMap<>();
+        for (var count : integers(base).entrySet()) {
+            for (var adjustment : extra.entrySet()) {
+                int rolls = LootLuck.rolls(count.getKey(), adjustment.getKey());
+                result.merge(rolls, count.getValue() * adjustment.getValue(), Double::sum);
+            }
+        }
+        if (result.size() > MAX_VALUES) throw unsupported(bonus);
+        return Map.copyOf(result);
+    }
+
+    private static Map<Integer, Double> binomial(int trials, double chance, NumberProvider provider) {
+        if (trials >= MAX_VALUES) throw unsupported(provider);
+        double[] mass = new double[trials + 1];
+        mass[0] = 1;
+        for (int i = 1; i <= trials; i++) {
+            for (int hits = i; hits > 0; hits--) {
+                mass[hits] = mass[hits] * (1 - chance) + mass[hits - 1] * chance;
+            }
+            mass[0] *= 1 - chance;
+        }
+        Map<Integer, Double> result = new LinkedHashMap<>();
+        for (int hits = 0; hits <= trials; hits++) {
+            if (mass[hits] > 0) result.put(hits, mass[hits]);
+        }
+        return result;
+    }
+
+    private static Map<Integer, Double> uniformBonus(float min, float max, float luck, NumberProvider provider) {
+        if (min >= max) return Map.of(LootLuck.bonusRolls(min, luck), 1.0);
+        float range = max - min;
+        if (!Float.isFinite(range) || outsideFloorRange(min * luck) || outsideFloorRange((min + range) * luck)) {
+            throw unsupported(provider);
+        }
+        int steps = LootProbabilityMath.FLOAT_RANDOM_STEPS;
+        Map<Integer, Double> result = new LinkedHashMap<>();
+        // 每个取整结果占一段连续随机步，负幸运时依然可在步数上二分段尾。
+        for (int start = 0; start < steps;) {
+            int value = bucket(start, min, range, luck);
+            int first = start + 1;
+            int end = steps;
+            while (first < end) {
+                int mid = (first + end) >>> 1;
+                if (bucket(mid, min, range, luck) == value) first = mid + 1;
+                else end = mid;
+            }
+            result.put(value, (double) (end - start) / steps);
+            if (result.size() > MAX_VALUES) throw unsupported(provider);
+            start = end;
+        }
+        return result;
+    }
+
+    private static int bucket(int step, float min, float range, float luck) {
+        float draw = (float) step / LootProbabilityMath.FLOAT_RANDOM_STEPS;
+        return LootLuck.bonusRolls(draw * range + min, luck);
+    }
+
+    private static boolean outsideFloorRange(float value) {
+        return value < Integer.MIN_VALUE || value >= 0x1.0p31F;
+    }
+
+    private static LootProgramCompiler.UnsupportedRule unsupported(NumberProvider provider) {
+        return new LootProgramCompiler.UnsupportedRule(provider.getClass().getName());
+    }
+}

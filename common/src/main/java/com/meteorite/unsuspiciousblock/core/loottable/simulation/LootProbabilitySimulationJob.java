@@ -17,6 +17,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -28,13 +29,14 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
-import java.util.function.Predicate;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /** 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。 */
 final class LootProbabilitySimulationJob {
-    private static final int SAMPLE_BUDGET = 10_000;
+    private static final int MAX_SAMPLES = 10_000;
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
     private final ResourceLocation tableId;
     private final TableDefinition rawTable;
@@ -42,9 +44,12 @@ final class LootProbabilitySimulationJob {
     private final SimulationScenario scenario;
     private final SimulationInput input;
     private SimResult result;
-    private FutureTask<SimulationMeasurement> computation;
+    private SimResult preview;
+    private FutureTask<Evaluation> computation;
+    private FutureTask<SimulationMeasurement> sampling;
     private long captureNanos;
     private String diagnostics = "";
+    private int samples;
 
     LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable,
                                  ServerLevel level, SimulationScenario scenario, SimulationInput input) {
@@ -67,11 +72,23 @@ final class LootProbabilitySimulationJob {
                 }
                 executor.execute(this.computation);
             }
+            if (this.sampling != null) {
+                if (!this.sampling.isDone()) return false;
+                this.result = result(this.sampling.get());
+                return true;
+            }
             if (!this.computation.isDone()) return false;
-            this.result = new SimResult(this.tableId, this.input, this.computation.get(), true);
+            Evaluation evaluation = this.computation.get();
+            if (evaluation.sample() == null) {
+                this.result = result(evaluation.measurement());
+                return true;
+            }
+            this.preview = new SimResult(this.tableId, this.input, evaluation.measurement(), true, false);
+            this.sampling = new FutureTask<>(evaluation.sample()::get);
+            return false;
         } catch (LootProgramCompiler.UnsupportedRule rule) {
             this.diagnostics = "unsupported=" + rule.getMessage();
-            this.result = new SimResult(this.tableId, this.input, unknownMeasurement(), true);
+            this.result = result(unknownMeasurement());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("等待战利品概率任务被中断", exception);
@@ -82,6 +99,20 @@ final class LootProbabilitySimulationJob {
             this.result = SimResult.failure(this.tableId, this.input);
         }
         return true;
+    }
+
+    @Nullable SimResult takePreview() {
+        SimResult evidence = this.preview;
+        this.preview = null;
+        return evidence;
+    }
+
+    void startSampling(Executor executor) {
+        executor.execute(this.sampling);
+    }
+
+    private SimResult result(SimulationMeasurement measurement) {
+        return new SimResult(this.tableId, this.input, measurement, true, true);
     }
 
     private void prepare() {
@@ -104,7 +135,7 @@ final class LootProbabilitySimulationJob {
         this.computation = new FutureTask<>(() -> measure(program, definition, exclusions, features));
     }
 
-    private static SimulationMeasurement measure(LootProgram program, TableDefinition rawTable,
+    private Evaluation measure(LootProgram program, TableDefinition rawTable,
                                                  SignatureExcludedComponents exclusions, FeatureFlagSet features) {
         Predicate<ItemStack> enabled = stack -> stack.isItemEnabled(features);
         Map<String, LootResultSignature> signatures = new LinkedHashMap<>();
@@ -148,17 +179,15 @@ final class LootProbabilitySimulationJob {
             if (!ids.isEmpty()) sources.put(key, ids);
         });
         var exact = new SimulationMeasurement(items, children, discovered, direct, sources, result.unlisted());
-        if (items.values().stream().noneMatch(LootProbabilitySimulationJob::exhausted)
-                && children.values().stream().noneMatch(LootProbabilitySimulationJob::exhausted)) return exact;
-        return sample(program, enabled, exact, classify);
+        if (exact.isExact()) return new Evaluation(exact, null);
+        var sampler = new LootProgramSampler(program, enabled);
+        int draws = sampler.batchSize(MAX_SAMPLES);
+        return draws == 0 ? new Evaluation(exact, null)
+                : new Evaluation(exact, () -> sample(sampler, draws, exact, classify));
     }
 
-    private static SimulationMeasurement sample(LootProgram program, Predicate<ItemStack> enabled,
-                                                SimulationMeasurement partial,
-                                                Function<ItemStack, LootResultSignature> match) {
-        var sampler = new LootProgramSampler(program, enabled);
-        int draws = sampler.batchSize(SAMPLE_BUDGET);
-        if (draws == 0) return partial;
+    private SimulationMeasurement sample(LootProgramSampler sampler, int draws, SimulationMeasurement partial,
+                                         Function<ItemStack, LootResultSignature> match) {
         Map<String, Integer> hits = new HashMap<>();
         Map<ResourceLocation, Integer> childHits = new HashMap<>();
         Map<String, LootResultSignature> discovered = new LinkedHashMap<>(partial.discoveredSignatures());
@@ -170,21 +199,32 @@ final class LootProbabilitySimulationJob {
                     if (stack.isEmpty()) continue;
                     var signature = match.apply(stack);
                     String key = signature.toStoredKey();
+                    Evidence evidence = partial.itemProbabilities().get(key);
+                    if (evidence == null) {
+                        if (!partial.possibleUnlisted()) continue;
+                        discovered.putIfAbsent(key, signature);
+                    } else if (!(evidence instanceof Probability.Unknown)) {
+                        continue;
+                    }
                     if (seen.add(key)) hits.merge(key, 1, Integer::sum);
-                    if (!partial.itemProbabilities().containsKey(key)) discovered.putIfAbsent(key, signature);
                 }
-                for (ResourceLocation child : roll.children()) childHits.merge(child, 1, Integer::sum);
+                for (ResourceLocation child : roll.children()) {
+                    if (partial.childProbabilities().get(child) instanceof Probability.Unknown) {
+                        childHits.merge(child, 1, Integer::sum);
+                    }
+                }
             }
         } catch (LootProgramSampler.Unavailable unavailable) {
             return partial;
         }
+        this.samples = draws;
         Map<String, Evidence> items = new LinkedHashMap<>(partial.itemProbabilities());
-        items.replaceAll((key, value) -> exhausted(value)
+        items.replaceAll((key, value) -> value instanceof Probability.Unknown
                 ? new Probability.Sampled(hits.getOrDefault(key, 0), draws) : value);
         discovered.forEach((key, signature) -> items.putIfAbsent(key,
                 new Probability.Sampled(hits.getOrDefault(key, 0), draws)));
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>(partial.childProbabilities());
-        children.replaceAll((child, value) -> exhausted(value)
+        children.replaceAll((child, value) -> value instanceof Probability.Unknown
                 ? new Probability.Sampled(childHits.getOrDefault(child, 0), draws) : value);
         return new SimulationMeasurement(items, children, discovered, partial.discoveredDirectly(), partial.discoveredChildSources(),
                 partial.possibleUnlisted());
@@ -206,12 +246,9 @@ final class LootProbabilitySimulationJob {
         return new Probability.Interval(lower, upper, bounds.reason());
     }
 
-    private static boolean exhausted(Evidence evidence) {
-        return evidence instanceof Probability.Unknown(var reason) && reason == UnknownReason.BUDGET_EXHAUSTED;
-    }
-
     void cancel() {
         if (this.computation != null) this.computation.cancel(true);
+        if (this.sampling != null) this.sampling.cancel(true);
     }
 
     SimResult result() {
@@ -219,6 +256,8 @@ final class LootProbabilitySimulationJob {
     }
 
     String metricsSummary() {
-        return this.diagnostics + ", capture_us=" + this.captureNanos / 1_000;
+        return this.diagnostics + ", capture_us=" + this.captureNanos / 1_000 + ", samples=" + this.samples;
     }
+
+    private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}
 }

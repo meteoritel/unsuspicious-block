@@ -129,7 +129,6 @@ final class LootModifierCompiler {
                 paths = compiler.paths(owner, entry, modifier);
             }
             if (paths.isEmpty()) return List.of();
-            if (paths.stream().allMatch(path -> path.operation() == Operation.UNKNOWN)) return null;
             return List.of(new LootModifierRule(id, conditions, Scope.ALL, paths));
         } catch (ReflectiveOperationException | LinkageError | Unsupported | PathLimit exception) {
             Constants.LOG.warn("{}通用 GLM 解释未覆盖 {}：{} {}", Constants.LOG_TAG, id,

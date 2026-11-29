@@ -28,11 +28,11 @@ public final class CatalogDisplayDerivation {
     private CatalogDisplayDerivation() {
     }
 
-    /** 将当前输入的已完成证据投影到目录，保留静态条件和表级发现。 */
+    /** 将当前输入的证据投影到目录，保留静态条件及该输入的发现。 */
     public static TableDefinition derive(TableDefinition raw, SimulationConstraintCatalog constraint,
                                          TableDefinition planningTable, SimulationInput input,
-                                         LootProbabilityData.InputMeasurement reading,
-                                         Map<String, LootProbabilityData.DiscoveryRecord> discovery) {
+                                         LootProbabilityData.InputMeasurement reading, EvaluationStatus status) {
+        Map<String, LootProbabilityData.DiscoveryRecord> discovery = reading.discovery();
         SimulationScenario scenario = constraint.buildExecutionScenario(input.enabledConditions(), planningTable);
         List<ItemDefinition> items = new ArrayList<>(raw.items().size() + discovery.size());
         Set<String> remaining = new LinkedHashSet<>(discovery.keySet());
@@ -76,7 +76,7 @@ public final class CatalogDisplayDerivation {
         }
 
         return new TableDefinition(raw.id(), raw.displayName(), raw.type(), items,
-                EvaluationStatus.COMPLETE, raw.childTables(), childProbabilities, reading.possibleUnlisted());
+                status, raw.childTables(), childProbabilities, reading.possibleUnlisted());
     }
 
     private static Probability display(Probability.Evidence evidence, List<PathHint> hints) {

@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
  * <b>去重键是 {@code (表, 输入)} 而不是表</b>（决策 38）：抽样次数与参数进入了输入身份，
  * 同一张表的两个参数组合是两个不同的问题，按表去重会让后一个请求把前一个顶掉。
  * <p>
- * 优先级：HIGH（玩家按需请求）先于 LOW（启动基准填充）。
+ * 玩家正在查看的场景先于已解锁表的基准求值。
  * 模拟仅消费与服务器有效资源一致的目录代次。
  */
 public final class LootProbabilitySimulationWorker {
@@ -74,11 +74,11 @@ public final class LootProbabilitySimulationWorker {
      */
     private final Deque<WorkItem> highQueue = new ArrayDeque<>();
     /**
-     * 低优先级队列（启动基准填充）
+     * 已解锁表的基准请求。
      */
     private final Deque<WorkItem> lowQueue = new ArrayDeque<>();
     /**
-     * 已入队任务索引，键是 {@code (表, 输入键)}，同时用于去重与优先级提升。
+     * 已入队任务索引，同一目录代次、表内容与输入共用任务。
      */
     private final Map<String, WorkItem> enqueued = new HashMap<>();
     /**
@@ -146,7 +146,7 @@ public final class LootProbabilitySimulationWorker {
      *
      * @param generation 该任务所属的目录代次，结果提交前必须校验
      * @param tableHash  该表的当前内容哈希，结果写入缓存前必须校验（哈希变了说明输入已被淘汰）
-     * @param requester  触发者；启动批量填充为 {@code null}
+     * @param requester  场景查询的请求者；共享基准为 {@code null}
      */
     public record SimulationRequest(ResourceLocation tableId, TableDefinition rawTable,
                                     SimulationInput input, SimulationScenario scenario,
@@ -162,7 +162,7 @@ public final class LootProbabilitySimulationWorker {
          * 去重键——表 + 输入身份。
          */
         public String dedupKey() {
-            return tableId + "#" + input.key();
+            return generation + "#" + tableHash + "#" + tableId + "#" + input.key();
         }
     }
 
@@ -175,23 +175,6 @@ public final class LootProbabilitySimulationWorker {
     /** 玩家请求的准入结果。 */
     public enum EnqueueOutcome {
         ACCEPTED, REJECTED_QUEUE_FULL, PLAYER_LIMIT
-    }
-
-    /**
-     * 批量入队（低优先级，启动基准填充用）。
-     * 数量由服务端排定，因此不受玩家请求上界约束。
-     */
-    public void enqueueBatch(List<SimulationRequest> requests) {
-        for (SimulationRequest request : requests) {
-            WorkItem existing = this.enqueued.get(request.dedupKey());
-            if (existing != null) {
-                existing.publication = Publication.BASELINE;
-                continue;
-            }
-            WorkItem item = new WorkItem(request, Priority.LOW);
-            this.enqueued.put(request.dedupKey(), item);
-            this.lowQueue.addLast(item);
-        }
     }
 
     /** 合并相同输入的等待者，并原子更新全局与个人额度。 */
@@ -226,23 +209,16 @@ public final class LootProbabilitySimulationWorker {
         return EnqueueOutcome.ACCEPTED;
     }
 
-    /**
-     * 游戏事件驱动的插队（如玩家解锁一张表）。
-     * <p>
-     * 与 {@link #enqueuePlayerRequest} 的区别是它**不**计入玩家的按需额度、也不受玩家队列上界约束：
-     * 那套限流防的是"连点场景刷爆 tick 预算"，而解锁是游戏进程自然发生的、每张表至多一次的事件。
-     * 把它也算进额度会让"刚解锁一张表"直接吃掉玩家一半的提问额度。
-     */
-    public void enqueuePriority(SimulationRequest request) {
+    /** 已解锁的共享基准按身份去重，玩家打开该场景时可提升同一任务。 */
+    public void enqueueBaseline(SimulationRequest request) {
         WorkItem existing = this.enqueued.get(request.dedupKey());
         if (existing != null) {
             existing.publication = Publication.BASELINE;
-            promote(existing);
             return;
         }
-        WorkItem item = new WorkItem(request, Priority.HIGH);
+        WorkItem item = new WorkItem(request, Priority.LOW);
         this.enqueued.put(request.dedupKey(), item);
-        this.highQueue.addLast(item);
+        this.lowQueue.addLast(item);
     }
 
     /** 退役任务并返回尚未结束的玩家请求。 */
@@ -273,7 +249,7 @@ public final class LootProbabilitySimulationWorker {
 
     /**
      * 由服务端 tick 末尾调用：在主线程按 {@link #TICK_BUDGET_NANOS} 软预算推进任务。
-     * 所有操作（模拟、写 SavedData、写 catalog、广播、回调）均在主线程完成，无并发风险。
+     * 主线程准备和提交结果，后台线程仅消费已绑定的规则。
      */
     public void tick(MinecraftServer server) {
         ArchaeologyJournalServerCatalog.refreshLootConfiguration(server);
@@ -341,6 +317,15 @@ public final class LootProbabilitySimulationWorker {
                         item.request.rawTable(), level, item.request.scenario(), item.request.input());
             }
             if (!item.job.advance(this.computation)) {
+                var preview = item.job.takePreview();
+                if (preview != null) {
+                    if (!item.requesters.isEmpty()) {
+                        var submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
+                        CatalogSimulationDelivery.deliver(server,
+                                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server));
+                    }
+                    item.job.startSampling(this.computation);
+                }
                 return false;
             }
             completedResult = item.job.result();

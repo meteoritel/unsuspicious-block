@@ -1,8 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.command;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
@@ -95,9 +93,7 @@ public final class JournalCommand {
                 .then(Commands.literal("items")
                         .then(Commands.literal("all").executes(context -> {
                             ServerPlayer player = requirePlayer(context);
-                            if (rejectIncompleteSimulation(context.getSource())) {
-                                return 0;
-                            }
+                            ArchaeologyJournalServerCatalog.ensureLoaded(context.getSource().getServer());
                             Map<ResourceLocation, TableDefinition> catalog = ArchaeologyJournalServerCatalog.displayTables();
                             int itemCount = countTotalItems(catalog);
                             return mutateAndSync(context.getSource(), player, state -> {
@@ -110,9 +106,6 @@ public final class JournalCommand {
                                 .suggests((context, builder) -> suggestTableIds(context.getSource(), builder))
                                 .executes(context -> {
                                     ServerPlayer player = requirePlayer(context);
-                                    if (rejectIncompleteSimulation(context.getSource())) {
-                                        return 0;
-                                    }
                                     ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
                                     requireTable(context.getSource(), tableId);
                                     List<ItemDefinition> items = CatalogQueryIndex.subtreeItems(
@@ -207,16 +200,4 @@ public final class JournalCommand {
         return count;
     }
 
-    // 物品目录会在模拟期间渐进填充，拒绝基于半成品目录执行批量解锁。
-    private static boolean rejectIncompleteSimulation(CommandSourceStack source) {
-        ArchaeologyJournalServerCatalog.ensureLoaded(source.getServer());
-        LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
-        if (worker != null && worker.isBusy()
-                || ArchaeologyJournalServerCatalog.baselineCounts().containsKey(EvaluationStatus.PENDING)) {
-            source.sendFailure(Component.translatable(
-                    "command.unsuspiciousblock.usb.journal.error.simulation_in_progress"));
-            return true;
-        }
-        return false;
-    }
 }

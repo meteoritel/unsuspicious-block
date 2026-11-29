@@ -1,9 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.source;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
@@ -22,11 +21,9 @@ import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
 import net.minecraft.world.level.storage.loot.entries.LootPoolEntryContainer;
 import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
+import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.StringWriter;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -85,7 +82,7 @@ public final class LootTableSourceSnapshot {
         return this.registries.getLootTable(ResourceKey.create(Registries.LOOT_TABLE, id));
     }
 
-    /** 返回生效 JSON。分析调用方只读访问，同一资源代次只解析一次。 */
+    /** 返回生效对象可编码的展示语义，同一资源代次只编码一次。 */
     public JsonElement effectiveJson(ResourceLocation tableId) {
         return source(tableId).json();
     }
@@ -151,40 +148,41 @@ public final class LootTableSourceSnapshot {
         digest.update(source(tableId).digest());
     }
 
+    /** 编码丢失的语义按资源代隔离派生缓存。 */
+    public boolean hasPartialEncoding(ResourceLocation tableId) {
+        return source(tableId).partial();
+    }
+
     private Source source(ResourceLocation tableId) {
         return this.sources.computeIfAbsent(tableId, this::readSource);
     }
 
     private Source readSource(ResourceLocation tableId) {
         Resource resource = this.resources.get(tableId);
-        var encoded = LootTable.DIRECT_CODEC.encodeStart(RegistryOps.create(JsonOps.INSTANCE,
-                this.registries.get()), table(tableId));
+        var ops = RegistryOps.create(JsonOps.INSTANCE, this.registries.get());
+        LootTable table = table(tableId);
+        var encoded = LootTable.DIRECT_CODEC.encodeStart(ops, table);
         JsonElement effective = encoded.result().orElse(null);
         MessageDigest digest = newDigest();
         if (resource != null) updateDigest(digest, resource.sourcePackId());
-        if (effective != null) {
-            updateDigest(digest, effective.toString());
-            return analyze(effective, digest);
+        boolean partial = effective == null;
+        if (partial) {
+            Constants.LOG.warn("{}生效战利品表 {} 只能部分投影到目录：{}", Constants.LOG_TAG, tableId,
+                    encoded.error().orElseThrow().message());
+            JsonObject projection = new JsonObject();
+            LootContextParamSets.CODEC.encodeStart(ops, table.getParamSet()).result()
+                    .ifPresent(value -> projection.add("type", value));
+            LootItemFunctions.ROOT_CODEC.listOf().encodeStart(ops, table.functions).result()
+                    .ifPresent(value -> projection.add("functions", value));
+            JsonArray pools = new JsonArray();
+            for (PoolShape pool : shape(tableId).pools()) {
+                LootPool.CODEC.encodeStart(ops, pool.pool()).result().ifPresent(pools::add);
+            }
+            projection.add("pools", pools);
+            effective = projection;
         }
-        Constants.LOG.warn("{}无法编码生效战利品表 {} 的目录语义：{}", Constants.LOG_TAG, tableId,
-                encoded.error().orElseThrow().message());
-        if (resource == null) return analyze(new JsonObject(), digest);
-        try (BufferedReader reader = resource.openAsReader()) {
-            StringWriter contents = new StringWriter();
-            reader.transferTo(contents);
-            String text = contents.toString();
-            JsonElement json = JsonParser.parseString(text);
-            updateDigest(digest, text);
-            return analyze(json, digest);
-        } catch (IOException exception) {
-            throw new UncheckedIOException("读取已注册战利品表失败 " + tableId, exception);
-        } catch (JsonParseException exception) {
-            throw new IllegalStateException("解析已注册战利品表失败 " + tableId, exception);
-        }
-    }
-
-    private static Source analyze(JsonElement json, MessageDigest digest) {
-        return new Source(json, LootTableCompiler.hasMatchTool(json), digest.digest());
+        updateDigest(digest, effective.toString());
+        return new Source(effective, LootTableCompiler.hasMatchTool(effective), digest.digest(), partial);
     }
 
     /** 创建用于战利品表内容身份的 SHA-256 摘要。 */
@@ -202,5 +200,5 @@ public final class LootTableSourceSnapshot {
         digest.update((byte) 0);
     }
 
-    private record Source(JsonElement json, boolean hasMatchTool, byte[] digest) {}
+    private record Source(JsonElement json, boolean hasMatchTool, byte[] digest, boolean partial) {}
 }

@@ -164,11 +164,11 @@ def load(path: Path):
             inputs[item.get("input_key")] = {
                 "items": values,
                 "children": [c.get("table_id") for c in item.get("children", [])],
+                "discovery": len(item.get("discovery", {}).get("items", [])),
             }
         entries[entry.get("table_id")] = {
             "hash": entry.get("hash"),
             "inputs": inputs,
-            "discovery": len(entry.get("discovery", {}).get("items", [])),
         }
     return inner.get("format_version"), entries
 
@@ -202,16 +202,13 @@ def main() -> int:
     multi = {t: d for t, d in entries.items() if len(d["inputs"]) > 1}
     print("存有多个输入键的表 = %d" % len(multi))
     for table, data in sorted(multi.items()):
-        print("  - %s：%d 个输入，discovery %d 项" % (table, len(data["inputs"]), data["discovery"]))
+        print("  - %s：%d 个输入" % (table, len(data["inputs"])))
         for key in data["inputs"]:
             print("      %s" % key)
 
-    # 场景键是稳定身份：基准恒为 scenario=baseline，其余为 scenario=scene-N。
-    # 这个计数是"键形如基准、即每个表的输入键都指向它自己的基准场景"的体检项。
     baseline_like = [t for t, d in entries.items()
                      if any(k.startswith("scenario=baseline|") for k in d["inputs"])]
-    print("含 scenario=baseline 输入键的表 = %d（应等于可模拟表数；显著偏少说明键形态或版本不对）"
-          % len(baseline_like))
+    print("含 scenario=baseline 输入键的表 = %d（包含基准口径的各参数组合）" % len(baseline_like))
 
     if args.table:
         data = entries.get(args.table)
@@ -222,8 +219,8 @@ def main() -> int:
         print("hash = %s" % data["hash"])
         for key, value in data["inputs"].items():
             print("input: %s" % key)
-            print("  物品证据 %d，子表 %s"
-                  % (len(value["items"]), value["children"]))
+            print("  物品证据 %d，输入新增签名 %d，子表 %s"
+                  % (len(value["items"]), value["discovery"], value["children"]))
             if args.show_items:
                 for signature, (state, evidence) in sorted(value["items"].items()):
                     print("    %-70s %s %s" % (signature[:70], state, evidence))

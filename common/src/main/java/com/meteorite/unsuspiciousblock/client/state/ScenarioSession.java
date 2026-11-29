@@ -3,12 +3,10 @@ package com.meteorite.unsuspiciousblock.client.state;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation.Witness;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RecommendationSolver.Outcome;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
@@ -54,12 +52,15 @@ public final class ScenarioSession {
     private record Pending(long id, ScenarioSelection selection, long started) {
     }
 
+    private record ReceivedResult(long requestId, CatalogTableDto table) {
+    }
+
     private State state = new State();
 
     private static final class State {
         private final Map<ResourceLocation, CatalogTableDto> TABLES = new LinkedHashMap<>();
         private final Map<ResourceLocation, SimulationPreferenceStore.Selection> SELECTIONS = new HashMap<>();
-        private final Map<String, CatalogTableDto> RESULTS = new LinkedHashMap<>();
+        private final Map<String, ReceivedResult> RESULTS = new LinkedHashMap<>();
         private final Map<String, Pending> PENDING = new HashMap<>();
         private final Map<String, String> FAILURES = new LinkedHashMap<>();
         private final Map<ResourceLocation, CacheQuery> CACHE_QUERIES = new LinkedHashMap<>();
@@ -464,12 +465,13 @@ public final class ScenarioSession {
      */
     public String status(ResourceLocation table, String input) {
         String key = keyOf(table, input);
-        if (result(table, input) != null) {
-            return "cached";
-        }
         Pending start = state.PENDING.get(key);
         if (start != null) {
             return clock.getAsLong() - start.started() <= 120_000 ? "pending" : "failed";
+        }
+        var measured = result(table, input);
+        if (measured != null && measured.evaluationStatus() == EvaluationStatus.COMPLETE) {
+            return "cached";
         }
         if (state.FAILURES.containsKey(key)) {
             return "failed";
@@ -504,9 +506,19 @@ public final class ScenarioSession {
         }
         String key = keyOf(table.id(), payload.inputKey());
         Pending pending = state.PENDING.get(key);
-        boolean completes = payload.simulation() && pending != null && pending.id() == payload.requestId();
-        state.RESULTS.put(key, payload.table());
-        boolean structureChanged = mergeStructure(table, payload.table());
+        if (payload.simulation()) {
+            if (pending == null || pending.id() != payload.requestId()) return;
+        } else {
+            CacheQuery query = state.CACHE_QUERIES.get(table.id());
+            if (query == null || query.id() != payload.requestId() || !query.input().equals(payload.inputKey())
+                    || pending != null && pending.id() > query.id()) return;
+        }
+        boolean complete = payload.table().evaluationStatus() == EvaluationStatus.COMPLETE;
+        ReceivedResult previous = state.RESULTS.get(key);
+        if (previous != null && (previous.requestId() > payload.requestId()
+                || previous.requestId() == payload.requestId()
+                && (previous.table().evaluationStatus() == EvaluationStatus.COMPLETE || !complete))) return;
+        state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.table()));
         while (state.RESULTS.size() > 64) {
             String evicted = state.RESULTS.keySet().iterator().next();
             state.RESULTS.remove(evicted);
@@ -515,40 +527,14 @@ public final class ScenarioSession {
             if (evictedChoice != null && evicted.equals(keyOf(evictedTable, inputKey(evictedChoice))))
                 projectionChanged(evictedTable);
         }
-        if (completes) {
+        if (payload.simulation() && complete) {
             state.PENDING.remove(key);
             state.FAILURES.remove(key);
         }
         var selected = selection(table.id());
-        if (structureChanged || selected != null && inputKey(selected).equals(payload.inputKey()))
+        if (selected != null && inputKey(selected).equals(payload.inputKey()))
             projectionChanged(table.id());
         else presentationChanged(table.id());
-    }
-
-    private boolean mergeStructure(CatalogTableDto baseline, CatalogTableDto incoming) {
-        Map<LootResultSignature, CatalogTableDto.ItemEntry> items = new LinkedHashMap<>();
-        baseline.items().forEach(item -> items.put(item.signature(), item));
-        for (var item : incoming.items()) {
-            items.putIfAbsent(item.signature(), new CatalogTableDto.ItemEntry(
-                    item.id(), item.displayName(), item.tooltipHint(), Probability.unknown(UnknownReason.NOT_SIMULATED),
-                    item.signature(), item.acquisitionPaths(), item.origins(), List.of()));
-        }
-        Set<ScenarioBranch> branches = new LinkedHashSet<>(baseline.branches());
-        branches.addAll(incoming.branches());
-        Set<String> identified = new HashSet<>();
-        for (var branch : branches) {
-            if (!branch.injectionSource().isEmpty() && !branch.injectionSource().equals("observed")) {
-                identified.add(branch.kind() + "#" + branch.target());
-            }
-        }
-        branches.removeIf(branch -> branch.injectionSource().equals("observed")
-                && identified.contains(branch.kind() + "#" + branch.target()));
-        if (items.size() == baseline.items().size() && branches.equals(new LinkedHashSet<>(baseline.branches())))
-            return false;
-        state.TABLES.put(baseline.id(), new CatalogTableDto(baseline.id(), baseline.hash(), baseline.displayName(),
-                baseline.type(), baseline.evaluationStatus(), baseline.childTables(), List.copyOf(items.values()),
-                baseline.childProbabilities(), baseline.options(), List.copyOf(branches), baseline.possibleUnlisted()));
-        return true;
     }
 
     /**
@@ -580,7 +566,7 @@ public final class ScenarioSession {
     public @Nullable CatalogTableDto result(ResourceLocation id, String input) {
         var found = state.RESULTS.get(keyOf(id, input));
         if (found != null) {
-            return found;
+            return found.table();
         }
         var base = state.TABLES.get(id);
         return base != null && base.evaluationStatus() == EvaluationStatus.COMPLETE && isBaselineInput(base, input) ? base : null;

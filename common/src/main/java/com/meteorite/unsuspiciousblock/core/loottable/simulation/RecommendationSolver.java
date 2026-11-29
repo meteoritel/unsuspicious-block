@@ -4,7 +4,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import net.minecraft.util.Mth;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog.Candidate;
 import net.minecraft.resources.ResourceLocation;
@@ -283,9 +285,10 @@ public final class RecommendationSolver {
 
     private static boolean numericPath(LootAcquisitionPath path, float luck) {
         for (var spec : path.luckRequirements()) {
-            if (Math.max((int) Math.floor(spec.weight() + spec.quality() * luck), 0) == 0) return false;
-            if (Math.floor(Objects.requireNonNull(spec.rolls())) + Math.floor(Objects.requireNonNull(spec.bonusRolls()).floatValue() * luck) <= 0)
-                return false;
+            if (LootLuck.weight(spec.weight(), spec.quality(), luck) == 0) return false;
+            int base = Mth.floor(Objects.requireNonNull(spec.rolls()).floatValue());
+            int bonus = LootLuck.bonusRolls(Objects.requireNonNull(spec.bonusRolls()).floatValue(), luck);
+            if (LootLuck.rolls(base, bonus) == 0) return false;
         }
         return true;
     }

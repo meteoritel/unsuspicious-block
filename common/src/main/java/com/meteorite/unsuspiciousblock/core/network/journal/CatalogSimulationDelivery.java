@@ -32,7 +32,7 @@ public final class CatalogSimulationDelivery {
     public static void deliver(MinecraftServer server, SubmissionResult result) {
         for (var entry : result.requesters().entrySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
-            if (player == null) continue;
+            if (player == null || !ArchaeologyJournalServerCatalog.canReadProbability(player, result.tableId())) continue;
             var ticket = entry.getValue();
             switch (result.outcome()) {
                 case COMMITTED ->

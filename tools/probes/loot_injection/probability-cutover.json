@@ -1,0 +1,63 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/luck_distribution": {
+      "status": "COMPLETE",
+      "items": {"minecraft:apple": [0.4375, 0.4375]},
+      "evidence": {"minecraft:apple": {"kind": "Exact"}}
+    },
+    "usb_loot_probe:archaeology/exact_empty": {
+      "status": "COMPLETE",
+      "itemIds": []
+    },
+    "usb_loot_probe:archaeology/shared_random": {
+      "items": {"minecraft:iron_ingot": [0.25, 0.25], "minecraft:apple": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/independent_random": {
+      "items": {"minecraft:iron_ingot": [0.1875, 0.1875], "minecraft:apple": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/partial_random": {
+      "items": {"minecraft:iron_ingot": [0.25, 0.75], "minecraft:apple": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/sampling_budget": {
+      "items": {"minecraft:apple": [1, 1], "minecraft:gold_ingot": [1, 1]},
+      "evidence": {
+        "minecraft:apple": {"kind": "Exact"},
+        "minecraft:gold_ingot": {"kind": "Exact"}
+      }
+    },
+    "minecraft:chests/ancient_city": {
+      "items": {
+        "minecraft:silence_armor_trim_smithing_template": [0.0125, 0.0125]
+      },
+      "evidence": {
+        "minecraft:filled_map": {"kind": "Interval"}
+      }
+    }
+  },
+  "scenarios": {
+    "usb_loot_probe:archaeology/luck_distribution": {
+      "luck": 1,
+      "apple": 0.7037037037037037
+    }
+  },
+  "sampleCounts": {
+    "usb_loot_probe:archaeology/luck_distribution": 0,
+    "usb_loot_probe:archaeology/exact_empty": 0,
+    "usb_loot_probe:archaeology/shared_random": 0,
+    "usb_loot_probe:archaeology/independent_random": 0,
+    "usb_loot_probe:archaeology/partial_random": 0,
+    "usb_loot_probe:archaeology/sampling_budget": 0
+  },
+  "client": {
+    "usb_loot_probe:archaeology/shared_random": {
+      "search": "shared_random",
+      "items": {"minecraft:iron_ingot": {"state": "EXACT", "card": "25%"}}
+    },
+    "usb_loot_probe:archaeology/sampling_budget": {
+      "items": {"minecraft:apple": {"state": "EXACT", "card": "100%"}}
+    }
+  },
+  "worldDraws": {
+    "usb_loot_probe:archaeology/exact_empty": []
+  }
+}

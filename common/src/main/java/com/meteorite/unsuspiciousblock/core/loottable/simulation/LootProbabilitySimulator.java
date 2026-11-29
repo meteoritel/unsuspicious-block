@@ -14,9 +14,9 @@ public final class LootProbabilitySimulator {
      * {@code Unknown(SIMULATION_FAILED)} 而不是整表未知。
      */
     public record SimResult(ResourceLocation tableId, SimulationInput input,
-                            SimulationMeasurement measurement, boolean successful) {
+                            SimulationMeasurement measurement, boolean successful, boolean complete) {
         static SimResult failure(ResourceLocation tableId, SimulationInput input) {
-            return new SimResult(tableId, input, SimulationMeasurement.empty(), false);
+            return new SimResult(tableId, input, SimulationMeasurement.empty(), false, true);
         }
     }
 }

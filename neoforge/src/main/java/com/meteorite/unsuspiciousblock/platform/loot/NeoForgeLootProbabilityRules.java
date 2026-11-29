@@ -36,14 +36,16 @@ public final class NeoForgeLootProbabilityRules {
                 return;
             }
             var compiled = LootModifierCompiler.compile(server, id, modifier, baseConditions, conditions);
-            if (compiled != null) {
+            if (compiled != null && (compiled.isEmpty() || compiled.stream().anyMatch(rule ->
+                    rule.paths().stream().anyMatch(path -> path.operation() != Operation.UNKNOWN)))) {
                 rules.addAll(compiled);
                 return;
             }
             var integration = LootModifierCode.find(modifier.getClass()) == null ? null
                     : NeoForgeLootIntegrations.capture(server, id, modifier, conditions);
-            if (integration == null) rules.add(new LootModifierRule(id, conditions, Operation.UNKNOWN, 1, List.of(), null));
-            else rules.addAll(integration);
+            if (integration != null) rules.addAll(integration);
+            else if (compiled != null) rules.addAll(compiled);
+            else rules.add(new LootModifierRule(id, conditions, Operation.UNKNOWN, 1, List.of(), null));
         });
         return List.copyOf(rules);
     }

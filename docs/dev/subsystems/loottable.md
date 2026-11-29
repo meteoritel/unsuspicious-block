@@ -46,14 +46,19 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    Boot["服务端启动 / 重载"] --> Base["每表仅运行基准输入 (baseline + 默认工具 / 幸运 0 / 无附魔)"]
-    Base --> Low["LOW 队列 → 工作线程求值"]
+    Boot["服务端启动 / 重载"] --> Restore["建立目录并恢复有效缓存"]
+    Unlock["服务端解锁进度 / 已解锁进度恢复"] --> Low["共享基准队列"]
     Req["玩家切场景 / 改参数 — RequestScenarioSimulationPayload"] --> Handler["ScenarioSimulationHandler (限流 + ScenarioParams 校验)"]
     Handler --> Catalog["SimulationConstraintCatalog 逐项核验"]
     Catalog -->|"越权或代次过期"| Reject["返回 ScenarioRequestRejectedPayload"]
     Catalog -->|"命中缓存"| Hit["直接派生单表展示 DTO"]
     Catalog -->|"未命中缓存"| High["入 HIGH 队列，由 Worker 捕获规则并提交后台计算"]
-    High --> Reply["结果仅单播回请求者 (不写入共享目录)"]
+    High --> Exact["精确求值"]
+    Low --> Exact
+    Exact -->|"候选与数值完整"| Done["发布终态证据"]
+    Exact -->|"缺口可纯执行"| Sample["有界抽样补算"]
+    Exact -->|"保留可证范围"| Done
+    Sample --> Done
 ```
 
 ## 3. 关键类

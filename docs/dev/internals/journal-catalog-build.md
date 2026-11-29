@@ -12,11 +12,11 @@ flowchart TD
     Start["ensureLoaded(server)"] --> Build["buildGeneration(server) 在局部构建整代"]
     Build --> S1["复用本资源代次，编译并投影引用闭包"]
     S1 --> S2["展开当前 Loader 注入，为有效收录根表分配顶层分类"]
-    S2 --> S3["机制支持检查 → 约束目录规划 → 预算诊断"]
-    S3 --> S4["标记不可用表并计算每表 SHA-256 哈希"]
-    S4 --> S5["构造 CatalogGeneration — 恢复可用基准缓存与不可用展示 overlay"]
+    S2 --> S3["约束目录规划与预算诊断"]
+    S3 --> S4["计算每表 SHA-256 哈希"]
+    S4 --> S5["构造 CatalogGeneration，恢复有效基准缓存"]
     S5 --> Pub["绑定已生效配置和签名策略，原子发布目录"]
-    Pub --> Queue["未缓存基准输入入队 LOW 队列 (提交与排空广播均校验 generation)"]
+    Pub --> Queue["在线玩家已解锁表恢复基准需求"]
 ```
 
 ### 核心组件协同规则
@@ -46,7 +46,7 @@ flowchart TD
 - **`catalog status`**：显示队列状态与四种基准终态计数。失败原因见服务端模拟日志，机制不可用原因见目录构建日志。
 - **`catalog list`**：列出当前静态目录，使用常规名称解析。缺失翻译仍在目录加载结束时集中汇总。
 - **`unlock tables <all|table_id>`**：读取启动即完整的静态视图（`staticTables()`）；选择目标为必填项。
-- **`unlock items <all|table_id>`**：等待 worker 空闲及仍待计算的基准任务结束，再按展示视图解锁本表与后代的去重物品；共享子表只遍历一次。完成后有失败或机制未解析终态时，以当前发布候选执行。
+- **`unlock items <all|table_id>`**：按当前展示视图解锁本表与后代的去重物品。共享子表只遍历一次，后续求值发现的物品由实际发现或再次执行命令处理。
 - **`reset <all|table_id>`**：修改执行玩家的进度，发送全量状态，再清除相应日志。普通解锁使用增量状态同步。
 - **执行者**：玩家进度命令要求玩家源，控制台可用 `/execute as <player> run usb journal ...`；目录维护可直接由控制台执行。裸 `/usb` 根据已注册树生成用法导航。
 

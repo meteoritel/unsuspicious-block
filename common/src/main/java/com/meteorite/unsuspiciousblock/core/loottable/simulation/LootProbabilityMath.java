@@ -2,7 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 /** 一轮抽取的权重竞争与独立重复抽取的边际概率。 */
 final class LootProbabilityMath {
-    private static final int FLOAT_RANDOM_STEPS = 1 << 24;
+    static final int FLOAT_RANDOM_STEPS = 1 << 24;
     private static final double DOUBLE_RANDOM_STEPS = 0x1.0p53;
 
     private LootProbabilityMath() {}

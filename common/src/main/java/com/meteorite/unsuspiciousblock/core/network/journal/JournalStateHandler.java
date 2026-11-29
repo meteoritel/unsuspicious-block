@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSessionHolder;
@@ -23,6 +24,7 @@ public final class JournalStateHandler {
         ArchaeologyJournalState state = holder.unsuspiciousblock$getArchaeologyJournalState();
         Set<ResourceLocation> dirty = state.drainDirtyTables();
         if (dirty.isEmpty()) return;
+        ArchaeologyJournalServerCatalog.demandBaseline(player, dirty);
         var session = sessions.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
         Kind kind = Kind.PROGRESS_CHANGE;
         session.progress().offer(kind, state.getRevision(), session.progressTickets().latest(),
@@ -36,6 +38,7 @@ public final class JournalStateHandler {
         ArchaeologyJournalState state = holder.unsuspiciousblock$getArchaeologyJournalState();
         var session = sessions.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
         state.drainDirtyTables();
+        ArchaeologyJournalServerCatalog.demandBaseline(player, state.getTables().keySet());
         CompoundTag document = state.writeDirtyTablesToTag(state.getTables().keySet());
         Kind kind = Kind.PROGRESS_BASELINE;
         session.progress().clear();

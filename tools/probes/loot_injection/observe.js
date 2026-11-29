@@ -1,3 +1,42 @@
+function lootProbePlayer() {
+    var fakePlayers = Probe.type('net.neoforged.neoforge.common.util.FakePlayerFactory');
+    return fakePlayers.getMinecraft(Probe.server().overworld());
+}
+
+Probe.lootInjectionUnlock = function (tableIds) {
+    var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    var holder = Probe.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder');
+    var player = lootProbePlayer();
+    var state = holder.getState(player);
+    var tables = new (Probe.type('java.util.ArrayList'))();
+    tableIds.forEach(function (tableId) {
+        var id = Probe.id(tableId);
+        state.unlockTable(id);
+        tables.add(id);
+    });
+    catalog.demandBaseline(player, tables);
+};
+
+Probe.lootInjectionScenario = function (tableId, luck, request) {
+    var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    var paramsType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams');
+    var id = Probe.id(tableId), server = Probe.server(), player = lootProbePlayer();
+    var context = catalog.simulationContext(server, id);
+    var params = new paramsType(luck, context.constraints().baselineParams().toolId(), Probe.type('java.util.Map').of());
+    var conditions = Probe.type('java.util.List').of();
+    if (request) {
+        var ticketType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker$SimulationTicket');
+        var ticket = new ticketType(1, context.generation(), context.tableHash());
+        return String(catalog.requestSimulation(player, id, context.tableHash(), conditions, params, ticket).outcome());
+    }
+    var status = catalog.cachedStatus(player, id, context.tableHash(), conditions, params, true);
+    if (!status.cached()) return null;
+    var apple = status.selected().table().items().stream().filter(function (item) {
+        return String(item.id()) === 'minecraft:apple';
+    }).findFirst().orElseThrow();
+    return {luck: luck, apple: Number(apple.probability().lowerBound())};
+};
+
 Probe.lootInjection = function (tableId) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var worker = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');

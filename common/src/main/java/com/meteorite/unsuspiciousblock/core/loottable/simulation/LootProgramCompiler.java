@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ToolEnchantmentCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
@@ -49,11 +50,8 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCondition;
 import net.minecraft.world.level.storage.loot.predicates.MatchTool;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
-import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
-import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -65,7 +63,6 @@ import java.util.function.UnaryOperator;
 final class LootProgramCompiler {
     private static final int MAX_DEPTH = 48;
     private static final int MAX_NODES = 4096;
-    private static final int MAX_FINITE_VALUES = 256;
 
     private final ServerLevel level;
     private final SimulationProfile profile;
@@ -155,23 +152,20 @@ final class LootProgramCompiler {
         LootPool pool = shape.pool();
         Gate gate = all(pool.conditions);
         if (gate.chance() == 0) return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
-        if (pool.getClass() != LootPool.class || !(pool.bonusRolls instanceof ConstantValue bonus)) {
+        if (pool.getClass() != LootPool.class) {
             return new LootProgram.Pool(gate, Map.of(1, 1.0), List.of(), List.of(), true);
         }
-        Map<Integer, Double> counts;
+        Map<Integer, Double> rolls;
         try {
-            counts = integers(pool.rolls);
+            rolls = LootNumberDistribution.rolls(pool.rolls, pool.bonusRolls, this.profile.luck());
         } catch (UnsupportedRule exception) {
             return new LootProgram.Pool(gate, Map.of(1, 1.0),
                     shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions), true);
         }
-        int extraRolls = Mth.floor(bonus.value() * this.profile.luck());
-        Map<Integer, Double> rolls = new HashMap<>();
-        counts.forEach((count, chance) -> rolls.merge(Math.max(0, count + extraRolls), chance, Double::sum));
         if (rolls.keySet().stream().allMatch(count -> count == 0)) {
             return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         }
-        return new LootProgram.Pool(gate, Map.copyOf(rolls),
+        return new LootProgram.Pool(gate, rolls,
                 shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions));
     }
 
@@ -188,7 +182,7 @@ final class LootProgramCompiler {
         }
         if (!(entry instanceof LootPoolSingletonContainer leaf))
             return new LootProgram.Entry(gate, LootProgram.Expansion.OPAQUE, List.of(), List.of());
-        int weight = Math.max(Mth.floor(leaf.weight + leaf.quality * this.profile.luck()), 0);
+        int weight = LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
         if (weight == 0) return new LootProgram.Entry(gate, LootProgram.Expansion.LEAF, List.of(), List.of());
         if (type == TagEntry.class && ((TagEntry) leaf).expand) {
             var tag = (TagEntry) leaf;
@@ -232,7 +226,7 @@ final class LootProgramCompiler {
             boolean add = count.add;
             Map<Integer, Double> values;
             try {
-                values = integers(count.value);
+                values = LootNumberDistribution.integers(count.value);
             } catch (UnsupportedRule exception) {
                 return new LootProgram.Function(gate, List.of(), false, Items.AIR);
             }
@@ -343,27 +337,8 @@ final class LootProgramCompiler {
         return Gate.OPAQUE;
     }
 
-    private static Map<Integer, Double> integers(NumberProvider provider) {
-        if (provider instanceof ConstantValue value) return Map.of(Mth.floor(value.value()), 1.0);
-        if (provider instanceof UniformGenerator uniform && uniform.min() instanceof ConstantValue min
-                && uniform.max() instanceof ConstantValue max) {
-            int first = Mth.floor(min.value());
-            int last = Math.max(Mth.floor(max.value()), first);
-            long size = (long) last - first + 1;
-            if (size > MAX_FINITE_VALUES) throw unsupported(provider);
-            Map<Integer, Double> distribution = new LinkedHashMap<>();
-            for (int i = 0; i < size; i++) distribution.put(first + i, 1.0 / size);
-            return Map.copyOf(distribution);
-        }
-        throw unsupported(provider);
-    }
-
     private void checkBudget(int depth) {
         if (depth > MAX_DEPTH || ++this.nodes > MAX_NODES) throw new UnsupportedRule("规则规模超出求值预算");
-    }
-
-    private static UnsupportedRule unsupported(Object rule) {
-        return new UnsupportedRule(rule.getClass().getName());
     }
 
     static final class UnsupportedRule extends RuntimeException {

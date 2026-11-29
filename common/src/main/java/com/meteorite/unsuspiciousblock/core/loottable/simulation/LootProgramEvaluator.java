@@ -28,8 +28,8 @@ import java.util.function.Predicate;
 
 /** 同时求所有观测的边际概率，按总权重合并候选组的随机状态。 */
 final class LootProgramEvaluator {
-    private static final int MAX_WEIGHT_STATES = 256;
     private static final int MAX_WORK = 262_144;
+    private static final int MAX_POOL_WEIGHT_WORK = MAX_WORK / 4;
     private static final Event RAW = new Event(null, null, true);
     private static final Event NONEMPTY = new Event(null, null, false);
     private static final TableUse DIRECT_STACK = new TableUse(List.of(), false, false, null);
@@ -200,7 +200,7 @@ final class LootProgramEvaluator {
             Vector perRoll;
             try {
                 perRoll = pool(pool, current);
-            } catch (StateLimit exceeded) {
+            } catch (WeightWorkLimit exceeded) {
                 perRoll = Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
             }
             Vector repeated = perRoll.map(value -> value.repeat(pool.rolls()));
@@ -215,10 +215,11 @@ final class LootProgramEvaluator {
     private Vector pool(LootProgram.Pool pool, TableUse use) {
         if (pool.opaque() && pool.entries().isEmpty()) return Vector.opaque(UnknownReason.UNSUPPORTED_EXECUTION);
         List<Expansion> groups = new ArrayList<>();
+        var weightWork = new WeightWork();
         UnknownReason reason = null;
         boolean fixed = true;
         for (var entry : pool.entries()) {
-            Expansion group = expand(entry, use);
+            Expansion group = expand(entry, use, weightWork);
             groups.add(group);
             if (group.reason() != null) reason = group.reason();
             fixed &= group.branches().size() == 1;
@@ -238,16 +239,18 @@ final class LootProgramEvaluator {
             }
             return total == 0 ? Vector.ZERO : hits.finish().scale(1.0 / total);
         }
+        Vector certainHits = equalCertainHits(groups, weightWork);
+        if (certainHits != null) return certainHits;
+
         Map<Long, Mass> states = Map.of(0L, new Mass(1, new Sum()));
         for (Expansion group : groups) {
             Map<Long, Mass> next = new LinkedHashMap<>();
             for (var state : states.entrySet()) {
                 Vector before = state.getValue().hits.finish();
                 for (Branch branch : group.branches()) {
-                    charge(before.size() + branch.hits().size() + 1);
+                    weightWork.charge(before.size() + branch.hits().size() + 1);
                     long weight = state.getKey() + branch.state().weight();
                     accumulate(next.computeIfAbsent(weight, ignored -> new Mass()), state.getValue().chance, before, branch);
-                    if (next.size() > MAX_WEIGHT_STATES) throw new StateLimit();
                 }
             }
             states = next;
@@ -259,7 +262,30 @@ final class LootProgramEvaluator {
         return hits.finish();
     }
 
-    private Expansion expand(LootProgram.Entry entry, TableUse use) {
+    private @Nullable Vector equalCertainHits(List<Expansion> groups, WeightWork weightWork) {
+        Vector outcome = null;
+        double nonempty = 0;
+        for (Expansion group : groups) {
+            double available = 0;
+            for (Branch branch : group.branches()) {
+                if (branch.chance() == 0 || branch.state().weight() == 0) continue;
+                Vector hits = branch.hits();
+                weightWork.charge(hits.size() + 1);
+                double mass = branch.chance() * branch.state().weight();
+                Bounds certain = new Bounds(mass, mass, null);
+                if (!hits.items().equals(Bounds.ZERO) || !hits.children().equals(Bounds.ZERO)
+                        || hits.events().values().stream().anyMatch(value -> !value.equals(certain))) return null;
+                if (outcome == null) outcome = hits.map(value -> Bounds.ONE);
+                else if (!outcome.events().keySet().equals(hits.events().keySet())) return null;
+                available += branch.chance();
+            }
+            nonempty = LootProbabilityMath.union(nonempty, available);
+        }
+        // 所有可选分支命中同一组观测，只有候选池为空会改变这些概率。
+        return outcome == null ? Vector.ZERO : outcome.scale(nonempty);
+    }
+
+    private Expansion expand(LootProgram.Entry entry, TableUse use, WeightWork weightWork) {
         charge(1);
         Gate gate = entry.gate();
         if (gate.chance() == 0) return new Expansion(List.of(Branch.FAILED), null);
@@ -287,7 +313,7 @@ final class LootProgramEvaluator {
                 inner = List.of(new Branch(new State(weight, true), 1, hits.finish()));
             }
             default -> {
-                var composite = composite(entry, use);
+                var composite = composite(entry, use, weightWork);
                 inner = composite.branches();
                 if (reason == null) reason = composite.reason();
             }
@@ -301,7 +327,7 @@ final class LootProgramEvaluator {
         return new Expansion(branches, reason);
     }
 
-    private Expansion composite(LootProgram.Entry entry, TableUse use) {
+    private Expansion composite(LootProgram.Entry entry, TableUse use, WeightWork weightWork) {
         boolean sequence = entry.mode() == LootProgram.Expansion.SEQUENCE;
         boolean alternatives = entry.mode() == LootProgram.Expansion.ALTERNATIVES;
         boolean forceSuccess = entry.mode() == LootProgram.Expansion.GROUP && entry.children().size() != 1;
@@ -313,18 +339,18 @@ final class LootProgramEvaluator {
             for (Branch branch : branches) {
                 State state = branch.state();
                 if (alternatives && state.success() || sequence && !state.success()) {
+                    weightWork.charge(branch.hits().size() + 1);
                     var mass = next.computeIfAbsent(state, ignored -> new Mass());
                     mass.chance += branch.chance();
                     mass.hits.add(branch.hits(), 1);
                     continue;
                 }
-                if (childBranches == null) childBranches = expand(child, use);
+                if (childBranches == null) childBranches = expand(child, use, weightWork);
                 if (childBranches.reason() != null) reason = childBranches.reason();
                 for (Branch outcome : childBranches.branches()) {
-                    charge(branch.hits().size() + outcome.hits().size() + 1);
+                    weightWork.charge(branch.hits().size() + outcome.hits().size() + 1);
                     var combined = new State(state.weight() + outcome.state().weight(), outcome.state().success());
                     accumulate(next.computeIfAbsent(combined, ignored -> new Mass()), branch.chance(), branch.hits(), outcome);
-                    if (next.size() > MAX_WEIGHT_STATES) throw new StateLimit();
                 }
             }
             branches = next.entrySet().stream().map(value -> new Branch(value.getKey(), value.getValue().chance,
@@ -669,5 +695,15 @@ final class LootProgramEvaluator {
 
     private static final class BudgetExceeded extends RuntimeException {}
 
-    private static final class StateLimit extends RuntimeException {}
+    private final class WeightWork {
+        private int remaining = MAX_POOL_WEIGHT_WORK;
+
+        void charge(int amount) {
+            if (amount > remaining) throw new WeightWorkLimit();
+            LootProgramEvaluator.this.charge(amount);
+            remaining -= amount;
+        }
+    }
+
+    private static final class WeightWorkLimit extends RuntimeException {}
 }

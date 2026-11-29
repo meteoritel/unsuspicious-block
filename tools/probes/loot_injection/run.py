@@ -62,8 +62,12 @@ def update_configuration(runtime, control, changes, previous):
         if updated == content:
             raise ProbeError(f'配置夹具未找到待替换文本: {path}')
         path.write_text(updated, encoding='utf-8')
-        current = wait_for(lambda: observe(control, change['expect']['tables']),
-                           lambda data: all(row['generation'] > previous for row in data.values()), timeout=75)
+        tables = change['expect']['tables']
+        first = next(iter(tables))
+        wait_for(lambda: control.evaluate(expression('lootInjection', first)),
+                 lambda row: row['generation'] > previous, timeout=75)
+        control.evaluate(expression('lootInjectionUnlock', list(tables)))
+        current = observe(control, tables)
         results.append({'tables': current})
         previous = max(row['generation'] for row in current.values())
     return results
@@ -73,9 +77,10 @@ def observe_client(runtime, expected, result):
     client = runtime.start('client')
     client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
     wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
-    runtime.console.command('op UsbProbe', 'execute as UsbProbe run usb journal unlock tables all',
-                            'execute as UsbProbe run usb journal unlock items all',
-                            'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
+    runtime.console.command('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
+    for table in expected:
+        runtime.console.command(f'execute as UsbProbe run usb journal unlock tables {table}',
+                                f'execute as UsbProbe run usb journal unlock items {table}')
     wait_for(lambda: client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
              lambda name: 'archaeology_journal' in name)
     record = dict(name='loot-injection-ui', phase='assert', actions=[], assertions=[], screenshots=[])
@@ -113,7 +118,9 @@ def profile(runtime, control, tables, seconds):
     runtime.console.command('usb journal catalog rebuild')
     table = next(iter(tables))
     wait_for(lambda: control.evaluate(expression('lootInjection', table)),
-             lambda row: row['generation'] > old and not row['busy'], timeout=150)
+             lambda row: row['generation'] > old, timeout=150)
+    control.evaluate(expression('lootInjectionUnlock', list(tables)))
+    observe(control, tables)
     saved = wait_for(lambda: set(directory.glob('*.sparkprofile')) - existing, bool, timeout=seconds + 30)
     after = control.evaluate(expression('lootInjectionTicks'))
     runtime.console.command('spark tps')
@@ -291,7 +298,32 @@ def main(argv=None):
             shutil.copytree(source, server / 'world/datapacks' / source.name)
         control = runtime.start('server', wait_for_tick=True)
         control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
+        if args.spark_cold:
+            result['sparkCold'] = save_cold_profile(runtime)
+        result['beforeUnlock'] = {table: control.evaluate(expression('lootInjection', table)) for table in tables}
+        if any(row['busy'] for row in result['beforeUnlock'].values()):
+            raise AssertionError('已有未解锁表的基准求值任务，见 result.json')
+        if 'scenarios' in expected:
+            for table, wanted in expected['scenarios'].items():
+                outcome = control.evaluate(expression('lootInjectionScenario', table, wanted['luck'], True))
+                if outcome != 'UNKNOWN_TABLE':
+                    raise AssertionError(f'未解锁表接受了场景请求 {table}: {outcome}')
+        control.evaluate(expression('lootInjectionUnlock', list(tables)))
         result['tables'] = observe(control, tables)
+        if 'sampleCounts' in expected:
+            server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
+            counts = re.findall(r'已完成战利品表 (\S+) 的输入模拟.*?samples=(\d+)', server_log)
+            result['sampleCounts'] = {table: int(count) for table, count in counts}
+        if 'scenarios' in expected:
+            result['scenarios'] = {}
+            for table, wanted in expected['scenarios'].items():
+                luck = wanted['luck']
+                outcome = control.evaluate(expression('lootInjectionScenario', table, luck, True))
+                if outcome != 'QUEUED':
+                    raise AssertionError(f'已解锁表的冷场景未入队 {table}: {outcome}')
+                result['scenarios'][table] = wait_for(
+                    lambda: control.evaluate(expression('lootInjectionScenario', table, luck, False)),
+                    lambda row: row is not None)
         if 'audit' in expected:
             rows = control.evaluate(expression('lootModifierAudit', {key: rule['type'] for key, rule in expected['audit'].items()}))
             result['audit'] = {row['id']: row for row in rows}
@@ -325,8 +357,6 @@ def main(argv=None):
                                                            max(row['generation'] for row in result['tables'].values()))
             if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
                 raise AssertionError('配置生效后的概率不匹配，见 result.json')
-        if args.spark_cold:
-            result['sparkCold'] = save_cold_profile(runtime)
         if args.spark_seconds:
             result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
         if args.native_map:
