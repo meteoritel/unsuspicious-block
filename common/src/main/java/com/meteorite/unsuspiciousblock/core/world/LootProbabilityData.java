@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.world;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulatedValue;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.FunctionObservationSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ObservedFunctionChain;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInputKey;
@@ -121,6 +122,8 @@ public final class LootProbabilityData extends SavedData {
 
     private static final String STATE_UNKNOWN = "unknown";
     private static final String STATE_MEASURED = "measured";
+    private static final String STATE_MODELED = "modeled";
+    private static final String TAG_REASON = "reason";
     private static final String TAG_STATE = "state";
     private static final String TAG_LOWER = "lower";
     private static final String TAG_UPPER = "upper";
@@ -322,8 +325,10 @@ public final class LootProbabilityData extends SavedData {
         String state = value.getString(TAG_STATE);
         try {
             return switch (state) {
-                case STATE_UNKNOWN -> SimulatedValue.Unknown.INSTANCE;
-                case STATE_MEASURED -> {
+                case STATE_UNKNOWN -> value.contains(TAG_REASON, Tag.TAG_STRING)
+                        ? new SimulatedValue.Unknown(UnknownReason.valueOf(value.getString(TAG_REASON)))
+                        : SimulatedValue.Unknown.INSTANCE;
+                case STATE_MEASURED, STATE_MODELED -> {
                     if (!value.contains(TAG_LOWER, Tag.TAG_DOUBLE)) {
                         yield null;
                     }
@@ -331,7 +336,7 @@ public final class LootProbabilityData extends SavedData {
                     OptionalDouble upper = value.contains(TAG_UPPER, Tag.TAG_DOUBLE)
                             ? OptionalDouble.of(value.getDouble(TAG_UPPER))
                             : OptionalDouble.empty();
-                    yield new SimulatedValue.Measured(lower, upper);
+                    yield new SimulatedValue.Measured(lower, upper, state.equals(STATE_MEASURED));
                 }
                 default -> null;
             };
@@ -446,9 +451,12 @@ public final class LootProbabilityData extends SavedData {
     private static CompoundTag writeSimulatedValue(SimulatedValue value) {
         CompoundTag tag = new CompoundTag();
         switch (value) {
-            case SimulatedValue.Unknown ignored -> tag.putString(TAG_STATE, STATE_UNKNOWN);
+            case SimulatedValue.Unknown unknown -> {
+                tag.putString(TAG_STATE, STATE_UNKNOWN);
+                tag.putString(TAG_REASON, unknown.reason().name());
+            }
             case SimulatedValue.Measured measured -> {
-                tag.putString(TAG_STATE, STATE_MEASURED);
+                tag.putString(TAG_STATE, measured.sampled() ? STATE_MEASURED : STATE_MODELED);
                 tag.putDouble(TAG_LOWER, measured.lower());
                 measured.upper().ifPresent(upper -> tag.putDouble(TAG_UPPER, upper));
             }

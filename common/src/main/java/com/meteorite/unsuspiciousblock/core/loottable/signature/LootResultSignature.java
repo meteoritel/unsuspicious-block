@@ -9,6 +9,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import org.jetbrains.annotations.Nullable;
 
@@ -39,7 +40,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
     // 构造严格组件签名；含实例态组件的物品按物品级签名收录
     public static LootResultSignature componentExact(ItemStack stack, SignatureExcludedComponents exclusions) {
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        DataComponentPatch patch = stack.getComponentsPatch();
+        DataComponentPatch patch = stableStack(stack).getComponentsPatch();
         if (patch.isEmpty()) {
             return plain(itemId);
         }
@@ -54,6 +55,17 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return patchData != null
                 ? new LootResultSignature(itemId, SignatureType.COMPONENT_EXACT, patchData)
                 : approximateItemOnly(itemId, "component_encode_failed");
+    }
+
+    // 地图 ID 和标记坐标跟随实例，物品名称和其余稳定组件仍参与匹配。
+    static ItemStack stableStack(ItemStack stack) {
+        if (!stack.is(Items.FILLED_MAP) || !stack.has(DataComponents.MAP_ID) && !stack.has(DataComponents.MAP_DECORATIONS)) {
+            return stack;
+        }
+        ItemStack stable = stack.copy();
+        stable.remove(DataComponents.MAP_ID);
+        stable.remove(DataComponents.MAP_DECORATIONS);
+        return stable;
     }
 
     // 构造近似回退签名

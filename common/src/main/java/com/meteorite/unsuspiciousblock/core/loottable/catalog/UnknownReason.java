@@ -15,5 +15,7 @@ public enum UnknownReason {
     /** 当前输入尚无测量，可处于未请求或排队计算状态。 */
     NOT_SIMULATED,
     /** 计算失败（模拟抛异常或注册表中没有该表）；不自动重试，等下次数据包重载。 */
-    SIMULATION_FAILED
+    SIMULATION_FAILED,
+    /** 当前规则含有未建模的操作，或超出求值预算。 */
+    UNSUPPORTED_EXECUTION
 }

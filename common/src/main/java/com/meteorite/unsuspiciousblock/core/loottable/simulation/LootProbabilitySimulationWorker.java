@@ -24,11 +24,13 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 战利品概率模拟主线程 tick 驱动器。
  * <p>
- * 抽样沿真实战利品表、条件和 Loader 修改器执行，它们访问正在运行的服务端世界，故在主线程推进。
+ * 主线程捕获生效规则并发布结果。后台执行已绑定场景的概率计划。
  * <p>
  * 改为在服务端每 tick 末尾（{@code END_SERVER_TICK}）由 {@link #tick(MinecraftServer)} 消费队列，
  * 每个 tick 按固定时间预算推进可续跑任务，复杂表会跨多个 tick 保留进度。
@@ -43,7 +45,7 @@ public final class LootProbabilitySimulationWorker {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /**
-     * 每 tick 用于模拟抽取的软时间预算；单次抽取本身无法被中断。
+     * 每 tick 用于准备和提交概率任务的时间预算。
      */
     private static final long TICK_BUDGET_NANOS = 15_000_000L;
 
@@ -87,6 +89,11 @@ public final class LootProbabilitySimulationWorker {
      * 每玩家在途请求计数——入队时加、完成时减；玩家退出时残留由上限自行收敛。
      */
     private final Map<UUID, Integer> playerInFlight = new HashMap<>();
+    private final ExecutorService computation = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "USB loot probability");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     private WorkItem current;
     private int pendingPlayerTasks;
@@ -110,6 +117,11 @@ public final class LootProbabilitySimulationWorker {
      * 销毁单例（服务端停止时调用）
      */
     public static void stop() {
+        LootProbabilitySimulationWorker worker = instance;
+        if (worker != null) {
+            worker.retire();
+            worker.computation.shutdownNow();
+        }
         instance = null;
         LOGGER.info("战利品概率模拟工作器已停止");
     }
@@ -235,6 +247,9 @@ public final class LootProbabilitySimulationWorker {
 
     /** 退役任务并返回尚未结束的玩家请求。 */
     public List<CatalogSimulationSubmission> retire() {
+        for (WorkItem item : this.enqueued.values()) {
+            if (item.job != null) item.job.cancel();
+        }
         List<CatalogSimulationSubmission> waiting = this.enqueued.values().stream()
                 .filter(item -> !item.requesters.isEmpty())
                 .map(item -> new CatalogSimulationSubmission(item.request, item.publication, item.requesters))
@@ -281,7 +296,7 @@ public final class LootProbabilitySimulationWorker {
             if (this.current == null) {
                 break;
             }
-            if (advanceCurrent(server, level, deadlineNanos)) {
+            if (advanceCurrent(server, level)) {
                 drainedGeneration = this.current.request.generation();
                 this.current = null;
             } else {
@@ -311,7 +326,7 @@ public final class LootProbabilitySimulationWorker {
     }
 
     // 返回 true 表示当前任务已经完成或失败，可继续消费预算内的下一任务。
-    private boolean advanceCurrent(MinecraftServer server, ServerLevel level, long deadlineNanos) {
+    private boolean advanceCurrent(MinecraftServer server, ServerLevel level) {
         WorkItem item = this.current;
         if (item.startedNanos == 0L) {
             item.startedNanos = System.nanoTime();
@@ -324,7 +339,7 @@ public final class LootProbabilitySimulationWorker {
                 item.job = new LootProbabilitySimulationJob(item.request.tableId(),
                         item.request.rawTable(), level, item.request.scenario(), item.request.input());
             }
-            if (!item.job.advance(deadlineNanos)) {
+            if (!item.job.advance(this.computation)) {
                 return false;
             }
             completedResult = item.job.result();

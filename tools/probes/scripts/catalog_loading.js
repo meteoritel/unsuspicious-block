@@ -19,27 +19,32 @@ Probe.fixtureCatalog = function(tables, structure) {
 
 Probe.catalogSnapshot = function(table) {
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var snapshot = catalog.readSnapshot(), payload = snapshot.payload(), rows = payload.catalog().iterator();
-    var id = this.id(table), measured = null;
-    while (rows.hasNext()) {
-        var row = rows.next();
-        if (row.id().equals(id)) measured = row.simulationCount();
+    var display = catalog.displayTables(), row = display.get(this.id(table));
+    var roots = this.type('java.util.LinkedHashMap');
+    var categories = new roots(), rootIds = catalog.rootTableIds().iterator();
+    while (rootIds.hasNext()) {
+        var root = rootIds.next();
+        categories.put(root, catalog.catalogCategory(root));
     }
-    return {generation: Number(snapshot.generation()), measured: measured,
-            fixtures: this.fixtureCatalog(payload.catalog(), payload.structure()), busy: this.catalogProgress(table).busy};
+    return {generation: Number(catalog.currentGenerationId()), measured: row === null ? null : Number(row.simulationCount()),
+            fixtures: this.fixtureCatalog(display.values(), {rootCategories: function() { return categories; }}),
+            busy: this.catalogProgress(table).busy};
 };
 
 Probe.rebuildColdCatalog = function() {
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    if (!catalog.rebuildWithoutCache(this.server())) throw new Error('目录重建失败');
+    var previous = Number(catalog.currentGenerationId());
+    this.command('usb journal catalog rebuild');
+    if (Number(catalog.currentGenerationId()) === previous) throw new Error('目录重建失败');
     return Number(catalog.currentGenerationId());
 };
 
 Probe.catalogProgress = function(table) {
     var worker = this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker').get();
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    var display = catalog.displayTable(this.id(table));
     return {generation: Number(catalog.currentGenerationId()), busy: worker.isBusy(),
-            measured: catalog.simulatedTables().containsKey(this.id(table))};
+            measured: display !== null && Number(display.simulationCount()) > 0};
 };
 
 Probe.catalogView = function(table) {

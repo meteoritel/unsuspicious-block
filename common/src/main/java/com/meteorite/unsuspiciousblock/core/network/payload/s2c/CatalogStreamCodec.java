@@ -329,7 +329,7 @@ final class CatalogStreamCodec {
             }
             case Probability.Unreachable ignored -> buf.writeByte(1);
             case Probability.Measured measured -> {
-                buf.writeByte(2);
+                buf.writeByte(measured.sampled() ? 2 : 4);
                 buf.writeDouble(measured.lower());
                 buf.writeBoolean(measured.upper().isPresent());
                 measured.upper().ifPresent(buf::writeDouble);
@@ -342,16 +342,17 @@ final class CatalogStreamCodec {
     }
 
     static Probability readProbability(RegistryFriendlyByteBuf buf) {
-        return switch (buf.readByte()) {
+        int kind = buf.readByte();
+        return switch (kind) {
             case 0 -> Probability.unknown(buf.readEnum(UnknownReason.class));
             case 1 -> Probability.unreachable();
             case 3 -> Probability.needsCondition(readPathHints(buf));
             default -> {
                 double lower = buf.readDouble();
                 if (!buf.readBoolean()) {
-                    yield Probability.measured(lower);
+                    yield new Probability.Measured(lower, OptionalDouble.empty(), kind != 4);
                 }
-                yield Probability.measuredRange(lower, buf.readDouble());
+                yield new Probability.Measured(lower, OptionalDouble.of(buf.readDouble()), kind != 4);
             }
         };
     }

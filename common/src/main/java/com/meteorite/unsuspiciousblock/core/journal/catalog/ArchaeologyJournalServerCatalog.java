@@ -112,7 +112,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v30";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v31";
 
     /**
      * 唯一发布点：整代目录状态一次成型后整体替换。
@@ -196,7 +196,7 @@ public final class ArchaeologyJournalServerCatalog {
             ResourceManager manager = server.getResourceManager();
             LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager,
                     registries.getKeys(Registries.LOOT_TABLE));
-            List<InjectionEdge> injectionEdges = Services.PLATFORM.activeLootTableInjections().stream()
+            List<InjectionEdge> injectionEdges = Services.PLATFORM.activeLootTableInjections(server).stream()
                     .filter(edge -> sources.tableIds().contains(edge.source()) && sources.tableIds().contains(edge.target()))
                     .toList();
             LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, RuntimeLootLinks.syntheticEdges(injectionEdges));
@@ -1072,7 +1072,7 @@ public final class ArchaeologyJournalServerCatalog {
         Set<ResourceLocation> enchantments = new HashSet<>();
         if (compiled != null) enchantments.addAll(compiled.referencedEnchantments());
         for (InjectionEdge edge : resources.injectionEdges()) {
-            if (edge.source().equals(table)) enchantments.add(edge.gate().enchantmentId());
+            if (edge.source().equals(table) && edge.gate() != null) enchantments.add(edge.gate().enchantmentId());
         }
         return enchantments;
     }

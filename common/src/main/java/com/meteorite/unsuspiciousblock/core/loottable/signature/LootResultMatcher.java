@@ -1,9 +1,11 @@
 package com.meteorite.unsuspiciousblock.core.loottable.signature;
 
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootSimulationMetrics;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -38,6 +40,9 @@ public final class LootResultMatcher {
     @Nullable
     public static LootResultSignature resolve(ItemStack stack, CandidateIndex candidates,
                                                Function<LootResultSignature, ItemStack> previewStackProvider) {
+        if (stack.is(Items.FILLED_MAP)) {
+            return resolveGroups(stack, candidates.fallback, candidates.maps, previewStackProvider);
+        }
         List<LootResultSignature> exact = stack.isEmpty() || candidates.exactByHash.isEmpty()
                 ? List.of()
                 : candidates.exactByHash.getOrDefault(ItemStack.hashItemAndComponents(stack), List.of());
@@ -116,7 +121,8 @@ public final class LootResultMatcher {
     private static boolean matchesExactComponents(ItemStack stack, LootResultSignature signature,
                                                   Function<LootResultSignature, ItemStack> previewStackProvider) {
         ItemStack preview = previewStackProvider.apply(signature);
-        return !preview.isEmpty() && ItemStack.isSameItemSameComponents(stack, preview);
+        ItemStack comparable = preview.has(DataComponents.MAP_ID) ? stack : LootResultSignature.stableStack(stack);
+        return !preview.isEmpty() && ItemStack.isSameItemSameComponents(comparable, preview);
     }
 
     private static int priority(LootResultSignature signature) {
@@ -132,6 +138,7 @@ public final class LootResultMatcher {
     public static final class CandidateIndex {
         private final Map<Integer, List<LootResultSignature>> exactByHash = new HashMap<>();
         private final List<LootResultSignature> fallback = new ArrayList<>();
+        private final List<LootResultSignature> maps = new ArrayList<>();
 
         // 精确索引必须基于原匹配器实际使用的预览组件，保留 codec 解码/校验后的语义。
         // 同哈希候选全部保留，查询时逐个比较；提供者返回的缓存预览在本索引存活期内不得修改。
@@ -140,6 +147,7 @@ public final class LootResultMatcher {
             if (signature.type() == LootResultSignature.SignatureType.COMPONENT_EXACT) {
                 ItemStack preview = previewStackProvider.apply(signature);
                 if (!preview.isEmpty()) {
+                    if (preview.is(Items.FILLED_MAP)) this.maps.add(signature);
                     this.exactByHash.computeIfAbsent(ItemStack.hashItemAndComponents(preview),
                             ignored -> new ArrayList<>()).add(signature);
                 }

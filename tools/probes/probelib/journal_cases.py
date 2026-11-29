@@ -272,11 +272,14 @@ def simulation_reload(case):
     case.equal('重载后合法输入仍完成', result['measured'], 10000)
     offset = normal['generation'] - current['generation']
     replay_samples = 10001
-    observe_samples = lambda: case.client.evaluate(f'Probe.simulationState({table}).measured')
-    case.action('client', f'Probe.replaySimulation({table},{offset},{replay_samples})')
-    case.check('stale-samples', observe_samples(), 10000)
-    case.action('client', f'Probe.replaySimulation({table},0,{replay_samples})')
-    case.check('current-samples', observe_samples(), replay_samples)
+    replayed = case.action('client', f'''(function() {{
+        Probe.replaySimulation({table},{offset},{replay_samples});
+        var stale = Probe.simulationState({table}).measured;
+        Probe.replaySimulation({table},0,{replay_samples});
+        return {{stale: stale, current: Probe.simulationState({table}).measured}};
+    }})()''')
+    case.check('stale-samples', replayed['stale'], 10000)
+    case.check('current-samples', replayed['current'], replay_samples)
     select_probe_table(case)
     case.click('journal/tab/scenario')
     case.screenshot('after-reload')
@@ -307,13 +310,22 @@ def journal_catalog_loading(case):
     case.equal('显示静态候选与待计算状态', {item['id']: item['state'] for item in pending['items']},
                {'minecraft:iron_ingot': 'NOT_SIMULATED', 'minecraft:diamond': 'NOT_SIMULATED'})
     welcome = case.stable_layout()
+    if any(node['key'] == 'journal/search' and node['visible'] for node in welcome['nodes']):
+        case.click('journal/search-toggle')
+        welcome = case.stable_layout()
+    if any(node['key'] == 'journal/directory-back' and node['visible'] for node in welcome['nodes']):
+        case.click('journal/directory-back')
+        welcome = case.stable_layout()
     case.equal('欢迎页和分类同时可浏览',
                any(node['key'] == 'journal/welcome' for node in welcome['nodes'])
                and any(node['key'].startswith('category/') for node in welcome['nodes']), True)
     case.screenshot('catalog-before-measurement')
     select_probe_table(case)
     open_log_list(case)
-    case.click('log/' + taken['logs'][-1]['id'])
+    log_key = 'log/' + taken['logs'][-1]['id']
+    wait_for(lambda: case.client.evaluate('Probe.layout()'),
+             lambda layout: any(node['key'] == log_key and node['visible'] for node in layout['nodes']))
+    case.click(log_key)
 
     ready = case.expect('抽样后当前表概率单独回填', query,
                         lambda value: value and value['measured'] > 0,

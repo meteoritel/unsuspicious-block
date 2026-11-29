@@ -606,11 +606,9 @@ public final class LootFunctionHandlers {
             NumberProvider value = reflectField(function, "value");
             if (value instanceof ConstantValue(float value1)) {
                 Boolean add = reflectField(function, "add");
-                if (Boolean.TRUE.equals(add)) {
-                    previewStack.grow(Math.round(value1));
-                } else {
-                    previewStack.setCount(Math.round(value1));
-                }
+                int count = Mth.floor(value1) + (Boolean.TRUE.equals(add) ? previewStack.getCount() : 0);
+                // 预览栈保留物品身份，实际数量是否归零由概率引擎求值。
+                previewStack.setCount(Math.max(1, count));
                 return new FunctionPreviewResult.Applied(previewStack);
             }
             return new FunctionPreviewResult.NeedsContext(description.semantics().failureUncertainty());

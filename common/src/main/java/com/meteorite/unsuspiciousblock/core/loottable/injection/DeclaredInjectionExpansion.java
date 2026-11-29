@@ -94,7 +94,8 @@ public final class DeclaredInjectionExpansion {
         Map<InjectionEdge, List<LootConditionInfo>> gates = new LinkedHashMap<>();
         for (InjectionEdge edge : edges) {
             if (tables.containsKey(edge.source()) && tables.containsKey(edge.target()))
-                gates.put(edge, SimulationConstraintCatalog.describeGate(edge.gate(), registries));
+                gates.put(edge, edge.gate() == null ? List.of()
+                        : SimulationConstraintCatalog.describeGate(edge.gate(), registries));
         }
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
         tables.forEach((id, raw) -> {
@@ -131,7 +132,8 @@ public final class DeclaredInjectionExpansion {
             if (!edge.source().equals(source) || stack.contains(edge.target())) continue;
             ResourceLocation child = firstChild == null ? edge.target() : firstChild;
             List<LootConditionInfo> conditions = CatalogProjection.mergeConditions(inherited, entry.getValue());
-            TableDefinition target = merge(tables.get(edge.target()), direct.getOrDefault(edge.target(), List.of()));
+            TableDefinition target = edge.gate() == null ? tables.get(edge.target())
+                    : merge(tables.get(edge.target()), direct.getOrDefault(edge.target(), List.of()));
             List<ItemDefinition> items = target.items().stream().map(item -> withPaths(item,
                     item.acquisitionPaths().stream().map(path -> new LootAcquisitionPath(child,
                             path.sourceItemTag(), path.entryConditions(),
@@ -139,7 +141,9 @@ public final class DeclaredInjectionExpansion {
                             path.functionUncertainty(), path.luckAffected(), path.luckGate(),
                             path.luckRequirements(), path.functions())).toList())).toList();
             result.add(new ExpandedContribution(parent, edge.owner(), edge.mode(), child, items, conditions));
-            expandChildren(parent, edge.target(), child, conditions, tables, direct, gates, stack, result);
+            if (edge.gate() != null) {
+                expandChildren(parent, edge.target(), child, conditions, tables, direct, gates, stack, result);
+            }
         }
         stack.remove(source);
     }

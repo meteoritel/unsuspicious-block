@@ -418,8 +418,9 @@ def merchant_trade_pool(case):
 
 def _verify_catalog_rebuild_failure(case, generation_expression):
     query = 'Probe.archCatalogState()'
-    healthy = case.expect('基准测量已缓存', lambda: case.server.evaluate(query), lambda state: state['cached'],
-                          expected={'cached': True})
+    healthy = case.expect('基准测量已缓存', lambda: case.server.evaluate(query),
+                          lambda state: state['cached'] and not state['busy'],
+                          expected={'cached': True, 'busy': False})
     failure = case.runtime.directory / 'server/world/datapacks/usb_probe/data/usb_probe/journal_categories/too_long.json'
     # 分类仍能读入，但目录 wire codec 会拒绝超过 writeUtf 长度的文本。
     write_json(failure, {'fallback': 'x' * 32768})

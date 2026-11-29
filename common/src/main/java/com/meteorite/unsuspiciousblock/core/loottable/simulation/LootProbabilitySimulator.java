@@ -11,7 +11,7 @@ import net.minecraft.server.level.ServerLevel;
  * 抽样次数不再是这里的全局常量：它随 {@link SimulationInput} 一起进来（决策 38/39），
  * 因此同一个参数组合可以有不同的精度，且两种精度共用同一份缓存结构。
  * <p>
- * 抽样使用任务内随机源。Loot 参数填充与函数执行仍会访问服务端世界，因此在主线程顺序推进。
+ * 调用端使用当前的已加载规则捕获场景，求值只读取捕获结果。
  */
 public final class LootProbabilitySimulator {
     private LootProbabilitySimulator() {
@@ -20,13 +20,13 @@ public final class LootProbabilitySimulator {
     /**
      * 对单个输入执行完整模拟——仅供同步回退与命令路径使用；正常路径走 worker 分片。
      * <p>
-     * 战利品参数填充与函数可能访问服务端世界，调用方在服务器主线程执行本方法。
+     * 调用方在服务器主线程捕获场景，并通过与后台相同的求值入口执行。
      */
     public static SimResult simulateOne(ResourceLocation tableId, TableDefinition rawTable,
                                         ServerLevel level, SimulationInput input,
                                         SimulationScenario scenario) {
         LootProbabilitySimulationJob job = new LootProbabilitySimulationJob(tableId, rawTable, level, scenario, input);
-        job.advance(Long.MAX_VALUE);
+        job.advance(Runnable::run);
         return job.result();
     }
 

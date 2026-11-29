@@ -117,7 +117,7 @@ def gradle(root: Path, arguments: list[str], log: Path):
 
 class Runtime:
     def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
-                 loot_profile=None, compatibility_jar=None):
+                 loot_profile=None, compatibility_jar=None, neoforge_version=None):
         self.root, self.directory, self.config = root, directory, config
         self.needs = needs
         self.processes = {}
@@ -131,6 +131,7 @@ class Runtime:
         self.recipe_cards = recipe_cards
         self.compatibility_jar = compatibility_jar
         self.loot_profile = loot_profile
+        self.neoforge_version = neoforge_version
         self.recipe_card_artifact = None
 
     def prepare(self, artifact: Path, recipe_card_artifact: Path | None = None):
@@ -153,15 +154,17 @@ class Runtime:
 
         runtime = self.root / 'tools/probes/runtime'
         launch_dir = self.directory / 'launch'
+        launch_version = self.neoforge_version or host['neoforge']
         runtime_args = ['-p', str(runtime), f'-Pprobe_sides={",".join(self.needs.sides)}',
+                        f'-Pprobe_neoforge_version={launch_version}',
                         f'-Pprobe_launch_dir={launch_dir}']
         if self.recipe_cards is not None:
             runtime_args.append('-Pinclude_recipe_cards=true')
         runtime_args.append('prepareProbeRuntime')
         gradle(self.root, runtime_args, self.directory / 'prepare.log')
         self.launch = json.loads((launch_dir / 'launch.json').read_text(encoding='utf-8'))
-        if (host['minecraft'], host['neoforge']) != (self.launch['minecraft'], self.launch['neoforge']):
-            raise ProbeError('发布物 manifest 与运行 Loader 不一致')
+        if (host['minecraft'], launch_version) != (self.launch['minecraft'], self.launch['neoforge']):
+            raise ProbeError('当前探针启动材料的 Minecraft 或 NeoForge 版本不符')
         if self.recipe_cards is not None and self.launch.get('jei') != self.recipe_card_artifact['jei']:
             raise ProbeError('探针启动面未包含与工具匹配的 JEI runtime')
         # 独立工程无需宿主输出；意外接入源码时提前拒绝。

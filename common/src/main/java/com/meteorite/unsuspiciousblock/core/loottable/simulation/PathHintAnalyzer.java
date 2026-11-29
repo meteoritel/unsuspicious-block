@@ -58,7 +58,7 @@ public final class PathHintAnalyzer {
         if (baseline instanceof Probability.NeedsCondition) {
             return baseline;
         }
-        if (baseline instanceof Probability.Measured measured && measured.lower() > 0.0) {
+        if (baseline instanceof Probability.Measured measured && measured.upperBound() > 0.0) {
             return baseline;
         }
         if (baseline instanceof Probability.Unreachable) {
@@ -109,7 +109,7 @@ public final class PathHintAnalyzer {
      * 与物品用同一条规则派生，也让"调好条件后它变成数字"这件事不需要另一套逻辑。
      */
     public static Probability deriveEntryDisplay(Probability measured, List<PathHint> hints) {
-        if (measured instanceof Probability.Measured value && value.lower() > 0.0) {
+        if (measured instanceof Probability.Measured value && value.upperBound() > 0.0) {
             return measured;
         }
         if (measured instanceof Probability.Unreachable) {

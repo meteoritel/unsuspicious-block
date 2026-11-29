@@ -76,7 +76,7 @@ public final class ProbabilityFormat {
             case Probability.Measured measured -> measured.upper().isPresent()
                     ? Component.literal(formatBound(measured.lower()) + "-"
                     + formatBound(measured.upper().getAsDouble()))
-                    : measured.lower() == 0.0
+                    : measured.isZeroHit()
                     ? Component.translatable(KEY_PREFIX + "probability_miss")
                     : Component.literal(formatFraction(measured.lower()));
         };
@@ -101,6 +101,7 @@ public final class ProbabilityFormat {
             case UNPARSED -> KEY_PREFIX + "unknown_reason.unparsed";
             case NOT_SIMULATED -> KEY_PREFIX + "unknown_reason.not_simulated";
             case SIMULATION_FAILED -> KEY_PREFIX + "unknown_reason.simulation_failed";
+            case UNSUPPORTED_EXECUTION -> KEY_PREFIX + "unknown_reason.unsupported_execution";
         });
     }
 

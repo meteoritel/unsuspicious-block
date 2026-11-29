@@ -205,10 +205,12 @@ Probe.graphProjection = function(path) {
     var Map = this.type('java.util.Map');
     var Set = this.type('java.util.Set');
     var id = this.id(path);
-    var snapshot = Snapshot.capture(server.getResourceManager());
+    var lootTables = this.type('net.minecraft.core.registries.Registries').LOOT_TABLE;
+    var snapshot = Snapshot.capture(server.getResourceManager(), server.reloadableRegistries().getKeys(lootTables));
     var graph = Graph.build(snapshot, Map.of());
-    var compiled = new Compiler(registries).compile(snapshot, graph.descendantsInclusive(id));
-    return function() { return new Projector(graph, compiled, Set.of(), registries).project(id); };
+    var compiled = new Compiler(registries, snapshot).compile(graph.descendantsInclusive(id));
+    var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents');
+    return function() { return new Projector(compiled, Set.of(), registries, null, exclusions.EMPTY).project(id); };
 };
 
 Probe.graphFacts = function(result) {
@@ -251,22 +253,15 @@ Probe.archLedgerExpired = function() {
 };
 
 Probe.archCatalogState = function() {
-    var server = this.server();
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var resource = this.id('usb_probe:archaeology/architecture_ordered');
-    var cache = this.type('com.meteorite.unsuspiciousblock.core.world.LootProbabilityData').get(server.overworld());
     var snapshot = catalog.readSnapshot();
-    var rows = snapshot.payload().catalog().iterator();
-    var cached = false;
-    while (rows.hasNext()) {
-        var row = rows.next();
-        if (row.id().equals(resource)) {
-            cached = !cache.needsResimulation(resource, row.hash());
-            break;
-        }
-    }
-    return {generation: Number(snapshot.generation()), hash: String(snapshot.hash()),
-            canExecute: catalog.canExecute(server), failed: catalog.hasRebuildFailed(), cached: cached};
+    var table = catalog.displayTable(resource);
+    var cached = table !== null && Number(table.simulationCount()) > 0;
+    var worker = this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
+    return {generation: Number(snapshot.identity().generation()), hash: String(snapshot.identity().hash()),
+            canExecute: catalog.canExecute(this.server()), failed: catalog.hasRebuildFailed(), cached: cached,
+            busy: worker.get().isBusy()};
 };
 
 Probe.archWriteLegacyState = function(folder) {

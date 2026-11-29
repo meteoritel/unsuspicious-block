@@ -7,10 +7,12 @@ file('../../../gradle.properties').withInputStream { host.load(it) }
 java.toolchain.languageVersion = JavaLanguageVersion.of(host.java_version as int)
 
 repositories {
+    mavenCentral()
     maven { url = 'https://maven.blamejared.com' }
 }
 
 def includeRecipeCards = providers.gradleProperty('include_recipe_cards').orElse('false').get().toBoolean()
+def probeNeoForge = providers.gradleProperty('probe_neoforge_version').orElse(host.neoforge_version).get()
 def probeJei
 if (includeRecipeCards) {
     probeJei = configurations.detachedConfiguration(
@@ -18,7 +20,7 @@ if (includeRecipeCards) {
     probeJei.transitive = false
 }
 neoForge {
-    version = host.neoforge_version
+    version = probeNeoForge
     runs {
         client { client() }
         server { server(); programArgument 'nogui' }
@@ -36,7 +38,7 @@ tasks.register('prepareProbeRuntime') {
         def directory = layout.buildDirectory.dir('moddev').get().asFile
         def output = probeLaunchDir.isPresent() ? file(probeLaunchDir.get()) : layout.buildDirectory.get().asFile
         def result = [java: launcher.absolutePath, minecraft: host.minecraft_version,
-                      neoforge: host.neoforge_version, jei: includeRecipeCards ? host.jei_version : null]
+                      neoforge: probeNeoForge, jei: includeRecipeCards ? host.jei_version : null]
         if (probeJei != null) result.jeiJar = probeJei.singleFile.absolutePath
         probeSides.each { side ->
             def arguments = ['Classpath', 'VmArgs', 'ProgramArgs'].collect { "${side}Run${it}.txt".toString() }

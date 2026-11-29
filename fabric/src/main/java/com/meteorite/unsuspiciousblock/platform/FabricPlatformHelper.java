@@ -1,9 +1,14 @@
 package com.meteorite.unsuspiciousblock.platform;
 
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.platform.loot.FabricLootInjectionDescriptions;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -21,6 +26,15 @@ public class FabricPlatformHelper implements IPlatformHelper {
     public List<DeclaredLootInjection> describeLootInjections(
             ResourceLocation table) {
         return FabricLootInjectionDescriptions.describe(table);
+    }
+
+    @Override
+    public List<LootModifierRule> lootSimulationModifiers(MinecraftServer server, ResourceLocation root) {
+        return FabricLootInjectionDescriptions.describe(root).stream()
+                .filter(injection -> injection.mode().equals("replace"))
+                .map(injection -> new LootModifierRule(root, List.of(), Operation.REPLACE, injection.chance(),
+                        List.of(new ItemStack(BuiltInRegistries.ITEM.get(injection.item()))), null))
+                .toList();
     }
 
     @Override

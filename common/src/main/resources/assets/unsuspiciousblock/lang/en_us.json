@@ -733,6 +733,7 @@
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.unparsed": "Rule not parsed: this table uses a mechanism this mod cannot simulate",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.not_simulated": "Not computed yet",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.simulation_failed": "Computation failed; will retry after the next data pack reload",
+  "screen.unsuspiciousblock.archaeology_journal.unknown_reason.unsupported_execution": "The current rules are outside the probability evaluator's coverage",
   "screen.unsuspiciousblock.archaeology_journal.path_hint.luck": "Luck bonus",
   "screen.unsuspiciousblock.archaeology_journal.path_hint.luck_detail": "%s",
   "screen.unsuspiciousblock.archaeology_journal.path_hint.luck_at_least": "luck ≥ %s",

@@ -772,7 +772,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                     + JournalLayout.CATALOG_X_OFFSET;
             int backY = this.bookLayout.leftPageY() + JournalLayout.TOOLBAR_Y;
             Component backLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.category.back");
-            this.registerWidget(JournalControls.iconButton(
+            var directoryBack = JournalControls.iconButton(
                     backX, backY, JournalLayout.SEARCH_ICON_SIZE, UiAtlas.Icon.BACK,
                     backLabel.copy().withStyle(TooltipBuilder.BODY),
                     () -> {
@@ -787,7 +787,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
                         }
                         this.viewModel.showCategoryHome();
                         rebuildWidgets();
-                    }));
+                    });
+            directoryBack.setLayoutKey("journal/directory-back");
+            this.registerWidget(directoryBack);
         }
 
         boolean isNewCatalogPanel = this.catalogPanel == null;

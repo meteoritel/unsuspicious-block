@@ -77,35 +77,27 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 scenario=baseline|luck=0.00|tool=minecraft:diamond_pickaxe|ench=|n=10000
 ```
 
-### 3.1 模拟引擎 (`LootProbabilitySimulator`)
+### 3.1 概率求值引擎 (`LootProbabilitySimulator`)
 
-单个模拟任务 `LootProbabilitySimulationJob` 对一组 `(tableId, scenario, input)` 执行抽取并累积原始计数：
+`LootProbabilitySimulationJob` 从已加载的表和平台修改器捕获规则。Fabric 使用加载期修改后的表以及考古替换规则。NeoForge 适配器按运行时顺序捕获已启用的修改器。子表调用保留 raw 语义，内置追加执行功能旗标筛选与分栈。
 
 ```mermaid
 flowchart TD
-    Start["LootProbabilitySimulationJob 启动"] --> Reg["从 ReloadableServerRegistries 取运行时表 (保留 Fabric 加载期修改)"]
-    Reg --> Profile["合成 SimulationProfile (场景条件赋值 + TOOL/ORIGIN/THIS_ENTITY 等 allowed 参数)"]
-    Profile --> Init["初始化本场景适用候选签名与计数器"]
-    Init --> Loop{"循环 sampleCount 次"}
-    Loop -->|"每次抽取"| Roll["lootTable.getRandomItems(lootParams)"]
-    Roll --> Inject["ArchaeologyLootInjectors.get().maybeReplace (Fabric 显式注入 / NeoForge 由 GLM 完成)"]
-    Inject --> Match["遍历产物并按 LootResultMatcher.resolve 匹配"]
-    Match -->|"未匹配"| Derive["派生新签名并标记来源"]
-    Match -->|"已匹配"| Dedup["单轮按签名去重计数"]
-    Derive --> Dedup
-    Dedup --> Loop
-    Loop -->|"完成全部轮次"| Out["输出 SimulationMeasurement (含签名计数 / 直接子表计数 / 动态发现记录)"]
+    Input["表 ID 和场景输入"] --> Compile["捕获生效规则与场景"]
+    Compile --> Exact["计算至少出现一次的边际概率"]
+    Exact -->|"状态预算耗尽且规则可执行"| Sample["在捕获规则上执行有界抽样"]
+    Exact --> Result["SimulationMeasurement"]
+    Sample --> Result
+    Result --> Publish["按目录代次提交"]
 ```
 
-**关键机制说明**：
-- **单次至少出现一次口径**：每轮抽取对同一签名去重后最多计数一次，统计“单次抽取出现该物品的概率”，不累计掉落堆叠总数或均值。
-- **幸运处理与 `luckAffected`**：幸运值经 `LootParams.withLuck` 注入；编译器在编译阶段扫描每个池的 `bonus_rolls` 与 `quality`，若存在非零 `quality` 或无法证明恒零的 `bonus_rolls` 则标记 `LootAcquisitionPath.luckAffected = true`（用于向玩家提示“随幸运变化”，但无法静态覆盖第三方运行时注入暗读幸运的情况）。
-- **钓鱼上下文判断**：依据表自身声明的 `type`（而非路径字符串）判定钓鱼表，并为其填充 `SimulationFishingHook`，使 `entity_properties` 下的 `in_open_water` 条件可正常求值。参数填充覆盖 `paramSet.allowed` 内的全部 required 与 optional 字段；缺少 `ORIGIN` 支持的 `paramSet`（如 `barter`）在构建期即被拦下。
-- **热路径匹配优化**：`LootResultMatcher.CandidateIndex` 先按 `Item` 分组，再对精确组件候选按 `ItemStack.hashItemAndComponents` 分桶，同桶内仍严格执行 `ItemStack.isSameItemAndComponents` 校验，保持歧义返回 `null` 与单轮去重语义不变。
+池内以本轮通过条件的候选总权重为分母。固定权重直接累加，随机候选按总权重合并状态。独立的重复抽取与多个池使用未命中概率递推。结果沿用最终签名匹配和单轮去重口径。子表入口统计该直接调用产生非空结果的机会，独立子表页使用自身场景。
+
+探索地图根据结构事实产生具名空白地图或已填充地图。事实尚未确定时，物品概率保留区间。概率任务处理虚拟产物，真实结构查找、地图编号与地形预览留在玩法路径。可达的未建模操作使受影响的结果保持未知。
 
 ### 3.2 条件组合模型与按需规划 (`SimulationScenarioPlanner`)
 
-运行时抽取直接使用加载后的 `LootTable` 和完整活谓词，保留 `all_of / any_of / inverted`、加载期修改与平台注入。静态阅读和推荐使用冻结后的条件事实，环境候选投影与实际执行各有职责。
+概率引擎从生效表提取 `all_of / any_of / inverted` 及其条件顺序，并将场景事实绑定到已捕获的条件。静态阅读和推荐沿用同一条件身份。
 
 - **逻辑与展示分离**：`LootConditionInfo` 的 `ALL / ANY / NOT / LEAF` 与 `logicChildren` 表达原树，`ConditionDisplayRow` 只负责文本。`ScenarioConditionEvaluator` 用同一份 `SimulationInput` 一次折叠整树；条件与附加门槛按顶层 AND 合并，幸运门槛独立核对。类别只用于说明可调参数。
 - **冻结叶子事实**：分析 handler 生成 `ConditionSemantics`，随 `CatalogStreamCodec` 往返并参与目录冻结摘要。环境叶子按已签发 identity 读取勾选值；工具叶子保存物品/标签集合、数量与 vanilla `ENCHANTMENTS` 子谓词的附魔集合及等级范围，并保留组件存在性要求。附魔读取与 `ScenarioParams.createToolStack` 一致：空手没有附魔，非空覆盖替换默认组件，否则沿用工具默认组件。额外组件与未覆盖子谓词保留 `Unknown` 原因；已知约束为假仍能确定阻塞。
@@ -133,33 +125,15 @@ flowchart TD
 3. **安全降级**：遇到负 `quality` 导致的上限约束、超界、步进超时或动态 `bonus_rolls` 时，不输出误导数值，改标为“区间受限”或“未知”。
 4. **编译期采集细节**：原版缺省 `bonus_rolls` 等于常量 `0`；`group` 与 `sequence` 的子节点不参与权重竞争，其 `weight` / `quality` 按缺省值处理。
 
-### 3.4 嵌套子表观测
+### 3.4 嵌套子表
 
-`NestedLootTableMixin` 在模拟作用域中直接观测父表抽取时触发的直接子表调用，使用 `IdentityHashMap` 与轻量列表统计“该直接子表至少产出一个物品”的次数（不通过物品签名反推，防止父子表共用物品产生归因错位）。NeoForge GLM 触发嵌套子表时同样显式写入观测作用域。子表入口与普通物品共用 `PathHintAnalyzer` 展示派生（`hintsForChildEntry`）：其条件树取自服务端计算的共同前置条件与注入门槛（`RuntimeLootLinks`），入口幸运门槛与敏感度取自服务端内部目录 `SimulationConstraintCatalog`（`childEntryLuckGates` / `luckAffectedChildren`，由 `ArchaeologyJournalServerCatalog` 汇总直接 `ReferenceSite` 产生）。
+求值器根据直接子表的产出阶段统计入口概率。进入 raw 子表后，父表保留后续函数链以求最终物品概率。实际玩法继续通过 `NestedLootTableMixin` 记录真实获取来源。
 
-## 4. 主线程调度与性能观测
+## 4. 调度与性能观测
 
-[`LootProbabilitySimulationWorker`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProbabilitySimulationWorker.java) 在服务端 `END_SERVER_TICK` 调度全部模拟任务：
+`LootProbabilitySimulationWorker` 在服务端 tick 末尾准备计划并提交完成结果。后台单线程计算已经绑定场景的计划。高优先级队列用于玩家请求，低优先级队列用于基准填充。目录重载取消过期任务，结果提交按代次和表哈希校验。
 
-- **随机源与执行线程**：模拟器为每项任务持有独立 `RandomSource`，并将该随机源传给普通 `getRandomItems` 重载。NeoForge 泥地打捞子表沿用模拟上下文的随机源。Loot 参数填充和函数仍会访问服务端世界，因此由主线程分片执行；每 tick 使用 `15ms` 软预算（每 32 次抽取检查一次截止时间），并在时间片内复用模拟作用域。
-- **双队列与抢占**：`highQueue`（玩家按需请求与解锁插队）优先于 `lowQueue`（启动基准填充）；已排在低队列的同输入会被提升，新到达的高优先级任务可在下个 tick 边界无损抢占低优先级任务。
-- **去重与限流**：任务按 `(tableId, inputKey)` 去重；多请求者命中已有任务时合并等待关系，同玩家保存最新票据，完成后按各自票据回执并释放一次额度。`highQueue` 待处理上限 `32`、每玩家在途按需请求上限 `2`（仅约束玩家手动按需请求，不限制启动批处理与物品解锁插队）。
-- **三口径完成日志**：完成日志分别报告**线程 CPU 时间**（衡量单表计算真实成本）、**有效计算耗时**（受启动阶段并发争抢影响较大）与**跨 tick 总历时**。
-
-### 4.1 可选性能观测 (`LootSimulationMetrics`)
-
-默认关闭；开发期可通过 JVM 参数 `-Dusb.loot.profile=true` 或环境变量 `USB_LOOT_PROFILE=true` 开启（完成日志追加 `profile=v1` 与各分段统计）：
-
-| 字段 | 统计口径 |
-|---|---|
-| `SCENARIOS` / `ROLLS` | 实际准备的场景数 / 根表 `getRandomItems` 调用总次数 |
-| `DROPS` | 经过注入处理后送入匹配的非空 `ItemStack` 数量 |
-| `SCANS` | `resolve` 扫描候选总数（含当前场景与原始回退扫描） |
-| `EXACT_SERIALIZATIONS` / `STORED_KEY_CALLS` / `PREVIEW_BUILDS` | 组件实际序列化、存储键编码与预览缓存未命中构造次数 |
-| `MATCHED` / `RAW_SKIPPED` / `DERIVED` | 三个掉落处理分支计数，正常任务三者之和等于 `DROPS` |
-| `CANDIDATES_ADDED` | 各场景动态新增的候选签名总数 |
-
-各阶段 `*_ns` 字段记录 `System.nanoTime` 累计墙钟纳秒；其中 `GENERATE` 包含原版、Mixin 与 NeoForge GLM，而 `SERIALIZE_DETAIL` / `STORED_KEY_DETAIL` / `PREVIEW_DETAIL` 为嵌套子明细（已包含在父段内，不可重复叠加）。使用 [`tools/diagnostics/loot_simulation_profile.py`](../../../tools/diagnostics/loot_simulation_profile.py) 解析 `/usb journal catalog rebuild` 标记后的完整测试轮次。
+性能日志中「有效计算」现在表示主线程准备与轮询累计墙钟。完整任务的可见等待时间使用「跨 tick 历时」，后台计算与游戏线程采样可以用 spark 检查。有界抽样与模型求值保留不同的结果来源。
 
 ## 5. 结果缓存与失效机制
 

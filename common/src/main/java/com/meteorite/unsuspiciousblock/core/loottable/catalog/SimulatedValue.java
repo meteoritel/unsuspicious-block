@@ -16,12 +16,15 @@ import java.util.OptionalDouble;
  */
 public sealed interface SimulatedValue {
     /** 没有可用的测量值。 */
-    record Unknown() implements SimulatedValue {
-        public static final Unknown INSTANCE = new Unknown();
+    record Unknown(UnknownReason reason) implements SimulatedValue {
+        public static final Unknown INSTANCE = new Unknown(UnknownReason.UNCOVERED);
     }
 
-    /** 实际抽样得到的比例；{@code upper} 非空时表示区间上界。 */
-    record Measured(double lower, OptionalDouble upper) implements SimulatedValue {
+    /** 出现概率，保留求值来源和可选上界。 */
+    record Measured(double lower, OptionalDouble upper, boolean sampled) implements SimulatedValue {
+        public Measured(double lower, OptionalDouble upper) {
+            this(lower, upper, true);
+        }
         public Measured {
             requireFraction(lower, "lower");
             if (upper.isPresent()) {
@@ -43,13 +46,12 @@ public sealed interface SimulatedValue {
         }
     }
 
-    /** 展开为展示层概率值；原因由调用方按上下文给出（存档里不保存原因）。 */
+    /** 展开为展示层概率值。 */
     default Probability toProbability(UnknownReason reasonWhenUnknown) {
         return switch (this) {
-            case Unknown ignored -> Probability.unknown(reasonWhenUnknown);
-            case Measured measured -> measured.upper().isPresent()
-                    ? Probability.measuredRange(measured.lower(), measured.upper().getAsDouble())
-                    : Probability.measured(measured.lower());
+            case Unknown unknown -> Probability.unknown(unknown.reason() == UnknownReason.UNCOVERED
+                    ? reasonWhenUnknown : unknown.reason());
+            case Measured measured -> new Probability.Measured(measured.lower(), measured.upper(), measured.sampled());
         };
     }
 }

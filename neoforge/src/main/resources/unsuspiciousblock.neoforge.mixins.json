@@ -5,7 +5,9 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "aura.FluidJumpAuraMixin",
-    "loot.LootModifierManagerAccess"
+    "loot.LootModifierManagerAccess",
+    "loot.ActiveLootModifierAccess",
+    "loot.LootModifierConditionsAccess"
   ],
   "injectors": {
     "defaultRequire": 1

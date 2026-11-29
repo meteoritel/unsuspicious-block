@@ -52,7 +52,7 @@ flowchart TD
     Handler --> Catalog["SimulationConstraintCatalog 逐项核验"]
     Catalog -->|"越权或代次过期"| Reject["返回 ScenarioRequestRejectedPayload"]
     Catalog -->|"命中缓存"| Hit["直接派生单表展示 DTO"]
-    Catalog -->|"未命中缓存"| High["入 HIGH 队列 (主线程 Worker 每 tick 15ms 预算)"]
+    Catalog -->|"未命中缓存"| High["入 HIGH 队列，由 Worker 捕获规则并提交后台计算"]
     High --> Reply["结果仅单播回请求者 (不写入共享目录)"]
 ```
 
@@ -70,7 +70,7 @@ flowchart TD
 | `CatalogQueryIndex` | 子树物品集合等跨表聚合查询的唯一入口 |
 | `LootResultSignature` | 玩家进度匹配与存档持久化的物品身份核心 |
 | `LootProbabilitySimulator` | 单输入抽取模拟引擎 |
-| `LootProbabilitySimulationWorker` | 主线程 tick 调度器（双优先级队列、`(表, 输入键)` 去重） |
+| `LootProbabilitySimulationWorker` | 双优先级调度、后台规则求值、主线程发布与代次校验 |
 | `SimulationConstraintCatalog` | 签发单表可选约束（原子条件选项 `ConditionOption`、工具、附魔上限、抽样档位），不预先枚举组合 |
 | `ConditionSemantics` / `ScenarioConditionEvaluator` | 冻结叶子事实并一次解释完整条件树，供场景阅读与推荐回验共用；实际抽取执行活谓词 |
 | `ScenarioBranchCatalog` | 同源派生展示分支与完整候选路径，绑定内容版本内的分支引用及原始注入来源 |
@@ -173,7 +173,7 @@ classDiagram
 | Fabric | `FabricArchaeologyLootInjector` | 模拟器在每次抽取后显式调用 `maybeReplace`，将模组注入物品纳入统计与签名 |
 | NeoForge | 默认空实现 | 注入由 `IGlobalLootModifier` 在 `LootTable.getRandomItems` 内部自动执行 |
 
-因此模拟引擎**必须调用普通 `LootTable.getRandomItems`** 而非 `getRandomItemsRaw`（原版嵌套表采用 `getRandomItemsRaw`，保证 GLM 仅在根表触发一次）。
+真实掉落通过 Loader 执行。概率引擎捕获生效表和已启用修改器，按根表与 raw 子表各自的调用语义求值。NeoForge 内置子表追加经过功能旗标筛选和分栈。
 
 ### 6.2 自定义条件 (`unsuspiciousblock:tool_enchantment`)
 

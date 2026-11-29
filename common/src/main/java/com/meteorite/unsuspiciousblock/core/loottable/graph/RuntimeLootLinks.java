@@ -74,11 +74,10 @@ public final class RuntimeLootLinks {
      * 一条平台注入边：{@code source} 在运行时把 {@code target} 注入自己的产出，
      * 并由 {@code gate} 决定"进不进得去"。
      */
-    public record InjectionEdge(ResourceLocation source, ResourceLocation target, InjectionGate gate, String owner, String mode) {
+    public record InjectionEdge(ResourceLocation source, ResourceLocation target, @Nullable InjectionGate gate, String owner, String mode) {
         public InjectionEdge {
             Objects.requireNonNull(source, "source");
             Objects.requireNonNull(target, "target");
-            Objects.requireNonNull(gate, "gate");
         }
     }
 

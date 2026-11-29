@@ -40,7 +40,10 @@ public sealed interface Probability {
      * 已测量：{@code lower} 为下界或单值，{@code upper} 非空时表示区间上界。
      * 构造时强制有限数值与 {@code 0 <= lower <= upper <= 1}。
      */
-    record Measured(double lower, OptionalDouble upper) implements Probability {
+    record Measured(double lower, OptionalDouble upper, boolean sampled) implements Probability {
+        public Measured(double lower, OptionalDouble upper) {
+            this(lower, upper, true);
+        }
         public Measured {
             requireFraction(lower, "lower");
             if (upper.isPresent()) {
@@ -132,8 +135,8 @@ public sealed interface Probability {
      * 与 {@link Unreachable} 区分开，是"未知不等于零"之外的第二处语义边界。
      */
     default boolean isZeroHit() {
-        return this instanceof Measured(double lower, OptionalDouble upper)
-                && upper.isEmpty() && lower == 0.0;
+        return this instanceof Measured measured && measured.sampled()
+                && measured.upper().isEmpty() && measured.lower() == 0.0;
     }
 
     /** 是否为未知值。 */

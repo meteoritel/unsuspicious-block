@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -68,6 +69,11 @@ public class InjectItemLootModifier extends LootModifier {
 
     List<DeclaredLootInjection> describe(ResourceLocation table) {
         return LootInjectionDescriptions.describe(table, this.item, this.chance, "append", this.conditions);
+    }
+
+    LootModifierRule probabilityRule(ResourceLocation id) {
+        return new LootModifierRule(id, List.of(this.conditions), LootModifierRule.Operation.APPEND,
+                this.chance, List.of(new ItemStack(this.item, this.count)), null);
     }
 
 }
