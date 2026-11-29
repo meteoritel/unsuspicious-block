@@ -90,21 +90,23 @@ public final class DeclaredInjectionExpansion {
             }
             direct.put(id, List.copyOf(contributions));
         });
-        Map<InjectionEdge, List<LootConditionInfo>> gates = new LinkedHashMap<>();
+        Map<ResourceLocation, List<InjectionEdge>> bySource = new LinkedHashMap<>();
         for (InjectionEdge edge : edges) {
-            if (tables.containsKey(edge.source()) && tables.containsKey(edge.target()))
-                gates.put(edge, edge.conditions());
+            if (tables.containsKey(edge.source()) && tables.containsKey(edge.target())) {
+                bySource.computeIfAbsent(edge.source(), ignored -> new ArrayList<>()).add(edge);
+            }
         }
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
         tables.forEach((id, raw) -> {
             List<ExpandedContribution> contributions = new ArrayList<>(direct.getOrDefault(id, List.of()));
-            expandChildren(id, tables, gates, contributions);
+            List<InjectionEdge> outgoing = bySource.getOrDefault(id, List.of());
+            expandChildren(tables, outgoing, contributions);
             Map<ResourceLocation, List<LootConditionInfo>> childGates = new LinkedHashMap<>();
-            gates.forEach((edge, conditions) -> {
-                if (edge.source().equals(id)) childGates.merge(edge.target(), conditions, (first, second) ->
+            for (InjectionEdge edge : outgoing) {
+                childGates.merge(edge.target(), edge.conditions(), (first, second) ->
                         first.stream().filter(condition -> second.stream()
                                 .anyMatch(other -> condition.identity().equals(other.identity()))).toList());
-            });
+            }
             TableDefinition planning = merge(raw, contributions);
             TableDefinition display = planning;
             List<ResourceLocation> childTables = raw.childTables();
@@ -121,13 +123,11 @@ public final class DeclaredInjectionExpansion {
         return Map.copyOf(result);
     }
 
-    private static void expandChildren(ResourceLocation parent, Map<ResourceLocation, TableDefinition> tables,
-            Map<InjectionEdge, List<LootConditionInfo>> gates, List<ExpandedContribution> result) {
-        for (var entry : gates.entrySet()) {
-            InjectionEdge edge = entry.getKey();
-            if (!edge.source().equals(parent)) continue;
+    private static void expandChildren(Map<ResourceLocation, TableDefinition> tables,
+            List<InjectionEdge> outgoing, List<ExpandedContribution> result) {
+        for (InjectionEdge edge : outgoing) {
             ResourceLocation child = edge.target();
-            List<LootConditionInfo> conditions = entry.getValue();
+            List<LootConditionInfo> conditions = edge.conditions();
             TableDefinition target = tables.get(child);
             List<ItemDefinition> items = target.items().stream().map(item -> withPaths(item,
                     item.acquisitionPaths().stream().map(path -> new LootAcquisitionPath(child,
@@ -135,7 +135,7 @@ public final class DeclaredInjectionExpansion {
                             CatalogProjection.mergeConditions(conditions, path.inheritedConditions()),
                             path.functionUncertainty(), path.luckAffected(), path.luckGate(),
                             path.luckRequirements(), path.functions())).toList())).toList();
-            result.add(new ExpandedContribution(parent, edge.owner(), edge.mode(), child, items, conditions));
+            result.add(new ExpandedContribution(edge.source(), edge.owner(), edge.mode(), child, items, conditions));
         }
     }
 

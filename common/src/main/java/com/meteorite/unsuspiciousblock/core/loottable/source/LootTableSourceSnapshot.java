@@ -17,6 +17,9 @@ import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
+import net.minecraft.world.level.storage.loot.entries.LootPoolEntryContainer;
+import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -28,6 +31,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -39,6 +43,7 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> ids;
     private final ReloadableServerRegistries.Holder registries;
     private final Map<ResourceLocation, Source> sources = new HashMap<>();
+    private final Map<ResourceLocation, Set<ResourceLocation>> references = new HashMap<>();
 
     private LootTableSourceSnapshot(Map<ResourceLocation, Resource> resources, Set<ResourceLocation> ids,
                                     ReloadableServerRegistries.Holder registries) {
@@ -81,9 +86,25 @@ public final class LootTableSourceSnapshot {
         return source(tableId).json();
     }
 
-    /** 返回本表的具名引用，按条目顺序保留首次出现位置。 */
+    /** 从生效条目读取具名调用，按条目顺序保留首次出现位置。 */
     public Set<ResourceLocation> directReferences(ResourceLocation tableId) {
-        return source(tableId).references();
+        return this.references.computeIfAbsent(tableId, id -> {
+            Set<ResourceLocation> targets = new LinkedHashSet<>();
+            collectReferences(table(id), targets);
+            return Collections.unmodifiableSet(targets);
+        });
+    }
+
+    private static void collectReferences(LootTable table, Set<ResourceLocation> targets) {
+        table.pools.forEach(pool -> pool.entries.forEach(entry -> collectReferences(entry, targets)));
+    }
+
+    private static void collectReferences(LootPoolEntryContainer entry, Set<ResourceLocation> targets) {
+        if (entry instanceof NestedLootTable nested) {
+            nested.contents.ifLeft(key -> targets.add(key.location())).ifRight(table -> collectReferences(table, targets));
+        } else if (entry instanceof CompositeEntryBase composite) {
+            composite.children.forEach(child -> collectReferences(child, targets));
+        }
     }
 
     /** 工具谓词包含无需枚举具体物品的附魔与组件条件。 */
@@ -129,8 +150,7 @@ public final class LootTableSourceSnapshot {
     }
 
     private static Source analyze(JsonElement json, MessageDigest digest) {
-        return new Source(json, LootTableCompiler.namedReferences(json),
-                LootTableCompiler.hasMatchTool(json), digest.digest());
+        return new Source(json, LootTableCompiler.hasMatchTool(json), digest.digest());
     }
 
     /** 创建用于战利品表内容身份的 SHA-256 摘要。 */
@@ -148,5 +168,5 @@ public final class LootTableSourceSnapshot {
         digest.update((byte) 0);
     }
 
-    private record Source(JsonElement json, Set<ResourceLocation> references, boolean hasMatchTool, byte[] digest) {}
+    private record Source(JsonElement json, boolean hasMatchTool, byte[] digest) {}
 }

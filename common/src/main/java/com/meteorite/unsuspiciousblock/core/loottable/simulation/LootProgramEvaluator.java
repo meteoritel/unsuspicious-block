@@ -61,7 +61,9 @@ final class LootProgramEvaluator {
             return old.unionConservative(change.scale(rule.gate().chance()));
         }
         Vector extra = Vector.ZERO;
-        for (ItemStack item : rule.items()) extra = extra.union(stack(item, List.of(), 0, false, null));
+        for (ItemStack item : rule.items()) {
+            extra = extra.union(stack(item, List.of(), 0, false, null).scale(rule.itemChance()));
+        }
         if (rule.child() != null) {
             var call = rule.child();
             extra = extra.union(call(call, new TableUse(List.of(), true, call.split(), null)));

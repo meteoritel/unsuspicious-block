@@ -15,7 +15,7 @@ import java.util.Set;
  * 战利品表引用关系图——引用关系的唯一权威：直接子表、可达集、子树（含自身）、
  * 原生调用的强连通环集合。解析器、目录加载器与哈希计算共用这份拓扑。
  * <p>
- * 邻接表按目标表去重并保持出现顺序（JSON 引用在前、合成边在后）；但需要保留每个
+ * 邻接表按目标表去重并保持出现顺序（生效表引用在前、平台追加边在后）；但需要保留每个
  * 引用出现位置语义的场合（同一子表在多处的 conditions / functions 不同）由编译层
  * 独立保序，不依赖本图——图只保证"有哪些边"，不保证"引用了几次"。
  */
@@ -56,7 +56,7 @@ public final class LootTableReferenceGraph {
     private List<LootTableEdge> readEdges(ResourceLocation tableId) {
         Set<ResourceLocation> references = this.snapshot.directReferences(tableId);
         List<LootTableEdge> edges = new ArrayList<>();
-        references.forEach(target -> edges.add(LootTableEdge.jsonReference(target)));
+        references.forEach(target -> edges.add(LootTableEdge.tableReference(target)));
         Set<ResourceLocation> seen = new LinkedHashSet<>(references);
         for (LootTableEdge edge : this.syntheticEdges.getOrDefault(tableId, List.of())) {
             if (contains(edge.target()) && seen.add(edge.target())) {

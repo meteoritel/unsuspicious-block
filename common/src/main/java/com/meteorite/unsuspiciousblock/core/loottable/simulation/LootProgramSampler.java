@@ -78,7 +78,9 @@ final class LootProgramSampler {
                 continue;
             }
             if (modifier.operation() == Operation.REPLACE) items.clear();
-            modifier.items().forEach(item -> append(items, item.copy(), false));
+            for (ItemStack item : modifier.items()) {
+                if (modifier.itemChance() == 1 || random.nextDouble() < modifier.itemChance()) append(items, item.copy(), false);
+            }
             if (child != null) call(child, stack -> append(items, stack, child.split()), true);
         }
         return new Roll(items, Set.copyOf(this.children));

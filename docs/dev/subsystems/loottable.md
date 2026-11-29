@@ -163,7 +163,9 @@ classDiagram
 | Fabric | 表加载事件与刷扫替换 | 生效表与已声明的替换操作 |
 | NeoForge | Global Loot Modifier | 生效表与实际顺序的已建模修改器 |
 
-真实掉落通过 Loader 执行。概率引擎捕获生效表和已启用修改器，按根表与 raw 子表各自的调用语义求值。NeoForge 内置子表追加经过功能旗标筛选和分栈。
+真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。
+
+NeoForge 的通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 读取控制流。支持生效条件字段、同上下文 raw 子表追加、非空替换、确定物品追加及逐件独立抽签。字段绑定只读取已证明参与路径的值，子表入口来自确实执行的抽取调用。修改器按精确表 ID、路径前缀和全局范围索引，求值仍保持活跃顺序。代码来源无法确认的规则保留未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 ### 6.2 自定义条件 (`unsuspiciousblock:tool_enchantment`)
 

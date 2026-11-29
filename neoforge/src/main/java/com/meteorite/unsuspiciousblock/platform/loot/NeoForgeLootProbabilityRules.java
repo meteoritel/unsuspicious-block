@@ -12,7 +12,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.neoforge.common.loot.AddTableLootModifier;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
-import net.neoforged.neoforge.common.loot.LootModifier;
 import net.neoforged.neoforge.common.loot.LootTableIdCondition;
 import org.jetbrains.annotations.Nullable;
 
@@ -28,10 +27,22 @@ public final class NeoForgeLootProbabilityRules {
     public static List<LootModifierRule> capture(MinecraftServer server) {
         List<LootModifierRule> rules = new ArrayList<>();
         active().forEach((id, modifier) -> {
-            List<LootItemCondition> conditions = modifier instanceof LootModifier
+            boolean baseConditions = LootModifierCompiler.usesBaseConditions(modifier);
+            List<LootItemCondition> conditions = baseConditions
                     ? List.of(((LootModifierConditionsAccess) modifier).unsuspiciousblock$conditions()) : List.of();
-            var integration = NeoForgeLootIntegrations.capture(server, id, modifier, conditions);
-            if (integration == null) rules.add(rule(server, id, modifier, conditions));
+            LootModifierRule builtIn = builtInRule(server, id, modifier, conditions);
+            if (builtIn != null) {
+                rules.add(builtIn);
+                return;
+            }
+            var compiled = LootModifierCompiler.compile(server, id, modifier, baseConditions, conditions);
+            if (compiled != null) {
+                rules.addAll(compiled);
+                return;
+            }
+            var integration = LootModifierCode.find(modifier.getClass()) == null ? null
+                    : NeoForgeLootIntegrations.capture(server, id, modifier, conditions);
+            if (integration == null) rules.add(new LootModifierRule(id, conditions, Operation.UNKNOWN, 1, List.of(), null));
             else rules.addAll(integration);
         });
         return List.copyOf(rules);
@@ -42,8 +53,8 @@ public final class NeoForgeLootProbabilityRules {
                 .unsuspiciousblock$rules();
     }
 
-    private static LootModifierRule rule(MinecraftServer server, ResourceLocation id, IGlobalLootModifier modifier,
-                                         List<LootItemCondition> conditions) {
+    private static @Nullable LootModifierRule builtInRule(MinecraftServer server, ResourceLocation id,
+            IGlobalLootModifier modifier, List<LootItemCondition> conditions) {
         Class<?> type = modifier.getClass();
         if (type == AddItemLootModifier.class) return ((AddItemLootModifier) modifier).probabilityRule(id);
         if (type == InjectItemLootModifier.class) return ((InjectItemLootModifier) modifier).probabilityRule(id);
@@ -57,12 +68,12 @@ public final class NeoForgeLootProbabilityRules {
             return new LootModifierRule(id, gates, Operation.APPEND_FRESH_RAW_TABLE, 1, List.of(),
                     RuntimeLootLinks.MUD_DREDGING_TABLE);
         }
-        return new LootModifierRule(id, conditions, Operation.UNKNOWN, 1, List.of(), null);
+        return null;
     }
 
     /** 读取已知第三方条件的当前配置值。 */
     public static @Nullable Double configurationChance(LootItemCondition condition) {
-        return NeoForgeLootIntegrations.configurationChance(condition);
+        return LootModifierCompiler.configurationChance(condition);
     }
 
     /** 从 NeoForge 原生条件读取查询表 ID。 */

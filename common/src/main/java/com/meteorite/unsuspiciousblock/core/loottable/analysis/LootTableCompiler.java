@@ -22,7 +22,6 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -487,37 +486,6 @@ public final class LootTableCompiler {
             state.events.add(new CompiledLootTable.ReferenceSite(target, conditions, ownFunctions(object),
                     state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
                     state.inheritedLuckSpecs, luckSpec(object, state)));
-        }
-    }
-
-    /** 按条目结构收集本表里的具名引用，包括内联表中的引用。 */
-    public static Set<ResourceLocation> namedReferences(@Nullable JsonElement json) {
-        Set<ResourceLocation> result = new LinkedHashSet<>();
-        collectNamedReferences(json, result);
-        return Collections.unmodifiableSet(result);
-    }
-
-    private static void collectNamedReferences(@Nullable JsonElement json, Set<ResourceLocation> result) {
-        if (json == null) {
-            return;
-        }
-        if (json.isJsonArray()) {
-            json.getAsJsonArray().forEach(entry -> collectNamedReferences(entry, result));
-        } else if (json.isJsonObject()) {
-            JsonObject object = json.getAsJsonObject();
-            if (NESTED_TABLE.equals(entryType(object))) {
-                JsonElement value = nestedValue(object);
-                ResourceLocation name = namedReference(value);
-                if (name == null) {
-                    collectNamedReferences(value, result);
-                } else {
-                    result.add(name);
-                }
-            } else {
-                collectNamedReferences(object.get("pools"), result);
-                collectNamedReferences(object.get("entries"), result);
-                collectNamedReferences(object.get("children"), result);
-            }
         }
     }
 

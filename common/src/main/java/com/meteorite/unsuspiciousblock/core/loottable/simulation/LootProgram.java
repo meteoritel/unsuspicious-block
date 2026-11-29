@@ -74,5 +74,6 @@ record LootProgram(Table root, List<Modifier> modifiers) {
 
     record Outcome(double chance, UnaryOperator<ItemStack> transform) {}
 
-    record Modifier(ResourceLocation id, Gate gate, Operation operation, List<ItemStack> items, Call child) {}
+    record Modifier(ResourceLocation id, Gate gate, Operation operation, List<ItemStack> items, Call child,
+                    double itemChance) {}
 }

@@ -30,10 +30,13 @@ import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCondition;
+import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +47,10 @@ import java.util.Set;
 public final class LootRuleSet {
     private final List<LootModifierRule> rules;
     private final DynamicOps<JsonElement> ops;
+    private final BitSet global = new BitSet();
+    private final BitSet childCalls = new BitSet();
+    private final Map<ResourceLocation, BitSet> exact = new HashMap<>();
+    private final Map<String, BitSet> prefixes = new HashMap<>();
     private final Map<ResourceLocation, List<LootModifierRule>> relevant = new HashMap<>();
     private final Map<LootModifierRule, String> fingerprints = new HashMap<>();
     private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = new IdentityHashMap<>();
@@ -53,11 +60,73 @@ public final class LootRuleSet {
     public LootRuleSet(List<LootModifierRule> rules, HolderLookup.Provider registries) {
         this.rules = List.copyOf(rules);
         this.ops = RegistryOps.create(JsonOps.INSTANCE, registries);
+        for (int index = 0; index < this.rules.size(); index++) {
+            LootModifierRule rule = this.rules.get(index);
+            if (rule.chance() == 0) continue;
+            if (rule.child() != null) this.childCalls.set(index);
+            Set<ResourceLocation> tables = restrictedTables(rule.conditions());
+            if (tables != null) {
+                for (ResourceLocation table : tables) {
+                    if (rule.scope().includes(table)) this.exact.computeIfAbsent(table, ignored -> new BitSet()).set(index);
+                }
+            } else if (rule.scope().all()) {
+                this.global.set(index);
+            } else {
+                for (ResourceLocation table : rule.scope().tables()) {
+                    this.exact.computeIfAbsent(table, ignored -> new BitSet()).set(index);
+                }
+                if (!rule.scope().prefix().isEmpty()) {
+                    this.prefixes.computeIfAbsent(rule.scope().prefix(), ignored -> new BitSet()).set(index);
+                }
+            }
+        }
     }
 
     /** 按加载顺序返回仍可能改变当前根表的规则。仅在服务端线程读取。 */
     public List<LootModifierRule> forTable(ResourceLocation table) {
-        return relevant.computeIfAbsent(table, id -> rules.stream().filter(rule -> applies(rule, id)).toList());
+        return relevant.computeIfAbsent(table, id -> candidates(id).stream().mapToObj(rules::get)
+                .filter(rule -> applies(rule, id)).toList());
+    }
+
+    private BitSet candidates(ResourceLocation table) {
+        var result = (BitSet) global.clone();
+        BitSet indexed = exact.get(table);
+        if (indexed != null) result.or(indexed);
+        prefixes.forEach((prefix, entries) -> {
+            if (table.getPath().startsWith(prefix)) result.or(entries);
+        });
+        return result;
+    }
+
+    /** 已证明的表集合。null 表示需要从范围索引继续判断。 */
+    private @Nullable Set<ResourceLocation> restrictedTables(List<LootItemCondition> conditions) {
+        Set<ResourceLocation> intersection = null;
+        for (LootItemCondition condition : conditions) {
+            Set<ResourceLocation> current = restrictedTables(condition);
+            if (current == null) continue;
+            if (intersection == null) intersection = new HashSet<>(current);
+            else intersection.retainAll(current);
+        }
+        return intersection;
+    }
+
+    private @Nullable Set<ResourceLocation> restrictedTables(LootItemCondition condition) {
+        ResourceLocation id = tableCondition(condition).orElse(null);
+        if (id != null) return Set.of(id);
+        if (constantChance(condition) == Truth.FALSE) return Set.of();
+        return switch (condition) {
+            case AllOfCondition all -> restrictedTables(all.terms);
+            case AnyOfCondition any -> {
+                Set<ResourceLocation> union = new HashSet<>();
+                for (LootItemCondition term : any.terms) {
+                    Set<ResourceLocation> part = restrictedTables(term);
+                    if (part == null) yield null;
+                    union.addAll(part);
+                }
+                yield union;
+            }
+            default -> null;
+        };
     }
 
     /** 量化规则变更，并把与本表无关的规则排除在缓存身份之外。 */
@@ -67,8 +136,12 @@ public final class LootRuleSet {
             List<String> config = new ArrayList<>();
             captureConditions(entry.conditions(), config);
             var items = entry.items().stream().map(stack -> ItemStack.CODEC.encodeStart(ops, stack).getOrThrow().toString()).toList();
+            var scope = entry.scope();
+            var required = scope.required().stream().map(Object::toString).sorted().toList();
+            var absent = scope.absent().stream().map(Object::toString).sorted().toList();
             return entry.id() + "|" + entry.operation() + "|" + entry.chance() + "|" + entry.child()
-                    + "|" + items + "|" + conditions + "|" + config;
+                    + "|" + items + "|" + conditions + "|" + config + "|" + scope.requiresPlayer()
+                    + "|" + required + "|" + absent;
         })).toList();
     }
 
@@ -97,7 +170,7 @@ public final class LootRuleSet {
     /** 已发布目录使用的生效配置是否变化。定期从服务端读取，后台只消费快照。 */
     public boolean configurationChanged() {
         return configuration.entrySet().stream().anyMatch(entry -> entry.getValue().isPresent()
-                && !entry.getValue().get().equals(Services.PLATFORM.lootConfigurationChance(entry.getKey())));
+                && !entry.getValue().equals(Optional.ofNullable(Services.PLATFORM.lootConfigurationChance(entry.getKey()))));
     }
 
     private void captureEntry(LootPoolEntryContainer entry, List<String> values) {
@@ -153,14 +226,21 @@ public final class LootRuleSet {
 
     /** 由每个实际调用位点产生具名子表边。 */
     public List<InjectionEdge> edges(Set<ResourceLocation> tables) {
+        if (this.childCalls.isEmpty()) return List.of();
         List<InjectionEdge> result = new ArrayList<>();
-        for (LootModifierRule rule : this.rules) {
-            if (rule.child() == null || !tables.contains(rule.child())) continue;
-            List<LootConditionInfo> conditions = new ArrayList<>(describe(rule));
-            if (rule.chance() < 1) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
-                    LootItemRandomChanceCondition.randomChance((float) rule.chance()).build()), ops));
-            for (ResourceLocation table : tables) {
-                if (!table.equals(rule.child()) && applies(rule, table)) {
+        Map<LootModifierRule, List<LootConditionInfo>> gates = new IdentityHashMap<>();
+        for (ResourceLocation table : tables) {
+            BitSet tableCalls = candidates(table);
+            tableCalls.and(this.childCalls);
+            for (int index = tableCalls.nextSetBit(0); index >= 0; index = tableCalls.nextSetBit(index + 1)) {
+                LootModifierRule rule = this.rules.get(index);
+                if (!table.equals(rule.child()) && tables.contains(rule.child()) && applies(rule, table)) {
+                    var conditions = gates.computeIfAbsent(rule, entry -> {
+                        List<LootConditionInfo> gate = new ArrayList<>(describe(entry));
+                        if (entry.chance() < 1) gate.addAll(LootConditionHandlers.analyzeAll(List.of(
+                                LootItemRandomChanceCondition.randomChance((float) entry.chance()).build()), ops));
+                        return List.copyOf(gate);
+                    });
                     result.add(new InjectionEdge(table, rule.child(), rule.id(), mode(rule), conditions));
                 }
             }
@@ -191,8 +271,8 @@ public final class LootRuleSet {
     }
 
     private Truth truth(LootItemCondition condition, ResourceLocation id) {
-        var expected = tableCondition(condition);
-        if (expected.isPresent()) return expected.get().equals(id) ? Truth.TRUE : Truth.FALSE;
+        ResourceLocation expected = tableCondition(condition).orElse(null);
+        if (expected != null) return expected.equals(id) ? Truth.TRUE : Truth.FALSE;
         return switch (condition) {
             case AllOfCondition all -> terms(all.terms, id, Truth.TRUE, Truth.FALSE);
             case AnyOfCondition any -> terms(any.terms, id, Truth.FALSE, Truth.TRUE);
@@ -201,8 +281,16 @@ public final class LootRuleSet {
                 case FALSE -> Truth.TRUE;
                 case UNKNOWN -> Truth.UNKNOWN;
             };
-            default -> Truth.UNKNOWN;
+            default -> constantChance(condition);
         };
+    }
+
+    private static Truth constantChance(LootItemCondition condition) {
+        if (condition instanceof LootItemRandomChanceCondition(var value) && value instanceof ConstantValue(float threshold)) {
+            if (threshold <= 0) return Truth.FALSE;
+            if (threshold >= 1) return Truth.TRUE;
+        }
+        return Truth.UNKNOWN;
     }
 
     private Truth terms(List<LootItemCondition> terms, ResourceLocation id, Truth identity, Truth terminal) {

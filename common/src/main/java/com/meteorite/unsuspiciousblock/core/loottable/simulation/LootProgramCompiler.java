@@ -94,9 +94,11 @@ final class LootProgramCompiler {
         for (LootModifierRule rule : rules) {
             this.queriedTable = id;
             if (!host.admits(rule.scope())) continue;
-            Gate gate = all(rule.conditions()).and(Gate.probability(rule.chance()));
-            if (gate.chance() == 0) continue;
             var operation = rule.operation();
+            boolean independent = operation == Operation.APPEND_INDEPENDENT_ITEMS;
+            Gate gate = all(rule.conditions());
+            if (!independent) gate = gate.and(Gate.probability(rule.chance()));
+            if (gate.chance() == 0 || rule.chance() == 0) continue;
             if ((operation == Operation.CONDITIONAL_APPEND || operation == Operation.CONDITIONAL_REPLACE
                     || operation == Operation.UNKNOWN_APPEND) && !this.host.origin()) continue;
             if (operation == Operation.CONDITIONAL_APPEND || operation == Operation.CONDITIONAL_REPLACE
@@ -108,7 +110,7 @@ final class LootProgramCompiler {
             LootProgram.Call child = rule.child() == null ? null
                     : new LootProgram.Call(rule.child(), namedTable(rule.child(), 0), operation == Operation.APPEND_SPLIT_TABLE);
             modifiers.add(new LootProgram.Modifier(rule.id(), gate, operation,
-                    rule.items().stream().map(ItemStack::copy).toList(), child));
+                    rule.items().stream().map(ItemStack::copy).toList(), child, independent ? rule.chance() : 1));
         }
         return new LootProgram(root, List.copyOf(modifiers));
     }
