@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
@@ -28,6 +30,13 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
         if (scope.requiresPlayer() && (actor == Actor.OTHER || actor == Actor.FISHING_HOOK)) return false;
         return scope.required().stream().allMatch(this::mightProvide)
                 && scope.absent().stream().noneMatch(this::provides);
+    }
+
+    Gate test(LootModifierRule.ParameterTest test) {
+        boolean present = test.present();
+        if (!mightProvide(test.parameter())) return present ? Gate.NEVER : Gate.ALWAYS;
+        if (provides(test.parameter())) return present ? Gate.ALWAYS : Gate.NEVER;
+        return new Gate(1, UnknownReason.WORLD_FACT);
     }
 
     private boolean mightProvide(LootContextParam<?> parameter) {

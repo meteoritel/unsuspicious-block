@@ -34,7 +34,7 @@ final class LootProgramSampler {
 
     boolean supportsProgram() {
         return supports(this.program.root()) && this.program.modifiers().stream().allMatch(modifier ->
-                modifier.gate().known() && supports(modifier.child()));
+                modifier.paths().stream().allMatch(path -> path.gate().known() && supports(path.child())));
     }
 
     private boolean supports(LootProgram.Call call) {
@@ -65,31 +65,45 @@ final class LootProgramSampler {
         List<ItemStack> items = new ArrayList<>();
         table(this.program.root(), stack -> append(items, stack, true), true);
         for (var modifier : this.program.modifiers()) {
-            charge();
-            if (!passes(modifier.gate())) continue;
-            if (modifier.inputTest() != null || modifier.removedItem() != null) charge(items.size());
-            if (modifier.inputTest() != null && !modifier.inputTest().passes(items)) continue;
-            if (modifier.removedItem() != null) {
-                items.removeIf(stack -> stack.is(modifier.removedItem()));
-                continue;
-            }
-            var child = modifier.child();
-            if (modifier.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
-                List<ItemStack> added = new ArrayList<>();
-                call(child, added::add, true);
-                if (!added.isEmpty()) {
-                    items.clear();
-                    items.addAll(added);
+            for (var path : modifier.paths()) {
+                charge();
+                boolean selected = true;
+                for (var test : path.tests()) {
+                    charge(items.size());
+                    if (!test.passes(items)) {
+                        selected = false;
+                        break;
+                    }
                 }
-                continue;
+                if (!selected) continue;
+                if (passes(path.gate())) apply(path, items);
+                break;
             }
-            if (modifier.operation() == Operation.REPLACE) items.clear();
-            for (ItemStack item : modifier.items()) {
-                if (modifier.itemChance() == 1 || random.nextDouble() < modifier.itemChance()) append(items, item.copy(), false);
-            }
-            if (child != null) call(child, stack -> append(items, stack, child.split()), true);
         }
         return new Roll(items, Set.copyOf(this.children));
+    }
+
+    private void apply(LootProgram.Effect path, List<ItemStack> items) {
+        if (path.removedItem() != null) {
+            charge(items.size());
+            items.removeIf(stack -> stack.is(path.removedItem()));
+            return;
+        }
+        var child = path.child();
+        if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
+            List<ItemStack> added = new ArrayList<>();
+            call(child, added::add, true);
+            if (!added.isEmpty()) {
+                items.clear();
+                items.addAll(added);
+            }
+            return;
+        }
+        if (path.operation() == Operation.REPLACE) items.clear();
+        for (ItemStack item : path.items()) {
+            if (path.itemChance() == 1 || random.nextDouble() < path.itemChance()) append(items, item.copy(), false);
+        }
+        if (child != null) call(child, stack -> append(items, stack, child.split()), true);
     }
 
     private void table(LootProgram.Table table, Consumer<ItemStack> output, boolean direct) {

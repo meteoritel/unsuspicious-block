@@ -5,8 +5,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHand
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
 import com.meteorite.unsuspiciousblock.platform.Services;
@@ -43,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /** 同一资源代次的有序平台规则，目录来源和求值从同一份实例派生。 */
 public final class LootRuleSet {
@@ -52,7 +55,7 @@ public final class LootRuleSet {
     private final BitSet childCalls = new BitSet();
     private final Map<ResourceLocation, BitSet> exact = new HashMap<>();
     private final Map<String, BitSet> prefixes = new HashMap<>();
-    private final Map<ResourceLocation, List<LootModifierRule>> relevant = new HashMap<>();
+    private final Map<ResourceLocation, List<IndexedRule>> relevant = new HashMap<>();
     private final Map<LootModifierRule, String> fingerprints = new HashMap<>();
     private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = new IdentityHashMap<>();
     private final Map<LootItemCondition, Optional<Double>> configuration = new IdentityHashMap<>();
@@ -63,8 +66,8 @@ public final class LootRuleSet {
         this.ops = RegistryOps.create(JsonOps.INSTANCE, registries);
         for (int index = 0; index < this.rules.size(); index++) {
             LootModifierRule rule = this.rules.get(index);
-            if (rule.chance() == 0) continue;
-            if (rule.child() != null) this.childCalls.set(index);
+            if (rule.paths().stream().noneMatch(path -> path.chance() > 0)) continue;
+            if (rule.paths().stream().anyMatch(path -> path.child() != null)) this.childCalls.set(index);
             Set<ResourceLocation> tables = restrictedTables(rule.conditions());
             if (tables != null) {
                 for (ResourceLocation table : tables) {
@@ -85,8 +88,28 @@ public final class LootRuleSet {
 
     /** 按加载顺序返回仍可能改变当前根表的规则。仅在服务端线程读取。 */
     public List<LootModifierRule> forTable(ResourceLocation table) {
-        return relevant.computeIfAbsent(table, id -> candidates(id).stream().mapToObj(rules::get)
-                .filter(rule -> applies(rule, id)).toList());
+        return indexedForTable(table).stream().map(IndexedRule::rule).toList();
+    }
+
+    List<IndexedRule> indexedForTable(ResourceLocation table) {
+        return relevant.computeIfAbsent(table, id -> candidates(id).stream().mapToObj(this::indexed)
+                .filter(entry -> applies(entry.rule(), id)).toList());
+    }
+
+    private IndexedRule indexed(int position) {
+        return new IndexedRule(position, rules.get(position));
+    }
+
+    record IndexedRule(int position, LootModifierRule rule) {
+        LootCallSite call(ResourceLocation source, int pathIndex) {
+            LootModifierRule.Path path = rule.paths().get(pathIndex);
+            LootCallSite.Kind kind = switch (path.operation()) {
+                case APPEND_SPLIT_TABLE -> LootCallSite.Kind.MODIFIER_SPLIT_RAW;
+                case APPEND_FRESH_RAW_TABLE -> LootCallSite.Kind.MODIFIER_FRESH_RAW;
+                default -> LootCallSite.Kind.MODIFIER_RAW;
+            };
+            return new LootCallSite(source, path.child(), "/modifiers/" + position + "/" + pathIndex, kind);
+        }
     }
 
     private BitSet candidates(ResourceLocation table) {
@@ -136,16 +159,22 @@ public final class LootRuleSet {
             var conditions = entry.conditions().stream().map(c -> ConditionIdentity.ofRaw(c, ops).key()).toList();
             List<String> config = new ArrayList<>();
             captureConditions(entry.conditions(), config);
-            var items = entry.items().stream().map(stack -> ItemStack.CODEC.encodeStart(ops, stack).getOrThrow().toString()).toList();
             var scope = entry.scope();
             var required = scope.required().stream().map(Object::toString).sorted().toList();
             var absent = scope.absent().stream().map(Object::toString).sorted().toList();
-            var test = entry.inputTest();
-            String inputTest = test == null ? "" : inputTestKey(test);
-            var removedItem = entry.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(entry.removedItem());
-            return entry.id() + "|" + entry.operation() + "|" + entry.chance() + "|" + entry.child()
-                    + "|" + items + "|" + conditions + "|" + config + "|" + scope.requiresPlayer()
-                    + "|" + required + "|" + absent + "|" + inputTest + "|" + removedItem;
+            List<String> paths = new ArrayList<>();
+            for (var path : entry.paths()) {
+                var items = path.items().stream().map(stack -> ItemStack.CODEC.encodeStart(ops, stack).getOrThrow().toString()).toList();
+                var gates = path.conditions().stream().map(c -> ConditionIdentity.ofRaw(c, ops).key()).toList();
+                captureConditions(path.conditions(), config);
+                var tests = path.tests().stream().map(LootRuleSet::inputTestKey).toList();
+                var parameters = path.parameters().stream().map(LootRuleSet::parameterTestKey).toList();
+                var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
+                paths.add(path.operation() + "|" + path.chance() + "|" + path.child() + "|"
+                        + items + "|" + gates + "|" + tests + "|" + parameters + "|" + removed);
+            }
+            return entry.id() + "|" + conditions + "|" + config + "|" + scope.requiresPlayer()
+                    + "|" + required + "|" + absent + "|" + paths;
         })).toList();
     }
 
@@ -208,21 +237,23 @@ public final class LootRuleSet {
     public List<DeclaredLootInjection> items(ResourceLocation table, SignatureExcludedComponents exclusions) {
         List<DeclaredLootInjection> result = new ArrayList<>();
         for (LootModifierRule rule : forTable(table)) {
-            if (rule.items().isEmpty()) continue;
-            List<LootConditionInfo> conditions = new ArrayList<>(describe(rule));
-            if (rule.operation() == LootModifierRule.Operation.CONDITIONAL_APPEND
-                    || rule.operation() == LootModifierRule.Operation.CONDITIONAL_REPLACE
-                    || rule.operation() == LootModifierRule.Operation.UNKNOWN_APPEND) {
-                conditions.add(new LootConditionInfo(rule.id(),
-                        Component.translatable("screen.unsuspiciousblock.archaeology_journal.condition.world_fact"),
-                        null, ConditionTree.Kind.LEAF, List.of(), List.of(), Map.of("modifier", rule.id().toString()),
-                        null, new ConditionIdentity("modifier:" + rule.id(), true),
-                        new ConditionSemantics.Unknown("world_fact")));
-            }
-            float declaredChance = rule.operation() == LootModifierRule.Operation.UNKNOWN_APPEND ? 1 : (float) rule.chance();
-            for (var stack : rule.items()) {
-                result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
-                        rule.id().getNamespace(), mode(rule), declaredChance, conditions));
+            for (var path : rule.paths()) {
+                if (!applies(path, table) || path.items().isEmpty()) continue;
+                List<LootConditionInfo> conditions = new ArrayList<>(describe(rule, path));
+                if (path.operation() == LootModifierRule.Operation.CONDITIONAL_APPEND
+                        || path.operation() == LootModifierRule.Operation.CONDITIONAL_REPLACE
+                        || path.operation() == LootModifierRule.Operation.UNKNOWN_APPEND) {
+                    conditions.add(new LootConditionInfo(rule.id(),
+                            Component.translatable("screen.unsuspiciousblock.archaeology_journal.condition.world_fact"),
+                            null, ConditionTree.Kind.LEAF, List.of(), List.of(), Map.of("modifier", rule.id().toString()),
+                            null, new ConditionIdentity("modifier:" + rule.id(), true),
+                            new ConditionSemantics.Unknown("world_fact")));
+                }
+                float declaredChance = path.operation() == LootModifierRule.Operation.UNKNOWN_APPEND ? 1 : (float) path.chance();
+                for (var stack : path.items()) {
+                    result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                            rule.id().getNamespace(), mode(path), declaredChance, conditions));
+                }
             }
         }
         return List.copyOf(result);
@@ -232,40 +263,58 @@ public final class LootRuleSet {
     public List<InjectionEdge> edges(Set<ResourceLocation> tables) {
         if (this.childCalls.isEmpty()) return List.of();
         List<InjectionEdge> result = new ArrayList<>();
-        Map<LootModifierRule, List<LootConditionInfo>> gates = new IdentityHashMap<>();
+        Map<LootModifierRule.Path, List<LootConditionInfo>> gates = new IdentityHashMap<>();
         for (ResourceLocation table : tables) {
             BitSet tableCalls = candidates(table);
             tableCalls.and(this.childCalls);
             for (int index = tableCalls.nextSetBit(0); index >= 0; index = tableCalls.nextSetBit(index + 1)) {
-                LootModifierRule rule = this.rules.get(index);
-                if (!table.equals(rule.child()) && tables.contains(rule.child()) && applies(rule, table)) {
-                    var conditions = gates.computeIfAbsent(rule, entry -> {
-                        List<LootConditionInfo> gate = new ArrayList<>(describe(entry));
-                        if (entry.chance() < 1) gate.addAll(LootConditionHandlers.analyzeAll(List.of(
-                                LootItemRandomChanceCondition.randomChance((float) entry.chance()).build()), ops));
+                IndexedRule indexed = indexed(index);
+                LootModifierRule rule = indexed.rule();
+                if (!applies(rule, table)) continue;
+                for (int pathIndex = 0; pathIndex < rule.paths().size(); pathIndex++) {
+                    var path = rule.paths().get(pathIndex);
+                    if (path.child() == null || !applies(path, table)) continue;
+                    var conditions = gates.computeIfAbsent(path, entry -> {
+                        List<LootConditionInfo> gate = new ArrayList<>(describe(rule, entry));
+                        if (entry.chance() < 1 && entry.operation() != Operation.CONDITIONAL_APPEND
+                                && entry.operation() != Operation.CONDITIONAL_REPLACE
+                                && entry.operation() != Operation.UNKNOWN_APPEND) {
+                            gate.addAll(LootConditionHandlers.analyzeAll(List.of(
+                                    LootItemRandomChanceCondition.randomChance((float) entry.chance()).build()), ops));
+                        }
                         return List.copyOf(gate);
                     });
-                    result.add(new InjectionEdge(table, rule.child(), rule.id(), mode(rule), conditions));
+                    result.add(new InjectionEdge(indexed.call(table, pathIndex), rule.id(), mode(path), conditions));
                 }
             }
         }
         return List.copyOf(result);
     }
 
-    private List<LootConditionInfo> describe(LootModifierRule rule) {
-        var declared = LootConditionHandlers.analyzeAll(rule.conditions().stream()
+    private List<LootConditionInfo> describe(LootModifierRule rule, LootModifierRule.Path path) {
+        var declared = LootConditionHandlers.analyzeAll(Stream.concat(rule.conditions().stream(), path.conditions().stream())
                 .filter(condition -> tableCondition(condition).isEmpty()).toList(), ops);
-        var test = rule.inputTest();
-        if (test == null) return declared;
+        if (path.tests().isEmpty() && path.parameters().isEmpty()) return declared;
         String prefix = "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.";
-        Component label;
-        if (test.item() == null) label = Component.translatable(prefix + (test.present() ? "nonempty" : "empty"));
-        else label = Component.translatable(prefix + (test.present() ? "contains" : "excludes"), test.item().getDescription());
-        String identity = rule.id() + ":" + inputTestKey(test);
         List<LootConditionInfo> result = new ArrayList<>(declared);
-        result.add(new LootConditionInfo(rule.id(), label, null, ConditionTree.Kind.LEAF, List.of(), List.of(),
-                Map.of(), null, new ConditionIdentity("previous_drops:" + identity, true),
-                new ConditionSemantics.Unknown("previous_drops")));
+        for (var test : path.tests()) {
+            Component label = test.item() == null
+                    ? Component.translatable(prefix + (test.present() ? "nonempty" : "empty"))
+                    : Component.translatable(prefix + (test.present() ? "contains" : "excludes"), test.item().getDescription());
+            String identity = rule.id() + ":" + inputTestKey(test);
+            result.add(new LootConditionInfo(rule.id(), label, null, ConditionTree.Kind.LEAF, List.of(), List.of(),
+                    Map.of(), null, new ConditionIdentity("previous_drops:" + identity, true),
+                    new ConditionSemantics.Unknown("previous_drops")));
+        }
+        for (var test : path.parameters()) {
+            String key = "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter."
+                    + (test.present() ? "present" : "absent");
+            String parameter = test.parameter().getName().toString();
+            result.add(new LootConditionInfo(rule.id(), Component.translatable(key, parameter), null,
+                    ConditionTree.Kind.LEAF, List.of(), List.of(), Map.of("parameter", parameter), null,
+                    new ConditionIdentity("context_parameter:" + parameterTestKey(test), true),
+                    new ConditionSemantics.Unknown("context_parameter")));
+        }
         return List.copyOf(result);
     }
 
@@ -273,16 +322,25 @@ public final class LootRuleSet {
         return test.present() + ":" + (test.item() == null ? "list_length" : BuiltInRegistries.ITEM.getKey(test.item()));
     }
 
-    private static String mode(LootModifierRule rule) {
-        return switch (rule.operation()) {
+    private static String parameterTestKey(LootModifierRule.ParameterTest test) {
+        return test.present() + ":" + test.parameter().getName();
+    }
+
+    private static String mode(LootModifierRule.Path path) {
+        return switch (path.operation()) {
             case REPLACE, REPLACE_NONEMPTY_RAW_TABLE, CONDITIONAL_REPLACE -> "replace";
             default -> "append";
         };
     }
 
     private boolean applies(LootModifierRule rule, ResourceLocation id) {
-        return rule.chance() > 0 && rule.scope().includes(id)
-                && rule.conditions().stream().noneMatch(condition -> truth(condition, id) == Truth.FALSE);
+        return rule.scope().includes(id)
+                && rule.conditions().stream().noneMatch(condition -> truth(condition, id) == Truth.FALSE)
+                && rule.paths().stream().anyMatch(path -> applies(path, id));
+    }
+
+    private boolean applies(LootModifierRule.Path path, ResourceLocation id) {
+        return path.chance() > 0 && path.conditions().stream().noneMatch(condition -> truth(condition, id) == Truth.FALSE);
     }
 
     private Optional<ResourceLocation> tableCondition(LootItemCondition condition) {

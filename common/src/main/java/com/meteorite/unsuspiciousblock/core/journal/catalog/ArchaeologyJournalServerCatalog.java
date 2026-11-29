@@ -1,89 +1,48 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
-
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.Iterator;
-
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootMechanismSupport;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationProfile;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenario;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.*;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.*;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.core.world.LootProbabilityData;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.logging.LogUtils;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
-import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.stream.Stream;
 
 /**
@@ -110,7 +69,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v35";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v38";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     /**
@@ -128,14 +87,18 @@ public final class ArchaeologyJournalServerCatalog {
     private ArchaeologyJournalServerCatalog() {
     }
 
-    /** 首次启动时构建目录。后续失败由重载或管理命令触发重试。 */
+    /**
+     * 首次启动时构建目录。后续失败由重载或管理命令触发重试。
+     */
     public static void ensureLoaded(MinecraftServer server) {
         if (!loadAttempted) {
             rebuild(server, ServerLootTableConfigManager.snapshot(), false);
         }
     }
 
-    /** 检查 Loader 的运行配置是否需要发布新代。 */
+    /**
+     * 检查 Loader 的运行配置是否需要发布新代。
+     */
     public static void refreshLootConfiguration(MinecraftServer server) {
         if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()
                 || server.getTickCount() % CONFIGURATION_POLL_TICKS != 0
@@ -144,7 +107,9 @@ public final class ArchaeologyJournalServerCatalog {
         rebuild(server, ServerLootTableConfigManager.snapshot(), false);
     }
 
-    /** 资源或配置更新后构建并发布新目录。手动重建可替换旧概率缓存。 */
+    /**
+     * 资源或配置更新后构建并发布新目录。手动重建可替换旧概率缓存。
+     */
     public static boolean rebuild(MinecraftServer server, Snapshot settings, boolean discardMeasurements) {
         CachePolicy policy = discardMeasurements ? CachePolicy.REPLACE : CachePolicy.REUSE;
         loadAttempted = true;
@@ -185,18 +150,22 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
-    /** 当前资源与已发布目录一致时，模拟器可以读取运行时表。 */
+    /**
+     * 当前资源与已发布目录一致时，模拟器可以读取运行时表。
+     */
     public static boolean canExecute(MinecraftServer server) {
         CatalogGeneration generation = currentGeneration();
         return generation != null && generation.matchesResources(server);
     }
 
-    /** 最近一次目录构建是否失败。 */
+    /**
+     * 最近一次目录构建是否失败。
+     */
     public static boolean hasRebuildFailed() {
         return rebuildFailed;
     }
 
-    private enum CachePolicy { REUSE, REPLACE }
+    private enum CachePolicy {REUSE, REPLACE}
 
     private static ResourceAnalysis resources(MinecraftServer server) {
         ReloadableServerRegistries.Holder registries = server.reloadableRegistries();
@@ -205,7 +174,7 @@ public final class ArchaeologyJournalServerCatalog {
             LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager, registries);
             LootRuleSet rules = new LootRuleSet(Services.PLATFORM.captureLootRules(server), server.registryAccess());
             List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
-            LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, RuntimeLootLinks.syntheticEdges(injectionEdges));
+            LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, injectionEdges);
             resourceAnalysis = new ResourceAnalysis(registries, sources, graph, injectionEdges, rules,
                     UUID.randomUUID().toString(), new LootTableCompiler(server.registryAccess(), sources),
                     JournalCategoryLoader.load(manager));
@@ -213,61 +182,77 @@ public final class ArchaeologyJournalServerCatalog {
         return resourceAnalysis;
     }
 
-    /** 返回当代已经捕获的修改器，保留当前根表的实际执行顺序。 */
+    /**
+     * 返回当代已经捕获的修改器，保留当前根表的实际执行顺序。
+     */
     public static List<LootModifierRule> effectiveModifiers(MinecraftServer server, ResourceLocation table) {
         return resources(server).rules().forTable(table);
     }
 
-    /** 当前资源代次的生效表及平台规则。 */
+    /**
+     * 当前资源代次的生效表及平台规则。
+     */
     public static LootTableSourceSnapshot effectiveTables(MinecraftServer server) {
         return resources(server).sources();
     }
 
-    /** 当前资源代次捕获的条件配置。 */
+    /**
+     * 当前资源代次捕获的条件配置。
+     */
     public static LootRuleSet effectiveRules(MinecraftServer server) {
         return resources(server).rules();
     }
 
     record ResourceAnalysis(ReloadableServerRegistries.Holder registries, LootTableSourceSnapshot sources,
-                                    LootTableReferenceGraph graph, List<InjectionEdge> injectionEdges,
-                                    LootRuleSet rules, String reloadSalt, LootTableCompiler compiler,
-                                    JournalCategoryLoader.CategorySet categories) {}
+                            LootTableReferenceGraph graph, List<InjectionEdge> injectionEdges,
+                            LootRuleSet rules, String reloadSalt, LootTableCompiler compiler,
+                            JournalCategoryLoader.CategorySet categories) {
+    }
 
     private record Applied(Snapshot config, SignatureExcludedComponents signatureExclusions,
-                           CatalogGeneration catalog) {}
+                           CatalogGeneration catalog) {
+    }
 
     private static CatalogGeneration currentGeneration() {
         Applied current = applied;
         return current == null ? null : current.catalog();
     }
 
-    /** 与当前目录同步发布的配置。 */
+    /**
+     * 与当前目录同步发布的配置。
+     */
     public static @Nullable Snapshot appliedConfiguration() {
         Applied current = applied;
         return current == null ? null : current.config();
     }
 
-    /** 读取供运行时抽样使用的签名策略。 */
+    /**
+     * 读取供运行时抽样使用的签名策略。
+     */
     public static SignatureExcludedComponents signatureExclusions() {
         Applied current = applied;
         return current == null ? SignatureExcludedComponents.EMPTY : current.signatureExclusions();
     }
 
-    /** 应用只影响日志和超时的配置，沿用目录代次和签名策略。 */
+    /**
+     * 应用只影响日志和超时的配置，沿用目录代次和签名策略。
+     */
     public static void applyWithoutRebuild(Snapshot config) {
         Applied current = applied;
         applied = new Applied(config, current.signatureExclusions(), current.catalog());
         rebuildFailed = false;
     }
 
-    /** 用正式目录算法构建候选，省略概率、广播与发布。 */
+    /**
+     * 用正式目录算法构建候选，省略概率、广播与发布。
+     */
     public static ArchaeologyJournalCatalog.LoadResult preview(MinecraftServer server, Snapshot config) {
         return loadStaticCatalog(server, 0, resources(server), config,
                 SignatureExcludedComponents.resolve(config.settings().signatureExclusions()));
     }
 
     private static ArchaeologyJournalCatalog.LoadResult loadStaticCatalog(MinecraftServer server, long generation,
-            ResourceAnalysis resources, Snapshot config, SignatureExcludedComponents signatureExclusions) {
+                                                                          ResourceAnalysis resources, Snapshot config, SignatureExcludedComponents signatureExclusions) {
         return ArchaeologyJournalCatalog.load(generation, resources, server.registryAccess(),
                 new LootFunctionPreviewContext(server.overworld()), config.rules(), signatureExclusions);
     }
@@ -437,11 +422,13 @@ public final class ArchaeologyJournalServerCatalog {
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
         CompiledLootTable compiled = session.compiledTables().get(tableId);
         return SimulationConstraintCatalog.build(plan, baseProfile, tools, toolSelectionAllowed,
-                enchantmentLevels, expansion.childEntryGates(),
+                enchantmentLevels,
                 collectChildEntryLuckGates(compiled), collectLuckAffectedChildren(compiled));
     }
 
-    /** 汇总本表直接引用各子表的入口幸运门槛（多处引用同一子表时取最宽松入口）。 */
+    /**
+     * 汇总本表直接引用各子表的入口幸运门槛（多处引用同一子表时取最宽松入口）。
+     */
     private static Map<ResourceLocation, LuckGate> collectChildEntryLuckGates(
             @Nullable CompiledLootTable compiled) {
         if (compiled == null) {
@@ -464,7 +451,9 @@ public final class ArchaeologyJournalServerCatalog {
         return result;
     }
 
-    /** 收集受任意祖先池或引用权重幸运影响的直接子表 ID。 */
+    /**
+     * 收集受任意祖先池或引用权重幸运影响的直接子表 ID。
+     */
     private static Set<ResourceLocation> collectLuckAffectedChildren(@Nullable CompiledLootTable compiled) {
         if (compiled == null) {
             return Set.of();
@@ -505,7 +494,8 @@ public final class ArchaeologyJournalServerCatalog {
 
     public static @Nullable SimulationContext simulationContext(MinecraftServer server, ResourceLocation id) {
         CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(server) || generation.constraintCatalog(id) == null) return null;
+        if (generation == null || !generation.matchesResources(server) || generation.constraintCatalog(id) == null)
+            return null;
         return new SimulationContext(generation.generation(), generation.tableHash(id),
                 generation.constraintCatalog(id), generation.planningTable(id), generation.branches(id));
     }
@@ -780,7 +770,6 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
 
-
     /**
      * 释放当代目录并标记为未加载；下次 ensureLoaded 会重新构建（含资源快照与投影一并释放）
      */
@@ -793,13 +782,17 @@ public final class ArchaeologyJournalServerCatalog {
         LootResultPreviewCache.clear();
     }
 
-    /** 获取本代展示定义，包含已发布的运行时发现。 */
+    /**
+     * 获取本代展示定义，包含已发布的运行时发现。
+     */
     public static Map<ResourceLocation, TableDefinition> displayTables() {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? Map.of() : generation.displayTables();
     }
 
-    /** 汇总本代静态目录的基准状态。 */
+    /**
+     * 汇总本代静态目录的基准状态。
+     */
     public static Map<EvaluationStatus, Integer> baselineCounts() {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? Map.of() : generation.baselineCounts();
@@ -814,32 +807,42 @@ public final class ArchaeologyJournalServerCatalog {
         return generation == null ? Map.of() : generation.staticTables();
     }
 
-    /** 返回本代实际显示为收录根表的战利品表。 */
+    /**
+     * 返回本代实际显示为收录根表的战利品表。
+     */
     public static Set<ResourceLocation> rootTableIds() {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? Set.of() : generation.structure().rootCategories().keySet();
     }
 
-    /** 返回与当前完成候选口径一致的玩家进度视图。 */
+    /**
+     * 返回与当前完成候选口径一致的玩家进度视图。
+     */
     public static TableProgress projectProgress(ResourceLocation tableId, TableProgress progress) {
         Applied current = applied;
         return current == null ? progress : progress.viewFor(current.catalog().completionItems(tableId),
                 current.catalog().foldedItems(tableId), current.signatureExclusions());
     }
 
-    /** 已发布目录中的直接父表。 */
+    /**
+     * 已发布目录中的直接父表。
+     */
     public static List<ResourceLocation> parents(ResourceLocation tableId) {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? List.of() : generation.parents(tableId);
     }
 
-    /** 已发布目录中的顶层分类，子表沿打开的父表路径继承分类。 */
+    /**
+     * 已发布目录中的顶层分类，子表沿打开的父表路径继承分类。
+     */
     public static @Nullable ResourceLocation catalogCategory(ResourceLocation tableId) {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? null : generation.structure().rootCategories().get(tableId);
     }
 
-    /** 预览中有已有精确候选将合并到新增的物品级候选。 */
+    /**
+     * 预览中有已有精确候选将合并到新增的物品级候选。
+     */
     public static boolean hasMergedVariants(@Nullable TableDefinition previous, TableDefinition next,
                                             Set<ResourceLocation> foldedItems, SignatureExcludedComponents exclusions) {
         if (previous == null) return false;
@@ -857,7 +860,9 @@ public final class ArchaeologyJournalServerCatalog {
                 .anyMatch(patch -> patch != null && exclusions.containsExcluded(patch));
     }
 
-    /** 获取指定表及后代的静态完成候选。 */
+    /**
+     * 获取指定表及后代的静态完成候选。
+     */
     public static List<ItemDefinition> completionItems(ResourceLocation tableId) {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? List.of() : generation.completionItems(tableId);
@@ -873,13 +878,18 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     // 判断指定表是否已被当前服务端的原始目录收录；不受概率模拟进度影响
-    /** 只为当前运行时资源建立新的追踪归属。 */
+
+    /**
+     * 只为当前运行时资源建立新的追踪归属。
+     */
     public static boolean tracked(MinecraftServer server, ResourceLocation tableId) {
         CatalogGeneration generation = currentGeneration();
         return generation != null && generation.matchesResources(server) && generation.staticTable(tableId) != null;
     }
 
-    /** 已捕获的会话和显示路径可以读取最近发布的目录。 */
+    /**
+     * 已捕获的会话和显示路径可以读取最近发布的目录。
+     */
     public static boolean tracked(ResourceLocation tableId) {
         CatalogGeneration generation = currentGeneration();
         return generation != null && generation.isTracked(tableId);
@@ -968,6 +978,7 @@ public final class ArchaeologyJournalServerCatalog {
                     for (var edge : resources.graph().directEdges(id)) {
                         LootTableSourceSnapshot.updateDigest(local, edge.kind().name());
                         LootTableSourceSnapshot.updateDigest(local, edge.target().toString());
+                        LootTableSourceSnapshot.updateDigest(local, edge.position());
                     }
                     CompiledLootTable compiled = compiledTables.get(id);
                     updateCompiledProductDigest(local, tables.get(id));
@@ -1008,15 +1019,16 @@ public final class ArchaeologyJournalServerCatalog {
 
     // 与模拟参数共用本表的附魔依赖，包含实际启用的注入门槛。
     private static Set<ResourceLocation> summaryEnchantments(ResourceAnalysis resources,
-            @Nullable CompiledLootTable compiled, ResourceLocation table) {
+                                                             @Nullable CompiledLootTable compiled, ResourceLocation table) {
         Set<ResourceLocation> enchantments = new HashSet<>();
         if (compiled != null) enchantments.addAll(compiled.referencedEnchantments());
         for (InjectionEdge edge : resources.injectionEdges()) {
             if (!edge.source().equals(table)) continue;
-            for (var condition : edge.conditions()) ConditionTree.walkLogic(condition, leaf -> {
-                if (leaf.semantics() instanceof ConditionSemantics.EnchantedChance chance)
-                    enchantments.add(chance.enchantment());
-            });
+            for (var condition : edge.conditions())
+                ConditionTree.walkLogic(condition, leaf -> {
+                    if (leaf.semantics() instanceof ConditionSemantics.EnchantedChance chance)
+                        enchantments.add(chance.enchantment());
+                });
         }
         return enchantments;
     }

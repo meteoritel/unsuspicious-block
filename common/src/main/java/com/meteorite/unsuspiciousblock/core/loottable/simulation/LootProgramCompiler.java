@@ -5,6 +5,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -19,7 +22,6 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.AlternativesEntry;
-import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
 import net.minecraft.world.level.storage.loot.entries.EmptyLootItem;
 import net.minecraft.world.level.storage.loot.entries.EntryGroup;
 import net.minecraft.world.level.storage.loot.entries.LootItem;
@@ -86,32 +88,40 @@ final class LootProgramCompiler {
         this.rules = rules;
     }
 
-    LootProgram compile(ResourceLocation id, List<LootModifierRule> rules) {
+    LootProgram compile(ResourceLocation id) {
         ResourceLocation initialQuery = Services.PLATFORM.initialLootQueryId();
         this.queriedTable = initialQuery;
         LootProgram.Table root = namedTable(id, 0);
         List<LootProgram.Modifier> modifiers = new ArrayList<>();
-        for (LootModifierRule rule : rules) {
+        for (var indexed : rules.indexedForTable(id)) {
+            LootModifierRule rule = indexed.rule();
             this.queriedTable = id;
             if (!host.admits(rule.scope())) continue;
-            var operation = rule.operation();
-            boolean independent = operation == Operation.APPEND_INDEPENDENT_ITEMS;
-            Gate gate = all(rule.conditions());
-            if (!independent) gate = gate.and(Gate.probability(rule.chance()));
-            if (gate.chance() == 0 || rule.chance() == 0) continue;
-            if ((operation == Operation.CONDITIONAL_APPEND || operation == Operation.CONDITIONAL_REPLACE
-                    || operation == Operation.UNKNOWN_APPEND) && !this.host.origin()) continue;
-            if (operation == Operation.CONDITIONAL_APPEND || operation == Operation.CONDITIONAL_REPLACE
-                    || operation == Operation.UNKNOWN_APPEND) {
-                gate = gate.and(new Gate(1, UnknownReason.WORLD_FACT));
+            Gate outer = all(rule.conditions());
+            if (outer.chance() == 0) continue;
+            List<LootProgram.Effect> paths = new ArrayList<>(rule.paths().size());
+            for (int index = 0; index < rule.paths().size(); index++) {
+                var path = rule.paths().get(index);
+                var operation = path.operation();
+                boolean independent = operation == Operation.APPEND_INDEPENDENT_ITEMS;
+                this.queriedTable = id;
+                Gate gate = outer.and(all(path.conditions()));
+                for (var test : path.parameters()) gate = gate.and(host.test(test));
+                if (!independent) gate = gate.and(Gate.probability(path.chance()));
+                if (gate.chance() == 0 || path.chance() == 0) continue;
+                if (operation == Operation.CONDITIONAL_APPEND || operation == Operation.CONDITIONAL_REPLACE
+                        || operation == Operation.UNKNOWN_APPEND) {
+                    if (!host.origin()) continue;
+                    gate = gate.and(new Gate(1, UnknownReason.WORLD_FACT));
+                }
+                if (operation == Operation.UNKNOWN || operation == Operation.OPAQUE_APPEND) gate = gate.and(Gate.OPAQUE);
+                if (operation == Operation.APPEND_FRESH_RAW_TABLE) this.queriedTable = initialQuery;
+                LootProgram.Call child = path.child() == null ? null
+                        : new LootProgram.Call(indexed.call(id, index), namedTable(path.child(), 0));
+                paths.add(new LootProgram.Effect(gate, operation, path.items(), child,
+                        independent ? path.chance() : 1, path.tests(), path.removedItem()));
             }
-            if (operation == Operation.UNKNOWN || operation == Operation.OPAQUE_APPEND) gate = gate.and(Gate.OPAQUE);
-            if (operation == Operation.APPEND_FRESH_RAW_TABLE) this.queriedTable = initialQuery;
-            LootProgram.Call child = rule.child() == null ? null
-                    : new LootProgram.Call(rule.child(), namedTable(rule.child(), 0), operation == Operation.APPEND_SPLIT_TABLE);
-            modifiers.add(new LootProgram.Modifier(rule.id(), gate, operation,
-                    rule.items().stream().map(ItemStack::copy).toList(), child, independent ? rule.chance() : 1,
-                    rule.inputTest(), rule.removedItem()));
+            if (!paths.isEmpty()) modifiers.add(new LootProgram.Modifier(rule.id(), List.copyOf(paths)));
         }
         return new LootProgram(root, List.copyOf(modifiers));
     }
@@ -121,8 +131,7 @@ final class LootProgramCompiler {
         LootProgram.Table cached = this.tables.get(key);
         if (cached != null) return cached;
         if (!this.visiting.add(id)) return LootProgram.Table.EMPTY;
-        LootTable table = this.sources.table(id);
-        LootProgram.Table compiled = table(table, depth);
+        LootProgram.Table compiled = table(sources.shape(id), depth);
         this.visiting.remove(id);
         this.tables.put(key, compiled);
         return compiled;
@@ -130,18 +139,20 @@ final class LootProgramCompiler {
 
     private record TableCall(ResourceLocation table, ResourceLocation queriedTable) {}
 
-    private LootProgram.Table table(LootTable table, int depth) {
+    private LootProgram.Table table(TableShape shape, int depth) {
         checkBudget(depth);
+        LootTable table = shape.table();
         if (table.getClass() != LootTable.class) {
             return new LootProgram.Table(List.of(new LootProgram.Pool(Gate.OPAQUE, Map.of(1, 1.0),
                     List.of(), List.of(), true)), List.of());
         }
-        return new LootProgram.Table(table.pools.stream().map(pool -> pool(pool, depth + 1)).toList(),
+        return new LootProgram.Table(shape.pools().stream().map(pool -> pool(pool, depth + 1)).toList(),
                 functions(table.functions));
     }
 
-    private LootProgram.Pool pool(LootPool pool, int depth) {
+    private LootProgram.Pool pool(PoolShape shape, int depth) {
         checkBudget(depth);
+        LootPool pool = shape.pool();
         Gate gate = all(pool.conditions);
         if (gate.chance() == 0) return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         if (pool.getClass() != LootPool.class || !(pool.bonusRolls instanceof ConstantValue bonus)) {
@@ -152,7 +163,7 @@ final class LootProgramCompiler {
             counts = integers(pool.rolls);
         } catch (UnsupportedRule exception) {
             return new LootProgram.Pool(gate, Map.of(1, 1.0),
-                    pool.entries.stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions), true);
+                    shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions), true);
         }
         int extraRolls = Mth.floor(bonus.value() * this.profile.luck());
         Map<Integer, Double> rolls = new HashMap<>();
@@ -161,19 +172,19 @@ final class LootProgramCompiler {
             return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         }
         return new LootProgram.Pool(gate, Map.copyOf(rolls),
-                pool.entries.stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions));
+                shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions));
     }
 
-    private LootProgram.Entry entry(LootPoolEntryContainer entry, int depth) {
+    private LootProgram.Entry entry(EntryShape shape, int depth) {
         checkBudget(depth);
+        LootPoolEntryContainer entry = shape.entry();
         Gate gate = all(entry.conditions);
         if (gate.chance() == 0) return new LootProgram.Entry(Gate.NEVER, LootProgram.Expansion.LEAF, List.of(), List.of());
         Class<?> type = entry.getClass();
         if (type == EntryGroup.class || type == SequentialEntry.class || type == AlternativesEntry.class) {
-            var group = (CompositeEntryBase) entry;
             var mode = type == EntryGroup.class ? LootProgram.Expansion.GROUP
                     : type == SequentialEntry.class ? LootProgram.Expansion.SEQUENCE : LootProgram.Expansion.ALTERNATIVES;
-            return new LootProgram.Entry(gate, mode, group.children.stream().map(child -> entry(child, depth + 1)).toList(), List.of());
+            return new LootProgram.Entry(gate, mode, shape.children().stream().map(child -> entry(child, depth + 1)).toList(), List.of());
         }
         if (!(entry instanceof LootPoolSingletonContainer leaf))
             return new LootProgram.Entry(gate, LootProgram.Expansion.OPAQUE, List.of(), List.of());
@@ -192,11 +203,9 @@ final class LootProgramCompiler {
         } else if (type == TagEntry.class) {
             items = tagItems((TagEntry) leaf);
         } else if (type == NestedLootTable.class) {
-            var contents = ((NestedLootTable) leaf).contents;
-            child = contents.map(key -> {
-                if (this.visiting.contains(key.location())) return new LootProgram.Call(null, LootProgram.Table.EMPTY, false);
-                return new LootProgram.Call(key.location(), namedTable(key.location(), depth + 1), false);
-            }, inline -> new LootProgram.Call(null, table(inline, depth + 1), false));
+            var site = shape.call();
+            child = site == null ? new LootProgram.Call(null, table(shape.inline(), depth + 1))
+                    : new LootProgram.Call(site, namedTable(site.target(), depth + 1));
         } else if (type != EmptyLootItem.class) {
             return new LootProgram.Entry(gate, LootProgram.Expansion.OPAQUE, List.of(), List.of());
         }

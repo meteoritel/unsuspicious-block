@@ -33,24 +33,9 @@ public record SimulationConstraintCatalog(
         List<ToolOption> tools,
         boolean toolSelectionAllowed,
         Map<ResourceLocation, Integer> enchantmentMaxLevels,
-        Map<ResourceLocation, List<LootConditionInfo>> childEntryGates,
         Map<ResourceLocation, LuckGate> childEntryLuckGates,
         Set<ResourceLocation> luckAffectedChildren,
         SimulationProfile baseProfile) {
-
-    /** 兼容旧调用方：默认不携带子表入口幸运门槛与幸运敏感集合。 */
-    public SimulationConstraintCatalog(
-            List<ConditionOption> conditions,
-            boolean scenarioBudgetExhausted,
-            List<ToolOption> tools,
-            boolean toolSelectionAllowed,
-            Map<ResourceLocation, Integer> enchantmentMaxLevels,
-            Map<ResourceLocation, List<LootConditionInfo>> childEntryGates,
-            SimulationProfile baseProfile) {
-        this(conditions, scenarioBudgetExhausted, tools, toolSelectionAllowed, enchantmentMaxLevels,
-                childEntryGates, Map.of(), Set.of(), baseProfile);
-    }
-
 
     public SimulationConstraintCatalog {
         childEntryLuckGates = childEntryLuckGates == null ? Map.of() : Map.copyOf(childEntryLuckGates);
@@ -58,41 +43,19 @@ public record SimulationConstraintCatalog(
         conditions = List.copyOf(conditions);
         tools = List.copyOf(tools);
         enchantmentMaxLevels = Map.copyOf(enchantmentMaxLevels);
-        Map<ResourceLocation, List<LootConditionInfo>> gates = new LinkedHashMap<>();
-        childEntryGates.forEach((childTable, gateConditions) ->
-                gates.put(childTable, List.copyOf(gateConditions)));
-        childEntryGates = Map.copyOf(gates);
         if (tools.isEmpty()) {
             throw new IllegalArgumentException("工具基座清单至少要含默认工具");
         }
     }
 
-    /**
-     * 由条件规划结果与表内容派生约束目录，保留工具与附魔的签发范围。
-     */
     /** 根据编译分析与展开结果构建完整的模拟约束目录，包含子表入口幸运门槛与幸运敏感集合。 */
     public static SimulationConstraintCatalog build(SimulationScenarioPlanner.ConditionPlan plan,
                                                     SimulationProfile baseProfile,
                                                     Map<ResourceLocation, String> subtreeTools,
                                                     boolean toolSelectionAllowed,
                                                     Map<ResourceLocation, Integer> enchantmentMaxLevels,
-                                                    Map<ResourceLocation, List<LootConditionInfo>> childEntryGates,
                                                     Map<ResourceLocation, LuckGate> childEntryLuckGates,
                                                     Set<ResourceLocation> luckAffectedChildren) {
-        SimulationConstraintCatalog base = build(plan, baseProfile, subtreeTools, toolSelectionAllowed,
-                enchantmentMaxLevels, childEntryGates);
-        return new SimulationConstraintCatalog(
-                base.conditions(), base.scenarioBudgetExhausted(), base.tools(), base.toolSelectionAllowed(),
-                base.enchantmentMaxLevels(), base.childEntryGates(),
-                childEntryLuckGates, luckAffectedChildren, base.baseProfile());
-    }
-
-    public static SimulationConstraintCatalog build(SimulationScenarioPlanner.ConditionPlan plan,
-                                                    SimulationProfile baseProfile,
-                                                    Map<ResourceLocation, String> subtreeTools,
-                                                    boolean toolSelectionAllowed,
-                                                    Map<ResourceLocation, Integer> enchantmentMaxLevels,
-                                                    Map<ResourceLocation, List<LootConditionInfo>> childEntryGates) {
         List<ToolOption> tools = new ArrayList<>(subtreeTools.size() + 1);
         ResourceLocation defaultToolId = baseProfile.toolItemId();
         ToolOption defaultOption = defaultTool(baseProfile);
@@ -111,7 +74,7 @@ public record SimulationConstraintCatalog(
         }
         return new SimulationConstraintCatalog(plan.conditions(), plan.budgetExhausted(),
                 tools, toolSelectionAllowed, enchantmentMaxLevels,
-                childEntryGates, baseProfile);
+                childEntryLuckGates, luckAffectedChildren, baseProfile);
     }
 
     /**

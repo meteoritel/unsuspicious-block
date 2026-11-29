@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.graph;
 
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import net.minecraft.resources.ResourceLocation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -15,27 +16,28 @@ import java.util.Set;
  * 战利品表引用关系图——引用关系的唯一权威：直接子表、可达集、子树（含自身）、
  * 原生调用的强连通环集合。解析器、目录加载器与哈希计算共用这份拓扑。
  * <p>
- * 邻接表按目标表去重并保持出现顺序（生效表引用在前、平台追加边在后）；但需要保留每个
- * 引用出现位置语义的场合（同一子表在多处的 conditions / functions 不同）由编译层
- * 独立保序，不依赖本图——图只保证"有哪些边"，不保证"引用了几次"。
+ * 出边保留各调用位点，目录导航按目标去重。原生引用在前，平台调用按生效顺序在后。
  */
 public final class LootTableReferenceGraph {
     private final LootTableSourceSnapshot snapshot;
-    private final Map<ResourceLocation, List<LootTableEdge>> syntheticEdges;
-    private final Map<ResourceLocation, List<LootTableEdge>> adjacency = new HashMap<>();
+    private final Map<ResourceLocation, List<LootCallSite>> modifierCalls = new HashMap<>();
+    private final Map<ResourceLocation, List<LootCallSite>> adjacency = new HashMap<>();
+    private final Map<ResourceLocation, List<ResourceLocation>> children = new HashMap<>();
 
     private LootTableReferenceGraph(LootTableSourceSnapshot snapshot,
-                                    Map<ResourceLocation, List<LootTableEdge>> syntheticEdges) {
+                                    List<InjectionEdge> injectionEdges) {
         this.snapshot = snapshot;
-        this.syntheticEdges = syntheticEdges;
+        for (InjectionEdge edge : injectionEdges) {
+            modifierCalls.computeIfAbsent(edge.source(), ignored -> new ArrayList<>()).add(edge.call());
+        }
     }
 
     /**
      * 绑定生效资源与平台声明。服务端主线程沿收录路径读取并缓存出边。
      */
     public static LootTableReferenceGraph build(LootTableSourceSnapshot snapshot,
-                                                Map<ResourceLocation, List<LootTableEdge>> syntheticEdges) {
-        return new LootTableReferenceGraph(snapshot, syntheticEdges);
+                                                List<InjectionEdge> injectionEdges) {
+        return new LootTableReferenceGraph(snapshot, injectionEdges);
     }
 
     /** 图中的全部节点（等于快照中的表，含无引用的叶子表）。 */
@@ -49,20 +51,13 @@ public final class LootTableReferenceGraph {
     }
 
     /** 该表的全部出边（含目标缺失的悬空边，供诊断与告警使用）。 */
-    public List<LootTableEdge> directEdges(ResourceLocation tableId) {
+    public List<LootCallSite> directEdges(ResourceLocation tableId) {
         return contains(tableId) ? this.adjacency.computeIfAbsent(tableId, this::readEdges) : List.of();
     }
 
-    private List<LootTableEdge> readEdges(ResourceLocation tableId) {
-        Set<ResourceLocation> references = this.snapshot.directReferences(tableId);
-        List<LootTableEdge> edges = new ArrayList<>();
-        references.forEach(target -> edges.add(LootTableEdge.tableReference(target)));
-        Set<ResourceLocation> seen = new LinkedHashSet<>(references);
-        for (LootTableEdge edge : this.syntheticEdges.getOrDefault(tableId, List.of())) {
-            if (contains(edge.target()) && seen.add(edge.target())) {
-                edges.add(edge);
-            }
-        }
+    private List<LootCallSite> readEdges(ResourceLocation tableId) {
+        List<LootCallSite> edges = new ArrayList<>(snapshot.shape(tableId).calls());
+        edges.addAll(modifierCalls.getOrDefault(tableId, List.of()));
         return List.copyOf(edges);
     }
 
@@ -73,13 +68,8 @@ public final class LootTableReferenceGraph {
      * 不变量 #12 过滤，图保持纯拓扑。
      */
     public List<ResourceLocation> directChildren(ResourceLocation tableId) {
-        List<ResourceLocation> children = new ArrayList<>();
-        for (LootTableEdge edge : directEdges(tableId)) {
-            if (contains(edge.target())) {
-                children.add(edge.target());
-            }
-        }
-        return List.copyOf(children);
+        return children.computeIfAbsent(tableId, id -> directEdges(id).stream().map(LootCallSite::target)
+                .filter(this::contains).filter(target -> !target.equals(id)).distinct().toList());
     }
 
     /**
@@ -164,8 +154,9 @@ public final class LootTableReferenceGraph {
         stack.push(node);
         onStack.add(node);
 
-        Set<ResourceLocation> references = this.snapshot.directReferences(node);
-        for (ResourceLocation child : references) {
+        List<LootCallSite> references = snapshot.shape(node).calls();
+        for (LootCallSite call : references) {
+            ResourceLocation child = call.target();
             if (!scope.contains(child)) {
                 continue;
             }
@@ -190,7 +181,7 @@ public final class LootTableReferenceGraph {
 
         if (component.size() > 1) {
             components.add(component);
-        } else if (references.contains(node)) {
+        } else if (references.stream().anyMatch(call -> call.target().equals(node))) {
             components.add(component);
         }
     }

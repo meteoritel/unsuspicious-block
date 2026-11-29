@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Origin;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Query;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
@@ -17,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BinaryOperator;
@@ -29,16 +32,16 @@ final class LootProgramEvaluator {
     private static final int MAX_WORK = 262_144;
     private static final Event RAW = new Event(null, null, true);
     private static final Event NONEMPTY = new Event(null, null, false);
+    private static final TableUse DIRECT_STACK = new TableUse(List.of(), false, false, null);
     private final Function<ItemStack, LootResultSignature> classify;
     private final Function<Item, List<LootResultSignature>> known;
     private final Predicate<ItemStack> enabled;
     private final Map<LootProgram.Table, Map<TableUse, Vector>> evaluated = new IdentityHashMap<>();
-    private final Map<String, Set<ResourceLocation>> childSources = new HashMap<>();
-    private final Set<String> directSources = new LinkedHashSet<>();
     private final Map<String, Item> signatureItems = new HashMap<>();
     private final Map<Item, Set<Event>> itemObservations = new HashMap<>();
     private final Map<String, Set<Event>> signatureObservations = new HashMap<>();
     private final Set<Event> rawObservations = new LinkedHashSet<>();
+    private final Map<ResourceLocation, Set<Event>> entranceObservations = new HashMap<>();
     private final Set<Event> additionalObservations = new LinkedHashSet<>();
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
@@ -52,21 +55,24 @@ final class LootProgramEvaluator {
 
     Result evaluate(LootProgram program) {
         try {
-            collectSignatureItems = program.modifiers().stream().anyMatch(step -> step.removedItem() != null);
+            collectSignatureItems = program.modifiers().stream().flatMap(step -> step.paths().stream())
+                    .anyMatch(path -> path.removedItem() != null);
             Vector result = table(program.root(), new TableUse(List.of(), true, true, null));
-            for (var modifier : program.modifiers()) result = modify(result, modifier);
-            if (program.modifiers().stream().anyMatch(step -> step.inputTest() != null)) {
+            for (var modifier : program.modifiers()) {
+                for (var path : modifier.paths()) result = modify(result, path);
+            }
+            if (collectSignatureItems || program.modifiers().stream().anyMatch(LootProgram.Modifier::readsList)) {
                 result = projectListReads(program, result);
             }
-            return new Result(result, directSources, childSources);
+            return new Result(result);
         } catch (BudgetExceeded exceeded) {
-            return new Result(Vector.opaque(UnknownReason.BUDGET_EXHAUSTED), directSources, childSources);
+            return new Result(Vector.opaque(UnknownReason.BUDGET_EXHAUSTED));
         }
     }
 
-    private Vector modify(Vector old, LootProgram.Modifier rule) {
+    private Vector modify(Vector old, LootProgram.Effect rule) {
         Gate gate = rule.gate();
-        if (rule.inputTest() != null) {
+        if (!rule.tests().isEmpty()) {
             gate = new Gate(gate.chance(), gate.known() ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason());
         }
         if (rule.removedItem() != null) return remove(old, rule.removedItem(), gate);
@@ -92,19 +98,20 @@ final class LootProgramEvaluator {
     private Vector remove(Vector old, Item removed, Gate gate) {
         Map<Event, Bounds> retained = new LinkedHashMap<>(old.events());
         retained.replaceAll((event, bound) -> {
-            if (event.child() != null || bound.upper() == 0) return bound;
-            if (event.item() == null) return new Bounds(0, bound.upper(), UnknownReason.UNSUPPORTED_EXECUTION);
-            if (signatureItems.get(event.item()) != removed) return bound;
+            if (event.persistent() || bound.upper() == 0) return bound;
+            String signature = event.query() == null ? event.item() : event.query().signature();
+            if (signature == null) return new Bounds(0, bound.upper(), UnknownReason.UNSUPPORTED_EXECUTION);
+            if (signatureItems.get(signature) != removed) return bound;
             return gate.known() ? bound.scale(1 - gate.chance())
                     : new Bounds(Math.max(0, bound.lower() - gate.chance()), bound.upper(), gate.reason());
         });
         return new Vector(retained, old.items(), old.children());
     }
 
-    private Vector generated(LootProgram.Modifier rule) {
+    private Vector generated(LootProgram.Effect rule) {
         Vector extra = Vector.ZERO;
         for (ItemStack item : rule.items()) {
-            extra = extra.union(stack(item, List.of(), 0, false, null).scale(rule.itemChance()));
+            extra = extra.union(stack(item, DIRECT_STACK, 0).scale(rule.itemChance()));
         }
         if (rule.child() != null) {
             var call = rule.child();
@@ -114,12 +121,14 @@ final class LootProgramEvaluator {
     }
 
     private Vector projectListReads(LootProgram program, Vector fallback) {
-        Set<String> signatures = new LinkedHashSet<>();
+        Set<Query> goals = new LinkedHashSet<>();
         for (Event event : fallback.events().keySet()) {
-            if (event.item() != null) signatures.add(event.item());
+            if (event.item() != null) goals.add(Query.signature(event.item()));
+            if (event.query() != null) goals.add(event.query());
+            if (event.child() != null) goals.add(Query.entrance(event.child(), null));
         }
         try {
-            var projection = new LootListProjection(program.modifiers(), signatures);
+            var projection = new LootListProjection(program.modifiers(), goals);
             for (Query query : projection.observations()) {
                 if (!query.synthetic()) continue;
                 var event = Event.projection(query);
@@ -131,15 +140,17 @@ final class LootProgramEvaluator {
                     signatureObservations.computeIfAbsent(query.signature(), ignored -> new LinkedHashSet<>()).add(event);
                 }
                 if (query.raw()) rawObservations.add(event);
+                if (query.entrance() != null) entranceObservations.computeIfAbsent(query.entrance().target(),
+                        ignored -> new LinkedHashSet<>()).add(event);
             }
             if (!additionalObservations.isEmpty()) evaluated.clear();
             Vector root = table(program.root(), new TableUse(List.of(), true, true, null));
-            var exact = projection.evaluate(query -> hits(root, query), index -> {
-                Vector extra = generated(program.modifiers().get(index));
+            var exact = projection.evaluate(query -> hits(root, query), effect -> {
+                Vector extra = generated(effect);
                 return query -> hits(extra, query);
             });
             Map<Event, Bounds> values = new LinkedHashMap<>(fallback.events());
-            exact.forEach((signature, chance) -> values.put(new Event(signature, null, false), new Bounds(chance, chance, null)));
+            exact.forEach((query, chance) -> values.put(Event.forQuery(query), new Bounds(chance, chance, null)));
             return new Vector(values, fallback.items(), fallback.children());
         } catch (BudgetExceeded | LootListProjection.LimitExceeded exceeded) {
             return fallback;
@@ -147,10 +158,8 @@ final class LootProgramEvaluator {
     }
 
     private static Bounds hits(Vector result, Query query) {
-        if (query.synthetic()) return result.get(Event.projection(query));
-        if (query.raw()) return result.get(RAW);
-        if (query.signature() != null) return result.get(new Event(query.signature(), null, false));
-        return Bounds.ZERO;
+        if (query.equals(Query.NONE)) return Bounds.ZERO;
+        return result.get(Event.forQuery(query));
     }
 
     private Vector table(LootProgram.Table table, TableUse use) {
@@ -162,7 +171,7 @@ final class LootProgramEvaluator {
         for (var pool : table.pools()) {
             if (pool.gate().chance() == 0) continue;
             charge(1);
-            var current = new TableUse(join(pool.functions(), outer), use.direct(), use.split(), use.source());
+            var current = use.withFunctions(join(pool.functions(), outer));
             Vector perRoll = pool(pool, current);
             Vector repeated = perRoll.map(value -> value.repeat(pool.rolls()));
             if (pool.opaque()) repeated = repeated.possible(UnknownReason.UNSUPPORTED_EXECUTION);
@@ -236,11 +245,11 @@ final class LootProgramEvaluator {
                 Sum hits = new Sum();
                 for (var ticket : entry.tickets()) {
                     charge(1);
-                    TableUse applied = new TableUse(join(ticket.functions(), use.functions()), use.direct(), use.split(), use.source());
+                    TableUse applied = use.withFunctions(join(ticket.functions(), use.functions()));
                     Vector vector = Vector.ZERO;
                     if (ticket.child() != null) vector = call(ticket.child(), applied);
                     for (ItemStack item : ticket.items()) {
-                        vector = vector.union(stack(item, applied.functions(), 0, use.split(), use.source()));
+                        vector = vector.union(stack(item, applied, 0));
                     }
                     hits.add(vector, ticket.weight());
                     weight += ticket.weight();
@@ -303,32 +312,54 @@ final class LootProgramEvaluator {
     }
 
     private Vector call(LootProgram.Call call, TableUse use) {
-        boolean entry = use.direct() && call.id() != null;
-        ResourceLocation source = entry ? call.id() : use.source();
+        LootCallSite site = call.site();
+        boolean entry = use.direct() && site != null;
+        LootCallSite source = entry ? site : use.source();
+        EntranceProbe probe = use.probe();
+        if (entry) {
+            List<Event> observations = entranceObservations.getOrDefault(call.id(), Set.of()).stream()
+                    .filter(event -> event.query().entrance().site() == null || Objects.equals(site, event.query().entrance().site()))
+                    .toList();
+            if (!observations.isEmpty()) probe = new EntranceProbe(use.functions().size(), call.split(), observations);
+        }
         Vector result = table(call.table(), new TableUse(use.functions(), use.direct() && call.id() == null,
-                use.split() || call.split(), source));
+                use.split() || call.split(), source, probe));
         if (!entry) return result;
         Vector atEntry = table(call.table(), new TableUse(List.of(), false, call.split(), source));
-        return result.with(new Event(null, call.id(), false), atEntry.get(NONEMPTY));
+        Bounds nonempty = atEntry.get(NONEMPTY);
+        var events = new LinkedHashMap<>(result.events());
+        events.put(new Event(null, call.id(), false), nonempty);
+        events.put(Event.projection(Query.entrance(call.id(), call.site())), nonempty);
+        return new Vector(events, result.items(), result.children());
     }
 
-    private Vector stack(ItemStack stack, List<LootProgram.Function> functions, int index, boolean split, ResourceLocation source) {
+    private Vector stack(ItemStack stack, TableUse use, int index) {
         charge(1);
+        var functions = use.functions();
+        var source = use.source();
+        var probe = use.probe();
+        if (probe != null && index == functions.size() - probe.outerFunctions()) {
+            var output = stack(stack, new TableUse(functions, use.direct(), use.split(), source), index);
+            if (stack.isEmpty() || probe.split() && !enabled.test(stack)) return output;
+            charge(probe.observations().size());
+            var events = new LinkedHashMap<>(output.events());
+            for (var event : probe.observations()) events.put(event, Bounds.ONE);
+            return new Vector(events, output.items(), output.children());
+        }
         if (index == functions.size()) {
-            if (split && !enabled.test(stack)) return Vector.ZERO;
-            if (stack.isEmpty()) return observe(Map.of(RAW, Bounds.ONE), stack.getItem(), null);
+            if (use.split() && !enabled.test(stack)) return Vector.ZERO;
+            if (stack.isEmpty()) return observe(Map.of(RAW, Bounds.ONE), stack.getItem(), null, source);
             var signature = classify.apply(stack);
             String key = signature.toStoredKey();
             if (collectSignatureItems) signatureItems.putIfAbsent(key, stack.getItem());
-            if (source == null) directSources.add(key);
-            else childSources.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(source);
-            var events = Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE, new Event(key, null, false), Bounds.ONE);
-            return observe(events, stack.getItem(), key);
+            var events = Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE, new Event(key, null, false), Bounds.ONE,
+                    Event.projection(Query.signature(key, new Origin(source))), Bounds.ONE);
+            return observe(events, stack.getItem(), key, source);
         }
         var function = functions.get(index);
         Gate gate = function.gate();
         Vector missed = gate.equals(Gate.ALWAYS) && !function.worldDependent()
-                ? Vector.ZERO : stack(stack, functions, index + 1, split, source);
+                ? Vector.ZERO : stack(stack, use, index + 1);
         Vector hit;
         if (function.outcomes().isEmpty()) {
             Item replacement = function.uncertainReplacement();
@@ -366,7 +397,7 @@ final class LootProgramEvaluator {
             Sum outcomes = new Sum();
             for (var outcome : function.outcomes()) {
                 var transformed = outcome.transform().apply(LootProgram.copyForFunction(stack));
-                outcomes.add(stack(transformed, functions, index + 1, split, source), outcome.chance());
+                outcomes.add(stack(transformed, use, index + 1), outcome.chance());
             }
             hit = outcomes.finish();
         }
@@ -390,13 +421,24 @@ final class LootProgramEvaluator {
         return List.copyOf(result);
     }
 
-    record Result(Vector values, Set<String> directSources, Map<String, Set<ResourceLocation>> childSources) {
+    record Result(Vector values) {
         Bounds item(String key) { return values.get(new Event(key, null, false)); }
         Bounds child(ResourceLocation id) { return values.get(new Event(null, id, false)); }
         boolean unlisted() { return values.items().upper() > 0; }
+
+        Map<String, Set<Origin>> survivingOrigins() {
+            Map<String, Set<Origin>> origins = new LinkedHashMap<>();
+            values.events().forEach((event, probability) -> {
+                Query query = event.query();
+                if (query != null && query.origin() != null && probability.upper() > 0) {
+                    origins.computeIfAbsent(query.signature(), ignored -> new LinkedHashSet<>()).add(query.origin());
+                }
+            });
+            return origins;
+        }
     }
 
-    private Vector observe(Map<Event, Bounds> events, Item item, @Nullable String signature) {
+    private Vector observe(Map<Event, Bounds> events, Item item, @Nullable String signature, @Nullable LootCallSite source) {
         if (additionalObservations.isEmpty()) return new Vector(events, Bounds.ZERO, Bounds.ZERO);
         var matchingItems = itemObservations.get(item);
         var matchingSignatures = signature == null ? null : signatureObservations.get(signature);
@@ -404,18 +446,18 @@ final class LootProgramEvaluator {
             return new Vector(events, Bounds.ZERO, Bounds.ZERO);
         }
         var observed = new LinkedHashMap<>(events);
-        addObservations(observed, matchingItems, item, signature);
-        addObservations(observed, matchingSignatures, item, signature);
-        addObservations(observed, rawObservations, item, signature);
+        addObservations(observed, matchingItems, item, signature, source);
+        addObservations(observed, matchingSignatures, item, signature, source);
+        addObservations(observed, rawObservations, item, signature, source);
         return new Vector(observed, Bounds.ZERO, Bounds.ZERO);
     }
 
     private void addObservations(Map<Event, Bounds> values, @Nullable Set<Event> observations,
-                                 Item item, @Nullable String signature) {
+                                 Item item, @Nullable String signature, @Nullable LootCallSite source) {
         if (observations == null) return;
         charge(observations.size());
         for (Event event : observations) {
-            if (event.query().matches(item, signature)) values.put(event, Bounds.ONE);
+            if (event.query().matches(item, signature, source)) values.put(event, Bounds.ONE);
         }
     }
 
@@ -423,8 +465,30 @@ final class LootProgramEvaluator {
         Event(String item, ResourceLocation child, boolean raw) { this(item, child, raw, null); }
 
         static Event projection(Query query) { return new Event(null, null, false, query); }
+
+        static Event forQuery(Query query) {
+            if (query.synthetic() || query.origin() != null) return projection(query);
+            if (query.entrance() != null) return query.entrance().site() == null
+                    ? new Event(null, query.entrance().target(), false) : projection(query);
+            return query.raw() ? RAW : new Event(query.signature(), null, false);
+        }
+
+        boolean persistent() {
+            return child != null || query != null && query.entrance() != null && !query.synthetic();
+        }
     }
-    private record TableUse(List<LootProgram.Function> functions, boolean direct, boolean split, ResourceLocation source) {}
+    private record EntranceProbe(int outerFunctions, boolean split, List<Event> observations) {}
+
+    private record TableUse(List<LootProgram.Function> functions, boolean direct, boolean split,
+                            @Nullable LootCallSite source, @Nullable EntranceProbe probe) {
+        TableUse(List<LootProgram.Function> functions, boolean direct, boolean split, @Nullable LootCallSite source) {
+            this(functions, direct, split, source, null);
+        }
+
+        TableUse withFunctions(List<LootProgram.Function> applied) {
+            return new TableUse(applied, direct, split, source, probe);
+        }
+    }
     private record State(long weight, boolean success) {}
     private record Expansion(List<Branch> branches, UnknownReason reason) {}
     private record Branch(State state, double chance, Vector hits) {
@@ -494,7 +558,7 @@ final class LootProgramEvaluator {
             return new Vector(Map.of(), unknown, unknown);
         }
 
-        Bounds get(Event key) { return events.getOrDefault(key, key.child() == null ? items : children); }
+        Bounds get(Event key) { return events.getOrDefault(key, key.persistent() ? children : items); }
         int size() { return events.size(); }
 
         Vector with(Event event, Bounds value) {
@@ -540,7 +604,7 @@ final class LootProgramEvaluator {
                         raw.reason() != null ? raw.reason() : before.reason() != null ? before.reason() : after.reason());
             });
             Map<Event, Bounds> values = new LinkedHashMap<>(replaced.events);
-            values.replaceAll((event, bound) -> event.child() == null ? bound : gate.known()
+            values.replaceAll((event, bound) -> !event.persistent() ? bound : gate.known()
                     ? get(event).union(added.get(event).scale(chance))
                     : get(event).conservativeUnion(added.get(event).gateUnknown(chance, gate.reason())));
             Bounds childDefaults = gate.known() ? children.union(added.children.scale(chance))
@@ -565,8 +629,10 @@ final class LootProgramEvaluator {
                 return;
             }
             vector.events().forEach((event, bound) -> values.compute(event, (key, previous) ->
-                    (previous != null ? previous : event.child() == null ? items : children).plus(bound.scale(factor))));
+                    (previous != null ? previous : getDefault(event)).plus(bound.scale(factor))));
         }
+
+        private Bounds getDefault(Event event) { return event.persistent() ? children : items; }
 
         Vector finish() { return new Vector(Map.copyOf(values), items, children); }
     }

@@ -1042,6 +1042,8 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.no_assumptions": "无可调整条件",
   "screen.unsuspiciousblock.archaeology_journal.condition.loot_config": "模组当前配置：%s",
   "screen.unsuspiciousblock.archaeology_journal.condition.world_fact": "生成地点与世界进度",
+  "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.present": "抽取上下文提供 %s",
+  "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.absent": "抽取上下文缺少 %s",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.empty": "前序掉落列表为空",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.nonempty": "前序掉落列表有条目",
   "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.contains": "前序掉落包含 %s",

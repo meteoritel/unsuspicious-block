@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.Map;
+import java.util.List;
 
 /**
  * 单轮重载共享的不可变资源快照、引用图与编译产物。
@@ -28,6 +29,6 @@ public record LootTableAnalysisSession(
         LootTableSourceSnapshot emptySnapshot =
                 LootTableSourceSnapshot.empty();
         return new LootTableAnalysisSession(generation, emptySnapshot,
-                LootTableReferenceGraph.build(emptySnapshot, Map.of()), Map.of());
+                LootTableReferenceGraph.build(emptySnapshot, List.of()), Map.of());
     }
 }

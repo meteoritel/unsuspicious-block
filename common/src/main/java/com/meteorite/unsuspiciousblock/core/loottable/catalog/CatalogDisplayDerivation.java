@@ -63,15 +63,14 @@ public final class CatalogDisplayDerivation {
         List<ChildTableProbability> childProbabilities = new ArrayList<>();
         for (ChildTableProbability child : raw.childTableProbabilities()) {
             ResourceLocation id = child.tableId();
-            var entryGates = constraint.childEntryGates().getOrDefault(id, List.of());
-            var conditions = CatalogProjection.mergeConditions(child.conditions(), entryGates);
+            var conditions = child.conditions();
             var evidence = reading.children().get(id);
             boolean applicable = scenario.applicableChildTables().contains(id)
                     && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(conditions, enabled);
             List<PathHint> hints = applicable || evidence instanceof Probability.Unknown
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsForChildEntry(
-                            CatalogProjection.mergeConditions(childTableConditions(raw, id), entryGates),
+                            childTableConditions(raw, id),
                             constraint.childEntryLuckGates().get(id), constraint.luckAffectedChildren().contains(id));
             childProbabilities.add(new ChildTableProbability(id, display(evidence, hints), conditions, hints));
         }

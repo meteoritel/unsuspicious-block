@@ -51,23 +51,18 @@ public final class DeclaredInjectionExpansion {
         private final TableDefinition display;
         private final TableDefinition planning;
         private final List<ExpandedContribution> contributions;
-        private final Map<ResourceLocation, List<LootConditionInfo>> childEntryGates;
-
         private ExpandedTable(TableDefinition nativeTable, TableDefinition display, TableDefinition planning,
-                List<ExpandedContribution> contributions,
-                Map<ResourceLocation, List<LootConditionInfo>> childEntryGates) {
+                List<ExpandedContribution> contributions) {
             this.nativeTable = nativeTable;
             this.display = display;
             this.planning = planning;
             this.contributions = List.copyOf(contributions);
-            this.childEntryGates = Map.copyOf(childEntryGates);
         }
 
         public TableDefinition nativeTable() { return nativeTable; }
         public TableDefinition display() { return display; }
         public TableDefinition planning() { return planning; }
         public List<ExpandedContribution> contributions() { return contributions; }
-        public Map<ResourceLocation, List<LootConditionInfo>> childEntryGates() { return childEntryGates; }
     }
 
     /** 原始声明只在这里转换一次；opaque 条件在后续复制中保持原有出处身份。 */
@@ -92,7 +87,7 @@ public final class DeclaredInjectionExpansion {
         });
         Map<ResourceLocation, List<InjectionEdge>> bySource = new LinkedHashMap<>();
         for (InjectionEdge edge : edges) {
-            if (tables.containsKey(edge.source()) && tables.containsKey(edge.target())) {
+            if (!edge.source().equals(edge.target()) && tables.containsKey(edge.source()) && tables.containsKey(edge.target())) {
                 bySource.computeIfAbsent(edge.source(), ignored -> new ArrayList<>()).add(edge);
             }
         }
@@ -101,24 +96,17 @@ public final class DeclaredInjectionExpansion {
             List<ExpandedContribution> contributions = new ArrayList<>(direct.getOrDefault(id, List.of()));
             List<InjectionEdge> outgoing = bySource.getOrDefault(id, List.of());
             expandChildren(tables, outgoing, contributions);
-            Map<ResourceLocation, List<LootConditionInfo>> childGates = new LinkedHashMap<>();
-            for (InjectionEdge edge : outgoing) {
-                childGates.merge(edge.target(), edge.conditions(), (first, second) ->
-                        first.stream().filter(condition -> second.stream()
-                                .anyMatch(other -> condition.identity().equals(other.identity()))).toList());
-            }
             TableDefinition planning = merge(raw, contributions);
             TableDefinition display = planning;
             List<ResourceLocation> childTables = raw.childTables();
             List<ChildTableProbability> children = childTables.stream().map(child ->
                     new ChildTableProbability(child, Probability.unknown(UnknownReason.NOT_SIMULATED),
-                            CatalogProjection.mergeConditions(CatalogProjection.commonChildConditions(planning, child),
-                                    childGates.getOrDefault(child, List.of())), List.of())).toList();
+                            CatalogProjection.commonChildConditions(planning, child), List.of())).toList();
             display = new TableDefinition(id, raw.displayName(), raw.type(), display.items(),
                     raw.evaluationStatus(), childTables, children);
             TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), planning.items(),
                     raw.evaluationStatus(), childTables, children);
-            result.put(id, new ExpandedTable(raw, display, planned, contributions, childGates));
+            result.put(id, new ExpandedTable(raw, display, planned, contributions));
         });
         return Map.copyOf(result);
     }

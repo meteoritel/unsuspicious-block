@@ -92,8 +92,8 @@ final class LootProbabilitySimulationJob {
         var profile = this.input.params().applyTo(this.scenario.profile(), this.level.registryAccess());
         var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
         var compiler = new LootProgramCompiler(this.level, profile, host, tables, rules);
-        LootProgram program = compiler.compile(this.tableId, rules.forTable(this.tableId));
-        this.diagnostics = program.modifiers().stream().filter(rule -> !rule.gate().known())
+        LootProgram program = compiler.compile(this.tableId);
+        this.diagnostics = program.modifiers().stream().filter(rule -> rule.paths().stream().anyMatch(path -> !path.gate().known()))
                 .map(rule -> rule.id().toString()).collect(Collectors.joining("|"));
         if (this.diagnostics.isEmpty()) this.diagnostics = "compiled";
         else this.diagnostics = "unsupported=" + this.diagnostics;
@@ -136,12 +136,15 @@ final class LootProbabilitySimulationJob {
         discovered.keySet().forEach(key -> items.put(key, value(result.item(key))));
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
         rawTable.childTables().forEach(child -> children.put(child, value(result.child(child))));
-        Set<String> direct = new HashSet<>(result.directSources());
-        direct.retainAll(discovered.keySet());
+        Set<String> direct = new HashSet<>();
         Map<String, List<ResourceLocation>> sources = new LinkedHashMap<>();
+        var origins = result.survivingOrigins();
         discovered.keySet().forEach(key -> {
-            var ids = result.childSources().get(key);
-            if (ids != null) sources.put(key, ids.stream().sorted().toList());
+            var known = origins.getOrDefault(key, Set.of());
+            if (known.stream().anyMatch(origin -> origin.site() == null)) direct.add(key);
+            var ids = known.stream().filter(origin -> origin.site() != null)
+                    .map(origin -> origin.site().target()).distinct().sorted().toList();
+            if (!ids.isEmpty()) sources.put(key, ids);
         });
         var exact = new SimulationMeasurement(items, children, discovered, direct, sources, result.unlisted());
         if (items.values().stream().noneMatch(LootProbabilitySimulationJob::exhausted)
@@ -157,9 +160,8 @@ final class LootProbabilitySimulationJob {
         Map<String, Integer> hits = new HashMap<>();
         Map<ResourceLocation, Integer> childHits = new HashMap<>();
         Map<String, LootResultSignature> discovered = new LinkedHashMap<>(partial.discoveredSignatures());
-        int completed = 0;
         try {
-            for (; completed < SAMPLE_BUDGET; completed++) {
+            for (int sample = 0; sample < SAMPLE_BUDGET; sample++) {
                 var roll = sampler.roll();
                 Set<String> seen = new HashSet<>();
                 for (ItemStack stack : roll.items()) {
@@ -172,9 +174,9 @@ final class LootProbabilitySimulationJob {
                 for (ResourceLocation child : roll.children()) childHits.merge(child, 1, Integer::sum);
             }
         } catch (LootProgramSampler.Unavailable unavailable) {
-            if (completed == 0) return partial;
+            return partial;
         }
-        int draws = completed;
+        int draws = SAMPLE_BUDGET;
         Map<String, Evidence> items = new LinkedHashMap<>(partial.itemProbabilities());
         items.replaceAll((key, value) -> exhausted(value)
                 ? new Probability.Sampled(hits.getOrDefault(key, 0), draws) : value);
@@ -183,9 +185,7 @@ final class LootProbabilitySimulationJob {
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>(partial.childProbabilities());
         children.replaceAll((child, value) -> exhausted(value)
                 ? new Probability.Sampled(childHits.getOrDefault(child, 0), draws) : value);
-        Set<String> direct = new HashSet<>(partial.discoveredDirectly());
-        discovered.keySet().stream().filter(key -> !partial.discoveredChildSources().containsKey(key)).forEach(direct::add);
-        return new SimulationMeasurement(items, children, discovered, direct, partial.discoveredChildSources(),
+        return new SimulationMeasurement(items, children, discovered, partial.discoveredDirectly(), partial.discoveredChildSources(),
                 partial.possibleUnlisted());
     }
 

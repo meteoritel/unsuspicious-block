@@ -6,6 +6,7 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -16,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
 import net.minecraft.world.level.storage.loot.entries.LootPoolEntryContainer;
@@ -28,12 +30,14 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jetbrains.annotations.Nullable;
 
 /** 已注册的生效战利品表及其目录语义，在同一资源代次内共享。 */
 public final class LootTableSourceSnapshot {
@@ -43,7 +47,7 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> ids;
     private final ReloadableServerRegistries.Holder registries;
     private final Map<ResourceLocation, Source> sources = new HashMap<>();
-    private final Map<ResourceLocation, Set<ResourceLocation>> references = new HashMap<>();
+    private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
 
     private LootTableSourceSnapshot(Map<ResourceLocation, Resource> resources, Set<ResourceLocation> ids,
                                     ReloadableServerRegistries.Holder registries) {
@@ -86,26 +90,56 @@ public final class LootTableSourceSnapshot {
         return source(tableId).json();
     }
 
-    /** 从生效条目读取具名调用，按条目顺序保留首次出现位置。 */
-    public Set<ResourceLocation> directReferences(ResourceLocation tableId) {
-        return this.references.computeIfAbsent(tableId, id -> {
-            Set<ResourceLocation> targets = new LinkedHashSet<>();
-            collectReferences(table(id), targets);
-            return Collections.unmodifiableSet(targets);
-        });
+    /** 编译当前代的只读表结构。具名调用的目标表按自己的 ID 独立编译。 */
+    public TableShape shape(ResourceLocation tableId) {
+        return shapes.computeIfAbsent(tableId, id -> shape(id, table(id), ""));
     }
 
-    private static void collectReferences(LootTable table, Set<ResourceLocation> targets) {
-        table.pools.forEach(pool -> pool.entries.forEach(entry -> collectReferences(entry, targets)));
-    }
-
-    private static void collectReferences(LootPoolEntryContainer entry, Set<ResourceLocation> targets) {
-        if (entry instanceof NestedLootTable nested) {
-            nested.contents.ifLeft(key -> targets.add(key.location())).ifRight(table -> collectReferences(table, targets));
-        } else if (entry instanceof CompositeEntryBase composite) {
-            composite.children.forEach(child -> collectReferences(child, targets));
+    private static TableShape shape(ResourceLocation id, LootTable table, String position) {
+        List<PoolShape> pools = new ArrayList<>(table.pools.size());
+        List<LootCallSite> calls = new ArrayList<>();
+        for (int index = 0; index < table.pools.size(); index++) {
+            LootPool pool = table.pools.get(index);
+            pools.add(new PoolShape(pool, entries(id, pool.entries, position + "/pools/" + index + "/entries", calls)));
         }
+        return new TableShape(table, List.copyOf(pools), List.copyOf(calls));
     }
+
+    private static List<EntryShape> entries(ResourceLocation id, List<LootPoolEntryContainer> entries,
+                                            String parent, List<LootCallSite> calls) {
+        List<EntryShape> result = new ArrayList<>(entries.size());
+        for (int index = 0; index < entries.size(); index++) {
+            LootPoolEntryContainer entry = entries.get(index);
+            String position = parent + "/" + index;
+            if (entry instanceof NestedLootTable nested) {
+                result.add(nested.contents.map(key -> {
+                    var call = new LootCallSite(id, key.location(), position, LootCallSite.Kind.NATIVE_RAW);
+                    calls.add(call);
+                    return new EntryShape(entry, List.of(), call, null);
+                }, table -> {
+                    var inline = shape(id, table, position + "/value");
+                    calls.addAll(inline.calls());
+                    return new EntryShape(entry, List.of(), null, inline);
+                }));
+            } else if (entry instanceof CompositeEntryBase composite) {
+                result.add(new EntryShape(entry, entries(id, composite.children, position + "/children", calls),
+                        null, null));
+            } else {
+                result.add(new EntryShape(entry, List.of(), null, null));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /** 生效表的池及其本地具名调用，内联表的调用保留出现顺序。 */
+    public record TableShape(LootTable table, List<PoolShape> pools, List<LootCallSite> calls) {}
+
+    /** 生效池及其条目形状。 */
+    public record PoolShape(LootPool pool, List<EntryShape> entries) {}
+
+    /** 生效条目及其组合、具名或内联子调用。 */
+    public record EntryShape(LootPoolEntryContainer entry, List<EntryShape> children,
+                             @Nullable LootCallSite call, @Nullable TableShape inline) {}
 
     /** 工具谓词包含无需枚举具体物品的附魔与组件条件。 */
     public boolean hasMatchTool(ResourceLocation tableId) {

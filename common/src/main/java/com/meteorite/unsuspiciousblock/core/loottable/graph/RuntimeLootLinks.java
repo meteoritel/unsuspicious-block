@@ -15,10 +15,7 @@ import net.minecraft.world.item.enchantment.LevelBasedValue;
 import net.minecraft.world.level.storage.loot.LootTable;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -64,13 +61,15 @@ public final class RuntimeLootLinks {
      * 一条平台注入边：{@code source} 在运行时把 {@code target} 注入自己的产出，
      * 并由 {@code gate} 决定"进不进得去"。
      */
-    public record InjectionEdge(ResourceLocation source, ResourceLocation target, ResourceLocation modifier,
+    public record InjectionEdge(LootCallSite call, ResourceLocation modifier,
                                 String mode, List<LootConditionInfo> conditions) {
         public InjectionEdge {
-            Objects.requireNonNull(source, "source");
-            Objects.requireNonNull(target, "target");
             conditions = List.copyOf(conditions);
         }
+
+        public ResourceLocation source() { return call.source(); }
+
+        public ResourceLocation target() { return call.target(); }
 
         public String owner() {
             return modifier.getNamespace();
@@ -105,16 +104,6 @@ public final class RuntimeLootLinks {
                     .getOrThrow(ResourceKey.create(Registries.ENCHANTMENT, this.enchantmentId));
             return new ToolEnchantmentCondition(holder, this.minLevel, this.chance);
         }
-    }
-
-    /** 按来源合并当前 Loader 的注入边，供资源引用图使用。 */
-    public static Map<ResourceLocation, List<LootTableEdge>> syntheticEdges(List<InjectionEdge> injectionEdges) {
-        Map<ResourceLocation, List<LootTableEdge>> edges = new LinkedHashMap<>();
-        for (InjectionEdge edge : injectionEdges) {
-            edges.computeIfAbsent(edge.source(), ignored -> new ArrayList<>())
-                    .add(LootTableEdge.runtimeInjection(edge.target()));
-        }
-        return Map.copyOf(edges);
     }
 
     /** 模拟上下文——决定默认工具与 THIS_ENTITY 的填充方式。 */

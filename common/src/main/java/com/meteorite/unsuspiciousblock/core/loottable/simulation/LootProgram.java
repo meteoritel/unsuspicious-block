@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -65,7 +66,15 @@ record LootProgram(Table root, List<Modifier> modifiers) {
 
     record Ticket(int weight, List<ItemStack> items, Call child, List<Function> functions) {}
 
-    record Call(ResourceLocation id, Table table, boolean split) {}
+    record Call(@Nullable LootCallSite site, Table table) {
+        @Nullable ResourceLocation id() {
+            return site == null ? null : site.target();
+        }
+
+        boolean split() {
+            return site != null && site.kind() == LootCallSite.Kind.MODIFIER_SPLIT_RAW;
+        }
+    }
 
     record Function(Gate gate, List<Outcome> outcomes, boolean worldDependent, Item uncertainReplacement) {
         Function(Gate gate, List<Outcome> outcomes) {
@@ -75,6 +84,12 @@ record LootProgram(Table root, List<Modifier> modifiers) {
 
     record Outcome(double chance, UnaryOperator<ItemStack> transform) {}
 
-    record Modifier(ResourceLocation id, Gate gate, Operation operation, List<ItemStack> items, Call child,
-                    double itemChance, @Nullable LootModifierRule.InputTest inputTest, @Nullable Item removedItem) {}
+    record Modifier(ResourceLocation id, List<Effect> paths) {
+        boolean readsList() {
+            return paths.size() > 1 || !paths.getFirst().tests().isEmpty();
+        }
+    }
+
+    record Effect(Gate gate, Operation operation, List<ItemStack> items, Call child,
+                  double itemChance, List<LootModifierRule.InputTest> tests, @Nullable Item removedItem) {}
 }

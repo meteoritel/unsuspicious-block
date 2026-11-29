@@ -163,11 +163,13 @@ classDiagram
 | Fabric | 表加载事件与刷扫替换 | 生效表与已声明的替换操作 |
 | NeoForge | Global Loot Modifier | 生效表与实际顺序的已建模修改器 |
 
-真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。
+真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录按目标表导航，场景页保留各路径的条件。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
 
 NeoForge 的通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 读取控制流。支持生效条件字段、同上下文 raw 子表追加、非空替换、确定物品追加及逐件独立抽签。字段绑定只读取已证明参与路径的值，子表入口来自确实执行的抽取调用。修改器按精确表 ID、路径前缀和全局范围索引，求值仍保持活跃顺序。代码来源无法确认的规则保留未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
-列表相关的修改器可以读取前序列表是否为空，或以物品类型判定是否命中，并据此追加、清空或过滤。精确求值从目标签名逆向推导所需的列表观测，通过同一加权池计算这些观测的并集概率。实际调用过的子表入口独立于物品是否被过滤。目录从生效规则展示对应的前序掉落条件。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
+通用 GLM 编译器提取互斥路径，识别前序列表的空判断、物品类型匹配以及 `LootContext.hasParam` 的存在性判断。`LootHost` 绑定可确定的参数条件，其余参数条件产生带原因的概率证据。列表条件可与追加、清空、过滤和子表非空替换组合。场景页从规则路径读取这些条件。 [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java)
+
+精确求值从目标签名、来源及入口逆向推导列表观测，通过同一加权池计算所需的并集概率。子表入口观察子表回调送入父表函数前的非空产物。替换与过滤更新存活物品的来源，保留已发生的入口事件。抽样达到预定次数后发布结果，预算中断时沿用已有概率证据。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
 ### 6.2 自定义条件 (`unsuspiciousblock:tool_enchantment`)
 

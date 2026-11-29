@@ -11,18 +11,43 @@ import java.util.List;
 import java.util.Set;
 
 /** 平台已验证的修改器语义，未知实现也占据实际执行顺序中的位置。 */
-public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Operation operation,
-                               double chance, List<ItemStack> items, @Nullable ResourceLocation child, Scope scope,
-                               @Nullable InputTest inputTest, @Nullable Item removedItem) {
+public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Scope scope, List<Path> paths) {
     public LootModifierRule {
         conditions = List.copyOf(conditions);
-        items = items.stream().map(ItemStack::copy).toList();
+        paths = List.copyOf(paths);
     }
 
-    /** 构造只由抽取上下文决定的修改器。 */
+    /** 一条完整且互斥的执行路径。列表条件在该修改器收到的列表上判定。 */
+    public record Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
+                       double chance, List<ItemStack> items, @Nullable ResourceLocation child,
+                       @Nullable Item removedItem, List<ParameterTest> parameters) {
+        public Path {
+            tests = List.copyOf(tests);
+            conditions = List.copyOf(conditions);
+            items = items.stream().map(ItemStack::copy).toList();
+            parameters = List.copyOf(parameters);
+        }
+
+        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
+                    double chance, List<ItemStack> items, @Nullable ResourceLocation child, @Nullable Item removedItem) {
+            this(tests, conditions, operation, chance, items, child, removedItem, List.of());
+        }
+
+        /** 构造与 `RandomSource.nextFloat` 比较的路径。 */
+        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
+                    float threshold, List<ItemStack> items, @Nullable ResourceLocation child, @Nullable Item removedItem,
+                    List<ParameterTest> parameters) {
+            this(tests, conditions, operation, LootProbabilityMath.floatChance(threshold), items, child, removedItem, parameters);
+        }
+    }
+
+    /** 平台修改器对某个抽取上下文参数的存在性要求。 */
+    public record ParameterTest(LootContextParam<?> parameter, boolean present) {}
+
+    /** 构造只由抽取上下文决定的单路径修改器。 */
     public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Operation operation,
                             double chance, List<ItemStack> items, @Nullable ResourceLocation child, Scope scope) {
-        this(id, conditions, operation, chance, items, child, scope, null, null);
+        this(id, conditions, scope, List.of(new Path(List.of(), List.of(), operation, chance, items, child, null)));
     }
 
     /** 构造使用浮点随机门槛的修改器。适用表可以由条件进一步限定。 */
@@ -48,19 +73,6 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
     public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Operation operation,
                             float chance, List<ItemStack> items, @Nullable ResourceLocation child, Scope scope) {
         this(id, conditions, operation, LootProbabilityMath.floatChance(chance), items, child, scope);
-    }
-
-    /** 绑定浮点门槛和从生效规则读取的输入列表条件。 */
-    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Operation operation,
-                            float chance, List<ItemStack> items, @Nullable ResourceLocation child, Scope scope,
-                            @Nullable InputTest inputTest) {
-        this(id, conditions, operation, LootProbabilityMath.floatChance(chance), items, child, scope, inputTest, null);
-    }
-
-    /** 建立只过滤已有结果的规则，保留已有子表调用。 */
-    public static LootModifierRule removeItem(ResourceLocation id, List<LootItemCondition> conditions,
-                                              @Nullable InputTest test, Item item) {
-        return new LootModifierRule(id, conditions, Operation.REMOVE_ITEM, 1.0, List.of(), null, Scope.ALL, test, item);
     }
 
     /** 实现本身可证明的表范围。精确表集合与路径前缀取并集。 */
