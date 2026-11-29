@@ -1,0 +1,27 @@
+{
+  "type": "usb_loot_probe:roll",
+  "conditions": [
+    {
+      "condition": "minecraft:any_of",
+      "terms": [
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/joint_together"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/joint_separate"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/joint_filter_together"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/joint_filter_order"
+        }
+      ]
+    }
+  ],
+  "source": "usb_loot_probe:extra/gold"
+}

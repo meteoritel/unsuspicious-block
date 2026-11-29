@@ -26,6 +26,11 @@ public final class LootProbe {
         modifiers.register("roll", () -> RenamedDraw.CODEC);
         modifiers.register("changed", () -> ChangedDraw.CODEC);
         modifiers.register("direct", () -> DirectDraw.CODEC);
+        modifiers.register("observed_clear", () -> ObservedClear.CODEC);
+        modifiers.register("observed_filter", () -> ObservedFilter.CODEC);
+        modifiers.register("fill_empty", () -> FillEmpty.CODEC);
+        modifiers.register("observed_multi_branch", () -> ObservedMultiBranch.CODEC);
+        modifiers.register("observed_replacement", () -> ObservedReplacement.CODEC);
         modifiers.register(bus);
         NeoForge.EVENT_BUS.addListener(this::loaded);
     }

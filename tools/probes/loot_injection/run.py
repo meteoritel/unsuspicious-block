@@ -34,9 +34,18 @@ def contains(actual, expected):
 
 
 def observe(control, tables):
-    return {table: wait_for(lambda: control.evaluate(expression('lootInjection', table)),
-                            lambda row: not row['busy'] and row['status'] != 'PENDING', timeout=150)
-            for table in tables}
+    observations = {}
+    for table in tables:
+        row = wait_for(lambda: control.evaluate(expression('lootInjection', table)),
+                       lambda value: not value['busy'] and value['status'] != 'PENDING', timeout=150)
+        sites = row['calls']
+        identities = [(site['source'], site['position']) for site in sites]
+        if len(identities) != len(set(identities)):
+            raise AssertionError(f'{table} 的生效调用位点身份重复: {identities}')
+        if any(not site['position'] or not site['target'] for site in sites):
+            raise AssertionError(f'{table} 存在不完整的生效调用位点: {sites}')
+        observations[table] = row
+    return observations
 
 
 def update_configuration(runtime, control, changes, previous):
@@ -72,7 +81,7 @@ def observe_client(runtime, expected, result):
     case.action('client', 'Probe.openJournal()')
     wait_for(lambda: client.evaluate('Probe.ready()'),
              lambda state: (state['screen'] or '').endswith('ArchaeologyJournalScreen'))
-    observations = {}
+    observations = result['client'] = {}
     for table, wanted in expected.items():
         view = wait_for(lambda: client.evaluate(expression('catalogView', table)),
                         lambda row: row and row['measured'] == 'COMPLETE')
@@ -85,7 +94,6 @@ def observe_client(runtime, expected, result):
             case.click(f'table/{table}')
             case.click('journal/tab/archaeology')
             case.screenshot('loot-' + table.replace(':', '-').replace('/', '-'))
-    result['client'] = observations
     result['screenshots'] = record['screenshots']
 
 
@@ -242,11 +250,26 @@ def main():
             result['audit'] = {row['id']: row for row in rows}
         if 'draws' in expected:
             result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in expected['draws']}
+        if 'worldDraws' in expected:
+            result['worldDraws'] = {}
+            for index, (table, wanted) in enumerate(expected['worldDraws'].items()):
+                runtime.console.command(
+                    'function usb_loot_probe:loot_injection/clear',
+                    f'data modify storage usb_loot_probe:probe table set value "{table}"',
+                    'function usb_loot_probe:loot_injection/draw with storage usb_loot_probe:probe',
+                    f'say USB_LOOT_PROBE_DRAW_DONE_{index}')
+                marker = f'USB_LOOT_PROBE_DRAW_DONE_{index}'
+                runtime.console.wait(lambda line, _: marker in line or None, timeout=15,
+                                     description=f'真实抽取 {table}')
+                drops = wait_for(lambda: control.evaluate('Probe.lootInjectionDrops()'),
+                                 lambda values: values == wanted, timeout=15)
+                result['worldDraws'][table] = drops
         if 'client' in expected:
             observe_client(runtime, expected['client'], result)
         verdict = {key: value for key, value in expected.items() if key != 'configuration'}
         if 'client' in verdict:
-            verdict['client'] = {table: {key: value for key, value in wanted.items() if key != 'search'}
+            verdict['client'] = {table: {key: value for key, value in wanted.items()
+                                         if key != 'search'}
                                  for table, wanted in verdict['client'].items()}
         if not contains(result, verdict):
             raise AssertionError('有效规则或概率不匹配，见 result.json')

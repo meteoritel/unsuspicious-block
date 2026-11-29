@@ -62,8 +62,29 @@ Probe.catalogView = function(table) {
         var view = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
         items.push({id: String(item.id()), state: kind, card: String(view.card(probability).getString())});
     }
+    var branches = [], children = [];
+    dto.branches().forEach(function (branch) {
+        var conditions = [];
+        branch.conditions().forEach(function (condition) { conditions.push(String(condition.description().getString())); });
+        var requirements = [];
+        branch.requirements().forEach(function (requirement) {
+            var value = {type: String(requirement.conditionType()), label: String(requirement.description().getString())};
+            var chance = requirement.metadata().get('declared_chance_min');
+            if (chance !== null) value.chance = Number(chance);
+            requirements.push(value);
+        });
+        branches.push({kind: String(branch.kind()), target: String(branch.target()),
+                       source: String(branch.injectionSource()), conditions: conditions, requirements: requirements});
+    });
+    dto.childProbabilities().forEach(function (child) {
+        var conditions = [];
+        child.conditions().forEach(function (condition) { conditions.push(String(condition.description().getString())); });
+        children.push({target: String(child.tableId()), conditions: conditions,
+                       lower: Number(child.probability().lowerBound()), upper: Number(child.probability().upperBound())});
+    });
     return {ready: state.isReadingReady(), generation: Number(dto.options().generation()),
             measured: String(entry.evaluationStatus()), shared: String(dto.evaluationStatus()), items: items,
+            branches: branches, children: children,
             fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: this.journalMirror().totals().count()};
 };
 

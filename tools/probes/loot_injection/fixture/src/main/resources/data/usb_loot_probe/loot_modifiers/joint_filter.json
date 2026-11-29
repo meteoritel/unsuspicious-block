@@ -1,0 +1,11 @@
+{
+  "type": "usb_loot_probe:observed_filter",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/joint_filter_together"
+    }
+  ],
+  "marker": "minecraft:stone",
+  "rejected": "minecraft:apple"
+}

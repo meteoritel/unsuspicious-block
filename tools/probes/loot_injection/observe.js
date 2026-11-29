@@ -2,7 +2,7 @@ Probe.lootInjection = function (tableId) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var worker = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
     var id = Probe.id(tableId), table = catalog.displayTable(id);
-    var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [],
+    var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
                   status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {}};
     function describe(probability) {
         return [Number(probability.lowerBound()), Number(probability.upperBound())];
@@ -13,12 +13,51 @@ Probe.lootInjection = function (tableId) {
             result.children[String(entry.tableId())] = describe(entry.probability());
         });
     }
-    catalog.effectiveModifiers(Probe.server(), id).forEach(function (rule) {
-        result.rules.push({id: String(rule.id()), operation: String(rule.operation()),
-                           child: rule.child() === null ? null : String(rule.child())});
+    var server = Probe.server();
+    catalog.effectiveTables(server).shape(id).calls().forEach(function (call) {
+        result.calls.push({source: String(call.source()), target: String(call.target()),
+                           position: String(call.position()), kind: String(call.kind())});
+    });
+    catalog.effectiveRules(server).edges(Probe.type('java.util.Set').of(id)).forEach(function (edge) {
+        var call = edge.call();
+        result.calls.push({source: String(call.source()), target: String(call.target()),
+                           position: String(call.position()), kind: String(call.kind())});
+    });
+    catalog.effectiveModifiers(server, id).forEach(function (rule) {
+        var paths = [];
+        rule.paths().forEach(function (path) {
+            var tests = [];
+            path.tests().forEach(function (test) {
+                tests.push({item: test.item() === null ? null : String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(test.item())),
+                            present: Boolean(test.present())});
+            });
+            var parameters = [];
+            path.parameters().forEach(function (test) {
+                parameters.push({id: String(test.parameter().getName()), present: Boolean(test.present())});
+            });
+            paths.push({tests: tests, parameters: parameters, operation: String(path.operation()), chance: Number(path.chance()),
+                        child: path.child() === null ? null : String(path.child()),
+                        removedItem: path.removedItem() === null ? null : String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(path.removedItem()))});
+        });
+        var first = rule.paths().isEmpty() ? null : rule.paths().get(0);
+        result.rules.push({id: String(rule.id()), operation: first === null ? 'NO_EFFECT' : String(first.operation()),
+                           child: first === null || first.child() === null ? null : String(first.child()), paths: paths});
     });
     result.itemIds = Object.keys(result.items).sort();
     return result;
+};
+
+Probe.lootInjectionDrops = function () {
+    var level = Probe.server().overworld();
+    var box = new (Probe.type('net.minecraft.world.phys.AABB'))(-1, 98, -1, 2, 103, 2);
+    var entities = level.getEntitiesOfClass(Probe.type('net.minecraft.world.entity.item.ItemEntity'), box);
+    var items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
+    var drops = [];
+    entities.forEach(function (entity) {
+        var stack = entity.getItem();
+        if (!stack.isEmpty()) drops.push(String(items.getKey(stack.getItem())) + ':' + Number(stack.getCount()));
+    });
+    return drops.sort();
 };
 
 Probe.lootModifierAudit = function (types) {

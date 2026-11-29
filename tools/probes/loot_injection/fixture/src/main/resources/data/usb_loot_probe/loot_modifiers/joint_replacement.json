@@ -1,0 +1,11 @@
+{
+  "type": "usb_loot_probe:observed_replacement",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/joint_replacement"
+    }
+  ],
+  "item": "minecraft:stone",
+  "source": "usb_loot_probe:extra/gold_or_empty"
+}

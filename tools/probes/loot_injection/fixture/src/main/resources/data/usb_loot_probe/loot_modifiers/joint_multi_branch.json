@@ -1,0 +1,15 @@
+{
+  "type": "usb_loot_probe:observed_multi_branch",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/joint_multi_branch"
+    }
+  ],
+  "first": "minecraft:stone",
+  "second": "minecraft:apple",
+  "both": "minecraft:amethyst_shard",
+  "firstOnly": "minecraft:emerald",
+  "secondOnly": "minecraft:diamond",
+  "neither": "minecraft:gold_ingot"
+}

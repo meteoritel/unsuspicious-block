@@ -1,0 +1,14 @@
+{
+  "type": "usb_loot_probe:direct",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/joint_call_sites"
+    },
+    {
+      "condition": "minecraft:random_chance",
+      "chance": 0.5
+    }
+  ],
+  "source": "usb_loot_probe:extra/stone_or_apple"
+}
