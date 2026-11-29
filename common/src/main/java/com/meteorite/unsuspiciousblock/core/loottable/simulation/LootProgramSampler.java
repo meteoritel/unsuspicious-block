@@ -67,6 +67,12 @@ final class LootProgramSampler {
         for (var modifier : this.program.modifiers()) {
             charge();
             if (!passes(modifier.gate())) continue;
+            if (modifier.inputTest() != null || modifier.removedItem() != null) charge(items.size());
+            if (modifier.inputTest() != null && !modifier.inputTest().passes(items)) continue;
+            if (modifier.removedItem() != null) {
+                items.removeIf(stack -> stack.is(modifier.removedItem()));
+                continue;
+            }
             var child = modifier.child();
             if (modifier.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
                 List<ItemStack> added = new ArrayList<>();
@@ -179,7 +185,12 @@ final class LootProgramSampler {
     }
 
     private void charge() {
-        if (--this.operations < 0 || Thread.currentThread().isInterrupted()) throw new Unavailable();
+        charge(1);
+    }
+
+    private void charge(int amount) {
+        this.operations -= amount;
+        if (this.operations < 0 || Thread.currentThread().isInterrupted()) throw new Unavailable();
     }
 
     record Roll(List<ItemStack> items, Set<ResourceLocation> children) {}

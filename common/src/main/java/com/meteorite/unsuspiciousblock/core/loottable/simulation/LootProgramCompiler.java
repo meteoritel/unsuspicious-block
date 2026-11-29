@@ -110,7 +110,8 @@ final class LootProgramCompiler {
             LootProgram.Call child = rule.child() == null ? null
                     : new LootProgram.Call(rule.child(), namedTable(rule.child(), 0), operation == Operation.APPEND_SPLIT_TABLE);
             modifiers.add(new LootProgram.Modifier(rule.id(), gate, operation,
-                    rule.items().stream().map(ItemStack::copy).toList(), child, independent ? rule.chance() : 1));
+                    rule.items().stream().map(ItemStack::copy).toList(), child, independent ? rule.chance() : 1,
+                    rule.inputTest(), rule.removedItem()));
         }
         return new LootProgram(root, List.copyOf(modifiers));
     }

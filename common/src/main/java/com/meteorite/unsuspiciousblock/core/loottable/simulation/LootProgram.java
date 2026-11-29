@@ -6,6 +6,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -75,5 +76,5 @@ record LootProgram(Table root, List<Modifier> modifiers) {
     record Outcome(double chance, UnaryOperator<ItemStack> transform) {}
 
     record Modifier(ResourceLocation id, Gate gate, Operation operation, List<ItemStack> items, Call child,
-                    double itemChance) {}
+                    double itemChance, @Nullable LootModifierRule.InputTest inputTest, @Nullable Item removedItem) {}
 }

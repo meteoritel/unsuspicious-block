@@ -167,6 +167,8 @@ classDiagram
 
 NeoForge 的通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 读取控制流。支持生效条件字段、同上下文 raw 子表追加、非空替换、确定物品追加及逐件独立抽签。字段绑定只读取已证明参与路径的值，子表入口来自确实执行的抽取调用。修改器按精确表 ID、路径前缀和全局范围索引，求值仍保持活跃顺序。代码来源无法确认的规则保留未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
+列表相关的修改器可以读取前序列表是否为空，或以物品类型判定是否命中，并据此追加、清空或过滤。精确求值从目标签名逆向推导所需的列表观测，通过同一加权池计算这些观测的并集概率。实际调用过的子表入口独立于物品是否被过滤。目录从生效规则展示对应的前序掉落条件。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
+
 ### 6.2 自定义条件 (`unsuspiciousblock:tool_enchantment`)
 
 - `ModLootConditions` 注册模组唯一的自定义战利品条件 `unsuspiciousblock:tool_enchantment`（[`ToolEnchantmentCondition`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/ToolEnchantmentCondition.java)），同时表达 `enchantment`（必填）、`min_level`（可选，默认 `1`）与 `chance`（可选 `LevelBasedValue`）。

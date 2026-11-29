@@ -14,6 +14,7 @@ import com.google.gson.JsonElement;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
@@ -139,9 +140,12 @@ public final class LootRuleSet {
             var scope = entry.scope();
             var required = scope.required().stream().map(Object::toString).sorted().toList();
             var absent = scope.absent().stream().map(Object::toString).sorted().toList();
+            var test = entry.inputTest();
+            String inputTest = test == null ? "" : inputTestKey(test);
+            var removedItem = entry.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(entry.removedItem());
             return entry.id() + "|" + entry.operation() + "|" + entry.chance() + "|" + entry.child()
                     + "|" + items + "|" + conditions + "|" + config + "|" + scope.requiresPlayer()
-                    + "|" + required + "|" + absent;
+                    + "|" + required + "|" + absent + "|" + inputTest + "|" + removedItem;
         })).toList();
     }
 
@@ -249,8 +253,24 @@ public final class LootRuleSet {
     }
 
     private List<LootConditionInfo> describe(LootModifierRule rule) {
-        return LootConditionHandlers.analyzeAll(rule.conditions().stream()
+        var declared = LootConditionHandlers.analyzeAll(rule.conditions().stream()
                 .filter(condition -> tableCondition(condition).isEmpty()).toList(), ops);
+        var test = rule.inputTest();
+        if (test == null) return declared;
+        String prefix = "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.";
+        Component label;
+        if (test.item() == null) label = Component.translatable(prefix + (test.present() ? "nonempty" : "empty"));
+        else label = Component.translatable(prefix + (test.present() ? "contains" : "excludes"), test.item().getDescription());
+        String identity = rule.id() + ":" + inputTestKey(test);
+        List<LootConditionInfo> result = new ArrayList<>(declared);
+        result.add(new LootConditionInfo(rule.id(), label, null, ConditionTree.Kind.LEAF, List.of(), List.of(),
+                Map.of(), null, new ConditionIdentity("previous_drops:" + identity, true),
+                new ConditionSemantics.Unknown("previous_drops")));
+        return List.copyOf(result);
+    }
+
+    private static String inputTestKey(LootModifierRule.InputTest test) {
+        return test.present() + ":" + (test.item() == null ? "list_length" : BuiltInRegistries.ITEM.getKey(test.item()));
     }
 
     private static String mode(LootModifierRule rule) {

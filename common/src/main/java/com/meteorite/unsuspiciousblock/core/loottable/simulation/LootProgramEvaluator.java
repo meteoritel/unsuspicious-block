@@ -1,12 +1,14 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Query;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,6 +35,12 @@ final class LootProgramEvaluator {
     private final Map<LootProgram.Table, Map<TableUse, Vector>> evaluated = new IdentityHashMap<>();
     private final Map<String, Set<ResourceLocation>> childSources = new HashMap<>();
     private final Set<String> directSources = new LinkedHashSet<>();
+    private final Map<String, Item> signatureItems = new HashMap<>();
+    private final Map<Item, Set<Event>> itemObservations = new HashMap<>();
+    private final Map<String, Set<Event>> signatureObservations = new HashMap<>();
+    private final Set<Event> rawObservations = new LinkedHashSet<>();
+    private final Set<Event> additionalObservations = new LinkedHashSet<>();
+    private boolean collectSignatureItems;
     private int work = MAX_WORK;
 
     LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify,
@@ -44,8 +52,12 @@ final class LootProgramEvaluator {
 
     Result evaluate(LootProgram program) {
         try {
+            collectSignatureItems = program.modifiers().stream().anyMatch(step -> step.removedItem() != null);
             Vector result = table(program.root(), new TableUse(List.of(), true, true, null));
             for (var modifier : program.modifiers()) result = modify(result, modifier);
+            if (program.modifiers().stream().anyMatch(step -> step.inputTest() != null)) {
+                result = projectListReads(program, result);
+            }
             return new Result(result, directSources, childSources);
         } catch (BudgetExceeded exceeded) {
             return new Result(Vector.opaque(UnknownReason.BUDGET_EXHAUSTED), directSources, childSources);
@@ -53,13 +65,43 @@ final class LootProgramEvaluator {
     }
 
     private Vector modify(Vector old, LootProgram.Modifier rule) {
+        Gate gate = rule.gate();
+        if (rule.inputTest() != null) {
+            gate = new Gate(gate.chance(), gate.known() ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason());
+        }
+        if (rule.removedItem() != null) return remove(old, rule.removedItem(), gate);
         if (rule.operation() == LootModifierRule.Operation.UNKNOWN) {
-            return old.replaceItems(new Vector(Map.of(), Bounds.unknown(rule.gate().reason()), Bounds.ZERO), rule.gate(), false);
+            return old.replaceItems(new Vector(Map.of(), Bounds.unknown(gate.reason()), Bounds.ZERO), gate, false);
         }
         if (rule.operation() == LootModifierRule.Operation.OPAQUE_APPEND) {
-            var change = new Vector(Map.of(), Bounds.unknown(rule.gate().reason()), Bounds.ZERO);
-            return old.unionConservative(change.scale(rule.gate().chance()));
+            var change = new Vector(Map.of(), Bounds.unknown(gate.reason()), Bounds.ZERO);
+            return old.unionConservative(change.scale(gate.chance()));
         }
+        Vector extra = generated(rule);
+        return switch (rule.operation()) {
+            case REPLACE -> old.replaceItems(extra, gate, false);
+            case CONDITIONAL_REPLACE -> old.replaceItems(extra.possible(gate.reason()), gate, false);
+            case REPLACE_NONEMPTY_RAW_TABLE -> old.replaceItems(extra, gate, true);
+            case CONDITIONAL_APPEND, UNKNOWN_APPEND -> old.unionConservative(extra.possible(gate.reason())
+                    .scale(gate.chance()));
+            default -> gate.known() ? old.union(extra.scale(gate.chance()))
+                    : old.unionConservative(extra.possible(gate.reason()).scale(gate.chance()));
+        };
+    }
+
+    private Vector remove(Vector old, Item removed, Gate gate) {
+        Map<Event, Bounds> retained = new LinkedHashMap<>(old.events());
+        retained.replaceAll((event, bound) -> {
+            if (event.child() != null || bound.upper() == 0) return bound;
+            if (event.item() == null) return new Bounds(0, bound.upper(), UnknownReason.UNSUPPORTED_EXECUTION);
+            if (signatureItems.get(event.item()) != removed) return bound;
+            return gate.known() ? bound.scale(1 - gate.chance())
+                    : new Bounds(Math.max(0, bound.lower() - gate.chance()), bound.upper(), gate.reason());
+        });
+        return new Vector(retained, old.items(), old.children());
+    }
+
+    private Vector generated(LootProgram.Modifier rule) {
         Vector extra = Vector.ZERO;
         for (ItemStack item : rule.items()) {
             extra = extra.union(stack(item, List.of(), 0, false, null).scale(rule.itemChance()));
@@ -68,15 +110,47 @@ final class LootProgramEvaluator {
             var call = rule.child();
             extra = extra.union(call(call, new TableUse(List.of(), true, call.split(), null)));
         }
-        return switch (rule.operation()) {
-            case REPLACE -> old.replaceItems(extra, rule.gate(), false);
-            case CONDITIONAL_REPLACE -> old.replaceItems(extra.possible(rule.gate().reason()), rule.gate(), false);
-            case REPLACE_NONEMPTY_RAW_TABLE -> old.replaceItems(extra, rule.gate(), true);
-            case CONDITIONAL_APPEND, UNKNOWN_APPEND -> old.unionConservative(extra.possible(rule.gate().reason())
-                    .scale(rule.gate().chance()));
-            default -> rule.gate().known() ? old.union(extra.scale(rule.gate().chance()))
-                    : old.unionConservative(extra.possible(rule.gate().reason()).scale(rule.gate().chance()));
-        };
+        return extra;
+    }
+
+    private Vector projectListReads(LootProgram program, Vector fallback) {
+        Set<String> signatures = new LinkedHashSet<>();
+        for (Event event : fallback.events().keySet()) {
+            if (event.item() != null) signatures.add(event.item());
+        }
+        try {
+            var projection = new LootListProjection(program.modifiers(), signatures);
+            for (Query query : projection.observations()) {
+                if (!query.synthetic()) continue;
+                var event = Event.projection(query);
+                additionalObservations.add(event);
+                for (Item item : query.items()) {
+                    itemObservations.computeIfAbsent(item, ignored -> new LinkedHashSet<>()).add(event);
+                }
+                if (query.signature() != null) {
+                    signatureObservations.computeIfAbsent(query.signature(), ignored -> new LinkedHashSet<>()).add(event);
+                }
+                if (query.raw()) rawObservations.add(event);
+            }
+            if (!additionalObservations.isEmpty()) evaluated.clear();
+            Vector root = table(program.root(), new TableUse(List.of(), true, true, null));
+            var exact = projection.evaluate(query -> hits(root, query), index -> {
+                Vector extra = generated(program.modifiers().get(index));
+                return query -> hits(extra, query);
+            });
+            Map<Event, Bounds> values = new LinkedHashMap<>(fallback.events());
+            exact.forEach((signature, chance) -> values.put(new Event(signature, null, false), new Bounds(chance, chance, null)));
+            return new Vector(values, fallback.items(), fallback.children());
+        } catch (BudgetExceeded | LootListProjection.LimitExceeded exceeded) {
+            return fallback;
+        }
+    }
+
+    private static Bounds hits(Vector result, Query query) {
+        if (query.synthetic()) return result.get(Event.projection(query));
+        if (query.raw()) return result.get(RAW);
+        if (query.signature() != null) return result.get(new Event(query.signature(), null, false));
+        return Bounds.ZERO;
     }
 
     private Vector table(LootProgram.Table table, TableUse use) {
@@ -242,13 +316,14 @@ final class LootProgramEvaluator {
         charge(1);
         if (index == functions.size()) {
             if (split && !enabled.test(stack)) return Vector.ZERO;
-            if (stack.isEmpty()) return Vector.ZERO.with(RAW, Bounds.ONE);
+            if (stack.isEmpty()) return observe(Map.of(RAW, Bounds.ONE), stack.getItem(), null);
             var signature = classify.apply(stack);
             String key = signature.toStoredKey();
+            if (collectSignatureItems) signatureItems.putIfAbsent(key, stack.getItem());
             if (source == null) directSources.add(key);
             else childSources.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(source);
-            return new Vector(Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE, new Event(key, null, false), Bounds.ONE),
-                    Bounds.ZERO, Bounds.ZERO);
+            var events = Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE, new Event(key, null, false), Bounds.ONE);
+            return observe(events, stack.getItem(), key);
         }
         var function = functions.get(index);
         Gate gate = function.gate();
@@ -274,7 +349,17 @@ final class LootProgramEvaluator {
                     if (later.worldDependent() && items.contains(Items.MAP)) items.add(Items.FILLED_MAP);
                 }
                 for (Item item : items) {
-                    for (var candidate : known.apply(item)) hit = hit.with(new Event(candidate.toStoredKey(), null, false), unknown);
+                    for (var candidate : known.apply(item)) {
+                        String key = candidate.toStoredKey();
+                        if (collectSignatureItems) signatureItems.putIfAbsent(key, item);
+                        hit = hit.with(new Event(key, null, false), unknown);
+                    }
+                }
+                if (!additionalObservations.isEmpty()) {
+                    var possible = new LinkedHashMap<>(hit.events());
+                    charge(additionalObservations.size());
+                    additionalObservations.forEach(event -> possible.put(event, unknown));
+                    hit = new Vector(possible, hit.items(), hit.children());
                 }
             }
         } else {
@@ -311,7 +396,34 @@ final class LootProgramEvaluator {
         boolean unlisted() { return values.items().upper() > 0; }
     }
 
-    private record Event(String item, ResourceLocation child, boolean raw) {}
+    private Vector observe(Map<Event, Bounds> events, Item item, @Nullable String signature) {
+        if (additionalObservations.isEmpty()) return new Vector(events, Bounds.ZERO, Bounds.ZERO);
+        var matchingItems = itemObservations.get(item);
+        var matchingSignatures = signature == null ? null : signatureObservations.get(signature);
+        if (matchingItems == null && matchingSignatures == null && rawObservations.isEmpty()) {
+            return new Vector(events, Bounds.ZERO, Bounds.ZERO);
+        }
+        var observed = new LinkedHashMap<>(events);
+        addObservations(observed, matchingItems, item, signature);
+        addObservations(observed, matchingSignatures, item, signature);
+        addObservations(observed, rawObservations, item, signature);
+        return new Vector(observed, Bounds.ZERO, Bounds.ZERO);
+    }
+
+    private void addObservations(Map<Event, Bounds> values, @Nullable Set<Event> observations,
+                                 Item item, @Nullable String signature) {
+        if (observations == null) return;
+        charge(observations.size());
+        for (Event event : observations) {
+            if (event.query().matches(item, signature)) values.put(event, Bounds.ONE);
+        }
+    }
+
+    private record Event(String item, ResourceLocation child, boolean raw, Query query) {
+        Event(String item, ResourceLocation child, boolean raw) { this(item, child, raw, null); }
+
+        static Event projection(Query query) { return new Event(null, null, false, query); }
+    }
     private record TableUse(List<LootProgram.Function> functions, boolean direct, boolean split, ResourceLocation source) {}
     private record State(long weight, boolean success) {}
     private record Expansion(List<Branch> branches, UnknownReason reason) {}

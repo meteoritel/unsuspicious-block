@@ -2,7 +2,9 @@ package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.google.common.collect.ImmutableList;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Scope;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderGetter;
@@ -42,6 +44,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /** 将实际入口中的列表行为和抽取调用编译为已有的有序规则。 */
 final class LootModifierCompiler {
@@ -67,10 +71,12 @@ final class LootModifierCompiler {
     private static final String METAFACTORY = "java/lang/invoke/LambdaMetafactory";
 
     private final @Nullable MinecraftServer server;
+    private final boolean inputPresent;
     private final List<LootItemCondition> repeatedConditions = new ArrayList<>();
     private int remaining = MAX_INSTRUCTIONS;
     private @Nullable ResourceLocation testedDraw;
     private @Nullable ResourceLocation executedDraw;
+    private @Nullable InputTest testedInput;
     private @Nullable DropList input;
     private @Nullable GuardedAppend guardedAppend;
     private @Nullable Float itemChance;
@@ -82,7 +88,12 @@ final class LootModifierCompiler {
     private boolean drewRandom;
 
     private LootModifierCompiler(@Nullable MinecraftServer server) {
+        this(server, true);
+    }
+
+    private LootModifierCompiler(@Nullable MinecraftServer server, boolean inputPresent) {
         this.server = server;
+        this.inputPresent = inputPresent;
     }
 
     static boolean usesBaseConditions(IGlobalLootModifier modifier) {
@@ -102,32 +113,66 @@ final class LootModifierCompiler {
             Class<?> owner = implementation(modifier.getClass(), baseConditions ? "doApply" : "apply");
             MethodNode entry = method(owner, baseConditions ? "doApply" : "apply", ENTRY, false);
             Outcome nonEmpty = compiler.outcome(owner, entry, modifier, false);
-            List<LootItemCondition> gates = new ArrayList<>(conditions);
-            gates.addAll(nonEmpty.gates());
+            if (compiler.testedInput != null) {
+                return compiler.compileInputBranch(id, conditions, modifier, owner, entry, nonEmpty);
+            }
             if (compiler.testedDraw != null) {
                 Outcome empty = compiler.outcome(owner, entry, modifier, true);
                 if (!empty.unchanged() || nonEmpty.keepsInput() || !nonEmpty.items().isEmpty()
-                        || !compiler.testedDraw.equals(nonEmpty.draw())) throw Unsupported.INSTANCE;
-                if (!sameGates(empty.gates(), nonEmpty.gates())) throw Unsupported.INSTANCE;
-                return List.of(new LootModifierRule(id, gates, Operation.REPLACE_NONEMPTY_RAW_TABLE, 1,
-                        List.of(), nonEmpty.draw()));
-            }
-            if (nonEmpty.unchanged()) return List.of();
-            Operation operation;
-            float chance = 1;
-            if (compiler.itemChance != null) {
-                if (!nonEmpty.keepsInput() || nonEmpty.draw() != null || nonEmpty.items().size() != compiler.independentItems) {
+                        || !compiler.testedDraw.equals(nonEmpty.draw()) || compiler.testedInput != null
+                        || nonEmpty.removedItem() != null) {
                     throw Unsupported.INSTANCE;
                 }
-                operation = Operation.APPEND_INDEPENDENT_ITEMS;
-                chance = compiler.itemChance;
-            } else if (nonEmpty.keepsInput()) {
-                operation = nonEmpty.draw() == null ? Operation.APPEND : Operation.APPEND_RAW_TABLE;
-            } else operation = Operation.REPLACE;
-            return List.of(new LootModifierRule(id, gates, operation, chance, nonEmpty.items(), nonEmpty.draw()));
+                if (!sameGates(empty.gates(), nonEmpty.gates())) throw Unsupported.INSTANCE;
+                return List.of(new LootModifierRule(id, gates(conditions, nonEmpty), Operation.REPLACE_NONEMPTY_RAW_TABLE, 1,
+                        List.of(), nonEmpty.draw()));
+            }
+            return compiler.effects(id, conditions, nonEmpty, null);
         } catch (ReflectiveOperationException | LinkageError | Unsupported exception) {
             return null;
         }
+    }
+
+    private List<LootModifierRule> compileInputBranch(ResourceLocation id, List<LootItemCondition> conditions,
+            IGlobalLootModifier modifier, Class<?> owner, MethodNode entry, Outcome present) throws ReflectiveOperationException {
+        var absentCompiler = new LootModifierCompiler(server, false);
+        Outcome absent = absentCompiler.outcome(owner, entry, modifier, false);
+        InputTest test = Objects.requireNonNull(testedInput);
+        if (!test.equals(absentCompiler.testedInput) || testedDraw != null || absentCompiler.testedDraw != null
+                || !sameGates(present.gates(), absent.gates())) throw Unsupported.INSTANCE;
+        if (absent.unchanged()) return effects(id, conditions, present, test);
+        if (present.unchanged()) return absentCompiler.effects(id, conditions, absent, new InputTest(test.item(), false));
+        throw Unsupported.INSTANCE;
+    }
+
+    private List<LootModifierRule> effects(ResourceLocation id, List<LootItemCondition> conditions, Outcome outcome,
+                                           @Nullable InputTest test) {
+        if (outcome.unchanged()) return List.of();
+        if (outcome.removedItem() != null) {
+            if (!outcome.keepsInput() || outcome.draw() != null || !outcome.items().isEmpty() || itemChance != null) {
+                throw Unsupported.INSTANCE;
+            }
+            return List.of(LootModifierRule.removeItem(id, gates(conditions, outcome), test, outcome.removedItem()));
+        }
+        Operation operation;
+        float chance = 1;
+        if (itemChance != null) {
+            if (!outcome.keepsInput() || outcome.draw() != null || outcome.items().size() != independentItems) {
+                throw Unsupported.INSTANCE;
+            }
+            operation = Operation.APPEND_INDEPENDENT_ITEMS;
+            chance = itemChance;
+        } else if (outcome.keepsInput()) {
+            operation = outcome.draw() == null ? Operation.APPEND : Operation.APPEND_RAW_TABLE;
+        } else operation = Operation.REPLACE;
+        return List.of(new LootModifierRule(id, gates(conditions, outcome), operation, chance,
+                outcome.items(), outcome.draw(), Scope.ALL, test));
+    }
+
+    private static List<LootItemCondition> gates(List<LootItemCondition> outer, Outcome outcome) {
+        List<LootItemCondition> gates = new ArrayList<>(outer);
+        gates.addAll(outcome.gates());
+        return gates;
     }
 
     private static boolean sameGates(List<LootItemCondition> left, List<LootItemCondition> right) {
@@ -199,7 +244,8 @@ final class LootModifierCompiler {
         Object result = interpret(owner, entry, new Object[]{modifier, list, Symbol.CONTEXT}, emptyDraw, 0);
         if (!(result instanceof DropList drops) || (!Objects.equals(drops.draw, executedDraw)
                 && !(emptyDraw && Objects.equals(executedDraw, testedDraw)))) throw Unsupported.INSTANCE;
-        return new Outcome(drops.keepsInput, List.copyOf(drops.items), drops.draw, List.copyOf(repeatedConditions));
+        return new Outcome(drops.keepsInput, List.copyOf(drops.items), drops.draw, drops.removedItem,
+                List.copyOf(repeatedConditions));
     }
 
     private Object interpret(Class<?> owner, MethodNode method, Object[] arguments, boolean emptyDraw, int depth)
@@ -316,7 +362,8 @@ final class LootModifierCompiler {
         return switch (name) {
             case "java/lang/Boolean" -> value instanceof Boolean;
             case "java/lang/Double" -> value instanceof Double;
-            default -> name.equals(TABLE) && value instanceof TableReference || name.equals(ITEM) && value instanceof Item;
+            default -> name.equals(TABLE) && value instanceof TableReference || name.equals(ITEM) && value instanceof Item
+                    || name.equals(ITEM_STACK) && value == Symbol.INPUT_STACK;
         };
     }
 
@@ -332,7 +379,8 @@ final class LootModifierCompiler {
     }
 
     private void verifyGuard(AbstractInsnNode failure, Object[] locals, int depth) {
-        if (depth != 0 || executedDraw != null || input == null || !input.keepsInput || !input.items.isEmpty()) {
+        if (depth != 0 || executedDraw != null || input == null || !input.keepsInput
+                || !input.items.isEmpty() || input.removedItem != null) {
             throw Unsupported.INSTANCE;
         }
         while (failure != null && failure.getOpcode() == -1) failure = failure.getNext();
@@ -412,9 +460,10 @@ final class LootModifierCompiler {
     }
 
     private static Callback lambda(InvokeDynamicInsnNode instruction, ArrayList<Object> stack) {
+        boolean consumer = instruction.name.equals("accept") && Type.getReturnType(instruction.desc).equals(Type.getType(Consumer.class));
+        boolean predicate = instruction.name.equals("test") && Type.getReturnType(instruction.desc).equals(Type.getType(Predicate.class));
         if (instruction.bsm.getTag() != Opcodes.H_INVOKESTATIC || !instruction.bsm.getOwner().equals(METAFACTORY)
-                || !instruction.bsm.getName().equals("metafactory") || !instruction.name.equals("accept")
-                || !Type.getReturnType(instruction.desc).equals(Type.getType(Consumer.class))
+                || !instruction.bsm.getName().equals("metafactory") || !(consumer || predicate)
                 || !(instruction.bsmArgs[1] instanceof Handle target)) throw Unsupported.INSTANCE;
         return new Callback(target, arguments(stack, Type.getArgumentTypes(instruction.desc).length));
     }
@@ -423,6 +472,18 @@ final class LootModifierCompiler {
             throws ReflectiveOperationException {
         String signature = call.name + call.desc;
         if (conditionMode) return conditionCall(call, receiver, args);
+        if (call.owner.equals(ITEM_STACK) && receiver == Symbol.INPUT_STACK
+                && signature.equals("is(" + Type.getDescriptor(Item.class) + ")Z") && args[0] instanceof Item item) {
+            return new InputTest(item, true);
+        }
+        if (receiver instanceof DropStream(var drops) && call.owner.equals(Type.getInternalName(Stream.class))
+                && call.desc.equals("(Ljava/util/function/Predicate;)Z")
+                && (call.name.equals("anyMatch") || call.name.equals("noneMatch")) && args[0] instanceof Callback callback) {
+            InputTest test = stackPredicate(owner, callback, depth);
+            if (drops.draw != null || drops.removedItem != null || itemChance != null) throw Unsupported.INSTANCE;
+            boolean found = drops.items.stream().anyMatch(test::observes) || drops.keepsInput && observesInput(test);
+            return found == call.name.equals("anyMatch");
+        }
         if (call.owner.equals(CONTEXT) && receiver == Symbol.CONTEXT
                 && signature.equals("getRandom()" + Type.getDescriptor(RandomSource.class))) return Symbol.RANDOM;
         if (call.owner.equals(RANDOM) && receiver == Symbol.RANDOM && signature.equals("nextFloat()F")) {
@@ -501,7 +562,16 @@ final class LootModifierCompiler {
                     drops.clear();
                     yield null;
                 }
+                case "removeIf(Ljava/util/function/Predicate;)Z" -> {
+                    if (!(args[0] instanceof Callback callback) || !drops.keepsInput || drops.draw != null
+                            || !drops.items.isEmpty() || drops.removedItem != null || itemChance != null) {
+                        throw Unsupported.INSTANCE;
+                    }
+                    drops.removedItem = stackPredicate(owner, callback, depth).item();
+                    yield Symbol.REMOVED_ITEMS;
+                }
                 case "isEmpty()Z" -> isEmpty(drops, emptyDraw);
+                case "stream()Ljava/util/stream/Stream;" -> new DropStream(drops);
                 default -> throw Unsupported.INSTANCE;
             };
         }
@@ -593,15 +663,40 @@ final class LootModifierCompiler {
     }
 
     private boolean isEmpty(DropList drops, boolean emptyDraw) {
+        if (itemChance != null || drops.removedItem != null) throw Unsupported.INSTANCE;
         if (!drops.items.isEmpty()) return false;
-        if (drops.keepsInput) throw Unsupported.INSTANCE;
+        if (drops.keepsInput) {
+            if (drops.draw != null) throw Unsupported.INSTANCE;
+            return !observesInput(new InputTest(null, true));
+        }
         if (drops.draw == null) return true;
         if (testedDraw != null && !Objects.equals(testedDraw, drops.draw)) throw Unsupported.INSTANCE;
         testedDraw = drops.draw;
         return emptyDraw;
     }
 
-    private enum Symbol { CONTEXT, RESOLVER, LOOKUP, RANDOM, NEXT_DOUBLE, BELOW, AT_LEAST }
+    private InputTest stackPredicate(Class<?> owner, Callback callback, int depth) throws ReflectiveOperationException {
+        var target = callback.target();
+        var captures = callback.captures();
+        if (target.getTag() != Opcodes.H_INVOKESTATIC || !target.getOwner().equals(Type.getInternalName(owner))
+                || Type.getArgumentTypes(target.getDesc()).length != captures.length + 1 || !target.getDesc().endsWith(")Z")) {
+            throw Unsupported.INSTANCE;
+        }
+        var values = new Object[captures.length + 1];
+        System.arraycopy(captures, 0, values, 0, captures.length);
+        values[captures.length] = Symbol.INPUT_STACK;
+        Object result = interpret(owner, method(owner, target.getName(), target.getDesc(), true), values, false, depth + 1);
+        if (result instanceof InputTest test) return test;
+        throw Unsupported.INSTANCE;
+    }
+
+    private boolean observesInput(InputTest test) {
+        if (testedInput != null && !testedInput.equals(test)) throw Unsupported.INSTANCE;
+        testedInput = test;
+        return inputPresent;
+    }
+
+    private enum Symbol { CONTEXT, RESOLVER, LOOKUP, RANDOM, NEXT_DOUBLE, BELOW, AT_LEAST, INPUT_STACK, REMOVED_ITEMS }
 
     private record TableReference(ResourceLocation id) {}
 
@@ -613,19 +708,22 @@ final class LootModifierCompiler {
 
     private record ItemIterator(Iterator<?> values) {}
 
+    private record DropStream(DropList list) {}
+
     private static final class StackBuilder {
         private @Nullable ItemStack stack;
     }
 
-    private record Outcome(boolean keepsInput, List<ItemStack> items, @Nullable ResourceLocation draw,
+    private record Outcome(boolean keepsInput, List<ItemStack> items, @Nullable ResourceLocation draw, @Nullable Item removedItem,
                            List<LootItemCondition> gates) {
-        boolean unchanged() { return keepsInput && items.isEmpty() && draw == null; }
+        boolean unchanged() { return keepsInput && items.isEmpty() && draw == null && removedItem == null; }
     }
 
     private static final class DropList {
         private boolean keepsInput;
         private final List<ItemStack> items = new ArrayList<>();
         private @Nullable ResourceLocation draw;
+        private @Nullable Item removedItem;
 
         private DropList(boolean keepsInput) { this.keepsInput = keepsInput; }
 
@@ -633,6 +731,7 @@ final class LootModifierCompiler {
             keepsInput = false;
             items.clear();
             draw = null;
+            removedItem = null;
         }
     }
 
