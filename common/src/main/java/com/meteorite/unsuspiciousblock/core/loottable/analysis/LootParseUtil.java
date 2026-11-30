@@ -43,7 +43,12 @@ public final class LootParseUtil {
      * 从 JSON 对象中读取字符串字段，缺失时返回 fallback。
      */
     public static String getString(JsonObject object, String key, String fallback) {
-        return object.has(key) ? object.get(key).getAsString() : fallback;
+        JsonElement value = object.get(key);
+        if (value == null) return fallback;
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new IllegalArgumentException("战利品字段 " + key + " 应为字符串");
+        }
+        return value.getAsString();
     }
 
     /**

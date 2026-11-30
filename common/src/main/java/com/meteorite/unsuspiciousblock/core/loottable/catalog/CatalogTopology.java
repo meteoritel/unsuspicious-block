@@ -52,26 +52,35 @@ public final class CatalogTopology {
         }
 
         /** 原样越过内联调用，命中首个保留子表后锁定目录来源。 */
-        public Route follow(Route route, @Nullable LootCallSite site) {
+        public Route<LootCallSite> follow(Route<LootCallSite> route, @Nullable LootCallSite site) {
             if (!route.open() || site == null) return route;
-            if (this.children.contains(site.target())) return new Route(false, site, null);
-            if (!this.folded.contains(site.target())) return new Route(false, null, null);
-            String source = route.inlineSource();
-            if (source == null && site.kind() == LootCallSite.Kind.NATIVE_RAW) {
-                source = nativeSource(site.source(), site.target());
-            }
-            return source == null ? route : Route.begin(source);
+            boolean retained = this.children.contains(site.target());
+            return advance(route, site, retained, retained || this.folded.contains(site.target()),
+                    site.kind() == LootCallSite.Kind.NATIVE_RAW ? nativeSource(site.source(), site.target()) : null);
         }
     }
 
-    /** 父表视角下沿同一次物理调用传递的来源。 */
-    public record Route(boolean open, @Nullable LootCallSite child, @Nullable String inlineSource) {
-        public static final Route ROOT = begin(null);
+    /** 父表视角下的路径归属，子表身份由调用方按观测粒度提供。 */
+    public record Route<T>(boolean open, @Nullable T child, @Nullable String inlineSource) {
+        public static final Route<LootCallSite> ROOT = begin(null);
 
         /** 从原生根表或已有来源的修改器开始观察。 */
-        public static Route begin(@Nullable String source) {
-            return new Route(true, null, source);
+        public static <T> Route<T> begin(@Nullable String source) {
+            return new Route<>(true, null, source);
         }
+    }
+
+    // 已通过静态准入检查的原生边也可从折叠表开始投影。
+    Route<ResourceLocation> followNative(Route<ResourceLocation> route, ResourceLocation source, ResourceLocation target) {
+        if (!route.open()) return route;
+        return advance(route, target, retains(target), true, nativeSource(source, target));
+    }
+
+    private static <T> Route<T> advance(Route<T> route, T child, boolean retained, boolean admitted,
+                                        @Nullable String source) {
+        if (retained) return new Route<>(false, child, null);
+        if (!admitted) return new Route<>(false, null, null);
+        return route.inlineSource() == null && source != null ? Route.begin(source) : route;
     }
 
     /** 沿有效收录路径归并独立用途，然后为每个保留表收缩目录边。 */

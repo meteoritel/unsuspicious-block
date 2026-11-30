@@ -59,14 +59,11 @@ public final class ProbabilityFormat {
 
     /** 静态信息性提示的逐行文案；只说"这条路径引用了什么"，不承诺可达成（决策 34）。 */
     public static List<Component> describePathHints(List<PathHint> hints) {
-        Set<String> enchantDetails = new HashSet<>();
+        Set<Component> enchantDetails = new HashSet<>();
         for (PathHint hint : hints) {
             if (hint instanceof PathHint.ReferencesParameter(ParameterKind kind, Component detail)
                     && kind == ParameterKind.ENCHANT_LEVEL && detail != null) {
-                String text = detail.getString();
-                if (!text.isBlank()) {
-                    enchantDetails.add(text);
-                }
+                enchantDetails.add(detail);
             }
         }
         List<Component> lines = new ArrayList<>(hints.size());
@@ -76,7 +73,7 @@ public final class ProbabilityFormat {
                     // 工具附魔条件同时声明 TOOL 与 ENCHANT_LEVEL 能力时，避免重复列出相同附魔名
                     if (parameter.kind() == ParameterKind.TOOL
                             && parameter.detail() != null
-                            && enchantDetails.contains(parameter.detail().getString())) {
+                            && enchantDetails.contains(parameter.detail())) {
                         continue;
                     }
                     lines.add(describeParameterReference(parameter));
@@ -87,9 +84,20 @@ public final class ProbabilityFormat {
                 case PathHint.UnresolvedConditions unresolved ->
                         lines.add(Component.translatable(KEY_PREFIX + "path_hint.unresolved",
                                 joinDescriptions(unresolved.conditions())));
+                case PathHint.LuckThreshold luck ->
+                        lines.add(Component.translatable(KEY_PREFIX + "path_hint.luck_detail", describeLuckThreshold(luck)));
             }
         }
         return List.copyOf(lines);
+    }
+
+    /** 将相同的门槛事实用于总览提示和单条获取路径。 */
+    public static Component describeLuckThreshold(PathHint.LuckThreshold luck) {
+        return switch (luck.kind()) {
+            case MINIMUM -> Component.translatable(KEY_PREFIX + "path_hint.luck_at_least", formatLuck(luck.value()));
+            case LIMITED_RANGE -> Component.translatable(KEY_PREFIX + "path_hint.luck_range_limited");
+            case BONUS_ROLLS -> Component.translatable(KEY_PREFIX + "path_hint.luck_bonus_rolls", formatLuck(luck.value()));
+        };
     }
 
     /** 未读到的条件可能影响抽样，但不能据此断言它必然阻止掉落。 */

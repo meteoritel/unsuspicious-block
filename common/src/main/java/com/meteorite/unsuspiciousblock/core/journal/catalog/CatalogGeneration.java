@@ -225,10 +225,10 @@ public final class CatalogGeneration {
     }
 
     /**
-     * 该表是否已有模拟结果。
+     * 当前代次的共享基准是否已经完成或失败。
      */
-    public boolean hasSimulated(ResourceLocation tableId) {
-        return this.simulatedTables.containsKey(tableId);
+    public boolean hasBaselineOutcome(ResourceLocation tableId) {
+        return this.simulatedTables.containsKey(tableId) || this.failedBaselines.containsKey(tableId);
     }
 
     /**

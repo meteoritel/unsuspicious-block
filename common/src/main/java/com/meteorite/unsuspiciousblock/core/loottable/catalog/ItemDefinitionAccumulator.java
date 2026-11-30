@@ -8,7 +8,9 @@ import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -21,7 +23,7 @@ import java.util.Set;
 public final class ItemDefinitionAccumulator {
     private final ResourceLocation id;
     private final LootResultSignature signature;
-    private final List<LootAcquisitionPath> acquisitionPaths = new ArrayList<>();
+    private final Map<LootAcquisitionPath.Identity, LootAcquisitionPath> acquisitionPaths = new LinkedHashMap<>();
     private Component displayName;
     private final List<Component> tooltipHints = new ArrayList<>();
 
@@ -36,9 +38,7 @@ public final class ItemDefinitionAccumulator {
     // 合并一条获取路径；提示不同不代表失效，必须保留各路径的已知信息。
     public void merge(Component resolvedDisplayName, @Nullable Component resolvedTooltipHint,
                       LootAcquisitionPath acquisitionPath) {
-        if (!this.acquisitionPaths.contains(acquisitionPath)) {
-            this.acquisitionPaths.add(acquisitionPath);
-        }
+        this.acquisitionPaths.putIfAbsent(acquisitionPath.identity(), acquisitionPath);
         if (!this.displayName.equals(resolvedDisplayName)) {
             this.displayName = LootTableCatalog.resolveMergedDisplayName(this.id, this.signature);
         }
@@ -75,6 +75,6 @@ public final class ItemDefinitionAccumulator {
     public ItemDefinition build() {
         return new ItemDefinition(this.id, this.displayName, mergedTooltipHint(),
                 Probability.unknown(UnknownReason.NOT_SIMULATED),
-                this.signature, this.acquisitionPaths, Set.of(LootOriginKind.STATIC));
+                this.signature, List.copyOf(this.acquisitionPaths.values()), Set.of(LootOriginKind.STATIC));
     }
 }

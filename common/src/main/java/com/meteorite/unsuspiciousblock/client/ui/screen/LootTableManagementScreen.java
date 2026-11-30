@@ -33,6 +33,9 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditReply;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditRequest;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.TrackingResult;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules.TableEdit;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Application;
@@ -120,7 +123,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
     private boolean flatResults;
     private long observedRevision = -1L;
     private @Nullable ResourceLocation selectedTableId;
-    private int pendingTrackingRequest;
+    private @Nullable EditRequest<TrackingResult> pendingTrackingRequest;
     private @Nullable TrackingDraft trackingDraft;
     private @Nullable Component trackingStatus;
 
@@ -302,7 +305,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
                 () -> submitTracking(isRootCandidate ? TableEdit.EXCLUDE : TableEdit.INCLUDE));
         applyButton.setTheme(theme(), isRootCandidate ? UiControlRole.SECONDARY : UiControlRole.PRIMARY);
         clearOverride.setEnabled(canEditTable && entry.hasExactOverride());
-        editRules.setEnabled(pendingTrackingRequest == 0);
+        editRules.setEnabled(pendingTrackingRequest == null);
         editRules.setVisible(!namesOpen);
         applyButton.setVisible(!namesOpen);
         clearOverride.setVisible(!namesOpen);
@@ -316,6 +319,9 @@ public final class LootTableManagementScreen extends UiThemedScreen {
     @Override
     public void removed() {
         lastFolderClick = null;
+        if (pendingTrackingRequest != null) pendingTrackingRequest.close();
+        pendingTrackingRequest = null;
+        trackingDraft = null;
         names.preserveDraft();
         if (requested) {
             LootTableManagementClientState.closeSnapshot();
@@ -482,22 +488,23 @@ public final class LootTableManagementScreen extends UiThemedScreen {
 
     private void refreshSnapshot() {
         names.receiveResults();
-        var receipt = LootTableManagementClientState.receipt(pendingTrackingRequest);
-        if (receipt != null) {
-            trackingStatus = LootTrackingConfigScreen.resultMessage(receipt.result());
-            if (receipt.result() == EditResult.PREVIEWED && trackingDraft != null) {
-                var preview = LootTableManagementClientState.preview(pendingTrackingRequest);
-                if (preview != null) {
-                    TrackingDraft draft = trackingDraft;
-                    pendingTrackingRequest = 0;
-                    trackingDraft = null;
-                    LootTrackingPreviewDialog.open(modals, theme(), font, height, preview, () ->
+        var reply = pendingTrackingRequest == null ? null : pendingTrackingRequest.poll();
+        if (reply != null) {
+            TrackingDraft draft = trackingDraft;
+            pendingTrackingRequest = null;
+            trackingDraft = null;
+            switch (reply) {
+                case EditReply.Failed(var reason) -> trackingStatus = LootTrackingConfigScreen.resultMessage(reason);
+                case EditReply.Finished(var result) -> {
+                    trackingStatus = LootTrackingConfigScreen.resultMessage(result.status());
+                    if (result.preview() != null) {
+                        LootTrackingPreviewDialog.open(modals, theme(), font, height, result.preview(), () -> {
                             pendingTrackingRequest = LootTableManagementClientState.submit(
-                                    draft.revision(), draft.resourceRevision(), draft.edit()));
+                                    draft.revision(), draft.resourceRevision(), draft.edit());
+                            trackingStatus = LootTrackingConfigScreen.resultMessage(EditResult.SAVED);
+                        });
+                    }
                 }
-            } else if (receipt.result() != EditResult.SAVED) {
-                pendingTrackingRequest = 0;
-                trackingDraft = null;
             }
         }
         long revision = LootTableManagementClientState.revision();
@@ -628,7 +635,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
 
     private boolean canEditTracking() {
         var config = LootTableManagementClientState.configuration();
-        return config != null && config.canEdit() && config.isWritable() && pendingTrackingRequest == 0;
+        return config != null && config.canEdit() && config.isWritable() && pendingTrackingRequest == null;
     }
 
     private void submitTracking(TableEdit edit) {

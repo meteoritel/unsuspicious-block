@@ -105,7 +105,7 @@ Probe.probabilityPresentation = function() {
     var spec = this.type(root + 'client.ui.tooltip.JournalTooltipSpec');
     var zero = new Exact(0), miss = new Sampled(0, 10000), range = new Interval(0, 0.4, Reason.WORLD_FACT);
     var tooltip = spec.builder();
-    view.appendSummary(tooltip, Scope.CHILD, range);
+    view.appendSummary(tooltip, Scope.CHILD, range, null);
     return {exact: String(view.card(new Exact(0.0125)).getString()),
             zero: String(view.card(zero).getString()), miss: String(view.card(miss).getString()),
             estimate: String(view.card(new Sampled(125, 10000)).getString()),

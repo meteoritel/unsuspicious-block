@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,7 +34,11 @@ public record LootFunctionInfo(
         FunctionEffectKind effect,
         List<LootConditionInfo> conditions,
         List<LootFunctionInfo> children,
-        Map<String, String> metadata) {
+        Map<String, String> metadata,
+        @Nullable StaticCount staticCount) {
+
+    /** 可静态读取的数量端点和累加语义，相同端点表示常量。 */
+    public record StaticCount(double min, double max, boolean add) {}
 
     /** 网络展示中每个节点的子函数上限；服务端语义树不按此裁剪。 */
     public static final int MAX_CHILDREN_PER_NODE = 64;
@@ -64,6 +69,13 @@ public record LootFunctionInfo(
         metadata = metadata == null ? Map.of() : Map.copyOf(metadata);
     }
 
+    /** 构造无需数量摘要的函数描述。 */
+    public LootFunctionInfo(ResourceLocation functionType, Component description, FunctionFidelity fidelity,
+                            FunctionEffectKind effect, List<LootConditionInfo> conditions,
+                            List<LootFunctionInfo> children, Map<String, String> metadata) {
+        this(functionType, description, fidelity, effect, conditions, children, metadata, null);
+    }
+
     // 常用短构造：无函数条件、无子函数、无元数据
     public LootFunctionInfo(ResourceLocation functionType, Component description,
                             FunctionFidelity fidelity, FunctionEffectKind effect) {
@@ -82,13 +94,13 @@ public record LootFunctionInfo(
         LinkedHashMap<String, String> merged = new LinkedHashMap<>(this.metadata);
         merged.put(key, value);
         return new LootFunctionInfo(this.functionType, this.description, this.fidelity,
-                this.effect, this.conditions, this.children, merged);
+                this.effect, this.conditions, this.children, merged, this.staticCount);
     }
 
     // 原位补挂函数自身的条件——函数条件与物品条目条件必须分开保存（规划 F04）
     public LootFunctionInfo withConditions(List<LootConditionInfo> value) {
         return new LootFunctionInfo(this.functionType, this.description, this.fidelity,
-                this.effect, value, this.children, this.metadata);
+                this.effect, value, this.children, this.metadata, this.staticCount);
     }
 
     public FunctionSemantics semantics() {
@@ -97,7 +109,12 @@ public record LootFunctionInfo(
 
     public LootFunctionInfo withSemantics(FunctionSemantics value) {
         return new LootFunctionInfo(functionType, description, value.fidelity(), value.effect(),
-                conditions, children, value.encode(metadata));
+                conditions, children, value.encode(metadata), staticCount);
+    }
+
+    /** 附加已解析的静态数量。 */
+    public LootFunctionInfo withStaticCount(StaticCount value) {
+        return new LootFunctionInfo(functionType, description, fidelity, effect, conditions, children, metadata, value);
     }
 
     /** 是否解析成功（供 UI 决定是否显示"未解析"降级文案）。 */

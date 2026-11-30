@@ -2,6 +2,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import java.util.concurrent.CancellationException;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
@@ -82,7 +84,7 @@ final class LootProgramSampler {
             return;
         }
         var child = path.child();
-        Route route = Route.begin(path.inlineSource());
+        Route<LootCallSite> route = Route.begin(path.inlineSource());
         if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
             List<Drop> added = new ArrayList<>();
             call(child, added::add, route);
@@ -101,7 +103,7 @@ final class LootProgramSampler {
         if (child != null) call(child, drop -> append(items, drop, child.split()), route);
     }
 
-    private void table(LootProgram.Table table, Consumer<Drop> output, Route route) {
+    private void table(LootProgram.Table table, Consumer<Drop> output, Route<LootCallSite> route) {
         charge();
         for (var pool : table.pools()) {
             if (!passes(pool.gate())) continue;
@@ -125,8 +127,8 @@ final class LootProgramSampler {
         }
     }
 
-    private void call(LootProgram.Call call, Consumer<Drop> output, Route incoming) {
-        Route route = this.catalogView.follow(incoming, call.site());
+    private void call(LootProgram.Call call, Consumer<Drop> output, Route<LootCallSite> incoming) {
+        var route = this.catalogView.follow(incoming, call.site());
         boolean observed = incoming.open() && route.child() != null;
         table(call.table(), drop -> {
             ItemStack stack = drop.stack();
@@ -205,10 +207,11 @@ final class LootProgramSampler {
 
     private void charge(int amount) {
         this.operations -= amount;
-        if (this.operations < 0 || Thread.currentThread().isInterrupted()) throw new Unavailable();
+        if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+        if (this.operations < 0) throw new Unavailable();
     }
 
-    record Drop(ItemStack stack, Route route) {
+    record Drop(ItemStack stack, Route<LootCallSite> route) {
         @Nullable String source() { return route.inlineSource(); }
         @Nullable ResourceLocation child() { return route.child() == null ? null : route.child().target(); }
     }

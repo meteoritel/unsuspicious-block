@@ -728,12 +728,12 @@ public class JournalViewModel {
         List<ItemGridPanel.GridItem> gridItems = new ArrayList<>();
         Set<ResourceLocation> luckAffectedChildren = new HashSet<>();
         for (ItemDefinition item : definition.items()) {
-            List<LootAcquisitionPath> direct = new ArrayList<>();
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
-                if (path.sourceChildTable() == null) direct.add(path);
-                else if (path.luckAffected()) luckAffectedChildren.add(path.sourceChildTable());
+                if (path.sourceChildTable() != null && path.luckAffected()) {
+                    luckAffectedChildren.add(path.sourceChildTable());
+                }
             }
-            if (item.acquisitionPaths().isEmpty() || !direct.isEmpty()) {
+            if (CatalogQueryIndex.hasDirectSource(item)) {
                 gridItems.add(buildDirectGridItem(item, progress));
             }
         }

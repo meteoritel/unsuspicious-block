@@ -16,15 +16,12 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
 /** 从已编译的获取路径提取可调整参数和条件提示。 */
 public final class PathHintAnalyzer {
-    private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
-    private static final String KEY_LUCK_AT_LEAST = KEY_PREFIX + "path_hint.luck_at_least";
-    private static final String KEY_LUCK_RANGE_LIMITED = KEY_PREFIX + "path_hint.luck_range_limited";
-    private static final String KEY_LUCK_BONUS_ROLLS = KEY_PREFIX + "path_hint.luck_bonus_rolls";
     private PathHintAnalyzer() {
     }
 
@@ -41,15 +38,12 @@ public final class PathHintAnalyzer {
         Map<ParameterKind, Map<String, Component>> parameterDetails = new EnumMap<>(ParameterKind.class);
         LinkedHashMap<String, LootConditionInfo> scenarioConditions = new LinkedHashMap<>();
         LinkedHashMap<String, LootConditionInfo> unresolvedConditions = new LinkedHashMap<>();
-        LinkedHashMap<String, Component> luckDetails = new LinkedHashMap<>();
+        LinkedHashSet<PathHint.LuckThreshold> luckDetails = new LinkedHashSet<>();
         boolean luckReferenced = false;
 
         for (LootAcquisitionPath path : paths) {
             luckReferenced |= path.luckAffected();
-            Component luckDetail = luckDetail(path.luckGate());
-            if (luckDetail != null) {
-                luckDetails.putIfAbsent(luckDetail.getString(), luckDetail);
-            }
+            luckDetails.addAll(PathHint.LuckThreshold.from(path.luckGate()));
             for (LootConditionInfo condition : path.allConditions()) {
                 collect(condition, parameterDetails, scenarioConditions, unresolvedConditions);
             }
@@ -72,7 +66,7 @@ public final class PathHintAnalyzer {
         for (LootConditionInfo condition : conditions) {
             collect(condition, parameterDetails, scenarioConditions, unresolvedConditions);
         }
-        return assembleHints(new LinkedHashMap<>(), false, parameterDetails, scenarioConditions,
+        return assembleHints(new LinkedHashSet<>(), false, parameterDetails, scenarioConditions,
                 unresolvedConditions);
     }
 
@@ -92,15 +86,12 @@ public final class PathHintAnalyzer {
                 luckAffected, normalized)));
     }
 
-    private static List<PathHint> assembleHints(LinkedHashMap<String, Component> luckDetails,
+    private static List<PathHint> assembleHints(LinkedHashSet<PathHint.LuckThreshold> luckDetails,
                                                 boolean luckReferenced,
                                                 Map<ParameterKind, Map<String, Component>> parameterDetails,
                                                 LinkedHashMap<String, LootConditionInfo> scenarioConditions,
                                                 LinkedHashMap<String, LootConditionInfo> unresolvedConditions) {
-        List<PathHint> hints = new ArrayList<>();
-        for (Component detail : luckDetails.values()) {
-            hints.add(new PathHint.ReferencesParameter(ParameterKind.LUCK, detail));
-        }
+        List<PathHint> hints = new ArrayList<>(luckDetails);
         if (luckDetails.isEmpty() && luckReferenced) {
             addParameter(parameterDetails, ParameterKind.LUCK, "", null);
         }
@@ -120,31 +111,6 @@ public final class PathHintAnalyzer {
             hints.add(new PathHint.UnresolvedConditions(List.copyOf(unresolvedConditions.values())));
         }
         return List.copyOf(hints);
-    }
-
-    /**
-     * 把逐路径幸运门槛渲染成一条静态陈述；无可陈述内容时返回 {@code null}。
-     * <p>
-     * 三种形态各自有专属文案：可填的数值门槛、只报"区间受限"不给数值、以及只有额外抽取门槛。
-     * 不可达由 {@code Probability.Unreachable} 承担，不在这里再写一遍——同一个结论两处表达
-     * 迟早会互相矛盾。
-     */
-    @Nullable
-    private static Component luckDetail(@Nullable LuckGate gate) {
-        if (gate == null || gate.isTrivial() || gate.impossible()) {
-            return null;
-        }
-        if (gate.minLuck().isPresent()) {
-            return Component.translatable(KEY_LUCK_AT_LEAST, ProbabilityFormat.formatLuck(gate.minLuck().getAsDouble()));
-        }
-        if (gate.rangeLimited()) {
-            return Component.translatable(KEY_LUCK_RANGE_LIMITED);
-        }
-        if (gate.bonusRollsGate().isPresent()) {
-            return Component.translatable(KEY_LUCK_BONUS_ROLLS,
-                    ProbabilityFormat.formatLuck(gate.bonusRollsGate().getAsDouble()));
-        }
-        return null;
     }
 
     // 递归分类单条条件；组合条件只按类型本身归类，其子条件各自递归

@@ -44,11 +44,11 @@ public final class LootFunctionDescriptions {
     }
 
     // 上下文仅在静态目录构建期间安装，退出时恢复，避免影响运行时掉落与捕获。
-    public static void withPreviewContext(@Nullable LootFunctionPreviewContext context, Runnable action) {
+    public static <T> T withPreviewContext(@Nullable LootFunctionPreviewContext context, Supplier<T> action) {
         LootFunctionPreviewContext previous = PREVIEW_CONTEXT.get();
         PREVIEW_CONTEXT.set(context);
         try {
-            action.run();
+            return action.get();
         } finally {
             if (previous == null) PREVIEW_CONTEXT.remove();
             else PREVIEW_CONTEXT.set(previous);

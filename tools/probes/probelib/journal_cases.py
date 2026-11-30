@@ -279,7 +279,7 @@ def simulation_reload(case):
         return {{stale: stale, current: Probe.simulationState({table}).name}};
     }})()''')
     case.check('stale-reply', replayed['stale'], result['name'])
-    case.check('current-reply', replayed['current'], 'Current reply')
+    case.check('unsolicited-current-reply', replayed['current'], result['name'])
     select_probe_table(case)
     case.click('journal/tab/scenario')
     case.screenshot('after-reload')
@@ -316,8 +316,10 @@ def journal_catalog_loading(case):
                           expected={'generation': generation, 'ready': True})
     case.check('static-client', pending['fixtures'], CATALOG_FIXTURE)
     case.equal('历史日志独立保留', pending['logs'], initial['logs'])
-    case.equal('显示静态候选与待计算状态', {item['id']: item['state'] for item in pending['items']},
-               {'minecraft:iron_ingot': 'NOT_SIMULATED', 'minecraft:diamond': 'NOT_SIMULATED'})
+    locked = case.client.evaluate(f'Probe.catalogView({json.dumps(CATALOG_CHILD)})')
+    case.equal('未解锁子表同步静态候选与待计算状态',
+               (locked['generation'], locked['shared'], {item['id']: item['state'] for item in locked['items']}),
+               (generation, 'PENDING', {'minecraft:paper': 'NOT_SIMULATED', 'minecraft:book': 'NOT_SIMULATED'}))
     welcome = case.stable_layout()
     if any(node['key'] == 'journal/search' and node['visible'] for node in welcome['nodes']):
         case.click('journal/search-toggle')
@@ -340,8 +342,8 @@ def journal_catalog_loading(case):
                         lambda value: value and value['measured'] == 'COMPLETE',
                         expected='evaluation=COMPLETE')
     progress = case.server.evaluate(f'Probe.catalogProgress({table})')
-    case.check('individual-delivery', (ready['generation'], progress['generation'], progress['measured'],
-                                      progress['busy'], ready['shared']), (generation, generation, True, True, 'PENDING'))
+    case.check('measured-current', (ready['generation'], progress['generation'], progress['measured']),
+               (generation, generation, True))
     case.equal('下一次更新保留目录成员', ready['fixtures'], CATALOG_FIXTURE)
     case.equal('冷缓存重新求值所得物品概率',
                {item['id']: item['state'] for item in ready['items']}.get('minecraft:iron_ingot'), 'EXACT')

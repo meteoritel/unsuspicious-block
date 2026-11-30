@@ -13,10 +13,12 @@ public record SyncScenarioCachePayload(long requestId,
                                        ResourceLocation tableId,
                                        String tableHash,
                                        String inputKey,
-                                       boolean selectedCached,
-                                       String error) implements CustomPacketPayload {
+                                       CacheOutcome outcome) implements CustomPacketPayload {
+    /** 缓存查询的线路结果，顺序用于编码。 */
+    public enum CacheOutcome { HIT, MISS, BUSY, STALE_HASH, REJECTED_INPUT }
+
     public static final Type<SyncScenarioCachePayload> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_cache"));
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_cache_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SyncScenarioCachePayload> STREAM_CODEC =
             StreamCodec.of((buffer, payload) -> {
                 buffer.writeVarLong(payload.requestId());
@@ -24,11 +26,10 @@ public record SyncScenarioCachePayload(long requestId,
                 buffer.writeResourceLocation(payload.tableId());
                 buffer.writeUtf(payload.tableHash());
                 buffer.writeUtf(payload.inputKey());
-                buffer.writeBoolean(payload.selectedCached());
-                buffer.writeUtf(payload.error());
+                buffer.writeEnum(payload.outcome());
             }, buffer -> new SyncScenarioCachePayload(buffer.readVarLong(), buffer.readVarLong(),
                     buffer.readResourceLocation(), buffer.readUtf(), buffer.readUtf(),
-                    buffer.readBoolean(), buffer.readUtf()));
+                    buffer.readEnum(CacheOutcome.class)));
 
     @Override
     public @NotNull Type<SyncScenarioCachePayload> type() {

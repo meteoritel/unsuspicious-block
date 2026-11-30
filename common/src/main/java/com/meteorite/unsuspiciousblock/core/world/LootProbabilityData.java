@@ -77,7 +77,7 @@ public final class LootProbabilityData extends SavedData {
 
     // ==================== 读取 ====================
 
-    private static LootProbabilityData load(CompoundTag tag, HolderLookup.Provider registries) {
+    static LootProbabilityData load(CompoundTag tag, HolderLookup.Provider registries) {
         LootProbabilityData data = new LootProbabilityData();
         if (!tag.contains(TAG_FORMAT_VERSION, Tag.TAG_INT)) {
             LOGGER.info("概率缓存缺少 format_version（旧格式），本轮按缓存未命中重建");
@@ -374,21 +374,22 @@ public final class LootProbabilityData extends SavedData {
         return entry == null ? Map.of() : Map.copyOf(entry.inputs());
     }
 
-    /** 写入本次输入的测量，动态发现和数值使用相同的失效条件。 */
+    /** 写入测量并保护当前内容下的基准键，其他输入按访问顺序淘汰。 */
     public synchronized void putMeasurement(ResourceLocation tableId, String hash, String inputKey,
-                                            InputMeasurement measurement) {
-        TableProbabilityEntry existing = entries.get(tableId);
-        boolean sameContent = existing != null && existing.hash().equals(hash);
-        Map<String, InputMeasurement> inputs = new LinkedHashMap<>();
-        if (sameContent) {
-            inputs.putAll(existing.inputs());
+                                            String baselineKey, InputMeasurement measurement) {
+        TableProbabilityEntry entry = entries.get(tableId);
+        if (entry == null || !entry.hash().equals(hash)) {
+            entry = new TableProbabilityEntry(hash, Map.of());
+            entries.put(tableId, entry);
         }
+        Map<String, InputMeasurement> inputs = entry.inputs();
         inputs.put(inputKey, measurement);
         while (inputs.size() > MAX_PARAMETER_COMBINATIONS) {
-            inputs.remove(inputs.keySet().iterator().next());
+            var keys = inputs.keySet().iterator();
+            if (keys.next().equals(baselineKey)) keys.next();
+            keys.remove();
         }
 
-        entries.put(tableId, new TableProbabilityEntry(hash, inputs));
         setDirty();
     }
 
@@ -399,8 +400,8 @@ public final class LootProbabilityData extends SavedData {
     }
 
     /** 单个战利品表的内容哈希和按输入索引的测量值。 */
-    public record TableProbabilityEntry(String hash, Map<String, InputMeasurement> inputs) {
-        public TableProbabilityEntry {
+    private record TableProbabilityEntry(String hash, Map<String, InputMeasurement> inputs) {
+        private TableProbabilityEntry {
             // 访问顺序 = LRU 顺序（最旧在前）：getMeasurement 的命中会把条目移到最近端
             Map<String, InputMeasurement> ordered = new LinkedHashMap<>(16, 0.75F, true);
             ordered.putAll(inputs);

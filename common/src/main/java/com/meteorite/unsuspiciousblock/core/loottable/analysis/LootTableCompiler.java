@@ -28,7 +28,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
-import java.util.Optional;
 import java.util.Set;
 
 /** 将单张表编译为带权重、条件及函数链的物品路径与具名引用。 */
@@ -38,13 +37,25 @@ public final class LootTableCompiler {
     private static final String NESTED_TABLE = "loot_table";
     private static final String CONDITION_KEY = "screen.unsuspiciousblock.archaeology_journal.condition.";
     private static final LootConditionInfo ALWAYS = conjunction(List.of());
-    private static final LootConditionInfo NEVER = LootConditionInfo.branch(ConditionTree.Kind.ANY,
-            ConditionTree.ANY, Component.translatable(CONDITION_KEY + "any_of"), List.of());
+    private static final LootConditionInfo NEVER = controlFlow(ConditionTree.Kind.ANY, ConditionTree.ANY,
+            Component.translatable(CONDITION_KEY + "any_of"), List.of());
 
     private final DynamicOps<JsonElement> lootOps;
     private final LootTableSourceSnapshot sources;
     private final LootConditionDescriptions conditionDescriptions;
-    private final Map<ResourceLocation, Optional<CompiledLootTable>> compiledById = new HashMap<>();
+    private final Map<ResourceLocation, Compilation> compiledById = new HashMap<>();
+
+    private sealed interface Compilation permits Product, Failure {}
+    private record Product(CompiledLootTable table) implements Compilation {}
+    private record Failure(RuntimeException cause) implements Compilation {}
+
+    /** 成功的静态产物及本次范围内的单表编译失败。 */
+    public record Batch(Map<ResourceLocation, CompiledLootTable> tables, Map<ResourceLocation, RuntimeException> failures) {
+        public Batch {
+            tables = Map.copyOf(tables);
+            failures = Map.copyOf(failures);
+        }
+    }
 
     public LootTableCompiler(HolderLookup.Provider registries, LootTableSourceSnapshot sources,
                              LootConditionDescriptions conditionDescriptions) {
@@ -56,22 +67,24 @@ public final class LootTableCompiler {
     /**
      * 编译引用图选出的生效表。单表语义分析失败时记录并跳过该表。
      */
-    public Map<ResourceLocation, CompiledLootTable> compile(Set<ResourceLocation> tableIds) {
+    public Batch compile(Set<ResourceLocation> tableIds) {
         Map<ResourceLocation, CompiledLootTable> compiled = new LinkedHashMap<>();
+        Map<ResourceLocation, RuntimeException> failures = new LinkedHashMap<>();
         for (ResourceLocation tableId : tableIds) {
-            Optional<CompiledLootTable> table = this.compiledById.computeIfAbsent(tableId,
-                    id -> compileSource(id, this.sources.effectiveJson(id)));
-            table.ifPresent(product -> compiled.put(tableId, product));
+            switch (this.compiledById.computeIfAbsent(tableId, this::compileSource)) {
+                case Product(var table) -> compiled.put(tableId, table);
+                case Failure(var cause) -> failures.put(tableId, cause);
+            }
         }
-        return compiled;
+        return new Batch(compiled, failures);
     }
 
-    private Optional<CompiledLootTable> compileSource(ResourceLocation tableId, JsonElement element) {
+    private Compilation compileSource(ResourceLocation tableId) {
         try {
-            return Optional.of(compileTable(tableId, element));
+            return new Product(compileTable(tableId, this.sources.effectiveJson(tableId)));
         } catch (RuntimeException exception) {
             LOGGER.warn("编译战利品表 {} 失败，跳过该表", tableId, exception);
-            return Optional.empty();
+            return new Failure(exception);
         }
     }
 
@@ -83,11 +96,11 @@ public final class LootTableCompiler {
             if (conditionDescriptions.contains(type)) continue;
             LOGGER.warn("战利品表 {} 含未识别条件类型 {}；条件说明将降级，检查对应模组或数据包", tableId, type);
         }
-        CompileState state = new CompileState();
+        CompileState state = new CompileState(tableId);
         state.referencedEnchantments.addAll(metadata.enchantments);
         walkNode(element, state);
         return new CompiledLootTable(tableId, declaredType(element), state.events,
-                state.referencedEnchantments, metadata.tools);
+                state.referencedEnchantments, metadata.tools, metadata.hasMatchTool);
     }
 
     /** 旁路扫描覆盖全部 JSON 子树，与持有继承条件/函数链的语义 walkNode 分开。 */
@@ -95,6 +108,7 @@ public final class LootTableCompiler {
         private final Set<ResourceLocation> enchantments = new LinkedHashSet<>();
         private final Map<ResourceLocation, String> tools = new LinkedHashMap<>();
         private final Set<ResourceLocation> unknownConditions = new LinkedHashSet<>();
+        private boolean hasMatchTool;
     }
 
     private static void collectMetadata(JsonElement element, MetadataScan metadata) {
@@ -112,6 +126,7 @@ public final class LootTableCompiler {
         ResourceLocation enchantment = typeId(object.get("enchantment"));
         if (enchantment != null) metadata.enchantments.add(enchantment);
         if (isMatchTool(object)) {
+            metadata.hasMatchTool = true;
             JsonElement predicate = object.get("predicate");
             if (predicate != null && !predicate.isJsonNull()) {
                 collectPredicateItems(predicate, predicate.toString(), metadata.tools);
@@ -123,18 +138,6 @@ public final class LootTableCompiler {
     private static ResourceLocation typeId(JsonElement value) {
         return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
                 ? ResourceLocation.tryParse(value.getAsString()) : null;
-    }
-
-    // 检查是否引用 match_tool，包括没有可枚举物品的附魔或组件谓词。
-    public static boolean hasMatchTool(JsonElement element) {
-        if (element == null || element.isJsonNull()) return false;
-        if (element.isJsonArray()) {
-            for (JsonElement child : element.getAsJsonArray()) if (hasMatchTool(child)) return true;
-        } else if (element.isJsonObject()) {
-            if (isMatchTool(element.getAsJsonObject())) return true;
-            for (var entry : element.getAsJsonObject().entrySet()) if (hasMatchTool(entry.getValue())) return true;
-        }
-        return false;
     }
 
     // 条件实体的类型字段在条件数组里叫 "condition"，在独立条件对象里也可能是 "type"
@@ -219,6 +222,8 @@ public final class LootTableCompiler {
 
     /** 遍历当前表时临时持有的继承上下文，各池处理后恢复。 */
     private static final class CompileState {
+        final ResourceLocation tableId;
+        int entryPosition;
         final List<CompiledLootTable.Event> events = new ArrayList<>();
         /** 本表 JSON 引用到的附魔（id 去重、保持出现顺序）。 */
         final Set<ResourceLocation> referencedEnchantments = new LinkedHashSet<>();
@@ -230,6 +235,10 @@ public final class LootTableCompiler {
         Double poolRolls = null;
         /** 当前池的 {@code bonus_rolls} 常量；{@code null} 表示动态。 */
         Double poolBonusRolls = null;
+
+        CompileState(ResourceLocation tableId) {
+            this.tableId = tableId;
+        }
     }
 
     private void walkNode(JsonElement element, CompileState state) {
@@ -328,6 +337,7 @@ public final class LootTableCompiler {
 
     // 返回条目是否成功展开。权重只在池选择候选时生效，不能控制组合短路。
     private LootConditionInfo walkEntry(JsonObject object, CompileState state) {
+        int position = state.entryPosition++;
         String type = entryType(object);
         List<LootConditionInfo> conditions = LootParseUtil.parseConditions(object, this.lootOps, this.conditionDescriptions);
         LootConditionInfo canRun = allOf(conditions);
@@ -352,8 +362,12 @@ public final class LootTableCompiler {
                     walkChildren(object, state, conditions, "group");
                 }
                 ResourceLocation id = ResourceLocation.tryParse(LootParseUtil.getString(object, "type", ""));
-                yield and(canRun, new LootConditionInfo(id == null ? ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "unreadable_entry") : id,
-                        Component.literal(type), null));
+                ResourceLocation conditionId = id == null
+                        ? ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "unreadable_entry") : id;
+                var unknown = new LootConditionInfo(conditionId,
+                        Component.translatable(CONDITION_KEY + "unreadable_entry", type), null)
+                        .withIdentity(ConditionIdentity.controlFlow(state.tableId + "/entry/" + position));
+                yield and(canRun, LootConditionHandlers.unreadable(unknown));
             }
         };
     }
@@ -401,7 +415,7 @@ public final class LootTableCompiler {
     }
 
     private static LootConditionInfo conjunction(List<LootConditionInfo> terms) {
-        return LootConditionInfo.branch(ConditionTree.Kind.ALL, ConditionTree.ALL,
+        return controlFlow(ConditionTree.Kind.ALL, ConditionTree.ALL,
                 Component.translatable(CONDITION_KEY + "all_of"), terms);
     }
 
@@ -422,8 +436,15 @@ public final class LootTableCompiler {
         if (term.kind() == ConditionTree.Kind.NOT) {
             return term.logicChildren().getFirst();
         }
-        return LootConditionInfo.branch(ConditionTree.Kind.NOT, ConditionTree.NOT,
+        return controlFlow(ConditionTree.Kind.NOT, ConditionTree.NOT,
                 Component.translatable(CONDITION_KEY + "inverted", term.description()), List.of(term));
+    }
+
+    private static LootConditionInfo controlFlow(ConditionTree.Kind kind, ResourceLocation type,
+                                                  Component text, List<LootConditionInfo> terms) {
+        var identity = ConditionIdentity.controlFlow(kind.name() + terms.stream()
+                .map(LootConditionInfo::identity).toList());
+        return LootConditionInfo.branch(kind, type, text, terms).withIdentity(identity);
     }
 
     private void recordItem(JsonObject object, CompileState state, List<LootConditionInfo> entryConditions) {

@@ -8,6 +8,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioS
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.ScenarioRequestRejectedPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload.CacheOutcome;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.logging.LogUtils;
 import net.minecraft.server.level.ServerPlayer;
@@ -22,6 +23,7 @@ import java.util.WeakHashMap;
  */
 public final class ScenarioSimulationHandler {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final long CACHE_COOLDOWN_MS = 100;
     private static final Map<ServerPlayer, Long> CACHE_REQUESTS = new WeakHashMap<>();
 
     private ScenarioSimulationHandler() {
@@ -32,35 +34,36 @@ public final class ScenarioSimulationHandler {
      */
     public static void handleCache(ServerPlayer player, RequestScenarioCachePayload payload) {
         var request = payload.selection();
-        String inputKey = "";
-        String error = "";
-        boolean cached = false;
+        ScenarioParams params;
         try {
-            ScenarioParams params = new ScenarioParams(request.luck(), request.toolId(),
-                    request.toolEnchantments());
-            inputKey = SimulationInputKey.of(request.enabledConditions(), params);
-            long now = System.currentTimeMillis();
-            Long last = CACHE_REQUESTS.put(player, now);
-            if (last != null && now - last < 100) {
-                throw new IllegalArgumentException("busy");
-            }
-            if (request.generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
-                throw new IllegalArgumentException("stale_hash");
-            }
-            var status = ArchaeologyJournalServerCatalog.cachedStatus(player, request.tableId(),
-                    request.tableHash(), request.enabledConditions(), params, payload.fetchSelected());
-            cached = status.cached();
-            if (status.selected() != null) {
-                CatalogSimulationDelivery.deliverCached(player, status.selected(), payload.requestId());
-            }
+            params = new ScenarioParams(request.luck(), request.toolId(), request.toolEnchantments());
         } catch (IllegalArgumentException exception) {
-            error = "stale_hash".equals(exception.getMessage()) ? "stale_hash"
-                    : "busy".equals(exception.getMessage()) ? "busy" : "rejected_input";
+            replyCache(player, payload, "", CacheOutcome.REJECTED_INPUT);
+            return;
         }
-        Services.NETWORK.sendToPlayer(player,
-                new SyncScenarioCachePayload(
-                        payload.requestId(), request.generation(), request.tableId(), request.tableHash(),
-                        inputKey, cached, error));
+        String inputKey = SimulationInputKey.of(request.enabledConditions(), params);
+        long now = System.currentTimeMillis();
+        Long last = CACHE_REQUESTS.put(player, now);
+        if (last != null && now - last < CACHE_COOLDOWN_MS) {
+            replyCache(player, payload, inputKey, CacheOutcome.BUSY);
+            return;
+        }
+        if (request.generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
+            replyCache(player, payload, inputKey, CacheOutcome.STALE_HASH);
+            return;
+        }
+        var status = ArchaeologyJournalServerCatalog.cachedStatus(player, request.tableId(),
+                request.tableHash(), request.enabledConditions(), params, payload.fetchSelected());
+        if (status.selected() != null) {
+            CatalogSimulationDelivery.deliverCached(player, status.selected(), payload.requestId());
+        }
+        replyCache(player, payload, inputKey, status.outcome());
+    }
+
+    private static void replyCache(ServerPlayer player, RequestScenarioCachePayload payload, String inputKey, CacheOutcome outcome) {
+        var request = payload.selection();
+        Services.NETWORK.sendToPlayer(player, new SyncScenarioCachePayload(payload.requestId(), request.generation(),
+                request.tableId(), request.tableHash(), inputKey, outcome));
     }
 
     /**

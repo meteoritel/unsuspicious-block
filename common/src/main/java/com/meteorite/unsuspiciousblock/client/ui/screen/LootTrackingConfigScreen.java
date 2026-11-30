@@ -19,6 +19,10 @@ import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditFailure;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditReply;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditRequest;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.TrackingResult;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingConfigFile;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules.Builtin;
@@ -27,7 +31,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTablePattern;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.EditResult;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateTrackedLootTablePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootTableManagementPayload.ConfigView;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootTableManagementPayload.Receipt;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -71,7 +74,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
     private @Nullable UpdateTrackedLootTablePayload.Replace pendingDraft;
     private long draftResources;
     private long draftRevision = -1;
-    private int pendingRequest;
+    private @Nullable EditRequest<TrackingResult> pendingRequest;
     private boolean requested;
 
     public LootTrackingConfigScreen(Screen parent) {
@@ -152,25 +155,26 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
     protected void prepareUi() {
         ConfigView snapshot = LootTableManagementClientState.configuration();
         if (draftRevision < 0) loadSnapshot(snapshot);
-        Receipt receipt = LootTableManagementClientState.receipt(pendingRequest);
-        if (receipt != null && receipt.result() != EditResult.SAVED) {
-            int request = pendingRequest;
-            pendingRequest = 0;
-            if (receipt.result() == EditResult.PREVIEWED && pendingDraft != null) {
-                var preview = LootTableManagementClientState.preview(request);
-                if (preview != null) {
-                    var edit = pendingDraft;
-                    long revision = draftRevision;
-                    long resources = draftResources;
-                    LootTrackingPreviewDialog.open(modals, theme(), font, height, preview, () ->
-                            pendingRequest = LootTableManagementClientState.submit(revision, resources, edit));
-                }
-            } else {
-                if (receipt.result() == EditResult.APPLIED || receipt.result() == EditResult.UNCHANGED
-                        || receipt.result() == EditResult.APPLY_FAILED) loadSnapshot(snapshot);
-                showValidation(resultMessage(receipt.result()));
-            }
+        var reply = pendingRequest == null ? null : pendingRequest.poll();
+        if (reply != null) {
+            var edit = pendingDraft;
+            pendingRequest = null;
             pendingDraft = null;
+            switch (reply) {
+                case EditReply.Failed(var reason) -> showValidation(resultMessage(reason));
+                case EditReply.Finished(var result) -> {
+                    if (result.preview() != null) {
+                        long revision = draftRevision;
+                        long resources = draftResources;
+                        LootTrackingPreviewDialog.open(modals, theme(), font, height, result.preview(), () ->
+                                pendingRequest = LootTableManagementClientState.submit(revision, resources, edit));
+                    } else {
+                        if (result.status() == EditResult.APPLIED || result.status() == EditResult.UNCHANGED
+                                || result.status() == EditResult.APPLY_FAILED) loadSnapshot(snapshot);
+                        showValidation(resultMessage(result.status()));
+                    }
+                }
+            }
         }
         super.prepareUi();
         boolean editable = canEdit();
@@ -196,7 +200,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         disableAll.setEnabled(editable);
         for (UiControl toggle : builtinRules.inputChildren()) toggle.setEnabled(editable);
         reload.setVisible(snapshot != null && snapshot.settingsJson() != null
-                && isStale(snapshot) && pendingRequest == 0 && isConnected());
+                && isStale(snapshot) && pendingRequest == null && isConnected());
         modals.prepareUi();
     }
 
@@ -208,7 +212,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
     protected boolean canEdit() {
         ConfigView snapshot = LootTableManagementClientState.configuration();
         return isConnected() && draftRevision >= 0 && snapshot != null && snapshot.canEdit()
-                && snapshot.isWritable() && snapshot.settingsJson() != null && pendingRequest == 0;
+                && snapshot.isWritable() && snapshot.settingsJson() != null && pendingRequest == null;
     }
 
     @Override
@@ -218,9 +222,9 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         if (snapshot == null) return text("loading");
         if (!snapshot.isWritable()) return text("read_error");
         if (snapshot.settingsJson() == null) return text("too_large");
-        if (isStale(snapshot) && pendingRequest == 0) return text("conflict");
+        if (isStale(snapshot) && pendingRequest == null) return text("conflict");
         if (!snapshot.canEdit()) return text("read_only");
-        if (pendingRequest != 0 && pendingDraft != null && snapshot.revision() == draftRevision) {
+        if (pendingDraft != null && snapshot.revision() == draftRevision) {
             return text("previewing");
         }
         return applicationMessage(snapshot);
@@ -325,6 +329,9 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
 
     @Override
     public void removed() {
+        if (pendingRequest != null) pendingRequest.close();
+        pendingRequest = null;
+        pendingDraft = null;
         if (requested) {
             LootTableManagementClientState.closeSnapshot();
             requested = false;
@@ -334,7 +341,6 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
 
     @Override
     public void onClose() {
-        if (pendingRequest != 0 && isConnected()) return;
         if (!isConnected() || baseline == null || readDraft().equals(baseline)) {
             super.onClose();
             return;
@@ -347,6 +353,14 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
 
     static Component resultMessage(EditResult result) {
         return text(result.name().toLowerCase(Locale.ROOT));
+    }
+
+    static Component resultMessage(EditFailure reason) {
+        return switch (reason) {
+            case EXPIRED -> text("edit_expired");
+            case DISCONNECTED -> text("edit_disconnected");
+            case INVALID_BATCH -> resultMessage(EditResult.INVALID);
+        };
     }
 
     private void reviewLatestVersion() {

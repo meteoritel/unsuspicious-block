@@ -69,12 +69,13 @@ public final class ArchaeologyJournalCatalog {
 
         // 编译每张表的上下文无关语义，再由投影器沿 JSON 引用把它们链接成静态投影；
         // 安装只读预览上下文使编译期和注入声明期也能展开数据包中的 reference 条件
-        Map<ResourceLocation, CompiledLootTable> compiledTables = new LinkedHashMap<>();
-        LootFunctionDescriptions.withPreviewContext(previewContext,
-                () -> compiledTables.putAll(resources.compiler().compile(validClosure)));
+        var batch = LootFunctionDescriptions.withPreviewContext(previewContext,
+                () -> resources.compiler().compile(validClosure));
+        var compiledTables = batch.tables();
         CatalogTopology topology = CatalogTopology.build(trackedRoots, compiledTables.keySet(),
                 referenceGraph, sourceSnapshot, resources.injectionEdges());
-        LootTableProjector projector = new LootTableProjector(compiledTables, excluded, topology, registries,
+        LootTableProjector projector = new LootTableProjector(compiledTables, excluded, batch.failures().keySet(),
+                topology, registries,
                 previewContext, signatureExclusions, resources.conditionDescriptions());
 
         // 按表 id 排序遍历，保持与原解析路径一致的展示名登记顺序
@@ -100,7 +101,7 @@ public final class ArchaeologyJournalCatalog {
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
         tables.keySet().forEach(id -> declarations.put(id, resources.rules().items(id, signatureExclusions)));
         Map<ResourceLocation, ExpandedTable> expansions = DeclaredInjectionExpansion.build(
-                tables, declarations, resources.injectionEdges(), topology, entrances, registries);
+                tables, declarations, resources.injectionsBySource(), topology, entrances, registries);
         Map<ResourceLocation, TableDefinition> collected = new LinkedHashMap<>();
         expansions.forEach((id, expansion) -> collected.put(id, expansion.display()));
 
@@ -120,7 +121,7 @@ public final class ArchaeologyJournalCatalog {
         parents.replaceAll((id, ids) -> ids.stream().sorted().toList());
         CatalogStructure structure = new CatalogStructure(categories.definitions(), rootCategories);
         LootTableAnalysisSession session = new LootTableAnalysisSession(generation, sourceSnapshot,
-                referenceGraph, compiledTables);
+                referenceGraph, compiledTables, batch.failures());
         return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(tables),
                 Map.copyOf(defaultTools), expansions,
                 Map.copyOf(declarations), Map.copyOf(parents), Set.copyOf(cycleTables), Map.copyOf(foldedItems));

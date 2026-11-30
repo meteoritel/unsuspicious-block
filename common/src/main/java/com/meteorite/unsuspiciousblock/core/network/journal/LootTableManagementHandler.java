@@ -92,21 +92,23 @@ public final class LootTableManagementHandler {
 
     private static @Nullable EditResult receiveEdit(MinecraftServer server, ServerPlayer player,
                                                      UpdateTrackedLootTablePayload payload) {
+        ConfigUpload active = CONFIG_UPLOADS.get(player);
+        if (payload.sequence() != 0 && (active == null || active.first.requestId() != payload.requestId())) {
+            return EditResult.INVALID;
+        }
         Snapshot config = ServerLootTableConfigManager.snapshot();
         if (!canEdit(server, player) || !config.canSave()) {
-            CONFIG_UPLOADS.remove(player);
+            discardConfigUpload(player, payload);
             return EditResult.READ_ONLY;
         }
         if (!ServerLootTableConfigManager.matchesDraft(server, payload.revision(), payload.resourceRevision())) {
-            CONFIG_UPLOADS.remove(player);
+            discardConfigUpload(player, payload);
             return EditResult.CONFLICT;
         }
         UpdateTrackedLootTablePayload.Edit edit = payload.edit();
         if (edit instanceof UpdateTrackedLootTablePayload.Replace part) {
             if (payload.sequence() == 0) CONFIG_UPLOADS.put(player, new ConfigUpload(payload));
             ConfigUpload upload = CONFIG_UPLOADS.get(player);
-            // 剩余切片属于服务端已拒绝的旧请求时，连接仍继续处理新草稿。
-            if (upload == null || upload.first.requestId() != payload.requestId()) return null;
             if (!upload.accept(payload, part.settingsJson())) {
                 CONFIG_UPLOADS.remove(player);
                 return EditResult.INVALID;
@@ -114,8 +116,16 @@ public final class LootTableManagementHandler {
             if (!payload.last()) return null;
             CONFIG_UPLOADS.remove(player);
             edit = new UpdateTrackedLootTablePayload.Replace(upload.text.toString());
+        } else if (payload.sequence() != 0 || !payload.last()) {
+            discardConfigUpload(player, payload);
+            return EditResult.INVALID;
         }
         return editTracking(server, player, payload, edit, config);
+    }
+
+    private static void discardConfigUpload(ServerPlayer player, UpdateTrackedLootTablePayload payload) {
+        ConfigUpload upload = CONFIG_UPLOADS.get(player);
+        if (upload != null && upload.first.requestId() == payload.requestId()) CONFIG_UPLOADS.remove(player);
     }
 
     private static EditResult editTracking(MinecraftServer server, ServerPlayer player,
@@ -159,9 +169,10 @@ public final class LootTableManagementHandler {
     public static void handleTranslationUpdate(ServerPlayer player, UpdateLootTableTranslationsPayload payload) {
         if (payload.sequence() == 0) NAME_UPLOADS.put(player, new NameUpload(payload.requestId()));
         NameUpload upload = NAME_UPLOADS.get(player);
-        if (upload == null || upload.requestId != payload.requestId() || upload.nextSequence != payload.sequence()) return;
-        if (upload.edits.size() + payload.entries().size() > UpdateLootTableTranslationsPayload.MAX_ENTRIES) {
-            NAME_UPLOADS.remove(player);
+        boolean matches = upload != null && upload.requestId == payload.requestId();
+        if (!matches || upload.nextSequence != payload.sequence() || payload.entries().isEmpty()
+                || upload.edits.size() + payload.entries().size() > UpdateLootTableTranslationsPayload.MAX_ENTRIES) {
+            if (matches) NAME_UPLOADS.remove(player);
             send(player, SyncLootManagementDataPayload.encode(Kind.NAME_RESULT, payload.requestId(),
                     buf -> SyncLootManagementDataPayload.writeNameResults(buf, List.of())));
             return;

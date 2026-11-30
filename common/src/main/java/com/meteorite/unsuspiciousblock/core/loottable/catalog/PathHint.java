@@ -1,9 +1,11 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -16,6 +18,25 @@ import java.util.List;
  * {@code RecommendationSolver} 产出；本类型只负责无条件可给的那一半。
  */
 public sealed interface PathHint {
+    /** 幸运门槛事实，客户端可按提示层级选择显示。 */
+    record LuckThreshold(Kind kind, double value) implements PathHint {
+        /** 门槛含义，顺序用于线路编码。 */
+        public enum Kind { MINIMUM, LIMITED_RANGE, BONUS_ROLLS }
+
+        /** 提取可展示的数值及范围限制，保留门槛顺序。 */
+        public static List<LuckThreshold> from(@Nullable LuckGate gate) {
+            if (gate == null || gate.isTrivial() || gate.impossible()) return List.of();
+            List<LuckThreshold> result = new ArrayList<>(2);
+            if (gate.minLuck().isPresent()) {
+                result.add(new LuckThreshold(Kind.MINIMUM, gate.minLuck().getAsDouble()));
+            } else if (gate.rangeLimited()) {
+                result.add(new LuckThreshold(Kind.LIMITED_RANGE, 0));
+            }
+            gate.bonusRollsGate().ifPresent(value -> result.add(new LuckThreshold(Kind.BONUS_ROLLS, value)));
+            return List.copyOf(result);
+        }
+    }
+
     /** 该路径引用了场景控制类型的条件（群系、天气、时间、分数等）。 */
     record ReferencesScenario(List<LootConditionInfo> conditions) implements PathHint {
         public ReferencesScenario {

@@ -10,14 +10,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * 考古战利品表名称注册表——提供名称映射、本地化 key 规则与 fallback 解析
  */
 public final class LootTableNames {
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.table.";
-    private static final Map<ResourceLocation, NameRegistration> REGISTRATIONS = new LinkedHashMap<>();
     // 待汇总的缺失 key 条目（tableId -> 首次检测到的 key 与 fallback 名）。
     // 收集阶段零 I/O，由 logMissingTranslationSummary 统一分类汇总输出
     private static final Map<ResourceLocation, MissingEntry> PENDING_MISSING = new LinkedHashMap<>();
@@ -25,33 +23,13 @@ public final class LootTableNames {
     private LootTableNames() {
     }
 
-    // 注册战利品表名称映射；使用规则生成 key，fallback 名称由 path 自动清洗得到
-    public static void register(ResourceLocation tableId) {
-        registerInternal(tableId, createTranslationKey(tableId), null);
-    }
-
-    // 注册战利品表名称映射；使用规则生成 key，并允许显式指定 fallback 展示名
-    public static void register(ResourceLocation tableId, String fallbackName) {
-        registerInternal(tableId, createTranslationKey(tableId), fallbackName);
-    }
-
-    // 确保该战利品表已进入名称映射；若外部未显式注册，则自动生成默认 key 与 fallback 规则
-    public static void ensureRegistered(ResourceLocation tableId) {
-        REGISTRATIONS.computeIfAbsent(tableId, id -> new NameRegistration(createTranslationKey(id), null));
-    }
-
     // 获取该战利品表当前会使用的本地化 key
     public static String translationKey(ResourceLocation tableId) {
-        NameRegistration registration = REGISTRATIONS.get(tableId);
-        return registration != null ? registration.translationKey() : createTranslationKey(tableId);
+        return createTranslationKey(tableId);
     }
 
     // 获取该战利品表当前会使用的 fallback 展示名
     public static String fallbackName(ResourceLocation tableId) {
-        NameRegistration registration = REGISTRATIONS.get(tableId);
-        if (registration != null && hasText(registration.fallbackName())) {
-            return registration.fallbackName();
-        }
         return humanizeTablePath(tableId);
     }
 
@@ -137,19 +115,9 @@ public final class LootTableNames {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
-    // 清空名称注册与缺失收集（服务端停止时调用，避免跨世界累积旧条目）
+    // 服务端停止时释放待汇总条目。
     public static void clear() {
-        REGISTRATIONS.clear();
         PENDING_MISSING.clear();
-    }
-
-    private static void registerInternal(ResourceLocation tableId, String translationKey, String fallbackName) {
-        NameRegistration registration = new NameRegistration(translationKey, normalizeFallbackName(fallbackName));
-        NameRegistration previous = REGISTRATIONS.put(tableId, registration);
-        if (previous != null && !Objects.equals(previous, registration)) {
-            Constants.LOG.warn("Archaeology loot table name registration for {} was overridden: {} -> {}",
-                    tableId, previous.translationKey(), registration.translationKey());
-        }
     }
 
     public static String createTranslationKey(ResourceLocation tableId) {
@@ -199,17 +167,6 @@ public final class LootTableNames {
             return part.toUpperCase(Locale.ROOT);
         }
         return Character.toUpperCase(part.charAt(0)) + part.substring(1).toLowerCase(Locale.ROOT);
-    }
-
-    private static String normalizeFallbackName(String fallbackName) {
-        return hasText(fallbackName) ? fallbackName.trim() : null;
-    }
-
-    private static boolean hasText(String text) {
-        return text != null && !text.isBlank();
-    }
-
-    private record NameRegistration(String translationKey, String fallbackName) {
     }
 
     /**

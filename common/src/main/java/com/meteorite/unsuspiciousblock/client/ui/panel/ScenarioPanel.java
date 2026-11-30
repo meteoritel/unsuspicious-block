@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
+
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
 import com.meteorite.meteosuikit.api.input.UiAction;
@@ -125,12 +128,9 @@ public final class ScenarioPanel implements UiInputContainer {
                     }
                 });
 
-        String status = presentation.status();
-        boolean canCalculate = switch (status) {
-            case "uncomputed", "failed", "query_failed", "available" -> true;
-            default -> false;
-        };
-        boolean ready = "computed".equals(status) || "cached".equals(status);
+        Status status = presentation.status();
+        boolean canCalculate = status.canCalculate();
+        boolean ready = status == Status.CACHED;
         boolean showModifierAction = ready && !modifiers.isEmpty();
 
         UiControl calculate = place("calculate", x + width - actionWidth, y + 6, actionWidth);
@@ -142,13 +142,10 @@ public final class ScenarioPanel implements UiInputContainer {
             calculate.setEnabled(true);
         } else {
             calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
-            String labelKey = switch (status) {
-                case "uncomputed", "failed", "query_failed" -> "calculate";
-                default -> "results.status." + status;
-            };
+            String labelKey = canCalculate ? "calculate" : "results.status." + status.key();
             var result = JournalClientConnection.scenario().result(table, input);
             String coverage = result == null ? "" : result.coverage();
-            List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(status, presentation.failure(), canCalculate));
+            List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(presentation.calculation(), canCalculate));
             if (!coverage.isEmpty()) {
                 tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
             }
@@ -200,13 +197,13 @@ public final class ScenarioPanel implements UiInputContainer {
         };
     }
 
-    private static List<Component> buildCalculateTooltipLines(String status, @Nullable String failure,
+    private static List<Component> buildCalculateTooltipLines(ScenarioSession.CalculationState state,
                                                             boolean canCalculate) {
         List<Component> lines = new ArrayList<>();
-        if ("failed".equals(status) && failure != null) {
-            lines.add(text("failure." + failure).copy().withStyle(TooltipBuilder.NEGATIVE));
+        if (state instanceof ScenarioSession.Failed(var reason)) {
+            lines.add(text("failure." + reason).copy().withStyle(TooltipBuilder.NEGATIVE));
         } else {
-            lines.add(text(status).copy().withStyle(TooltipBuilder.LABEL));
+            lines.add(text(state.status().key()).copy().withStyle(TooltipBuilder.LABEL));
         }
         if (canCalculate) {
             lines.add(text("calculate_action").copy().withStyle(TooltipBuilder.HINT));

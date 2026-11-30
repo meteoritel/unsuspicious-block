@@ -16,6 +16,8 @@ import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.screen.LootTableManagementScreen.DetailLine;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditReply;
+import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditRequest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNameEdit;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNameEdit.Result;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNameEdit.Status;
@@ -57,7 +59,7 @@ final class LootTableNameEditor {
     private final UiControl resolveLegacyNames = new UiControl();
     private final List<String> languageCodes = new ArrayList<>();
     private final Map<DraftKey, NameDraft> nameDrafts = new LinkedHashMap<>();
-    private int pendingNameRequest;
+    private @Nullable EditRequest<List<Result>> pendingNameRequest;
     private Map<DraftKey, NameDraft> submittedNames = Map.of();
     private boolean populatingName;
     private String selectedLanguageCode = "";
@@ -115,7 +117,7 @@ final class LootTableNameEditor {
         languageBox.setEnabled(canEdit);
         languageButton.setEnabled(canEdit);
         nameBox.setEnabled(hasTable && canEdit && validLanguage);
-        saveNameButton.setEnabled(canEdit && !nameDrafts.isEmpty() && pendingNameRequest == 0);
+        saveNameButton.setEnabled(canEdit && !nameDrafts.isEmpty() && pendingNameRequest == null);
         saveNameButton.setTheme(theme, saveNameButton.isEnabled() ? UiControlRole.PRIMARY : UiControlRole.SECONDARY);
         boolean hasLegacy = validLanguage && !LootTableManagementClientState.unresolvedNames()
                 .getOrDefault(currentLanguageCode(), Map.of()).isEmpty();
@@ -159,7 +161,6 @@ final class LootTableNameEditor {
             close.run();
             return;
         }
-        if (pendingNameRequest != 0) return;
         modals.push(UiModal.create(theme, font())
                 .title(Component.translatable(LootTrackingPreviewDialog.KEY + "discard_title"))
                 .message(Component.translatable(LootTrackingPreviewDialog.KEY + "discard_message"))
@@ -171,6 +172,9 @@ final class LootTableNameEditor {
     }
 
     void preserveDraft() {
+        if (pendingNameRequest != null) pendingNameRequest.close();
+        pendingNameRequest = null;
+        submittedNames = Map.of();
         if (owner != null && !nameDrafts.isEmpty()) recoveredDraft = new RecoveredDraft(owner, Map.copyOf(nameDrafts));
     }
 
@@ -369,7 +373,7 @@ final class LootTableNameEditor {
     }
 
     private void saveName() {
-        if (!LootTableManagementClientState.canEdit() || nameDrafts.isEmpty() || pendingNameRequest != 0) return;
+        if (!LootTableManagementClientState.canEdit() || nameDrafts.isEmpty() || pendingNameRequest != null) return;
         if (nameDrafts.size() > UpdateLootTableTranslationsPayload.MAX_ENTRIES) {
             importStatus = Component.translatable(PREFIX + "import_failed.entries", UpdateLootTableTranslationsPayload.MAX_ENTRIES);
             importStatusColor = IMPORT_STATUS_ERROR_COLOR;
@@ -393,18 +397,25 @@ final class LootTableNameEditor {
     }
 
     void receiveResults() {
-        if (pendingNameRequest == 0) return;
-        List<Result> results = LootTableManagementClientState.takeNameResults(pendingNameRequest);
-        if (results == null) {
-            if (Minecraft.getInstance().level == null) {
-                pendingNameRequest = 0;
+        if (pendingNameRequest == null) return;
+        var reply = pendingNameRequest.poll();
+        if (reply == null) return;
+        pendingNameRequest = null;
+        switch (reply) {
+            case EditReply.Failed(var reason) -> {
                 submittedNames = Map.of();
-                importStatus = Component.translatable(PREFIX + "names_disconnected");
+                importStatus = Component.translatable(PREFIX + switch (reason) {
+                    case EXPIRED -> "names_expired";
+                    case DISCONNECTED -> "names_disconnected";
+                    case INVALID_BATCH -> "names_invalid_batch";
+                });
                 importStatusColor = IMPORT_STATUS_ERROR_COLOR;
             }
-            return;
+            case EditReply.Finished(var results) -> applyNameResults(results);
         }
-        pendingNameRequest = 0;
+    }
+
+    private void applyNameResults(List<Result> results) {
         for (Result result : results) {
             DraftKey key = new DraftKey(result.language(), result.tableId());
             NameDraft submitted = submittedNames.get(key);
@@ -475,7 +486,7 @@ final class LootTableNameEditor {
         DraftKey key = new DraftKey(currentLanguageCode(), id);
         String name = value.trim();
         NameDraft draft = nameDrafts.get(key);
-        if (name.equals(storedName(key)) && pendingNameRequest == 0) {
+        if (name.equals(storedName(key)) && pendingNameRequest == null) {
             nameDrafts.remove(key);
         } else {
             nameDrafts.put(key, new NameDraft(name, draft == null ? storedName(key) : draft.expected(),

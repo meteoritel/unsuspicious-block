@@ -646,8 +646,11 @@ public final class LootFunctionHandlers {
             } else {
                 description = fnVariant("set_count", "dynamic");
             }
-            return FunctionSemantics.number(info(typeId(function, "set_count"), description, FunctionEffectKind.COUNT,
-                    "count", numberMeta(countElement), "add", Boolean.toString(add)), countElement);
+            LootFunctionInfo result = info(typeId(function, "set_count"), description, FunctionEffectKind.COUNT);
+            if (range != null) {
+                result = result.withStaticCount(new LootFunctionInfo.StaticCount(range[0], range[range.length - 1], add));
+            }
+            return FunctionSemantics.number(result, countElement);
         }
 
     }

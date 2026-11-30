@@ -497,7 +497,7 @@ final class LootProgramEvaluator {
 
     private Vector call(LootProgram.Call call, TableUse use) {
         LootCallSite site = call.site();
-        Route route = this.catalogView.follow(use.route(), site);
+        var route = this.catalogView.follow(use.route(), site);
         boolean entry = use.route().open() && route.child() != null;
         EntranceProbe probe = use.probe();
         if (entry) {
@@ -689,7 +689,8 @@ final class LootProgramEvaluator {
     }
     private record EntranceProbe(int outerFunctions, boolean split, List<Event> observations) {}
 
-    private record TableUse(List<LootProgram.Function> functions, boolean split, Route route, @Nullable EntranceProbe probe) {
+    private record TableUse(List<LootProgram.Function> functions, boolean split, Route<LootCallSite> route,
+                            @Nullable EntranceProbe probe) {
         TableUse withFunctions(List<LootProgram.Function> applied) {
             return new TableUse(applied, split, route, probe);
         }

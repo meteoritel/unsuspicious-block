@@ -418,40 +418,23 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     private void configureCalculateButton(Font font, ScenarioTableSnapshot snapshot) {
-        String status = snapshot.status();
-        boolean pending = switch (status) {
-            case "pending", "querying", "retrieving" -> true;
-            default -> false;
-        };
-        boolean canCalculate = switch (status) {
-            case "uncomputed", "query_failed", "available" -> true;
-            default -> false;
-        };
-        String label = switch (status) {
-            case "cached" -> "view_drops_ready";
-            case "uncomputed", "failed", "query_failed" -> "calculate";
-            default -> "results.status." + status;
-        };
+        var status = snapshot.status();
+        boolean cached = status == ScenarioSession.Status.CACHED;
+        boolean canCalculate = status.canCalculate();
+        String label = cached ? "view_drops_ready" : canCalculate ? "calculate" : "results.status." + status.key();
         List<Component> tooltip = new ArrayList<>();
-        switch (status) {
-            case "failed" -> {
-                tooltip.add(ScenarioSession.text("failure." + snapshot.failure()).copy().withStyle(TooltipBuilder.NEGATIVE));
-                tooltip.add(ScenarioSession.text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
-            }
-            case "cached" -> tooltip.add(ScenarioSession.text("cached_hint").copy().withStyle(TooltipBuilder.LABEL));
-            default -> {
-                tooltip.add(ScenarioSession.text(status).copy().withStyle(TooltipBuilder.LABEL));
-                if (canCalculate) {
-                    tooltip.add(ScenarioSession.text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
-                }
-            }
+        if (snapshot.calculation() instanceof ScenarioSession.Failed(var reason)) {
+            tooltip.add(ScenarioSession.text("failure." + reason).copy().withStyle(TooltipBuilder.NEGATIVE));
+        } else {
+            tooltip.add(ScenarioSession.text(cached ? "cached_hint" : status.key()).copy().withStyle(TooltipBuilder.LABEL));
         }
-        UiAction action = "cached".equals(status) ? () -> viewDrops.run()
+        if (canCalculate) tooltip.add(ScenarioSession.text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
+        UiAction action = cached ? () -> viewDrops.run()
                 : () -> JournalClientConnection.scenario().request(snapshot.structure().id(), true);
         calculateButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
         calculateButton.configure(font, ScenarioSession.text(label), UiAtlas.statusBadge(status),
                 List.copyOf(tooltip), action);
-        calculateButton.setEnabled(!pending);
+        calculateButton.setEnabled(cached || canCalculate);
     }
 
     private void configureValue(Font font, UiControl control, @Nullable UiIcon icon, String key, String value,

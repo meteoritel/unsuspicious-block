@@ -78,6 +78,7 @@ public final class ArchaeologyJournalClientState {
         private boolean catalogWaiting;
         private boolean catalogRetried;
         private boolean catalogFailed;
+        private boolean catalogCapacityExceeded;
         private final List<ResourceLocation> pendingRewards = new ArrayList<>();
         private boolean catalogInitialized;
         private boolean stateInitialized;
@@ -117,7 +118,6 @@ public final class ArchaeologyJournalClientState {
     }
 
     private static void applyCatalog(JournalCatalogData payload) {
-        // 网络形态还原为客户端内存读模型：表级场景假设按 key 回填到每个分场景概率
         Map<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
         for (CatalogTableDto table : payload.catalog()) {
             tables.put(table.id(), table.toTableDefinition());
@@ -170,6 +170,7 @@ public final class ArchaeologyJournalClientState {
 
     private static void requestCatalog(ConnectionState state) {
         state.catalogAssembly.clear();
+        state.catalogCapacityExceeded = false;
         state.catalogWaiting = true;
         state.catalogDeadline = System.currentTimeMillis() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         ClientNetwork.sendToServer(new RequestCatalogPayload(++state.catalogTicket, state.announcedCatalog));
@@ -181,6 +182,7 @@ public final class ArchaeologyJournalClientState {
         if (!state.catalogWaiting || piece.ticket() != state.catalogTicket || expected == null
                 || piece.revision() != expected.revision()) return;
         if (piece.total() == 0) {
+            state.catalogCapacityExceeded = true;
             failCatalog(state);
             return;
         }
@@ -229,6 +231,11 @@ public final class ArchaeologyJournalClientState {
     /** 某个基础数据流进入终态时，阅读入口可提示重新打开。 */
     public static boolean readingFailed() {
         return connectionState.catalogFailed || connectionState.progressFailed;
+    }
+
+    /** 当前目录请求收到服务端的容量失败帧。 */
+    public static boolean catalogCapacityExceeded() {
+        return connectionState.catalogCapacityExceeded;
     }
 
     /** 用户再次打开笔记时允许重试终态数据流。 */

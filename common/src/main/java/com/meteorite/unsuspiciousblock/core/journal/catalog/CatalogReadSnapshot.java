@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.Constants;
+
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalTransferOutbox;
@@ -39,13 +41,18 @@ public final class CatalogReadSnapshot {
             CatalogIdentity identity = new CatalogIdentity(generation, revision, CatalogIdentity.digest(body, 0));
             buffer.clear();
             identity.write(buffer);
-            if (body.length > buffer.maxWritableBytes()) return new CatalogReadSnapshot(identity, null);
+            if (body.length > buffer.maxWritableBytes()) {
+                Constants.LOG.warn("{}目录代次 {} 修订 {} 的主体 {} 字节超过可用容量 {} 字节",
+                        Constants.LOG_TAG, generation, revision, body.length, buffer.maxWritableBytes());
+                return new CatalogReadSnapshot(identity, null);
+            }
             buffer.writeBytes(body);
             byte[] wire = new byte[buffer.readableBytes()];
             buffer.readBytes(wire);
             return new CatalogReadSnapshot(identity, wire);
         } catch (IndexOutOfBoundsException exception) {
-            // 超出 ByteBuf 编码容量的版本仍可公告并返回明确的容量结果。
+            Constants.LOG.warn("{}目录代次 {} 修订 {} 超过编码容量 {} 字节",
+                    Constants.LOG_TAG, generation, revision, Kind.CATALOG.maxBytes(), exception);
             return new CatalogReadSnapshot(new CatalogIdentity(generation, revision, "0".repeat(64)), null);
         } finally {
             buffer.release();

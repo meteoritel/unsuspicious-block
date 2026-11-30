@@ -473,10 +473,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 guiGraphics, this.font);
         else if (this.viewModel.selectedTable() == null) renderEmptyCategoryPage(guiGraphics);
         else this.rightPage.render(guiGraphics, this.font, pointer);
-        if (!JournalClientConnection.supportsJournal() || ArchaeologyJournalClientState.readingFailed()) {
-            String key = JournalClientConnection.supportsJournal()
-                    ? "screen.unsuspiciousblock.archaeology_journal.data_unavailable"
-                    : "screen.unsuspiciousblock.archaeology_journal.incompatible";
+        boolean supported = JournalClientConnection.supportsJournal();
+        if (!supported || ArchaeologyJournalClientState.readingFailed()) {
+            String key = !supported ? "screen.unsuspiciousblock.archaeology_journal.incompatible"
+                    : ArchaeologyJournalClientState.catalogCapacityExceeded()
+                        ? "screen.unsuspiciousblock.archaeology_journal.catalog_capacity"
+                        : "screen.unsuspiciousblock.archaeology_journal.data_unavailable";
             guiGraphics.drawCenteredString(font, Component.translatable(key),
                     this.bookLayout.rightPageX() + this.bookLayout.rightPageWidth() / 2,
                     this.bookLayout.rightPageY() + 4, UiTextScheme.PARCHMENT.label());

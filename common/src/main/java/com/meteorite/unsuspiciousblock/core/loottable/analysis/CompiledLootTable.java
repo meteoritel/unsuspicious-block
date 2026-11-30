@@ -40,21 +40,11 @@ import java.util.Set;
  */
 public record CompiledLootTable(ResourceLocation id, String declaredType, List<Event> events,
                                 Set<ResourceLocation> referencedEnchantments,
-                                Map<ResourceLocation, String> referencedTools) {
+                                Map<ResourceLocation, String> referencedTools, boolean hasMatchTool) {
     public CompiledLootTable {
         events = List.copyOf(events);
         referencedEnchantments = Set.copyOf(referencedEnchantments);
         referencedTools = Map.copyOf(referencedTools);
-    }
-
-    /** 兼容旧调用方：无被引用附魔与工具。 */
-    public CompiledLootTable(ResourceLocation id, String declaredType, List<Event> events) {
-        this(id, declaredType, events, Set.of(), Map.of());
-    }
-
-    public CompiledLootTable(ResourceLocation id, String declaredType, List<Event> events,
-                             Set<ResourceLocation> referencedEnchantments) {
-        this(id, declaredType, events, referencedEnchantments, Map.of());
     }
 
     /** 编译事件——直接物品路径或子表引用位置。 */

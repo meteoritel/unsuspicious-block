@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.theme;
 
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
+
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.style.UiControlPainter;
@@ -379,12 +381,12 @@ public final class UiAtlas {
     /**
      * 根据场景计算状态返回对应 12×12 状态角标。
      */
-    public static UiIcon statusBadge(String status) {
+    public static UiIcon statusBadge(Status status) {
         int slot = switch (status) {
-            case "pending", "querying", "retrieving" -> 1;
-            case "cached", "available" -> 2;
-            case "failed", "query_failed" -> 3;
-            default -> 0;
+            case UNCOMPUTED -> 0;
+            case PENDING, QUERYING, RETRIEVING -> 1;
+            case CACHED -> 2;
+            case FAILED, QUERY_FAILED -> 3;
         };
         return STATUS_BADGES[slot];
     }

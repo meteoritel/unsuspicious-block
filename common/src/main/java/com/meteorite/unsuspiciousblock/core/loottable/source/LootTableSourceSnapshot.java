@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.RegistryAccess;
@@ -138,11 +137,6 @@ public final class LootTableSourceSnapshot {
     public record EntryShape(LootPoolEntryContainer entry, List<EntryShape> children,
                              @Nullable LootCallSite call, @Nullable TableShape inline) {}
 
-    /** 工具谓词包含无需枚举具体物品的附魔与组件条件。 */
-    public boolean hasMatchTool(ResourceLocation tableId) {
-        return source(tableId).hasMatchTool();
-    }
-
     /** 将生效原文与来源数据包的摘要纳入调用方的内容指纹。 */
     public void updateSourceDigest(ResourceLocation tableId, MessageDigest digest) {
         digest.update(source(tableId).digest());
@@ -182,7 +176,7 @@ public final class LootTableSourceSnapshot {
             effective = projection;
         }
         updateDigest(digest, effective.toString());
-        return new Source(effective, LootTableCompiler.hasMatchTool(effective), digest.digest(), partial);
+        return new Source(effective, digest.digest(), partial);
     }
 
     /** 创建用于战利品表内容身份的 SHA-256 摘要。 */
@@ -200,5 +194,5 @@ public final class LootTableSourceSnapshot {
         digest.update((byte) 0);
     }
 
-    private record Source(JsonElement json, boolean hasMatchTool, byte[] digest, boolean partial) {}
+    private record Source(JsonElement json, byte[] digest, boolean partial) {}
 }

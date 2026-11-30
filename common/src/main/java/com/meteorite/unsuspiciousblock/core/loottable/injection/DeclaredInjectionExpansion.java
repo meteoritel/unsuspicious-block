@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -29,7 +28,6 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCon
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -76,7 +74,8 @@ public final class DeclaredInjectionExpansion {
 
     /** 原始声明只在这里转换一次；opaque 条件在后续复制中保持原有出处身份。 */
     public static Map<ResourceLocation, ExpandedTable> build(Map<ResourceLocation, TableDefinition> tables,
-            Map<ResourceLocation, List<DeclaredLootInjection>> declarations, List<InjectionEdge> edges,
+            Map<ResourceLocation, List<DeclaredLootInjection>> declarations,
+            Map<ResourceLocation, List<InjectionEdge>> bySource,
             CatalogTopology topology, Map<ResourceLocation, List<ChildEntrance>> entrances,
             HolderLookup.Provider registries) {
         DynamicOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, registries);
@@ -97,12 +96,6 @@ public final class DeclaredInjectionExpansion {
             }
             direct.put(id, List.copyOf(contributions));
         });
-        Map<ResourceLocation, List<InjectionEdge>> bySource = new LinkedHashMap<>();
-        for (InjectionEdge edge : edges) {
-            if (topology.retains(edge.source()) && !edge.source().equals(edge.target()) && tables.containsKey(edge.target())) {
-                bySource.computeIfAbsent(edge.source(), ignored -> new ArrayList<>()).add(edge);
-            }
-        }
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
         tables.forEach((id, raw) -> {
             if (!topology.retains(id)) return;
@@ -111,18 +104,15 @@ public final class DeclaredInjectionExpansion {
             List<ChildEntrance> allEntrances = new ArrayList<>(entrances.get(id));
             expandChildren(tables, outgoing, topology, entrances, contributions, allEntrances);
             TableDefinition planning = merge(raw, contributions);
-            TableDefinition display = planning;
             List<ResourceLocation> childTables = raw.childTables();
             List<ChildTableProbability> children = childTables.stream().map(child ->
                     new ChildTableProbability(child, Probability.unknown(UnknownReason.NOT_SIMULATED),
                             CatalogProjection.commonConditions(allEntrances.stream().filter(entry -> entry.id().equals(child))
                                     .map(ChildEntrance::conditions).toList()), List.of())).toList();
             Map<String, Probability> sourceGroups = CatalogProjection.sourceGroups(planning.items());
-            display = new TableDefinition(id, raw.displayName(), raw.type(), display.items(),
-                    raw.evaluationStatus(), childTables, children, false, sourceGroups, raw.modifierNotices());
             TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), planning.items(),
                     raw.evaluationStatus(), childTables, children, false, sourceGroups, raw.modifierNotices());
-            result.put(id, new ExpandedTable(raw, display, planned, contributions, allEntrances));
+            result.put(id, new ExpandedTable(raw, planned, planned, contributions, allEntrances));
         });
         return Map.copyOf(result);
     }
@@ -132,6 +122,7 @@ public final class DeclaredInjectionExpansion {
             List<ExpandedContribution> result, List<ChildEntrance> retainedEntrances) {
         for (InjectionEdge edge : outgoing) {
             ResourceLocation child = edge.target();
+            if (edge.source().equals(child) || !tables.containsKey(child)) continue;
             boolean retained = topology.retains(child);
             List<LootConditionInfo> conditions = edge.conditions();
             String source = CatalogTopology.modifierSource(edge.owner());
@@ -164,9 +155,9 @@ public final class DeclaredInjectionExpansion {
         for (ExpandedContribution contribution : contributions) for (ItemDefinition added : contribution.items()) {
             ItemDefinition previous = items.get(added.signature());
             if (previous == null) { items.put(added.signature(), added); continue; }
-            Map<Object, LootAcquisitionPath> paths = new LinkedHashMap<>();
-            previous.acquisitionPaths().forEach(path -> paths.put(pathKey(path), path));
-            added.acquisitionPaths().forEach(path -> paths.putIfAbsent(pathKey(path), path));
+            Map<LootAcquisitionPath.Identity, LootAcquisitionPath> paths = new LinkedHashMap<>();
+            previous.acquisitionPaths().forEach(path -> paths.putIfAbsent(path.identity(), path));
+            added.acquisitionPaths().forEach(path -> paths.putIfAbsent(path.identity(), path));
             Set<LootOriginKind> origins = new LinkedHashSet<>(previous.origins());
             origins.add(LootOriginKind.MOD_INTEGRATION);
             items.put(previous.signature(), new ItemDefinition(previous.id(), previous.displayName(), previous.tooltipHint(),
@@ -176,20 +167,6 @@ public final class DeclaredInjectionExpansion {
         return new TableDefinition(table.id(), table.displayName(), table.type(), List.copyOf(items.values()),
                 table.evaluationStatus(), table.childTables(), table.childTableProbabilities(),
                 table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices());
-    }
-
-    private static Object pathKey(LootAcquisitionPath path) {
-        return Arrays.asList(path.sourceChildTable(), path.sourceItemTag(), path.inlineSource(), path.countsForCompletion(),
-                path.entryConditions().stream().map(LootConditionInfo::identity).toList(),
-                path.inheritedConditions().stream().map(LootConditionInfo::identity).toList(),
-                path.functionUncertainty(), path.luckAffected(), path.luckGate(), path.luckRequirements(),
-                path.functions().stream().map(DeclaredInjectionExpansion::functionKey).toList());
-    }
-
-    private static Object functionKey(LootFunctionInfo function) {
-        return List.of(function.functionType(), function.description(), function.effect(), function.fidelity(),
-                function.conditions().stream().map(LootConditionInfo::identity).toList(),
-                function.children().stream().map(DeclaredInjectionExpansion::functionKey).toList(), function.metadata());
     }
 
     private static ItemDefinition withPaths(ItemDefinition item, List<LootAcquisitionPath> paths) {

@@ -99,22 +99,31 @@ public final class LootTableReferenceGraph {
     }
 
     /**
-     * 以该表为根的子树（含自身），深度优先前序、共享节点只访问一次、稳定顺序。
-     * 根不在图中时返回空集合。
+     * 以该表为根采集目录参数，沿有静态产物的调用遍历，遇到缺失产物时停止。
      */
-    public Set<ResourceLocation> descendantsInclusive(ResourceLocation rootId) {
-        LinkedHashSet<ResourceLocation> result = new LinkedHashSet<>();
-        collectDescendants(rootId, result);
-        return result;
+    public Set<ResourceLocation> catalogDependencies(ResourceLocation rootId, Set<ResourceLocation> compiled) {
+        return dependencies(rootId, compiled);
     }
 
-    private void collectDescendants(ResourceLocation tableId, Set<ResourceLocation> output) {
-        if (!contains(tableId) || !output.add(tableId)) {
-            return;
+    /** 按执行规则收集所有可能读取的表，平台修改器只在根表运行。 */
+    public Set<ResourceLocation> programDependencies(ResourceLocation rootId) {
+        return dependencies(rootId, nodes());
+    }
+
+    private Set<ResourceLocation> dependencies(ResourceLocation root, Set<ResourceLocation> admitted) {
+        LinkedHashSet<ResourceLocation> result = new LinkedHashSet<>();
+        ArrayDeque<ResourceLocation> pending = new ArrayDeque<>();
+        pending.push(root);
+        while (!pending.isEmpty()) {
+            ResourceLocation current = pending.pop();
+            if (!admitted.contains(current) || !result.add(current)) continue;
+            for (LootCallSite edge : directEdges(current).reversed()) {
+                if (current.equals(root) || edge.kind() == LootCallSite.Kind.NATIVE_RAW) {
+                    pending.push(edge.target());
+                }
+            }
         }
-        for (ResourceLocation child : directChildren(tableId)) {
-            collectDescendants(child, output);
-        }
+        return result;
     }
 
     /**

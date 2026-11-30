@@ -17,6 +17,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioS
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestSimulationAssistPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.ScenarioRequestRejectedPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload.CacheOutcome;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncSimulationAssistPayload;
 import net.minecraft.network.chat.Component;
@@ -43,11 +44,44 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption
  * 当前条件勾选、计算状态和结果按输入隔离；晚到答复只入缓存，不改玩家的新选择。
  */
 public final class ScenarioSession {
+    private static final long SIMULATION_TIMEOUT_MS = 120_000;
+    private static final long CACHE_QUERY_TIMEOUT_MS = 15_000;
+    private static final long ASSIST_TIMEOUT_MS = 15_000;
+    private static final long CACHE_BUSY_RETRY_MS = 250;
+    private static final int INPUT_CACHE_CAPACITY = 64;
+    private static final String TIMEOUT = "timeout";
+
+    /** 结果状态及两处场景页面共用的计算按钮规则。 */
+    public enum Status implements CalculationState {
+        UNCOMPUTED, PENDING, CACHED, FAILED, QUERYING, RETRIEVING, QUERY_FAILED;
+
+        @Override
+        public Status status() { return this; }
+
+        /** 语言键对应的状态标识。 */
+        public String key() { return name().toLowerCase(Locale.ROOT); }
+
+        /** 当前输入可以开始一次显式计算。 */
+        public boolean canCalculate() {
+            return this == UNCOMPUTED || this == FAILED || this == QUERY_FAILED;
+        }
+    }
+
+    /** 只有模拟失败携带失败原因。 */
+    public sealed interface CalculationState permits Status, Failed {
+        Status status();
+    }
+
+    /** 当前输入的模拟失败，与缓存查询的失败独立。 */
+    public record Failed(String reason) implements CalculationState {
+        @Override
+        public Status status() { return Status.FAILED; }
+    }
+
     /**
      * 一次只读缓存查询的版本凭据与当前参数。
      */
-    private record CacheQuery(long id, String input, ScenarioParams params, long started,
-                              boolean cached, boolean complete, String error) {
+    private record CacheQuery(long id, String input, long started, @Nullable CacheOutcome outcome) {
     }
 
     private record Pending(long id, ScenarioSelection selection, long started) {
@@ -128,13 +162,13 @@ public final class ScenarioSession {
         var structure = table(table);
         if (structure == null) return null;
         String input = inputKey(choice);
-        String status = status(table, input);
+        CalculationState calculation = calculation(table, input);
         long version = presentationRevisions.getOrDefault(table, 0L);
         var old = snapshots.get(table);
         if (old != null && old.structure() == structure && old.choice().equals(choice)
-                && old.revision() == version && old.status().equals(status)) return old;
-        var snapshot = new ScenarioTableSnapshot(structure, choice, result(table, input), input, status,
-                failure(table, input), notesFor(table), table.equals(state.assistTable) && assistPending(),
+                && old.revision() == version && old.calculation().equals(calculation)) return old;
+        var snapshot = new ScenarioTableSnapshot(structure, choice, result(table, input), input, calculation,
+                notesFor(table), table.equals(state.assistTable) && assistPending(),
                 recommendation(table), targets.getOrDefault(table, Map.of()), version);
         if (choice.equals(selection(table))) snapshots.put(table, snapshot);
         return snapshot;
@@ -280,7 +314,8 @@ public final class ScenarioSession {
                 state.FAILURES.keySet().removeIf(k -> k.startsWith(prefix));
             }
             var options = table.options();
-            if (options == null || options.tools().isEmpty()) {
+            if (!table.isSimulatable()) {
+                state.SELECTIONS.remove(table.id());
                 continue;
             }
             var choice = state.SELECTIONS.get(table.id());
@@ -355,11 +390,11 @@ public final class ScenarioSession {
         String input = inputKey(selected);
         CacheQuery old = state.CACHE_QUERIES.get(table);
         long now = clock.getAsLong();
-        if (!force && old != null && old.input().equals(input) && now - old.started() < 15_000) {
+        if (!force && old != null && old.input().equals(input) && now - old.started() < CACHE_QUERY_TIMEOUT_MS) {
             return;
         }
-        state.CACHE_QUERIES.put(table, new CacheQuery(++sequence, input, selected.params(), now, false, false, ""));
-        while (state.CACHE_QUERIES.size() > 64) {
+        state.CACHE_QUERIES.put(table, new CacheQuery(++sequence, input, now, null));
+        while (state.CACHE_QUERIES.size() > INPUT_CACHE_CAPACITY) {
             state.CACHE_QUERIES.remove(state.CACHE_QUERIES.keySet().iterator().next());
         }
         send.accept(new RequestScenarioCachePayload(sequence,
@@ -375,7 +410,8 @@ public final class ScenarioSession {
         var query = state.CACHE_QUERIES.get(table);
         if (choice != null && (query == null || !query.input().equals(inputKey(choice)))) {
             queryCache(table, false);
-        } else if (query != null && query.error().equals("busy") && clock.getAsLong() - query.started() >= 250) {
+        } else if (query != null && query.outcome() == CacheOutcome.BUSY
+                && clock.getAsLong() - query.started() >= CACHE_BUSY_RETRY_MS) {
             queryCache(table, true);
         }
     }
@@ -388,14 +424,15 @@ public final class ScenarioSession {
         var current = selection(payload.tableId());
         CacheQuery query = state.CACHE_QUERIES.get(payload.tableId());
         if (table == null || table.options() == null || current == null || query == null
-                || query.id() != payload.requestId() || !query.input().equals(payload.inputKey())
-                || !inputKey(current).equals(payload.inputKey()) || !table.hash().equals(payload.tableHash())
+                || query.id() != payload.requestId() || !inputKey(current).equals(query.input())
+                || !table.hash().equals(payload.tableHash())
                 || table.options().generation() != payload.generation()) {
             return;
         }
-        state.CACHE_QUERIES.put(table.id(), new CacheQuery(query.id(), query.input(), query.params(), query.started(),
-                payload.selectedCached(), true, payload.error()));
-        if (payload.error().equals("stale_hash")) {
+        if (!query.input().equals(payload.inputKey())
+                && !(payload.outcome() == CacheOutcome.REJECTED_INPUT && payload.inputKey().isEmpty())) return;
+        state.CACHE_QUERIES.put(table.id(), new CacheQuery(query.id(), query.input(), query.started(), payload.outcome()));
+        if (payload.outcome() == CacheOutcome.STALE_HASH) {
             refreshCatalog.run();
         }
         presentationChanged(payload.tableId());
@@ -407,7 +444,7 @@ public final class ScenarioSession {
     public @Nullable ScenarioSelection requestOf(ResourceLocation table) {
         var dto = state.TABLES.get(table);
         var selection = state.SELECTIONS.get(table);
-        if (dto == null || dto.options() == null || selection == null) {
+        if (dto == null || !dto.isSimulatable() || selection == null) {
             return null;
         }
         var p = selection.params();
@@ -421,7 +458,7 @@ public final class ScenarioSession {
     public void requestVisibleDefault(ResourceLocation table) {
         var base = state.TABLES.get(table);
         var choice = selection(table);
-        if (base == null || base.options() == null || choice == null) {
+        if (base == null || !base.isSimulatable() || choice == null) {
             return;
         }
 
@@ -449,8 +486,8 @@ public final class ScenarioSession {
             return;
         }
         String input = inputKey(current);
-        String status = status(table, input);
-        if (status.equals("pending") || status.equals("cached") || (!manual && status.equals("failed"))) {
+        Status status = calculation(table, input).status();
+        if (status == Status.PENDING || status == Status.CACHED || (!manual && status == Status.FAILED)) {
             return;
         }
         String key = keyOf(table, input);
@@ -462,38 +499,29 @@ public final class ScenarioSession {
     }
 
     /**
-     * 返回指定表和输入键的当前状态（{@code cached / pending / failed / querying / retrieving / query_failed / uncomputed}）。
+     * 返回指定表和输入键的当前状态，超时使用与 tick 相同的期限。
      */
-    public String status(ResourceLocation table, String input) {
+    public CalculationState calculation(ResourceLocation table, String input) {
         String key = keyOf(table, input);
         Pending start = state.PENDING.get(key);
         if (start != null) {
-            return clock.getAsLong() - start.started() <= 120_000 ? "pending" : "failed";
+            return clock.getAsLong() - start.started() <= SIMULATION_TIMEOUT_MS ? Status.PENDING : new Failed(TIMEOUT);
         }
         var measured = result(table, input);
         if (measured != null && measured.evaluationStatus() == EvaluationStatus.COMPLETE) {
-            return "cached";
+            return Status.CACHED;
         }
-        if (state.FAILURES.containsKey(key)) {
-            return "failed";
-        }
+        String failure = state.FAILURES.get(key);
+        if (failure != null) return new Failed(failure);
         CacheQuery query = state.CACHE_QUERIES.get(table);
-        if (query != null && query.input().equals(input)) {
-            if (!query.complete()) {
-                return clock.getAsLong() - query.started() < 15_000 ? "querying" : "query_failed";
-            }
-            if (!query.error().isEmpty()) {
-                return "query_failed";
-            }
-            if (query.cached()) {
-                return clock.getAsLong() - query.started() > 15_000 ? "query_failed" : "retrieving";
-            }
-        }
-        return "uncomputed";
-    }
-
-    public String failure(ResourceLocation table, String input) {
-        return state.FAILURES.getOrDefault(keyOf(table, input), "timeout");
+        if (query == null || !query.input().equals(input)) return Status.UNCOMPUTED;
+        boolean expired = clock.getAsLong() - query.started() >= CACHE_QUERY_TIMEOUT_MS;
+        return switch (query.outcome()) {
+            case null -> expired ? Status.QUERY_FAILED : Status.QUERYING;
+            case HIT -> expired ? Status.QUERY_FAILED : Status.RETRIEVING;
+            case MISS -> Status.UNCOMPUTED;
+            case BUSY, STALE_HASH, REJECTED_INPUT -> Status.QUERY_FAILED;
+        };
     }
 
     /**
@@ -520,7 +548,7 @@ public final class ScenarioSession {
                 || previous.requestId() == payload.requestId()
                 && (previous.table().evaluationStatus() == EvaluationStatus.COMPLETE || !complete))) return;
         state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.table()));
-        while (state.RESULTS.size() > 64) {
+        while (state.RESULTS.size() > INPUT_CACHE_CAPACITY) {
             String evicted = state.RESULTS.keySet().iterator().next();
             state.RESULTS.remove(evicted);
             ResourceLocation evictedTable = ResourceLocation.parse(evicted.substring(0, evicted.indexOf('#')));
@@ -548,11 +576,17 @@ public final class ScenarioSession {
                     && pending.selection().generation() == payload.generation()
                     && pending.selection().tableHash().equals(payload.tableHash());
         }).findFirst().orElse(null);
-        if (entry == null) return;
+        if (entry == null) {
+            var current = state.TABLES.get(payload.tableId());
+            if (payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH
+                    && current != null && current.isSimulatable() && current.hash().equals(payload.tableHash())
+                    && current.options().generation() == payload.generation()) refreshCatalog.run();
+            return;
+        }
         String key = entry.getKey();
         state.PENDING.remove(key);
         state.FAILURES.put(key, payload.reason().name().toLowerCase(Locale.ROOT));
-        while (state.FAILURES.size() > 64) {
+        while (state.FAILURES.size() > INPUT_CACHE_CAPACITY) {
             state.FAILURES.remove(state.FAILURES.keySet().iterator().next());
         }
         if (payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH) {
@@ -598,10 +632,10 @@ public final class ScenarioSession {
             if (direct != null) {
                 output.put(id, direct.toTableDefinition());
             } else {
-                var structure = state.TABLES.get(id);
-                var table = structure == null ? base.get(id) : structure.toTableDefinition();
-                output.put(id, structure != null && isBaselineInput(structure, input)
-                        ? table : table.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED));
+                CatalogTableDto structure = state.TABLES.get(id);
+                TableDefinition table = base.get(id);
+                output.put(id, isBaselineInput(structure, input) ? table
+                        : table.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED));
             }
             projections.put(id, output.get(id));
         });
@@ -726,14 +760,17 @@ public final class ScenarioSession {
     public void tick() {
         long now = clock.getAsLong();
         state.PENDING.entrySet().removeIf(entry -> {
-            if (now - entry.getValue().started() <= 120_000) {
+            if (now - entry.getValue().started() <= SIMULATION_TIMEOUT_MS) {
                 return false;
             }
-            state.FAILURES.put(entry.getKey(), "timeout");
+            state.FAILURES.put(entry.getKey(), TIMEOUT);
             presentationChanged(entry.getValue().selection().tableId());
             return true;
         });
-        if (state.assistStarted != 0 && now - state.assistStarted > 15_000) {
+        while (state.FAILURES.size() > INPUT_CACHE_CAPACITY) {
+            state.FAILURES.remove(state.FAILURES.keySet().iterator().next());
+        }
+        if (state.assistStarted != 0 && now - state.assistStarted > ASSIST_TIMEOUT_MS) {
             ResourceLocation table = state.assistTable;
             cancelAssist();
             state.notes = List.of(text("assist_timeout"));

@@ -8,7 +8,7 @@
 | 层 | 位置 |
 |---|---|
 | 资源快照 | `LootTableSourceSnapshot`（生效注册表、目录语义、可达引用与内容摘要） |
-| 引用图 | `core/loottable/graph/`：`LootTableReferenceGraph`（直接子表、可达集、子树与强连通环）、`LootTableEdge`（边类型）、`RuntimeLootLinks`（平台注入边与钓鱼上下文判定的唯一来源） |
+| 引用图 | `core/loottable/graph/`：`LootTableReferenceGraph`（直接子表、可达集、子树与强连通环）、`LootCallSite`（调用位置和类型）、`RuntimeLootLinks`（平台注入门槛和钓鱼上下文） |
 | 编译 | `core/loottable/analysis/`：`LootTableCompiler`、`CompiledLootTable`、`LuckSpec`、`LuckGateAnalysis`、`LuckGate`、`LootConditionHandler(s)`、`LootConditionInfo`、`ConditionSemantics`、`LootFunctionHandler(s)`、`LootFunctionInfo`、`LootFunctionDescriptions`、`LootFunctionDescribeSupport`、`LootParseUtil` |
 | 读模型与查询 | `core/loottable/catalog/`：`LootTableCatalog`（跨模块共享记录类型）、`LootOriginKind`、`Probability`、`DeclaredChance`、`LootTableProjector`、`StaticTableProjection`、`ItemDefinitionAccumulator`、`CatalogQueryIndex`、`CatalogTableDto`、`LootTablePattern`、`LootTableNames`、`LootTableTranslationStore`、`MissingTranslationKeyExporter` |
 | 签名 | `core/loottable/signature/`：`LootResultSignature`、`LootResultMatcher`、`LootResultPreviewCache`、`LootCounts`、`SignatureExcludedComponents` |
@@ -16,7 +16,8 @@
 | 注入 | `core/loottable/injection/`：`ArchaeologyLootInjector`、`ArchaeologyLootInjectors` |
 | 自定义条件 | `core/loottable/condition/`：`ModLootConditions`、`ToolEnchantmentCondition` |
 | 诊断 | `LootDebugMode` 控制调试表收录，求值任务记录捕获、发布及适用规则诊断 |
-| 上层组装 | `core/journal/catalog/`：`ArchaeologyJournalCatalog`、`LootTableAnalysisSession`、`CatalogGeneration`、`DeclaredInjectionExpansion` |
+| 上层组装 | `core/journal/catalog/`：`ArchaeologyJournalCatalog`、`LootTableAnalysisSession`、`CatalogGeneration` |
+| 声明注入展开 | `core/loottable/injection/DeclaredInjectionExpansion` 按宿主链接注入物品和子表，并保留原有路径归属。 |
 | 数据资源 | `data/unsuspiciousblock/loot_table/`；补充表名位于 `config/unsuspiciousblock/loot_table_lang/<language>.json` |
 | 网络 | `CatalogTableDto` 经 `CatalogStreamCodec` 编解码（见[网络与同步](../foundation/network.md)） |
 | Mixin | `NestedLootTableMixin` 记录真实抽取来源，`SimulationCompositeConditionMixin` 读取组合条件的子项；NeoForge 平台读取活跃 GLM 与外层条件 |
@@ -132,7 +133,7 @@ classDiagram
 
 ### 4.2 结果证据与输入状态
 
-`Probability.Evidence` 表示精确值、保守区间、已知规则基准、抽样命中与完成次数，以及带原因的未知结果。SavedData、目录快照与单表回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成、失败或机制不可用，已完成的表允许为空或全部为未知。 [呈现规则](../internals/loottable-functions-and-display.md)
+`Probability.Evidence` 表示精确值、保守区间、已知规则基准、抽样命中与完成次数，以及带原因的未知结果。SavedData、目录快照与单表回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
 
 场景栏显示结果覆盖。部分可算的表保留精确值和区间，全未知的表引导查看条目原因。卡片与 Tooltip 共用当前输入的证据，物品 Tooltip 可显示参与最终产出的多个来源。
 
@@ -204,8 +205,8 @@ NeoForge 的通用编译器核验实际定义类的模块来源和 Launcher 转�
 - 主线程捕获生效规则和发布结果，后台工作线程计算已绑定场景的隔离规则。
 - **空 `type` 等价于 `generic`**：判断 `paramSet` 时遵循原版缺省语义，避免误伤未显式写 `type` 的第三方模组表。
 - **不可用 `stack.has(ENCHANTMENTS)` 判定附魔**：工具默认携带空组件，应使用 `isActuallyEnchanted`。
-- **展示值只能由服务端派生**：客户端不得本地重推概率或注入门槛。
-- **按需结果绝不写入共享目录**：避免多人模式下玩家界面互相覆盖。
+- **概率与注入门槛由服务端派生**。客户端根据冻结事实即时阅读场景分支，显示路径中的声明触发率，并用未知占位表达尚未计算的选择。
+- **共享目录由基准任务更新**。按需结果按输入写入全服共享的测量缓存，并单播给对应等待者。[测量缓存](../internals/loottable-mechanics.md#5-结果缓存与失效机制)
 - **函数条件不并入物品掉落条件**：函数自身条件只决定效果是否生效，不阻塞基础物品掉落（可能改变物品身份的变换除外）。
 
 ## 10. 相关文档

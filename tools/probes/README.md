@@ -101,7 +101,7 @@ UI 场景位于 `probelib/ui_cases.py`，使用既有 Case 的动作记账、等
 | `cat-ledger` | 专项 / model | 独立状态的关系门槛、冷却边界、去重、阶段、命数和序列化 |
 | `cat-carried-binding` | 专项 / server | 第一层标本箱绑定写回、他人身份、额外空白信物规则 |
 | `simulation-reload` | 专项 / gui | 真实模拟与拒绝回执、重载代次、旧 DTO 接收规则和新请求 |
-| `journal-catalog-loading` | 专项 / gui | 冷缓存完整目录、欢迎页、在队列排空前收到单表结果、共享回填与阅读位置 |
+| `journal-catalog-loading` | 专项 / gui | 冷缓存完整目录、未解锁子表的静态候选、基准回填与阅读位置 |
 | `core-architecture-inventory` | 专项 / server | 标本箱、失落书页、自然骨块、陶轮及世界状态到期 |
 | `core-architecture-catalog` | 专项 / server | 组合条目、内联引用、目录重建与投影结果 |
 | `merchant-trade-pool` | 专项 / server | 高权重报价与无效条目过滤 |

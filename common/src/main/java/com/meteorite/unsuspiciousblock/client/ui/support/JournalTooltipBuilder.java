@@ -94,7 +94,8 @@ public final class JournalTooltipBuilder {
         }
 
         boolean hasLuckAdjustmentHint = data.adjustmentHints().stream()
-                .anyMatch(hint -> hint instanceof PathHint.ReferencesParameter param && param.kind() == ParameterKind.LUCK);
+                .anyMatch(hint -> hint instanceof PathHint.LuckThreshold
+                        || hint instanceof PathHint.ReferencesParameter param && param.kind() == ParameterKind.LUCK);
         appendLuckSummary(spec, data.acquisitionPaths(), hasLuckAdjustmentHint);
 
         List<String> sources = data.acquisitionPaths().stream().map(LootAcquisitionPath::inlineSource)
@@ -120,7 +121,7 @@ public final class JournalTooltipBuilder {
                 && (ClientTooltipBridge.isExpandKeyDown()
                 || (data.acquisitionPaths().size() == 1 && ruleLines.size() < EXPANDABLE_RULE_LINE_THRESHOLD));
 
-        appendAdjustmentHints(spec, data.adjustmentHints(), willExpandRules);
+        if (!willExpandRules) appendAdjustmentHints(spec, data.adjustmentHints());
 
         if (!ruleLines.isEmpty()) {
             spec.blank();
@@ -152,7 +153,9 @@ public final class JournalTooltipBuilder {
         }
         JournalProbability.appendSummary(spec, JournalProbability.Scope.CHILD, probability, modifierNotices);
         List<ConditionPresentation> visibleConditions = ProbabilityFormat.flattenGenericWrappers(conditions);
-        appendAdjustmentHints(spec, adjustmentHints, !visibleConditions.isEmpty());
+        List<PathHint> additional = visibleConditions.isEmpty() ? adjustmentHints
+                : adjustmentHints.stream().filter(PathHint.LuckThreshold.class::isInstance).toList();
+        appendAdjustmentHints(spec, additional);
         if (luckAffected) {
             spec.line(Component.translatable(KEY_PREFIX + "probability_luck_dependent"), TooltipBuilder.ACCENT);
         }
@@ -218,12 +221,8 @@ public final class JournalTooltipBuilder {
                 "#" + tagId);
     }
 
-    private static void appendAdjustmentHints(JournalTooltipSpec.Builder spec, List<PathHint> hints, boolean hasTree) {
-        List<PathHint> additional = hasTree ? hints.stream()
-                .filter(hint -> hint instanceof PathHint.ReferencesParameter parameter
-                        && parameter.kind() == ParameterKind.LUCK && parameter.detail() != null)
-                .toList() : hints;
-        List<Component> lines = ProbabilityFormat.describePathHints(additional);
+    private static void appendAdjustmentHints(JournalTooltipSpec.Builder spec, List<PathHint> hints) {
+        List<Component> lines = ProbabilityFormat.describePathHints(hints);
         if (lines.isEmpty()) return;
         spec.blank();
         spec.line(Component.translatable(KEY_PREFIX + "probability_needs_condition_detail"), TooltipBuilder.NEGATIVE);
@@ -264,24 +263,17 @@ public final class JournalTooltipBuilder {
             if (!SET_COUNT_ID.equals(fn.functionType())) {
                 continue;
             }
-            if (fn.hasConditions() || "true".equals(fn.metadata().get("add"))) {
-                return null;
-            }
-            String countMeta = fn.metadata().get("count");
-            if (countMeta == null || "dynamic".equals(countMeta)) {
-                return null;
-            }
-            String parsed = countMeta.startsWith("constant:")
-                    ? countMeta.substring("constant:".length())
-                    : countMeta.startsWith("range:")
-                    ? countMeta.substring("range:".length()).replace('-', '–')
-                    : null;
-            if (parsed == null) {
-                return null;
-            }
-            found = parsed;
+            var count = fn.staticCount();
+            if (fn.hasConditions() || count == null || count.add()) return null;
+            found = formatCount(count.min());
+            if (count.min() != count.max()) found += "–" + formatCount(count.max());
         }
         return found;
+    }
+
+    private static String formatCount(double value) {
+        return value >= Long.MIN_VALUE && value < -(double) Long.MIN_VALUE && value == Math.rint(value)
+                ? Long.toString((long) value) : Double.toString(value);
     }
 
     /** 按幸运方向趋势与额外抽取门槛清晰展示幸运影响（区分增率、降率、双向与间接影响）。 */
@@ -435,23 +427,9 @@ public final class JournalTooltipBuilder {
     }
 
     private static List<Component> collectPathLuckLines(LootAcquisitionPath path) {
-        LuckGate gate = path.luckGate();
-        if (gate == null || gate.isTrivial()) {
-            return List.of();
-        }
-        List<Component> result = new ArrayList<>();
-        if (gate.minLuck().isPresent()) {
-            result.add(Component.translatable(KEY_PREFIX + "path_hint.luck_at_least",
-                    ProbabilityFormat.formatLuck(gate.minLuck().getAsDouble())).withStyle(TooltipBuilder.ACCENT));
-        } else if (gate.rangeLimited()) {
-            result.add(Component.translatable(KEY_PREFIX + "path_hint.luck_range_limited")
-                    .withStyle(TooltipBuilder.ACCENT));
-        }
-        if (gate.bonusRollsGate().isPresent()) {
-            result.add(Component.translatable(KEY_PREFIX + "path_hint.luck_bonus_rolls",
-                    ProbabilityFormat.formatLuck(gate.bonusRollsGate().getAsDouble())).withStyle(TooltipBuilder.ACCENT));
-        }
-        return result;
+        return PathHint.LuckThreshold.from(path.luckGate()).stream()
+                .map(luck -> (Component) ProbabilityFormat.describeLuckThreshold(luck).copy().withStyle(TooltipBuilder.ACCENT))
+                .toList();
     }
 
     private static void appendTreeLabel(JournalTooltipSpec.Builder spec, String prefix, boolean isLast,
@@ -591,8 +569,8 @@ public final class JournalTooltipBuilder {
             if (!showTechnical && info.isTechnicalDetail() && !info.hasConditions()) {
                 continue;
             }
-            if (skipPromotedSetCount && SET_COUNT_ID.equals(info.functionType())
-                    && !info.hasConditions() && !"true".equals(info.metadata().get("add"))) {
+            if (skipPromotedSetCount && info.staticCount() != null
+                    && !info.hasConditions() && !info.staticCount().add()) {
                 continue;
             }
             boolean transparent = "minecraft".equals(info.functionType().getNamespace())

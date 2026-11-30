@@ -19,6 +19,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantic
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionDisplayRow;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo.StaticCount;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
@@ -329,35 +330,43 @@ final class CatalogStreamCodec {
 
     // ==================== 概率与提示 ====================
 
+    // 证据判别码按现有线路分配，扩充时追加新值。
+    private static final int PROB_UNKNOWN = 0;
+    private static final int PROB_EXACT = 1;
+    private static final int PROB_SAMPLED = 2;
+    private static final int PROB_NEEDS_CONDITION = 3;
+    private static final int PROB_INTERVAL = 4;
+    private static final int PROB_BASELINE = 5;
+
     static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
         switch (probability) {
             case Probability.Unknown unknown -> {
-                buf.writeByte(0);
+                buf.writeByte(PROB_UNKNOWN);
                 buf.writeEnum(unknown.reason());
             }
             case Probability.Exact exact -> {
-                buf.writeByte(1);
+                buf.writeByte(PROB_EXACT);
                 buf.writeDouble(exact.fraction());
             }
             case Probability.Sampled sampled -> {
-                buf.writeByte(2);
+                buf.writeByte(PROB_SAMPLED);
                 buf.writeVarInt(sampled.hits());
                 buf.writeVarInt(sampled.draws());
             }
             case Probability.Interval interval -> {
-                buf.writeByte(4);
+                buf.writeByte(PROB_INTERVAL);
                 buf.writeDouble(interval.lower());
                 buf.writeDouble(interval.upper());
                 buf.writeEnum(interval.reason());
             }
             case Probability.Baseline baseline -> {
-                buf.writeByte(5);
+                buf.writeByte(PROB_BASELINE);
                 buf.writeDouble(baseline.lower());
                 buf.writeDouble(baseline.upper());
                 buf.writeEnum(baseline.reason());
             }
             case Probability.NeedsCondition needsCondition -> {
-                buf.writeByte(3);
+                buf.writeByte(PROB_NEEDS_CONDITION);
                 writePathHints(buf, needsCondition.hints());
             }
         }
@@ -366,12 +375,12 @@ final class CatalogStreamCodec {
     static Probability readProbability(RegistryFriendlyByteBuf buf) {
         int kind = buf.readByte();
         return switch (kind) {
-            case 0 -> Probability.unknown(buf.readEnum(UnknownReason.class));
-            case 1 -> new Probability.Exact(buf.readDouble());
-            case 2 -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
-            case 3 -> Probability.needsCondition(readPathHints(buf));
-            case 4 -> new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
-            case 5 -> new Probability.Baseline(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
+            case PROB_UNKNOWN -> Probability.unknown(buf.readEnum(UnknownReason.class));
+            case PROB_EXACT -> new Probability.Exact(buf.readDouble());
+            case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
+            case PROB_NEEDS_CONDITION -> Probability.needsCondition(readPathHints(buf));
+            case PROB_INTERVAL -> new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
+            case PROB_BASELINE -> new Probability.Baseline(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
             default -> throw new IllegalArgumentException("未知概率类型 " + kind);
         };
     }
@@ -396,6 +405,11 @@ final class CatalogStreamCodec {
                     buf.writeByte(2);
                     writeConditionList(buf, unresolved.conditions());
                 }
+                case PathHint.LuckThreshold luck -> {
+                    buf.writeByte(3);
+                    buf.writeEnum(luck.kind());
+                    buf.writeDouble(luck.value());
+                }
             }
         }
     }
@@ -416,6 +430,8 @@ final class CatalogStreamCodec {
                 hints.add(new PathHint.ReferencesScenario(readConditionList(buf)));
             } else if (kind == 2) {
                 hints.add(new PathHint.UnresolvedConditions(readConditionList(buf)));
+            } else if (kind == 3) {
+                hints.add(new PathHint.LuckThreshold(buf.readEnum(PathHint.LuckThreshold.Kind.class), buf.readDouble()));
             } else {
                 throw new IllegalArgumentException("未知路径提示类型: " + kind);
             }
@@ -535,6 +551,11 @@ final class CatalogStreamCodec {
             writeFunction(buf, child, depth + 1);
         }
         writeFunctionMetadata(buf, metadata);
+        buf.writeNullable(info.staticCount(), (out, count) -> {
+            out.writeDouble(count.min());
+            out.writeDouble(count.max());
+            out.writeBoolean(count.add());
+        });
     }
 
     private static LootFunctionInfo readFunction(RegistryFriendlyByteBuf buf, int depth) {
@@ -552,7 +573,8 @@ final class CatalogStreamCodec {
             }
         }
         Map<String, String> metadata = readFunctionMetadata(buf);
-        return new LootFunctionInfo(functionType, description, fidelity, effect, conditions, children, metadata);
+        StaticCount count = buf.readNullable(in -> new StaticCount(in.readDouble(), in.readDouble(), in.readBoolean()));
+        return new LootFunctionInfo(functionType, description, fidelity, effect, conditions, children, metadata, count);
     }
 
     private static void writeFunctionMetadata(RegistryFriendlyByteBuf buf, Map<String, String> metadata) {

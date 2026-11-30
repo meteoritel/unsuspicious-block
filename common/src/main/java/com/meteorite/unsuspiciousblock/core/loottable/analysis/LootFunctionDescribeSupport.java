@@ -691,12 +691,12 @@ final class LootFunctionDescribeSupport {
 
     static LootFunctionInfo withChildren(LootFunctionInfo base, List<LootFunctionInfo> children) {
         return new LootFunctionInfo(base.functionType(), base.description(), base.fidelity(), base.effect(),
-                base.conditions(), children, base.metadata());
+                base.conditions(), children, base.metadata(), base.staticCount());
     }
 
     static LootFunctionInfo withFidelity(LootFunctionInfo base, FunctionFidelity fidelity) {
         return new LootFunctionInfo(base.functionType(), base.description(), fidelity, base.effect(),
-                base.conditions(), base.children(), base.metadata());
+                base.conditions(), base.children(), base.metadata(), base.staticCount());
     }
 
     // 取函数注册名；注册表不可用时退回处理器已知的路径，保证描述类型字段非 null

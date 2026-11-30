@@ -13,6 +13,8 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.Map;
+
 /**
  * 服务器共享目录维护；与执行玩家的笔记进度分别管理。
  */
@@ -60,7 +62,14 @@ public final class JournalCatalogCommand {
         Component queue = Component.translatable(KEY + status);
         source.sendSuccess(() -> Component.translatable(KEY + "status", queue,
                 counts.getOrDefault(EvaluationStatus.COMPLETE, 0), counts.getOrDefault(EvaluationStatus.PENDING, 0),
-                counts.getOrDefault(EvaluationStatus.FAILED, 0), counts.getOrDefault(EvaluationStatus.UNAVAILABLE, 0)), false);
+                counts.getOrDefault(EvaluationStatus.FAILED, 0)), false);
+        var failures = ArchaeologyJournalServerCatalog.compileFailures();
+        if (!failures.isEmpty()) {
+            source.sendSuccess(() -> Component.translatable(KEY + "compile_failures", failures.size()), false);
+            failures.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry ->
+                    source.sendSuccess(() -> Component.translatable(KEY + "compile_failure", entry.getKey().toString(),
+                            entry.getValue().toString()), false));
+        }
         return 1;
     }
 

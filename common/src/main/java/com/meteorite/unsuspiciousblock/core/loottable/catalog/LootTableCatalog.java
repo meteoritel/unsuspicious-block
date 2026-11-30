@@ -5,6 +5,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignat
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionEffectKind;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckSpec;
@@ -109,6 +112,34 @@ public final class LootTableCatalog {
             luckRequirements = List.copyOf(luckRequirements);
             // 函数树纳入相等性与去重：条件相同、函数不同的路径不得被合并
             functions = List.copyOf(functions);
+        }
+
+        /** 获取路径的保序去重键，条件按语义或有效出处比较。 */
+        public Identity identity() {
+            return new Identity(sourceChildTable, sourceItemTag, inlineSource, countsForCompletion,
+                    identities(entryConditions), identities(inheritedConditions), functionUncertainty,
+                    luckAffected, luckGate, luckRequirements, functions.stream().map(FunctionIdentity::of).toList());
+        }
+
+        private static List<ConditionIdentity> identities(List<LootConditionInfo> conditions) {
+            return conditions.stream().map(LootConditionInfo::identity).toList();
+        }
+
+        /** 静态投影和注入展开共用的路径等价性。 */
+        public record Identity(@Nullable ResourceLocation child, @Nullable ResourceLocation tag, @Nullable String origin,
+                               boolean countsForCompletion, List<ConditionIdentity> entry, List<ConditionIdentity> inherited,
+                               LootConditionHandler.UncertaintyLevel uncertainty, boolean luckAffected,
+                               @Nullable LuckGate gate, List<LuckSpec> luck, List<FunctionIdentity> functions) {}
+
+        private record FunctionIdentity(ResourceLocation type, Component description, FunctionEffectKind effect,
+                                        FunctionFidelity fidelity, List<ConditionIdentity> conditions,
+                                        List<FunctionIdentity> children, Map<String, String> metadata,
+                                        @Nullable LootFunctionInfo.StaticCount count) {
+            private static FunctionIdentity of(LootFunctionInfo function) {
+                return new FunctionIdentity(function.functionType(), function.description(), function.effect(),
+                        function.fidelity(), identities(function.conditions()),
+                        function.children().stream().map(FunctionIdentity::of).toList(), function.metadata(), function.staticCount());
+            }
         }
 
         // 兼容既有调用方：不带函数树（该路径没有声明函数）

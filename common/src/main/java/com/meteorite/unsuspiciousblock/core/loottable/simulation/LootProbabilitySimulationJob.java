@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
@@ -53,6 +54,7 @@ final class LootProbabilitySimulationJob {
     private long captureNanos;
     private String diagnostics = "";
     private int samples;
+    private String samplingStatus = "not_requested";
 
     LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable, CatalogTopology.View catalogView,
                                  ServerLevel level, SimulationScenario scenario, SimulationInput input) {
@@ -73,6 +75,10 @@ final class LootProbabilitySimulationJob {
                     prepare();
                 } finally {
                     this.captureNanos = System.nanoTime() - start;
+                    if (this.captureNanos >= LootProbabilitySimulationWorker.TICK_BUDGET_NANOS) {
+                        Constants.LOG.warn("{}战利品表 {} 的输入 {} 捕获超过 tick 调度预算，capture_us={}",
+                                Constants.LOG_TAG, this.tableId, this.input.key(), this.captureNanos / 1_000);
+                    }
                 }
                 executor.execute(this.computation);
             }
@@ -95,9 +101,15 @@ final class LootProbabilitySimulationJob {
             this.result = result(unknownMeasurement());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("等待战利品概率任务被中断", exception);
+            cancel();
+        } catch (CancellationException exception) {
+            cancel();
         } catch (ExecutionException | RuntimeException exception) {
             Throwable failure = exception instanceof ExecutionException ? exception.getCause() : exception;
+            if (failure instanceof CancellationException) {
+                cancel();
+                return true;
+            }
             Constants.LOG.warn(Constants.LOG_TAG + "求值 {} 的输入 {} 失败", this.tableId,
                     this.input.key(), failure);
             this.result = SimResult.failure(this.tableId, this.input);
@@ -193,6 +205,7 @@ final class LootProbabilitySimulationJob {
         if (exact.isExact()) return new Evaluation(exact, null);
         var sampler = new LootProgramSampler(program, enabled, this.catalogView);
         int draws = sampler.batchSize(MAX_SAMPLES);
+        this.samplingStatus = draws == 0 ? "unavailable" : "scheduled";
         return draws == 0 ? new Evaluation(exact, null)
                 : new Evaluation(exact, () -> sample(sampler, draws, exact, classify));
     }
@@ -244,8 +257,10 @@ final class LootProbabilitySimulationJob {
                 }
             }
         } catch (LootProgramSampler.Unavailable unavailable) {
+            this.samplingStatus = "operation_budget_exhausted";
             return partial;
         }
+        this.samplingStatus = "complete";
         this.samples = draws;
         Map<String, Evidence> items = new LinkedHashMap<>(partial.itemProbabilities());
         items.replaceAll((key, value) -> value instanceof Probability.Unknown
@@ -281,12 +296,13 @@ final class LootProbabilitySimulationJob {
         if (this.sampling != null) this.sampling.cancel(true);
     }
 
-    SimResult result() {
+    @Nullable SimResult result() {
         return this.result;
     }
 
     String metricsSummary() {
-        return this.diagnostics + ", capture_us=" + this.captureNanos / 1_000 + ", samples=" + this.samples;
+        return this.diagnostics + ", capture_us=" + this.captureNanos / 1_000 + ", samples=" + this.samples
+                + ", sampling=" + this.samplingStatus;
     }
 
     private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}

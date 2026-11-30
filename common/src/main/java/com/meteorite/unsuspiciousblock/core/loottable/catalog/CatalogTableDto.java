@@ -35,11 +35,19 @@ public record CatalogTableDto(
         ModifierNotice.Summary modifierNotices) {
 
     public CatalogTableDto {
+        if (options == null && !branches.isEmpty()) {
+            throw new IllegalArgumentException("场景分支需要模拟选项");
+        }
         childTables = List.copyOf(childTables);
         items = List.copyOf(items);
         childProbabilities = List.copyOf(childProbabilities);
         branches = List.copyOf(branches);
         sourceGroups = Map.copyOf(sourceGroups);
+    }
+
+    /** 当前目录为该表签发了可用的模拟输入。 */
+    public boolean isSimulatable() {
+        return options != null && !options.tools().isEmpty();
     }
 
     /** 已发布输入中的证据覆盖，独立于请求和计算状态。 */

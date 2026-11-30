@@ -20,6 +20,11 @@ public record ConditionIdentity(String key, boolean semantic) implements Compara
         return new ConditionIdentity(UUID.randomUUID().toString(), false);
     }
 
+    /** 有稳定结构位置的控制流出处，始终保持不可覆盖。 */
+    static ConditionIdentity controlFlow(String source) {
+        return new ConditionIdentity(hash("control-flow:" + source), false);
+    }
+
     /** 使用实际注册表上下文编码条件；编码失败的扩展保留 opaque 出处。 */
     public static ConditionIdentity ofRaw(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         try {

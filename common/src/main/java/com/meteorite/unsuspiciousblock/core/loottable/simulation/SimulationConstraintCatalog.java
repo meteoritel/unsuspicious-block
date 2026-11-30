@@ -1,17 +1,10 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
-import com.mojang.serialization.JsonOps;
-import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -76,16 +69,6 @@ public record SimulationConstraintCatalog(
         return new SimulationConstraintCatalog(plan.conditions(), plan.budgetExhausted(),
                 tools, toolSelectionAllowed, enchantmentMaxLevels,
                 childEntryLuckGates, luckAffectedChildren, baseProfile);
-    }
-
-    /**
-     * 把注入门槛翻译成结构化条件树，与玩法共用同一套条件分析处理器。
-     */
-    public static List<LootConditionInfo> describeGate(RuntimeLootLinks.InjectionGate gate,
-                                                       HolderLookup.Provider registries) {
-        return List.copyOf(LootConditionHandlers.analyzeAll(
-                List.of(gate.condition(registries)),
-                RegistryOps.create(JsonOps.INSTANCE, registries), LootConditionDescriptions.EMPTY));
     }
 
     /**

@@ -49,7 +49,8 @@ public final class LootProbabilitySimulationWorker {
     /**
      * 每 tick 用于准备和提交概率任务的时间预算。
      */
-    private static final long TICK_BUDGET_NANOS = 15_000_000L;
+    static final long TICK_BUDGET_NANOS = 15_000_000L;
+    private static final int HIGH_TICKS_BEFORE_BASELINE = 4;
 
     /** 含玩家等待者的工作上限，覆盖排队和正在运行的任务。 */
     private static final int MAX_PENDING_PLAYER_REQUESTS = 32;
@@ -99,6 +100,9 @@ public final class LootProbabilitySimulationWorker {
 
     private WorkItem current;
     private int pendingPlayerTasks;
+    private int highTicks;
+    private int preemptions;
+    private int exhaustedTicks;
 
     private LootProbabilitySimulationWorker() {
     }
@@ -240,6 +244,9 @@ public final class LootProbabilitySimulationWorker {
         failedInputs.clear();
         playerInFlight.clear();
         pendingPlayerTasks = 0;
+        highTicks = 0;
+        preemptions = 0;
+        exhaustedTicks = 0;
         return waiting;
     }
 
@@ -261,11 +268,7 @@ public final class LootProbabilitySimulationWorker {
         long drainedGeneration = 0L;
         ServerLevel level = server.overworld();
 
-        // 当前低优先级任务只在 tick 边界被抢占，任务对象保留全部模拟进度。
-        if (this.current != null && this.current.priority == Priority.LOW && !this.highQueue.isEmpty()) {
-            this.lowQueue.addFirst(this.current);
-            this.current = null;
-        }
+        startTick();
 
         boolean attempted = false;
         while (!attempted || System.nanoTime() < deadlineNanos) {
@@ -283,19 +286,44 @@ public final class LootProbabilitySimulationWorker {
                 break;
             }
         }
+        if (System.nanoTime() >= deadlineNanos && isBusy()) exhaustedTicks++;
         if (drainedGeneration != 0L && this.current == null && highQueue.isEmpty() && lowQueue.isEmpty()) {
             logFailedSummary();
+            if (preemptions != 0 || exhaustedTicks != 0) {
+                LOGGER.info("战利品模拟调度：优先级抢占 {}，主线程预算耗尽 {}", preemptions, exhaustedTicks);
+                preemptions = 0;
+                exhaustedTicks = 0;
+            }
             JournalCatalogHandler.broadcast(server, drainedGeneration);
         }
     }
 
-    // 一轮模拟结束时汇总失败输入：明确它们不会自动重试，概率保持"未知"直到下次重载
+    // 连续推进高优先级任务后，给等待中的基准保留一个 tick 的推进机会。
+    private void startTick() {
+        boolean high = !highQueue.isEmpty() || current != null && current.priority == Priority.HIGH;
+        boolean low = !lowQueue.isEmpty() || current != null && current.priority == Priority.LOW;
+        if (!high || !low) {
+            highTicks = 0;
+            return;
+        }
+        Priority next = highTicks < HIGH_TICKS_BEFORE_BASELINE ? Priority.HIGH : Priority.LOW;
+        highTicks = next == Priority.HIGH ? highTicks + 1 : 0;
+        if (current != null && current.priority != next) {
+            (current.priority == Priority.HIGH ? highQueue : lowQueue).addFirst(current);
+            current = null;
+            preemptions++;
+        }
+        if (current == null) {
+            current = (next == Priority.HIGH ? highQueue : lowQueue).removeFirst();
+        }
+    }
+
+    // 本轮汇总清理后，共享基准的失败终态仍由当前目录代次持有。
     private void logFailedSummary() {
         if (this.failedInputs.isEmpty()) {
             return;
         }
-        LOGGER.warn("{} 个模拟输入失败，其概率保持未知（不会显示为 0），"
-                        + "将在下次数据包重载或 /usb journal catalog rebuild 时重新尝试：{}",
+        LOGGER.warn("{} 个模拟输入失败，基准失败保留至下次目录重建：{}",
                 this.failedInputs.size(), String.join(", ", this.failedInputs.keySet()));
         this.failedInputs.clear();
     }
@@ -341,7 +369,7 @@ public final class LootProbabilitySimulationWorker {
     }
 
     private void complete(MinecraftServer server, WorkItem item,
-                          LootProbabilitySimulator.SimResult result) {
+                          @Nullable LootProbabilitySimulator.SimResult result) {
         long wallElapsedMs = item.startedNanos == 0L ? 0L
                 : (System.nanoTime() - item.startedNanos) / 1_000_000L;
         long activeElapsedMs = item.activeNanos / 1_000_000L;
@@ -353,6 +381,7 @@ public final class LootProbabilitySimulationWorker {
                 this.playerInFlight.computeIfPresent(waiter, (player, count) -> count == 1 ? null : count - 1);
             }
         }
+        if (result == null) return;
         CatalogSimulationSubmission submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
         long publishStart = System.nanoTime();
         CatalogSimulationDelivery.deliver(server, ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server));
@@ -365,7 +394,7 @@ public final class LootProbabilitySimulationWorker {
                     item.request.tableId(), item.publication, item.request.scenario().key(),
                     item.request.input().params().describe(),
                     activeElapsedMs, cpuElapsedMs, wallElapsedMs,
-                    enqueued.size(), publishMicros, item.job != null ? item.job.metricsSummary() : "");
+                    enqueued.size(), publishMicros, item.job.metricsSummary());
         } else {
             // 失败输入不会在本轮重试：能确定性失败的情形（注册表中没有该表、条件求值抛异常）
             // 用同一份输入重跑只会再失败一次并持续占用 tick 预算。这里只如实记录，

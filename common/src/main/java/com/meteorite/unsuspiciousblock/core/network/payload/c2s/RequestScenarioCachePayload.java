@@ -14,7 +14,7 @@ import org.jetbrains.annotations.NotNull;
 public record RequestScenarioCachePayload(long requestId, boolean fetchSelected,
                                           ScenarioSelection selection) implements CustomPacketPayload {
     public static final Type<RequestScenarioCachePayload> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_scenario_cache"));
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_scenario_cache_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, RequestScenarioCachePayload> STREAM_CODEC =
             StreamCodec.of((buffer, payload) -> {
                 buffer.writeVarLong(payload.requestId());

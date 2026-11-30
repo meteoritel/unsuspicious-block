@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.Constants;
+
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
 import com.meteorite.unsuspiciousblock.platform.Services;
@@ -21,8 +23,15 @@ public final class JournalTransferOutbox {
     /** 空数据向接收方报告容量失败。排队超限后用同一流的失败帧释放双方状态。 */
     public void offer(Kind kind, long revision, long ticket, byte @Nullable [] bytes) {
         if (overflow) return;
-        if (bytes == null || bytes.length > kind.maxBytes()) bytes = new byte[0];
+        if (bytes != null && bytes.length > kind.maxBytes()) {
+            Constants.LOG.warn("{}{} 修订 {} 票据 {} 的事务 {} 字节超过上限 {} 字节",
+                    Constants.LOG_TAG, kind, revision, ticket, bytes.length, kind.maxBytes());
+            bytes = null;
+        }
+        if (bytes == null) bytes = new byte[0];
         if (queuedBytes + bytes.length > MAX_QUEUED_BYTES || pending.size() >= MAX_QUEUED_TRANSACTIONS) {
+            Constants.LOG.warn("{}{} 修订 {} 票据 {} 的发送队列溢出，队列 {} 笔共 {} 字节，新增 {} 字节",
+                    Constants.LOG_TAG, kind, revision, ticket, pending.size(), queuedBytes, bytes.length);
             clear();
             overflow = true;
             Kind failure = kind.stream() == JournalTransferPayload.Stream.LOG ? Kind.LOG_CHANGE : kind;

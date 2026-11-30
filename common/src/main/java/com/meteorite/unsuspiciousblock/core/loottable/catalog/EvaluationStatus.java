@@ -4,6 +4,5 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 public enum EvaluationStatus {
     PENDING,
     COMPLETE,
-    FAILED,
-    UNAVAILABLE
+    FAILED
 }

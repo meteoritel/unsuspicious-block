@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
+
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiListView;
 import com.meteorite.meteosuikit.api.control.UiOverlay;
@@ -160,7 +162,8 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         int countWidth = font.width(countLabel);
         int pillWidth = countWidth + 22;
         JournalPalette.drawStatPill(graphics, bounds.right() - 8 - pillWidth, bounds.y() + 6, pillWidth, 14, false);
-        UiAtlas.statusBadge(presentation == null ? "uncomputed" : presentation.status()).render(graphics, bounds.right() - 22, bounds.y() + 7);
+        UiAtlas.statusBadge(presentation == null ? Status.UNCOMPUTED : presentation.status())
+                .render(graphics, bounds.right() - 22, bounds.y() + 7);
         graphics.drawString(font, countLabel, bounds.right() - 26 - countWidth,
                 bounds.y() + 9, UiTextScheme.PARCHMENT.label(), false);
         graphics.fill(bounds.x() + 8, bounds.y() + 23, bounds.right() - 8, bounds.y() + 24, JournalPalette.SEPARATOR);

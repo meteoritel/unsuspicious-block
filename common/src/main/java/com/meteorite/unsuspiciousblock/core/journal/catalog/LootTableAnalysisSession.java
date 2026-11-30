@@ -15,10 +15,12 @@ public record LootTableAnalysisSession(
         long generation,
         LootTableSourceSnapshot sourceSnapshot,
         LootTableReferenceGraph referenceGraph,
-        Map<ResourceLocation, CompiledLootTable> compiledTables) {
+        Map<ResourceLocation, CompiledLootTable> compiledTables,
+        Map<ResourceLocation, RuntimeException> compileFailures) {
 
     public LootTableAnalysisSession {
         compiledTables = Map.copyOf(compiledTables);
+        compileFailures = Map.copyOf(compileFailures);
     }
 
     /**
@@ -29,6 +31,6 @@ public record LootTableAnalysisSession(
         LootTableSourceSnapshot emptySnapshot =
                 LootTableSourceSnapshot.empty();
         return new LootTableAnalysisSession(generation, emptySnapshot,
-                LootTableReferenceGraph.build(emptySnapshot, List.of()), Map.of());
+                LootTableReferenceGraph.build(emptySnapshot, List.of()), Map.of(), Map.of());
     }
 }
