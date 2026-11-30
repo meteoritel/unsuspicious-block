@@ -109,14 +109,17 @@ final class LootListProjection {
 
     private static double transfer(LootProgram.Effect step, Query query, Function<Query, Bounds> extra,
                                    double passes, double passingAndPresent, double passingAndPersistent) {
+        if (query.equals(Query.NONE)) return 0;
+        if (query.entrance() != null && !query.synthetic() && step.operation().opaque()) return 0;
+        if (passes == passingAndPresent && step.operation() == LootModifierRule.Operation.UNKNOWN_APPEND) return 0;
         double added = exact(extra.apply(query));
         return switch (step.operation()) {
-            case REPLACE -> (passes - passingAndPersistent) * added - (passingAndPresent - passingAndPersistent);
+            case REPLACE, REPLACE_CANDIDATES -> (passes - passingAndPersistent) * added - (passingAndPresent - passingAndPersistent);
             case REPLACE_NONEMPTY_RAW_TABLE -> {
                 double changed = exact(extra.apply(Query.RAW));
                 yield (passes - passingAndPersistent) * added - changed * (passingAndPresent - passingAndPersistent);
             }
-            case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE, APPEND_SPLIT_TABLE ->
+            case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE, APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND ->
                     added == 0 ? 0 : added * (passes - passingAndPresent);
             case UNKNOWN, REMOVE_ITEM -> Double.NaN;
         };
@@ -124,6 +127,7 @@ final class LootListProjection {
 
     private static boolean replaces(LootProgram.Effect effect) {
         return effect.operation() == LootModifierRule.Operation.REPLACE
+                || effect.operation() == LootModifierRule.Operation.REPLACE_CANDIDATES
                 || effect.operation() == LootModifierRule.Operation.REPLACE_NONEMPTY_RAW_TABLE;
     }
 

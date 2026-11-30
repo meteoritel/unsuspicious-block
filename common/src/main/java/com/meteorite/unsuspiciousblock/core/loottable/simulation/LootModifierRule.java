@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -11,7 +12,8 @@ import java.util.List;
 import java.util.Set;
 
 /** 平台已验证的修改器语义，未知实现也占据实际执行顺序中的位置。 */
-public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths) {
+public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
+                               String analysis) {
     public LootModifierRule {
         conditions = List.copyOf(conditions);
         paths = List.copyOf(paths);
@@ -20,7 +22,8 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
     /** 一条完整且互斥的执行路径。列表条件在该修改器收到的列表上判定。 */
     public record Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
                        double chance, List<ItemStack> items, @Nullable ResourceLocation child,
-                       @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables) {
+                       @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables,
+                       Trigger trigger, PathNotes notes) {
         public Path {
             tests = List.copyOf(tests);
             conditions = List.copyOf(conditions);
@@ -29,22 +32,21 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
             tables = List.copyOf(tables);
         }
 
-        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
-                    double chance, List<ItemStack> items, @Nullable ResourceLocation child, @Nullable Item removedItem) {
-            this(tests, conditions, operation, chance, items, child, removedItem, List.of());
+        /** 构造比较 `RandomSource.nextFloat` 的独立随机路径。 */
+        public static Path randomFloat(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
+                                       float threshold, List<ItemStack> items, @Nullable ResourceLocation child,
+                                       List<ParameterTest> parameters, List<TableTest> tables) {
+            return new Path(tests, conditions, operation, LootProbabilityMath.floatChance(threshold), items, child,
+                    null, parameters, tables, Trigger.INDEPENDENT, PathNotes.DEFAULT);
         }
+    }
 
-        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
-                    double chance, List<ItemStack> items, @Nullable ResourceLocation child, @Nullable Item removedItem,
-                    List<ParameterTest> parameters) {
-            this(tests, conditions, operation, chance, items, child, removedItem, parameters, List.of());
-        }
+    /** 路径的展示补充与完成度资格。 */
+    public record PathNotes(boolean countsForCompletion, List<LootConditionInfo> conditions) {
+        public static final PathNotes DEFAULT = new PathNotes(true, List.of());
 
-        /** 构造与 `RandomSource.nextFloat` 比较的路径。 */
-        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
-                    float threshold, List<ItemStack> items, @Nullable ResourceLocation child, @Nullable Item removedItem,
-                    List<ParameterTest> parameters, List<TableTest> tables) {
-            this(tests, conditions, operation, LootProbabilityMath.floatChance(threshold), items, child, removedItem, parameters, tables);
+        public PathNotes {
+            conditions = List.copyOf(conditions);
         }
     }
 
@@ -93,7 +95,7 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
     /** 构造使用浮点随机门槛的修改器。适用表可以由条件进一步限定。 */
     public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Operation operation,
                             float chance, List<ItemStack> items, @Nullable ResourceLocation child) {
-        this(id, conditions, List.of(new Path(List.of(), List.of(), operation, chance, items, child, null, List.of(), List.of())));
+        this(id, conditions, List.of(Path.randomFloat(List.of(), List.of(), operation, chance, items, child, List.of(), List.of())), "built_in");
     }
 
     /** 使用修改器实际收到的列表。item 为空时观察列表长度，否则观察指定物品是否出现。 */
@@ -109,9 +111,20 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
         }
     }
 
+    /** 路径数值代表独立随机质量或仅代表触发率上界。 */
+    public enum Trigger { INDEPENDENT, UPPER_BOUND }
+
     /** 修改器对产物的操作及子表的输出方式。 */
     public enum Operation {
         APPEND, APPEND_INDEPENDENT_ITEMS, REPLACE, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE, APPEND_SPLIT_TABLE,
-        REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM, UNKNOWN
+        REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM, APPEND_CANDIDATES, REPLACE_CANDIDATES, UNKNOWN_APPEND, UNKNOWN;
+
+        /** 此操作需要保守求值。 */
+        public boolean opaque() {
+            return switch (this) {
+                case UNKNOWN_APPEND, UNKNOWN, APPEND_CANDIDATES, REPLACE_CANDIDATES -> true;
+                default -> false;
+            };
+        }
     }
 }

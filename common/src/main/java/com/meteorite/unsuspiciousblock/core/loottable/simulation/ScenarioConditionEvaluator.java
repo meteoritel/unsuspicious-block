@@ -45,11 +45,10 @@ public final class ScenarioConditionEvaluator {
      * 使用完整输入解释同一棵逻辑树。
      */
     public static ConditionTree.Truth evaluate(LootConditionInfo condition, SimulationInput input) {
+        Set<String> enabled = Set.copyOf(input.enabledConditions());
         return ConditionTree.fold(condition, false, (leaf, negated) -> {
             if (leaf.semantics() instanceof ConditionSemantics.Controlled) {
-                return ConditionIdentity.isStable(leaf)
-                        ? ConditionTree.Truth.of(input.enabledConditions().contains(leaf.identity().key()) != negated)
-                        : ConditionTree.Truth.UNKNOWN;
+                return scenarioTruth(leaf, enabled, negated);
             }
             return ConditionSemantics.evaluate(leaf.semantics(), input.params(), negated);
         });
@@ -85,15 +84,18 @@ public final class ScenarioConditionEvaluator {
     public static ConditionTree.Truth evaluateScenarioTree(LootConditionInfo condition,
                                                            Set<String> enabledConditionIds) {
         return ConditionTree.fold(condition, false, (leaf, negated) -> {
-            if (!SimulationScenarioPlanner.isScenarioControlled(leaf.conditionType())) {
-                return ConditionTree.Truth.UNKNOWN;
-            }
-            if (!ConditionIdentity.isStable(leaf)) {
-                return ConditionTree.Truth.UNKNOWN;
-            }
-            boolean enabled = enabledConditionIds.contains(leaf.identity().key());
-            return ConditionTree.Truth.of(enabled != negated);
+            return scenarioTruth(leaf, enabledConditionIds, negated);
         });
+    }
+
+    private static ConditionTree.Truth scenarioTruth(LootConditionInfo leaf, Set<String> enabled, boolean negated) {
+        if (!(leaf.semantics() instanceof ConditionSemantics.Controlled controlled) || !ConditionIdentity.isStable(leaf)) {
+            return ConditionTree.Truth.UNKNOWN;
+        }
+        String id = leaf.identity().key();
+        if (enabled.contains(id)) return ConditionTree.Truth.of(!negated);
+        if (!controlled.explicit() || enabled.contains(ConditionOption.negativeId(id))) return ConditionTree.Truth.of(negated);
+        return ConditionTree.Truth.UNKNOWN;
     }
 
     /**

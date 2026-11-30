@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -84,7 +85,7 @@ public record SimulationConstraintCatalog(
                                                        HolderLookup.Provider registries) {
         return List.copyOf(LootConditionHandlers.analyzeAll(
                 List.of(gate.condition(registries)),
-                RegistryOps.create(JsonOps.INSTANCE, registries)));
+                RegistryOps.create(JsonOps.INSTANCE, registries), LootConditionDescriptions.EMPTY));
     }
 
     /**
@@ -173,7 +174,7 @@ public record SimulationConstraintCatalog(
         Set<String> validIds = validConditionIds();
         Set<String> seen = new LinkedHashSet<>(enabledConditions.size());
         for (String id : enabledConditions) {
-            if (id == null || !validIds.contains(id) || !seen.add(id)) {
+            if (id == null || !validIds.contains(id) || seen.contains(ConditionOption.oppositeId(id)) || !seen.add(id)) {
                 return Optional.empty();
             }
         }

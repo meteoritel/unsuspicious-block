@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.google.gson.JsonArray;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
@@ -42,11 +43,14 @@ public final class LootTableCompiler {
 
     private final DynamicOps<JsonElement> lootOps;
     private final LootTableSourceSnapshot sources;
+    private final LootConditionDescriptions conditionDescriptions;
     private final Map<ResourceLocation, Optional<CompiledLootTable>> compiledById = new HashMap<>();
 
-    public LootTableCompiler(HolderLookup.Provider registries, LootTableSourceSnapshot sources) {
+    public LootTableCompiler(HolderLookup.Provider registries, LootTableSourceSnapshot sources,
+                             LootConditionDescriptions conditionDescriptions) {
         this.lootOps = RegistryOps.create(JsonOps.INSTANCE, registries);
         this.sources = sources;
+        this.conditionDescriptions = conditionDescriptions;
     }
 
     /**
@@ -76,6 +80,7 @@ public final class LootTableCompiler {
         MetadataScan metadata = new MetadataScan();
         collectMetadata(element, metadata);
         for (ResourceLocation type : metadata.unknownConditions) {
+            if (conditionDescriptions.contains(type)) continue;
             LOGGER.warn("战利品表 {} 含未识别条件类型 {}；条件说明将降级，检查对应模组或数据包", tableId, type);
         }
         CompileState state = new CompileState();
@@ -255,7 +260,7 @@ public final class LootTableCompiler {
 
         // 处理 entries：先捕获 pool 级别的 conditions，临时合并到继承链
         if (object.has("entries") && object.get("entries").isJsonArray()) {
-            List<LootConditionInfo> poolConditions = LootParseUtil.parseConditions(object, this.lootOps);
+            List<LootConditionInfo> poolConditions = LootParseUtil.parseConditions(object, this.lootOps, this.conditionDescriptions);
             List<LootConditionInfo> previousConditions = state.inheritedConditions;
             List<JsonElement> previousFunctions = state.inheritedFunctions;
             boolean previousLuckAffected = state.luckAffected;
@@ -324,7 +329,7 @@ public final class LootTableCompiler {
     // 返回条目是否成功展开。权重只在池选择候选时生效，不能控制组合短路。
     private LootConditionInfo walkEntry(JsonObject object, CompileState state) {
         String type = entryType(object);
-        List<LootConditionInfo> conditions = LootParseUtil.parseConditions(object, this.lootOps);
+        List<LootConditionInfo> conditions = LootParseUtil.parseConditions(object, this.lootOps, this.conditionDescriptions);
         LootConditionInfo canRun = allOf(conditions);
         return switch (type) {
             case "item" -> {

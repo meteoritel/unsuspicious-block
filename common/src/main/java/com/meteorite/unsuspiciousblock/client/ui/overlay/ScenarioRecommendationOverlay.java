@@ -274,7 +274,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
             }
             anyDiff = true;
             content.add(text(will ? "recommend.check_condition" : "recommend.uncheck_condition",
-                    ScenarioLabel.shortConditionLabel(option.condition())));
+                    ScenarioLabel.optionLabel(option)));
         }
         return anyDiff;
     }

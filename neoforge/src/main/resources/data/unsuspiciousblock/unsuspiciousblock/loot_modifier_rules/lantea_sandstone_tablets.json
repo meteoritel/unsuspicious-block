@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "target_modifier": "lantea:sandstone_tablets",
+  "target_modifier_type": "lantea:location_shard",
+  "priority": 100,
+  "requires_origin": true,
+  "requires_player": true,
+  "branches": [
+    {
+      "id": "village_chest",
+      "tables": {
+        "prefix": "chests/"
+      },
+      "operation": "append",
+      "counts_for_completion": false,
+      "probability": {
+        "mode": "world_fact",
+        "upper_bound_from_codec": "$.village_chest_chance"
+      },
+      "items": {
+        "from_codec_item_list": "$.pieces"
+      },
+      "location_structures": {
+        "from_codec_id_list": "$.villages",
+        "when_absent": [
+          "#minecraft:village"
+        ]
+      },
+      "world_conditions": [
+        {
+          "key": "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece"
+        }
+      ]
+    },
+    {
+      "id": "specified_tables",
+      "tables": {
+        "from_codec_id_list": "$.tables"
+      },
+      "operation": "replace_archaeology",
+      "counts_for_completion": false,
+      "probability": {
+        "mode": "world_fact",
+        "seed_threshold_from_codec": "$.chance"
+      },
+      "items": {
+        "from_codec_item_list": "$.pieces"
+      },
+      "world_conditions": [
+        {
+          "key": "unsuspiciousblock.loot_rule.lantea.outpost_seed_and_unclaimed",
+          "threshold_from_codec": "$.chance"
+        },
+        {
+          "key": "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece"
+        }
+      ]
+    }
+  ]
+}

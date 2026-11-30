@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
@@ -76,6 +77,7 @@ public final class LootTableProjector {
     private final Set<ResourceLocation> excludedReferences;
     private final CatalogTopology topology;
     private final DynamicOps<JsonElement> lootOps;
+    private final LootConditionDescriptions conditionDescriptions;
     private final SignatureExcludedComponents signatureExclusions;
     @Nullable
     private final LootFunctionPreviewContext previewContext;
@@ -89,13 +91,14 @@ public final class LootTableProjector {
                               CatalogTopology topology,
                               HolderLookup.Provider registries,
                               @Nullable LootFunctionPreviewContext previewContext,
-                              SignatureExcludedComponents signatureExclusions) {
+                              SignatureExcludedComponents signatureExclusions, LootConditionDescriptions conditionDescriptions) {
         this.compiledTables = Map.copyOf(compiledTables);
         this.excludedReferences = Set.copyOf(excludedReferences);
         this.topology = topology;
         this.lootOps = RegistryOps.create(JsonOps.INSTANCE, registries);
         this.previewContext = previewContext;
         this.signatureExclusions = signatureExclusions;
+        this.conditionDescriptions = conditionDescriptions;
     }
 
     /** 取该表的静态投影；表不在编译产物中时返回 {@code null}。 */
@@ -111,7 +114,7 @@ public final class LootTableProjector {
     private StaticTableProjection project(CompiledLootTable compiled) {
         ProjectionWalk walk = new ProjectionWalk(compiled.id());
         LootFunctionDescriptions.withPreviewContext(this.previewContext,
-                () -> LootFunctionDescriptions.withConditionOps(this.lootOps, () -> {
+                () -> LootFunctionDescriptions.withConditionOps(this.lootOps, this.conditionDescriptions, () -> {
                     expand(compiled, List.of(), List.of(), new Route(null, null), false, List.of(), walk);
                     return null;
                 }));
@@ -240,7 +243,7 @@ public final class LootTableProjector {
 
             // 函数自身的条件原位保存到对应函数节点，绝不并入物品生成条件（F04）
             List<LootConditionInfo> functionConditions =
-                    LootParseUtil.parseConditions(functionObject, this.lootOps);
+                    LootParseUtil.parseConditions(functionObject, this.lootOps, this.conditionDescriptions);
 
             // 使用原版 Codec 解析 function
             var decodeResult = LootItemFunctions.TYPED_CODEC.parse(this.lootOps, functionObject);
@@ -368,7 +371,7 @@ public final class LootTableProjector {
                         resolved.tooltipHint(), resolved.signature()));
         accumulator.merge(resolved.displayName(), resolved.tooltipHint(), new LootAcquisitionPath(
                 route.child(), path.sourceItemTag(), resolved.conditions(), inheritedConditions,
-                functionUncertainty, luckAffected, luckGate(path, luckSpecs), luckSpecs, resolved.functions(), route.source()));
+                functionUncertainty, luckAffected, luckGate(path, luckSpecs), luckSpecs, resolved.functions(), route.source(), true));
     }
 
     // 函数自身条件原位保存到对应函数节点；描述通道已给出条件时以它为准，避免出现两份条件来源

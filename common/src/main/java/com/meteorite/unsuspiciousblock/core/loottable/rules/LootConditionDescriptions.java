@@ -1,0 +1,112 @@
+package com.meteorite.unsuspiciousblock.core.loottable.rules;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.mojang.serialization.DynamicOps;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/** 将代次内的自定义条件描述绑定到生效谓词，只读 Codec 字段。 */
+public final class LootConditionDescriptions {
+    public static final LootConditionDescriptions EMPTY = new LootConditionDescriptions(Map.of());
+    private static final String DIRECTORY = "loot_condition_descriptions";
+    private static final Pattern LABEL = Pattern.compile("[a-zA-Z0-9_.-]{1,160}");
+    private static final int MAX_ARGUMENTS = 8;
+    private static final int MAX_VALUE_LENGTH = 96;
+    private final Map<ResourceLocation, Description> descriptions;
+    private final Map<LootItemCondition, LootConditionInfo> resolved = new IdentityHashMap<>();
+
+    private LootConditionDescriptions(Map<ResourceLocation, Description> descriptions) {
+        this.descriptions = descriptions;
+    }
+
+    /** 按数据包优先级捕获整代条件补丁。 */
+    public static LootConditionDescriptions load(ResourceManager manager) {
+        return new LootConditionDescriptions(RuleDataPacks.load(manager, DIRECTORY, "condition_type", false, LootConditionDescriptions::parse));
+    }
+
+    private static Description parse(JsonObject json) {
+        var category = switch (string(json.get("category"))) {
+            case "world_fact" -> "world_fact";
+            case "custom" -> "custom";
+            default -> throw new IllegalArgumentException("未知条件分类");
+        };
+        String label = string(json.get("label_key"));
+        if (!LABEL.matcher(label).matches()) throw new IllegalArgumentException("无效的 label_key");
+        List<Binding> bindings = new ArrayList<>();
+        if (json.has("field_bindings")) {
+            var fields = json.getAsJsonArray("field_bindings");
+            if (fields.size() > MAX_ARGUMENTS) throw new IllegalArgumentException("条件参数过多");
+            for (JsonElement field : fields) {
+                var entry = field.getAsJsonObject();
+                int index = entry.get("arg_index") == null ? -1 : entry.get("arg_index").getAsBigDecimal().intValueExact();
+                var path = new CodecPath(string(entry.get("codec_path")));
+                if (!string(entry.get("format")).equals("literal")) throw new IllegalArgumentException("未知条件参数格式");
+                bindings.add(new Binding(index, path));
+            }
+        }
+        bindings.sort(Comparator.comparingInt(Binding::index));
+        for (int index = 0; index < bindings.size(); index++) {
+            if (bindings.get(index).index() != index) throw new IllegalArgumentException("arg_index 需从零连续排列");
+        }
+        return new Description(category, label, List.copyOf(bindings));
+    }
+
+    private static String string(@Nullable JsonElement value) {
+        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new IllegalArgumentException("需要字符串");
+        }
+        return value.getAsString();
+    }
+
+    /** 本代是否为该注册类型提供说明。 */
+    public boolean contains(ResourceLocation id) {
+        return descriptions.containsKey(id);
+    }
+
+    /** 返回条件的玩家说明及求值分类，字段绑定失败时保留高级诊断。 */
+    public @Nullable LootConditionInfo describe(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+        ResourceLocation id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        Description description = descriptions.get(id);
+        if (description == null) return null;
+        return resolved.computeIfAbsent(condition, key -> bind(id, description, key, ops));
+    }
+
+    private static LootConditionInfo bind(ResourceLocation id, Description description, LootItemCondition condition,
+                                          DynamicOps<JsonElement> ops) {
+        try {
+            JsonElement encoded = LootItemCondition.DIRECT_CODEC.encodeStart(ops, condition).getOrThrow();
+            Object[] arguments = new Object[description.bindings().size()];
+            for (Binding binding : description.bindings()) {
+                JsonElement value = binding.path().single(encoded);
+                if (!value.isJsonPrimitive() || value.getAsString().length() > MAX_VALUE_LENGTH) {
+                    throw new IllegalArgumentException("条件参数需要有限长度的字面量");
+                }
+                arguments[binding.index()] = value.getAsString();
+            }
+            var label = Component.translatableWithFallback(description.label(),
+                    "Special condition", arguments);
+            return new LootConditionInfo(id, label, null).withSemantics(new ConditionSemantics.Unknown(description.category()));
+        } catch (RuntimeException failure) {
+            return new LootConditionInfo(id,
+                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.condition.unknown"), null)
+                    .withMetadata("diagnostic", "condition_description_binding_failed");
+        }
+    }
+
+    private record Description(String category, String label, List<Binding> bindings) {}
+    private record Binding(int index, CodecPath path) {}
+}

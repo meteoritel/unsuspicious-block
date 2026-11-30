@@ -107,7 +107,8 @@ flowchart TD
 |---|---|
 | `location_check`、`weather_check`、`time_check`、`entity_scores` | 注册 `SCENARIO` 能力，提取为 `ConditionOption`；规则编译使用已规范化的场景条件赋值 |
 | `match_tool`、`tool_enchantment`、`table_bonus` | 由宿主参数与场景工具栈解释，按生效附魔选择概率档 |
-| `block_state_property`、`damage_source_properties`、`entity_properties` | 使用签发的场景赋值；未取得的事实保留未知 |
+| `block_state_property`、`damage_source_properties`、`entity_properties` | 使用签发的场景赋值，未取得的事实保留未知 |
+| 含结构部件的 `location_check` | 可选择位于部件内或外。两项均空时保留未知。读取当前位置使用已加载区块和结构起始区块。 |
 
 - **环境候选投影**：`buildScenario` 为签发的环境条件建立真值。纯求值另从生效规则和代表宿主读取工具、随机门槛与配置条件。
 - **原子提取与身份**：`planConditions` 沿获取路径、函数条件和子表入口提取去重保序选项，整表共享节点与条件数量预算。预算耗尽或分析不完整时停用该表数值模拟并保留静态条目。`ConditionIdentity` 用注册表上下文编码并排序 JSON 键，签发选项只采用稳定身份。
@@ -135,7 +136,7 @@ flowchart TD
 
 NeoForge 修改器沿生效顺序应用。支持追加、替换、raw 子表非空才替换和分栈子表追加。钓鱼的泥地打捞用新建上下文执行 raw 子表，子表的查询 ID 条件读取 NeoForge 初始 ID。支持的配置条件从生效实例读取，场景说明与概率共用采集到的值。 [平台接线](../subsystems/loottable.md#6-战利品注入与自定义条件)
 
-每次上下文随机读取有自己的离散取值域。同一值的多个比较逐步缩小同一个域，独立读取分别计算。已知种子创建的局部 `java.util.Random` 按代码顺序执行，门槛后的有界索引继续使用同一实例。精确求值合计互斥路径，抽样在同一修改器的可达路径间按概率选择一次。遇到 `UNKNOWN` 效果时，已知路径继续贡献证据，后续确定效果可恢复相关结果。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
+每次上下文随机读取有自己的离散取值域。同一值的多个比较逐步缩小同一个域，独立读取分别计算。已知种子创建的局部 `java.util.Random` 按代码顺序执行，门槛后的有界索引继续使用同一实例。精确求值合计互斥路径，抽样在同一修改器的可达路径间按概率选择一次。未知追加保留已有掉落的下界。可能破坏列表的路径按触发上界扣除保守概率质量，独立随机路径按已证质量合成。封闭替换候选可收紧原有产物的上界。当无上界破坏性未知使实际结果落入完整的 `[0,1]` 时，求值器可沿同一顺序略过这些未知路径，计算有用的已知规则基准。后续规则仍读取各自的前序列表。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 已核验的同类静态方法和分派已确定的实例方法共用指令与调用深度预算。遇到无法求值的分支时，编译器可以继续用查询表与上下文参数证明该路径保持输入列表。当接收者和参数与掉落列表隔离时，无法求值的返回值按各可能分支检查。同模块中接收查询表 ID 的静态辅助方法经代码来源核验后也参与检查。所有可达分支都保持输入时省略该效果，其余情况保留适用范围内的 `UNKNOWN`。目录候选与调用位点来自可验证的效果。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 

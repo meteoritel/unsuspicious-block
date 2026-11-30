@@ -6,6 +6,7 @@ import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
@@ -85,11 +86,12 @@ public final class DeclaredInjectionExpansion {
             for (DeclaredLootInjection rule : rules) {
                 List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
                 if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
-                        LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops));
+                        LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
                 ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
                         Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
                 item = withPaths(item, List.of(new LootAcquisitionPath(null, conditions, List.of())
-                        .withInlineSource(CatalogTopology.modifierSource(rule.source()))));
+                        .withInlineSource(CatalogTopology.modifierSource(rule.source()))
+                        .withCompletion(rule.countsForCompletion())));
                 contributions.add(new ExpandedContribution(id, rule.source(), rule.mode(), null,
                         List.of(item), conditions));
             }
@@ -117,9 +119,9 @@ public final class DeclaredInjectionExpansion {
                                     .map(ChildEntrance::conditions).toList()), List.of())).toList();
             Map<String, Probability> sourceGroups = CatalogProjection.sourceGroups(planning.items());
             display = new TableDefinition(id, raw.displayName(), raw.type(), display.items(),
-                    raw.evaluationStatus(), childTables, children, false, sourceGroups);
+                    raw.evaluationStatus(), childTables, children, false, sourceGroups, raw.modifierNotices());
             TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), planning.items(),
-                    raw.evaluationStatus(), childTables, children, false, sourceGroups);
+                    raw.evaluationStatus(), childTables, children, false, sourceGroups, raw.modifierNotices());
             result.put(id, new ExpandedTable(raw, display, planned, contributions, allEntrances));
         });
         return Map.copyOf(result);
@@ -150,7 +152,7 @@ public final class DeclaredInjectionExpansion {
                             path.functionUncertainty(), path.luckAffected(), path.luckGate(),
                             path.luckRequirements(), path.functions(),
                             retained || path.sourceChildTable() != null ? null
-                                    : source != null ? source : path.inlineSource())).toList())).toList();
+                                    : source != null ? source : path.inlineSource(), path.countsForCompletion())).toList())).toList();
             result.add(new ExpandedContribution(edge.source(), edge.owner(), edge.mode(),
                     retained ? child : null, items, conditions));
         }
@@ -172,11 +174,12 @@ public final class DeclaredInjectionExpansion {
                     previous.adjustmentHints()));
         }
         return new TableDefinition(table.id(), table.displayName(), table.type(), List.copyOf(items.values()),
-                table.evaluationStatus(), table.childTables(), table.childTableProbabilities());
+                table.evaluationStatus(), table.childTables(), table.childTableProbabilities(),
+                table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices());
     }
 
     private static Object pathKey(LootAcquisitionPath path) {
-        return Arrays.asList(path.sourceChildTable(), path.sourceItemTag(), path.inlineSource(),
+        return Arrays.asList(path.sourceChildTable(), path.sourceItemTag(), path.inlineSource(), path.countsForCompletion(),
                 path.entryConditions().stream().map(LootConditionInfo::identity).toList(),
                 path.inheritedConditions().stream().map(LootConditionInfo::identity).toList(),
                 path.functionUncertainty(), path.luckAffected(), path.luckGate(), path.luckRequirements(),

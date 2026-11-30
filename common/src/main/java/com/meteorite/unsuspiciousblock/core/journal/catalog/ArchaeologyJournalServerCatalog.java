@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
@@ -174,12 +175,13 @@ public final class ArchaeologyJournalServerCatalog {
         if (resourceAnalysis == null || resourceAnalysis.registries() != registries) {
             ResourceManager manager = server.getResourceManager();
             LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager, registries);
-            LootRuleSet rules = new LootRuleSet(Services.PLATFORM.captureLootRules(server), server.registryAccess());
+            var conditions = LootConditionDescriptions.load(manager);
+            LootRuleSet rules = new LootRuleSet(Services.PLATFORM.captureLootRules(server), server.registryAccess(), conditions);
             List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
             LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, injectionEdges);
             resourceAnalysis = new ResourceAnalysis(registries, sources, graph, injectionEdges, rules,
-                    UUID.randomUUID().toString(), new LootTableCompiler(server.registryAccess(), sources),
-                    JournalCategoryLoader.load(manager));
+                    UUID.randomUUID().toString(), new LootTableCompiler(server.registryAccess(), sources, conditions),
+                    JournalCategoryLoader.load(manager), conditions);
         }
         return resourceAnalysis;
     }
@@ -208,7 +210,7 @@ public final class ArchaeologyJournalServerCatalog {
     record ResourceAnalysis(ReloadableServerRegistries.Holder registries, LootTableSourceSnapshot sources,
                             LootTableReferenceGraph graph, List<InjectionEdge> injectionEdges,
                             LootRuleSet rules, String reloadSalt, LootTableCompiler compiler,
-                            JournalCategoryLoader.CategorySet categories) {
+                            JournalCategoryLoader.CategorySet categories, LootConditionDescriptions conditionDescriptions) {
     }
 
     private record Applied(Snapshot config, SignatureExcludedComponents signatureExclusions,

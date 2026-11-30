@@ -26,7 +26,7 @@ final class LootSampleBudget {
             long resultStacks = stacks;
             for (var path : modifier.paths()) {
                 requireKnown(path.gate());
-                if (path.operation() == Operation.UNKNOWN) throw new LootProgramSampler.Unavailable();
+                if (path.operation().opaque()) throw new LootProgramSampler.Unavailable();
                 work = bounded(work + 1 + cappedProduct(path.tests().size(), stacks));
                 Shape extra = path.child() == null ? EMPTY : table(path.child().table());
                 if (path.child() != null && path.child().split()) extra = split(extra);

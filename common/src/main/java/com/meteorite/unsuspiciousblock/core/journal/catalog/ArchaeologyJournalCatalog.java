@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableProjector;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection;
@@ -74,7 +75,7 @@ public final class ArchaeologyJournalCatalog {
         CatalogTopology topology = CatalogTopology.build(trackedRoots, compiledTables.keySet(),
                 referenceGraph, sourceSnapshot, resources.injectionEdges());
         LootTableProjector projector = new LootTableProjector(compiledTables, excluded, topology, registries,
-                previewContext, signatureExclusions);
+                previewContext, signatureExclusions, resources.conditionDescriptions());
 
         // 按表 id 排序遍历，保持与原解析路径一致的展示名登记顺序
         List<ResourceLocation> orderedTables = new ArrayList<>(validClosure);
@@ -90,8 +91,11 @@ public final class ArchaeologyJournalCatalog {
             StaticTableProjection projection = projector.project(tableId);
             entrances.put(tableId, projection.entrances());
             if (!projection.foldedItems().isEmpty()) foldedItems.put(tableId, projection.foldedItems());
+            var children = topology.view(tableId).children();
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
-                    projection.items(), EvaluationStatus.PENDING, topology.view(tableId).children()));
+                    projection.items(), EvaluationStatus.PENDING, children,
+                    children.stream().map(ChildTableProbability::pending).toList(), false, Map.of(),
+                    resources.rules().notices(tableId)));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
         tables.keySet().forEach(id -> declarations.put(id, resources.rules().items(id, signatureExclusions)));

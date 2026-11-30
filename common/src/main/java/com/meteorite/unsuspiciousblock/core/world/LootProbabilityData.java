@@ -27,7 +27,7 @@ import java.util.Map;
 public final class LootProbabilityData extends SavedData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "unsuspiciousblock_loot_probability";
-    private static final int FORMAT_VERSION = 9;
+    private static final int FORMAT_VERSION = 10;
     private static final int MAX_PARAMETER_COMBINATIONS = 8;
 
     private static final String TAG_FORMAT_VERSION = "format_version";
@@ -50,6 +50,7 @@ public final class LootProbabilityData extends SavedData {
     private static final String STATE_UNKNOWN = "unknown";
     private static final String STATE_SAMPLED = "sampled";
     private static final String STATE_EXACT = "exact";
+    private static final String STATE_BASELINE = "baseline";
     private static final String STATE_INTERVAL = "interval";
     private static final String TAG_HITS = "hits";
     private static final String TAG_DRAWS = "draws";
@@ -215,6 +216,10 @@ public final class LootProbabilityData extends SavedData {
                         && value.contains(TAG_UPPER, Tag.TAG_DOUBLE) && value.contains(TAG_REASON, Tag.TAG_STRING)
                         ? new Probability.Interval(value.getDouble(TAG_LOWER), value.getDouble(TAG_UPPER),
                                 UnknownReason.valueOf(value.getString(TAG_REASON))) : null;
+                case STATE_BASELINE -> value.contains(TAG_LOWER, Tag.TAG_DOUBLE)
+                        && value.contains(TAG_UPPER, Tag.TAG_DOUBLE) && value.contains(TAG_REASON, Tag.TAG_STRING)
+                        ? new Probability.Baseline(value.getDouble(TAG_LOWER), value.getDouble(TAG_UPPER),
+                                UnknownReason.valueOf(value.getString(TAG_REASON))) : null;
                 case STATE_SAMPLED -> value.contains(TAG_HITS, Tag.TAG_INT) && value.contains(TAG_DRAWS, Tag.TAG_INT)
                         ? new Probability.Sampled(value.getInt(TAG_HITS), value.getInt(TAG_DRAWS)) : null;
                 default -> null;
@@ -318,6 +323,12 @@ public final class LootProbabilityData extends SavedData {
                 tag.putDouble(TAG_LOWER, interval.lower());
                 tag.putDouble(TAG_UPPER, interval.upper());
                 tag.putString(TAG_REASON, interval.reason().name());
+            }
+            case Probability.Baseline baseline -> {
+                tag.putString(TAG_STATE, STATE_BASELINE);
+                tag.putDouble(TAG_LOWER, baseline.lower());
+                tag.putDouble(TAG_UPPER, baseline.upper());
+                tag.putString(TAG_REASON, baseline.reason().name());
             }
             case Probability.Sampled sampled -> {
                 tag.putString(TAG_STATE, STATE_SAMPLED);

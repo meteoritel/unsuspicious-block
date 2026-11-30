@@ -31,6 +31,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.L
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import io.netty.handler.codec.DecoderException;
@@ -134,6 +135,16 @@ final class CatalogStreamCodec {
             buf.writeUtf(source);
             writeProbability(buf, table.sourceGroups().get(source));
         });
+        buf.writeVarInt(table.modifierNotices().omitted());
+        buf.writeVarInt(table.modifierNotices().notices().size());
+        for (ModifierNotice notice : table.modifierNotices().notices()) {
+            buf.writeResourceLocation(notice.id());
+            buf.writeUtf(componentJson(notice.source(), buf));
+            buf.writeEnum(notice.impact());
+            buf.writeBoolean(notice.worldDependent());
+            buf.writeUtf(notice.diagnostic(), ModifierNotice.MAX_DIAGNOSTIC_LENGTH);
+            writeConditionList(buf, notice.conditions());
+        }
         buf.writeVarInt(table.branches().size());
         for (var branch : table.branches()) {
             buf.writeUtf(branch.kind());
@@ -199,6 +210,17 @@ final class CatalogStreamCodec {
         for (int i = 0; i < groupCount; i++) {
             sourceGroups.put(buf.readUtf(), readProbability(buf));
         }
+        int omitted = readCount(buf);
+        int noticeCount = SimulationInputCodec.count(buf, ModifierNotice.MAX_NOTICES);
+        List<ModifierNotice> notices = new ArrayList<>(noticeCount);
+        for (int index = 0; index < noticeCount; index++) {
+            var id = buf.readResourceLocation();
+            var name = Component.Serializer.fromJson(buf.readUtf(), buf.registryAccess());
+            var impact = buf.readEnum(ModifierNotice.Impact.class);
+            boolean world = buf.readBoolean();
+            String diagnostic = buf.readUtf(ModifierNotice.MAX_DIAGNOSTIC_LENGTH);
+            notices.add(new ModifierNotice(id, name, impact, world, readConditionList(buf), diagnostic));
+        }
         int branchCount = readCount(buf);
         List<ScenarioBranch> branches = new ArrayList<>(branchCount);
         for (int index = 0; index < branchCount; index++) {
@@ -207,7 +229,8 @@ final class CatalogStreamCodec {
                     buf.readBoolean(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readUtf()));
         }
         return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
-                childTables, items, childProbabilities, options, branches, possibleUnlisted, sourceGroups);
+                childTables, items, childProbabilities, options, branches, possibleUnlisted, sourceGroups,
+                new ModifierNotice.Summary(notices, omitted));
     }
 
     private static void writeOptions(RegistryFriendlyByteBuf buf, @Nullable SimulationOptions options) {
@@ -278,6 +301,7 @@ final class CatalogStreamCodec {
         writeLuckGate(buf, path.luckGate());
         writeFunctionList(buf, path.functions());
         buf.writeNullable(path.inlineSource(), (out, source) -> out.writeUtf(source));
+        buf.writeBoolean(path.countsForCompletion());
     }
 
     private static LootAcquisitionPath readPath(RegistryFriendlyByteBuf buf) {
@@ -287,7 +311,7 @@ final class CatalogStreamCodec {
         List<LootConditionInfo> inheritedConditions = readConditionList(buf);
         return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions,
                 inheritedConditions, buf.readEnum(UncertaintyLevel.class), buf.readBoolean(),
-                readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(input -> input.readUtf()));
+                readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(input -> input.readUtf()), buf.readBoolean());
     }
 
     static int readCount(RegistryFriendlyByteBuf buf) {
@@ -322,6 +346,12 @@ final class CatalogStreamCodec {
                 buf.writeDouble(interval.upper());
                 buf.writeEnum(interval.reason());
             }
+            case Probability.Baseline baseline -> {
+                buf.writeByte(5);
+                buf.writeDouble(baseline.lower());
+                buf.writeDouble(baseline.upper());
+                buf.writeEnum(baseline.reason());
+            }
             case Probability.NeedsCondition needsCondition -> {
                 buf.writeByte(3);
                 writePathHints(buf, needsCondition.hints());
@@ -337,6 +367,7 @@ final class CatalogStreamCodec {
             case 2 -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
             case 3 -> Probability.needsCondition(readPathHints(buf));
             case 4 -> new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
+            case 5 -> new Probability.Baseline(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
             default -> throw new IllegalArgumentException("未知概率类型 " + kind);
         };
     }
@@ -592,7 +623,10 @@ final class CatalogStreamCodec {
                 buf.writeEnum(SemanticKind.UNKNOWN);
                 buf.writeUtf(unknown.reason());
             }
-            case ConditionSemantics.Controlled ignored -> buf.writeEnum(SemanticKind.CONTROLLED);
+            case ConditionSemantics.Controlled controlled -> {
+                buf.writeEnum(SemanticKind.CONTROLLED);
+                buf.writeBoolean(controlled.explicit());
+            }
             case ConditionSemantics.Chance chance -> {
                 buf.writeEnum(SemanticKind.CHANCE);
                 buf.writeFloat(chance.probability());
@@ -625,7 +659,7 @@ final class CatalogStreamCodec {
     private static ConditionSemantics readSemantics(RegistryFriendlyByteBuf buf) {
         return switch (buf.readEnum(SemanticKind.class)) {
             case UNKNOWN -> new ConditionSemantics.Unknown(buf.readUtf());
-            case CONTROLLED -> new ConditionSemantics.Controlled();
+            case CONTROLLED -> new ConditionSemantics.Controlled(buf.readBoolean());
             case CHANCE -> new ConditionSemantics.Chance(buf.readFloat());
             case ENCHANTED -> {
                 ResourceLocation id = buf.readResourceLocation();

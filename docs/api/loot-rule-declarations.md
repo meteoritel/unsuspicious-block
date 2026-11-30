@@ -1,0 +1,42 @@
+# 战利品规则数据包
+
+考古笔记在资源重载时读取声明。声明为目录补充条件说明、候选物品及概率证据，实际掉落仍由生效战利品表和 Loader 执行。
+
+同一目标以数据包加载顺序决定覆盖。修改器声明在同包内还可用 `priority` 决定覆盖，默认值为 0。最高优先级冲突时该目标使用常规分析。修改后执行 `/reload`。
+
+## 自定义条件说明
+
+Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/<path>.json`。目标是已注册的 `LootItemCondition` 类型。Java 描述器和已支持的平台条件优先。
+
+```json
+{
+  "schema_version": 1,
+  "condition_type": "example:moon_phase",
+  "category": "world_fact",
+  "label_key": "example.condition.moon_phase",
+  "field_bindings": [
+    {"arg_index": 0, "codec_path": "$.phase", "format": "literal"}
+  ]
+}
+```
+
+- `category` 接受 `world_fact` 和 `custom`。前者将数值缺口归为世界事实。两者都沿用未知求值，单凭文案不会签发场景选项。
+- `field_bindings` 可省略。参数从零连续编号。当前接受字符串、数字和布尔字面量。翻译键由资源包提供。
+- 字段路径从生效条件的 Codec 输出读取，支持 `$.field.child` 和显式数组展开 `$.entries[].id`。条件参数需要一个值。绑定失败时玩家看到通用条件说明，高级提示可查看条件 ID。
+
+## NeoForge 修改器声明
+
+在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json` 中设置 `schema_version`、`target_modifier`、`target_modifier_type` 和有序的 `branches`。目标 ID 匹配实际启用的 GLM，类型匹配分发 Codec 输出。声明的候选来自生效实例的字段。内置 Lantea 补丁展示了完整配置和绑定方式。[Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
+
+| 字段 | 语义 |
+|---|---|
+| `requires_origin`、`requires_player` | 整条规则的上下文要求。玩家要求为真实服务端玩家。 |
+| `branches[].tables` | 选择 `prefix` 或 `from_codec_id_list`。前缀匹配表路径，名单使用完整资源 ID。 |
+| `branches[].operation` | `append` 保留前序掉落，`replace` 允许以候选替换。 `replace_archaeology` 在 `archaeology/` 表替换，在其他适用表追加。 |
+| `branches[].items.from_codec_item_list` | 该路径的封闭候选产物列表，使用注册物品 ID。 |
+| `branches[].location_structures` | `from_codec_id_list` 绑定结构 ID 或 `#namespace:tag`。 `when_absent` 可为缺省字段提供显式列表。匹配使用结构部件。 |
+| `branches[].probability` | `mode` 使用 `world_fact`。 `upper_bound_from_codec` 表示已知的 `LootContext.nextFloat()` 触发率上界。 `seed_threshold_from_codec` 表示地点种子门槛，零值排除该分支。 |
+| `branches[].world_conditions` | `key` 指向玩家可读文案。可用 `threshold_from_codec` 绑定格式化的门槛值。 |
+| `branches[].counts_for_completion` | 默认 `true`。设为 `false` 后，掉落仍可显示、搜索、解锁并记日志。该签名具备其他常规路径时仍计入完成度。 |
+
+分支按 JSON 顺序判定表范围和地点条件。前一分支先取得执行资格时，后一分支保持排除，哪怕前一分支的随机门槛未通过。白名单应覆盖该路径的全部新增产物，替换还要求实际列表操作与声明一致。Codec 类型、字段或注册值绑定失败时，整条 GLM 交回常规捕获。

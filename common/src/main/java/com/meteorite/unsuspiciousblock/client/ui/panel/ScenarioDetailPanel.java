@@ -20,6 +20,7 @@ import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.ui.theme.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
@@ -72,6 +73,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private Language language;
     private List<UiNode> conditionTree = List.of();
     private @Nullable ScenarioTableSnapshot renderedSnapshot;
+    private boolean advancedTooltips;
     private BiConsumer<String, String> locateTarget = (kind, target) -> {
     };
     private Runnable viewDrops = () -> {
@@ -182,6 +184,12 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     public void changePage(int delta) {
     }
 
+    /** 定位当前战利品表的修改器分区。 */
+    public void openModifiers() {
+        sync(Minecraft.getInstance().font);
+        if (conditions != null) conditions.setOffset(0);
+    }
+
     private void sync(Font font) {
         ScenarioSession session = JournalClientConnection.scenario();
         if (table != null) {
@@ -190,7 +198,8 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         UiDocumentView conditionView = ensureConditionView(font);
         ScenarioTableSnapshot snapshot = session.snapshot(table);
         Language nextLanguage = Language.getInstance();
-        if (!documentDirty && renderedSnapshot == snapshot && language == nextLanguage) {
+        boolean showAdvanced = JournalTooltipSpec.showAdvancedIds();
+        if (!documentDirty && renderedSnapshot == snapshot && language == nextLanguage && advancedTooltips == showAdvanced) {
             return;
         }
 
@@ -206,6 +215,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         language = nextLanguage;
         viewKey = nextViewKey;
         renderedSnapshot = snapshot;
+        advancedTooltips = showAdvanced;
         documentDirty = false;
 
         SimulationOptions options = snapshot == null ? null : snapshot.structure().options();

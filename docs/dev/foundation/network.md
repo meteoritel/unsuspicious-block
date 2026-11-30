@@ -56,7 +56,7 @@ NeoForge 握手阶段要求服务端具备客户端声明的必需通道；同�
 
 ### 3.1 通用协议原则
 
-- **协议版本与共用编解码器**。目录全量下发与按需结果共用 `CatalogStreamCodec` 和 `CatalogTableDto`。物品路径的内联来源和来源分组证据走同一读模型。线格式调整成套修改读写两端并递增 `ModPayloads.PROTOCOL_VERSION`。
+- **协议版本与共用编解码器**。目录全量下发与按需结果共用 `CatalogStreamCodec` 和 `CatalogTableDto`。物品路径的内联来源、完成度资格、来源分组概率和表级修改器摘要走同一读模型。线格式调整成套修改读写两端并递增 `ModPayloads.PROTOCOL_VERSION`。
 - **目录快照一致性**：全量目录下发与目录 SHA-256 计算共同消费 `CatalogGeneration.readSnapshot()` 生成的冻结字节流，确保服务端校验与客户端读取同源（构建细节见[笔记目录构建细节](../internals/journal-catalog-build.md)）。
 - **按需概率计算的协议约束**（业务链路见[战利品表系统](../subsystems/loottable.md)）：
   - **共享选择值**：`ScenarioSelection` 保存原始 generation/hash、表身份、已勾选原子条件与独立参数，模拟、缓存查询和辅助请求各自拥有外层 `requestId`；参数规范化与 `ConditionPlan` / `ConditionOption` 签发校验由服务端受理入口执行；

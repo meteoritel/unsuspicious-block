@@ -132,7 +132,7 @@ classDiagram
 
 ### 4.2 结果证据与输入状态
 
-`Probability.Evidence` 表示精确值、保守区间、抽样命中与完成次数，或带有原因的未知结果。SavedData、目录快照与单表回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成、失败或机制不可用，已完成的表允许为空或全部为未知。 [呈现规则](../internals/loottable-functions-and-display.md)
+`Probability.Evidence` 表示精确值、保守区间、已知规则基准、抽样命中与完成次数，以及带原因的未知结果。SavedData、目录快照与单表回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成、失败或机制不可用，已完成的表允许为空或全部为未知。 [呈现规则](../internals/loottable-functions-and-display.md)
 
 场景栏显示结果覆盖。部分可算的表保留精确值和区间，全未知的表引导查看条目原因。卡片与 Tooltip 共用当前输入的证据，物品 Tooltip 可显示参与最终产出的多个来源。
 
@@ -172,7 +172,7 @@ classDiagram
 
 NeoForge 的通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 读取控制流。第三方规则来自生效实例与可验证的路径。支持生效条件字段、同上下文 raw 子表追加、非空替换、确定物品追加及逐件独立抽签。字段绑定只读取已证明参与路径的值，子表入口来自确实执行的抽取调用。修改器按精确表 ID、路径前缀和全局范围索引，求值保持活跃顺序。代码来源无法确认时，已知的外层条件仍限定未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
-通用 GLM 编译器提取互斥路径，识别前序列表的空判断、物品类型匹配、上下文参数的存在性及类型测试。`LootHost` 用代表宿主提供的参数和角色信息绑定条件，需要现场事实时产生带原因的概率证据。列表读取可与追加、清空、过滤和子表非空替换组合。随机路径与局部未知效果按同一份前序列表求值，场景页从规则路径读取条件。 [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
+通用 GLM 编译器提取互斥路径，识别前序列表的空判断、物品类型匹配、上下文参数的存在性及类型测试。`LootHost` 用代表宿主提供的参数和角色信息绑定条件，需要现场事实时产生带原因的概率证据。列表读取可与追加、清空、过滤和子表非空替换组合。随机路径与局部未知效果按同一份前序列表求值。表级介入摘要与候选共享路径匹配，场景页允许检查地点条件及影响。NeoForge 优先绑定生效 GLM 的数据包声明，后续使用内置规则和通用分析。 [数据包格式](../../api/loot-rule-declarations.md) [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
 精确求值从目标签名、来源及入口逆向推导列表观测，通过同一加权池计算所需的并集概率。子表入口观察子表回调送入父表函数前的非空产物。替换与过滤更新存活物品的来源，保留已发生的入口事件。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 

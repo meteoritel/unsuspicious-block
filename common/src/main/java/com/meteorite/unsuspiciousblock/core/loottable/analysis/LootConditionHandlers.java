@@ -9,6 +9,7 @@ import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationCompositeConditionAccess;
@@ -257,7 +258,9 @@ public final class LootConditionHandlers {
         return level;
     }
 
-    private static final ThreadLocal<DynamicOps<JsonElement>> ANALYSIS_OPS = new ThreadLocal<>();
+    private record Analysis(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {}
+
+    private static final ThreadLocal<Analysis> ANALYSIS = new ThreadLocal<>();
     private static final ThreadLocal<Set<ResourceLocation>> ACTIVE_REFERENCES = ThreadLocal.withInitial(LinkedHashSet::new);
     private static final int MAX_REFERENCE_DEPTH = 4;
     private static final int MAX_ENTITY_PREDICATE_DEPTH = 2;
@@ -265,14 +268,15 @@ public final class LootConditionHandlers {
     /**
      * 同一次递归分析共用解析时的注册表上下文，离开后恢复外层上下文。
      */
-    public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops) {
-        DynamicOps<JsonElement> previous = ANALYSIS_OPS.get();
-        ANALYSIS_OPS.set(ops);
+    public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
+                                                     LootConditionDescriptions descriptions) {
+        Analysis previous = ANALYSIS.get();
+        ANALYSIS.set(new Analysis(ops, descriptions));
         try {
             return analyzeAll(conditions);
         } finally {
-            if (previous == null) ANALYSIS_OPS.remove();
-            else ANALYSIS_OPS.set(previous);
+            if (previous == null) ANALYSIS.remove();
+            else ANALYSIS.set(previous);
         }
     }
 
@@ -309,8 +313,9 @@ public final class LootConditionHandlers {
                 results.add(withSimulationMetadata(
                         info != null ? info : unreadable(fallbackInfo(conditionId)), condition));
             } else {
-                // 该条件已成功解码但没有分析 handler：与解析失败合并为一态，保留 id 作为定位入口
-                results.add(withSimulationMetadata(unreadable(fallbackInfo(conditionId)), condition));
+                Analysis analysis = ANALYSIS.get();
+                LootConditionInfo description = analysis == null ? null : analysis.descriptions().describe(condition, analysis.ops());
+                results.add(withSimulationMetadata(description != null ? description : unreadable(fallbackInfo(conditionId)), condition));
             }
         }
         return results;
@@ -319,7 +324,8 @@ public final class LootConditionHandlers {
     // 写入场景规划所需的机器可读元数据：条件指纹，以及该指纹是否可跨解析期/运行时稳定复现
     private static LootConditionInfo withSimulationMetadata(LootConditionInfo info,
                                                             LootItemCondition condition) {
-        DynamicOps<JsonElement> ops = ANALYSIS_OPS.get();
+        Analysis analysis = ANALYSIS.get();
+        DynamicOps<JsonElement> ops = analysis == null ? null : analysis.ops();
         ConditionSemantics semantics;
         try {
             semantics = scenarioSemantics(condition, info, ops);
@@ -335,7 +341,11 @@ public final class LootConditionHandlers {
     private static ConditionSemantics scenarioSemantics(LootItemCondition condition, LootConditionInfo info,
                                                         DynamicOps<JsonElement> ops) {
         if (info.kind() != ConditionTree.Kind.LEAF) return new ConditionSemantics.Unknown("composite");
-        if (supports(info.conditionType(), SCENARIO)) return new ConditionSemantics.Controlled();
+        if (supports(info.conditionType(), SCENARIO)) {
+            boolean explicit = condition instanceof LocationCheck check
+                    && check.predicate().flatMap(LocationPredicate::structures).isPresent();
+            return new ConditionSemantics.Controlled(explicit);
+        }
         if (condition instanceof BonusLevelTableCondition(var enchantment, var probabilities)) {
             var key = enchantment.unwrapKey();
             if (key.isPresent()) return new ConditionSemantics.EnchantedChance(key.get().location(), probabilities);
@@ -420,14 +430,14 @@ public final class LootConditionHandlers {
     }
 
     /**
-     * 为未识别条件生成通用 fallback 描述——保留条件 id，它是玩家定位未读到的唯一入口
+     * 为未识别条件生成通用描述，注册 ID 供高级提示读取。
      */
     static LootConditionInfo fallbackInfo(@Nullable ResourceLocation conditionId) {
         ResourceLocation resolvedId = conditionId != null
                 ? conditionId
                 : ResourceLocation.fromNamespaceAndPath("unsuspiciousblock", "unknown");
         return new LootConditionInfo(resolvedId,
-                Component.translatable(I18N_PREFIX + "unknown", resolvedId.toString()),
+                Component.translatable(I18N_PREFIX + "unknown"),
                 null);
     }
 
@@ -862,7 +872,8 @@ public final class LootConditionHandlers {
             children.add(new LootConditionInfo(ownerId,
                     Component.translatable(I18N_PREFIX + "match_tool_count", countText), null));
         }
-        DynamicOps<JsonElement> ops = ANALYSIS_OPS.get();
+        Analysis analysis = ANALYSIS.get();
+        DynamicOps<JsonElement> ops = analysis == null ? null : analysis.ops();
         for (var subPredicate : predicate.subPredicates().values()) {
             if (subPredicate instanceof ItemEnchantmentsPredicate.Enchantments enchantments && ops != null) {
                 hasPartial |= appendEnchantmentRequirements(ownerId, children,
@@ -1067,7 +1078,8 @@ public final class LootConditionHandlers {
 
     private static boolean appendPositionConstraints(ResourceLocation ownerId, List<LootConditionInfo> children,
                                                      LocationPredicate locPred) {
-        DynamicOps<JsonElement> ops = ANALYSIS_OPS.get();
+        Analysis analysis = ANALYSIS.get();
+        DynamicOps<JsonElement> ops = analysis == null ? null : analysis.ops();
         JsonElement encoded = LocationPredicate.CODEC.encodeStart(ops != null ? ops : JsonOps.INSTANCE, locPred)
                 .result().orElse(null);
         JsonObject posObj = encoded != null && encoded.isJsonObject() && encoded.getAsJsonObject().has("position")

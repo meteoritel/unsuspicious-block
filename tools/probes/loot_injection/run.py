@@ -241,6 +241,7 @@ def parse(argv):
     parser.add_argument('--mods-dir', type=Path)
     parser.add_argument('--datapack', action='append', type=Path, default=[])
     parser.add_argument('--server-config', type=Path)
+    parser.add_argument('--include-table', action='append', default=[], help='将指定表加入隔离世界的笔记收录规则')
     parser.add_argument('--world', type=Path)
     parser.add_argument('--probability-cache', type=Path, help='将旧概率缓存复制到隔离世界')
     parser.add_argument('--record-draws', action='store_true', help='记录观察表的固定种子掉落')
@@ -309,6 +310,13 @@ def main(argv=None):
         if args.world:
             shutil.copytree(args.world, server / 'world', ignore=shutil.ignore_patterns('session.lock',
                             'unsuspiciousblock_loot_probability.dat'))
+        if args.include_table:
+            config = server / 'world/serverconfig/unsuspiciousblock-loot-tracking.json'
+            config.parent.mkdir(parents=True, exist_ok=True)
+            settings = json.loads(config.read_text(encoding='utf-8')) if config.exists() else {'schema_version': 1}
+            current = settings.get('additional_tracking_rules', [])
+            settings['additional_tracking_rules'] = list(dict.fromkeys([*current, *args.include_table]))
+            write_json(config, settings)
         if args.probability_cache:
             data = server / 'world/data'
             data.mkdir(parents=True, exist_ok=True)

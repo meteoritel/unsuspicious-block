@@ -1,0 +1,69 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/resilience_append": {
+      "items": {
+        "minecraft:stone": [
+          0.25,
+          1
+        ]
+      },
+      "possibleUnlisted": true,
+      "notices": [
+        {
+          "id": "usb_loot_probe:resilience_append",
+          "impact": "ADD"
+        }
+      ]
+    },
+    "usb_loot_probe:archaeology/resilience_bounded": {
+      "items": {
+        "minecraft:stone": [
+          0.16249999403953552,
+          0.5125000178813934
+        ]
+      },
+      "possibleUnlisted": true,
+      "notices": [
+        {
+          "id": "usb_loot_probe:resilience_bounded",
+          "impact": "MAY_CHANGE"
+        }
+      ]
+    },
+    "usb_loot_probe:archaeology/resilience_baseline": {
+      "evidence": {
+        "minecraft:stone": {
+          "kind": "Baseline",
+          "lower": 0.25,
+          "upper": 0.25
+        }
+      },
+      "possibleUnlisted": true
+    },
+    "usb_loot_probe:archaeology/resilience_piece": {
+      "items": {
+        "minecraft:stone": [
+          0.25,
+          0.25
+        ],
+        "minecraft:emerald": [
+          -1,
+          -1
+        ]
+      },
+      "evidence": {
+        "minecraft:emerald": {
+          "kind": "Unknown",
+          "reason": "WORLD_FACT"
+        }
+      },
+      "notices": [
+        {
+          "id": "usb_loot_probe:resilience_piece",
+          "impact": "ADD",
+          "worldDependent": true
+        }
+      ]
+    }
+  }
+}

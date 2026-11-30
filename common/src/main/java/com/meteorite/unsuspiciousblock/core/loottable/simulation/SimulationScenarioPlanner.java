@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTypeDescriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
@@ -91,6 +92,12 @@ public final class SimulationScenarioPlanner {
                 }
             }
         }
+        if (!budget.exhausted) {
+            for (var notice : table.modifierNotices().notices()) {
+                collectConditions(notice.conditions(), collected, budget);
+                if (budget.exhausted) break;
+            }
+        }
         if (collected.size() > MAX_CONDITIONS) {
             budget.exhausted = true;
         }
@@ -117,7 +124,9 @@ public final class SimulationScenarioPlanner {
         List<LootConditionInfo> assumptions = new ArrayList<>();
         for (ConditionOption option : issuedConditions) {
             boolean enabled = enabledSet.contains(option.id());
-            outcomes.put(option.condition().identity(), enabled);
+            if (option.condition().semantics() instanceof ConditionSemantics.Controlled controlled && controlled.explicit()) {
+                if (enabled) outcomes.put(option.condition().identity(), !option.inverted());
+            } else outcomes.put(option.condition().identity(), enabled);
             if (enabled) {
                 assumptions.add(option.condition());
             }
@@ -182,6 +191,10 @@ public final class SimulationScenarioPlanner {
                 }
                 String key = ConditionIdentity.of(node).key();
                 collected.putIfAbsent(key, new ConditionOption(key, node));
+                if (node.semantics() instanceof ConditionSemantics.Controlled controlled && controlled.explicit()) {
+                    String outside = ConditionOption.negativeId(key);
+                    collected.putIfAbsent(outside, new ConditionOption(outside, node));
+                }
             });
         }
     }

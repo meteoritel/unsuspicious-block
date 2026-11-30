@@ -166,7 +166,7 @@ final class LootFunctionDescribeSupport {
         }
         var ops = LootFunctionDescriptions.conditionOps();
         if (ops != null) {
-            List<LootConditionInfo> conditions = LootParseUtil.parseConditions(entry, ops);
+            List<LootConditionInfo> conditions = LootFunctionDescriptions.parseConditions(entry);
             if (!conditions.isEmpty()) {
                 result = fnVariant("set_contents", "conditional", result,
                         join(Component.literal(", "), conditions.stream().map(LootConditionInfo::description).toList()));
@@ -745,7 +745,7 @@ final class LootFunctionDescribeSupport {
             return described;
         }
         try {
-            List<LootConditionInfo> conditions = LootParseUtil.parseConditions(source, ops);
+            List<LootConditionInfo> conditions = LootFunctionDescriptions.parseConditions(source);
             return conditions.isEmpty() ? described : described.withConditions(conditions);
         } catch (RuntimeException ignored) {
             return described.withMetadata(LootFunctionInfo.METADATA_ANALYSIS_INCOMPLETE, "conditions");

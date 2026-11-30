@@ -13,7 +13,7 @@ python tools/probes/run.py loot-injection --background --fixture `
   --expect tools/probes/loot_injection/joint-input.json
 ```
 
-默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物，在 `neoforge/build/probe-runs/` 创建新会话。可用 `--run-dir` 指定新的输出目录。用多个 `--mod` 或 `--mods-dir` 装载同一组附加模组。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
+默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物，在 `neoforge/build/probe-runs/` 创建新会话。可用 `--run-dir` 指定新的输出目录。用多个 `--mod` 或 `--mods-dir` 装载附加模组。用 `--include-table` 将表加入隔离世界的目录。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
 
 用 `--installed-server` 选择官方安装器准备的普通 NeoForge 服务端。探针使用该安装的 `libraries`，由本次会话持有世界和配置。含客户端断言的场景使用开发运行器。`--offline` 使用 Gradle 本地缓存，`--language zh_cn` 指定客户端语言。大型整合包可用 `--heap-gib` 固定配对试验的 JVM 最大堆。
 
@@ -22,6 +22,7 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `fixture.json` | `--fixture` | 加载期追加与替换、改名 GLM、同类实例参数、直接实现、条件禁用、Mixin 转换、真实抽取 |
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
 | `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
+| `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知追加、触发上界、基准值、结构部件条件及表级摘要 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 世界条件后的表范围与可空参数、未知列表变换、固定种子真实掉落 |
 | `sampling-budget.json` | `--fixture` | 随机权重同产物的精确概率、同表独立精确证据 |
 | `probability-cutover.json` | `--fixture`、Archaion 和 AAA Particles | 解锁前状态与请求权限、全精确及空表零抽样、局部抽样、幸运次数分布、真实抽取和客户端卡片 |

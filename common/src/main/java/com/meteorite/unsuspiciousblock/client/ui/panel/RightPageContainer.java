@@ -103,6 +103,10 @@ public final class RightPageContainer implements UiInputContainer {
         this.scenarioPanel.setOpenScenes(this::openSceneOverlay);
         this.scenarioDetailPanel = new ScenarioDetailPanel(layout, overlays);
         this.gridPanel = new ItemGridPanel(layout);
+        this.scenarioPanel.setOpenModifiers(() -> {
+            setActiveTab(Tab.SCENARIO);
+            scenarioDetailPanel.openModifiers();
+        });
         this.scenarioDetailPanel.setTargetNavigation(this::locateGridTarget, () -> setActiveTab(Tab.ARCHAEOLOGY));
         this.pageIndicator = new PageIndicator(layout);
         int pageCenterX = layout.rightPageX() + layout.rightPageWidth() / 2;

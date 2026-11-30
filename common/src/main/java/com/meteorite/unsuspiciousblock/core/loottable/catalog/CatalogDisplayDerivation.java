@@ -44,7 +44,7 @@ public final class CatalogDisplayDerivation {
                     && item.acquisitionPaths().stream().anyMatch(path ->
                             !path.luckImpossible() && (path.luckGate() == null
                                     || input.params().luck() >= path.luckGate().minLuck().orElse(Double.NEGATIVE_INFINITY)));
-            List<PathHint> hints = applicable || evidence instanceof Probability.Unknown
+            List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
             items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
@@ -67,7 +67,7 @@ public final class CatalogDisplayDerivation {
             var evidence = reading.children().get(id);
             boolean applicable = scenario.applicableChildTables().contains(id)
                     && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(conditions, enabled);
-            List<PathHint> hints = applicable || evidence instanceof Probability.Unknown
+            List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsForChildEntry(
                             childTableConditions(raw, id),
@@ -78,7 +78,7 @@ public final class CatalogDisplayDerivation {
         Map<String, Probability> groups = new LinkedHashMap<>();
         raw.sourceGroups().keySet().forEach(source -> groups.put(source, display(reading.groups().get(source), List.of())));
         return new TableDefinition(raw.id(), raw.displayName(), raw.type(), items,
-                status, raw.childTables(), childProbabilities, reading.possibleUnlisted(), groups);
+                status, raw.childTables(), childProbabilities, reading.possibleUnlisted(), groups, raw.modifierNotices());
     }
 
     private static Probability display(Probability.Evidence evidence, List<PathHint> hints) {

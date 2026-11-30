@@ -21,8 +21,11 @@ public final class JournalProbability {
     private static final int SIGNIFICANT_DIGITS = 3;
 
     /** 区间按上界、下界比较，同为零时抽样零命中排在可证零之前。 */
-    public static final Comparator<Probability> ORDER = Comparator.comparingDouble(Probability::upperBound)
-            .thenComparingDouble(Probability::lowerBound).thenComparing(Probability::isZeroHit).reversed();
+    public static final Comparator<Probability> ORDER = Comparator
+            .comparingInt((Probability value) -> value.upperBound() >= 0 ? 2 : value instanceof Probability.Baseline ? 1 : 0)
+            .thenComparingDouble(value -> value instanceof Probability.Baseline baseline ? baseline.upper() : value.upperBound())
+            .thenComparingDouble(value -> value instanceof Probability.Baseline baseline ? baseline.lower() : value.lowerBound())
+            .thenComparing(Probability::isZeroHit).reversed();
 
     /** Tooltip 所描述的抽取口径。 */
     public enum Scope {
@@ -42,8 +45,10 @@ public final class JournalProbability {
     public static Component card(Probability probability) {
         return switch (probability) {
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
-            case Probability.Interval interval -> Component.literal(percent(interval.lower(), RoundingMode.FLOOR)
-                    + "–" + percent(interval.upper(), RoundingMode.CEILING));
+            case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
+            case Probability.Baseline baseline -> text("probability_baseline",
+                    baseline.lower() == baseline.upper() ? percent(baseline.lower(), RoundingMode.HALF_UP)
+                            : range(baseline.lower(), baseline.upper()));
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
@@ -58,6 +63,7 @@ public final class JournalProbability {
         return switch (probability) {
             case Probability.Exact ignored -> JournalTextColors.PROB_DEFAULT;
             case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
+            case Probability.Baseline ignored -> JournalTextColors.PROB_RUNTIME;
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? JournalTextColors.PROB_UNKNOWN
                     : JournalTextColors.PROB_PROBABILISTIC;
@@ -72,6 +78,7 @@ public final class JournalProbability {
         return switch (probability) {
             case Probability.Exact ignored -> text.withStyle(TooltipBuilder.TITLE);
             case Probability.Interval ignored -> text.withStyle(TooltipBuilder.NAME);
+            case Probability.Baseline ignored -> text.withStyle(TooltipBuilder.NAME);
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text.withStyle(TooltipBuilder.LABEL)
                     : text.withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
@@ -93,6 +100,10 @@ public final class JournalProbability {
                 } else if (advanced) {
                     spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
                 }
+            }
+            case Probability.Baseline baseline -> {
+                spec.line(text("probability_baseline_hint"), TooltipBuilder.HINT);
+                if (advanced) spec.line(advancedReason(baseline.reason()), TooltipBuilder.HINT);
             }
             case Probability.Sampled sampled -> {
                 if (sampled.hits() == 0) {
@@ -130,6 +141,10 @@ public final class JournalProbability {
             case BUDGET_EXHAUSTED -> "unknown_reason.budget_exhausted";
             case WORLD_FACT -> "unknown_reason.world_fact";
         });
+    }
+
+    private static String range(double lower, double upper) {
+        return percent(lower, RoundingMode.FLOOR) + "–" + percent(upper, RoundingMode.CEILING);
     }
 
     private static String percent(double value, RoundingMode rounding) {

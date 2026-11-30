@@ -11,7 +11,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -130,7 +129,7 @@ final class LootProbabilitySimulationJob {
         var compiler = new LootProgramCompiler(this.level, profile, host, tables, rules);
         LootProgram program = compiler.compile(this.tableId);
         this.diagnostics = program.modifiers().stream().filter(rule -> rule.paths().stream()
-                        .anyMatch(path -> !path.gate().known() || path.operation() == Operation.UNKNOWN))
+                        .anyMatch(path -> !path.gate().known() || path.operation().opaque()))
                 .map(rule -> rule.id().toString()).collect(Collectors.joining("|"));
         if (this.diagnostics.isEmpty()) this.diagnostics = "compiled";
         else this.diagnostics = "unsupported=" + this.diagnostics;
@@ -169,13 +168,13 @@ final class LootProbabilitySimulationJob {
                 enabled, this.catalogView, rawTable.sourceGroups().keySet());
         var result = evaluator.evaluate(program);
         Map<String, Evidence> items = new LinkedHashMap<>();
-        signatures.keySet().forEach(key -> items.put(key, value(result.item(key))));
-        discovered.entrySet().removeIf(entry -> result.item(entry.getKey()).upper() == 0);
-        discovered.keySet().forEach(key -> items.put(key, value(result.item(key))));
+        signatures.keySet().forEach(key -> items.put(key, result.item(key)));
+        discovered.entrySet().removeIf(entry -> !result.possibleItem(entry.getKey()));
+        discovered.keySet().forEach(key -> items.put(key, result.item(key)));
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
-        rawTable.childTables().forEach(child -> children.put(child, value(result.child(child))));
+        rawTable.childTables().forEach(child -> children.put(child, result.child(child)));
         Map<String, Evidence> groups = new LinkedHashMap<>();
-        rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, value(result.group(source))));
+        rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, result.group(source)));
         Set<String> direct = new HashSet<>();
         Map<String, List<ResourceLocation>> sources = new LinkedHashMap<>();
         Map<String, List<String>> inlineSources = new LinkedHashMap<>();
@@ -275,14 +274,6 @@ final class LootProbabilitySimulationJob {
         Map<String, Evidence> groups = new LinkedHashMap<>();
         this.rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, UNKNOWN));
         return new SimulationMeasurement(items, children, groups, Map.of(), Set.of(), Map.of(), Map.of(), true);
-    }
-
-    private static Evidence value(LootProgramEvaluator.Bounds bounds) {
-        double lower = LootProbabilityMath.clamp(bounds.lower());
-        double upper = LootProbabilityMath.clamp(Math.max(lower, bounds.upper()));
-        if (lower == upper) return new Probability.Exact(lower);
-        if (lower == 0 && upper == 1) return Probability.unknown(bounds.reason());
-        return new Probability.Interval(lower, upper, bounds.reason());
     }
 
     void cancel() {

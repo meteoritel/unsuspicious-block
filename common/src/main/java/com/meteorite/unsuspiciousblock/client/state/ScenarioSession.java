@@ -37,6 +37,7 @@ import java.util.function.LongSupplier;
 
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 
 /**
  * 当前条件勾选、计算状态和结果按输入隔离；晚到答复只入缓存，不改玩家的新选择。
@@ -337,7 +338,7 @@ public final class ScenarioSession {
         Set<String> next = new LinkedHashSet<>(current.conditions());
         if (!next.add(conditionId)) {
             next.remove(conditionId);
-        }
+        } else next.remove(ConditionOption.oppositeId(conditionId));
         select(table, List.copyOf(next), current.params());
     }
 

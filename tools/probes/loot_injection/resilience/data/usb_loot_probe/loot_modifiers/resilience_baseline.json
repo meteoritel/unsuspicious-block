@@ -1,0 +1,10 @@
+{
+  "type": "usb_loot_probe:unknown_rewrite",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/resilience_baseline"
+    }
+  ],
+  "item": "minecraft:emerald"
+}

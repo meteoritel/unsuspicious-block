@@ -6,7 +6,7 @@ import java.util.Objects;
 /** 一次完整抽取至少产出一次的概率，以及目录中的条件提示。 */
 public sealed interface Probability {
     /** 可随已完成输入缓存的求值证据。 */
-    sealed interface Evidence extends Probability permits Exact, Interval, Sampled, Unknown {}
+    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Unknown {}
 
     /** 当前输入下由生效规则确定的数值。 */
     record Exact(double fraction) implements Evidence {
@@ -21,6 +21,18 @@ public sealed interface Probability {
             requireFraction(lower);
             requireFraction(upper);
             if (lower >= upper) throw new IllegalArgumentException("概率区间下界必须小于上界");
+            Objects.requireNonNull(reason);
+        }
+    }
+
+    /** 跳过无上界破坏性规则后的数值，实际概率边界仍未知。 */
+    record Baseline(double lower, double upper, UnknownReason reason) implements Evidence {
+        public Baseline {
+            requireFraction(lower);
+            requireFraction(upper);
+            if (lower > upper || upper == 0 || lower == 0 && upper == 1) {
+                throw new IllegalArgumentException("无效的基准概率");
+            }
             Objects.requireNonNull(reason);
         }
     }
@@ -74,6 +86,7 @@ public sealed interface Probability {
             case Sampled sampled -> sampled.fraction();
             case Interval interval -> interval.lower();
             case Unknown ignored -> -1;
+            case Baseline ignored -> -1;
             case NeedsCondition ignored -> -1;
         };
     }

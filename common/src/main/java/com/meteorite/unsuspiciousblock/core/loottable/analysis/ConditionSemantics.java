@@ -20,7 +20,7 @@ public sealed interface ConditionSemantics {
     /**
      * 环境真值由签发条件身份和输入中的勾选集合决定。
      */
-    record Controlled() implements ConditionSemantics {
+    record Controlled(boolean explicit) implements ConditionSemantics {
     }
 
     /**

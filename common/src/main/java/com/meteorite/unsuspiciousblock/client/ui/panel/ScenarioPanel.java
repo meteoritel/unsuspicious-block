@@ -2,7 +2,9 @@ package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
+import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
@@ -39,6 +41,7 @@ public final class ScenarioPanel implements UiInputContainer {
     private ResourceLocation table;
     @Nullable
     private Runnable openConditions;
+    private UiAction openModifiers;
     @Nullable
     private Font measuredFont;
     private String headerKey = "";
@@ -69,6 +72,11 @@ public final class ScenarioPanel implements UiInputContainer {
         openConditions = value;
     }
 
+    /** 绑定当前表的修改器说明入口。 */
+    public void setOpenModifiers(UiAction action) {
+        openModifiers = action;
+    }
+
     private void sync(Font font) {
         if (table != null) {
             JournalClientConnection.scenario().ensureCacheQuery(table);
@@ -96,7 +104,20 @@ public final class ScenarioPanel implements UiInputContainer {
         int x = layout.rightPageX() + 4;
         int y = layout.rightPageY() + 6;
         int width = layout.rightPageWidth() - 8;
-        UiControl scene = place("scene", x, y + 6, width - 60);
+        var modifiers = structure.modifierNotices();
+        int noticeWidth = modifiers.isEmpty() ? 0 : 18;
+        if (!modifiers.isEmpty()) {
+            UiControl notice = place("modifiers", x + width - 60 - noticeWidth, y + 6, 16);
+            notice.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
+            List<Component> sources = modifiers.notices().stream().map(ModifierNotice::source).distinct().toList();
+            List<Component> tip = new ArrayList<>();
+            tip.add(text("modifiers.heading").copy().withStyle(TooltipBuilder.TITLE));
+            sources.forEach(source -> tip.add(source.copy().withStyle(TooltipBuilder.LABEL)));
+            if (modifiers.omitted() > 0) tip.add(text("modifiers.omitted", modifiers.omitted()));
+            notice.configure(font, Component.empty(), UiTextScheme.PARCHMENT.title(), UiAtlas.icon(UiAtlas.Icon.HELP), List.copyOf(tip), openModifiers);
+            notice.setAccessibleName(text("modifiers.heading"));
+        }
+        UiControl scene = place("scene", x, y + 6, width - 60 - noticeWidth);
         scene.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
         Component summary = ScenarioLabel.selectionSummary(structure.options(), choice.conditions());
         scene.configure(font, summary, UiTextScheme.PARCHMENT.title(),

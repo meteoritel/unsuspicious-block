@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonObject;
 import com.mojang.logging.LogUtils;
 import com.mojang.serialization.DynamicOps;
@@ -49,7 +50,8 @@ public final class LootParseUtil {
      * 从 JSON 对象中解析 conditions 数组，返回可读的条件信息列表。
      * 解析失败的条件记一条告警并降级为 fallback 描述，不中断整张表的解析。
      */
-    public static List<LootConditionInfo> parseConditions(JsonObject object, DynamicOps<JsonElement> lootOps) {
+    public static List<LootConditionInfo> parseConditions(JsonObject object, DynamicOps<JsonElement> lootOps,
+                                                          LootConditionDescriptions descriptions) {
         if (!object.has("conditions") || !object.get("conditions").isJsonArray()) {
             return List.of();
         }
@@ -71,7 +73,7 @@ public final class LootParseUtil {
         for (JsonElement element : object.getAsJsonArray("conditions")) {
             LootItemCondition condition = parsedConditions.get(parsedIndex++);
             if (condition != null) {
-                conditions.addAll(LootConditionHandlers.analyzeAll(List.of(condition), lootOps));
+                conditions.addAll(LootConditionHandlers.analyzeAll(List.of(condition), lootOps, descriptions));
             } else {
                 conditions.add(LootConditionHandlers.unreadable(
                         LootConditionHandlers.fallbackInfo(extractTypeId(element, "condition"))));

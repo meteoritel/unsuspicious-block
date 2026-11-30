@@ -55,10 +55,11 @@ Probe.catalogView = function(table) {
     var items = [], iterator = entry.items().iterator();
     var Unknown = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Unknown');
     var Exact = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
+    var Baseline = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Baseline');
     while (iterator.hasNext()) {
         var item = iterator.next(), probability = item.probability();
         var kind = probability instanceof Unknown ? String(probability.reason())
-                : probability instanceof Exact ? 'EXACT' : String(probability);
+                : probability instanceof Exact ? 'EXACT' : probability instanceof Baseline ? 'BASELINE' : String(probability);
         var view = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
         items.push({id: String(item.id()), state: kind, card: String(view.card(probability).getString())});
     }
@@ -82,7 +83,11 @@ Probe.catalogView = function(table) {
         children.push({target: String(child.tableId()), conditions: conditions,
                        lower: Number(child.probability().lowerBound()), upper: Number(child.probability().upperBound())});
     });
-    return {ready: state.isReadingReady(), generation: Number(dto.options().generation()),
+    var notices = [];
+    dto.modifierNotices().notices().forEach(function (notice) {
+        notices.push({id: String(notice.id()), impact: String(notice.impact()), source: String(notice.source().getString())});
+    });
+    return {notices: notices, ready: state.isReadingReady(), generation: Number(dto.options().generation()),
             measured: String(entry.evaluationStatus()), shared: String(dto.evaluationStatus()), items: items,
             branches: branches, children: children,
             fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: this.journalMirror().totals().count()};

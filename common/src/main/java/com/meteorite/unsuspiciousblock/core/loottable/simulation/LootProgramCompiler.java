@@ -106,7 +106,11 @@ final class LootProgramCompiler {
                 this.queriedTable = id;
                 Gate gate = outer.and(all(path.conditions()));
                 for (var test : path.parameters()) gate = gate.and(host.test(test));
-                if (!independent) gate = gate.and(Gate.probability(path.chance()));
+                if (!independent) {
+                    var trigger = path.trigger() == LootModifierRule.Trigger.INDEPENDENT
+                            ? Gate.probability(path.chance()) : new Gate(path.chance(), UnknownReason.WORLD_FACT);
+                    gate = gate.and(trigger);
+                }
                 if (gate.chance() == 0 || path.chance() == 0) continue;
                 if (operation == Operation.APPEND_FRESH_RAW_TABLE) this.queriedTable = initialQuery;
                 LootProgram.Call child = path.child() == null ? null
@@ -331,7 +335,7 @@ final class LootProgramCompiler {
             if (result != null) return result ? Gate.ALWAYS : Gate.NEVER;
             return new Gate(1, UnknownReason.WORLD_FACT);
         }
-        return Gate.OPAQUE;
+        return this.rules.worldFact(condition) ? new Gate(1, UnknownReason.WORLD_FACT) : Gate.OPAQUE;
     }
 
     private void checkBudget(int depth) {

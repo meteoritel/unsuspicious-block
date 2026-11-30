@@ -79,11 +79,11 @@ public final class PlayerStateProbe {
                     ? LoadedLootLocation.test(player.serverLevel(), player.position(), check)
                     : readCondition(info, type, context);
             if (value == null) {
-                if (previousEnabled.contains(option.id())) {
+                if (!(source instanceof LocationCheck) && previousEnabled.contains(option.id())) {
                     desired.add(option.id());
                 }
                 notes.add(note("probe_missing", info.description()));
-            } else if (value) {
+            } else if (value != option.inverted()) {
                 desired.add(option.id());
             }
         }

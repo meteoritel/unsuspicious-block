@@ -86,7 +86,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                     boolean checked = draftConditions.contains(option.id());
                     UiAtlas.icon(checked ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED)
                             .render(graphics, row.x() + 4, row.y() + (row.height() - UiAtlas.ICON_SIZE) / 2);
-                    Component label = ScenarioLabel.shortConditionLabel(option.condition());
+                    Component label = ScenarioLabel.optionLabel(option);
                     String clipped = rowFont.plainSubstrByWidth(label.getString(), Math.max(0, row.width() - 22));
                     int textColor = checked ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
                     graphics.drawString(rowFont, clipped, row.x() + 18,
@@ -136,7 +136,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private void toggle(ConditionOption option) {
         if (!draftConditions.add(option.id())) {
             draftConditions.remove(option.id());
-        }
+        } else draftConditions.remove(ConditionOption.oppositeId(option.id()));
     }
 
     private void submitDraft(Function<ScenarioSession.Draft, ScenarioSession.CommitResult> submit) {

@@ -34,7 +34,7 @@ public final class LootTableCatalog {
                                   List<ItemDefinition> items, EvaluationStatus evaluationStatus,
                                   List<ResourceLocation> childTables,
                                   List<ChildTableProbability> childTableProbabilities, boolean possibleUnlisted,
-                                  Map<String, Probability> sourceGroups) {
+                                  Map<String, Probability> sourceGroups, ModifierNotice.Summary modifierNotices) {
         public TableDefinition {
             items = List.copyOf(items);
             childTables = List.copyOf(childTables);
@@ -42,19 +42,6 @@ public final class LootTableCatalog {
             sourceGroups = Map.copyOf(sourceGroups);
         }
 
-
-        public TableDefinition(ResourceLocation id, Component displayName, String type,
-                               List<ItemDefinition> items, EvaluationStatus evaluationStatus,
-                               List<ResourceLocation> childTables, List<ChildTableProbability> childTableProbabilities) {
-            this(id, displayName, type, items, evaluationStatus, childTables, childTableProbabilities, false, Map.of());
-        }
-
-        public TableDefinition(ResourceLocation id, Component displayName, String type,
-                               List<ItemDefinition> items, EvaluationStatus evaluationStatus,
-                               List<ResourceLocation> childTables) {
-            this(id, displayName, type, items, evaluationStatus, childTables,
-                    childTables.stream().map(ChildTableProbability::pending).toList());
-        }
 
         /**
          * 保留静态候选、路径和条件，使用指定原因表达缺少测量的条目。
@@ -71,7 +58,7 @@ public final class LootTableCatalog {
             Map<String, Probability> groups = new LinkedHashMap<>();
             this.sourceGroups.keySet().forEach(source -> groups.put(source, unknown));
             return new TableDefinition(this.id, this.displayName, this.type, items, status, this.childTables, children,
-                    this.possibleUnlisted, groups);
+                    this.possibleUnlisted, groups, this.modifierNotices);
         }
     }
 
@@ -114,7 +101,8 @@ public final class LootTableCatalog {
                                       LootConditionHandler.UncertaintyLevel functionUncertainty,
                                       boolean luckAffected,
                                       @Nullable LuckGate luckGate, List<LuckSpec> luckRequirements,
-                                      List<LootFunctionInfo> functions, @Nullable String inlineSource) {
+                                      List<LootFunctionInfo> functions, @Nullable String inlineSource,
+                                      boolean countsForCompletion) {
         public LootAcquisitionPath {
             entryConditions = List.copyOf(entryConditions);
             inheritedConditions = List.copyOf(inheritedConditions);
@@ -132,7 +120,7 @@ public final class LootTableCatalog {
                                    boolean luckAffected, @Nullable LuckGate luckGate,
                                    List<LuckSpec> luckRequirements) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of(), null);
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of(), null, true);
         }
 
         // 完整数值约束只在服务端保留；网络读模型不参与证明。
@@ -143,7 +131,7 @@ public final class LootTableCatalog {
                                    LootConditionHandler.UncertaintyLevel functionUncertainty,
                                    boolean luckAffected, @Nullable LuckGate luckGate) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, List.of(), List.of(), null);
+                    functionUncertainty, luckAffected, luckGate, List.of(), List.of(), null, true);
         }
 
         /** 未经投影器分析的路径保守标记；仅在条目签名近似时使用该兜底。 */
@@ -178,7 +166,13 @@ public final class LootTableCatalog {
         /** 保留获取路径并附加内联来源。 */
         public LootAcquisitionPath withInlineSource(@Nullable String source) {
             return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, source);
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, source, countsForCompletion);
+        }
+
+        /** 为声明注入设置此获取路径的完成度资格。 */
+        public LootAcquisitionPath withCompletion(boolean counts) {
+            return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, inlineSource, counts);
         }
 
         /** 该路径是否被静态证明在任何可表示的幸运下都拿不到。 */

@@ -26,7 +26,13 @@ public final class NeoForgeLootProbabilityRules {
     /** 按 NeoForge 管理器实际遍历的顺序读取规则。 */
     public static List<LootModifierRule> capture(MinecraftServer server) {
         List<LootModifierRule> rules = new ArrayList<>();
+        var declarations = new NeoForgeLootRuleDeclarations(server);
         active().forEach((id, modifier) -> {
+            var declaration = declarations.bind(id, modifier);
+            if (declaration != null) {
+                rules.add(declaration);
+                return;
+            }
             LootModifierRule builtIn = builtInRule(server, id, modifier);
             if (builtIn != null) {
                 rules.add(builtIn);

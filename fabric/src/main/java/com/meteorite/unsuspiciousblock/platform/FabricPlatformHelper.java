@@ -34,10 +34,10 @@ public class FabricPlatformHelper implements IPlatformHelper {
     }
 
     private static LootModifierRule archaeologyReplacement(ResourceLocation table, Item item, float chance) {
-        var path = new LootModifierRule.Path(List.of(), List.of(), Operation.REPLACE, chance, List.of(new ItemStack(item)),
-                null, null, List.of(), List.of(new TableTest(new TableIds(Set.of(table)), true)));
+        var path = LootModifierRule.Path.randomFloat(List.of(), List.of(), Operation.REPLACE, chance,
+                List.of(new ItemStack(item)), null, List.of(), List.of(new TableTest(new TableIds(Set.of(table)), true)));
         return new LootModifierRule(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "replace/" + table.getPath()),
-                List.of(), List.of(path));
+                List.of(), List.of(path), "built_in");
     }
 
     @Override

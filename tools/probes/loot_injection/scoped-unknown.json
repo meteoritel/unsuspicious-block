@@ -18,7 +18,7 @@
     "usb_loot_probe:archaeology/scope_effect": {
       "rules": [{"id": "usb_loot_probe:scope_recovery", "operation": "UNKNOWN"}],
       "itemIds": ["minecraft:stone"],
-      "evidence": {"minecraft:stone": {"kind": "Unknown", "reason": "UNSUPPORTED_EXECUTION"}}
+      "evidence": {"minecraft:stone": {"kind": "Baseline", "lower": 1, "upper": 1, "reason": "UNSUPPORTED_EXECUTION"}}
     }
   },
   "draws": {

@@ -73,7 +73,7 @@ public final class ScenarioLabel {
             for (ConditionOption option : options.conditions()) {
                 if (option.id().equals(target)) {
                     return ScenarioSession.text("conditions.summary_single",
-                            shortConditionLabel(option.condition()).getString());
+                            optionLabel(option).getString());
                 }
             }
         }
@@ -99,7 +99,7 @@ public final class ScenarioLabel {
                     continue;
                 }
                 spec.line(Component.literal("• ").withStyle(TooltipBuilder.POSITIVE)
-                        .append(plainShortLabel(option.condition()).copy().withStyle(TooltipBuilder.BODY)));
+                        .append(optionLabel(option).copy().withStyle(TooltipBuilder.BODY)));
             }
         }
 
@@ -155,6 +155,12 @@ public final class ScenarioLabel {
         spec.line(ScenarioSession.text(checked ? "conditions.click_uncheck" : "conditions.click_check"),
                 TooltipBuilder.HINT);
         return spec.build().lines();
+    }
+
+    /** 地点条件的两个选项对应位于部件内和外。 */
+    public static Component optionLabel(ConditionOption option) {
+        Component label = shortConditionLabel(option.condition());
+        return option.inverted() ? operator("op.not").append(label) : label;
     }
 
     public static Component symbol(String value) {
@@ -223,8 +229,8 @@ public final class ScenarioLabel {
                     ? "screen.unsuspiciousblock.archaeology_journal.simulation.short."
                     + contents.getKey().substring(CONDITION_PREFIX.length())
                     : "";
-            label = Component.translatable(Language.getInstance().has(shortKey)
-                    ? shortKey : contents.getKey(), values).setStyle(label.getStyle());
+            label = Component.translatableWithFallback(Language.getInstance().has(shortKey)
+                    ? shortKey : contents.getKey(), contents.getFallback(), values).setStyle(label.getStyle());
         }
         return label;
     }

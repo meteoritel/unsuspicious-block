@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.resources.ResourceLocation;
@@ -53,7 +54,8 @@ public final class CatalogQueryIndex {
     public static List<ItemDefinition> completionItems(Map<ResourceLocation, TableDefinition> tables,
                                                        ResourceLocation tableId) {
         return subtreeItems(tables, tableId, item -> item.origins().contains(LootOriginKind.STATIC)
-                || item.origins().contains(LootOriginKind.MOD_INTEGRATION));
+                || item.origins().contains(LootOriginKind.MOD_INTEGRATION)
+                        && item.acquisitionPaths().stream().anyMatch(LootAcquisitionPath::countsForCompletion));
     }
 
     private static List<ItemDefinition> subtreeItems(Map<ResourceLocation, TableDefinition> tables,

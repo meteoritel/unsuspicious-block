@@ -33,7 +33,7 @@ Unsuspicious Block 采用五层文档架构，严格区分面向读者、单一�
 | 玩家安装、配置与玩法 | [中文 README](../README.md) · [English README](../README_EN.md) · [玩家 Wiki](wiki/Home.md) | 面向最终用户 |
 | 查看或修改代码架构 | [开发导航](dev/README.md) | 子系统地图、代码包拓扑与代码修改入口 |
 | 查阅玩法设计与规则规格 | [猫族关系规格](design/cat-bond.md) · [猫国灵体规格](design/spirit-cat-npc.md) | 纯玩法机制与体验规则 |
-| 编写自定义数据包 | [笔记分类格式](api/journal-categories.md) | 笔记外部扩展契约 |
+| 编写自定义数据包 | [笔记分类格式](api/journal-categories.md) · [战利品规则声明](api/loot-rule-declarations.md) | 笔记外部扩展契约 |
 | 编写与审校文档风格 | [文档撰写风格指南](guides/style-documentation.md) | 信息阶梯、上下文指针与单一事实源 |
 | 编写与修改 Java 源码风格 | [代码风格规范](guides/style-code.md) | Java 21、多平台隔离、禁止全限定名与契约 |
 | 开发流程与构建验证 | [开发流程](guides/development.md) | 工作流、IDEA 检查与构建验证 |

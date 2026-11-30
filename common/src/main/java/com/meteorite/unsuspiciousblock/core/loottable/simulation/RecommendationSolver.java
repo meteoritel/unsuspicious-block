@@ -153,10 +153,13 @@ public final class RecommendationSolver {
     private static Supplier<Stream<Requirement>> requirements(List<LootConditionInfo> conditions, Budget budget) {
         ConditionTree.Algebra<Supplier<Stream<Requirement>>> algebra = new ConditionTree.Algebra<>() {
             public Supplier<Stream<Requirement>> leaf(LootConditionInfo node, boolean negated) {
-                Requirement requirement = node.semantics() instanceof ConditionSemantics.Controlled && ConditionIdentity.isStable(node)
-                        ? new Requirement(Map.of(node.identity().key(), !negated), List.of())
-                        : new Requirement(Map.of(), List.of(new Leaf(node, negated)));
-                return () -> Stream.of(requirement);
+                if (node.semantics() instanceof ConditionSemantics.Controlled controlled && ConditionIdentity.isStable(node)) {
+                    String key = node.identity().key();
+                    Map<String, Boolean> outcomes = controlled.explicit()
+                            ? Map.of(key, !negated, ConditionOption.negativeId(key), negated) : Map.of(key, !negated);
+                    return () -> Stream.of(new Requirement(outcomes, List.of()));
+                }
+                return () -> Stream.of(new Requirement(Map.of(), List.of(new Leaf(node, negated))));
             }
 
             public Supplier<Stream<Requirement>> identity(boolean conjunction) {

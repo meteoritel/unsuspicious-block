@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.network.chat.Component;
@@ -11,6 +12,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -31,7 +33,9 @@ public final class LootFunctionDescriptions {
      * 投影层在遍历函数链前用 {@link #withConditionOps} 安装它，analysis 层在解析内层条件时取用。
      * 运行时捕获路径**不**安装，内层条件保持为空——运行时对象本来就没有对应的静态 JSON。
      */
-    private static final ThreadLocal<DynamicOps<JsonElement>> CONDITION_OPS = new ThreadLocal<>();
+    private static final ThreadLocal<ConditionContext> CONDITION_OPS = new ThreadLocal<>();
+    private record ConditionContext(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {}
+
     private static final ThreadLocal<LootFunctionPreviewContext> PREVIEW_CONTEXT = new ThreadLocal<>();
     private static final ThreadLocal<Integer> PREVIEW_DEPTH = ThreadLocal.withInitial(() -> 0);
     private static final ThreadLocal<Integer> PREVIEW_NODES = ThreadLocal.withInitial(() -> 0);
@@ -109,9 +113,9 @@ public final class LootFunctionDescriptions {
     }
 
     // 在给定 ops 下执行一段描述工作；退出时恢复外层上下文，异常路径也不泄漏
-    public static <T> T withConditionOps(DynamicOps<JsonElement> ops, Supplier<T> action) {
-        DynamicOps<JsonElement> previous = CONDITION_OPS.get();
-        CONDITION_OPS.set(ops);
+    public static <T> T withConditionOps(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions, Supplier<T> action) {
+        ConditionContext previous = CONDITION_OPS.get();
+        CONDITION_OPS.set(new ConditionContext(ops, descriptions));
         try {
             return action.get();
         } finally {
@@ -126,7 +130,13 @@ public final class LootFunctionDescriptions {
     /** 当前描述上下文的条件解析 ops；{@code null} 表示不在静态描述期（例如运行时捕获）。 */
     @Nullable
     public static DynamicOps<JsonElement> conditionOps() {
-        return CONDITION_OPS.get();
+        var context = CONDITION_OPS.get();
+        return context == null ? null : context.ops();
+    }
+
+    static List<LootConditionInfo> parseConditions(JsonObject source) {
+        var context = CONDITION_OPS.get();
+        return LootParseUtil.parseConditions(source, context.ops(), context.descriptions());
     }
 
     /**

@@ -18,6 +18,13 @@ import java.util.Optional;
 public final class LoadedLootLocation {
     private LoadedLootLocation() {}
 
+    /** 以原版 LocationCheck 表达零偏移的结构部件检查。 */
+    public static LocationCheck structurePieceCondition(HolderSet<Structure> structures) {
+        var predicate = new LocationPredicate(Optional.empty(), Optional.empty(), Optional.of(structures),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
+        return new LocationCheck(Optional.of(predicate), BlockPos.ZERO);
+    }
+
     /** 在服务端线程读取地点条件。依赖还未加载或含方块实体 NBT 时返回 null。 */
     public static @Nullable Boolean test(ServerLevel level, Vec3 origin, LocationCheck check) {
         if (check.predicate().isEmpty()) return true;

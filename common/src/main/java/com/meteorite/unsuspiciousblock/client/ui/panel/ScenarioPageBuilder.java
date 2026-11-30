@@ -26,7 +26,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -115,6 +115,43 @@ final class ScenarioPageBuilder {
         Set<String> enabledSet = Set.copyOf(enabledConditions);
         List<UiNode> content = new ArrayList<>();
 
+        var modifiers = structure.modifierNotices();
+        if (!modifiers.isEmpty()) {
+            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("modifiers.heading"), List.of(), List.of()));
+            for (var notice : modifiers.notices()) {
+                int parent = content.size();
+                Component impact = text(switch (notice.impact()) {
+                    case ADD -> "modifiers.add";
+                    case REMOVE -> "modifiers.remove";
+                    case REPLACE -> "modifiers.replace";
+                    case MAY_CHANGE -> "modifiers.may_change";
+                }, notice.source());
+                if (notice.worldDependent() && notice.conditions().isEmpty()) {
+                    impact = impact.copy().append(" · ").append(text("modifiers.world_fact"));
+                }
+                List<Component> tip = JournalTooltipSpec.showAdvancedIds()
+                        ? List.of(Component.literal(notice.id().toString()), Component.literal(notice.diagnostic()))
+                        : List.of();
+                content.add(new UiNode.Row(6, UiNode.NO_PARENT, impact, UiTextScheme.PARCHMENT.body(),
+                        List.of(), tip, null, null));
+                for (var condition : notice.conditions()) {
+                    String previousDrop = condition.metadata().get("previous_drop_item");
+                    if (previousDrop != null && structure.items().stream().noneMatch(item ->
+                            item.id().toString().equals(previousDrop) && snapshot.target("item", item.signature().toStoredKey()).visible())) {
+                        content.add(new UiNode.Row(ITEM_INDENT, parent, text("modifiers.previous_loot"),
+                                UiTextScheme.PARCHMENT.body(), List.of(), List.of(), null, null));
+                        continue;
+                    }
+                    addScenarioCondition(content, condition, enabledSet, params, ITEM_INDENT, parent, null, toggleCondition);
+                }
+            }
+            if (modifiers.omitted() > 0) {
+                content.add(new UiNode.Row(6, UiNode.NO_PARENT, text("modifiers.omitted", modifiers.omitted()),
+                        UiTextScheme.PARCHMENT.body(), List.of(), List.of(), null, null));
+            }
+            content.add(new UiNode.Gap(6));
+        }
+
         if (!notes.isEmpty()) {
             List<Component> dismissTip = List.of(text("notes.dismiss").withStyle(TooltipBuilder.BODY));
             content.add(new UiNode.Row(4, UiNode.NO_PARENT,
@@ -145,7 +182,7 @@ final class ScenarioPageBuilder {
                 boolean checked = enabledSet.contains(option.id());
                 UiIcon box = UiAtlas.icon(checked ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
                 int labelColor = checked ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
-                Component label = ScenarioLabel.shortConditionLabel(option.condition()).copy()
+                Component label = ScenarioLabel.optionLabel(option).copy()
                         .withStyle(style -> style.withColor(labelColor));
                 List<Component> tooltip = ScenarioLabel.conditionTooltipLines(option.condition(), checked);
                 UiAction action = () -> toggleCondition.accept(option.id());
@@ -458,7 +495,7 @@ final class ScenarioPageBuilder {
                                              @Nullable Object payload,
                                              Consumer<String> toggleCondition) {
         if (ConditionTree.kind(condition) == ConditionTree.Kind.LEAF
-                && SimulationScenarioPlanner.isScenarioControlled(condition.conditionType())
+                && condition.semantics() instanceof ConditionSemantics.Controlled controlled && !controlled.explicit()
                 && ConditionIdentity.isStable(condition)) {
             String key = condition.identity().key();
             boolean met = enabledSet.contains(key);

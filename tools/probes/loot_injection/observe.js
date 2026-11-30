@@ -52,6 +52,21 @@ Probe.lootInjection = function (tableId) {
         var model = 'com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$';
         var Exact = Probe.type(model + 'Exact'), Interval = Probe.type(model + 'Interval');
         var Sampled = Probe.type(model + 'Sampled'), Unknown = Probe.type(model + 'Unknown');
+        var Baseline = Probe.type(model + 'Baseline');
+        result.notices = [];
+        result.possibleUnlisted = Boolean(table.possibleUnlisted());
+        table.modifierNotices().notices().forEach(function (notice) {
+            result.notices.push({id: String(notice.id()), impact: String(notice.impact()),
+                worldDependent: Boolean(notice.worldDependent()), diagnostic: String(notice.diagnostic()),
+                conditions: Number(notice.conditions().size())});
+        });
+        result.completionItems = [];
+        catalog.completionItems(id).forEach(function (entry) { result.completionItems.push(String(entry.id())); });
+        result.completionItems.sort();
+        result.options = [];
+        if (context !== null) context.constraints().conditions().forEach(function (option) {
+            result.options.push({id: String(option.id()), type: String(option.condition().conditionType())});
+        });
         table.items().forEach(function (entry) {
             var item = String(entry.id()), probability = entry.probability();
             result.items[item] = describe(probability);
@@ -59,6 +74,7 @@ Probe.lootInjection = function (tableId) {
                 result.evidence[item] = {kind: 'Sampled', hits: Number(probability.hits()), draws: Number(probability.draws())};
             } else if (probability instanceof Exact) result.evidence[item] = {kind: 'Exact'};
             else if (probability instanceof Interval) result.evidence[item] = {kind: 'Interval', reason: String(probability.reason())};
+            else if (probability instanceof Baseline) result.evidence[item] = {kind: 'Baseline', lower: Number(probability.lower()), upper: Number(probability.upper()), reason: String(probability.reason())};
             else if (probability instanceof Unknown) result.evidence[item] = {kind: 'Unknown', reason: String(probability.reason())};
             else result.evidence[item] = {kind: 'NeedsCondition'};
         });

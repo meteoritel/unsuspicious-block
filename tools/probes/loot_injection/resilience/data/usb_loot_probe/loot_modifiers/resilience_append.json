@@ -1,0 +1,10 @@
+{
+  "type": "usb_loot_probe:unknown_append",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/resilience_append"
+    }
+  ],
+  "item": "minecraft:emerald"
+}
