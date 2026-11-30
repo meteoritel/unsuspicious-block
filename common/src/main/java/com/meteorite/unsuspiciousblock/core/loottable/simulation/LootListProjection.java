@@ -118,7 +118,7 @@ final class LootListProjection {
             }
             case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE, APPEND_SPLIT_TABLE ->
                     added == 0 ? 0 : added * (passes - passingAndPresent);
-            case CONDITIONAL_APPEND, CONDITIONAL_REPLACE, UNKNOWN_APPEND, OPAQUE_APPEND, UNKNOWN, REMOVE_ITEM -> Double.NaN;
+            case UNKNOWN, REMOVE_ITEM -> Double.NaN;
         };
     }
 

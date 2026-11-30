@@ -111,18 +111,10 @@ final class LootProgramEvaluator {
             UnknownReason reason = gate.known() ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason();
             return old.replaceItems(new Vector(Map.of(), Bounds.unknown(reason), Bounds.ZERO), gate, false);
         }
-        if (rule.operation() == LootModifierRule.Operation.OPAQUE_APPEND) {
-            UnknownReason reason = gate.known() ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason();
-            var change = new Vector(Map.of(), Bounds.unknown(reason), Bounds.ZERO);
-            return old.unionConservative(change.scale(gate.chance()));
-        }
         Vector extra = generated(rule);
         return switch (rule.operation()) {
             case REPLACE -> old.replaceItems(extra, gate, false);
-            case CONDITIONAL_REPLACE -> old.replaceItems(extra.possible(gate.reason()), gate, false);
             case REPLACE_NONEMPTY_RAW_TABLE -> old.replaceItems(extra, gate, true);
-            case CONDITIONAL_APPEND, UNKNOWN_APPEND -> old.unionConservative(extra.possible(gate.reason())
-                    .scale(gate.chance()));
             default -> gate.known() ? old.union(extra.scale(gate.chance()))
                     : old.unionConservative(extra.possible(gate.reason()).scale(gate.chance()));
         };

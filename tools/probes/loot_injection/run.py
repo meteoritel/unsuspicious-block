@@ -73,6 +73,15 @@ def update_configuration(runtime, control, changes, previous):
     return results
 
 
+def rebuild_tables(runtime, control, command, tables, previous):
+    runtime.console.command(command)
+    first = next(iter(tables))
+    wait_for(lambda: control.evaluate(expression('lootInjection', first)),
+             lambda row: row['generation'] > previous, timeout=150)
+    control.evaluate(expression('lootInjectionUnlock', list(tables)))
+    return observe(control, tables)
+
+
 def observe_client(runtime, expected, result):
     client = runtime.start('client')
     client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
@@ -83,7 +92,8 @@ def observe_client(runtime, expected, result):
                                 f'execute as UsbProbe run usb journal unlock items {table}')
     wait_for(lambda: client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
              lambda name: 'archaeology_journal' in name)
-    record = dict(name='loot-injection-ui', phase='assert', actions=[], assertions=[], screenshots=[])
+    result['screenshots'] = []
+    record = dict(name='loot-injection-ui', phase='assert', actions=[], assertions=[], screenshots=result['screenshots'])
     case = Case(runtime, record)
     case.action('client', 'Probe.openJournal()')
     wait_for(lambda: client.evaluate('Probe.ready()'),
@@ -95,13 +105,14 @@ def observe_client(runtime, expected, result):
         view['items'] = {item['id']: item for item in view['items']}
         observations[table] = view
         if 'search' in wanted:
-            case.click('journal/search-toggle')
+            layout = case.stable_layout()
+            if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
+                case.click('journal/search-toggle')
             case.click('journal/search')
             case.action('client', expression('replaceText', wanted['search']))
             case.click(f'table/{table}')
             case.click('journal/tab/archaeology')
             case.screenshot('loot-' + table.replace(':', '-').replace('/', '-'))
-    result['screenshots'] = record['screenshots']
 
 
 def profile(runtime, control, tables, seconds):
@@ -231,6 +242,9 @@ def parse(argv):
     parser.add_argument('--datapack', action='append', type=Path, default=[])
     parser.add_argument('--server-config', type=Path)
     parser.add_argument('--world', type=Path)
+    parser.add_argument('--probability-cache', type=Path, help='将旧概率缓存复制到隔离世界')
+    parser.add_argument('--record-draws', action='store_true', help='记录观察表的固定种子掉落')
+    parser.add_argument('--rebuild-tables', action='store_true', help='观察数据包重载与手动重建后的目录')
     parser.add_argument('--installed-server', type=Path)
     parser.add_argument('--spark-seconds', type=int)
     parser.add_argument('--spark-cold', action='store_true')
@@ -279,6 +293,7 @@ def main(argv=None):
         runtime.manifest['scenarioInputs'] = dict(
             world=str(args.world.resolve()) if args.world else None,
             serverConfig=str(args.server_config.resolve()) if args.server_config else None,
+            probabilityCache=str(args.probability_cache.resolve()) if args.probability_cache else None,
             datapacks=[str(source.resolve()) for source in args.datapack],
             assertions=str(args.expect.resolve()))
         server = runtime.directory / 'server'
@@ -294,6 +309,10 @@ def main(argv=None):
         if args.world:
             shutil.copytree(args.world, server / 'world', ignore=shutil.ignore_patterns('session.lock',
                             'unsuspiciousblock_loot_probability.dat'))
+        if args.probability_cache:
+            data = server / 'world/data'
+            data.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(args.probability_cache, data / 'unsuspiciousblock_loot_probability.dat')
         for source in args.datapack:
             shutil.copytree(source, server / 'world/datapacks' / source.name)
         control = runtime.start('server', wait_for_tick=True)
@@ -327,9 +346,13 @@ def main(argv=None):
         if 'audit' in expected:
             rows = control.evaluate(expression('lootModifierAudit', {key: rule['type'] for key, rule in expected['audit'].items()}))
             result['audit'] = {row['id']: row for row in rows}
-        if 'draws' in expected:
-            result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in expected['draws']}
+        draw_tables = expected.get('draws', tables if args.record_draws else {})
+        if draw_tables:
+            result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in draw_tables}
         if 'worldDraws' in expected:
+            runtime.console.command('forceload add -16 -16 15 15')
+            wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
+            runtime.console.command('fill -1 99 -1 1 99 1 minecraft:barrier')
             result['worldDraws'] = {}
             for index, (table, wanted) in enumerate(expected['worldDraws'].items()):
                 runtime.console.command(
@@ -357,6 +380,14 @@ def main(argv=None):
                                                            max(row['generation'] for row in result['tables'].values()))
             if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
                 raise AssertionError('配置生效后的概率不匹配，见 result.json')
+        if args.rebuild_tables:
+            previous = max(row['generation'] for row in result['tables'].values())
+            for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
+                rows = rebuild_tables(runtime, control, command, tables, previous)
+                result[key] = rows
+                previous = max(row['generation'] for row in rows.values())
+                if not contains(rows, tables):
+                    raise AssertionError(f'{command} 后目录断言失败，见 result.json')
         if args.spark_seconds:
             result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
         if args.native_map:

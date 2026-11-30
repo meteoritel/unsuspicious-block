@@ -41,7 +41,9 @@ Probe.lootInjection = function (tableId) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var worker = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
     var id = Probe.id(tableId), table = catalog.displayTable(id);
+    var context = catalog.simulationContext(Probe.server(), id);
     var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
+                  hash: context === null ? null : String(context.tableHash()),
                   status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {}, evidence: {}};
     function describe(probability) {
         return [Number(probability.lowerBound()), Number(probability.upperBound())];
@@ -77,6 +79,7 @@ Probe.lootInjection = function (tableId) {
     catalog.effectiveModifiers(server, id).forEach(function (rule) {
         var paths = [];
         rule.paths().forEach(function (path) {
+            if (path.chance() === 0 || path.tables().stream().anyMatch(function (test) { return !test.passes(id); })) return;
             var tests = [];
             path.tests().forEach(function (test) {
                 tests.push({item: test.item() === null ? null : String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(test.item())),
@@ -91,12 +94,15 @@ Probe.lootInjection = function (tableId) {
                         child: path.child() === null ? null : String(path.child()),
                         removedItem: path.removedItem() === null ? null : String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(path.removedItem()))});
         });
-        var first = rule.paths().isEmpty() ? null : rule.paths().get(0);
-        result.rules.push({id: String(rule.id()), operation: first === null ? 'NO_EFFECT' : String(first.operation()),
-                           child: first === null || first.child() === null ? null : String(first.child()), paths: paths});
+        var first = paths[0];
+        result.rules.push({id: String(rule.id()), operation: first.operation, child: first.child, paths: paths});
     });
     result.itemIds = Object.keys(result.items).sort();
     return result;
+};
+
+Probe.lootInjectionDrawReady = function () {
+    return Probe.server().overworld().getChunkSource().getChunkNow(0, 0) !== null;
 };
 
 Probe.lootInjectionDrops = function () {

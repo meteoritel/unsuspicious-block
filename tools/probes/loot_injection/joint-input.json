@@ -29,10 +29,6 @@
         "usb_loot_probe:extra/stone_and_apple": [
           0.5,
           0.5
-        ],
-        "usb_loot_probe:extra/gold": [
-          1,
-          1
         ]
       },
       "items": {
@@ -128,10 +124,6 @@
         "usb_loot_probe:extra/stone_and_apple": [
           0.5,
           0.5
-        ],
-        "usb_loot_probe:extra/gold": [
-          1,
-          1
         ]
       }
     },
@@ -287,8 +279,7 @@
         }
       ],
       "children": {
-        "usb_loot_probe:extra/stone_or_apple": [1, 1],
-        "usb_loot_probe:extra/gold_or_empty": [0.25, 0.25]
+        "usb_loot_probe:extra/stone_or_apple": [1, 1]
       },
       "items": {
         "minecraft:stone": [0.25, 0.25],

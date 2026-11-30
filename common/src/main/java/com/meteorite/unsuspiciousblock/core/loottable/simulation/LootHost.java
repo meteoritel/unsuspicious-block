@@ -28,12 +28,6 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
                 parameters.isAllowed(LootContextParams.THIS_ENTITY) ? Actor.UNRESOLVED : Actor.OTHER);
     }
 
-    boolean admits(LootModifierRule.Scope scope) {
-        if (scope.requiresPlayer() && (actor == Actor.OTHER || actor == Actor.FISHING_HOOK)) return false;
-        return scope.required().stream().allMatch(this::mightProvide)
-                && scope.absent().stream().noneMatch(this::provides);
-    }
-
     Gate test(LootModifierRule.ParameterTest test) {
         if (!mightProvide(test.parameter())) return test.matches() ? Gate.NEVER : Gate.ALWAYS;
         if (test.type() == null && provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;

@@ -45,8 +45,7 @@
     "usb_loot_probe:archaeology/exact_empty": 0,
     "usb_loot_probe:archaeology/shared_random": 0,
     "usb_loot_probe:archaeology/independent_random": 0,
-    "usb_loot_probe:archaeology/partial_random": 0,
-    "usb_loot_probe:archaeology/sampling_budget": 0
+    "usb_loot_probe:archaeology/partial_random": 0
   },
   "client": {
     "usb_loot_probe:archaeology/shared_random": {

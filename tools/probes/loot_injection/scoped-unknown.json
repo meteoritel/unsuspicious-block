@@ -1,0 +1,29 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/outside_prefix": {
+      "rules": [],
+      "items": {"minecraft:stone": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/scope_block": {
+      "rules": [{
+        "id": "usb_loot_probe:scope_recovery",
+        "operation": "UNKNOWN",
+        "paths": [{
+          "parameters": [{"id": "minecraft:block_state", "present": true, "type": null}]
+        }]
+      }],
+      "items": {"minecraft:stone": [1, 1]},
+      "evidence": {"minecraft:stone": {"kind": "Exact"}}
+    },
+    "usb_loot_probe:archaeology/scope_effect": {
+      "rules": [{"id": "usb_loot_probe:scope_recovery", "operation": "UNKNOWN"}],
+      "itemIds": ["minecraft:stone"],
+      "evidence": {"minecraft:stone": {"kind": "Unknown", "reason": "UNSUPPORTED_EXECUTION"}}
+    }
+  },
+  "draws": {
+    "usb_loot_probe:archaeology/outside_prefix": ["minecraft:stone:1"],
+    "usb_loot_probe:archaeology/scope_block": ["minecraft:stone:1"],
+    "usb_loot_probe:archaeology/scope_effect": ["minecraft:emerald:1"]
+  }
+}

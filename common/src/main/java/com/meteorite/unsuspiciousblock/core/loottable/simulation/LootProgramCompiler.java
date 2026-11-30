@@ -95,7 +95,6 @@ final class LootProgramCompiler {
         for (var indexed : rules.indexedForTable(id)) {
             LootModifierRule rule = indexed.rule();
             this.queriedTable = id;
-            if (!host.admits(rule.scope())) continue;
             Gate outer = all(rule.conditions());
             if (outer.chance() == 0) continue;
             List<LootProgram.Effect> paths = new ArrayList<>(rule.paths().size());
@@ -109,11 +108,6 @@ final class LootProgramCompiler {
                 for (var test : path.parameters()) gate = gate.and(host.test(test));
                 if (!independent) gate = gate.and(Gate.probability(path.chance()));
                 if (gate.chance() == 0 || path.chance() == 0) continue;
-                if (operation == Operation.CONDITIONAL_APPEND || operation == Operation.CONDITIONAL_REPLACE
-                        || operation == Operation.UNKNOWN_APPEND) {
-                    if (!host.origin()) continue;
-                    gate = gate.and(new Gate(1, UnknownReason.WORLD_FACT));
-                }
                 if (operation == Operation.APPEND_FRESH_RAW_TABLE) this.queriedTable = initialQuery;
                 LootProgram.Call child = path.child() == null ? null
                         : new LootProgram.Call(indexed.call(id, index), namedTable(path.child(), 0));

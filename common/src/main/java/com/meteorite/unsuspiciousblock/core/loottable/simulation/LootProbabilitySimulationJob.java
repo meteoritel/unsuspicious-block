@@ -11,6 +11,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -129,7 +130,7 @@ final class LootProbabilitySimulationJob {
         var compiler = new LootProgramCompiler(this.level, profile, host, tables, rules);
         LootProgram program = compiler.compile(this.tableId);
         this.diagnostics = program.modifiers().stream().filter(rule -> rule.paths().stream()
-                        .anyMatch(path -> !path.gate().known() || path.operation().opaque()))
+                        .anyMatch(path -> !path.gate().known() || path.operation() == Operation.UNKNOWN))
                 .map(rule -> rule.id().toString()).collect(Collectors.joining("|"));
         if (this.diagnostics.isEmpty()) this.diagnostics = "compiled";
         else this.diagnostics = "unsupported=" + this.diagnostics;

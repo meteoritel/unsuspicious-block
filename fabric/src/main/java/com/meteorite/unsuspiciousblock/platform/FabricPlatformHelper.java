@@ -3,7 +3,8 @@ package com.meteorite.unsuspiciousblock.platform;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Scope;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableIds;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTest;
 import com.meteorite.unsuspiciousblock.platform.loot.LootInjection;
 import net.minecraft.world.item.Item;
 import java.util.Set;
@@ -33,9 +34,10 @@ public class FabricPlatformHelper implements IPlatformHelper {
     }
 
     private static LootModifierRule archaeologyReplacement(ResourceLocation table, Item item, float chance) {
+        var path = new LootModifierRule.Path(List.of(), List.of(), Operation.REPLACE, chance, List.of(new ItemStack(item)),
+                null, null, List.of(), List.of(new TableTest(new TableIds(Set.of(table)), true)));
         return new LootModifierRule(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "replace/" + table.getPath()),
-                List.of(), Operation.REPLACE, chance, List.of(new ItemStack(item)), null,
-                new Scope(false, Set.of(table), ""));
+                List.of(), List.of(path));
     }
 
     @Override
