@@ -29,8 +29,11 @@ public class CatBondToast implements Toast {
 
     private static final int TOAST_WIDTH = 224;
     private static final int TOAST_HEIGHT = 56;
+    private static final int SOCKET_SIZE = 22;
     private static final int SOCKET_Y = 14;
     private static final int TITLE_Y = 8;
+    private static final int PROGRESS_Y = TOAST_HEIGHT - 6;
+    private static final int TEXT_X = ToastFrame.PADDING_X + SOCKET_SIZE + ToastFrame.SOCKET_TEXT_GAP;
     private static final int DETAIL_START_Y = 20;
     private static final int DETAIL_LINE_STEP = 10;
     private static final long DISPLAY_TIME = 6000L;
@@ -69,12 +72,12 @@ public class CatBondToast implements Toast {
         int width = width();
         int height = height();
         ToastFrame.paintBackground(graphics, width, height, this.tone, elapsed);
-        ToastFrame.paintIconSocket(graphics, ToastFrame.PADDING_X, SOCKET_Y, this.tone, this.icon);
+        ToastFrame.paintIconSocket(graphics, SOCKET_Y, SOCKET_SIZE, this.tone, this.icon);
 
         Font font = toastComponent.getMinecraft().font;
-        int textMaxWidth = Math.max(1, width - ToastFrame.TEXT_START_X - ToastFrame.TEXT_RIGHT_MARGIN);
+        int textMaxWidth = width - TEXT_X - ToastFrame.TEXT_RIGHT_MARGIN;
         String trimmedTitle = TextScroll.trimToWidth(font, this.title.getString(), textMaxWidth);
-        graphics.drawString(font, trimmedTitle, ToastFrame.TEXT_START_X, TITLE_Y, this.tone.titleColor(), true);
+        graphics.drawString(font, trimmedTitle, TEXT_X, TITLE_Y, this.tone.titleColor(), true);
 
         if (this.measuredFont != font || this.language != Language.getInstance()) {
             this.measuredFont = font;
@@ -85,14 +88,14 @@ public class CatBondToast implements Toast {
             graphics.drawString(
                     font,
                     this.lines.get(index),
-                    ToastFrame.TEXT_START_X,
+                    TEXT_X,
                     DETAIL_START_Y + index * DETAIL_LINE_STEP,
                     this.tone.detailColor(),
                     true);
         }
 
         double remainingRatio = 1.0D - elapsed / totalDuration;
-        ToastFrame.paintProgressBar(graphics, width, height, remainingRatio, this.tone);
+        ToastFrame.paintProgressBar(graphics, width, PROGRESS_Y, remainingRatio, this.tone);
 
         return elapsed < totalDuration ? Visibility.SHOW : Visibility.HIDE;
     }

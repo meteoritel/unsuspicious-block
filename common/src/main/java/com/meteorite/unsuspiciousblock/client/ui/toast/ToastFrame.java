@@ -18,18 +18,16 @@ import net.minecraft.network.chat.Component;
 final class ToastFrame {
 
     static final int PADDING_X = 8;
-    static final int SOCKET_SIZE = 22;
-    static final int ICON_INSET = 3;
-    static final int TEXT_START_X = PADDING_X + SOCKET_SIZE + 6;
+    static final int SOCKET_TEXT_GAP = 6;
     static final int TEXT_RIGHT_MARGIN = 8;
-    static final int COUNT_BADGE_GAP = 6;
 
+    private static final int ICON_SIZE = 16;
+    private static final int COUNT_BADGE_GAP = 6;
     private static final int BADGE_HEIGHT = 11;
     private static final int BADGE_PAD_X = 4;
     private static final int BADGE_MIN_WIDTH = 16;
     private static final int PROGRESS_BAR_HEIGHT = 2;
     private static final int PROGRESS_BAR_INSET_X = 7;
-    private static final int PROGRESS_BAR_BOTTOM_OFFSET = 6;
     private static final long ENTRANCE_SHEEN_DURATION_MS = 450L;
     private static final float ENTRANCE_SHEEN_MAX_ALPHA = 0.45F;
     private static final String COUNT_BADGE_KEY = "toast.unsuspiciousblock.journal_unlock.badge";
@@ -144,52 +142,38 @@ final class ToastFrame {
     }
 
     /**
-     * 绘制左侧 22×22 内凹图标展台槽，并将 16×16 图标居中嵌入。
+     * 绘制左侧内凹图标展台槽，并将 16×16 图标居中嵌入。
      */
-    static void paintIconSocket(GuiGraphics graphics, int x, int y, Tone tone, UiIcon icon) {
-        paintBlendedNineSlice(graphics, tone.socket, new UiRect(x, y, SOCKET_SIZE, SOCKET_SIZE));
-        icon.render(graphics, x + ICON_INSET, y + ICON_INSET);
+    static void paintIconSocket(GuiGraphics graphics, int y, int size, Tone tone, UiIcon icon) {
+        int inset = (size - ICON_SIZE) / 2;
+        paintBlendedNineSlice(graphics, tone.socket, new UiRect(PADDING_X, y, size, size));
+        icon.render(graphics, PADDING_X + inset, y + inset);
     }
 
     /**
-     * 测量右上角剩余条数徽章所需宽度（含与标题间距）；无剩余条数时返回 0。
+     * 绘制剩余条数徽章，并返回包含徽章间距的标题右边界。
      */
-    static int measureCountBadgeReservedWidth(Font font, int remainingCount) {
-        if (remainingCount <= 0) {
-            return 0;
-        }
-        String text = formatCountBadge(remainingCount);
-        int pillWidth = Math.max(BADGE_MIN_WIDTH, font.width(text) + BADGE_PAD_X * 2);
-        return pillWidth + COUNT_BADGE_GAP;
-    }
-
-    /**
-     * 在右上角绘制紧凑计数胶囊徽章。
-     */
-    static void paintCountBadge(GuiGraphics graphics, Font font, int rightEdgeX, int y,
+    static int paintCountBadge(GuiGraphics graphics, Font font, int rightEdgeX, int y,
                                 int remainingCount, Tone tone) {
-        if (remainingCount <= 0) {
-            return;
-        }
-        String text = formatCountBadge(remainingCount);
+        String text = Component.translatable(COUNT_BADGE_KEY, remainingCount).getString();
         int textWidth = font.width(text);
         int pillWidth = Math.max(BADGE_MIN_WIDTH, textWidth + BADGE_PAD_X * 2);
         int pillX = rightEdgeX - pillWidth;
         paintBlendedNineSlice(graphics, UiAtlas.TOAST_COUNT_PILL, new UiRect(pillX, y, pillWidth, BADGE_HEIGHT));
         int textX = pillX + (pillWidth - textWidth) / 2;
         graphics.drawString(font, text, textX, y + 2, tone.subtitleColor(), false);
+        return pillX - COUNT_BADGE_GAP;
     }
 
     /**
      * 在底部边框内侧绘制剩余展示时间细进度条。
      */
-    static void paintProgressBar(GuiGraphics graphics, int width, int height, double remainingRatio, Tone tone) {
+    static void paintProgressBar(GuiGraphics graphics, int width, int barTop, double remainingRatio, Tone tone) {
         int trackLeft = PROGRESS_BAR_INSET_X;
         int trackRight = width - PROGRESS_BAR_INSET_X;
         if (trackRight <= trackLeft) {
             return;
         }
-        int barTop = height - PROGRESS_BAR_BOTTOM_OFFSET;
         int barBottom = barTop + PROGRESS_BAR_HEIGHT;
         graphics.fill(trackLeft, barTop, trackRight, barBottom, tone.progressTrackColor);
         double clamped = Math.clamp(remainingRatio, 0.0D, 1.0D);
@@ -202,10 +186,6 @@ final class ToastFrame {
         if (fillWidth >= 3) {
             graphics.fill(fillRight - 1, barTop, fillRight, barBottom, tone.titleColor());
         }
-    }
-
-    private static String formatCountBadge(int remainingCount) {
-        return Component.translatable(COUNT_BADGE_KEY, remainingCount).getString();
     }
 
     // Toast 在 3D 世界 HUD 阶段绘制，显式开关混合以保留 2px 切角透明外缘与半透明底色。

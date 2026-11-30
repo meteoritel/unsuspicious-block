@@ -26,13 +26,15 @@ import java.util.Queue;
  */
 public class JournalUnlockToast implements Toast {
 
-    private static final int MIN_WIDTH = 176;
-    private static final int MAX_WIDTH = 218;
-    private static final int TOAST_HEIGHT = 38;
-    private static final int SOCKET_Y = 7;
-    private static final int TITLE_Y = 8;
-    private static final int BADGE_Y = 7;
-    private static final int DESCRIPTION_Y = 20;
+    private static final int TOAST_WIDTH = 200;
+    private static final int TOAST_HEIGHT = Toast.SLOT_HEIGHT - 1;
+    private static final int SOCKET_SIZE = 20;
+    private static final int SOCKET_Y = 4;
+    private static final int TITLE_Y = 5;
+    private static final int BADGE_Y = 4;
+    private static final int DESCRIPTION_Y = 15;
+    private static final int PROGRESS_Y = 27;
+    private static final int TEXT_X = ToastFrame.PADDING_X + SOCKET_SIZE + ToastFrame.SOCKET_TEXT_GAP;
 
     // 轮换间隔自适应区间（毫秒）：队列少时从容阅读，集中解锁时适度加快
     private static final long BASE_ROTATION_INTERVAL = 1100L;
@@ -50,7 +52,6 @@ public class JournalUnlockToast implements Toast {
             Component.translatable("toast.unsuspiciousblock.journal_unlock.title");
     private static final Component COMPLETION_TITLE =
             Component.translatable("toast.unsuspiciousblock.journal_completion.title");
-    // 物品解锁有自己的标题：原来复用表解锁标题，会把"新物品"说成"表更新"（I-13）
     private static final Component ITEM_UNLOCK_TITLE =
             Component.translatable("toast.unsuspiciousblock.journal_unlock.item_title");
 
@@ -61,10 +62,7 @@ public class JournalUnlockToast implements Toast {
     private Entry displayedEntry;
     private UiIcon displayedIcon;
     private String displayedDescription = "";
-    private Font measuredFont;
     private Language language;
-    private int currentWidth = MIN_WIDTH;
-    private int lastMeasuredRemaining = -1;
     private long displayDurationMs = BASE_DISPLAY_TIME;
     private long startTime = -1L;
     private long lastRotationTime = -1L;
@@ -90,7 +88,7 @@ public class JournalUnlockToast implements Toast {
 
     @Override
     public int width() {
-        return currentWidth;
+        return TOAST_WIDTH;
     }
 
     @Override
@@ -125,31 +123,25 @@ public class JournalUnlockToast implements Toast {
         }
 
         Font font = toastComponent.getMinecraft().font;
+        refreshContent(current);
+        ToastFrame.paintBackground(guiGraphics, TOAST_WIDTH, TOAST_HEIGHT, this.tone, totalElapsed);
+        ToastFrame.paintIconSocket(guiGraphics, SOCKET_Y, SOCKET_SIZE, this.tone, this.displayedIcon);
+
+        int textRight = TOAST_WIDTH - ToastFrame.TEXT_RIGHT_MARGIN;
+        int titleRight = textRight;
         int remaining = this.entries.size() - 1;
-        refreshLayoutMetrics(font, current, remaining);
-
-        int width = width();
-        int height = height();
-        ToastFrame.paintBackground(guiGraphics, width, height, this.tone, totalElapsed);
-        ToastFrame.paintIconSocket(guiGraphics, ToastFrame.PADDING_X, SOCKET_Y, this.tone, this.displayedIcon);
-
-        int badgeReserved = ToastFrame.measureCountBadgeReservedWidth(font, remaining);
-        int titleMaxWidth = Math.max(1, width - ToastFrame.TEXT_START_X - ToastFrame.TEXT_RIGHT_MARGIN - badgeReserved);
-        String trimmedTitle = TextScroll.trimToWidth(font, this.title.getString(), titleMaxWidth);
-        guiGraphics.drawString(font, trimmedTitle, ToastFrame.TEXT_START_X, TITLE_Y, this.tone.titleColor(), true);
-
         if (remaining > 0) {
-            ToastFrame.paintCountBadge(
-                    guiGraphics, font, width - ToastFrame.TEXT_RIGHT_MARGIN, BADGE_Y, remaining, this.tone);
+            titleRight = ToastFrame.paintCountBadge(guiGraphics, font, textRight, BADGE_Y, remaining, this.tone);
         }
-
-        int descMaxWidth = Math.max(1, width - ToastFrame.TEXT_START_X - ToastFrame.TEXT_RIGHT_MARGIN);
-        String trimmedDescription = TextScroll.trimToWidth(font, this.displayedDescription, descMaxWidth);
+        int titleMaxWidth = titleRight - TEXT_X;
+        String trimmedTitle = TextScroll.trimToWidth(font, this.title.getString(), titleMaxWidth);
+        guiGraphics.drawString(font, trimmedTitle, TEXT_X, TITLE_Y, this.tone.titleColor(), true);
+        String trimmedDescription = TextScroll.trimToWidth(font, this.displayedDescription, textRight - TEXT_X);
         guiGraphics.drawString(
-                font, trimmedDescription, ToastFrame.TEXT_START_X, DESCRIPTION_Y, this.tone.subtitleColor(), true);
+                font, trimmedDescription, TEXT_X, DESCRIPTION_Y, this.tone.subtitleColor(), true);
 
         double remainingRatio = 1.0D - totalElapsed / totalDuration;
-        ToastFrame.paintProgressBar(guiGraphics, width, height, remainingRatio, this.tone);
+        ToastFrame.paintProgressBar(guiGraphics, TOAST_WIDTH, PROGRESS_Y, remainingRatio, this.tone);
 
         return totalElapsed < totalDuration ? Visibility.SHOW : Visibility.HIDE;
     }
@@ -159,30 +151,15 @@ public class JournalUnlockToast implements Toast {
         return this.token;
     }
 
-    // 宽度只做单调递增扩展，避免轮换变短时造成 ToastComponent 右对齐边缘抖动
-    private void refreshLayoutMetrics(Font font, Entry current, int remaining) {
+    private void refreshContent(Entry current) {
         Language currentLanguage = Language.getInstance();
-        boolean contentChanged = this.displayedEntry != current || this.language != currentLanguage;
-        if (contentChanged) {
-            this.displayedEntry = current;
-            this.language = currentLanguage;
-            this.displayedIcon = new UiIcon.Item(resolveIconStack(current.icon()));
-            this.displayedDescription = current.description().getString();
+        if (this.displayedEntry == current && this.language == currentLanguage) {
+            return;
         }
-        if (contentChanged || this.measuredFont != font || this.lastMeasuredRemaining != remaining) {
-            this.measuredFont = font;
-            this.lastMeasuredRemaining = remaining;
-            int badgeReserved = ToastFrame.measureCountBadgeReservedWidth(font, remaining);
-            int titleNeeded = ToastFrame.TEXT_START_X
-                    + font.width(this.title.getString())
-                    + badgeReserved
-                    + ToastFrame.TEXT_RIGHT_MARGIN;
-            int descNeeded = ToastFrame.TEXT_START_X
-                    + font.width(this.displayedDescription)
-                    + ToastFrame.TEXT_RIGHT_MARGIN;
-            int desired = Math.clamp(Math.max(titleNeeded, descNeeded), MIN_WIDTH, MAX_WIDTH);
-            this.currentWidth = Math.max(this.currentWidth, desired);
-        }
+        this.displayedEntry = current;
+        this.language = currentLanguage;
+        this.displayedIcon = new UiIcon.Item(resolveIconStack(current.icon()));
+        this.displayedDescription = current.description().getString();
     }
 
     private static ItemStack resolveIconStack(ItemStack entryIcon) {
