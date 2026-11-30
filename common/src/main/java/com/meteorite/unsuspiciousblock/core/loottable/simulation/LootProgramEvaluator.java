@@ -50,7 +50,7 @@ final class LootProgramEvaluator {
     private final Set<Event> rawObservations = new LinkedHashSet<>();
     private final Map<ResourceLocation, Set<Event>> entranceObservations = new HashMap<>();
     private final Set<Event> additionalObservations = new LinkedHashSet<>();
-    private final Set<LootProgram.Effect> unboundedDestruction = new LinkedHashSet<>();
+    private final Set<LootProgram.Effect> unboundedOpaque = new LinkedHashSet<>();
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
 
@@ -71,15 +71,16 @@ final class LootProgramEvaluator {
         } catch (BudgetExceeded exceeded) {
             return new Result(Vector.opaque(UnknownReason.BUDGET_EXHAUSTED), Vector.ZERO);
         }
-        if (unboundedDestruction.isEmpty() || !actual.items().unrestricted() && actual.events().entrySet().stream()
-                .noneMatch(entry -> !entry.getKey().persistent() && entry.getValue().unrestricted())) {
+        if (unboundedOpaque.isEmpty() || !actual.items().unrestricted() && actual.events().entrySet().stream()
+                .noneMatch(entry -> !entry.getKey().persistent()
+                        && entry.getValue().upper() >= 1 && entry.getValue().lower() < 1)) {
             return new Result(actual, Vector.ZERO);
         }
 
         List<LootProgram.Modifier> retained = new ArrayList<>();
         for (var modifier : program.modifiers()) {
             List<LootProgram.Effect> paths = modifier.paths().stream()
-                    .filter(path -> !unboundedDestruction.contains(path))
+                    .filter(path -> !unboundedOpaque.contains(path))
                     .toList();
             if (!paths.isEmpty()) retained.add(new LootProgram.Modifier(modifier.id(), paths));
         }
@@ -122,7 +123,7 @@ final class LootProgramEvaluator {
             for (var path : paths) {
                 double mass = path.gate().chance();
                 result = result.plus(apply(before, path, Gate.ALWAYS).scale(mass));
-                if (mass == 1 && path.operation() == Operation.UNKNOWN) unboundedDestruction.add(path);
+                if (mass == 1 && isUnboundedOpaque(path)) unboundedOpaque.add(path);
                 unchanged -= mass;
             }
             return result.plus(before.scale(Math.max(0, unchanged)));
@@ -155,8 +156,12 @@ final class LootProgramEvaluator {
 
     private Vector modify(Vector old, LootProgram.Effect rule, Gate gate) {
         if (gate.chance() == 0) return old;
-        if (gate.chance() == 1 && rule.operation() == Operation.UNKNOWN) unboundedDestruction.add(rule);
+        if (gate.chance() == 1 && isUnboundedOpaque(rule)) unboundedOpaque.add(rule);
         return apply(old, rule, gate);
+    }
+
+    private static boolean isUnboundedOpaque(LootProgram.Effect effect) {
+        return effect.operation() == Operation.UNKNOWN || effect.operation() == Operation.UNKNOWN_APPEND;
     }
 
     private Vector apply(Vector old, LootProgram.Effect rule, Gate gate) {
@@ -617,13 +622,14 @@ final class LootProgramEvaluator {
             double lower = LootProbabilityMath.clamp(actual.lower());
             double upper = LootProbabilityMath.clamp(Math.max(lower, actual.upper()));
             if (lower == upper) return new Probability.Exact(lower);
-            if (lower != 0 || upper != 1) return new Probability.Interval(lower, upper, actual.reason());
-            if (!event.persistent()) {
+            if (upper == 1 && !event.persistent()) {
                 Bounds reference = baseline.get(event);
                 double low = LootProbabilityMath.clamp(reference.lower());
                 double high = LootProbabilityMath.clamp(Math.max(low, reference.upper()));
-                if (high > 0 && (low > 0 || high < 1)) return new Probability.Baseline(low, high, actual.reason());
+                boolean tightened = lower == 0 ? (low > 0 || high < 1) : high < 1;
+                if (high > 0 && tightened) return new Probability.Baseline(low, high, actual.reason());
             }
+            if (lower != 0 || upper != 1) return new Probability.Interval(lower, upper, actual.reason());
             return Probability.unknown(actual.reason());
         }
 

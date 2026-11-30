@@ -75,13 +75,13 @@ public final class JournalProbability {
         };
     }
 
-    /** 暗底 Tooltip 中按概率类型着色的数值文本（用颜色、样式与基线前缀区分精确、估算、区间、基线与状态）。 */
+    /** 暗底 Tooltip 中按概率类型着色的数值文本（以颜色与样式区分精确、估算、区间、参考基线与状态）。 */
     public static MutableComponent tooltipValue(Probability probability) {
         return switch (probability) {
             case Probability.Exact ignored -> card(probability).copy().withStyle(TooltipBuilder.TITLE);
             case Probability.Interval ignored -> card(probability).copy().withStyle(TooltipBuilder.NAME);
-            case Probability.Baseline baseline -> text("probability_baseline", baselineNumeric(baseline))
-                    .copy().withStyle(TooltipBuilder.ACCENT);
+            case Probability.Baseline baseline -> Component.literal(baselineNumeric(baseline))
+                    .withStyle(TooltipBuilder.ACCENT);
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
                     : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
@@ -90,7 +90,7 @@ public final class JournalProbability {
         };
     }
 
-    /** 追加当前抽取口径与必要说明，在基线证据下附带表级涉事模组提示；技术明细仅在 F3+H 下显示。 */
+    /** 追加当前抽取口径与必要说明，在参考基线证据下分行说明未计入的模组规则；技术明细仅在 F3+H 下显示。 */
     public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability,
                                      @Nullable ModifierNotice.Summary modifiers) {
         boolean advanced = JournalTooltipSpec.showAdvancedIds();
@@ -108,10 +108,11 @@ public final class JournalProbability {
             case Probability.Baseline baseline -> {
                 Component sources = formatNoticeSources(modifiers);
                 if (sources != null) {
-                    spec.line(text("probability_baseline_hint_mods", sources), TooltipBuilder.HINT);
+                    spec.line(text("probability_baseline_hint_mods", sources), TooltipBuilder.LABEL);
                 } else {
-                    spec.line(text("probability_baseline_hint"), TooltipBuilder.HINT);
+                    spec.line(text("probability_baseline_hint"), TooltipBuilder.LABEL);
                 }
+                spec.line(text("probability_baseline_hint_see_scenarios"), TooltipBuilder.HINT);
                 if (advanced) spec.line(advancedReason(baseline.reason()), TooltipBuilder.HINT);
             }
             case Probability.Sampled sampled -> {

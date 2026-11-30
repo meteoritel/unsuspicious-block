@@ -151,14 +151,15 @@ public final class JournalTooltipBuilder {
             spec.line(Component.literal(tableId.toString()), TooltipBuilder.HINT);
         }
         JournalProbability.appendSummary(spec, JournalProbability.Scope.CHILD, probability, modifierNotices);
-        appendAdjustmentHints(spec, adjustmentHints, !conditions.isEmpty());
+        List<ConditionPresentation> visibleConditions = ProbabilityFormat.flattenGenericWrappers(conditions);
+        appendAdjustmentHints(spec, adjustmentHints, !visibleConditions.isEmpty());
         if (luckAffected) {
             spec.line(Component.translatable(KEY_PREFIX + "probability_luck_dependent"), TooltipBuilder.ACCENT);
         }
-        if (!conditions.isEmpty()) {
+        if (!visibleConditions.isEmpty()) {
             spec.blank();
             spec.section(Component.translatable(KEY_PREFIX + "parent_table_conditions_header"));
-            appendConditionTree(spec, conditions, "");
+            appendConditionTree(spec, visibleConditions, "");
         }
         spec.blank();
         spec.line(Component.translatable(KEY_PREFIX + "child_table_open"), TooltipBuilder.HINT);
@@ -342,11 +343,16 @@ public final class JournalTooltipBuilder {
     }
 
     private static boolean hasAcquisitionDetails(List<LootAcquisitionPath> paths, boolean skipPromotedSetCount) {
-        return paths.stream().anyMatch(path -> path.hasConditions()
+        return paths.stream().anyMatch(path -> hasVisibleConditions(path)
                 || path.sourceChildTable() != null
                 || path.sourceItemTag() != null
                 || hasPathLuckGate(path)
                 || !displayFunctions(path.functions(), 0, skipPromotedSetCount).isEmpty());
+    }
+
+    private static boolean hasVisibleConditions(LootAcquisitionPath path) {
+        return !ProbabilityFormat.flattenGenericWrappers(path.inheritedConditions()).isEmpty()
+                || !ProbabilityFormat.flattenGenericWrappers(path.entryConditions()).isEmpty();
     }
 
     private static boolean hasPathLuckGate(LootAcquisitionPath path) {
@@ -355,21 +361,24 @@ public final class JournalTooltipBuilder {
 
     private static void appendSinglePath(JournalTooltipSpec.Builder spec, LootAcquisitionPath path,
                                          boolean skipPromotedSetCount) {
+        List<ConditionPresentation> inherited = ProbabilityFormat.flattenGenericWrappers(path.inheritedConditions());
+        List<ConditionPresentation> entry = ProbabilityFormat.flattenGenericWrappers(path.entryConditions());
+        boolean hasConditions = !inherited.isEmpty() || !entry.isEmpty();
         List<Component> sources = collectSources(path);
         List<LootFunctionInfo> functions = displayFunctions(path.functions(), 0, skipPromotedSetCount);
-        if (path.hasConditions()) {
+        if (hasConditions) {
             spec.section(Component.translatable(KEY_PREFIX + "conditions_header"));
-            if (!path.inheritedConditions().isEmpty()) {
-                boolean inheritedLast = path.entryConditions().isEmpty();
+            if (!inherited.isEmpty()) {
+                boolean inheritedLast = entry.isEmpty();
                 spec.line(Component.literal(inheritedLast ? "└─ " : "├─ ").withStyle(TooltipBuilder.HINT)
                         .append(Component.translatable(KEY_PREFIX + "inherited_conditions_header")
                                 .withStyle(TooltipBuilder.ACCENT)));
-                appendConditionTree(spec, path.inheritedConditions(), inheritedLast ? "   " : "│  ");
+                appendConditionTree(spec, inherited, inheritedLast ? "   " : "│  ");
             }
-            appendConditionTree(spec, path.entryConditions(), "");
+            appendConditionTree(spec, entry, "");
         }
         if (!sources.isEmpty()) {
-            if (path.hasConditions()) {
+            if (hasConditions) {
                 spec.blank();
             }
             for (Component source : sources) {
@@ -377,7 +386,7 @@ public final class JournalTooltipBuilder {
             }
         }
         if (!functions.isEmpty()) {
-            if (path.hasConditions() || !sources.isEmpty()) {
+            if (hasConditions || !sources.isEmpty()) {
                 spec.blank();
             }
             spec.section(Component.translatable(KEY_PREFIX + "function.rules_header"));
@@ -386,21 +395,24 @@ public final class JournalTooltipBuilder {
     }
 
     private static void appendPathDetails(JournalTooltipSpec.Builder spec, LootAcquisitionPath path, String prefix) {
+        List<ConditionPresentation> inherited = ProbabilityFormat.flattenGenericWrappers(path.inheritedConditions());
+        List<ConditionPresentation> entry = ProbabilityFormat.flattenGenericWrappers(path.entryConditions());
+        boolean hasConditions = !inherited.isEmpty() || !entry.isEmpty();
         List<Component> sources = collectSources(path);
         List<Component> luckLines = collectPathLuckLines(path);
         List<LootFunctionInfo> functions = displayFunctions(path.functions(), 0, false);
         boolean hasFunctions = !functions.isEmpty();
         boolean hasLuck = !luckLines.isEmpty();
         boolean conditionsLast = sources.isEmpty() && !hasLuck && !hasFunctions;
-        if (path.hasConditions()) {
+        if (hasConditions) {
             appendTreeLabel(spec, prefix, conditionsLast, KEY_PREFIX + "conditions_header");
             String condPrefix = prefix + (conditionsLast ? "   " : "│  ");
-            if (!path.inheritedConditions().isEmpty()) {
-                boolean inheritedLast = path.entryConditions().isEmpty();
+            if (!inherited.isEmpty()) {
+                boolean inheritedLast = entry.isEmpty();
                 appendTreeLabel(spec, condPrefix, inheritedLast, KEY_PREFIX + "inherited_conditions_header");
-                appendConditionTree(spec, path.inheritedConditions(), condPrefix + (inheritedLast ? "   " : "│  "));
+                appendConditionTree(spec, inherited, condPrefix + (inheritedLast ? "   " : "│  "));
             }
-            appendConditionTree(spec, path.entryConditions(), condPrefix);
+            appendConditionTree(spec, entry, condPrefix);
         } else if (!hasFunctions && !hasLuck && sources.isEmpty()) {
             spec.line(Component.literal(prefix + "└─ ").withStyle(TooltipBuilder.HINT)
                     .append(Component.translatable(KEY_PREFIX + "acquisition_path_conditions_unconditional")

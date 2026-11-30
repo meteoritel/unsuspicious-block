@@ -63,7 +63,7 @@ public final class ScenarioLabel {
     public static Component selectionSummary(SimulationOptions options, List<String> enabledConditions) {
         int total = options.conditions().size();
         if (total == 0) {
-            return ScenarioSession.text("no_assumptions");
+            return ScenarioSession.text("default_setup");
         }
         if (enabledConditions.isEmpty()) {
             return ScenarioSession.text("conditions.summary_count", 0, total);

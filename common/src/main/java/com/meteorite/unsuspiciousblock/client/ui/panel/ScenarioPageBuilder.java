@@ -32,6 +32,7 @@ import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
@@ -39,6 +40,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -66,6 +68,24 @@ final class ScenarioPageBuilder {
 
     private record Group(List<LootConditionInfo> conditions, List<LootConditionInfo> extras, LuckGate luck,
                          boolean uncertain, String source) {
+    }
+
+    private record GroupKey(List<String> conditionKeys, List<String> extraKeys, LuckGate luck,
+                            boolean uncertain, String source) {
+    }
+
+    private record GroupEntry(Group group, List<ScenarioBranch> branches) {
+    }
+
+    private record ModifierMergeKey(String source, ModifierNotice.Impact impact, boolean worldDependent,
+                                    List<String> conditionKeys) {
+    }
+
+    private record ModifierDiagnostic(ResourceLocation id, String diagnostic) {
+    }
+
+    private record MergedModifier(ModifierNotice primary, List<LootConditionInfo> visibleConditions,
+                                  Set<ModifierDiagnostic> diagnostics) {
     }
 
     private record EvaluatedGroup(int ordinal, Group group, List<ScenarioBranch> branches, BranchStatus status,
@@ -158,32 +178,40 @@ final class ScenarioPageBuilder {
             content.add(new UiNode.Gap(6));
         }
 
-        Map<Group, List<ScenarioBranch>> groups = new LinkedHashMap<>();
+        Map<GroupKey, GroupEntry> groups = new LinkedHashMap<>();
         for (ScenarioBranch branch : structure.branches()) {
-            if (branch.injectionSource().isEmpty() && branch.conditions().isEmpty()
-                    && branch.requirements().isEmpty() && branch.luck().isTrivial()) {
+            List<LootConditionInfo> visibleConditions = visibleBranchConditions(branch.conditions());
+            List<LootConditionInfo> visibleExtras = visibleBranchConditions(branch.requirements());
+            if (!hasScenarioThreshold(branch, visibleConditions, visibleExtras)) {
                 continue;
             }
-            Group group = new Group(branch.conditions(), branch.requirements(), branch.luck(),
-                    branch.uncertain(), branch.injectionSource());
-            groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(branch);
+            GroupKey key = new GroupKey(
+                    visibleConditions.stream().map(ScenarioPageBuilder::conditionDisplayKey).toList(),
+                    visibleExtras.stream().map(ScenarioPageBuilder::conditionDisplayKey).toList(),
+                    branch.luck(), branch.uncertain(), branch.injectionSource());
+            groups.computeIfAbsent(key, ignored -> new GroupEntry(
+                    new Group(visibleConditions, visibleExtras, branch.luck(),
+                            branch.uncertain(), branch.injectionSource()),
+                    new ArrayList<>())).branches().add(branch);
         }
 
         if (groups.isEmpty()) {
-            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.branches"), List.of(), List.of()));
-            content.add(new UiNode.Gap(4));
-            content.add(new UiNode.Row(6, UiNode.NO_PARENT,
-                    new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.ENABLED), List.of(), null, null),
-                    text("conditions.all_unconditional"), JournalTextColors.COMPLETED,
-                    List.of(), List.of(), null, null));
+            if (structure.modifierNotices().isEmpty()) {
+                content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.branches"), List.of(), List.of()));
+                content.add(new UiNode.Gap(4));
+                content.add(new UiNode.Row(6, UiNode.NO_PARENT,
+                        new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.ENABLED), List.of(), null, null),
+                        text("conditions.all_unconditional"), JournalTextColors.COMPLETED,
+                        List.of(), List.of(), null, null));
+            }
         } else {
             List<EvaluatedGroup> available = new ArrayList<>();
             List<EvaluatedGroup> blocked = new ArrayList<>();
             List<EvaluatedGroup> uncertain = new ArrayList<>();
             int ordinal = 0;
-            for (var entry : groups.entrySet()) {
-                Group group = entry.getKey();
-                List<ScenarioBranch> branches = entry.getValue();
+            for (GroupEntry entry : groups.values()) {
+                Group group = entry.group();
+                List<ScenarioBranch> branches = entry.branches();
                 BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(
                         branches.getFirst(), enabledSet, params);
                 BranchAppearance appearance = BranchAppearance.from(status, group.uncertain());
@@ -216,6 +244,44 @@ final class ScenarioPageBuilder {
         return List.copyOf(content);
     }
 
+    private static List<LootConditionInfo> visibleBranchConditions(List<LootConditionInfo> raw) {
+        return raw.stream()
+                .filter(condition -> !ProbabilityFormat.isTrivialConfigCondition(condition))
+                .toList();
+    }
+
+    private static boolean hasScenarioThreshold(ScenarioBranch branch,
+                                                List<LootConditionInfo> visibleConditions,
+                                                List<LootConditionInfo> visibleExtras) {
+        if (branch.uncertain() || !branch.luck().isTrivial()) {
+            return true;
+        }
+        if (visibleConditions.stream().anyMatch(condition -> !(condition.semantics() instanceof ConditionSemantics.Chance))) {
+            return true;
+        }
+        return visibleExtras.stream().anyMatch(condition -> !(condition.semantics() instanceof ConditionSemantics.Chance));
+    }
+
+    private static String conditionDisplayKey(LootConditionInfo condition) {
+        if (condition.semantics() instanceof ConditionSemantics.Controlled && ConditionIdentity.isStable(condition)) {
+            return "ctrl:" + condition.identity().key();
+        }
+        String fidelity = condition.metadata().getOrDefault(LootConditionHandlers.FIDELITY_METADATA_KEY, "");
+        return "disp:" + condition.description().getString() + "|" + fidelity;
+    }
+
+    private static boolean isPreviousDropHidden(LootConditionInfo condition,
+                                                CatalogTableDto structure,
+                                                ScenarioTableSnapshot snapshot) {
+        String previousDrop = condition.metadata().get("previous_drop_item");
+        if (previousDrop == null) {
+            return false;
+        }
+        return structure.items().stream().noneMatch(item ->
+                item.id().toString().equals(previousDrop)
+                        && snapshot.target("item", item.signature().toStoredKey()).visible());
+    }
+
     private static void appendModifierSection(List<UiNode> content,
                                               ScenarioTableSnapshot snapshot,
                                               CatalogTableDto structure,
@@ -231,7 +297,23 @@ final class ScenarioPageBuilder {
         }
         content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("modifiers.heading"), List.of(),
                 List.of(text("modifiers.heading_hint").withStyle(TooltipBuilder.LABEL))));
+        Map<ModifierMergeKey, MergedModifier> merged = new LinkedHashMap<>();
         for (var notice : modifiers.notices()) {
+            List<LootConditionInfo> visibleConditions = visibleBranchConditions(notice.conditions());
+            List<String> conditionKeys = visibleConditions.stream()
+                    .map(condition -> isPreviousDropHidden(condition, structure, snapshot)
+                            ? "hidden_previous_loot"
+                            : conditionDisplayKey(condition))
+                    .toList();
+            ModifierMergeKey key = new ModifierMergeKey(
+                    notice.source().getString(), notice.impact(), notice.worldDependent(), conditionKeys);
+            MergedModifier entry = merged.computeIfAbsent(key, ignored -> new MergedModifier(
+                    notice, visibleConditions, new LinkedHashSet<>()));
+            entry.diagnostics().add(new ModifierDiagnostic(notice.id(), notice.diagnostic()));
+        }
+        for (MergedModifier entry : merged.values()) {
+            ModifierNotice notice = entry.primary();
+            List<LootConditionInfo> visibleConditions = entry.visibleConditions();
             content.add(new UiNode.Gap(2));
             int parent = content.size();
             Component baseImpact = text(switch (notice.impact()) {
@@ -241,18 +323,15 @@ final class ScenarioPageBuilder {
                 case MAY_CHANGE -> "modifiers.may_change";
             }, notice.source());
             MutableComponent impact = baseImpact.copy();
-            if (notice.worldDependent() && notice.conditions().isEmpty()) {
+            if (notice.worldDependent() && visibleConditions.isEmpty()) {
                 impact.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
                         .append(text("modifiers.world_fact").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.label())));
             }
-            List<Component> tip = buildModifierRowTooltip(notice, baseImpact);
+            List<Component> tip = buildModifierRowTooltip(entry, baseImpact);
             content.add(new UiNode.Row(6, UiNode.NO_PARENT, impact, UiTextScheme.PARCHMENT.body(),
                     List.of(), tip, null, null));
-            for (var condition : notice.conditions()) {
-                String previousDrop = condition.metadata().get("previous_drop_item");
-                if (previousDrop != null && structure.items().stream().noneMatch(item ->
-                        item.id().toString().equals(previousDrop)
-                                && snapshot.target("item", item.signature().toStoredKey()).visible())) {
+            for (var condition : visibleConditions) {
+                if (isPreviousDropHidden(condition, structure, snapshot)) {
                     List<Component> hiddenTip = List.of(text("modifiers.previous_loot_hint").withStyle(TooltipBuilder.LABEL));
                     content.add(new UiNode.Row(ITEM_INDENT, parent,
                             new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HELP), hiddenTip, null, null),
@@ -270,16 +349,20 @@ final class ScenarioPageBuilder {
         }
     }
 
-    private static List<Component> buildModifierRowTooltip(ModifierNotice notice, Component baseImpact) {
+    private static List<Component> buildModifierRowTooltip(MergedModifier entry, Component baseImpact) {
         List<Component> tip = new ArrayList<>();
         tip.add(baseImpact.copy().withStyle(TooltipBuilder.BODY));
-        if (notice.worldDependent()) {
+        if (entry.primary().worldDependent()) {
             tip.add(text("modifiers.world_fact_hint").withStyle(TooltipBuilder.LABEL));
         }
         if (JournalTooltipSpec.showAdvancedIds()) {
-            tip.add(Component.literal(notice.id().toString()).withStyle(TooltipBuilder.HINT));
-            if (!notice.diagnostic().isBlank()) {
-                tip.add(diagnosticLabel(notice.diagnostic()).copy().withStyle(TooltipBuilder.HINT));
+            for (ModifierDiagnostic diag : entry.diagnostics()) {
+                MutableComponent line = Component.literal(diag.id().toString()).withStyle(TooltipBuilder.HINT);
+                if (!diag.diagnostic().isBlank()) {
+                    line.append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                            .append(diagnosticLabel(diag.diagnostic()).copy().withStyle(TooltipBuilder.HINT));
+                }
+                tip.add(line);
             }
         }
         return List.copyOf(tip);

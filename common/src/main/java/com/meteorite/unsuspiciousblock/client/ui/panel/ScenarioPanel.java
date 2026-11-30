@@ -110,17 +110,10 @@ public final class ScenarioPanel implements UiInputContainer {
         int x = layout.rightPageX() + 4;
         int y = layout.rightPageY() + 6;
         int width = layout.rightPageWidth() - 8;
+        int actionWidth = 64;
         var modifiers = structure.modifierNotices();
-        int noticeWidth = modifiers.isEmpty() ? 0 : 18;
-        if (!modifiers.isEmpty()) {
-            UiControl notice = place("modifiers", x + width - 60 - noticeWidth, y + 6, 16);
-            notice.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-            List<Component> tip = buildModifierTooltipLines(modifiers, advanced);
-            notice.configure(font, Component.empty(), UiTextScheme.PARCHMENT.title(),
-                    UiAtlas.icon(UiAtlas.Icon.HELP), tip, openModifiers);
-            notice.setAccessibleName(text("modifiers.short_heading"));
-        }
-        UiControl scene = place("scene", x, y + 6, width - 60 - noticeWidth);
+
+        UiControl scene = place("scene", x, y + 6, width - actionWidth - 2);
         scene.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
         Component summary = ScenarioLabel.selectionSummary(structure.options(), choice.conditions());
         scene.configure(font, summary, UiTextScheme.PARCHMENT.title(),
@@ -137,24 +130,36 @@ public final class ScenarioPanel implements UiInputContainer {
             case "uncomputed", "failed", "query_failed", "available" -> true;
             default -> false;
         };
-        UiControl calculate = place("calculate", x + width - 58, y + 6, 58);
-        calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
-        String labelKey = switch (status) {
-            case "uncomputed", "failed", "query_failed" -> "calculate";
-            default -> "results.status." + status;
-        };
-        var result = JournalClientConnection.scenario().result(table, input);
-        String coverage = result == null ? "" : result.coverage();
-        List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(status, presentation.failure(), canCalculate));
-        if (!coverage.isEmpty()) {
-            tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
+        boolean ready = "computed".equals(status) || "cached".equals(status);
+        boolean showModifierAction = ready && !modifiers.isEmpty();
+
+        UiControl calculate = place("calculate", x + width - actionWidth, y + 6, actionWidth);
+        if (showModifierAction) {
+            calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
+            calculate.configure(font, text("modifiers.affected_button"),
+                    null, buildModifierTooltipLines(modifiers, advanced), openModifiers);
+            calculate.setAccessibleName(text("modifiers.affected_button"));
+            calculate.setEnabled(true);
+        } else {
+            calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
+            String labelKey = switch (status) {
+                case "uncomputed", "failed", "query_failed" -> "calculate";
+                default -> "results.status." + status;
+            };
+            var result = JournalClientConnection.scenario().result(table, input);
+            String coverage = result == null ? "" : result.coverage();
+            List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(status, presentation.failure(), canCalculate));
+            if (!coverage.isEmpty()) {
+                tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
+            }
+            Component displayStatus = coverage.isEmpty() || "full".equals(coverage)
+                    ? text(labelKey) : text("results.coverage." + coverage);
+            calculate.configure(font, displayStatus,
+                    null, List.copyOf(tooltip),
+                    () -> JournalClientConnection.scenario().request(table, true));
+            calculate.setAccessibleName(displayStatus);
+            calculate.setEnabled(canCalculate);
         }
-        Component displayStatus = coverage.isEmpty() || "full".equals(coverage)
-                ? text(labelKey) : text("results.coverage." + coverage);
-        calculate.configure(font, displayStatus,
-                null, List.copyOf(tooltip),
-                () -> JournalClientConnection.scenario().request(table, true));
-        calculate.setEnabled(canCalculate);
 
         controls.endUpdate();
     }

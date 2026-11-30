@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTypeDescriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
@@ -126,7 +127,8 @@ public final class ScenarioBranchCatalog {
             if (ConditionTree.kind(condition) == ConditionTree.Kind.ALL) {
                 split(ConditionTree.logicChildren(condition), main, extras);
             } else if (LootConditionHandlers.supports(condition.conditionType(),
-                    ConditionTypeDescriptor.Capability.SECONDARY)) {
+                    ConditionTypeDescriptor.Capability.SECONDARY)
+                    || condition.semantics() instanceof ConditionSemantics.Chance) {
                 if (!extras.contains(condition)) {
                     extras.add(condition);
                 }
@@ -137,8 +139,13 @@ public final class ScenarioBranchCatalog {
     }
 
     private static boolean uncertain(LootConditionInfo condition) {
-        return condition.metadata().containsKey(LootConditionHandlers.FIDELITY_METADATA_KEY)
-                || LootConditionHandlers.descriptor(condition.conditionType()) == null
+        if (condition.metadata().containsKey(LootConditionHandlers.FIDELITY_METADATA_KEY)) {
+            return true;
+        }
+        if (condition.semantics() instanceof ConditionSemantics.Chance) {
+            return false;
+        }
+        return LootConditionHandlers.descriptor(condition.conditionType()) == null
                 || ConditionTree.logicChildren(condition).stream().anyMatch(ScenarioBranchCatalog::uncertain);
     }
 }

@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
@@ -156,12 +157,37 @@ public final class ProbabilityFormat {
     private static void appendVisibleConditions(List<? extends ConditionPresentation> conditions,
                                                 List<ConditionPresentation> flattened) {
         for (ConditionPresentation condition : conditions) {
+            if (isTrivialConfigCondition(condition)) {
+                continue;
+            }
             if (isGenericWrapper(condition)) {
                 appendVisibleConditions(condition.displayChildren(), flattened);
             } else {
                 flattened.add(condition);
             }
         }
+    }
+
+    /**
+     * 判断条件是否为恒真（100%）的模组配置开关，仅用于展示层隐藏，不影响服务端求值与缓存指纹。
+     */
+    public static boolean isTrivialConfigCondition(ConditionPresentation condition) {
+        if (!(condition.description().getContents() instanceof TranslatableContents contents)) {
+            return false;
+        }
+        if (!(LootConditionHandlers.I18N_PREFIX + "loot_config").equals(contents.getKey())) {
+            return false;
+        }
+        if (condition instanceof LootConditionInfo info) {
+            if (info.semantics() instanceof ConditionSemantics.Chance(float probability)) {
+                return probability >= 1.0F;
+            }
+            if (info.probability() != null) {
+                return info.probability() >= 1.0F;
+            }
+        }
+        Object[] args = contents.getArgs();
+        return args.length == 1 && "100%".equals(String.valueOf(args[0]));
     }
 
     /**
