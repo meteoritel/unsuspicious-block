@@ -128,7 +128,7 @@ classDiagram
 ```
 
 - **`origins`**：同一签名可兼有静态表、模组集成和运行时发现来源，对应 `STATIC`、`MOD_INTEGRATION`、`UNKNOWN_RUNTIME`。
-- **`sourceChildTable`**：仅记录**第一跳**直接子表（孙表的条件归并到直接子表下），确保父表页签中的子表入口与归属一一对应。
+- **`sourceChildTable`** 记录当前路径首个保留子表。`inlineSource` 记录直接在宿主目录展示的注入来源。物理调用与路径上的条件、函数及幸运约束为最终产出概率提供依据。
 
 ### 4.2 结果证据与输入状态
 
@@ -147,7 +147,7 @@ classDiagram
 | 以 `/` 结尾 | 前缀匹配 | `archaeology/` 命中全部考古表 |
 | 不以 `/` 结尾 | 精确 ID 匹配 | `minecraft:chests/buried_treasure` |
 
-`LootTrackingRules.BUILTINS` 定义内置规则。世界以附加规则扩展收录根表、按标识禁用内置规则，或以完整表 ID 排除根表。目录为有效收录根表建立顶层入口，并沿引用闭包递归收录子表。表可以同时拥有顶层入口和父表下的子表入口，两处共用表 ID 与玩家进度。精确排除移除顶层入口，经父表引用的表仍可作为子表收录。有效空表保留目录位置。 [分类规则](../../api/journal-categories.md) · [配置与联动](../foundation/config-and-integrations.md#2-世界战利品追踪配置)
+`LootTrackingRules.BUILTINS` 定义内置规则。世界以附加规则扩展收录根表、按标识禁用内置规则，或以完整表 ID 排除根表。有效收录根表建立顶层入口，目录投影沿其可达路径确定保留子表和折叠宿主。同一表的顶层和子表入口共用表 ID 与进度。精确排除改变顶层收录资格，仍可按引用路径归入父表。 [目录构建](../internals/journal-catalog-build.md) · [分类规则](../../api/journal-categories.md)
 
 钓鱼分类默认直接收录「钓鱼（总表）」和「泥底打捞」。泥底打捞的群系分支沿父表引用收录。
 

@@ -71,8 +71,7 @@ public final class LootCapture {
         LootTrackingContext parent = LootTrackingContextHolder.current();
         LootSession session = LootTrackingContextHolder.currentSession();
         if (session == null || parent == null || parent.player() != player
-                || parent.tableStack().contains(tableId)
-                || !ArchaeologyJournalServerCatalog.tracked(player.server, tableId)) {
+                || !ArchaeologyJournalServerCatalog.traverses(player.server, parent.tableStack(), tableId)) {
             return new CaptureHandle(null, null, false);
         }
         return new CaptureHandle(session, parent.descend(tableId), false);
@@ -131,7 +130,7 @@ public final class LootCapture {
         public void complete(Iterable<ItemStack> stacks, LootSettlementTarget target) {
             requireOpen();
             Map<String, Integer> counts = new LinkedHashMap<>();
-            if (session != null) {
+            if (session != null && (root || ArchaeologyJournalServerCatalog.tracked(context.currentTableId()))) {
                 for (ItemStack stack : stacks) {
                     if (stack.isEmpty()) continue;
                     LootResultSignature signature = resolveSignature(session, stack);

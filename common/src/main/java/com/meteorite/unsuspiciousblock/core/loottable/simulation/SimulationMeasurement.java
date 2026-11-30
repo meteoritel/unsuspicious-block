@@ -12,27 +12,32 @@ import java.util.Set;
 /** 一次完整输入的物品、子表概率证据及新增产物来源。 */
 public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
                                     Map<ResourceLocation, Evidence> childProbabilities,
+                                    Map<String, Evidence> groupProbabilities,
                                     Map<String, LootResultSignature> discoveredSignatures,
                                     Set<String> discoveredDirectly,
                                     Map<String, List<ResourceLocation>> discoveredChildSources,
+                                    Map<String, List<String>> discoveredInlineSources,
                                     boolean possibleUnlisted) {
     public SimulationMeasurement {
         itemProbabilities = Map.copyOf(itemProbabilities);
         childProbabilities = Map.copyOf(childProbabilities);
+        groupProbabilities = Map.copyOf(groupProbabilities);
         discoveredSignatures = Map.copyOf(discoveredSignatures);
         discoveredDirectly = Set.copyOf(discoveredDirectly);
         discoveredChildSources = Map.copyOf(discoveredChildSources);
+        discoveredInlineSources = Map.copyOf(discoveredInlineSources);
     }
 
     /** 空输入的已完成证据。 */
     public static SimulationMeasurement empty() {
-        return new SimulationMeasurement(Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), false);
+        return new SimulationMeasurement(Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(), false);
     }
 
     /** 候选覆盖闭合且每项概率观测均已有精确值。 */
     public boolean isExact() {
         return !this.possibleUnlisted
                 && this.itemProbabilities.values().stream().allMatch(Exact.class::isInstance)
-                && this.childProbabilities.values().stream().allMatch(Exact.class::isInstance);
+                && this.childProbabilities.values().stream().allMatch(Exact.class::isInstance)
+                && this.groupProbabilities.values().stream().allMatch(Exact.class::isInstance);
     }
 }

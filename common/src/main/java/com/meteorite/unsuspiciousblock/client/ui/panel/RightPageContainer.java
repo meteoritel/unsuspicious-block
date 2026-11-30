@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.input.*;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
@@ -100,9 +103,7 @@ public final class RightPageContainer implements UiInputContainer {
         this.scenarioPanel.setOpenScenes(this::openSceneOverlay);
         this.scenarioDetailPanel = new ScenarioDetailPanel(layout, overlays);
         this.gridPanel = new ItemGridPanel(layout);
-        this.scenarioDetailPanel.setTargetNavigation((kind, target) -> {
-            if (gridPanel.locateTarget(kind, target)) setActiveTab(Tab.ARCHAEOLOGY);
-        }, () -> setActiveTab(Tab.ARCHAEOLOGY));
+        this.scenarioDetailPanel.setTargetNavigation(this::locateGridTarget, () -> setActiveTab(Tab.ARCHAEOLOGY));
         this.pageIndicator = new PageIndicator(layout);
         int pageCenterX = layout.rightPageX() + layout.rightPageWidth() / 2;
         int pageButtonY = layout.rightPageY() + JournalLayout.GRID_PAGE_INDICATOR_Y;
@@ -180,6 +181,7 @@ public final class RightPageContainer implements UiInputContainer {
 
     public void setTable(@Nullable ResourceLocation tableId, List<ItemGridPanel.GridItem> items,
                          List<ItemGridPanel.ChildTableEntry> childTables,
+                         Map<String, Probability> sourceGroups,
                          List<DetailOverlayPanel.IntroItem> introItems,
                          int parsedCount, int totalCount) {
         boolean sameTable = Objects.equals(this.currentTableId, tableId);
@@ -191,7 +193,7 @@ public final class RightPageContainer implements UiInputContainer {
             targets.put("item#" + item.signature().toStoredKey(), new ScenarioTableSnapshot.Target(item.unlocked(),
                     item.unlocked() ? item.displayName() : Component.empty()));
             for (var path : item.acquisitionPaths()) {
-                if (path.sourceItemTag() == null) continue;
+                if (path.sourceItemTag() == null || path.inlineSource() != null && sourceGroups.containsKey(path.inlineSource())) continue;
                 String key = "tag#" + path.sourceItemTag();
                 boolean visible = item.unlocked() || targets.containsKey(key) && targets.get(key).visible();
                 targets.put(key, new ScenarioTableSnapshot.Target(visible,
@@ -202,7 +204,7 @@ public final class RightPageContainer implements UiInputContainer {
             targets.put("table#" + child.tableId(),
                     new ScenarioTableSnapshot.Target(child.unlocked(), child.unlocked() ? child.displayName() : Component.empty()));
         if (tableId != null) JournalClientConnection.scenario().setTargets(tableId, targets);
-        this.gridPanel.setTable(items, childTables, targets);
+        this.gridPanel.setTable(items, childTables, sourceGroups);
         this.detailPanel.setData(tableId, parsedCount, totalCount, introItems);
 
         if (sameTable) {
@@ -211,7 +213,6 @@ public final class RightPageContainer implements UiInputContainer {
         } else {
             overlays.close();
             JournalClientConnection.scenario().cancelAssist();
-            gridPanel.setActiveTag(null);
             gridPanel.resetPage();
             detailPanel.setPage(0);
             logPanel.setLoadStatus(JournalMirror.Status.IDLE);
@@ -300,7 +301,7 @@ public final class RightPageContainer implements UiInputContainer {
     /**
      * 右页完整阅读快照，持久投影由 JournalReadingState 明确裁剪。
      */
-    public record ReadingState(Tab tab, PagePositions pages, @Nullable ResourceLocation activeItemTag,
+    public record ReadingState(Tab tab, PagePositions pages, @Nullable GroupKey activeItemGroup,
                                boolean logDetail, @Nullable UUID logEntryId, boolean logBatchSelectionMode,
                                List<UUID> selectedLogEntryIds, Map<String, Integer> conditionOffsets) {
         /**
@@ -324,7 +325,7 @@ public final class RightPageContainer implements UiInputContainer {
      */
     public ReadingState captureReadingState() {
         return new ReadingState(activeTab, new PagePositions(detailPanel.getPage(), gridPanel.getPage(), logPanel.getPage(), logDetailPanel.getPage()),
-                gridPanel.getActiveTag(), logMode == LogMode.DETAIL, selectedLogEntryId, logPanel.isBatchSelectionMode(),
+                gridPanel.getActiveGroup(), logMode == LogMode.DETAIL, selectedLogEntryId, logPanel.isBatchSelectionMode(),
                 logPanel.getSelectedEntryIds(), scenarioDetailPanel.captureConditionOffsets());
     }
 
@@ -332,7 +333,7 @@ public final class RightPageContainer implements UiInputContainer {
      * 内容准备后先恢复身份，再恢复页号与偏移，最后更新 chrome。
      */
     public void restoreReadingState(ReadingState state) {
-        setActiveItemTag(state.activeItemTag());
+        gridPanel.setActiveGroup(state.activeItemGroup());
         restoreLogSelection(state.logEntryId(), state.logDetail());
         detailPanel.setPage(state.pages().intro());
         gridPanel.setPage(state.pages().grid());
@@ -393,11 +394,11 @@ public final class RightPageContainer implements UiInputContainer {
         syncPageChrome();
     }
 
-
-    public void setActiveItemTag(@Nullable ResourceLocation tagId) {
-        this.gridPanel.setActiveTag(tagId);
-        syncPageChrome();
+    /** 定位已发现物品或可见入口所在的网格页。 */
+    public void locateGridTarget(String kind, String target) {
+        if (gridPanel.locateTarget(kind, target)) setActiveTab(Tab.ARCHAEOLOGY);
     }
+
 
     public boolean isShowingLogDetail() {
         return logMode == LogMode.DETAIL && logPanel.hasLoadedHistory();

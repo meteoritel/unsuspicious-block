@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import net.minecraft.resources.ResourceLocation;
 
@@ -8,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * 单次根战利品生成的聚合会话。
@@ -16,6 +19,7 @@ import java.util.Objects;
  */
 public final class LootSession {
     private final LootTrackingContext rootContext;
+    private final Set<ResourceLocation> tracked;
     private final LinkedHashMap<ResourceLocation, LinkedHashMap<String, Integer>> discoveredLoot =
             new LinkedHashMap<>();
     private final LinkedHashSet<ResourceLocation> discoveredTables = new LinkedHashSet<>();
@@ -23,6 +27,7 @@ public final class LootSession {
 
     public LootSession(LootTrackingContext rootContext) {
         this.rootContext = Objects.requireNonNull(rootContext, "rootContext");
+        this.tracked = ArchaeologyJournalServerCatalog.staticTables().keySet();
         this.discoveredTables.add(rootContext.rootTableId());
     }
 
@@ -37,6 +42,7 @@ public final class LootSession {
             return;
         }
         for (ResourceLocation tableId : context.tableStack()) {
+            if (!this.tracked.contains(tableId)) continue;
             this.discoveredTables.add(tableId);
             LinkedHashMap<String, Integer> tableLoot = this.discoveredLoot.computeIfAbsent(
                     tableId, ignored -> new LinkedHashMap<>());

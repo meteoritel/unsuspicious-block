@@ -15,6 +15,7 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,18 +33,20 @@ public final class LootTableCatalog {
     public record TableDefinition(ResourceLocation id, Component displayName, String type,
                                   List<ItemDefinition> items, EvaluationStatus evaluationStatus,
                                   List<ResourceLocation> childTables,
-                                  List<ChildTableProbability> childTableProbabilities, boolean possibleUnlisted) {
+                                  List<ChildTableProbability> childTableProbabilities, boolean possibleUnlisted,
+                                  Map<String, Probability> sourceGroups) {
         public TableDefinition {
             items = List.copyOf(items);
             childTables = List.copyOf(childTables);
             childTableProbabilities = List.copyOf(childTableProbabilities);
+            sourceGroups = Map.copyOf(sourceGroups);
         }
 
 
         public TableDefinition(ResourceLocation id, Component displayName, String type,
                                List<ItemDefinition> items, EvaluationStatus evaluationStatus,
                                List<ResourceLocation> childTables, List<ChildTableProbability> childTableProbabilities) {
-            this(id, displayName, type, items, evaluationStatus, childTables, childTableProbabilities, false);
+            this(id, displayName, type, items, evaluationStatus, childTables, childTableProbabilities, false, Map.of());
         }
 
         public TableDefinition(ResourceLocation id, Component displayName, String type,
@@ -51,12 +54,6 @@ public final class LootTableCatalog {
                                List<ResourceLocation> childTables) {
             this(id, displayName, type, items, evaluationStatus, childTables,
                     childTables.stream().map(ChildTableProbability::pending).toList());
-        }
-
-        public TableDefinition withChildTables(List<ResourceLocation> children) {
-            return new TableDefinition(this.id, this.displayName, this.type, this.items,
-                    this.evaluationStatus, children,
-                    children.stream().map(ChildTableProbability::pending).toList());
         }
 
         /**
@@ -71,7 +68,10 @@ public final class LootTableCatalog {
             List<ChildTableProbability> children = this.childTableProbabilities.stream()
                     .map(child -> new ChildTableProbability(child.tableId(), unknown, child.conditions(), List.of()))
                     .toList();
-            return new TableDefinition(this.id, this.displayName, this.type, items, status, this.childTables, children);
+            Map<String, Probability> groups = new LinkedHashMap<>();
+            this.sourceGroups.keySet().forEach(source -> groups.put(source, unknown));
+            return new TableDefinition(this.id, this.displayName, this.type, items, status, this.childTables, children,
+                    this.possibleUnlisted, groups);
         }
     }
 
@@ -114,7 +114,7 @@ public final class LootTableCatalog {
                                       LootConditionHandler.UncertaintyLevel functionUncertainty,
                                       boolean luckAffected,
                                       @Nullable LuckGate luckGate, List<LuckSpec> luckRequirements,
-                                      List<LootFunctionInfo> functions) {
+                                      List<LootFunctionInfo> functions, @Nullable String inlineSource) {
         public LootAcquisitionPath {
             entryConditions = List.copyOf(entryConditions);
             inheritedConditions = List.copyOf(inheritedConditions);
@@ -132,7 +132,7 @@ public final class LootTableCatalog {
                                    boolean luckAffected, @Nullable LuckGate luckGate,
                                    List<LuckSpec> luckRequirements) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of());
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of(), null);
         }
 
         // 完整数值约束只在服务端保留；网络读模型不参与证明。
@@ -143,7 +143,7 @@ public final class LootTableCatalog {
                                    LootConditionHandler.UncertaintyLevel functionUncertainty,
                                    boolean luckAffected, @Nullable LuckGate luckGate) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, List.of(), List.of());
+                    functionUncertainty, luckAffected, luckGate, List.of(), List.of(), null);
         }
 
         /** 未经投影器分析的路径保守标记；仅在条目签名近似时使用该兜底。 */
@@ -173,6 +173,12 @@ public final class LootTableCatalog {
 
         public boolean hasConditions() {
             return !this.entryConditions.isEmpty() || !this.inheritedConditions.isEmpty();
+        }
+
+        /** 保留获取路径并附加内联来源。 */
+        public LootAcquisitionPath withInlineSource(@Nullable String source) {
+            return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, source);
         }
 
         /** 该路径是否被静态证明在任何可表示的幸运下都拿不到。 */

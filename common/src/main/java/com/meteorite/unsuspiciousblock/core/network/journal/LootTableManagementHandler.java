@@ -330,7 +330,8 @@ public final class LootTableManagementHandler {
                     .map(id -> {
                         var rules = config.rules().explain(id);
                         return new Entry(id, rules.match(), roots.contains(id), collected.contains(id),
-                                rules.exactOverride(), ArchaeologyJournalServerCatalog.parents(id), rules.selectors());
+                                rules.exactOverride(), ArchaeologyJournalServerCatalog.parents(id),
+                                ArchaeologyJournalServerCatalog.foldedHosts(id), rules.selectors());
                     }).toList();
             long revision = ++indexRevision;
             managementIndex = new ManagementIndex(version, revision,

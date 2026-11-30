@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
@@ -149,6 +151,7 @@ public final class LootProbabilitySimulationWorker {
      * @param requester  场景查询的请求者；共享基准为 {@code null}
      */
     public record SimulationRequest(ResourceLocation tableId, TableDefinition rawTable,
+                                    CatalogTopology.View catalogView,
                                     SimulationInput input, SimulationScenario scenario,
                                     long generation, String tableHash, @Nullable UUID requester,
                                     @Nullable SimulationTicket ticket) {
@@ -314,7 +317,7 @@ public final class LootProbabilitySimulationWorker {
         try {
             if (item.job == null) {
                 item.job = new LootProbabilitySimulationJob(item.request.tableId(),
-                        item.request.rawTable(), level, item.request.scenario(), item.request.input());
+                        item.request.rawTable(), item.request.catalogView(), level, item.request.scenario(), item.request.input());
             }
             if (!item.job.advance(this.computation)) {
                 var preview = item.job.takePreview();

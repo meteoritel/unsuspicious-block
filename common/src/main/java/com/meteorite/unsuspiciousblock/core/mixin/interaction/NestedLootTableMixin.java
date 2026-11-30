@@ -73,15 +73,19 @@ public abstract class NestedLootTableMixin {
             return;
         }
 
-        // 子表必须命中追踪规则，避免误捕无关嵌套表（如非考古路径的 loot_table 引用）
-        if (!ArchaeologyJournalServerCatalog.tracked(childTableId)
-                && !childTableId.equals(ctx.rootTableId())) {
+        if (!ArchaeologyJournalServerCatalog.traverses(ctx.player().server, ctx.tableStack(), childTableId)) {
             original.call(lootTable, lootContext, consumer);
             return;
         }
 
         // 派生子上下文并压栈；包装 Consumer 收集子表物品
         LootTrackingContext childCtx = ctx.descend(childTableId);
+        if (!ArchaeologyJournalServerCatalog.tracked(childTableId)) {
+            try (LootTrackingContextHolder.Scope ignored = LootTrackingContextHolder.open(childCtx)) {
+                original.call(lootTable, lootContext, consumer);
+            }
+            return;
+        }
         List<ItemStack> captured = new ArrayList<>();
         Consumer<ItemStack> wrappedConsumer = stack -> {
             if (!stack.isEmpty()) {

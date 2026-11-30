@@ -27,7 +27,7 @@ import java.util.Map;
 public final class LootProbabilityData extends SavedData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "unsuspiciousblock_loot_probability";
-    private static final int FORMAT_VERSION = 8;
+    private static final int FORMAT_VERSION = 9;
     private static final int MAX_PARAMETER_COMBINATIONS = 8;
 
     private static final String TAG_FORMAT_VERSION = "format_version";
@@ -40,10 +40,12 @@ public final class LootProbabilityData extends SavedData {
     private static final String TAG_VALUE = "value";
     private static final String TAG_HAS_DIRECT_SOURCE = "has_direct_source";
     private static final String TAG_SOURCE_CHILD_TABLES = "source_child_tables";
+    private static final String TAG_INLINE_SOURCES = "inline_sources";
     private static final String TAG_INPUTS = "inputs";
     private static final String TAG_INPUT_KEY = "input_key";
     private static final String TAG_ITEMS = "items";
     private static final String TAG_CHILDREN = "children";
+    private static final String TAG_GROUPS = "groups";
     private static final String TAG_POSSIBLE_UNLISTED = "possible_unlisted";
     private static final String STATE_UNKNOWN = "unknown";
     private static final String STATE_SAMPLED = "sampled";
@@ -132,7 +134,12 @@ public final class LootProbabilityData extends SavedData {
                     sources.add(source);
                 }
             }
-            discovery.put(key, new DiscoveryRecord(itemTag.getBoolean(TAG_HAS_DIRECT_SOURCE), sources));
+            ListTag inlineTags = itemTag.getList(TAG_INLINE_SOURCES, Tag.TAG_STRING);
+            List<String> inlineSources = new ArrayList<>(inlineTags.size());
+            for (int k = 0; k < inlineTags.size(); k++) {
+                inlineSources.add(inlineTags.getString(k));
+            }
+            discovery.put(key, new DiscoveryRecord(itemTag.getBoolean(TAG_HAS_DIRECT_SOURCE), sources, inlineSources));
         }
         return discovery;
     }
@@ -163,8 +170,10 @@ public final class LootProbabilityData extends SavedData {
                 children.put(childId, value);
             }
             Map<String, DiscoveryRecord> discovery = readDiscovery(inputTag);
-            if (discovery == null) return null;
-            inputs.put(inputKey, new InputMeasurement(items, children, inputTag.getBoolean(TAG_POSSIBLE_UNLISTED), discovery));
+            Map<String, Evidence> groups = readValueMap(inputTag.getList(TAG_GROUPS, Tag.TAG_COMPOUND));
+            if (discovery == null || groups == null) return null;
+            inputs.put(inputKey, new InputMeasurement(items, children, groups,
+                    inputTag.getBoolean(TAG_POSSIBLE_UNLISTED), discovery));
         }
         return inputs;
     }
@@ -248,6 +257,9 @@ public final class LootProbabilityData extends SavedData {
                 sourceTags.add(StringTag.valueOf(source.toString()));
             }
             itemTag.put(TAG_SOURCE_CHILD_TABLES, sourceTags);
+            ListTag inlineTags = new ListTag();
+            item.getValue().inlineSources().forEach(source -> inlineTags.add(StringTag.valueOf(source)));
+            itemTag.put(TAG_INLINE_SOURCES, inlineTags);
             itemsTag.add(itemTag);
         }
         CompoundTag discoveryTag = new CompoundTag();
@@ -264,6 +276,7 @@ public final class LootProbabilityData extends SavedData {
             inputTag.putBoolean(TAG_POSSIBLE_UNLISTED, measurement.possibleUnlisted());
             inputTag.put(TAG_DISCOVERY, writeDiscovery(measurement.discovery()));
             inputTag.put(TAG_ITEMS, writeItems(measurement.items()));
+            inputTag.put(TAG_GROUPS, writeItems(measurement.groups()));
             ListTag childrenTag = new ListTag();
             for (Map.Entry<ResourceLocation, Evidence> child : measurement.children().entrySet()) {
                 CompoundTag childTag = new CompoundTag();
@@ -385,18 +398,21 @@ public final class LootProbabilityData extends SavedData {
     }
 
     /** 动态条目在对应输入下的直接来源与子表来源。 */
-    public record DiscoveryRecord(boolean hasDirectSource, List<ResourceLocation> sourceChildTables) {
+    public record DiscoveryRecord(boolean hasDirectSource, List<ResourceLocation> sourceChildTables, List<String> inlineSources) {
         public DiscoveryRecord {
             sourceChildTables = List.copyOf(sourceChildTables);
+            inlineSources = List.copyOf(inlineSources);
         }
     }
 
     /** 一个已完成输入的证据，按物品签名和直接子表索引。 */
     public record InputMeasurement(Map<String, Evidence> items, Map<ResourceLocation, Evidence> children,
+                                   Map<String, Evidence> groups,
                                    boolean possibleUnlisted, Map<String, DiscoveryRecord> discovery) {
         public InputMeasurement {
             items = Collections.unmodifiableMap(new LinkedHashMap<>(items));
             children = Collections.unmodifiableMap(new LinkedHashMap<>(children));
+            groups = Map.copyOf(groups);
             discovery = Map.copyOf(discovery);
         }
     }

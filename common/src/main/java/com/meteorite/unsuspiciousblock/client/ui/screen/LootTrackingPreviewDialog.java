@@ -26,6 +26,8 @@ final class LootTrackingPreviewDialog {
         append(rows, "preview.removed", preview.removed());
         append(rows, "preview.positions", preview.changedPositions());
         append(rows, "preview.parents", preview.parents());
+        preview.foldedHosts().forEach(host -> rows.add(Component.translatable(
+                "screen.unsuspiciousblock.loot_table_management.folded_host", host.toString())));
         append(rows, "preview.unmatched", preview.unmatchedSelectors());
         append(rows, "preview.merged", preview.mergedVariants());
         if (rows.isEmpty()) rows.add(Component.translatable(KEY + "preview.no_change"));

@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal;
 
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
+
 import com.meteorite.unsuspiciousblock.client.ui.panel.RightPageContainer;
 import com.meteorite.unsuspiciousblock.client.ui.journal.JournalReadingState.PagePositions;
 import com.meteorite.unsuspiciousblock.core.persistence.migration.MigrationVersions;
@@ -39,7 +41,14 @@ public final class JournalReadingStateCodec {
             if (ResourceLocation.tryParse(key) != null && saved.contains(key, Tag.TAG_INT)) offsets.put(key, Math.max(0, saved.getInt(key)));
         }
         return new JournalReadingState(id(root, "lastSelectedTable"), new RightPageContainer.ReadingState(tab, pages,
-                id(tag, "activeItemTag"), tag.getBoolean("logDetail"), entry, false, List.of(), offsets));
+                activeGroup(tag), tag.getBoolean("logDetail"), entry, false, List.of(), offsets));
+    }
+
+    private static @Nullable GroupKey activeGroup(CompoundTag tag) {
+        String source = tag.getString("activeSourceGroup");
+        if (!source.isEmpty()) return GroupKey.source(source);
+        ResourceLocation itemTag = id(tag, "activeItemTag");
+        return itemTag == null ? null : GroupKey.tag(itemTag);
     }
     private static @Nullable UUID entryId(CompoundTag tag) {
         if (!tag.contains("logEntryId", Tag.TAG_STRING)) return null;
@@ -59,7 +68,14 @@ public final class JournalReadingStateCodec {
         var tag = new CompoundTag();
         tag.putInt("introPage", right.pages().intro()); tag.putInt("gridPage", right.pages().grid());
         tag.putInt("logPage", right.pages().log()); tag.putInt("logDetailPage", right.pages().logDetail());
-        if (right.activeItemTag() != null) tag.putString("activeItemTag", right.activeItemTag().toString());
+        if (right.activeItemGroup() != null) {
+            var group = right.activeItemGroup();
+            String key = switch (group.kind()) {
+                case TAG -> "activeItemTag";
+                case SOURCE -> "activeSourceGroup";
+            };
+            tag.putString(key, group.value());
+        }
         if (right.logEntryId() != null) tag.putString("logEntryId", right.logEntryId().toString());
         tag.putBoolean("logDetail", right.logDetail());
         root.put("reading", tag);

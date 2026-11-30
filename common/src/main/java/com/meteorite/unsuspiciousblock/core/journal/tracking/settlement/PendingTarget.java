@@ -15,7 +15,7 @@ public sealed interface PendingTarget {
     record Brush(PendingJournal pending) implements PendingTarget {
         @Override
         public void stage(LootSession.Commit commit, @Nullable ExcavationLogEntry entry) {
-            if (entry != null) pending.stage(entry);
+            if (entry != null) pending.stage(entry, commit.discoveredLoot());
         }
     }
 
@@ -28,7 +28,7 @@ public sealed interface PendingTarget {
                 return;
             }
             if (entry == null) return;
-            container.unsuspiciousblock$pendingJournal().stage(entry);
+            container.unsuspiciousblock$pendingJournal().stage(entry, commit.discoveredLoot());
             container.unsuspiciousblock$setTrackedLoot(commit.rootContext().rootTableId(), commit.finalItemCounts());
             container.unsuspiciousblock$setTrackedPlayerUuid(commit.rootContext().player().getUUID());
         }

@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
@@ -22,7 +23,6 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -71,7 +71,9 @@ public final class ArchaeologyJournalCatalog {
         Map<ResourceLocation, CompiledLootTable> compiledTables = new LinkedHashMap<>();
         LootFunctionDescriptions.withPreviewContext(previewContext,
                 () -> compiledTables.putAll(resources.compiler().compile(validClosure)));
-        LootTableProjector projector = new LootTableProjector(compiledTables, excluded, registries,
+        CatalogTopology topology = CatalogTopology.build(trackedRoots, compiledTables.keySet(),
+                referenceGraph, sourceSnapshot, resources.injectionEdges());
+        LootTableProjector projector = new LootTableProjector(compiledTables, excluded, topology, registries,
                 previewContext, signatureExclusions);
 
         // 按表 id 排序遍历，保持与原解析路径一致的展示名登记顺序
@@ -80,21 +82,23 @@ public final class ArchaeologyJournalCatalog {
 
         LinkedHashMap<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
         Map<ResourceLocation, Set<ResourceLocation>> foldedItems = new LinkedHashMap<>();
+        Map<ResourceLocation, List<StaticTableProjection.ChildEntrance>> entrances = new LinkedHashMap<>();
         for (ResourceLocation tableId : orderedTables) {
             if (!compiledTables.containsKey(tableId)) continue;
             Component displayName = Component.translatableWithFallback(
                     LootTableNames.translationKey(tableId), LootTableNames.fallbackName(tableId));
             StaticTableProjection projection = projector.project(tableId);
+            entrances.put(tableId, projection.entrances());
             if (!projection.foldedItems().isEmpty()) foldedItems.put(tableId, projection.foldedItems());
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
-                    projection.items(), EvaluationStatus.PENDING, referenceGraph.directChildren(tableId).stream()
-                            .filter(compiledTables::containsKey).toList()));
+                    projection.items(), EvaluationStatus.PENDING, topology.view(tableId).children()));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
         tables.keySet().forEach(id -> declarations.put(id, resources.rules().items(id, signatureExclusions)));
         Map<ResourceLocation, ExpandedTable> expansions = DeclaredInjectionExpansion.build(
-                tables, declarations, resources.injectionEdges(), registries);
-        Map<ResourceLocation, TableDefinition> collected = collectMembers(trackedRoots, expansions);
+                tables, declarations, resources.injectionEdges(), topology, entrances, registries);
+        Map<ResourceLocation, TableDefinition> collected = new LinkedHashMap<>();
+        expansions.forEach((id, expansion) -> collected.put(id, expansion.display()));
 
         JournalCategoryLoader.CategorySet categories = resources.categories();
         Map<ResourceLocation, List<ResourceLocation>> parents = new LinkedHashMap<>();
@@ -113,28 +117,15 @@ public final class ArchaeologyJournalCatalog {
         CatalogStructure structure = new CatalogStructure(categories.definitions(), rootCategories);
         LootTableAnalysisSession session = new LootTableAnalysisSession(generation, sourceSnapshot,
                 referenceGraph, compiledTables);
-        return new LoadResult(session, structure, Map.copyOf(collected), Map.copyOf(defaultTools), expansions,
+        return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(tables),
+                Map.copyOf(defaultTools), expansions,
                 Map.copyOf(declarations), Map.copyOf(parents), Set.copyOf(cycleTables), Map.copyOf(foldedItems));
     }
 
-    private static Map<ResourceLocation, TableDefinition> collectMembers(Set<ResourceLocation> roots,
-                                                                        Map<ResourceLocation, ExpandedTable> expansions) {
-        Map<ResourceLocation, TableDefinition> members = new LinkedHashMap<>();
-        ArrayDeque<ResourceLocation> queue = new ArrayDeque<>(roots);
-        while (!queue.isEmpty()) {
-            ResourceLocation id = queue.removeFirst();
-            ExpandedTable expansion = expansions.get(id);
-            if (expansion == null || members.containsKey(id)) continue;
-            TableDefinition table = expansion.display();
-            members.put(id, table);
-            queue.addAll(table.childTables());
-        }
-        return members;
-    }
-
     /** 正式目录与规则预览共用的静态候选、分类与引用关系。 */
-    public record LoadResult(LootTableAnalysisSession session, CatalogStructure structure,
+    public record LoadResult(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
+                             Map<ResourceLocation, TableDefinition> nativeTables,
                              Map<ResourceLocation, ResourceLocation> defaultTools,
                              Map<ResourceLocation, ExpandedTable> expansions,
                              Map<ResourceLocation, List<DeclaredLootInjection>> declarations,

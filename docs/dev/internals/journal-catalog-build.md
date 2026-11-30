@@ -11,7 +11,7 @@
 flowchart TD
     Start["ensureLoaded(server)"] --> Build["buildGeneration(server) 在局部构建整代"]
     Build --> S1["复用本资源代次，编译并投影引用闭包"]
-    S1 --> S2["展开当前 Loader 注入，为有效收录根表分配顶层分类"]
+    S1 --> S2["投影目录成员、导航路径和注入来源"]
     S2 --> S3["约束目录规划与预算诊断"]
     S3 --> S4["计算每表 SHA-256 哈希"]
     S4 --> S5["构造 CatalogGeneration，恢复有效基准缓存"]
@@ -21,8 +21,9 @@ flowchart TD
 
 ### 核心组件协同规则
 
-- **声明注入展开 (`DeclaredInjectionExpansion`)**：在构建期将物品级注入声明与运行时子表边合并为共同贡献，保留来源类型、接入模式、完整函数路径与第一跳子表；构建出的 `ExpandedTable` 同时固定原生、展示与规划三种视图（路径栈用于阻断循环，多父路径分别保留独立门槛）。
-- **展示装配 (`CatalogDisplayDerivation` / `CatalogTableDto.assemble`)**：由静态表、约束描述、输入与只读测量快照装配最终 DTO（包含场景假设、物品、子表条件、分支与参数选项），缓存读写与 LRU 触达保留在调用方。
+- **目录投影**由 `CatalogTopology` 从生效资源和收录根表构建。收录根表、原版及本模组子表、语义不透明表和承担独立目录用途的共享表拥有独立条目。可识别的包装表及第三方注入子树在各宿主下内联，直到遇到保留子表。管理预览、正式目录与父表求值共用该投影。物理引用图提供循环检测、子树哈希和完整规则。
+- **声明注入展开**以 `LootTableProjector` 和 `DeclaredInjectionExpansion` 共同链接可达物品路径。完整条件、幸运约束和函数链随路径传递，首个保留子表决定导航和入口观测。内联物品按可识别的来源命名空间归属，同宿主下超过四种静态签名的来源取得网格分组。
+- **展示装配**由 `CatalogDisplayDerivation` 和 `CatalogTableDto.assemble` 读取静态表、约束、输入与测量快照。物品、子表入口、来源分组、场景分支与参数共用这一读模型。
 - **完成资格与展示口径分离**：
   - `staticTables()` / `staticTable()` 与 `tracked()` 提供完整声明候选；`completionItems()` 按发布代次的目录层级与物品签名形成完成资格，只接受 `STATIC` 和 `MOD_INTEGRATION` 来源。
   - `displayTable()` 优先读取基准测量，其次读取失败状态，最后使用当前静态表；`displayTables()` 发布这一展示读模型给管理解锁。

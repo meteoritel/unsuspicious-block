@@ -178,25 +178,29 @@ final class LootListProjection {
         return bounds.lower() == bounds.upper() ? LootProbabilityMath.clamp(bounds.lower()) : Double.NaN;
     }
 
-    record Origin(@Nullable LootCallSite site) {}
+    record Origin(@Nullable LootCallSite site, @Nullable String inlineSource) {}
 
     record Entrance(ResourceLocation target, @Nullable LootCallSite site) {}
 
     record Query(@Nullable String signature, @Nullable Origin origin, @Nullable Entrance entrance,
-                 Set<Item> items, boolean raw, Set<Item> excluded) {
-        static final Query NONE = new Query(null, null, null, Set.of(), false, Set.of());
-        static final Query RAW = new Query(null, null, null, Set.of(), true, Set.of());
+                 Set<Item> items, boolean raw, Set<Item> excluded, @Nullable String group) {
+        static final Query NONE = new Query(null, null, null, Set.of(), false, Set.of(), null);
+        static final Query RAW = new Query(null, null, null, Set.of(), true, Set.of(), null);
 
         static Query signature(String signature) {
             return signature(signature, null);
         }
 
         static Query signature(String signature, @Nullable Origin origin) {
-            return new Query(signature, origin, null, Set.of(), false, Set.of());
+            return new Query(signature, origin, null, Set.of(), false, Set.of(), null);
         }
 
         static Query entrance(ResourceLocation target, @Nullable LootCallSite site) {
-            return new Query(null, null, new Entrance(target, site), Set.of(), false, Set.of());
+            return new Query(null, null, new Entrance(target, site), Set.of(), false, Set.of(), null);
+        }
+
+        static Query group(String source) {
+            return new Query(null, null, null, Set.of(), false, Set.of(), source);
         }
 
         Query with(InputTest test) {
@@ -204,16 +208,16 @@ final class LootListProjection {
             if (items.contains(test.item()) || raw && !excluded.contains(test.item())) return this;
             var union = new LinkedHashSet<>(items);
             union.add(test.item());
-            return new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded);
+            return new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group);
         }
 
         Query withTests(Query testUnion) {
             if (testUnion.raw()) return entrance == null ? RAW
-                    : new Query(null, null, entrance, Set.of(), true, Set.of());
+                    : new Query(null, null, entrance, Set.of(), true, Set.of(), null);
             if (testUnion.items().isEmpty() || raw && Collections.disjoint(testUnion.items(), excluded)) return this;
             var union = new LinkedHashSet<>(items);
             union.addAll(testUnion.items());
-            return items.equals(union) ? this : new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded);
+            return items.equals(union) ? this : new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group);
         }
 
         Query without(Item item) {
@@ -223,12 +227,12 @@ final class LootListProjection {
                 filtered.remove(item);
                 retained = Set.copyOf(filtered);
             }
-            if ((!raw && signature == null) || excluded.contains(item)) {
-                return new Query(signature, origin, entrance, retained, raw, excluded);
+            if ((!raw && signature == null && group == null) || excluded.contains(item)) {
+                return new Query(signature, origin, entrance, retained, raw, excluded, group);
             }
             var rejected = new LinkedHashSet<>(excluded);
             rejected.add(item);
-            return new Query(signature, origin, entrance, retained, raw, Set.copyOf(rejected));
+            return new Query(signature, origin, entrance, retained, raw, Set.copyOf(rejected), group);
         }
 
         Query persistent() {
@@ -239,9 +243,11 @@ final class LootListProjection {
             return !items.isEmpty() || !excluded.isEmpty() || entrance != null && raw;
         }
 
-        boolean matches(Item item, @Nullable String key, @Nullable LootCallSite site) {
+        boolean matches(Item item, @Nullable String key, @Nullable LootCallSite site, @Nullable String sourceGroup) {
             return items.contains(item) || !excluded.contains(item) && (raw || signature != null && signature.equals(key)
-                    && (origin == null || Objects.equals(origin.site(), site)));
+                    && (origin == null || Objects.equals(origin.site(), site)
+                    && Objects.equals(origin.inlineSource(), sourceGroup))
+                    || group != null && group.equals(sourceGroup));
         }
     }
 

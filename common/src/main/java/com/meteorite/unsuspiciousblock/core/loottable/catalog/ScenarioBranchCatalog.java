@@ -57,8 +57,11 @@ public final class ScenarioBranchCatalog {
         int pathId = 1;
         for (var item : nativeTable.items())
             for (var path : item.acquisitionPaths()) {
-                if (!path.luckImpossible())
-                    addPath(grouped, item.signature().toStoredKey(), path, "", "", "", pathId++);
+                if (!path.luckImpossible()) {
+                    String source = path.inlineSource() == null ? "" : path.inlineSource();
+                    addPath(grouped, item.signature().toStoredKey(), path,
+                            names.getOrDefault(source, source), "", source, pathId++);
+                }
             }
         if (expansion != null) for (var contribution : expansion.contributions()) {
             for (var item : contribution.items())
@@ -95,9 +98,10 @@ public final class ScenarioBranchCatalog {
 
     private static void addPath(Map<ScenarioBranch, List<Candidate>> grouped, String signature,
                                 LootAcquisitionPath path, String source, String mode, String sourceKey, int pathId) {
-        String kind = path.sourceChildTable() != null ? "table" : path.sourceItemTag() != null ? "tag" : "item";
+        boolean tag = path.sourceItemTag() != null && path.inlineSource() == null;
+        String kind = path.sourceChildTable() != null ? "table" : tag ? "tag" : "item";
         String target = path.sourceChildTable() != null ? path.sourceChildTable().toString()
-                : path.sourceItemTag() != null ? path.sourceItemTag().toString() : signature;
+                : tag ? path.sourceItemTag().toString() : signature;
         List<LootConditionInfo> conditions = new ArrayList<>();
         List<LootConditionInfo> extras = new ArrayList<>();
         split(path.allConditions(), conditions, extras);

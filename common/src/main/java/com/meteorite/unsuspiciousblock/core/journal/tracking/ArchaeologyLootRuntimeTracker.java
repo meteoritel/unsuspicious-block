@@ -22,6 +22,7 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -47,14 +48,12 @@ public final class ArchaeologyLootRuntimeTracker {
         }
 
         boolean changed = false;
-        for (Map.Entry<ResourceLocation, Map<String, Integer>> discovery : commit.discoveredLoot().entrySet()) {
-            ResourceLocation tableId = discovery.getKey();
-            if (!ArchaeologyJournalServerCatalog.tracked(tableId)) {
-                continue;
-            }
-            List<LootResultSignature> signatures = toSignatures(discovery.getValue());
+        for (ResourceLocation tableId : settlementTables(commit.rootContext().rootTableId(), commit.tableStack())) {
+            Map<String, Integer> discovery = commit.discoveredLoot().get(tableId);
+            if (discovery == null) continue;
+            List<LootResultSignature> signatures = toSignatures(discovery);
             Map<LootResultSignature, Integer> signatureCounts = recordItemCounts
-                    ? toSignatureCounts(discovery.getValue())
+                    ? toSignatureCounts(discovery)
                     : Map.of();
             boolean tableChanged = state.unlockTable(tableId);
             tableChanged |= state.unlockItems(tableId, signatures);
@@ -85,7 +84,7 @@ public final class ArchaeologyLootRuntimeTracker {
                 Math.max(0L, trackingContext.gameTime()), Math.max(0L, trackingContext.dayTime()));
         ExcavationLogEntry entry = new ExcavationLogEntry(UUID.randomUUID(), trackingContext.lootSource(), context,
                 timestamp, timestamp, normalizedLoot, normalizedLoot, "", commit.tableStack());
-        upsertForTrackedTables(player, trackingContext.rootTableId(), entry, null);
+        upsertForTrackedTables(player, trackingContext.rootTableId(), entry, commit.discoveredLoot(), null);
     }
 
     @Nullable
@@ -119,6 +118,7 @@ public final class ArchaeologyLootRuntimeTracker {
     // 将实际获取物品应用到待定日志条目（单物品栈版本）
     public static ExcavationLogEntry applyPendingLoot(ServerPlayer player, ResourceLocation tableId,
                                                       @Nullable ExcavationLogEntry pendingEntry,
+                                                      Map<ResourceLocation, Map<String, Integer>> discoveries,
                                                       ItemStack stack, long gameTime, long dayTime) {
         if (stack.isEmpty()) {
             return pendingEntry;
@@ -129,7 +129,7 @@ public final class ArchaeologyLootRuntimeTracker {
         if (signature == null) {
             return pendingEntry;
         }
-        return applyPendingLoot(player, tableId, pendingEntry,
+        return applyPendingLoot(player, tableId, pendingEntry, discoveries,
                 Map.of(signature.toStoredKey(), stack.getCount()), gameTime, dayTime);
     }
 
@@ -137,6 +137,7 @@ public final class ArchaeologyLootRuntimeTracker {
     // 将实际获取物品应用到待定日志条目（批量版本），同时更新日记状态
     public static ExcavationLogEntry applyPendingLoot(ServerPlayer player, ResourceLocation tableId,
                                                       @Nullable ExcavationLogEntry pendingEntry,
+                                                      Map<ResourceLocation, Map<String, Integer>> discoveries,
                                                       Map<String, Integer> actualLoot,
                                                       long gameTime, long dayTime) {
         Map<String, Integer> normalizedActualLoot = LootCounts.normalize(actualLoot);
@@ -146,41 +147,75 @@ public final class ArchaeologyLootRuntimeTracker {
 
         if (pendingEntry == null) {
             // 仅有物品获取记录但无待定条目，只更新日记进度状态
-            JournalLogRecorder.recordItemsAcquired(player, tableId,
-                    canonicalizeSignatureCounts(tableId, toSignatureCounts(normalizedActualLoot)));
+            if (ArchaeologyJournalServerCatalog.tracked(tableId)) {
+                JournalLogRecorder.recordItemsAcquired(player, tableId,
+                        canonicalizeSignatureCounts(tableId, toSignatureCounts(normalizedActualLoot)));
+            }
             return null;
         }
 
         ExcavationLogEntry updatedEntry = pendingEntry.withActualLootMerged(normalizedActualLoot, gameTime, dayTime);
-        upsertForTrackedTables(player, tableId, updatedEntry, toSignatureCounts(normalizedActualLoot));
+        upsertForTrackedTables(player, tableId, updatedEntry, discoveries, pendingEntry.actualLoot());
         return updatedEntry;
     }
 
     // 仅将待定条目的当前状态写入日志；实际获得计数已在 applyPendingLoot 的增量阶段处理
     public static void finalizePendingEntry(ServerPlayer player, ResourceLocation tableId,
-                                            @Nullable ExcavationLogEntry pendingEntry) {
+                                            @Nullable ExcavationLogEntry pendingEntry,
+                                            Map<ResourceLocation, Map<String, Integer>> discoveries) {
         if (pendingEntry != null) {
-            upsertForTrackedTables(player, tableId, pendingEntry, null);
+            upsertForTrackedTables(player, tableId, pendingEntry, discoveries, null);
         }
     }
 
     // 将同一条聚合日志写入根表及本次实际发现的所有已追踪子表
     private static void upsertForTrackedTables(ServerPlayer player, ResourceLocation fallbackTableId,
                                                ExcavationLogEntry entry,
-                                               @Nullable Map<LootResultSignature, Integer> acquiredSignatures) {
-        LinkedHashSet<ResourceLocation> tableIds = new LinkedHashSet<>();
-        tableIds.add(fallbackTableId);
-        if (entry.tableStack() != null) {
-            tableIds.addAll(entry.tableStack());
-        }
+                                               Map<ResourceLocation, Map<String, Integer>> discoveries,
+                                               @Nullable Map<String, Integer> previouslyAcquired) {
+        List<ResourceLocation> tableIds = settlementTables(fallbackTableId, entry.tableStack());
+        Map<ResourceLocation, ExcavationLogEntry> entries = new LinkedHashMap<>();
         LinkedHashMap<ResourceLocation, Map<LootResultSignature, Integer>> acquiredByTable =
                 new LinkedHashMap<>();
         for (ResourceLocation tableId : tableIds) {
-            if (acquiredSignatures != null && !acquiredSignatures.isEmpty()) {
-                acquiredByTable.put(tableId, acquiredSignatures);
+            boolean root = tableId.equals(fallbackTableId);
+            Map<String, Integer> expected = root ? entry.expectedLoot() : discoveries.get(tableId);
+            if (expected == null) continue;
+            Map<String, Integer> actual = root ? entry.actualLoot() : limitCounts(entry.actualLoot(), expected);
+            entries.put(tableId, root ? entry : new ExcavationLogEntry(entry.entryId(), entry.lootSource(),
+                    entry.context(), entry.created(), entry.lastUpdated(), expected, actual, entry.note(), entry.tableStack()));
+            if (previouslyAcquired != null) {
+                Map<String, Integer> delta = new LinkedHashMap<>();
+                actual.forEach((signature, count) -> {
+                    int added = count - previouslyAcquired.getOrDefault(signature, 0);
+                    if (added > 0) delta.put(signature, added);
+                });
+                if (!delta.isEmpty()) acquiredByTable.put(tableId, toSignatureCounts(delta));
             }
         }
-        JournalLogRecorder.upsertExcavationEntries(player, tableIds, entry, acquiredByTable);
+        JournalLogRecorder.upsertExcavationEntries(player, entries, acquiredByTable);
+    }
+
+    private static Map<String, Integer> limitCounts(Map<String, Integer> counts, Map<String, Integer> maximum) {
+        Map<String, Integer> limited = new LinkedHashMap<>();
+        counts.forEach((signature, count) -> {
+            int retained = Math.min(count, maximum.getOrDefault(signature, 0));
+            if (retained > 0) limited.put(signature, retained);
+        });
+        return limited;
+    }
+
+    /** 已捕获的记录按最近发布的目录选取写入表，原始来源 ID 保持可读。 */
+    static List<ResourceLocation> settlementTables(ResourceLocation root, @Nullable Collection<ResourceLocation> captured) {
+        var catalog = ArchaeologyJournalServerCatalog.staticTables();
+        LinkedHashSet<ResourceLocation> tables = new LinkedHashSet<>();
+        if (catalog.containsKey(root)) tables.add(root);
+        if (captured != null) {
+            for (ResourceLocation table : captured) {
+                if (catalog.containsKey(table)) tables.add(table);
+            }
+        }
+        return List.copyOf(tables);
     }
 
     @Nullable

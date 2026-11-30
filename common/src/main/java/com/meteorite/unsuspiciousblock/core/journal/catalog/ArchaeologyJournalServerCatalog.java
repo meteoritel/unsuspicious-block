@@ -10,6 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManag
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
@@ -68,7 +69,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v42";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v43";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     /**
@@ -276,6 +277,15 @@ public final class ArchaeologyJournalServerCatalog {
         sourceNames.put(Constants.MOD_ID, Services.PLATFORM.getModDisplayName(Constants.MOD_ID));
         declarations.values().forEach(rules -> rules.forEach(rule ->
                 sourceNames.computeIfAbsent(rule.source(), Services.PLATFORM::getModDisplayName)));
+        for (TableDefinition table : staticTables.values()) {
+            for (var item : table.items()) {
+                for (var path : item.acquisitionPaths()) {
+                    if (path.inlineSource() != null) {
+                        sourceNames.computeIfAbsent(path.inlineSource(), Services.PLATFORM::getModDisplayName);
+                    }
+                }
+            }
+        }
         LOGGER.info("解析到 {} 个考古战利品表原始目录", staticTables.size());
 
         ServerLevel level = server.overworld();
@@ -296,10 +306,9 @@ public final class ArchaeologyJournalServerCatalog {
             constraintCatalogs.put(entry.getKey(), constraint);
         }
         Map<ResourceLocation, String> tableHashes = computeTableHashes(
-                resources, staticTables, loadResult.session().compiledTables(), server.registryAccess(), declarations,
-                config.settings().signatureExclusions(), loadResult.defaultTools());
+                resources, loadResult, server.registryAccess(), config.settings().signatureExclusions());
         CatalogGeneration catalogGeneration = new CatalogGeneration(
-                loadResult.session(), loadResult.structure(), staticTables, tableHashes, constraintCatalogs,
+                loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables, tableHashes, constraintCatalogs,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
                 config.settings().signatureExclusions(), loadResult.foldedItems());
 
@@ -373,26 +382,20 @@ public final class ArchaeologyJournalServerCatalog {
                 }));
         semanticEnchantments.forEach(id -> enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, id))
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
-        CompiledLootTable compiled = session.compiledTables().get(tableId);
         return SimulationConstraintCatalog.build(plan, baseProfile, tools, toolSelectionAllowed,
                 enchantmentLevels,
-                collectChildEntryLuckGates(compiled), collectLuckAffectedChildren(compiled));
+                collectChildEntryLuckGates(expansion), Set.copyOf(expansion.entrances().stream()
+                        .filter(entry -> entry.luckAffected()).map(entry -> entry.id()).toList()));
     }
 
     /**
      * 汇总本表直接引用各子表的入口幸运门槛（多处引用同一子表时取最宽松入口）。
      */
     private static Map<ResourceLocation, LuckGate> collectChildEntryLuckGates(
-            @Nullable CompiledLootTable compiled) {
-        if (compiled == null) {
-            return Map.of();
-        }
+            ExpandedTable expansion) {
         Map<ResourceLocation, List<LuckGate>> gatesByTarget = new LinkedHashMap<>();
-        for (CompiledLootTable.Event event : compiled.events()) {
-            if (event instanceof CompiledLootTable.ReferenceSite site) {
-                LuckGate siteGate = LuckGateAnalysis.analyzeChain(site.inheritedLuckSpecs(), site.luckSpec());
-                gatesByTarget.computeIfAbsent(site.target(), ignored -> new ArrayList<>()).add(siteGate);
-            }
+        for (var entrance : expansion.entrances()) {
+            gatesByTarget.computeIfAbsent(entrance.id(), ignored -> new ArrayList<>()).add(entrance.luck());
         }
         Map<ResourceLocation, LuckGate> result = new LinkedHashMap<>();
         for (Map.Entry<ResourceLocation, List<LuckGate>> entry : gatesByTarget.entrySet()) {
@@ -402,29 +405,6 @@ public final class ArchaeologyJournalServerCatalog {
             }
         }
         return result;
-    }
-
-    /**
-     * 收集受任意祖先池或引用权重幸运影响的直接子表 ID。
-     */
-    private static Set<ResourceLocation> collectLuckAffectedChildren(@Nullable CompiledLootTable compiled) {
-        if (compiled == null) {
-            return Set.of();
-        }
-        Set<ResourceLocation> affected = new LinkedHashSet<>();
-        for (CompiledLootTable.Event event : compiled.events()) {
-            if (event instanceof CompiledLootTable.ReferenceSite site && isSiteLuckAffected(site)) {
-                affected.add(site.target());
-            }
-        }
-        return affected;
-    }
-
-    private static boolean isSiteLuckAffected(CompiledLootTable.ReferenceSite site) {
-        if (site.luckAffected() || !site.luckSpec().luckNeutral()) {
-            return true;
-        }
-        return site.inheritedLuckSpecs().stream().anyMatch(spec -> !spec.luckNeutral());
     }
 
     public static CatalogTableDto clientTable(TableDefinition table) {
@@ -532,7 +512,8 @@ public final class ArchaeologyJournalServerCatalog {
         if (worker == null) return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
         LootProbabilitySimulationWorker.EnqueueOutcome outcome = worker.enqueuePlayerRequest(
                 new LootProbabilitySimulationWorker.SimulationRequest(
-                        tableId, raw, input, scenario, generation.generation(), hash, player.getUUID(), ticket));
+                        tableId, raw, generation.topology().view(tableId), input, scenario,
+                        generation.generation(), hash, player.getUUID(), ticket));
         return switch (outcome) {
             case ACCEPTED -> new OnDemandResult(OnDemandOutcome.QUEUED, input);
             case REJECTED_QUEUE_FULL -> new OnDemandResult(OnDemandOutcome.REJECTED_QUEUE_FULL, input);
@@ -556,7 +537,7 @@ public final class ArchaeologyJournalServerCatalog {
             SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
             if (constraint == null) continue;
             worker.enqueueBaseline(new LootProbabilitySimulationWorker.SimulationRequest(
-                    tableId, generation.staticTable(tableId), constraint.baselineInput(),
+                    tableId, generation.staticTable(tableId), generation.topology().view(tableId), constraint.baselineInput(),
                     constraint.baselineScenario(generation.planningTable(tableId)),
                     generation.generation(), generation.tableHash(tableId), null, null));
         }
@@ -698,10 +679,11 @@ public final class ArchaeologyJournalServerCatalog {
         for (String signatureKey : measurement.discoveredSignatures().keySet()) {
             discoveries.put(signatureKey, new LootProbabilityData.DiscoveryRecord(
                     measurement.discoveredDirectly().contains(signatureKey),
-                    measurement.discoveredChildSources().getOrDefault(signatureKey, List.of())));
+                    measurement.discoveredChildSources().getOrDefault(signatureKey, List.of()),
+                    measurement.discoveredInlineSources().getOrDefault(signatureKey, List.of())));
         }
         return new LootProbabilityData.InputMeasurement(measurement.itemProbabilities(),
-                measurement.childProbabilities(), measurement.possibleUnlisted(), discoveries);
+                measurement.childProbabilities(), measurement.groupProbabilities(), measurement.possibleUnlisted(), discoveries);
     }
 
     private static SubmissionResult submissionResult(SubmissionOutcome outcome,
@@ -835,6 +817,24 @@ public final class ArchaeologyJournalServerCatalog {
         return generation != null && generation.matchesResources(server) && generation.staticTable(tableId) != null;
     }
 
+    /** 根生成中允许经过折叠表，目录写入仍按正式成员结算。 */
+    public static boolean traverses(MinecraftServer server, List<ResourceLocation> path, ResourceLocation child) {
+        CatalogGeneration generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(server) || path.contains(child)) return false;
+        for (ResourceLocation ancestor : path.reversed()) {
+            if (!generation.isTracked(ancestor)) continue;
+            var view = generation.topology().view(ancestor);
+            return view.children().contains(child) || view.folded().contains(child);
+        }
+        return false;
+    }
+
+    /** 当前目录中折叠表的宿主，可用于追踪管理。 */
+    public static List<ResourceLocation> foldedHosts(ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? List.of() : generation.topology().hosts(tableId);
+    }
+
     /**
      * 已捕获的会话和显示路径可以读取最近发布的目录。
      */
@@ -899,10 +899,8 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     private static Map<ResourceLocation, String> computeTableHashes(
-            ResourceAnalysis resources, Map<ResourceLocation, TableDefinition> tables,
-            Map<ResourceLocation, CompiledLootTable> compiledTables, HolderLookup.Provider registries,
-            Map<ResourceLocation, List<DeclaredLootInjection>> declarations, List<String> signatureExclusions,
-            Map<ResourceLocation, ResourceLocation> defaultTools) {
+            ResourceAnalysis resources, ArchaeologyJournalCatalog.LoadResult catalog,
+            HolderLookup.Provider registries, List<String> signatureExclusions) {
         MessageDigest digest = LootTableSourceSnapshot.newDigest();
         LootTableSourceSnapshot.updateDigest(digest, SIMULATION_CACHE_VERSION);
         signatureExclusions.stream().sorted()
@@ -911,10 +909,15 @@ public final class ArchaeologyJournalServerCatalog {
 
         Map<ResourceLocation, byte[]> nodeDigests = new HashMap<>();
         Map<ResourceLocation, String> hashes = new LinkedHashMap<>();
-        for (ResourceLocation tableId : tables.keySet()) {
+        for (ResourceLocation tableId : catalog.staticTables().keySet()) {
             digest.update(sharedDigest);
             resources.rules().fingerprint(tableId).forEach(rule -> LootTableSourceSnapshot.updateDigest(digest, rule));
-            LootTableSourceSnapshot.updateDigest(digest, defaultTools.get(tableId).toString());
+            LootTableSourceSnapshot.updateDigest(digest, catalog.defaultTools().get(tableId).toString());
+            CatalogTopology.View view = catalog.topology().view(tableId);
+            view.children().forEach(child -> LootTableSourceSnapshot.updateDigest(digest, "child:" + child));
+            view.folded().stream().sorted().forEach(child -> LootTableSourceSnapshot.updateDigest(digest, "folded:" + child));
+            catalog.staticTables().get(tableId).sourceGroups().keySet().stream().sorted()
+                    .forEach(source -> LootTableSourceSnapshot.updateDigest(digest, "group:" + source));
             for (ResourceLocation node : resources.graph().descendantsInclusive(tableId)) {
                 byte[] localDigest = nodeDigests.computeIfAbsent(node, id -> {
                     MessageDigest local = LootTableSourceSnapshot.newDigest();
@@ -927,8 +930,8 @@ public final class ArchaeologyJournalServerCatalog {
                         LootTableSourceSnapshot.updateDigest(local, edge.target().toString());
                         LootTableSourceSnapshot.updateDigest(local, edge.position());
                     }
-                    CompiledLootTable compiled = compiledTables.get(id);
-                    updateCompiledProductDigest(local, tables.get(id));
+                    CompiledLootTable compiled = catalog.session().compiledTables().get(id);
+                    updateCompiledProductDigest(local, catalog.nativeTables().get(id));
                     if (compiled != null) {
                         compiled.referencedTools().keySet().stream().sorted()
                                 .forEach(tool -> LootTableSourceSnapshot.updateDigest(local, tool.toString()));
@@ -940,7 +943,7 @@ public final class ArchaeologyJournalServerCatalog {
                             }
                         }
                     }
-                    updateInjectionDigest(local, declarations.getOrDefault(id, List.of()));
+                    updateInjectionDigest(local, catalog.declarations().getOrDefault(id, List.of()));
                     updateEnchantmentDigest(local, registries, summaryEnchantments(resources, compiled, id));
                     if (resources.sources().hasPartialEncoding(id) || hasReloadSensitiveFunctions(compiled)) {
                         LootTableSourceSnapshot.updateDigest(local, resources.reloadSalt());

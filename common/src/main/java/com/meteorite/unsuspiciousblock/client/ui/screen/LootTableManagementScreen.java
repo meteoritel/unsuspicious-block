@@ -420,11 +420,14 @@ public final class LootTableManagementScreen extends UiThemedScreen {
                 next.add(new DetailLine(Component.literal(selected.tableId().toString()), UiTextScheme.PARCHMENT.label()));
                 String match = selected.match().name().toLowerCase(Locale.ROOT);
                 next.add(new DetailLine(Component.translatable(PREFIX + "match." + match), UiTextScheme.PARCHMENT.label()));
-                String catalog = selected.isCatalogRoot() ? "root" : selected.isCollected() ? "child" : "absent";
+                String catalog = selected.isCatalogRoot() ? "root" : selected.isCollected() ? "child"
+                        : selected.foldedHosts().isEmpty() ? "absent" : "folded";
                 next.add(new DetailLine(Component.translatable(PREFIX + "catalog." + catalog),
                         selected.isCollected() ? UiTextScheme.PARCHMENT.positive() : UiTextScheme.PARCHMENT.hint()));
                 selected.parents().forEach(id -> next.add(new DetailLine(
                         Component.translatable(PREFIX + "parent", displayName(id)), UiTextScheme.PARCHMENT.label())));
+                selected.foldedHosts().forEach(id -> next.add(new DetailLine(
+                        Component.translatable(PREFIX + "folded_host", displayName(id)), UiTextScheme.PARCHMENT.label())));
                 if (!selected.selectors().isEmpty()) {
                     next.add(new DetailLine(Component.literal(String.join(", ", selected.selectors())),
                             UiTextScheme.PARCHMENT.hint()));

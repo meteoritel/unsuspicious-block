@@ -31,26 +31,21 @@ public record CatalogTableDto(
         List<ItemEntry> items,
         List<ChildTableEntry> childProbabilities,
         @Nullable SimulationOptions options,
-        List<ScenarioBranch> branches, boolean possibleUnlisted) {
-
-    public CatalogTableDto(ResourceLocation id, String hash, Component displayName, String type,
-                           EvaluationStatus evaluationStatus, List<ResourceLocation> childTables, List<ItemEntry> items,
-                           List<ChildTableEntry> childProbabilities, @Nullable SimulationOptions options, List<ScenarioBranch> branches) {
-        this(id, hash, displayName, type, evaluationStatus, childTables, items, childProbabilities, options, branches, false);
-    }
+        List<ScenarioBranch> branches, boolean possibleUnlisted, Map<String, Probability> sourceGroups) {
 
     public CatalogTableDto {
         childTables = List.copyOf(childTables);
         items = List.copyOf(items);
         childProbabilities = List.copyOf(childProbabilities);
         branches = List.copyOf(branches);
+        sourceGroups = Map.copyOf(sourceGroups);
     }
 
     /** 已发布输入中的证据覆盖，独立于请求和计算状态。 */
     public String coverage() {
         if (evaluationStatus != EvaluationStatus.COMPLETE) return "";
-        var probabilities = Stream.concat(items.stream().map(ItemEntry::probability),
-                childProbabilities.stream().map(ChildTableEntry::probability)).toList();
+        var probabilities = Stream.concat(sourceGroups.values().stream(), Stream.concat(items.stream().map(ItemEntry::probability),
+                childProbabilities.stream().map(ChildTableEntry::probability))).toList();
         if (probabilities.isEmpty()) return possibleUnlisted ? "unknown" : "empty";
         boolean numeric = probabilities.stream().anyMatch(value -> value.upperBound() >= 0);
         if (!numeric) return "unknown";
@@ -100,7 +95,8 @@ public record CatalogTableDto(
         return new CatalogTableDto(table.id(), hash, table.displayName(), table.type(),
                 table.evaluationStatus(), table.childTables(), items, children,
                 constraints == null ? null : SimulationOptions.from(generation, constraints),
-                constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames), table.possibleUnlisted());
+                constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames),
+                table.possibleUnlisted(), table.sourceGroups());
     }
 
     /** 还原为内部表定义。 */
@@ -118,7 +114,7 @@ public record CatalogTableDto(
         }
 
         return new TableDefinition(this.id, this.displayName, this.type(), items,
-                this.evaluationStatus, this.childTables, children, this.possibleUnlisted);
+                this.evaluationStatus, this.childTables, children, this.possibleUnlisted, this.sourceGroups);
     }
 
 }

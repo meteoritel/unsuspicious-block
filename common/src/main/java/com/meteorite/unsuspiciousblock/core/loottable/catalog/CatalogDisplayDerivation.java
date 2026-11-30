@@ -75,8 +75,10 @@ public final class CatalogDisplayDerivation {
             childProbabilities.add(new ChildTableProbability(id, display(evidence, hints), conditions, hints));
         }
 
+        Map<String, Probability> groups = new LinkedHashMap<>();
+        raw.sourceGroups().keySet().forEach(source -> groups.put(source, display(reading.groups().get(source), List.of())));
         return new TableDefinition(raw.id(), raw.displayName(), raw.type(), items,
-                status, raw.childTables(), childProbabilities, reading.possibleUnlisted());
+                status, raw.childTables(), childProbabilities, reading.possibleUnlisted(), groups);
     }
 
     private static Probability display(Probability.Evidence evidence, List<PathHint> hints) {
@@ -92,6 +94,9 @@ public final class CatalogDisplayDerivation {
         }
         for (ResourceLocation childSource : record.sourceChildTables()) {
             paths.add(new LootAcquisitionPath(childSource, List.of(), List.of()));
+        }
+        for (String source : record.inlineSources()) {
+            paths.add(new LootAcquisitionPath(null, List.of(), List.of()).withInlineSource(source));
         }
         return List.copyOf(paths);
     }

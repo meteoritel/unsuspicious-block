@@ -129,6 +129,11 @@ final class CatalogStreamCodec {
             writeConditionList(buf, child.conditions());
             writePathHints(buf, child.adjustmentHints());
         }
+        buf.writeVarInt(table.sourceGroups().size());
+        table.sourceGroups().keySet().stream().sorted().forEach(source -> {
+            buf.writeUtf(source);
+            writeProbability(buf, table.sourceGroups().get(source));
+        });
         buf.writeVarInt(table.branches().size());
         for (var branch : table.branches()) {
             buf.writeUtf(branch.kind());
@@ -189,6 +194,11 @@ final class CatalogStreamCodec {
                     buf.readResourceLocation(), readProbability(buf),
                     readConditionList(buf), readPathHints(buf)));
         }
+        int groupCount = readCount(buf);
+        Map<String, Probability> sourceGroups = new LinkedHashMap<>();
+        for (int i = 0; i < groupCount; i++) {
+            sourceGroups.put(buf.readUtf(), readProbability(buf));
+        }
         int branchCount = readCount(buf);
         List<ScenarioBranch> branches = new ArrayList<>(branchCount);
         for (int index = 0; index < branchCount; index++) {
@@ -197,7 +207,7 @@ final class CatalogStreamCodec {
                     buf.readBoolean(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readUtf()));
         }
         return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
-                childTables, items, childProbabilities, options, branches, possibleUnlisted);
+                childTables, items, childProbabilities, options, branches, possibleUnlisted, sourceGroups);
     }
 
     private static void writeOptions(RegistryFriendlyByteBuf buf, @Nullable SimulationOptions options) {
@@ -266,8 +276,8 @@ final class CatalogStreamCodec {
         buf.writeEnum(path.functionUncertainty());
         buf.writeBoolean(path.luckAffected());
         writeLuckGate(buf, path.luckGate());
-        // 静态函数树追加在最后：条件列表与新字段的顺序由本类独裁，追加字段必须同步升协议版本
         writeFunctionList(buf, path.functions());
+        buf.writeNullable(path.inlineSource(), (out, source) -> out.writeUtf(source));
     }
 
     private static LootAcquisitionPath readPath(RegistryFriendlyByteBuf buf) {
@@ -277,7 +287,7 @@ final class CatalogStreamCodec {
         List<LootConditionInfo> inheritedConditions = readConditionList(buf);
         return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions,
                 inheritedConditions, buf.readEnum(UncertaintyLevel.class), buf.readBoolean(),
-                readLuckGate(buf), List.of(), readFunctionList(buf));
+                readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(input -> input.readUtf()));
     }
 
     static int readCount(RegistryFriendlyByteBuf buf) {

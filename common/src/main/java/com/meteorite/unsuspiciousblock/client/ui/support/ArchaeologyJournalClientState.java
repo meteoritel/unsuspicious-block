@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireNbt;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogIdentity;
@@ -360,17 +362,22 @@ public final class ArchaeologyJournalClientState {
         JournalSearchQuery query = JournalSearchQuery.forItemId(itemId);
         ArchaeologyJournalState state = connectionState.journalState;
         for (Map.Entry<ResourceLocation, TableDefinition> entry : connectionState.serverCatalog.entrySet()) {
-            ArchaeologyJournalState.TableProgress progress = state.getTable(entry.getKey());
+            TableProgress progress = projectProgress(entry.getKey(), state.getTable(entry.getKey()));
             if (progress == null || !progress.isUnlocked()) {
                 continue;
             }
             for (var item : entry.getValue().items()) {
-                if (CatalogQueryIndex.hasDirectSource(item) && query.matchesItem(item.id(), item.displayName().getString())) {
+                if (isSearchableItem(item, progress) && query.matchesItem(item.id(), item.displayName().getString())) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    /** 目录搜索与 JEI 跳转共用物品发现资格。 */
+    public static boolean isSearchableItem(ItemDefinition item, TableProgress progress) {
+        return progress.isItemUnlocked(item.signature()) && CatalogQueryIndex.hasDirectSource(item);
     }
 
     /** 当前连接已提交的结构与直属候选，不含本地场景测值。 */

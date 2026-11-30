@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCata
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
@@ -39,6 +40,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class CatalogGeneration {
 
     private final LootTableAnalysisSession session;
+    private final CatalogTopology topology;
     private final CatalogStructure structure;
     private final Map<ResourceLocation, List<ResourceLocation>> parents;
     private final List<String> signatureExclusions;
@@ -68,7 +70,7 @@ public final class CatalogGeneration {
     private long overlayRevision;
     private CatalogReadSnapshot readSnapshot;
 
-    public CatalogGeneration(LootTableAnalysisSession session, CatalogStructure structure,
+    public CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
                              Map<ResourceLocation, String> tableHashes,
                              Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs,
@@ -82,6 +84,7 @@ public final class CatalogGeneration {
         this.expansions = Map.copyOf(expansions);
         this.sourceNames = Map.copyOf(sourceNames);
         this.session = session;
+        this.topology = topology;
         this.structure = structure;
         this.parents = Map.copyOf(parents);
         this.signatureExclusions = List.copyOf(signatureExclusions);
@@ -100,7 +103,7 @@ public final class CatalogGeneration {
      */
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
-                CatalogStructure.empty(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
                 RegistryAccess.EMPTY, null, Map.of(), List.of(), Map.of());
     }
 
@@ -142,6 +145,11 @@ public final class CatalogGeneration {
 
     public LootTableAnalysisSession session() {
         return this.session;
+    }
+
+    /** 目录成员、折叠宿主和求值入口使用同一份投影。 */
+    public CatalogTopology topology() {
+        return this.topology;
     }
 
     /** 当前目录中直接引用该表的父表。 */

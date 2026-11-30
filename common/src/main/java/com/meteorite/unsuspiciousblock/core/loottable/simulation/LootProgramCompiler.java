@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ToolEnchantmentCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
@@ -116,7 +118,8 @@ final class LootProgramCompiler {
                 LootProgram.Call child = path.child() == null ? null
                         : new LootProgram.Call(indexed.call(id, index), namedTable(path.child(), 0));
                 paths.add(new LootProgram.Effect(gate, operation, path.items(), child,
-                        independent ? path.chance() : 1, path.tests(), path.removedItem()));
+                        independent ? path.chance() : 1, path.tests(), path.removedItem(),
+                        CatalogTopology.modifierSource(rule.id().getNamespace())));
             }
             if (!paths.isEmpty()) modifiers.add(new LootProgram.Modifier(rule.id(), List.copyOf(paths)));
         }

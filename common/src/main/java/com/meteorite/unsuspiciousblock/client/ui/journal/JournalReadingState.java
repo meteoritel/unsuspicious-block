@@ -13,7 +13,7 @@ public record JournalReadingState(@Nullable ResourceLocation table, RightPageCon
     public JournalReadingState persistent() {
         var right = rightPage;
         return new JournalReadingState(table, new RightPageContainer.ReadingState(right.tab(), right.pages(),
-                right.activeItemTag(), right.logDetail(), right.logEntryId(), false, List.of(), right.conditionOffsets()));
+                right.activeItemGroup(), right.logDetail(), right.logEntryId(), false, List.of(), right.conditionOffsets()));
     }
     /** 页号具名表达，恢复时由实际内容钳制上界。 */
     public record PagePositions(int intro, int grid, int log, int logDetail) {

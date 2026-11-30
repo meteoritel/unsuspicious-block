@@ -25,7 +25,8 @@ public record SyncLootTableManagementPayload(boolean canEditNames, ConfigView co
 
     /** 某张表的目标规则与已生效的目录位置。 */
     public record Entry(ResourceLocation tableId, Match match, boolean isCatalogRoot,
-            boolean isCollected, boolean hasExactOverride, List<ResourceLocation> parents, List<String> selectors) {}
+            boolean isCollected, boolean hasExactOverride, List<ResourceLocation> parents,
+            List<ResourceLocation> foldedHosts, List<String> selectors) {}
 
     /** 规则草稿的基准版本与世界上实际生效的版本。 */
     public record ConfigView(long revision, long resourceRevision, long appliedRevision, long catalogGeneration,
@@ -86,13 +87,14 @@ public record SyncLootTableManagementPayload(boolean canEditNames, ConfigView co
             out.writeBoolean(entry.isCollected());
             out.writeBoolean(entry.hasExactOverride());
             writeIds(out, entry.parents());
+            writeIds(out, entry.foldedHosts());
             out.writeCollection(entry.selectors(), (buffer, selector) -> buffer.writeUtf(selector));
         });
     }
 
     public static List<Entry> readEntries(FriendlyByteBuf buf) {
         return buf.readList(in -> new Entry(in.readResourceLocation(), in.readEnum(Match.class),
-                in.readBoolean(), in.readBoolean(), in.readBoolean(), readIds(in), in.readList(FriendlyByteBuf::readUtf)));
+                in.readBoolean(), in.readBoolean(), in.readBoolean(), readIds(in), readIds(in), in.readList(FriendlyByteBuf::readUtf)));
     }
 
     /** 规则预览与普通状态包使用相同的版本，差异列表独立分片。 */
@@ -103,11 +105,12 @@ public record SyncLootTableManagementPayload(boolean canEditNames, ConfigView co
         buf.writeCollection(preview.unmatchedSelectors(), (out, text) -> out.writeUtf(text));
         writeIds(buf, preview.mergedVariants());
         writeIds(buf, preview.parents());
+        writeIds(buf, preview.foldedHosts());
     }
 
     public static Preview readPreview(FriendlyByteBuf buf) {
         return new Preview(readIds(buf), readIds(buf), readIds(buf), buf.readList(FriendlyByteBuf::readUtf),
-                readIds(buf), readIds(buf));
+                readIds(buf), readIds(buf), readIds(buf));
     }
 
     private static void writeIds(FriendlyByteBuf buf, List<ResourceLocation> ids) {

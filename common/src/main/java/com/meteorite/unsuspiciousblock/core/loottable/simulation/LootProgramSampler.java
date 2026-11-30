@@ -1,9 +1,13 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
+
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -20,13 +24,15 @@ final class LootProgramSampler {
 
     private final LootProgram program;
     private final Predicate<ItemStack> enabled;
+    private final CatalogTopology.View catalogView;
     private final Random random = new Random();
     private final Set<ResourceLocation> children = new HashSet<>();
     private int operations = MAX_OPERATIONS;
 
-    LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled) {
+    LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView) {
         this.program = program;
         this.enabled = enabled;
+        this.catalogView = catalogView;
     }
 
     int batchSize(int requested) {
@@ -39,8 +45,8 @@ final class LootProgramSampler {
 
     Roll roll() {
         this.children.clear();
-        List<ItemStack> items = new ArrayList<>();
-        table(this.program.root(), stack -> append(items, stack, true), true);
+        List<Drop> items = new ArrayList<>();
+        table(this.program.root(), drop -> append(items, drop, true), Route.ROOT);
         for (var modifier : this.program.modifiers()) {
             double draw = -1;
             for (var path : modifier.paths()) {
@@ -48,7 +54,7 @@ final class LootProgramSampler {
                 boolean selected = true;
                 for (var test : path.tests()) {
                     charge(items.size());
-                    if (!test.passes(items)) {
+                    if (items.stream().anyMatch(drop -> test.observes(drop.stack())) != test.present()) {
                         selected = false;
                         break;
                     }
@@ -69,16 +75,17 @@ final class LootProgramSampler {
         return new Roll(items, Set.copyOf(this.children));
     }
 
-    private void apply(LootProgram.Effect path, List<ItemStack> items) {
+    private void apply(LootProgram.Effect path, List<Drop> items) {
         if (path.removedItem() != null) {
             charge(items.size());
-            items.removeIf(stack -> stack.is(path.removedItem()));
+            items.removeIf(drop -> drop.stack().is(path.removedItem()));
             return;
         }
         var child = path.child();
+        Route route = Route.begin(path.inlineSource());
         if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
-            List<ItemStack> added = new ArrayList<>();
-            call(child, added::add, true);
+            List<Drop> added = new ArrayList<>();
+            call(child, added::add, route);
             if (!added.isEmpty()) {
                 items.clear();
                 items.addAll(added);
@@ -87,17 +94,20 @@ final class LootProgramSampler {
         }
         if (path.operation() == Operation.REPLACE) items.clear();
         for (ItemStack item : path.items()) {
-            if (path.itemChance() == 1 || random.nextDouble() < path.itemChance()) append(items, item.copy(), false);
+            if (path.itemChance() == 1 || random.nextDouble() < path.itemChance()) {
+                append(items, new Drop(item.copy(), route), false);
+            }
         }
-        if (child != null) call(child, stack -> append(items, stack, child.split()), true);
+        if (child != null) call(child, drop -> append(items, drop, child.split()), route);
     }
 
-    private void table(LootProgram.Table table, Consumer<ItemStack> output, boolean direct) {
+    private void table(LootProgram.Table table, Consumer<Drop> output, Route route) {
         charge();
         for (var pool : table.pools()) {
             if (!passes(pool.gate())) continue;
             int rolls = choose(new ArrayList<>(pool.rolls().keySet()), value -> pool.rolls().get(value));
-            Consumer<ItemStack> consumer = stack -> output.accept(apply(apply(stack, pool.functions()), table.functions()));
+            Consumer<Drop> consumer = drop -> output.accept(new Drop(
+                    apply(apply(drop.stack(), pool.functions()), table.functions()), drop.route()));
             for (int roll = 0; roll < rolls; roll++) {
                 charge();
                 List<LootProgram.Ticket> candidates = new ArrayList<>();
@@ -105,22 +115,26 @@ final class LootProgramSampler {
                 if (candidates.isEmpty()) continue;
                 var selected = choose(candidates, LootProgram.Ticket::weight);
                 for (ItemStack stack : selected.items()) {
-                    consumer.accept(apply(LootProgram.copyForFunction(stack), selected.functions()));
+                    consumer.accept(new Drop(apply(LootProgram.copyForFunction(stack), selected.functions()), route));
                 }
                 if (selected.child() != null) {
-                    call(selected.child(), stack -> consumer.accept(apply(stack, selected.functions())), direct);
+                    call(selected.child(), drop -> consumer.accept(new Drop(
+                            apply(drop.stack(), selected.functions()), drop.route())), route);
                 }
             }
         }
     }
 
-    private void call(LootProgram.Call call, Consumer<ItemStack> output, boolean direct) {
-        table(call.table(), stack -> {
-            if (direct && call.id() != null && !stack.isEmpty() && (!call.split() || this.enabled.test(stack))) {
-                this.children.add(call.id());
+    private void call(LootProgram.Call call, Consumer<Drop> output, Route incoming) {
+        Route route = this.catalogView.follow(incoming, call.site());
+        boolean observed = incoming.open() && route.child() != null;
+        table(call.table(), drop -> {
+            ItemStack stack = drop.stack();
+            if (observed && !stack.isEmpty() && (!call.split() || this.enabled.test(stack))) {
+                this.children.add(route.child().target());
             }
-            output.accept(stack);
-        }, direct && call.id() == null);
+            output.accept(drop);
+        }, route);
     }
 
     private boolean expand(LootProgram.Entry entry, List<LootProgram.Ticket> output) {
@@ -169,17 +183,18 @@ final class LootProgramSampler {
         return gate.chance() == 1 || gate.chance() > 0 && this.random.nextDouble() < gate.chance();
     }
 
-    private void append(List<ItemStack> items, ItemStack stack, boolean split) {
+    private void append(List<Drop> items, Drop drop, boolean split) {
+        ItemStack stack = drop.stack();
         if (split && !this.enabled.test(stack)) return;
         if (!split || stack.getCount() <= stack.getMaxStackSize()) {
-            items.add(stack);
+            items.add(drop);
             return;
         }
         int remaining = stack.getCount();
         while (remaining > 0) {
             charge();
             int size = Math.min(remaining, stack.getMaxStackSize());
-            items.add(stack.copyWithCount(size));
+            items.add(new Drop(stack.copyWithCount(size), drop.route()));
             remaining -= size;
         }
     }
@@ -193,7 +208,12 @@ final class LootProgramSampler {
         if (this.operations < 0 || Thread.currentThread().isInterrupted()) throw new Unavailable();
     }
 
-    record Roll(List<ItemStack> items, Set<ResourceLocation> children) {}
+    record Drop(ItemStack stack, Route route) {
+        @Nullable String source() { return route.inlineSource(); }
+        @Nullable ResourceLocation child() { return route.child() == null ? null : route.child().target(); }
+    }
+
+    record Roll(List<Drop> items, Set<ResourceLocation> children) {}
 
     static final class Unavailable extends RuntimeException {}
 }

@@ -102,5 +102,6 @@ record LootProgram(Table root, List<Modifier> modifiers) {
     }
 
     record Effect(Gate gate, Operation operation, List<ItemStack> items, Call child,
-                  double itemChance, List<LootModifierRule.InputTest> tests, @Nullable Item removedItem) {}
+                  double itemChance, List<LootModifierRule.InputTest> tests, @Nullable Item removedItem,
+                  @Nullable String inlineSource) {}
 }

@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
+import com.meteorite.unsuspiciousblock.platform.Services;
+
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
@@ -92,7 +94,13 @@ public final class JournalTooltipBuilder {
                 .anyMatch(hint -> hint instanceof PathHint.ReferencesParameter param && param.kind() == ParameterKind.LUCK);
         appendLuckSummary(spec, data.acquisitionPaths(), hasLuckAdjustmentHint);
 
-        if (data.injected()) {
+        List<String> sources = data.acquisitionPaths().stream().map(LootAcquisitionPath::inlineSource)
+                .filter(source -> source != null).distinct().sorted().toList();
+        for (String source : sources) {
+            spec.line(Component.translatable(KEY_PREFIX + "injected_source",
+                    Services.PLATFORM.getModDisplayName(source)), TooltipBuilder.ACCENT);
+        }
+        if (data.injected() && sources.isEmpty()) {
             spec.line(Component.translatable(KEY_PREFIX + "injected_loot"), TooltipBuilder.ACCENT);
         }
         if (data.signature() == null && data.hint() != null) {

@@ -8,6 +8,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.client.ui.entry.ArchaeologyJournalEntry;
 import com.meteorite.unsuspiciousblock.client.ui.panel.DetailOverlayPanel;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
@@ -90,8 +91,6 @@ public class JournalViewModel {
 
     private final Map<ResourceLocation, String> displayNameTexts = new LinkedHashMap<>();
     private final Map<ResourceLocation, String> lowercaseTableNames = new LinkedHashMap<>();
-    private final Map<ResourceLocation, List<JournalSearchQuery.LowercaseItem>> lowercaseTableItems =
-            new LinkedHashMap<>();
     private long nameOverrideRevision = Long.MIN_VALUE;
     private @Nullable Map<ResourceLocation, TableDefinition> nameCacheCatalog;
     private Language nameCacheLanguage;
@@ -119,7 +118,6 @@ public class JournalViewModel {
         this.currentSearch = queryState.search();
         // 物品文本缓存只服务搜索匹配：离开搜索态即释放，避免大目录长期驻留整份物品小写名
         if (this.currentSearch.isEmpty()) {
-            this.lowercaseTableItems.clear();
         }
         this.currentSortOrder = queryState.sortOrder();
         this.sortDescending = queryState.sortDescending();
@@ -406,7 +404,6 @@ public class JournalViewModel {
             var previous = visibleDefinitions.get(id);
             if (entry.getValue() == previous || sameCandidates(previous.items(), entry.getValue().items())) continue;
             directItemsByTable.put(id, entry.getValue().items().stream().filter(CatalogQueryIndex::hasDirectSource).toList());
-            lowercaseTableItems.remove(id);
             changed = true;
         }
         visibleDefinitions = next;
@@ -580,7 +577,6 @@ public class JournalViewModel {
         this.nameOverrideRevision = overrides;
         this.displayNameTexts.clear();
         this.lowercaseTableNames.clear();
-        this.lowercaseTableItems.clear();
     }
 
     // 目录显示名文本（原样大小写，供排序比较）
@@ -599,19 +595,6 @@ public class JournalViewModel {
                 id -> displayNameText(id).toLowerCase(Locale.ROOT));
     }
 
-    // 表内物品的小写匹配文本（供物品级搜索匹配）；只在物品级搜索时才构建，避免普通搜索预建整份物品文本
-    private List<JournalSearchQuery.LowercaseItem> lowercaseTableItems(ResourceLocation tableId) {
-        syncNameCaches();
-        return this.lowercaseTableItems.computeIfAbsent(tableId, id -> {
-            List<ItemDefinition> definitions = directItemsByTable.get(id);
-            List<JournalSearchQuery.LowercaseItem> items = new ArrayList<>(definitions.size());
-            for (ItemDefinition item : definitions) {
-                items.add(JournalSearchQuery.LowercaseItem.of(item.id(), item.displayName().getString()));
-            }
-            return List.copyOf(items);
-        });
-    }
-
     // 表级搜索匹配：锁定表只按完整 id 命中；物品级模式才构建物品文本缓存
     private boolean matchesCurrentSearch(ArchaeologyJournalEntry view) {
         if (!view.unlocked()) {
@@ -621,7 +604,11 @@ public class JournalViewModel {
             return true;
         }
         if (this.currentSearch.mode() == JournalSearchQuery.Mode.ITEM_NAME) {
-            return this.currentSearch.matchesAnyItem(lowercaseTableItems(view.id()));
+            var progress = ArchaeologyJournalClientState.projectProgress(view.id(), state.getTable(view.id()));
+            if (progress == null) return false;
+            return directItemsByTable.getOrDefault(view.id(), List.of()).stream()
+                    .filter(item -> ArchaeologyJournalClientState.isSearchableItem(item, progress))
+                    .anyMatch(item -> this.currentSearch.matchesItem(item.id(), item.displayName().getString()));
         }
         return this.currentSearch.matchesTableLowercase(view.id(), lowercaseTableName(view.id()), view.type());
     }
@@ -765,7 +752,7 @@ public class JournalViewModel {
                 id -> CatalogQueryIndex.completionItems(catalogDefinitions, id));
         int parsedCount = progress == null ? 0 : (int) required.stream()
                 .filter(item -> progress.isItemUnlocked(item.signature())).count();
-        return new BuildGridResult(table, List.copyOf(gridItems), List.copyOf(childEntries),
+        return new BuildGridResult(table, List.copyOf(gridItems), List.copyOf(childEntries), definition.sourceGroups(),
                 buildIntroItems(table, stored, progress), parsedCount, required.size());
     }
 
@@ -833,9 +820,9 @@ public class JournalViewModel {
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
             @Nullable ArchaeologyJournalState.TableProgress progress) {
-        boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || currentSearch.matchesItem(item.id(), item.displayName().getString());
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
+        boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
+                || unlocked && currentSearch.matchesItem(item.id(), item.displayName().getString());
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
                 item.probability(), unlocked, count, item.signature(), highlighted,
@@ -878,6 +865,7 @@ public class JournalViewModel {
 
     public record BuildGridResult(ResourceLocation tableId, List<ItemGridPanel.GridItem> gridItems,
                                   List<ItemGridPanel.ChildTableEntry> childTables,
+                                  Map<String, Probability> sourceGroups,
                                   List<DetailOverlayPanel.IntroItem> introItems,
                                   int parsedCount, int totalCount) {
     }

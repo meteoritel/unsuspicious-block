@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -40,6 +42,7 @@ final class LootProbabilitySimulationJob {
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
     private final ResourceLocation tableId;
     private final TableDefinition rawTable;
+    private final CatalogTopology.View catalogView;
     private final ServerLevel level;
     private final SimulationScenario scenario;
     private final SimulationInput input;
@@ -51,10 +54,11 @@ final class LootProbabilitySimulationJob {
     private String diagnostics = "";
     private int samples;
 
-    LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable,
+    LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable, CatalogTopology.View catalogView,
                                  ServerLevel level, SimulationScenario scenario, SimulationInput input) {
         this.tableId = tableId;
         this.rawTable = rawTable;
+        this.catalogView = catalogView;
         this.level = level;
         this.scenario = scenario;
         this.input = input;
@@ -160,7 +164,8 @@ final class LootProbabilitySimulationJob {
             if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);
             return signature;
         };
-        var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()), enabled);
+        var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()),
+                enabled, this.catalogView, rawTable.sourceGroups().keySet());
         var result = evaluator.evaluate(program);
         Map<String, Evidence> items = new LinkedHashMap<>();
         signatures.keySet().forEach(key -> items.put(key, value(result.item(key))));
@@ -168,19 +173,25 @@ final class LootProbabilitySimulationJob {
         discovered.keySet().forEach(key -> items.put(key, value(result.item(key))));
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
         rawTable.childTables().forEach(child -> children.put(child, value(result.child(child))));
+        Map<String, Evidence> groups = new LinkedHashMap<>();
+        rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, value(result.group(source))));
         Set<String> direct = new HashSet<>();
         Map<String, List<ResourceLocation>> sources = new LinkedHashMap<>();
+        Map<String, List<String>> inlineSources = new LinkedHashMap<>();
         var origins = result.survivingOrigins();
         discovered.keySet().forEach(key -> {
             var known = origins.getOrDefault(key, Set.of());
-            if (known.stream().anyMatch(origin -> origin.site() == null)) direct.add(key);
+            if (known.stream().anyMatch(origin -> origin.site() == null && origin.inlineSource() == null)) direct.add(key);
             var ids = known.stream().filter(origin -> origin.site() != null)
                     .map(origin -> origin.site().target()).distinct().sorted().toList();
             if (!ids.isEmpty()) sources.put(key, ids);
+            var inline = known.stream().map(LootListProjection.Origin::inlineSource)
+                    .filter(Objects::nonNull).distinct().sorted().toList();
+            if (!inline.isEmpty()) inlineSources.put(key, inline);
         });
-        var exact = new SimulationMeasurement(items, children, discovered, direct, sources, result.unlisted());
+        var exact = new SimulationMeasurement(items, children, groups, discovered, direct, sources, inlineSources, result.unlisted());
         if (exact.isExact()) return new Evaluation(exact, null);
-        var sampler = new LootProgramSampler(program, enabled);
+        var sampler = new LootProgramSampler(program, enabled, this.catalogView);
         int draws = sampler.batchSize(MAX_SAMPLES);
         return draws == 0 ? new Evaluation(exact, null)
                 : new Evaluation(exact, () -> sample(sampler, draws, exact, classify));
@@ -190,13 +201,26 @@ final class LootProbabilitySimulationJob {
                                          Function<ItemStack, LootResultSignature> match) {
         Map<String, Integer> hits = new HashMap<>();
         Map<ResourceLocation, Integer> childHits = new HashMap<>();
+        Map<String, Integer> groupHits = new HashMap<>();
         Map<String, LootResultSignature> discovered = new LinkedHashMap<>(partial.discoveredSignatures());
+        Set<String> direct = new HashSet<>(partial.discoveredDirectly());
+        Map<String, Set<String>> inline = new LinkedHashMap<>();
+        partial.discoveredInlineSources().forEach((key, sources) -> inline.put(key, new HashSet<>(sources)));
+        Map<String, Set<ResourceLocation>> childSources = new LinkedHashMap<>();
+        partial.discoveredChildSources().forEach((key, sources) -> childSources.put(key, new HashSet<>(sources)));
         try {
             for (int sample = 0; sample < draws; sample++) {
                 var roll = sampler.roll();
                 Set<String> seen = new HashSet<>();
-                for (ItemStack stack : roll.items()) {
+                Set<String> seenGroups = new HashSet<>();
+                for (var drop : roll.items()) {
+                    ItemStack stack = drop.stack();
                     if (stack.isEmpty()) continue;
+                    String source = drop.source();
+                    if (source != null && partial.groupProbabilities().get(source) instanceof Probability.Unknown
+                            && seenGroups.add(source)) {
+                        groupHits.merge(source, 1, Integer::sum);
+                    }
                     var signature = match.apply(stack);
                     String key = signature.toStoredKey();
                     Evidence evidence = partial.itemProbabilities().get(key);
@@ -205,6 +229,11 @@ final class LootProbabilitySimulationJob {
                         discovered.putIfAbsent(key, signature);
                     } else if (!(evidence instanceof Probability.Unknown)) {
                         continue;
+                    }
+                    if (discovered.containsKey(key)) {
+                        if (source != null) inline.computeIfAbsent(key, ignored -> new HashSet<>()).add(source);
+                        else if (drop.child() != null) childSources.computeIfAbsent(key, ignored -> new HashSet<>()).add(drop.child());
+                        else direct.add(key);
                     }
                     if (seen.add(key)) hits.merge(key, 1, Integer::sum);
                 }
@@ -226,8 +255,15 @@ final class LootProbabilitySimulationJob {
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>(partial.childProbabilities());
         children.replaceAll((child, value) -> value instanceof Probability.Unknown
                 ? new Probability.Sampled(childHits.getOrDefault(child, 0), draws) : value);
-        return new SimulationMeasurement(items, children, discovered, partial.discoveredDirectly(), partial.discoveredChildSources(),
-                partial.possibleUnlisted());
+        Map<String, Evidence> groups = new LinkedHashMap<>(partial.groupProbabilities());
+        groups.replaceAll((source, value) -> value instanceof Probability.Unknown
+                ? new Probability.Sampled(groupHits.getOrDefault(source, 0), draws) : value);
+        Map<String, List<String>> discoveredSources = new LinkedHashMap<>();
+        inline.forEach((key, sources) -> discoveredSources.put(key, sources.stream().sorted().toList()));
+        Map<String, List<ResourceLocation>> discoveredChildren = new LinkedHashMap<>();
+        childSources.forEach((key, sources) -> discoveredChildren.put(key, sources.stream().sorted().toList()));
+        return new SimulationMeasurement(items, children, groups, discovered, direct, discoveredChildren,
+                discoveredSources, partial.possibleUnlisted());
     }
 
     private SimulationMeasurement unknownMeasurement() {
@@ -235,7 +271,9 @@ final class LootProbabilitySimulationJob {
         for (ItemDefinition item : this.rawTable.items()) items.put(item.signature().toStoredKey(), UNKNOWN);
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
         for (var child : this.rawTable.childTables()) children.put(child, UNKNOWN);
-        return new SimulationMeasurement(items, children, Map.of(), Set.of(), Map.of(), true);
+        Map<String, Evidence> groups = new LinkedHashMap<>();
+        this.rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, UNKNOWN));
+        return new SimulationMeasurement(items, children, groups, Map.of(), Set.of(), Map.of(), Map.of(), true);
     }
 
     private static Evidence value(LootProgramEvaluator.Bounds bounds) {

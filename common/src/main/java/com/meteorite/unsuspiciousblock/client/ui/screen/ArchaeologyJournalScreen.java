@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
+import java.util.Map;
+
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiModal;
 import com.meteorite.meteosuikit.api.control.UiModalStack;
@@ -114,6 +117,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private int catalogProgressScrollTicks;
     @Nullable
     private final ResourceLocation initialItemSearch;
+    private boolean initialItemLocated;
     private final UiChildren<UiWidget> widgets = new UiChildren<>();
     private final List<UiWidget> widgetLayout = new ArrayList<>();
     private final JournalContent content = new JournalContent();
@@ -128,7 +132,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private record NavigationKey(@Nullable RowLocation row, List<String> conditions, boolean home,
                                  @Nullable ResourceLocation category, RightPageContainer.Tab tab,
                                  boolean logDetail, @Nullable UUID logEntryId,
-                                 @Nullable ResourceLocation activeItemTag) {
+                                 @Nullable GroupKey activeItemGroup) {
     }
 
     private boolean trackNavigation(BooleanSupplier input) {
@@ -144,7 +148,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private static NavigationKey navigationKey(UiStateSnapshot state) {
         RightPageContainer.ReadingState reading = state.rightPage();
         return new NavigationKey(state.row(), state.conditions(), state.home(), state.category(), reading.tab(),
-                reading.logDetail(), reading.logEntryId(), reading.activeItemTag());
+                reading.logDetail(), reading.logEntryId(), reading.activeItemGroup());
     }
 
     private boolean validNavigation(UiStateSnapshot state) {
@@ -958,10 +962,19 @@ public class ArchaeologyJournalScreen extends UiScreen {
         if (result == displayedGrid) return;
         displayedGrid = result;
         if (result == null) {
-            this.rightPage.setTable(null, List.of(), List.of(), List.of(), 0, 0);
+            this.rightPage.setTable(null, List.of(), List.of(), Map.of(), List.of(), 0, 0);
         } else {
-            this.rightPage.setTable(result.tableId(), result.gridItems(), result.childTables(), result.introItems(),
+            this.rightPage.setTable(result.tableId(), result.gridItems(), result.childTables(), result.sourceGroups(), result.introItems(),
                     result.parsedCount(), result.totalCount());
+            if (initialItemSearch != null && !initialItemLocated) {
+                for (var item : result.gridItems()) {
+                    if (item.unlocked() && initialItemSearch.equals(item.id())) {
+                        this.rightPage.locateGridTarget("item", item.signature().toStoredKey());
+                        initialItemLocated = true;
+                        break;
+                    }
+                }
+            }
             if (this.viewModel.isNavigationTargetValid(result.tableId())) {
                 JournalClientConnection.scenario().requestVisibleDefault(result.tableId());
             }

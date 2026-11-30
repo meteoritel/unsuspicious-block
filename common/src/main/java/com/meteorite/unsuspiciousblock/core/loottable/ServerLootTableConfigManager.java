@@ -47,7 +47,8 @@ public final class ServerLootTableConfigManager {
     /** 基于当前目录的规则影响，预览与提交共用配置和资源版本。 */
     public record Preview(List<ResourceLocation> added, List<ResourceLocation> removed,
                           List<ResourceLocation> changedPositions, List<String> unmatchedSelectors,
-                          List<ResourceLocation> mergedVariants, List<ResourceLocation> parents) {}
+                          List<ResourceLocation> mergedVariants, List<ResourceLocation> parents,
+                          List<ResourceLocation> foldedHosts) {}
 
     private ServerLootTableConfigManager() {}
 
@@ -99,7 +100,8 @@ public final class ServerLootTableConfigManager {
                 ? List.of() : mergedVariants(settings, currentTables, nextTables, result.foldedItems());
         return new Preview(difference(nextTables.keySet(), currentTables.keySet()),
                 difference(currentTables.keySet(), nextTables.keySet()), changedPositions, unmatched, merged,
-                selected == null ? List.of() : result.parents().getOrDefault(selected, List.of()));
+                selected == null ? List.of() : result.parents().getOrDefault(selected, List.of()),
+                selected == null ? List.of() : result.topology().hosts(selected));
     }
 
     private static List<ResourceLocation> mergedVariants(LootTrackingSettings settings,

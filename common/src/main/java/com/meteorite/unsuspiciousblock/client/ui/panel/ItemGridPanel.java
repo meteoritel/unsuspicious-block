@@ -13,7 +13,6 @@ import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
@@ -35,6 +34,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -87,12 +87,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         controls.beginUpdate();
         for (GridCell cell : visibleCells) {
             switch (cell.content()) {
-                case TagBack ignored -> configureNavigation(cell, Component.translatable(TAG_BACK_TOOLTIP),
-                        () -> openTagFromStart(null));
-                case TagGroup group -> {
+                case GroupBack ignored -> configureNavigation(cell, Component.translatable(TAG_BACK_TOOLTIP),
+                        () -> openGroupFromStart(null));
+                case GridGroup group -> {
                     if (group.unlocked()) {
-                        configureNavigation(cell, Component.literal(group.id().toString()),
-                                () -> openTagFromStart(group.id()));
+                        configureNavigation(cell, groupTitle(group.id()),
+                                () -> openGroupFromStart(group.id()));
                     }
                 }
                 case ChildTableEntry child -> {
@@ -156,9 +156,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 }
                 yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRich(tooltipData(item, stack)));
             }
-            case TagBack(ResourceLocation tagId) ->
-                    JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildTagBackRich(tagId));
-            case TagGroup group -> JournalRichTooltip.attach(hit, tagTooltipSpec(group));
+            case GroupBack back -> JournalRichTooltip.attach(hit, backTooltip(back.id()));
+            case GridGroup group -> JournalRichTooltip.attach(hit, groupTooltip(group));
             case ChildTableEntry child -> JournalRichTooltip.attach(hit,
                     childTableTooltipSpec(child, recommendationBounds(cell).contains(x, y)));
         };
@@ -167,13 +166,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     /**
      * 网格内容按业务类型区分，返回入口保留所属 tag。
      */
-    private sealed interface GridContent permits GridItem, TagGroup, ChildTableEntry, TagBack {
+    private sealed interface GridContent permits GridItem, GridGroup, ChildTableEntry, GroupBack {
     }
 
     /**
      * tag 成员页的返回入口。
      */
-    private record TagBack(ResourceLocation tagId) implements GridContent {
+    private record GroupBack(GroupKey id) implements GridContent {
     }
 
     /**
@@ -182,8 +181,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private record GridCell(int index, UiRect bounds, GridContent content) {
         String key() {
             return switch (content) {
-                case TagBack back -> "back:" + back.tagId();
-                case TagGroup tag -> "tag:" + tag.id();
+                case GroupBack back -> "back:" + back.id();
+                case GridGroup group -> "group:" + group.id();
                 case ChildTableEntry child -> "table:" + child.tableId();
                 case GridItem item -> "item:" + item.signature().toStoredKey();
             };
@@ -192,16 +191,16 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private void rebuildVisibleCells() {
         List<GridContent> pageContents = new ArrayList<>();
-        if (activeTag != null) {
-            TagGroup group = tagGroups.get(activeTag);
-            pageContents.add(new TagBack(activeTag));
+        if (activeGroup != null) {
+            GridGroup group = groups.get(activeGroup);
+            pageContents.add(new GroupBack(activeGroup));
             if (group != null) {
-                int from = getPage() * TAG_GROUP_MEMBERS_PER_PAGE;
-                int to = Math.min(group.members().size(), from + TAG_GROUP_MEMBERS_PER_PAGE);
+                int from = getPage() * GROUP_MEMBERS_PER_PAGE;
+                int to = Math.min(group.members().size(), from + GROUP_MEMBERS_PER_PAGE);
                 pageContents.addAll(group.members().subList(from, to));
             }
         } else {
-            List<GridContent> allContents = new ArrayList<>(tagGroupView);
+            List<GridContent> allContents = new ArrayList<>(groupView);
             allContents.addAll(childTables);
             allContents.addAll(directItems);
             int from = getPage() * JournalLayout.GRID_ITEMS_PER_PAGE;
@@ -232,8 +231,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         return new UiRect(r.right() - 13, r.y() + 1, 12, 13);
     }
 
-    private void openTagFromStart(@Nullable ResourceLocation tag) {
-        activeTag = tag;
+    private void openGroupFromStart(@Nullable GroupKey tag) {
+        activeGroup = tag;
         pagination.reset();
     }
 
@@ -249,25 +248,23 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private static final int BADGE_COLOR_NORMAL = JournalPalette.ITEM_COUNT_NORMAL;
     private static final int BADGE_COLOR_ABBR = JournalPalette.ITEM_COUNT_ABBR;
     private static final int TAG_GROUP_TEXT_COLOR = JournalTextColors.COLLECTION;
-    private static final int TAG_GROUP_MEMBERS_PER_PAGE = JournalLayout.GRID_ITEMS_PER_PAGE - 1;
+    private static final int GROUP_MEMBERS_PER_PAGE = JournalLayout.GRID_ITEMS_PER_PAGE - 1;
 
     private final List<GridItem> items = new ArrayList<>();
     private final List<GridItem> directItems = new ArrayList<>();
     private final List<ChildTableEntry> childTables = new ArrayList<>();
-    private Map<String, ScenarioTableSnapshot.Target> targets = Map.of();
-    private final LinkedHashMap<ResourceLocation, TagGroup> tagGroups = new LinkedHashMap<>();
+    private final LinkedHashMap<GroupKey, GridGroup> groups = new LinkedHashMap<>();
     private JournalBookBackground.BookLayout layout;
     private final UiPaginationState pagination = new UiPaginationState(this::computePageCount);
     @Nullable
-    private ResourceLocation activeTag;
+    private GroupKey activeGroup;
     @Nullable
     private ResourceLocation navigationTarget;
     // 每个可视格子的滚动文字状态（物品名走马灯），按 visualIndex 索引
     private final int[] slotScrollTicks = new int[JournalLayout.GRID_ITEMS_PER_PAGE];
     private final boolean[] slotWasHovered = new boolean[JournalLayout.GRID_ITEMS_PER_PAGE];
-    // 绘制用的不可变条目视图：在 rebuildTagGroups 中随数据重建，逐帧只读，不再每帧 List.copyOf。
-    private List<TagGroup> tagGroupView = List.of();
-    private List<ResourceLocation> tagIdView = List.of();
+    // 绘制用的不可变条目视图：在 rebuildGroups 中随数据重建，逐帧只读，不再每帧 List.copyOf。
+    private List<GridGroup> groupView = List.of();
     private List<GridCell> visibleCells = List.of();
     private String locatedKind = "", locatedTarget = "";
     // 逐帧格子文案缓存：GridItem / ChildTableEntry 都是不可变数据，同一实例的文案只取决于语言资源实例。
@@ -290,8 +287,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     // 设置当前展示的战利品表数据
-    public void setTable(List<GridItem> items, List<ChildTableEntry> childTables, Map<String, ScenarioTableSnapshot.Target> targets) {
-        this.targets = Map.copyOf(targets);
+    public void setTable(List<GridItem> items, List<ChildTableEntry> childTables,
+                         Map<String, Probability> sourceGroups) {
         this.items.clear();
         this.items.addAll(items);
         this.childTables.clear();
@@ -300,23 +297,23 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         this.probabilityTextCache.clear();
         this.displayNameTextCache.clear();
         this.metrics.clear();
-        rebuildTagGroups();
-        if (this.activeTag != null && (this.tagGroups.get(this.activeTag) == null
-                || !this.tagGroups.get(this.activeTag).unlocked())) {
-            this.activeTag = null;
+        rebuildGroups(sourceGroups);
+        if (this.activeGroup != null && (this.groups.get(this.activeGroup) == null
+                || !this.groups.get(this.activeGroup).unlocked())) {
+            this.activeGroup = null;
         }
         rebuildVisibleCells();
         resetHoverState();
     }
 
     private int computePageCount() {
-        if (this.activeTag != null) {
-            TagGroup group = this.tagGroups.get(this.activeTag);
+        if (this.activeGroup != null) {
+            GridGroup group = this.groups.get(this.activeGroup);
             int memberCount = group != null ? group.members().size() : 0;
-            return Math.max(1, (memberCount + TAG_GROUP_MEMBERS_PER_PAGE - 1)
-                    / TAG_GROUP_MEMBERS_PER_PAGE);
+            return Math.max(1, (memberCount + GROUP_MEMBERS_PER_PAGE - 1)
+                    / GROUP_MEMBERS_PER_PAGE);
         }
-        int entryCount = this.tagGroups.size() + this.childTables.size() + this.directItems.size();
+        int entryCount = this.groups.size() + this.childTables.size() + this.directItems.size();
         return Math.max(1, (entryCount + JournalLayout.GRID_ITEMS_PER_PAGE - 1)
                 / JournalLayout.GRID_ITEMS_PER_PAGE);
     }
@@ -334,21 +331,22 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         locatedTarget = target;
         int index = -1;
         if (kind.equals("tag")) {
-            index = tagIdView.indexOf(ResourceLocation.tryParse(target));
+            ResourceLocation tag = ResourceLocation.tryParse(target);
+            if (tag != null) index = new ArrayList<>(groups.keySet()).indexOf(GroupKey.tag(tag));
         } else if (kind.equals("table")) {
             for (int position = 0; position < childTables.size(); position++)
-                if (childTables.get(position).tableId().toString().equals(target)) index = tagGroups.size() + position;
+                if (childTables.get(position).tableId().toString().equals(target)) index = groups.size() + position;
         } else {
             for (int position = 0; position < directItems.size(); position++)
-                if (directItems.get(position).signature().toStoredKey().equals(target))
-                    index = tagGroups.size() + childTables.size() + position;
+                if (directItems.get(position).unlocked() && directItems.get(position).signature().toStoredKey().equals(target))
+                    index = groups.size() + childTables.size() + position;
             if (index < 0) {
-                for (var entry : tagGroups.entrySet()) {
+                for (var entry : groups.entrySet()) {
                     var members = entry.getValue().members();
                     for (int position = 0; position < members.size(); position++) {
-                        if (!members.get(position).signature().toStoredKey().equals(target)) continue;
+                        if (!members.get(position).unlocked() || !members.get(position).signature().toStoredKey().equals(target)) continue;
                         if (!entry.getValue().unlocked()) return false;
-                        showPage(entry.getKey(), position / TAG_GROUP_MEMBERS_PER_PAGE);
+                        showPage(entry.getKey(), position / GROUP_MEMBERS_PER_PAGE);
                         return true;
                     }
                 }
@@ -368,19 +366,19 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     public void resetPage() {
         pagination.reset();
-        this.activeTag = null;
+        this.activeGroup = null;
         rebuildVisibleCells();
         resetHoverState();
     }
 
     // 直接设置页码（resize 后恢复用）
     public void setPage(int page) {
-        showPage(activeTag, page);
+        showPage(activeGroup, page);
     }
 
-    private void showPage(@Nullable ResourceLocation tag, int page) {
-        boolean tagChanged = !Objects.equals(activeTag, tag);
-        activeTag = tag;
+    private void showPage(@Nullable GroupKey tag, int page) {
+        boolean tagChanged = !Objects.equals(activeGroup, tag);
+        activeGroup = tag;
         boolean pageChanged = pagination.setPage(page);
         rebuildVisibleCells();
         if (tagChanged || pageChanged) {
@@ -389,13 +387,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     @Nullable
-    public ResourceLocation getActiveTag() {
-        return this.activeTag;
+    public GroupKey getActiveGroup() {
+        return this.activeGroup;
     }
 
-    public void setActiveTag(@Nullable ResourceLocation tagId) {
-        this.activeTag = tagId != null && this.tagGroups.containsKey(tagId)
-                && this.tagGroups.get(tagId).unlocked() ? tagId : null;
+    public void setActiveGroup(@Nullable GroupKey tagId) {
+        this.activeGroup = tagId != null && this.groups.containsKey(tagId)
+                && this.groups.get(tagId).unlocked() ? tagId : null;
         pagination.getPage();
         rebuildVisibleCells();
         resetHoverState();
@@ -432,12 +430,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             boolean hovered = pointer.contains(cell.bounds());
             updateHoverState(visualIndex, hovered);
             switch (cell.content()) {
-                case TagBack back -> renderTagBackCell(guiGraphics, font, cellX, cellY,
-                        hovered, back.tagId(), slotScrollTicks[visualIndex]);
-                case TagGroup tag -> {
-                    renderTagGroupCell(guiGraphics, font, cellX, cellY, tag,
+                case GroupBack back -> renderGroupBackCell(guiGraphics, font, cellX, cellY,
+                        hovered, back.id(), slotScrollTicks[visualIndex]);
+                case GridGroup tag -> {
+                    renderGridGroupCell(guiGraphics, font, cellX, cellY, tag,
                             hovered, slotScrollTicks[visualIndex]);
-                    renderLocation(guiGraphics, cellX, cellY, "tag", tag.id().toString());
+                    if (tag.id().kind() == GroupKind.TAG) renderLocation(guiGraphics, cellX, cellY, "tag", tag.id().value());
                 }
                 case ChildTableEntry child -> {
                     renderChildTableCell(guiGraphics, font, cellX, cellY, child,
@@ -483,8 +481,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         }
     }
 
-    private void renderTagGroupCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
-                                    TagGroup group, boolean hovered, int scrollTicks) {
+    private void renderGridGroupCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
+                                    GridGroup group, boolean hovered, int scrollTicks) {
         int cellW = JournalLayout.GRID_CELL_WIDTH;
         int cellH = JournalLayout.GRID_CELL_HEIGHT;
         (hovered ? ScenarioAtlas.CARD_HOVER : ScenarioAtlas.CARD).render(guiGraphics,
@@ -497,25 +495,30 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
         renderTagPreview(guiGraphics, group, cellX + cellW / 2, cellY + ICON_TOP);
         PanelTextMetrics.Measured groupName = this.metrics.measure(
-                JournalTooltipBuilder.localizedTagName(group.id()).getString(), font);
+                groupTitle(group.id()).getString(), font);
         TextScroll.draw(guiGraphics, font, groupName.text(), groupName.width(),
                 cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
 
-        int discovered = group.discoveredCount();
-        Component progress = Component.translatable(
-                "screen.unsuspiciousblock.archaeology_journal.tag_group_progress_short",
-                discovered, group.members().size());
-        int progressWidth = this.metrics.measure(progress.getString(), font).width();
-        guiGraphics.drawString(font, progress, cellX + (cellW - progressWidth) / 2,
-                cellY + PROB_Y_OFFSET, TAG_GROUP_TEXT_COLOR, false);
+        Probability probability = group.probability();
+        if (probability == null) {
+            Component progress = groupProgress(group);
+            int progressWidth = this.metrics.measure(progress.getString(), font).width();
+            guiGraphics.drawString(font, progress, cellX + (cellW - progressWidth) / 2,
+                    cellY + PROB_Y_OFFSET, TAG_GROUP_TEXT_COLOR, false);
+        } else {
+            PanelTextMetrics.Measured evidence = this.metrics.measure(probabilityText(group, probability), font);
+            TextScroll.draw(guiGraphics, font, evidence.text(), evidence.width(),
+                    cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6, JournalProbability.color(probability),
+                    hovered, scrollTicks, true);
+        }
 
         if (!group.hasHighlightedMember()) {
             guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, JournalPalette.DIM_MASK);
         }
     }
 
-    private void renderTagPreview(GuiGraphics guiGraphics, TagGroup group, int centerX, int iconY) {
+    private void renderTagPreview(GuiGraphics guiGraphics, GridGroup group, int centerX, int iconY) {
         renderPreviewStacks(guiGraphics, group.previewStacks(), centerX, iconY);
     }
 
@@ -583,8 +586,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 cellY + NAME_Y_OFFSET, PENDING_COLOR, false);
     }
 
-    private void renderTagBackCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
-                                   boolean hovered, ResourceLocation tagId, int scrollTicks) {
+    private void renderGroupBackCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
+                                   boolean hovered, GroupKey id, int scrollTicks) {
         int cellW = JournalLayout.GRID_CELL_WIDTH;
         int cellH = JournalLayout.GRID_CELL_HEIGHT;
         (hovered ? ScenarioAtlas.CARD_HOVER : ScenarioAtlas.CARD).render(guiGraphics,
@@ -592,7 +595,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         UiAtlas.icon(UiAtlas.Icon.BACK).render(guiGraphics,
                 cellX + (cellW - UiAtlas.ICON_SIZE) / 2, cellY + ICON_TOP + 4);
         PanelTextMetrics.Measured tagText = this.metrics.measure(
-                JournalTooltipBuilder.localizedTagName(tagId).getString(), font);
+                groupTitle(id).getString(), font);
         TextScroll.draw(guiGraphics, font, tagText.text(), tagText.width(),
                 cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
@@ -723,7 +726,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         return target;
     }
 
-    private static JournalTooltipSpec tagTooltipSpec(TagGroup group) {
+    private static JournalTooltipSpec groupTooltip(GridGroup group) {
         if (!group.unlocked()) {
             return JournalTooltipSpec.builder()
                     .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"),
@@ -732,7 +735,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                             TooltipBuilder.HINT)
                     .build();
         }
-        return JournalTooltipBuilder.buildTagRich(group.id());
+        if (group.id().kind() == GroupKind.TAG) {
+            return JournalTooltipBuilder.buildTagRich(ResourceLocation.parse(group.id().value()));
+        }
+        return JournalTooltipSpec.builder().line(groupTitle(group.id()), TooltipBuilder.BODY)
+                .line(JournalProbability.card(group.probability()), TooltipBuilder.LABEL)
+                .line(groupProgress(group), TooltipBuilder.HINT).build();
     }
 
     private static JournalTooltipSpec childTableTooltipSpec(ChildTableEntry child, boolean recommendationHovered) {
@@ -751,37 +759,63 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 child.conditions(), child.luckAffected(), child.adjustmentHints());
     }
 
-    private void rebuildTagGroups() {
+    private void rebuildGroups(Map<String, Probability> sourceGroups) {
         this.directItems.clear();
-        this.tagGroups.clear();
-        LinkedHashMap<ResourceLocation, LinkedHashMap<String, GridItem>> groupedItems = new LinkedHashMap<>();
+        this.groups.clear();
+        Map<GroupKey, Map<LootResultSignature, GridItem>> groupedItems = new LinkedHashMap<>();
         for (GridItem item : this.items) {
             boolean hasDirectPath = item.acquisitionPaths().isEmpty();
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
-                ResourceLocation tagId = path.sourceItemTag();
-                if (tagId == null) {
+                if (path.sourceChildTable() != null) continue;
+                GroupKey key;
+                if (path.inlineSource() != null && sourceGroups.containsKey(path.inlineSource())) {
+                    key = GroupKey.source(path.inlineSource());
+                } else if (path.sourceItemTag() != null) {
+                    key = GroupKey.tag(path.sourceItemTag());
+                } else {
                     hasDirectPath = true;
                     continue;
                 }
-                groupedItems.computeIfAbsent(tagId, ignored -> new LinkedHashMap<>())
-                        .putIfAbsent(item.signature().toStoredKey(), item);
+                groupedItems.computeIfAbsent(key, ignored -> new LinkedHashMap<>()).putIfAbsent(item.signature(), item);
             }
-            if (hasDirectPath) {
-                this.directItems.add(item);
-            }
+            if (hasDirectPath) this.directItems.add(item);
         }
-        for (Map.Entry<ResourceLocation, LinkedHashMap<String, GridItem>> entry : groupedItems.entrySet()) {
-            List<GridItem> members = List.copyOf(entry.getValue().values());
-            this.tagGroups.put(entry.getKey(), new TagGroup(
-                    entry.getKey(),
-                    members,
-                    targets.getOrDefault("tag#" + entry.getKey(), new ScenarioTableSnapshot.Target(false, Component.empty())).visible(),
-                    (int) members.stream().filter(GridItem::unlocked).count(),
-                    members.stream().anyMatch(GridItem::highlighted),
-                    members.stream().filter(GridItem::unlocked).limit(3).map(GridItem::stack).toList()));
+        groupedItems.forEach((key, members) -> {
+            if (key.kind() == GroupKind.TAG) addGroup(key, List.copyOf(members.values()), null);
+        });
+        sourceGroups.keySet().stream().sorted().forEach(source -> {
+            GroupKey key = GroupKey.source(source);
+            var members = groupedItems.get(key);
+            if (members != null) addGroup(key, List.copyOf(members.values()), sourceGroups.get(source));
+        });
+        this.groupView = List.copyOf(this.groups.values());
+    }
+
+    private void addGroup(GroupKey key, List<GridItem> members, @Nullable Probability probability) {
+        int discovered = (int) members.stream().filter(GridItem::unlocked).count();
+        this.groups.put(key, new GridGroup(key, members, discovered > 0, probability, discovered,
+                members.stream().anyMatch(GridItem::highlighted),
+                members.stream().filter(GridItem::unlocked).limit(3).map(GridItem::stack).toList()));
+    }
+
+    private static Component groupTitle(GroupKey key) {
+        return switch (key.kind()) {
+            case TAG -> JournalTooltipBuilder.localizedTagName(ResourceLocation.parse(key.value()));
+            case SOURCE -> Component.literal(Services.PLATFORM.getModDisplayName(key.value()));
+        };
+    }
+
+    private static Component groupProgress(GridGroup group) {
+        return Component.translatable("screen.unsuspiciousblock.archaeology_journal.tag_group_progress_short",
+                group.discoveredCount(), group.members().size());
+    }
+
+    private static JournalTooltipSpec backTooltip(GroupKey key) {
+        if (key.kind() == GroupKind.TAG) {
+            return JournalTooltipBuilder.buildTagBackRich(ResourceLocation.parse(key.value()));
         }
-        this.tagGroupView = List.copyOf(this.tagGroups.values());
-        this.tagIdView = List.copyOf(this.tagGroups.keySet());
+        return JournalTooltipSpec.builder().line(groupTitle(key), TooltipBuilder.BODY)
+                .line(Component.translatable(TAG_BACK_TOOLTIP), TooltipBuilder.HINT).build();
     }
 
     // 语言资源实例变化时丢弃逐帧文案缓存：文字随语言变，几何与数据不随。
@@ -811,12 +845,17 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         Arrays.fill(this.slotWasHovered, false);
     }
 
-    /**
-     * tag 分组入口所需的不可变展示数据。
-     * <p>成员都是不可变 record，因此 unlocked / discoveredCount / hasHighlightedMember 与预览栈
-     * 在构造时一次算出，绘制路径只读字段，不再逐帧 stream。</p>
-     */
-    private record TagGroup(ResourceLocation id, List<GridItem> members, boolean unlocked,
+    /** 物品标签和注入来源共享页内导航，各自拥有稳定标识。 */
+    public record GroupKey(GroupKind kind, String value) {
+        public static GroupKey tag(ResourceLocation tag) { return new GroupKey(GroupKind.TAG, tag.toString()); }
+        public static GroupKey source(String namespace) { return new GroupKey(GroupKind.SOURCE, namespace); }
+    }
+
+    /** 网格组的两类来源。 */
+    public enum GroupKind { TAG, SOURCE }
+
+    /** 按当前玩家进度派生的分组内容。 */
+    private record GridGroup(GroupKey id, List<GridItem> members, boolean unlocked, @Nullable Probability probability,
                             int discoveredCount, boolean hasHighlightedMember,
                             List<ItemStack> previewStacks) implements GridContent {
     }
