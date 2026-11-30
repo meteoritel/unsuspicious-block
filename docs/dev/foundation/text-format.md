@@ -131,13 +131,13 @@ GUI 覆盖范围 = 屏幕内的 **hover tooltip**（按钮 / 条目 / 帮助等�
 | 2 | 羊皮纸 GUI（考古笔记书页类界面） | kit `UiTextScheme.PARCHMENT`；专属语义取 [`JournalTextColors`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalTextColors.java) |
 | 3 | 暗色 GUI（战利品表管理等） | kit `UiTextScheme.DARK` |
 
-`UiTextScheme` 提供 `title`、`body`、`label`、`hint`、`positive`、`negative` 与 `accent` 槽位（具体色值以 UI Kit 源码为准）；[`JournalTextColors`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalTextColors.java) 补充书页专属文本语义（`NAME`、`SEVERE`、`SELECTED`、`COLLECTION`、`COMPLETED` 与概率四色 `PROB_*`）；`UiSurfaceStyle.withText(scheme)` 将 `body`、`label`、`hint` 映射为表面常态、次要与禁用文字色，其余表面槽位由主题维护。
+`UiTextScheme` 提供 `title`、`body`、`label`、`hint`、`positive`、`negative` 与 `accent` 槽位（具体色值以 UI Kit 源码为准）；[`JournalTextColors`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalTextColors.java) 补充书页专属文本语义（`NAME`、`SEVERE`、`SELECTED`、`COLLECTION`、`COMPLETED` 与概率语义色 `PROB_*`，含受介入基线色 `PROB_BASELINE`）；`UiSurfaceStyle.withText(scheme)` 将 `body`、`label`、`hint` 映射为表面常态、次要与禁用文字色，其余表面槽位由主题维护。
 
 > **介质隔离：暗底 Tooltip 只用 `TooltipBuilder` 亮色常量**：原版 `renderTooltip` 与 `UiPointerHit.withTextTooltip` 渲染在黑色/深色 Tooltip 背景上，文本色统一取 `TooltipBuilder` 亮色常量（`TITLE`、`BODY`、`LABEL`、`ACCENT`、`POSITIVE` 等）或无样式白字；羊皮纸文字色（`UiTextScheme.PARCHMENT`、`JournalTextColors`、任何棕色值）只能用于浅色书页表面，不可传入暗底 Tooltip 构建路径。当同一概念既服务于书页文档又服务于黑底 Tooltip 时（如 [`ScenarioLabel`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/support/ScenarioLabel.java)），必须分离两条着色方法。
 
-浅色羊皮纸（约 `#E8DCBC`）无阴影文字要求至少达到 WCAG AA（≥ 4.5:1）：次要提示与辅助标签统一取 `UiTextScheme.PARCHMENT.label()`（5.03:1），概率四色与合集绿色已按浅底亮度校准，新增自绘文本需按实际底色核对对比度。
+浅色羊皮纸（约 `#E8DCBC`）无阴影文字要求至少达到 WCAG AA（≥ 4.5:1）：次要提示与辅助标签统一取 `UiTextScheme.PARCHMENT.label()`（5.03:1），概率语义色与合集绿色已按浅底亮度校准，新增自绘文本需按实际底色核对对比度。
 
-> **概率文字的分工**：浅底羊皮纸网格按概率类型取 `JournalTextColors.PROB_*`，暗底 Tooltip 走 `JournalProbability.tooltipValue`（精确值取 `TITLE`、区间取 `NAME`、抽样估算取 `ACCENT + ITALIC`），通过颜色与样式直接区分概率类型而不堆砌冗长说明；**状态词**——`?`、「需要条件」、「未命中」——统一走深暖灰/灰色槽位（网格 `JournalTextColors.PROB_UNKNOWN`，tooltip 里的 `LABEL` 语义），因为此时没有数值色相可表达。状态由服务端派生的 `Probability` 决定，客户端只做这一层映射：不要把浅底 `JournalTextColors` 传进暗底 Tooltip，也不要为「需要条件」补一个数字。
+> **概率文字的分工**：浅底羊皮纸网格按概率类型取 `JournalTextColors.PROB_*`（精确值 `PROB_DEFAULT`、抽样估算 `PROB_PROBABILISTIC`、保守区间 `PROB_RUNTIME`、已知规则基线 `PROB_BASELINE`），基线卡片直接展示纯数值并以字体语义色区分状态；暗底 Tooltip 走 `JournalProbability.tooltipValue`（精确值取 `TITLE`、区间取 `NAME`、基线取 `ACCENT` 常规并写出完整「基准 …」表述、抽样估算取 `ACCENT + ITALIC`），通过颜色与样式直接区分概率类型而不堆砌冗长说明；**状态词**——`?`、「需要条件」、「未命中」——统一走深暖灰/灰色槽位（网格 `JournalTextColors.PROB_UNKNOWN`，tooltip 里的 `LABEL` 语义），因为此时没有数值色相可表达。状态由服务端派生的 `Probability` 决定，客户端只做这一层映射：不要把浅底 `JournalTextColors` 传进暗底 Tooltip，也不要为「需要条件」补一个数字。
 
 ### 8.3 归并与边界规则
 

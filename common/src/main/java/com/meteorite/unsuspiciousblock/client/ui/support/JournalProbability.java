@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
@@ -9,11 +10,15 @@ import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import org.jetbrains.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
 public final class JournalProbability {
@@ -41,14 +46,12 @@ public final class JournalProbability {
 
     private JournalProbability() {}
 
-    /** 卡片所用的简短概率文本。 */
+    /** 卡片所用的简短概率文本（基线直接呈现数值，以字体语义色区分状态）。 */
     public static Component card(Probability probability) {
         return switch (probability) {
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
             case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
-            case Probability.Baseline baseline -> text("probability_baseline",
-                    baseline.lower() == baseline.upper() ? percent(baseline.lower(), RoundingMode.HALF_UP)
-                            : range(baseline.lower(), baseline.upper()));
+            case Probability.Baseline baseline -> Component.literal(baselineNumeric(baseline));
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
@@ -63,7 +66,7 @@ public final class JournalProbability {
         return switch (probability) {
             case Probability.Exact ignored -> JournalTextColors.PROB_DEFAULT;
             case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
-            case Probability.Baseline ignored -> JournalTextColors.PROB_RUNTIME;
+            case Probability.Baseline ignored -> JournalTextColors.PROB_BASELINE;
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? JournalTextColors.PROB_UNKNOWN
                     : JournalTextColors.PROB_PROBABILISTIC;
@@ -72,23 +75,24 @@ public final class JournalProbability {
         };
     }
 
-    /** 暗底 Tooltip 中按概率类型着色的数值文本（用颜色与字重区分精确、估算、区间与状态）。 */
+    /** 暗底 Tooltip 中按概率类型着色的数值文本（用颜色、样式与基线前缀区分精确、估算、区间、基线与状态）。 */
     public static MutableComponent tooltipValue(Probability probability) {
-        MutableComponent text = card(probability).copy();
         return switch (probability) {
-            case Probability.Exact ignored -> text.withStyle(TooltipBuilder.TITLE);
-            case Probability.Interval ignored -> text.withStyle(TooltipBuilder.NAME);
-            case Probability.Baseline ignored -> text.withStyle(TooltipBuilder.NAME);
+            case Probability.Exact ignored -> card(probability).copy().withStyle(TooltipBuilder.TITLE);
+            case Probability.Interval ignored -> card(probability).copy().withStyle(TooltipBuilder.NAME);
+            case Probability.Baseline baseline -> text("probability_baseline", baselineNumeric(baseline))
+                    .copy().withStyle(TooltipBuilder.ACCENT);
             case Probability.Sampled sampled -> sampled.hits() == 0
-                    ? text.withStyle(TooltipBuilder.LABEL)
-                    : text.withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
-            case Probability.Unknown ignored -> text.withStyle(TooltipBuilder.LABEL);
-            case Probability.NeedsCondition ignored -> text.withStyle(TooltipBuilder.LABEL);
+                    ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
+                    : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
+            case Probability.Unknown ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
+            case Probability.NeedsCondition ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
         };
     }
 
-    /** 追加当前抽取口径与必要说明；精确值与常规估算值通过颜色与样式直接区分，技术明细仅在 F3+H 下显示。 */
-    public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability) {
+    /** 追加当前抽取口径与必要说明，在基线证据下附带表级涉事模组提示；技术明细仅在 F3+H 下显示。 */
+    public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability,
+                                     @Nullable ModifierNotice.Summary modifiers) {
         boolean advanced = JournalTooltipSpec.showAdvancedIds();
         spec.labelValue(scope.key, tooltipValue(probability));
         switch (probability) {
@@ -102,7 +106,12 @@ public final class JournalProbability {
                 }
             }
             case Probability.Baseline baseline -> {
-                spec.line(text("probability_baseline_hint"), TooltipBuilder.HINT);
+                Component sources = formatNoticeSources(modifiers);
+                if (sources != null) {
+                    spec.line(text("probability_baseline_hint_mods", sources), TooltipBuilder.HINT);
+                } else {
+                    spec.line(text("probability_baseline_hint"), TooltipBuilder.HINT);
+                }
                 if (advanced) spec.line(advancedReason(baseline.reason()), TooltipBuilder.HINT);
             }
             case Probability.Sampled sampled -> {
@@ -119,6 +128,35 @@ public final class JournalProbability {
             case Probability.NeedsCondition ignored -> {
             }
         }
+    }
+
+    private static String baselineNumeric(Probability.Baseline baseline) {
+        return baseline.lower() == baseline.upper()
+                ? percent(baseline.lower(), RoundingMode.HALF_UP)
+                : range(baseline.lower(), baseline.upper());
+    }
+
+    private static @Nullable Component formatNoticeSources(@Nullable ModifierNotice.Summary modifiers) {
+        if (modifiers == null || modifiers.notices().isEmpty()) {
+            return null;
+        }
+        Set<String> names = new LinkedHashSet<>();
+        for (ModifierNotice notice : modifiers.notices()) {
+            String label = notice.source().getString();
+            if (!label.isBlank()) {
+                names.add(label);
+            }
+        }
+        if (names.isEmpty()) {
+            return null;
+        }
+        List<String> list = List.copyOf(names);
+        String joined = list.size() <= 2
+                ? String.join(", ", list)
+                : list.get(0) + ", " + list.get(1);
+        return list.size() > 2 || modifiers.omitted() > 0
+                ? text("probability_baseline_mods_etc", joined)
+                : Component.literal(joined);
     }
 
     private static Component playerReason(UnknownReason reason) {

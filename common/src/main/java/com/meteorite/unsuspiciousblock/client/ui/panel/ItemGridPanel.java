@@ -15,6 +15,7 @@ import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
@@ -27,8 +28,10 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -147,6 +150,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 ? item.stack() : ItemStack.EMPTY;
         Object identity = stack.isEmpty() ? cell.key() : stack;
         hit = hit.within(this).withRow(this, cell.index(), identity, cell.bounds());
+        ModifierNotice.Summary modifiers = currentModifierNotices();
         return switch (cell.content()) {
             case GridItem item -> {
                 if (item.unlocked() && !item.adjustmentHints().isEmpty()
@@ -154,12 +158,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     Component name = item.displayName() != null ? item.displayName() : stack.getHoverName();
                     yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRecommendRich(name));
                 }
-                yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRich(tooltipData(item, stack)));
+                yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRich(tooltipData(item, stack, modifiers)));
             }
             case GroupBack back -> JournalRichTooltip.attach(hit, backTooltip(back.id()));
-            case GridGroup group -> JournalRichTooltip.attach(hit, groupTooltip(group));
+            case GridGroup group -> JournalRichTooltip.attach(hit, groupTooltip(group, modifiers));
             case ChildTableEntry child -> JournalRichTooltip.attach(hit,
-                    childTableTooltipSpec(child, recommendationBounds(cell).contains(x, y)));
+                    childTableTooltipSpec(child, recommendationBounds(cell).contains(x, y), modifiers));
         };
     }
 
@@ -257,6 +261,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private JournalBookBackground.BookLayout layout;
     private final UiPaginationState pagination = new UiPaginationState(this::computePageCount);
     @Nullable
+    private ResourceLocation currentTableId;
+    @Nullable
     private GroupKey activeGroup;
     @Nullable
     private ResourceLocation navigationTarget;
@@ -287,8 +293,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     // 设置当前展示的战利品表数据
-    public void setTable(List<GridItem> items, List<ChildTableEntry> childTables,
+    public void setTable(@Nullable ResourceLocation tableId, List<GridItem> items, List<ChildTableEntry> childTables,
                          Map<String, Probability> sourceGroups) {
+        this.currentTableId = tableId;
         this.items.clear();
         this.items.addAll(items);
         this.childTables.clear();
@@ -712,11 +719,21 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         return s;
     }
 
-    private static TooltipData tooltipData(GridItem item, ItemStack stack) {
+    private @Nullable ModifierNotice.Summary currentModifierNotices() {
+        if (currentTableId == null) {
+            return null;
+        }
+        CatalogTableDto dto = JournalClientConnection.scenario().table(currentTableId);
+        return dto == null ? null : dto.modifierNotices();
+    }
+
+    private static TooltipData tooltipData(GridItem item, ItemStack stack,
+                                           @Nullable ModifierNotice.Summary modifiers) {
         if (!item.unlocked()) return new TooltipData(ItemStack.EMPTY, null, -1, null, List.of(), false,
-                false, List.of(), List.of(), null, null);
+                false, List.of(), List.of(), null, null, null);
         return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.acquisitionPaths(),
-                item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(), item.signature());
+                item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(),
+                item.signature(), modifiers);
     }
 
     @Nullable
@@ -726,7 +743,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         return target;
     }
 
-    private static JournalTooltipSpec groupTooltip(GridGroup group) {
+    private static JournalTooltipSpec groupTooltip(GridGroup group, @Nullable ModifierNotice.Summary modifiers) {
         if (!group.unlocked()) {
             return JournalTooltipSpec.builder()
                     .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"),
@@ -738,12 +755,20 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         if (group.id().kind() == GroupKind.TAG) {
             return JournalTooltipBuilder.buildTagRich(ResourceLocation.parse(group.id().value()));
         }
-        return JournalTooltipSpec.builder().line(groupTitle(group.id()), TooltipBuilder.BODY)
-                .line(JournalProbability.card(group.probability()), TooltipBuilder.LABEL)
-                .line(groupProgress(group), TooltipBuilder.HINT).build();
+        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
+        spec.line(groupTitle(group.id()), TooltipBuilder.BODY);
+        if (group.probability() != null) {
+            JournalProbability.appendSummary(spec, JournalProbability.Scope.ITEM, group.probability(), modifiers);
+        }
+        spec.line(groupProgress(group), TooltipBuilder.LABEL);
+        spec.blank();
+        spec.line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.source_group_open"),
+                TooltipBuilder.HINT);
+        return spec.build();
     }
 
-    private static JournalTooltipSpec childTableTooltipSpec(ChildTableEntry child, boolean recommendationHovered) {
+    private static JournalTooltipSpec childTableTooltipSpec(ChildTableEntry child, boolean recommendationHovered,
+                                                            @Nullable ModifierNotice.Summary modifiers) {
         if (!child.unlocked()) {
             return JournalTooltipSpec.builder()
                     .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"),
@@ -756,7 +781,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             return JournalTooltipBuilder.buildRecommendRich(child.displayName());
         }
         return JournalTooltipBuilder.buildChildTableRich(child.displayName(), child.tableId(), child.probability(),
-                child.conditions(), child.luckAffected(), child.adjustmentHints());
+                child.conditions(), child.luckAffected(), child.adjustmentHints(), modifiers);
     }
 
     private void rebuildGroups(Map<String, Probability> sourceGroups) {
@@ -890,7 +915,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                               List<DeclaredChance> declaredChances,
                               List<PathHint> adjustmentHints,
                               @Nullable Component displayName,
-                              @Nullable LootResultSignature signature) {
+                              @Nullable LootResultSignature signature,
+                              @Nullable ModifierNotice.Summary modifierNotices) {
     }
 
     // 物品网格条目；highlighted 标记搜索匹配（true = 匹配/无搜索，false = 搜索不匹配）

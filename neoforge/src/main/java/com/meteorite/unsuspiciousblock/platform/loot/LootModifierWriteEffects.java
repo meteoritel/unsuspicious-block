@@ -14,6 +14,9 @@ import org.objectweb.asm.tree.analysis.AnalyzerException;
 import org.objectweb.asm.tree.analysis.BasicInterpreter;
 import org.objectweb.asm.tree.analysis.BasicValue;
 
+import java.util.AbstractCollection;
+import java.util.AbstractList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,8 +26,13 @@ import java.util.Set;
 final class LootModifierWriteEffects {
     private static final int MAX_DEPTH = 8;
     private static final int MAX_WORK = 4096;
-    private static final Set<String> LIST_TYPES = Set.of(Type.getInternalName(ObjectArrayList.class),
-            Type.getInternalName(ObjectList.class), Type.getInternalName(List.class));
+    private static final Set<String> LIST_TYPES = Set.of(
+            Type.getInternalName(ObjectArrayList.class),
+            Type.getInternalName(ObjectList.class),
+            Type.getInternalName(List.class),
+            Type.getInternalName(Collection.class),
+            Type.getInternalName(AbstractList.class),
+            Type.getInternalName(AbstractCollection.class));
 
     enum Effect { NONE, APPEND, DESTRUCTIVE }
 
@@ -122,9 +130,12 @@ final class LootModifierWriteEffects {
                     && call.getOpcode() != Opcodes.INVOKESTATIC
                     && values.subList(1, values.size()).stream().noneMatch(Origin.class::isInstance)) {
                 switch (call.name + call.desc) {
-                    case "isEmpty()Z", "size()I" -> { return BasicValue.INT_VALUE; }
+                    case "isEmpty()Z", "size()I", "contains(Ljava/lang/Object;)Z",
+                            "indexOf(Ljava/lang/Object;)I", "lastIndexOf(Ljava/lang/Object;)I" -> {
+                        return BasicValue.INT_VALUE;
+                    }
                     case "get(I)Ljava/lang/Object;" -> { return Origin.ELEMENT; }
-                    case "add(Ljava/lang/Object;)Z" -> {
+                    case "add(Ljava/lang/Object;)Z", "addAll(Ljava/util/Collection;)Z" -> {
                         appends = true;
                         return BasicValue.INT_VALUE;
                     }
@@ -133,8 +144,15 @@ final class LootModifierWriteEffects {
             if (values.getFirst() == Origin.ELEMENT && call.owner.equals(Type.getInternalName(ItemStack.class))
                     && values.subList(1, values.size()).stream().noneMatch(Origin.class::isInstance)) {
                 switch (call.name + call.desc) {
-                    case "isEmpty()Z", "getCount()I" -> { return BasicValue.INT_VALUE; }
-                    case "copy()Lnet/minecraft/world/item/ItemStack;" -> { return BasicValue.REFERENCE_VALUE; }
+                    case "isEmpty()Z", "getCount()I", "getMaxStackSize()I",
+                            "is(Lnet/minecraft/world/item/Item;)Z",
+                            "is(Lnet/minecraft/tags/TagKey;)Z" -> {
+                        return BasicValue.INT_VALUE;
+                    }
+                    case "copy()Lnet/minecraft/world/item/ItemStack;",
+                            "getItem()Lnet/minecraft/world/item/Item;" -> {
+                        return BasicValue.REFERENCE_VALUE;
+                    }
                 }
             }
             if (!call.owner.equals(owner.name)) throw new AnalyzerException(call, "protected reference escaped");

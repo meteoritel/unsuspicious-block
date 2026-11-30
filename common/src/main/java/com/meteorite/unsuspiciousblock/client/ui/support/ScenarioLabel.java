@@ -99,7 +99,7 @@ public final class ScenarioLabel {
                     continue;
                 }
                 spec.line(Component.literal("• ").withStyle(TooltipBuilder.POSITIVE)
-                        .append(optionLabel(option).copy().withStyle(TooltipBuilder.BODY)));
+                        .append(plainOptionLabel(option).copy().withStyle(TooltipBuilder.BODY)));
             }
         }
 
@@ -124,14 +124,32 @@ public final class ScenarioLabel {
     }
 
     /**
+     * 单个环境条件选项复选框的暗底 Tooltip（保留显式反向语义，避免“非 …”复选框误显示正向标题）。
+     */
+    public static List<Component> conditionTooltipLines(ConditionOption option, boolean checked) {
+        return conditionTooltipLines(option.condition(), option.inverted(), checked);
+    }
+
+    /**
      * 单个原子条件复选框的暗底 Tooltip（仅补充行内未呈现的完整描述、复合子条件与 F3+H ID，不复现图标与药丸）。
      */
     public static List<Component> conditionTooltipLines(ConditionPresentation condition, boolean checked) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
-        Component shortLabel = plainShortLabel(condition);
-        spec.line(shortLabel, checked ? TooltipBuilder.POSITIVE : TooltipBuilder.BODY);
+        return conditionTooltipLines(condition, false, checked);
+    }
 
-        String titleText = shortLabel.getString();
+    private static List<Component> conditionTooltipLines(ConditionPresentation condition, boolean inverted,
+                                                         boolean checked) {
+        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
+        Component baseShort = plainShortLabel(condition);
+        Component shortLabel = inverted
+                ? Component.translatable(CONDITION_PREFIX + "op.not").append(baseShort)
+                : baseShort;
+        spec.line(shortLabel, checked ? TooltipBuilder.POSITIVE : TooltipBuilder.BODY);
+        if (inverted) {
+            spec.line(ScenarioSession.text("conditions.inverted_hint"), TooltipBuilder.LABEL);
+        }
+
+        String titleText = baseShort.getString();
         Component fullDesc = displayDescription(condition);
         if (condition.displayChildren().isEmpty() && !fullDesc.getString().equals(titleText)) {
             spec.line(fullDesc, TooltipBuilder.LABEL);
@@ -157,10 +175,20 @@ public final class ScenarioLabel {
         return spec.build().lines();
     }
 
-    /** 地点条件的两个选项对应位于部件内和外。 */
+    /** 地点条件的两个选项对应位于部件内和外（羊皮纸浅底用）。 */
     public static Component optionLabel(ConditionOption option) {
         Component label = shortConditionLabel(option.condition());
         return option.inverted() ? operator("op.not").append(label) : label;
+    }
+
+    /**
+     * 从暗底上下文安全提取纯文本条件选项标签（保留反向“非”前缀并剥离羊皮纸文字着色）。
+     */
+    public static Component plainOptionLabel(ConditionOption option) {
+        Component label = plainShortLabel(option.condition());
+        return option.inverted()
+                ? Component.translatable(CONDITION_PREFIX + "op.not").append(label)
+                : label;
     }
 
     public static Component symbol(String value) {

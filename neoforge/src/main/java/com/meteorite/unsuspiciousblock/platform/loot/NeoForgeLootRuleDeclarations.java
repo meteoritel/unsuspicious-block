@@ -125,11 +125,12 @@ final class NeoForgeLootRuleDeclarations {
             if (branch.seedThreshold() != null && fraction(branch.seedThreshold().single(encoded)) == 0) chance = 0;
             List<LootConditionInfo> descriptions = new ArrayList<>();
             for (Text text : branch.world()) {
-                var label = text.threshold() == null ? Component.translatableWithFallback(text.key(), "Special condition")
-                        : Component.translatableWithFallback(text.key(), "Location threshold %s",
-                                String.format(Locale.ROOT, "%.3g%%", fraction(text.threshold().single(encoded)) * 100));
+                String formattedThreshold = text.threshold() == null ? ""
+                        : String.format(Locale.ROOT, "%.3g%%", fraction(text.threshold().single(encoded)) * 100);
+                Component label = text.threshold() == null ? Component.translatable(text.key())
+                        : Component.translatable(text.key(), formattedThreshold);
                 descriptions.add(new LootConditionInfo(id, label, null, ConditionTree.Kind.LEAF, List.of(), List.of(),
-                        Map.of(), null, new ConditionIdentity(branch.id() + "|" + label, true),
+                        Map.of(), null, new ConditionIdentity(branch.id() + "|" + text.key() + "|" + formattedThreshold, true),
                         new ConditionSemantics.Unknown("world_fact")));
             }
             PathNotes notes = new PathNotes(branch.counts(), descriptions);

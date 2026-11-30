@@ -6,6 +6,7 @@ import com.meteorite.meteosuikit.api.control.UiLightbox;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.*;
 import com.meteorite.meteosuikit.api.layout.UiDocumentTarget;
+import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.layout.UiNode;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
@@ -187,7 +188,34 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     /** 定位当前战利品表的修改器分区。 */
     public void openModifiers() {
         sync(Minecraft.getInstance().font);
-        if (conditions != null) conditions.setOffset(0);
+        if (conditions == null) {
+            return;
+        }
+        int offset = findModifiersOffset(conditions);
+        conditions.setOffset(offset >= 0 ? offset : Integer.MAX_VALUE);
+    }
+
+    private static int findModifiersOffset(UiDocumentView view) {
+        String heading = ScenarioSession.text("modifiers.heading").getString();
+        int foundScreenY = findHeadingScreenY(view.layoutNodes(), heading);
+        if (foundScreenY < 0) {
+            return -1;
+        }
+        int contentY = foundScreenY - view.bounds().y() + view.offset();
+        return Math.max(0, contentY - 2);
+    }
+
+    private static int findHeadingScreenY(List<UiLayoutNode> nodes, String heading) {
+        for (UiLayoutNode node : nodes) {
+            if (node.kind() != UiLayoutNode.Kind.FRAME && heading.equals(node.text().getString())) {
+                return node.rect().y();
+            }
+            int nested = findHeadingScreenY(node.children(), heading);
+            if (nested >= 0) {
+                return nested;
+            }
+        }
+        return -1;
     }
 
     private void sync(Font font) {
@@ -441,7 +469,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         Object payload = target.hit().payload();
         if (payload instanceof ScenarioPageBuilder.Heading heading) {
             UiNineSlice pill = switch (heading) {
-                case SECTION_NEUTRAL -> UiAtlas.STAT_PILL;
+                case SECTION_NEUTRAL, SECTION_MODIFIERS -> UiAtlas.STAT_PILL;
                 case SECTION_AVAILABLE -> UiAtlas.SECTION_PILL_AVAILABLE;
                 case SECTION_BLOCKED -> UiAtlas.SECTION_PILL_BLOCKED;
                 case SECTION_UNCERTAIN -> UiAtlas.STAT_PILL_SUBTLE;

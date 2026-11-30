@@ -16,6 +16,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -25,8 +26,10 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import static com.meteorite.unsuspiciousblock.client.state.ScenarioSession.text;
 
@@ -41,7 +44,8 @@ public final class ScenarioPanel implements UiInputContainer {
     private ResourceLocation table;
     @Nullable
     private Runnable openConditions;
-    private UiAction openModifiers;
+    private UiAction openModifiers = () -> {
+    };
     @Nullable
     private Font measuredFont;
     private String headerKey = "";
@@ -73,8 +77,9 @@ public final class ScenarioPanel implements UiInputContainer {
     }
 
     /** 绑定当前表的修改器说明入口。 */
-    public void setOpenModifiers(UiAction action) {
-        openModifiers = action;
+    public void setOpenModifiers(@Nullable UiAction action) {
+        openModifiers = action != null ? action : () -> {
+        };
     }
 
     private void sync(Font font) {
@@ -91,8 +96,9 @@ public final class ScenarioPanel implements UiInputContainer {
         var choice = presentation.choice();
         var structure = presentation.structure();
         String input = presentation.inputKey();
+        boolean advanced = JournalTooltipSpec.showAdvancedIds();
         String key = table + "#" + structure.hash() + "#" + input + "#" + presentation.status() + "#"
-                + presentation.revision() + "#"
+                + presentation.revision() + "#" + advanced + "#"
                 + Minecraft.getInstance().getLanguageManager().getSelected();
         if (headerKey.equals(key) && measuredFont == font) {
             return;
@@ -109,13 +115,10 @@ public final class ScenarioPanel implements UiInputContainer {
         if (!modifiers.isEmpty()) {
             UiControl notice = place("modifiers", x + width - 60 - noticeWidth, y + 6, 16);
             notice.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-            List<Component> sources = modifiers.notices().stream().map(ModifierNotice::source).distinct().toList();
-            List<Component> tip = new ArrayList<>();
-            tip.add(text("modifiers.heading").copy().withStyle(TooltipBuilder.TITLE));
-            sources.forEach(source -> tip.add(source.copy().withStyle(TooltipBuilder.LABEL)));
-            if (modifiers.omitted() > 0) tip.add(text("modifiers.omitted", modifiers.omitted()));
-            notice.configure(font, Component.empty(), UiTextScheme.PARCHMENT.title(), UiAtlas.icon(UiAtlas.Icon.HELP), List.copyOf(tip), openModifiers);
-            notice.setAccessibleName(text("modifiers.heading"));
+            List<Component> tip = buildModifierTooltipLines(modifiers, advanced);
+            notice.configure(font, Component.empty(), UiTextScheme.PARCHMENT.title(),
+                    UiAtlas.icon(UiAtlas.Icon.HELP), tip, openModifiers);
+            notice.setAccessibleName(text("modifiers.short_heading"));
         }
         UiControl scene = place("scene", x, y + 6, width - 60 - noticeWidth);
         scene.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
@@ -154,6 +157,42 @@ public final class ScenarioPanel implements UiInputContainer {
         calculate.setEnabled(canCalculate);
 
         controls.endUpdate();
+    }
+
+    private static List<Component> buildModifierTooltipLines(ModifierNotice.Summary modifiers, boolean advanced) {
+        List<Component> tip = new ArrayList<>();
+        tip.add(text("modifiers.short_heading").copy().withStyle(TooltipBuilder.TITLE));
+        Set<String> seenSummaries = new LinkedHashSet<>();
+        for (ModifierNotice notice : modifiers.notices()) {
+            Component summary = text(impactKey(notice.impact()), notice.source());
+            if (seenSummaries.add(summary.getString())) {
+                tip.add(Component.literal("• ").withStyle(TooltipBuilder.HINT)
+                        .append(summary.copy().withStyle(TooltipBuilder.LABEL)));
+            }
+        }
+        if (modifiers.omitted() > 0) {
+            tip.add(text("modifiers.omitted", modifiers.omitted()).copy().withStyle(TooltipBuilder.HINT));
+        }
+        if (advanced) {
+            Set<String> seenIds = new LinkedHashSet<>();
+            for (ModifierNotice notice : modifiers.notices()) {
+                String entry = notice.id() + " (" + notice.diagnostic() + ")";
+                if (seenIds.add(entry)) {
+                    tip.add(Component.literal(entry).withStyle(TooltipBuilder.HINT));
+                }
+            }
+        }
+        tip.add(text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
+        return List.copyOf(tip);
+    }
+
+    private static String impactKey(ModifierNotice.Impact impact) {
+        return switch (impact) {
+            case ADD -> "modifiers.add";
+            case REMOVE -> "modifiers.remove";
+            case REPLACE -> "modifiers.replace";
+            case MAY_CHANGE -> "modifiers.may_change";
+        };
     }
 
     private static List<Component> buildCalculateTooltipLines(String status, @Nullable String failure,

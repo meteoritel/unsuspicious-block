@@ -48,6 +48,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -73,8 +74,8 @@ public final class LootRuleSet {
     private final Map<String, BitSet> prefixes = new HashMap<>();
     private final Map<ResourceLocation, List<IndexedRule>> relevant = new HashMap<>();
     private final Map<LootModifierRule, String> fingerprints = new HashMap<>();
-    private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = new IdentityHashMap<>();
-    private final Map<LootItemCondition, Optional<Double>> configuration = new IdentityHashMap<>();
+    private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = Collections.synchronizedMap(new IdentityHashMap<>());
+    private final Map<LootItemCondition, Optional<Double>> configuration = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootTable, List<String>> tableConfiguration = new IdentityHashMap<>();
 
     public LootRuleSet(List<LootModifierRule> rules, HolderLookup.Provider registries, LootConditionDescriptions descriptions) {
@@ -222,10 +223,12 @@ public final class LootRuleSet {
         return description != null && requiresWorld(description);
     }
 
-    /** 冻结代次内求值与缓存共用的生效配置。 */
+    /** 冻结代次内求值与缓存共用的生效配置（后台模拟线程可安全并发读取）。 */
     public @Nullable Double configurationChance(LootItemCondition condition) {
-        return configuration.computeIfAbsent(condition,
-                key -> Optional.ofNullable(Services.PLATFORM.lootConfigurationChance(key))).orElse(null);
+        synchronized (configuration) {
+            return configuration.computeIfAbsent(condition,
+                    key -> Optional.ofNullable(Services.PLATFORM.lootConfigurationChance(key))).orElse(null);
+        }
     }
 
     /** 返回本表及内联表用到的配置值，具名子表由调用者沿图处理。 */
@@ -246,7 +249,11 @@ public final class LootRuleSet {
 
     /** 已发布目录使用的生效配置是否变化。定期从服务端读取，后台只消费快照。 */
     public boolean configurationChanged() {
-        return configuration.entrySet().stream().anyMatch(entry -> entry.getValue().isPresent()
+        List<Map.Entry<LootItemCondition, Optional<Double>>> snapshot;
+        synchronized (configuration) {
+            snapshot = List.copyOf(configuration.entrySet());
+        }
+        return snapshot.stream().anyMatch(entry -> entry.getValue().isPresent()
                 && !entry.getValue().equals(Optional.ofNullable(Services.PLATFORM.lootConfigurationChance(entry.getKey()))));
     }
 
@@ -281,12 +288,17 @@ public final class LootRuleSet {
         }
     }
 
-    /** 从命中表的实际规则路径生成介入说明。 */
+    /** 从命中表的非常规或外部介入路径生成表级说明；完全精确且无世界依赖的常规规则不触发顶栏警示。 */
     public ModifierNotice.Summary notices(ResourceLocation table) {
         Map<NoticeKey, ModifierNotice> matches = new LinkedHashMap<>();
         for (LootModifierRule rule : forTable(table)) {
+            boolean declarative = "declarative".equals(rule.analysis());
             for (var path : rule.paths()) {
                 if (!applies(path, table)) continue;
+                var conditions = describe(rule, path);
+                boolean world = path.trigger() == LootModifierRule.Trigger.UPPER_BOUND
+                        || conditions.stream().anyMatch(LootRuleSet::requiresWorld);
+                if (!path.operation().opaque() && !world && !declarative) continue;
                 Impact impact = switch (path.operation()) {
                     case REMOVE_ITEM -> Impact.REMOVE;
                     case UNKNOWN -> Impact.MAY_CHANGE;
@@ -294,13 +306,10 @@ public final class LootRuleSet {
                     case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE,
                             APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND -> Impact.ADD;
                 };
-                var conditions = describe(rule, path);
                 if (path.chance() < 1 && path.trigger() == LootModifierRule.Trigger.INDEPENDENT) {
                     var chance = LootItemRandomChanceCondition.randomChance((float) path.chance()).build();
                     conditions = Stream.concat(conditions.stream(), LootConditionHandlers.analyzeAll(List.of(chance), ops, descriptions).stream()).toList();
                 }
-                boolean world = path.trigger() == LootModifierRule.Trigger.UPPER_BOUND
-                        || conditions.stream().anyMatch(LootRuleSet::requiresWorld);
                 var key = new NoticeKey(rule.id(), impact, world, conditions.stream().map(LootConditionInfo::identity).toList());
                 if (!matches.containsKey(key)) {
                     var source = sourceLabels.computeIfAbsent(rule.id().getNamespace(), LootRuleSet::sourceLabel);
@@ -327,8 +336,11 @@ public final class LootRuleSet {
     private record NoticeKey(ResourceLocation id, Impact impact, boolean world, List<ConditionIdentity> conditions) {}
 
     private static Component sourceLabel(String namespace) {
+        if (!"minecraft".equals(namespace) && !Services.PLATFORM.isModLoaded(namespace)) {
+            return Component.translatable(NOTICE_TEXT + "source_unknown");
+        }
         String name = Services.PLATFORM.getModDisplayName(namespace);
-        return name.isBlank() || name.equals(namespace) || name.length() > 96
+        return name.isBlank() || name.length() > 96
                 ? Component.translatable(NOTICE_TEXT + "source_unknown") : Component.literal(name);
     }
 
@@ -490,8 +502,10 @@ public final class LootRuleSet {
     }
 
     private Optional<ResourceLocation> tableCondition(LootItemCondition condition) {
-        return tableConditions.computeIfAbsent(condition,
-                key -> Optional.ofNullable(Services.PLATFORM.lootSimulationTableCondition(key)));
+        synchronized (tableConditions) {
+            return tableConditions.computeIfAbsent(condition,
+                    key -> Optional.ofNullable(Services.PLATFORM.lootSimulationTableCondition(key)));
+        }
     }
 
     private Truth truth(LootItemCondition condition, ResourceLocation id) {

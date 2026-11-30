@@ -397,8 +397,12 @@ public final class LootConditionHandlers {
         return info.withMetadata(FIDELITY_METADATA_KEY, FIDELITY_PARTIAL);
     }
 
-    // 标记为"未读到"：没有分析 handler，或 handler 未能产出描述
-    static LootConditionInfo unreadable(LootConditionInfo info) {
+    /**
+     * 标记为"未读到"：没有分析 handler，或 handler/补丁未能产出有效描述。
+     * <p>
+     * 客户端会据此应用未读到语义色与斜体。
+     */
+    public static LootConditionInfo unreadable(LootConditionInfo info) {
         return info.withMetadata(FIDELITY_METADATA_KEY, FIDELITY_UNREADABLE);
     }
 
@@ -430,15 +434,27 @@ public final class LootConditionHandlers {
     }
 
     /**
-     * 为未识别条件生成通用描述，注册 ID 供高级提示读取。
+     * 为未识别条件生成玩家友好描述，注册 ID 保留在条件类型上供 F3+H 高级提示读取。
      */
-    static LootConditionInfo fallbackInfo(@Nullable ResourceLocation conditionId) {
+    public static LootConditionInfo fallbackInfo(@Nullable ResourceLocation conditionId) {
         ResourceLocation resolvedId = conditionId != null
                 ? conditionId
-                : ResourceLocation.fromNamespaceAndPath("unsuspiciousblock", "unknown");
-        return new LootConditionInfo(resolvedId,
-                Component.translatable(I18N_PREFIX + "unknown"),
-                null);
+                : ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "unknown");
+        Component description = fallbackDescription(conditionId);
+        return new LootConditionInfo(resolvedId, description, null);
+    }
+
+    private static Component fallbackDescription(@Nullable ResourceLocation conditionId) {
+        if (conditionId != null) {
+            String namespace = conditionId.getNamespace();
+            if (!"minecraft".equals(namespace) && Services.PLATFORM.isModLoaded(namespace)) {
+                String modName = Services.PLATFORM.getModDisplayName(namespace);
+                if (!modName.isBlank()) {
+                    return Component.translatable(I18N_PREFIX + "unknown_from_mod", modName);
+                }
+            }
+        }
+        return Component.translatable(I18N_PREFIX + "unknown");
     }
 
     /**

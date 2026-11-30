@@ -208,7 +208,7 @@ public final class RightPageContainer implements UiInputContainer {
             targets.put("table#" + child.tableId(),
                     new ScenarioTableSnapshot.Target(child.unlocked(), child.unlocked() ? child.displayName() : Component.empty()));
         if (tableId != null) JournalClientConnection.scenario().setTargets(tableId, targets);
-        this.gridPanel.setTable(items, childTables, sourceGroups);
+        this.gridPanel.setTable(tableId, items, childTables, sourceGroups);
         this.detailPanel.setData(tableId, parsedCount, totalCount, introItems);
 
         if (sameTable) {

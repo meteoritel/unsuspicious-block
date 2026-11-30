@@ -13,6 +13,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -23,6 +24,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -79,7 +81,8 @@ public final class JournalTooltipBuilder {
         }
 
         if (data.probability() != null) {
-            JournalProbability.appendSummary(spec, JournalProbability.Scope.ITEM, data.probability());
+            JournalProbability.appendSummary(spec, JournalProbability.Scope.ITEM, data.probability(),
+                    data.modifierNotices());
         }
 
         boolean countSummarized = appendDropCountSummary(spec, data.acquisitionPaths());
@@ -102,6 +105,10 @@ public final class JournalTooltipBuilder {
         }
         if (data.injected() && sources.isEmpty()) {
             spec.line(Component.translatable(KEY_PREFIX + "injected_loot"), TooltipBuilder.ACCENT);
+        }
+        if (!data.acquisitionPaths().isEmpty()
+                && data.acquisitionPaths().stream().noneMatch(LootAcquisitionPath::countsForCompletion)) {
+            spec.line(Component.translatable(KEY_PREFIX + "optional_completion_hint"), TooltipBuilder.HINT);
         }
         if (data.signature() == null && data.hint() != null) {
             spec.line(data.hint().copy().withStyle(TooltipBuilder.HINT, ChatFormatting.ITALIC));
@@ -136,13 +143,14 @@ public final class JournalTooltipBuilder {
     public static JournalTooltipSpec buildChildTableRich(Component displayName, ResourceLocation tableId,
                                                            Probability probability,
                                                            List<LootConditionInfo> conditions,
-                                                           boolean luckAffected, List<PathHint> adjustmentHints) {
+                                                           boolean luckAffected, List<PathHint> adjustmentHints,
+                                                           @Nullable ModifierNotice.Summary modifierNotices) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
         spec.line(displayName, TooltipBuilder.BODY);
         if (JournalTooltipSpec.showAdvancedIds()) {
             spec.line(Component.literal(tableId.toString()), TooltipBuilder.HINT);
         }
-        JournalProbability.appendSummary(spec, JournalProbability.Scope.CHILD, probability);
+        JournalProbability.appendSummary(spec, JournalProbability.Scope.CHILD, probability, modifierNotices);
         appendAdjustmentHints(spec, adjustmentHints, !conditions.isEmpty());
         if (luckAffected) {
             spec.line(Component.translatable(KEY_PREFIX + "probability_luck_dependent"), TooltipBuilder.ACCENT);
@@ -469,6 +477,9 @@ public final class JournalTooltipBuilder {
             if (isFidelityIncomplete(info)) {
                 text.withStyle(ChatFormatting.ITALIC);
             }
+            if (JournalTooltipSpec.showAdvancedIds() && shouldShowAdvancedConditionId(info)) {
+                text.append(Component.literal(" (" + info.conditionType() + ")").withStyle(TooltipBuilder.HINT));
+            }
             spec.line(Component.literal(prefix + branch).withStyle(TooltipBuilder.HINT).append(text));
             if (!info.displayChildren().isEmpty()) {
                 appendConditionTree(spec, info.displayChildren(), prefix + childPrefix);
@@ -620,5 +631,12 @@ public final class JournalTooltipBuilder {
     private static boolean isFidelityUnreadable(ConditionPresentation info) {
         return LootConditionHandlers.FIDELITY_UNREADABLE.equals(
                 info.metadata().get(LootConditionHandlers.FIDELITY_METADATA_KEY));
+    }
+
+    private static boolean shouldShowAdvancedConditionId(ConditionPresentation info) {
+        return info.displayChildren().isEmpty()
+                && (isFidelityUnreadable(info)
+                || LootConditionHandlers.get(info.conditionType()) == null
+                || !"minecraft".equals(info.conditionType().getNamespace()));
     }
 }

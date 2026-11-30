@@ -17,6 +17,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHand
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -59,6 +60,7 @@ final class ScenarioPageBuilder {
         SECTION_AVAILABLE,
         SECTION_BLOCKED,
         SECTION_UNCERTAIN,
+        SECTION_MODIFIERS,
         ENTRY
     }
 
@@ -115,43 +117,6 @@ final class ScenarioPageBuilder {
         Set<String> enabledSet = Set.copyOf(enabledConditions);
         List<UiNode> content = new ArrayList<>();
 
-        var modifiers = structure.modifierNotices();
-        if (!modifiers.isEmpty()) {
-            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("modifiers.heading"), List.of(), List.of()));
-            for (var notice : modifiers.notices()) {
-                int parent = content.size();
-                Component impact = text(switch (notice.impact()) {
-                    case ADD -> "modifiers.add";
-                    case REMOVE -> "modifiers.remove";
-                    case REPLACE -> "modifiers.replace";
-                    case MAY_CHANGE -> "modifiers.may_change";
-                }, notice.source());
-                if (notice.worldDependent() && notice.conditions().isEmpty()) {
-                    impact = impact.copy().append(" · ").append(text("modifiers.world_fact"));
-                }
-                List<Component> tip = JournalTooltipSpec.showAdvancedIds()
-                        ? List.of(Component.literal(notice.id().toString()), Component.literal(notice.diagnostic()))
-                        : List.of();
-                content.add(new UiNode.Row(6, UiNode.NO_PARENT, impact, UiTextScheme.PARCHMENT.body(),
-                        List.of(), tip, null, null));
-                for (var condition : notice.conditions()) {
-                    String previousDrop = condition.metadata().get("previous_drop_item");
-                    if (previousDrop != null && structure.items().stream().noneMatch(item ->
-                            item.id().toString().equals(previousDrop) && snapshot.target("item", item.signature().toStoredKey()).visible())) {
-                        content.add(new UiNode.Row(ITEM_INDENT, parent, text("modifiers.previous_loot"),
-                                UiTextScheme.PARCHMENT.body(), List.of(), List.of(), null, null));
-                        continue;
-                    }
-                    addScenarioCondition(content, condition, enabledSet, params, ITEM_INDENT, parent, null, toggleCondition);
-                }
-            }
-            if (modifiers.omitted() > 0) {
-                content.add(new UiNode.Row(6, UiNode.NO_PARENT, text("modifiers.omitted", modifiers.omitted()),
-                        UiTextScheme.PARCHMENT.body(), List.of(), List.of(), null, null));
-            }
-            content.add(new UiNode.Gap(6));
-        }
-
         if (!notes.isEmpty()) {
             List<Component> dismissTip = List.of(text("notes.dismiss").withStyle(TooltipBuilder.BODY));
             content.add(new UiNode.Row(4, UiNode.NO_PARENT,
@@ -184,7 +149,7 @@ final class ScenarioPageBuilder {
                 int labelColor = checked ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
                 Component label = ScenarioLabel.optionLabel(option).copy()
                         .withStyle(style -> style.withColor(labelColor));
-                List<Component> tooltip = ScenarioLabel.conditionTooltipLines(option.condition(), checked);
+                List<Component> tooltip = ScenarioLabel.conditionTooltipLines(option, checked);
                 UiAction action = () -> toggleCondition.accept(option.id());
                 content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                         new UiNode.InlineIcon(box, tooltip, option.id(), action),
@@ -211,43 +176,122 @@ final class ScenarioPageBuilder {
                     new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.ENABLED), List.of(), null, null),
                     text("conditions.all_unconditional"), JournalTextColors.COMPLETED,
                     List.of(), List.of(), null, null));
-            return List.copyOf(content);
+        } else {
+            List<EvaluatedGroup> available = new ArrayList<>();
+            List<EvaluatedGroup> blocked = new ArrayList<>();
+            List<EvaluatedGroup> uncertain = new ArrayList<>();
+            int ordinal = 0;
+            for (var entry : groups.entrySet()) {
+                Group group = entry.getKey();
+                List<ScenarioBranch> branches = entry.getValue();
+                BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(
+                        branches.getFirst(), enabledSet, params);
+                BranchAppearance appearance = BranchAppearance.from(status, group.uncertain());
+                EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, appearance);
+                switch (appearance) {
+                    case BLOCKED -> blocked.add(evaluated);
+                    case UNCERTAIN -> uncertain.add(evaluated);
+                    case TRIGGERABLE, AVAILABLE -> available.add(evaluated);
+                }
+            }
+
+            appendBucket(content, snapshot, enabledSet, params,
+                    Heading.SECTION_AVAILABLE,
+                    text("branches.available", available.size()),
+                    List.of(text("branches.available_hint").withStyle(TooltipBuilder.LABEL)),
+                    available, toggleCondition, locate);
+            appendBucket(content, snapshot, enabledSet, params,
+                    Heading.SECTION_BLOCKED,
+                    text("branches.blocked", blocked.size()),
+                    List.of(text("branches.blocked_hint").withStyle(TooltipBuilder.LABEL)),
+                    blocked, toggleCondition, locate);
+            appendBucket(content, snapshot, enabledSet, params,
+                    Heading.SECTION_UNCERTAIN,
+                    text("branches.uncertain", uncertain.size()),
+                    List.of(text("branches.uncertain_hint").withStyle(TooltipBuilder.LABEL)),
+                    uncertain, toggleCondition, locate);
         }
 
-        List<EvaluatedGroup> available = new ArrayList<>();
-        List<EvaluatedGroup> blocked = new ArrayList<>();
-        List<EvaluatedGroup> uncertain = new ArrayList<>();
-        int ordinal = 0;
-        for (var entry : groups.entrySet()) {
-            Group group = entry.getKey();
-            List<ScenarioBranch> branches = entry.getValue();
-            BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(
-                    branches.getFirst(), enabledSet, params);
-            BranchAppearance appearance = BranchAppearance.from(status, group.uncertain());
-            EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, appearance);
-            switch (appearance) {
-                case BLOCKED -> blocked.add(evaluated);
-                case UNCERTAIN -> uncertain.add(evaluated);
-                case TRIGGERABLE, AVAILABLE -> available.add(evaluated);
+        appendModifierSection(content, snapshot, structure, enabledSet, params, toggleCondition);
+        return List.copyOf(content);
+    }
+
+    private static void appendModifierSection(List<UiNode> content,
+                                              ScenarioTableSnapshot snapshot,
+                                              CatalogTableDto structure,
+                                              Set<String> enabledSet,
+                                              ScenarioParams params,
+                                              Consumer<String> toggleCondition) {
+        var modifiers = structure.modifierNotices();
+        if (modifiers.isEmpty()) {
+            return;
+        }
+        if (!content.isEmpty() && !(content.getLast() instanceof UiNode.Gap)) {
+            content.add(new UiNode.Gap(6));
+        }
+        content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("modifiers.heading"), List.of(),
+                List.of(text("modifiers.heading_hint").withStyle(TooltipBuilder.LABEL))));
+        for (var notice : modifiers.notices()) {
+            content.add(new UiNode.Gap(2));
+            int parent = content.size();
+            Component baseImpact = text(switch (notice.impact()) {
+                case ADD -> "modifiers.add";
+                case REMOVE -> "modifiers.remove";
+                case REPLACE -> "modifiers.replace";
+                case MAY_CHANGE -> "modifiers.may_change";
+            }, notice.source());
+            MutableComponent impact = baseImpact.copy();
+            if (notice.worldDependent() && notice.conditions().isEmpty()) {
+                impact.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
+                        .append(text("modifiers.world_fact").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.label())));
+            }
+            List<Component> tip = buildModifierRowTooltip(notice, baseImpact);
+            content.add(new UiNode.Row(6, UiNode.NO_PARENT, impact, UiTextScheme.PARCHMENT.body(),
+                    List.of(), tip, null, null));
+            for (var condition : notice.conditions()) {
+                String previousDrop = condition.metadata().get("previous_drop_item");
+                if (previousDrop != null && structure.items().stream().noneMatch(item ->
+                        item.id().toString().equals(previousDrop)
+                                && snapshot.target("item", item.signature().toStoredKey()).visible())) {
+                    List<Component> hiddenTip = List.of(text("modifiers.previous_loot_hint").withStyle(TooltipBuilder.LABEL));
+                    content.add(new UiNode.Row(ITEM_INDENT, parent,
+                            new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HELP), hiddenTip, null, null),
+                            text("modifiers.previous_loot"), UiTextScheme.PARCHMENT.label(),
+                            List.of(), hiddenTip, null, null));
+                    continue;
+                }
+                addScenarioCondition(content, condition, enabledSet, params, ITEM_INDENT, parent, null, toggleCondition);
             }
         }
+        if (modifiers.omitted() > 0) {
+            content.add(new UiNode.Gap(2));
+            content.add(new UiNode.Row(6, UiNode.NO_PARENT, text("modifiers.omitted", modifiers.omitted()),
+                    UiTextScheme.PARCHMENT.label(), List.of(), List.of(), null, null));
+        }
+    }
 
-        appendBucket(content, snapshot, enabledSet, params,
-                Heading.SECTION_AVAILABLE,
-                text("branches.available", available.size()),
-                List.of(text("branches.available_hint").withStyle(TooltipBuilder.LABEL)),
-                available, toggleCondition, locate);
-        appendBucket(content, snapshot, enabledSet, params,
-                Heading.SECTION_BLOCKED,
-                text("branches.blocked", blocked.size()),
-                List.of(text("branches.blocked_hint").withStyle(TooltipBuilder.LABEL)),
-                blocked, toggleCondition, locate);
-        appendBucket(content, snapshot, enabledSet, params,
-                Heading.SECTION_UNCERTAIN,
-                text("branches.uncertain", uncertain.size()),
-                List.of(text("branches.uncertain_hint").withStyle(TooltipBuilder.LABEL)),
-                uncertain, toggleCondition, locate);
-        return List.copyOf(content);
+    private static List<Component> buildModifierRowTooltip(ModifierNotice notice, Component baseImpact) {
+        List<Component> tip = new ArrayList<>();
+        tip.add(baseImpact.copy().withStyle(TooltipBuilder.BODY));
+        if (notice.worldDependent()) {
+            tip.add(text("modifiers.world_fact_hint").withStyle(TooltipBuilder.LABEL));
+        }
+        if (JournalTooltipSpec.showAdvancedIds()) {
+            tip.add(Component.literal(notice.id().toString()).withStyle(TooltipBuilder.HINT));
+            if (!notice.diagnostic().isBlank()) {
+                tip.add(diagnosticLabel(notice.diagnostic()).copy().withStyle(TooltipBuilder.HINT));
+            }
+        }
+        return List.copyOf(tip);
+    }
+
+    private static Component diagnosticLabel(String diagnostic) {
+        return switch (diagnostic) {
+            case "declarative" -> text("modifiers.diagnostic.declarative");
+            case "built_in" -> text("modifiers.diagnostic.built_in");
+            case "compiled", "bytecode" -> text("modifiers.diagnostic.compiled");
+            default -> text("modifiers.diagnostic.other", diagnostic);
+        };
     }
 
     private static void appendBucket(List<UiNode> content,
@@ -630,13 +674,13 @@ final class ScenarioPageBuilder {
             case SECTION_AVAILABLE -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.ENABLED), tooltip, null, null);
             case SECTION_BLOCKED -> new UiNode.InlineIcon(UiAtlas.STATUS_BLOCKED, tooltip, null, null);
             case SECTION_UNCERTAIN -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HELP), tooltip, null, null);
-            case SECTION_NEUTRAL, ENTRY -> null;
+            case SECTION_NEUTRAL, SECTION_MODIFIERS, ENTRY -> null;
         };
         int color = switch (kind) {
             case SECTION_AVAILABLE -> JournalTextColors.COMPLETED;
             case SECTION_BLOCKED -> JournalTextColors.SEVERE;
             case SECTION_UNCERTAIN -> JournalTextColors.PROB_UNKNOWN;
-            case SECTION_NEUTRAL, ENTRY -> UiTextScheme.PARCHMENT.title();
+            case SECTION_NEUTRAL, SECTION_MODIFIERS, ENTRY -> UiTextScheme.PARCHMENT.title();
         };
         return new UiNode.Row(4, UiNode.NO_PARENT, leading, value.copy().withStyle(ChatFormatting.BOLD),
                 color, icons, tooltip, kind, null);

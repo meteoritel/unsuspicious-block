@@ -1,5 +1,9 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
@@ -72,19 +76,19 @@ final class CatalogStreamCodec {
 
     // Component 的对象键排序，数组保留文本/样式的语义顺序。
     private static String componentJson(Component component, RegistryFriendlyByteBuf buf) {
-        return stableJson(com.google.gson.JsonParser.parseString(
+        return stableJson(JsonParser.parseString(
                 Component.Serializer.toJson(component, buf.registryAccess()))).toString();
     }
 
-    private static com.google.gson.JsonElement stableJson(com.google.gson.JsonElement element) {
+    private static JsonElement stableJson(JsonElement element) {
         if (element.isJsonObject()) {
-            com.google.gson.JsonObject object = new com.google.gson.JsonObject();
+            JsonObject object = new JsonObject();
             element.getAsJsonObject().entrySet().stream().sorted(Map.Entry.comparingByKey())
                     .forEach(entry -> object.add(entry.getKey(), stableJson(entry.getValue())));
             return object;
         }
         if (element.isJsonArray()) {
-            com.google.gson.JsonArray array = new com.google.gson.JsonArray();
+            JsonArray array = new JsonArray();
             element.getAsJsonArray().forEach(value -> array.add(stableJson(value)));
             return array;
         }

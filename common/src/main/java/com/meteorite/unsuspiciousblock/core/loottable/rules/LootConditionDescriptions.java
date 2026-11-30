@@ -2,7 +2,9 @@ package com.meteorite.unsuspiciousblock.core.loottable.rules;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -13,10 +15,13 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /** 将代次内的自定义条件描述绑定到生效谓词，只读 Codec 字段。 */
@@ -26,8 +31,10 @@ public final class LootConditionDescriptions {
     private static final Pattern LABEL = Pattern.compile("[a-zA-Z0-9_.-]{1,160}");
     private static final int MAX_ARGUMENTS = 8;
     private static final int MAX_VALUE_LENGTH = 96;
+    private static final Set<String> REPORTED_FAILURES = ConcurrentHashMap.newKeySet();
     private final Map<ResourceLocation, Description> descriptions;
-    private final Map<LootItemCondition, LootConditionInfo> resolved = new IdentityHashMap<>();
+    // 后台模拟线程与服务端主线程共享同一资源代次，按引用缓存需同步保护。
+    private final Map<LootItemCondition, LootConditionInfo> resolved = Collections.synchronizedMap(new IdentityHashMap<>());
 
     private LootConditionDescriptions(Map<ResourceLocation, Description> descriptions) {
         this.descriptions = descriptions;
@@ -77,12 +84,18 @@ public final class LootConditionDescriptions {
         return descriptions.containsKey(id);
     }
 
-    /** 返回条件的玩家说明及求值分类，字段绑定失败时保留高级诊断。 */
+    /** 返回条件的玩家说明及求值分类，字段绑定失败时标记未读到并记录诊断日志。 */
     public @Nullable LootConditionInfo describe(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         ResourceLocation id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         Description description = descriptions.get(id);
         if (description == null) return null;
-        return resolved.computeIfAbsent(condition, key -> bind(id, description, key, ops));
+        LootConditionInfo cached = resolved.get(condition);
+        if (cached != null) return cached;
+        LootConditionInfo built = bind(id, description, condition, ops);
+        synchronized (resolved) {
+            LootConditionInfo existing = resolved.putIfAbsent(condition, built);
+            return existing != null ? existing : built;
+        }
     }
 
     private static LootConditionInfo bind(ResourceLocation id, Description description, LootItemCondition condition,
@@ -97,12 +110,14 @@ public final class LootConditionDescriptions {
                 }
                 arguments[binding.index()] = value.getAsString();
             }
-            var label = Component.translatableWithFallback(description.label(),
-                    "Special condition", arguments);
+            var label = Component.translatable(description.label(), arguments);
             return new LootConditionInfo(id, label, null).withSemantics(new ConditionSemantics.Unknown(description.category()));
         } catch (RuntimeException failure) {
-            return new LootConditionInfo(id,
-                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.condition.unknown"), null)
+            String key = id + "|" + failure.getClass().getSimpleName() + "|" + failure.getMessage();
+            if (REPORTED_FAILURES.add(key)) {
+                Constants.LOG.warn("{}自定义条件描述绑定失败 {}：{}", Constants.LOG_TAG, id, failure.getMessage());
+            }
+            return LootConditionHandlers.unreadable(LootConditionHandlers.fallbackInfo(id))
                     .withMetadata("diagnostic", "condition_description_binding_failed");
         }
     }

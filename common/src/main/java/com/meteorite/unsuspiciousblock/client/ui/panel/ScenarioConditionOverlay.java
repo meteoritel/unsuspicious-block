@@ -190,7 +190,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (index >= 0 && index < options.conditions().size()) {
             ConditionOption option = options.conditions().get(index);
             List<Component> lines = ScenarioLabel.conditionTooltipLines(
-                    option.condition(), draftConditions.contains(option.id()));
+                    option, draftConditions.contains(option.id()));
             hit = hit.withTextTooltip(lines, list.bounds());
         } else if (hit.owns(probe)) {
             hit = hit.withTextTooltip(List.of(

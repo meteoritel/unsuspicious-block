@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import cpw.mods.modlauncher.Launcher;
 import cpw.mods.modlauncher.TransformingClassLoader;
 import cpw.mods.modlauncher.api.IEnvironment;
@@ -15,10 +16,13 @@ import java.lang.management.ManagementFactory;
 import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** 定位 ModLauncher 实际定义的类，并用转换记录核验模块字节是否可用。 */
 final class LootModifierCode {
     private static final int MAX_CLASS_BYTES = 256 * 1024;
+    private static final Set<Failure> REPORTED_GLOBAL = ConcurrentHashMap.newKeySet();
     private static final boolean EXTERNAL_TRANSFORMER = ManagementFactory.getRuntimeMXBean().getInputArguments()
             .stream().anyMatch(argument -> argument.startsWith("-javaagent:")
                     || argument.startsWith("-agentpath:") || argument.startsWith("-agentlib:"));
@@ -37,7 +41,10 @@ final class LootModifierCode {
     private LootModifierCode() {}
 
     static ClassNode require(Class<?> type) {
-        if (EXTERNAL_TRANSFORMER) throw new Unavailable(Failure.EXTERNAL_AGENT);
+        if (EXTERNAL_TRANSFORMER) {
+            reportGlobal(Failure.EXTERNAL_AGENT, "检测到 JVM 外部代理参数，跳过第三方 GLM 字节码解析并走降级通道");
+            throw new Unavailable(Failure.EXTERNAL_AGENT);
+        }
         ClassLoader loader = type.getClassLoader();
         if (type.isHidden() || !(loader instanceof TransformingClassLoader transforming)
                 || loader.getClass() != TransformingClassLoader.class
@@ -52,7 +59,10 @@ final class LootModifierCode {
                 throw new Unavailable(Failure.DEFINING_LOADER);
             }
             ITransformerAuditTrail audit = launcher.environment().getProperty(IEnvironment.Keys.AUDITTRAIL.get())
-                    .orElseThrow(() -> new Unavailable(Failure.AUDIT_UNAVAILABLE));
+                    .orElseThrow(() -> {
+                        reportGlobal(Failure.AUDIT_UNAVAILABLE, "ModLauncher 转换审计记录不可用，第三方 GLM 字节码解析将走降级通道");
+                        return new Unavailable(Failure.AUDIT_UNAVAILABLE);
+                    });
             if (List.copyOf(audit.getActivityFor(type.getName())).stream()
                     .anyMatch(activity -> activity.getType() != Type.REASON)) {
                 throw new Unavailable(Failure.TRANSFORMED);
@@ -61,7 +71,14 @@ final class LootModifierCode {
             if (read.failure() != null) throw new Unavailable(read.failure());
             return read.node();
         } catch (LinkageError | SecurityException exception) {
+            reportGlobal(Failure.AUDIT_UNAVAILABLE, "无法访问 ModLauncher 转换审计环境，第三方 GLM 字节码解析将走降级通道");
             throw new Unavailable(Failure.AUDIT_UNAVAILABLE);
+        }
+    }
+
+    private static void reportGlobal(Failure failure, String message) {
+        if (REPORTED_GLOBAL.add(failure)) {
+            Constants.LOG.info("{} {}", Constants.LOG_TAG, message);
         }
     }
 
