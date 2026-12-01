@@ -1,7 +1,6 @@
 """定向采集 NeoForge 性能基准并比较同口径原始样本。"""
 import argparse
 import csv
-from datetime import datetime
 import json
 import math
 from pathlib import Path
@@ -16,6 +15,7 @@ from toolslib.repo import repo_root
 from probelib.autojs import ProbeError
 from probelib.benchmarks import BENCHMARKS, collect
 from probelib.runtime import Runtime, gradle, read_config, write_json
+from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 
 
 SCHEMA = 1
@@ -101,8 +101,7 @@ def write_comparison(result, args):
 def run(args):
     spec = BENCHMARKS[args.only]
     root = repo_root()
-    directory = (args.run_dir or root / 'neoforge/build/probe-runs' /
-                 ('bench-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f'))).resolve()
+    directory = resolve_run_directory(root, args.run_dir, prefix='bench-')
     config = read_config(args.config or root / '.local/probes.json', spec.needs.sides)
     if args.background:
         config['background'] = True
@@ -154,7 +153,7 @@ def main():
     launch.add_argument('--only', choices=BENCHMARKS, required=True)
     launch.add_argument('--artifact', type=Path)
     launch.add_argument('--config', type=Path)
-    launch.add_argument('--run-dir', type=Path)
+    launch.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
     launch.add_argument('--background', action='store_true')
     launch.add_argument('--profile', choices=('true', 'false'), default='false')
     launch.add_argument('--warmup', type=int, default=2)

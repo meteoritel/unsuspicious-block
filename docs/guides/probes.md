@@ -17,7 +17,7 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 | **命令日志 / Wiki 素材** | [`tools/probes/`](../../tools/probes/README.md#命令日志与素材) | 数据包函数与真实玩家验证、工作台和范围扫描截图、JEI 配方卡片 |
 | **可复用专项巡检模板** | [`tools/probes/inspect_tooltips.py`](../../tools/probes/inspect_tooltips.py) | 纯检查全部物品 Tooltip 双语文案、色值、像素行宽与真实容器悬停 PNG |
 | **性能基准** | [`tools/probes/benchmark.py`](../../tools/probes/benchmark.py) | 单独采集真实负载并比较同口径原始记录 |
-| **临时诊断 / 截图探针** | 会话 `scratch/` 目录或 `.local/`（不入库） | 定向复现 UI 缺陷、切换语言截多图、排查崩溃；任务验收后随临时目录清理，勿污染 `tools/probes/` |
+| **临时诊断 / 截图探针** | `.local/probes/scripts/` | 定向复现 UI 缺陷、切换语言截多图、排查崩溃 |
 
 ## 2. 环境准备与快速校验
 
@@ -34,6 +34,12 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 python tools/probes/run.py --list
 python tools/probes/run.py --validate --only runtime-artifact
 ```
+
+### 运行目录与证据
+
+核心回归、战利品专项、性能采样、Tooltip 巡检和临时诊断统一在 `.local/probes/runs/` 下创建新目录。每个会话持有自己的游戏配置、世界、模组副本、日志和截图。默认按时间命名。要给本轮指定名称，从仓库根目录传入 `--run-dir .local/probes/runs/<名称>`，选择尚不存在的子目录。相对路径以命令的工作目录为准。
+
+临时脚本和夹具放在 `.local/probes/scripts/`。需要留存整轮证据时，保留运行目录并在任务归档中引用它。用于发布的截图从该目录挑选后再复制到对应素材目录。可在 IDEA 中把 `.local/probes/runs/` 标为 **Excluded**，避免项目分析索引运行文件。
 
 ## 3. 运行核心回归探针
 
@@ -68,7 +74,7 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 
 ## 4. 编写临时诊断与 GUI 截图探针
 
-需要临时排查 UI 输入或复现特定战利品表崩溃时，在会话 `.scratch/` 目录编写 Python 脚本，复用 [`Runtime`](../../tools/probes/probelib/runtime.py) 与 [`Case`](../../tools/probes/probelib/cases.py)。
+需要临时排查 UI 输入或复现特定战利品表崩溃时，在 `.local/probes/scripts/` 编写 Python 脚本，复用 [`Runtime`](../../tools/probes/probelib/runtime.py)、[`Case`](../../tools/probes/probelib/cases.py) 和[运行目录解析](../../tools/probes/probelib/workspace.py)。
 
 ### 4.1 最小脚本骨架
 
@@ -81,11 +87,12 @@ sys.path.insert(0, str(ROOT / 'tools/probes'))
 
 from probelib.cases import Case, wait_for
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_config
+from probelib.workspace import resolve_run_directory
 
 needs = LaunchNeeds(WITH_CLIENT)
 config = read_config(ROOT / '.local/probes.json', needs.script_sides)
-run_dir = Path(r'<全新临时运行目录>')
-run_dir.mkdir(parents=True, exist_ok=False)
+run_dir = resolve_run_directory(ROOT, prefix='inspect-')
+run_dir.mkdir(parents=True)
 
 runtime = Runtime(ROOT, run_dir, config, needs)
 record = dict(name='inspect', phase='prepare', actions=[], assertions=[], screenshots=[])

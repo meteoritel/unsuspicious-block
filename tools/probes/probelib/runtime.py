@@ -13,6 +13,7 @@ import zipfile
 
 from .autojs import AutoJS, ProbeError
 from .console import ServerConsole
+from .workspace import resolve_session_directory
 
 
 WITH_CLIENT = ('server', 'client')
@@ -118,7 +119,8 @@ def gradle(root: Path, arguments: list[str], log: Path):
 class Runtime:
     def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
                  loot_profile=None, compatibility_jar=None, neoforge_version=None):
-        self.root, self.directory, self.config = root, directory, config
+        self.root, self.config = root, config
+        self.directory = resolve_session_directory(root, directory)
         self.needs = needs
         self.processes = {}
         self.outputs = {}

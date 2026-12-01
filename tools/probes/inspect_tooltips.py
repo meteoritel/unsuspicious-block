@@ -1,6 +1,5 @@
 """纯检查物品 Tooltip 的可复用 NeoForge 探针模板：校验双语文案、配色、行宽并采集悬停截图。"""
 import argparse
-from datetime import datetime
 import json
 from pathlib import Path
 import sys
@@ -8,9 +7,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolslib.cli import configure_console
 from toolslib.repo import repo_root
-from probelib.autojs import ProbeError
 from probelib.cases import Case, wait_for
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, read_config, write_json
+from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 from probelib.screenshots import capture_frame
 
 DEFAULT_MAX_LINE_PX = 240
@@ -159,20 +158,18 @@ def main() -> int:
     parser.add_argument('--screenshots', dest='screenshots', action='store_true', default=True, help='采集容器悬停 PNG')
     parser.add_argument('--no-screenshots', dest='screenshots', action='store_false', help='只检查文本/色值/宽度，不截 PNG')
     parser.add_argument('--max-line-px', type=int, default=DEFAULT_MAX_LINE_PX, help='单行最大像素宽度告警阈值')
-    parser.add_argument('--run-dir', type=Path, help='本次全新输出目录')
+    parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
     parser.add_argument('--background', action='store_true', help='在独立 Windows desktop 运行客户端')
     args = parser.parse_args()
 
     root = repo_root()
+    base_dir = resolve_run_directory(root, args.run_dir, prefix='tooltip-')
     config = read_config(args.config or root / '.local/probes.json', WITH_CLIENT)
     if args.background:
         config['background'] = True
     artifact_path = (args.artifact or root / 'build/probes/artifact.json').resolve()
     read_artifact(artifact_path)
 
-    base_dir = (args.run_dir or root / 'neoforge/build/probe-runs' / ('tooltip-' + datetime.now().strftime('%Y%m%d-%H%M%S-%f'))).resolve()
-    if base_dir.exists():
-        raise ProbeError(f'运行目录须尚不存在: {base_dir}')
     base_dir.mkdir(parents=True)
 
     langs = ['zh_cn', 'en_us'] if args.lang == 'both' else [args.lang]

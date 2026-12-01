@@ -1,6 +1,5 @@
 """核对 NeoForge 战利品规则、真实抽取和考古笔记概率。"""
 import argparse
-from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -15,6 +14,7 @@ if __package__ is None:
 from probelib.autojs import ProbeError
 from probelib.cases import Case
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
+from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 from probelib.verdicts import wait_for
 
 
@@ -214,18 +214,17 @@ def native_map(runtime, control, scenario):
 def add_session_arguments(parser):
     parser.add_argument('--artifact', type=Path, default=ROOT / 'build/probes/artifact.json')
     parser.add_argument('--config', type=Path, default=ROOT / '.local/probes.json')
-    parser.add_argument('--run-dir', '--output', dest='output', type=Path)
+    parser.add_argument('--run-dir', '--output', dest='output', type=Path, help=RUN_DIR_HELP)
     parser.add_argument('--background', action='store_true')
     parser.add_argument('--neoforge')
     parser.add_argument('--offline', action='store_true')
 
 
 def session(args, needs, kind, **options):
+    output = resolve_run_directory(ROOT, args.output, prefix=f'{kind}-')
     config = read_config(args.config, needs.script_sides)
     if args.background:
         config['background'] = True
-    output = args.output or ROOT / 'neoforge/build/probe-runs' / datetime.now().strftime(f'{kind}-%Y%m%d-%H%M%S-%f')
-    output = output.resolve()
     output.mkdir(parents=True)
     print(f'证据目录 {output}', flush=True)
     return Runtime(ROOT, output, config, needs, neoforge_version=args.neoforge, **options)

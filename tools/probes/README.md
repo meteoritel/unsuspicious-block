@@ -29,7 +29,7 @@ python tools/probes/run.py loot-injection --background --fixture --expect tools/
 python tools/probes/inspect_tooltips.py --background --artifact build/probes/artifact.json --lang both --shift both
 ```
 
-宿主构建和各会话串行执行。已有本次构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本次全新运行目录，目录中保存原始记录、分会话清单和派生报告。
+宿主构建和各会话串行执行。已有本次构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本轮证据目录。运行目录和临时脚本遵循[运行目录与证据](../../docs/guides/probes.md#运行目录与证据)。
 
 运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行自动功能回归和配方导出。`--validate` 输出会话计划。
 
@@ -131,8 +131,10 @@ UI 场景位于 `probelib/ui_cases.py`，使用既有 Case 的动作记账、等
 
 ```powershell
 python tools/probes/benchmark.py list
-python tools/probes/benchmark.py run --only loot-projection --artifact build/probes/artifact.json
-python tools/probes/benchmark.py compare baseline/benchmark.json current/benchmark.json --report perf.md --csv perf.csv
+python tools/probes/benchmark.py run --only loot-projection --artifact build/probes/artifact.json --run-dir .local/probes/runs/candidate
+$baseline = '.local/probes/runs/baseline/benchmark.json'
+$candidate = '.local/probes/runs/candidate/benchmark.json'
+python tools/probes/benchmark.py compare $baseline $candidate --report .local/probes/runs/candidate/perf.md --csv .local/probes/runs/candidate/perf.csv
 ```
 
 | 负载 | 计量边界 |

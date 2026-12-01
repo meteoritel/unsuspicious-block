@@ -1,6 +1,5 @@
 """构建确切 JAR、隔离运行 NeoForge 并执行核心探针。"""
 import argparse
-from datetime import datetime
 import json
 from pathlib import Path
 import sys
@@ -17,6 +16,7 @@ from probelib.report import render
 from probelib.runtime import (RECIPE_CARD_DIR, Runtime, digest, gradle, read_artifact, read_config,
                               read_recipe_card_artifact, validate_mod_jar, write_json)
 from probelib.selection import CASES, SUITES, describe_cases, sessions
+from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 
 
 def case_record(name, **fields):
@@ -137,7 +137,7 @@ def main():
                         help='包含经实际合成校验的 Wiki 封装配方示例')
     parser.add_argument('--recipe-card-mekanism', type=Path, help='配方联动使用的 Mekanism NeoForge JAR')
     parser.add_argument('--validate', action='store_true', help='只校验输入，不构建或启动')
-    parser.add_argument('--run-dir', type=Path, help='本次全新输出目录')
+    parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
     parser.add_argument('--artifact', type=Path, help='使用本次已构建的 artifact manifest，跳过宿主构建')
     parser.add_argument('--background', action='store_true', help='在独立 Windows desktop 运行客户端，不抢焦点或鼠标')
     arguments = parser.parse_args()
@@ -181,17 +181,15 @@ def main():
                             recipes=arguments.recipe_card or [], scale=arguments.recipe_card_scale,
                             variant=arguments.recipe_card_variant,
                             sealingPreviews=arguments.recipe_card_sealing_previews)
-    directory = (arguments.run_dir or root / 'neoforge/build/probe-runs' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')).resolve()
     record = dict(selection=source, selected=selected, sessions=[], cases=[], phase='validate', cleanupErrors=[])
     exit_code = 0
     owns_directory = False
     try:
+        directory = resolve_run_directory(root, arguments.run_dir)
         sides = tuple(dict.fromkeys(side for needs, _ in plan for side in needs.script_sides))
         config = read_config(arguments.config or root / '.local/probes.json', sides)
         if arguments.background:
             config['background'] = True
-        if directory.exists():
-            raise ProbeError(f'运行目录须尚不存在: {directory}')
         if arguments.artifact:
             read_artifact(arguments.artifact)
         host_artifact = arguments.artifact or root / 'build/probes/artifact.json'

@@ -13,7 +13,7 @@ python tools/probes/run.py loot-injection --background --fixture `
   --expect tools/probes/loot_injection/joint-input.json
 ```
 
-默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物，在 `neoforge/build/probe-runs/` 创建新会话。可用 `--run-dir` 指定新的输出目录。用多个 `--mod` 或 `--mods-dir` 装载附加模组。用 `--include-table` 将表加入隔离世界的目录。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
+默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物。会话输出遵循[运行目录与证据](../../../docs/guides/probes.md#运行目录与证据)。用多个 `--mod` 或 `--mods-dir` 装载附加模组。用 `--include-table` 将表加入隔离世界的目录。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
 
 用 `--installed-server` 选择官方安装器准备的普通 NeoForge 服务端。探针使用该安装的 `libraries`，由本次会话持有世界和配置。含客户端断言的场景使用开发运行器。`--offline` 使用 Gradle 本地缓存，`--language zh_cn` 指定客户端语言。大型整合包可用 `--heap-gib` 固定配对试验的 JVM 最大堆。
 
