@@ -130,10 +130,13 @@ final class NeoForgeLootRuleDeclarations {
                 Component label = text.threshold() == null ? Component.translatable(text.key())
                         : Component.translatable(text.key(), formattedThreshold);
                 descriptions.add(new LootConditionInfo(id, label, null, ConditionTree.Kind.LEAF, List.of(), List.of(),
-                        Map.of(), null, new ConditionIdentity(branch.id() + "|" + text.key() + "|" + formattedThreshold, true),
-                        new ConditionSemantics.Unknown("world_fact")));
+                        Map.of(), null, new ConditionIdentity(id + "|" + branch.id() + "|" + text.key() + "|" + formattedThreshold, true),
+                        text.assumption()
+                                ? new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL)
+                                : new ConditionSemantics.Unknown("world_fact")));
             }
             PathNotes notes = new PathNotes(branch.counts(), descriptions);
+            Trigger trigger = branch.upperBound() == null ? Trigger.WORLD_FACT : Trigger.UPPER_BOUND;
             var seed = new Scope(List.of(new TableTest(target, true)),
                     location == null ? List.of() : List.of(location));
             List<Scope> regions = List.of(seed);
@@ -153,14 +156,14 @@ final class NeoForgeLootRuleDeclarations {
             if (items.isEmpty() || chance == 0) continue;
             for (Scope region : regions) {
                 switch (branch.operation()) {
-                    case "append" -> paths.add(path(region, Operation.APPEND_CANDIDATES, chance, items, parameters, notes));
-                    case "replace" -> paths.add(path(region, Operation.REPLACE_CANDIDATES, chance, items, parameters, notes));
+                    case "append" -> paths.add(path(region, Operation.APPEND_CANDIDATES, chance, items, parameters, trigger, notes));
+                    case "replace" -> paths.add(path(region, Operation.REPLACE_CANDIDATES, chance, items, parameters, trigger, notes));
                     case "replace_archaeology" -> {
                         var archaeology = new TablePrefix(ARCHAEOLOGY_PREFIX);
                         paths.add(path(region.with(new TableTest(archaeology, true), null), Operation.REPLACE_CANDIDATES,
-                                chance, items, parameters, notes));
+                                chance, items, parameters, trigger, notes));
                         paths.add(path(region.with(new TableTest(archaeology, false), null), Operation.APPEND_CANDIDATES,
-                                chance, items, parameters, notes));
+                                chance, items, parameters, trigger, notes));
                     }
                     default -> throw new IllegalStateException("未验证的分支操作");
                 }
@@ -171,9 +174,9 @@ final class NeoForgeLootRuleDeclarations {
     }
 
     private static Path path(Scope scope, Operation operation, double chance, List<ItemStack> items,
-                             List<ParameterTest> parameters, PathNotes notes) {
+                             List<ParameterTest> parameters, Trigger trigger, PathNotes notes) {
         return new Path(List.of(), scope.conditions(), operation, chance, items, null, null, parameters,
-                scope.tables(), Trigger.UPPER_BOUND, notes);
+                scope.tables(), trigger, notes);
     }
 
     private LocationCheck location(List<JsonElement> values) {
@@ -238,7 +241,7 @@ final class NeoForgeLootRuleDeclarations {
                     var row = element.getAsJsonObject();
                     String label = string(row, "key");
                     if (!KEY.matcher(label).matches()) throw new IllegalArgumentException("无效的条件本地化键");
-                    world.add(new Text(label, optionalPath(row, "threshold_from_codec")));
+                    world.add(new Text(label, optionalPath(row, "threshold_from_codec"), flag(row, "assumption", false)));
                 }
             }
             branches.add(new Branch(id, prefix == null ? new CodecTables(tableIds) : new PrefixTables(prefix), operation, items, structures,
@@ -314,7 +317,7 @@ final class NeoForgeLootRuleDeclarations {
     private sealed interface TableBinding permits CodecTables, PrefixTables {}
     private record CodecTables(CodecPath path) implements TableBinding {}
     private record PrefixTables(String prefix) implements TableBinding {}
-    private record Text(String key, @Nullable CodecPath threshold) {}
+    private record Text(String key, @Nullable CodecPath threshold, boolean assumption) {}
     private record Claim(TableTarget tables, @Nullable LocationCheck location) {}
 
     private record Scope(List<TableTest> tables, List<LootItemCondition> conditions) {

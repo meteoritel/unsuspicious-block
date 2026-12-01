@@ -7,6 +7,7 @@ import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
@@ -21,7 +22,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
@@ -94,6 +94,7 @@ final class ScenarioPageBuilder {
 
     private enum BranchAppearance {
         BLOCKED("branch.unmet", JournalTextColors.SEVERE, UiAtlas.Icon.DISABLED, TooltipBuilder.NEGATIVE),
+        EXCLUDED("scope.excluded_card", UiTextScheme.PARCHMENT.hint(), UiAtlas.Icon.DISABLED, TooltipBuilder.HINT),
         UNCERTAIN("branch.uncertain", UiTextScheme.PARCHMENT.label(), UiAtlas.Icon.HELP, TooltipBuilder.LABEL),
         TRIGGERABLE("branch.triggerable", JournalTextColors.PROB_PROBABILISTIC, UiAtlas.Icon.CLOCK, TooltipBuilder.TITLE),
         AVAILABLE("branch.met", JournalTextColors.COMPLETED, UiAtlas.Icon.ENABLED, TooltipBuilder.POSITIVE);
@@ -129,12 +130,15 @@ final class ScenarioPageBuilder {
                                         Runnable dismissNotes,
                                         Runnable clearConditions,
                                         Consumer<String> toggleCondition,
+                                        Consumer<String> toggleMod,
                                         BiConsumer<String, String> locate) {
         CatalogTableDto structure = snapshot.structure();
-        List<String> enabledConditions = snapshot.choice().conditions();
+        var choice = snapshot.choice();
         ScenarioParams params = snapshot.choice().params();
         List<Component> notes = snapshot.notes();
-        Set<String> enabledSet = Set.copyOf(enabledConditions);
+        Set<String> disabled = Set.copyOf(choice.disabledMods());
+        var input = options.controls().resolve(choice.conditions(), choice.disabledMods(), params).orElseThrow();
+        Set<String> enabledSet = Set.copyOf(input.enabledConditions());
         List<UiNode> content = new ArrayList<>();
 
         if (!notes.isEmpty()) {
@@ -151,32 +155,39 @@ final class ScenarioPageBuilder {
             content.add(new UiNode.Gap(6));
         }
 
-        if (!options.conditions().isEmpty()) {
-            Component toggleHeading = enabledSet.isEmpty()
-                    ? text("conditions.toggles")
-                    : text("conditions.toggles_count", enabledSet.size(), options.conditions().size());
-            List<UiNode.InlineIcon> headerIcons = enabledSet.isEmpty()
-                    ? List.of()
-                    : List.of(new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.CLOSE),
-                    List.of(text("conditions.clear").withStyle(TooltipBuilder.BODY)),
-                    null, clearConditions::run));
-            List<Component> togglesTip = List.of(text("conditions.toggles_hint").withStyle(TooltipBuilder.LABEL));
-            content.add(sectionHeading(Heading.SECTION_NEUTRAL, toggleHeading, headerIcons, togglesTip));
-            content.add(new UiNode.Gap(2));
-            for (ConditionOption option : options.conditions()) {
-                boolean checked = enabledSet.contains(option.id());
-                UiIcon box = UiAtlas.icon(checked ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
-                int labelColor = checked ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
-                Component label = ScenarioLabel.optionLabel(option).copy()
-                        .withStyle(style -> style.withColor(labelColor));
-                List<Component> tooltip = ScenarioLabel.conditionTooltipLines(option, checked);
-                UiAction action = () -> toggleCondition.accept(option.id());
-                content.add(new UiNode.Row(6, UiNode.NO_PARENT,
-                        new UiNode.InlineIcon(box, tooltip, option.id(), action),
-                        label, labelColor, List.of(), tooltip, option.id(), action));
-            }
-            content.add(new UiNode.Gap(6));
+        var rows = ScenarioControlsView.rows(options);
+        if (!rows.isEmpty()) {
+            List<UiNode.InlineIcon> clear = enabledSet.isEmpty() ? List.of() : List.of(
+                    new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.CLOSE),
+                            List.of(text("conditions.clear").withStyle(TooltipBuilder.BODY)), null, clearConditions::run));
+            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.toggles"), clear, List.of()));
         }
+        boolean firstMod = true;
+        for (var row : rows) {
+            if (row.condition() == null && row.base()) {
+                content.add(sectionHeading(Heading.SECTION_NEUTRAL, row.title(), List.of(), List.of()));
+                continue;
+            }
+            if (row.condition() == null && firstMod) {
+                content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), List.of(),
+                        List.of(text("scope.computation_only").withStyle(TooltipBuilder.LABEL))));
+                firstMod = false;
+            }
+            boolean active = row.active(disabled);
+            Boolean outcome = row.outcome(choice.conditions(), disabled);
+            var icon = UiAtlas.icon(outcome == null ? UiAtlas.Icon.HELP
+                    : outcome ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
+            var tip = row.tooltip(choice.conditions(), disabled);
+            UiAction action = row.condition() == null ? () -> toggleMod.accept(row.source())
+                    : active ? () -> toggleCondition.accept(row.condition().id()) : null;
+            int color = row.condition() == null && active ? UiTextScheme.PARCHMENT.title()
+                    : !active ? UiTextScheme.PARCHMENT.hint()
+                    : Boolean.TRUE.equals(outcome) ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
+            content.add(new UiNode.Row(row.condition() == null ? 6 : 12, UiNode.NO_PARENT,
+                    new UiNode.InlineIcon(icon, tip, null, action),
+                    row.label(choice.conditions(), disabled), color, List.of(), tip, null, action));
+        }
+        if (!rows.isEmpty()) content.add(new UiNode.Gap(6));
 
         Map<GroupKey, GroupEntry> groups = new LinkedHashMap<>();
         for (ScenarioBranch branch : structure.branches()) {
@@ -188,7 +199,7 @@ final class ScenarioPageBuilder {
             GroupKey key = new GroupKey(
                     visibleConditions.stream().map(ScenarioPageBuilder::conditionDisplayKey).toList(),
                     visibleExtras.stream().map(ScenarioPageBuilder::conditionDisplayKey).toList(),
-                    branch.luck(), branch.uncertain(), branch.injectionSource());
+                    branch.luck(), branch.uncertain(), branch.sourceKey());
             groups.computeIfAbsent(key, ignored -> new GroupEntry(
                     new Group(visibleConditions, visibleExtras, branch.luck(),
                             branch.uncertain(), branch.injectionSource()),
@@ -214,10 +225,11 @@ final class ScenarioPageBuilder {
                 List<ScenarioBranch> branches = entry.branches();
                 BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(
                         branches.getFirst(), enabledSet, params);
-                BranchAppearance appearance = BranchAppearance.from(status, group.uncertain());
+                BranchAppearance appearance = disabled.contains(branches.getFirst().sourceKey())
+                        ? BranchAppearance.EXCLUDED : BranchAppearance.from(status, group.uncertain());
                 EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, appearance);
                 switch (appearance) {
-                    case BLOCKED -> blocked.add(evaluated);
+                    case BLOCKED, EXCLUDED -> blocked.add(evaluated);
                     case UNCERTAIN -> uncertain.add(evaluated);
                     case TRIGGERABLE, AVAILABLE -> available.add(evaluated);
                 }
@@ -323,6 +335,10 @@ final class ScenarioPageBuilder {
                 case MAY_CHANGE -> "modifiers.may_change";
             }, notice.source());
             MutableComponent impact = baseImpact.copy();
+            boolean excluded = snapshot.choice().disabledMods().contains(notice.id().getNamespace());
+            if (excluded) {
+                impact.append(" · ").append(text("scope.excluded_card"));
+            }
             if (notice.worldDependent() && visibleConditions.isEmpty()) {
                 impact.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
                         .append(text("modifiers.world_fact").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.label())));
@@ -339,7 +355,8 @@ final class ScenarioPageBuilder {
                             List.of(), hiddenTip, null, null));
                     continue;
                 }
-                addScenarioCondition(content, condition, enabledSet, params, ITEM_INDENT, parent, null, toggleCondition);
+                addScenarioCondition(content, condition, enabledSet, params, ITEM_INDENT, parent, null,
+                        excluded ? null : toggleCondition);
             }
         }
         if (modifiers.omitted() > 0) {
@@ -415,13 +432,13 @@ final class ScenarioPageBuilder {
         int parent = nodes.size();
 
         int constraints = constraintCount(group);
-        if (isSingleCollapsibleBranch(group, constraints)) {
+        if (appearance != BranchAppearance.EXCLUDED && isSingleCollapsibleBranch(group, constraints)) {
             addCollapsedBranchHeader(nodes, group, enabledSet, params, toggleCondition);
         } else {
             Component badgeText = text(appearance.labelKey);
             MutableComponent title = summarizeGroup(group, evaluated.ordinal(), constraints)
                     .withStyle(ChatFormatting.BOLD);
-            if (appearance == BranchAppearance.TRIGGERABLE) {
+            if (appearance == BranchAppearance.TRIGGERABLE || appearance == BranchAppearance.EXCLUDED) {
                 title.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
                         .append(badgeText.copy().withStyle(style -> style.withBold(false).withColor(appearance.color)));
             }
@@ -442,7 +459,8 @@ final class ScenarioPageBuilder {
                     Heading.ENTRY, null));
 
             for (LootConditionInfo condition : group.conditions()) {
-                addScenarioCondition(nodes, condition, enabledSet, params, ITEM_INDENT, parent, null, toggleCondition);
+                addScenarioCondition(nodes, condition, enabledSet, params, ITEM_INDENT, parent, null,
+                        appearance == BranchAppearance.EXCLUDED ? null : toggleCondition);
             }
             for (LootConditionInfo extra : group.extras()) {
                 addExtraCondition(nodes, extra, params, parent);
@@ -620,8 +638,8 @@ final class ScenarioPageBuilder {
                                              int indent,
                                              int parent,
                                              @Nullable Object payload,
-                                             Consumer<String> toggleCondition) {
-        if (ConditionTree.kind(condition) == ConditionTree.Kind.LEAF
+                                             @Nullable Consumer<String> toggleCondition) {
+        if (toggleCondition != null && ConditionTree.kind(condition) == ConditionTree.Kind.LEAF
                 && condition.semantics() instanceof ConditionSemantics.Controlled controlled && !controlled.explicit()
                 && ConditionIdentity.isStable(condition)) {
             String key = condition.identity().key();

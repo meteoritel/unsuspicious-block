@@ -16,6 +16,7 @@ import com.meteorite.unsuspiciousblock.core.world.LootProbabilityData;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,7 +34,7 @@ public final class CatalogDisplayDerivation {
                                          TableDefinition planningTable, SimulationInput input,
                                          LootProbabilityData.InputMeasurement reading, EvaluationStatus status) {
         Map<String, LootProbabilityData.DiscoveryRecord> discovery = reading.discovery();
-        SimulationScenario scenario = constraint.buildExecutionScenario(input.enabledConditions(), planningTable);
+        SimulationScenario scenario = constraint.buildExecutionScenario(input, planningTable);
         List<ItemDefinition> items = new ArrayList<>(raw.items().size() + discovery.size());
         Set<String> remaining = new LinkedHashSet<>(discovery.keySet());
         for (ItemDefinition item : raw.items()) {
@@ -42,7 +43,7 @@ public final class CatalogDisplayDerivation {
             var evidence = reading.items().get(key);
             boolean applicable = scenario.applicableSignatures().contains(key)
                     && item.acquisitionPaths().stream().anyMatch(path ->
-                            !path.luckImpossible() && (path.luckGate() == null
+                            path.active(input.disabledMods()) && !path.luckImpossible() && (path.luckGate() == null
                                     || input.params().luck() >= path.luckGate().minLuck().orElse(Double.NEGATIVE_INFINITY)));
             List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
@@ -86,6 +87,32 @@ public final class CatalogDisplayDerivation {
         return hints.isEmpty() ? Probability.uncovered() : Probability.needsCondition(hints);
     }
 
+    /** 保留停用来源的目录位置，向当前网格投影独占来源的排除状态。 */
+    public static TableDefinition excludeSources(TableDefinition table, List<ScenarioBranch> branches,
+                                                 Collection<String> disabledMods) {
+        if (disabledMods.isEmpty()) return table;
+        var excluded = new Probability.Excluded();
+        List<ItemDefinition> items = table.items().stream().map(item -> {
+            var paths = item.acquisitionPaths();
+            if (paths.isEmpty() || paths.stream().anyMatch(path -> path.active(disabledMods))) return item;
+            return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), excluded,
+                    item.signature(), paths, item.origins(), List.of());
+        }).toList();
+        Map<String, Boolean> activeChildren = new LinkedHashMap<>();
+        for (ScenarioBranch branch : branches) {
+            if (branch.kind().equals("table")) {
+                activeChildren.merge(branch.target(), !disabledMods.contains(branch.sourceKey()), Boolean::logicalOr);
+            }
+        }
+        List<ChildTableProbability> children = table.childTableProbabilities().stream().map(child ->
+                Boolean.FALSE.equals(activeChildren.get(child.tableId().toString()))
+                        ? new ChildTableProbability(child.tableId(), excluded, child.conditions(), List.of()) : child).toList();
+        Map<String, Probability> groups = new LinkedHashMap<>(table.sourceGroups());
+        groups.replaceAll((source, probability) -> disabledMods.contains(source) ? excluded : probability);
+        return new TableDefinition(table.id(), table.displayName(), table.type(), items, table.evaluationStatus(),
+                table.childTables(), children, table.possibleUnlisted(), groups, table.modifierNotices());
+    }
+
     private static List<LootAcquisitionPath> discoveredPaths(LootProbabilityData.DiscoveryRecord record) {
         List<LootAcquisitionPath> paths = new ArrayList<>(
                 record.sourceChildTables().size() + (record.hasDirectSource() ? 1 : 0));
@@ -96,7 +123,7 @@ public final class CatalogDisplayDerivation {
             paths.add(new LootAcquisitionPath(childSource, List.of(), List.of()));
         }
         for (String source : record.inlineSources()) {
-            paths.add(new LootAcquisitionPath(null, List.of(), List.of()).withInlineSource(source));
+            paths.add(new LootAcquisitionPath(null, List.of(), List.of()).withInlineSource(source).withModifierSource(source));
         }
         return List.copyOf(paths);
     }

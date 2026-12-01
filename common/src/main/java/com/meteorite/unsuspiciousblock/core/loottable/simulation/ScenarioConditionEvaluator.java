@@ -93,9 +93,8 @@ public final class ScenarioConditionEvaluator {
             return ConditionTree.Truth.UNKNOWN;
         }
         String id = leaf.identity().key();
-        if (enabled.contains(id)) return ConditionTree.Truth.of(!negated);
-        if (!controlled.explicit() || enabled.contains(ConditionOption.negativeId(id))) return ConditionTree.Truth.of(negated);
-        return ConditionTree.Truth.UNKNOWN;
+        Boolean outcome = controlled.outcome(enabled.contains(id), enabled.contains(ConditionOption.negativeId(id)));
+        return outcome == null ? ConditionTree.Truth.UNKNOWN : ConditionTree.Truth.of(outcome != negated);
     }
 
     /**

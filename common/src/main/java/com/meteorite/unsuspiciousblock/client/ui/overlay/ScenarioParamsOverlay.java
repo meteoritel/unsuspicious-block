@@ -34,7 +34,6 @@ import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -197,7 +196,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
             return;
         }
         ScenarioParams params = new ScenarioParams(value.floatValue(), tool.id(), levels);
-        var draft = baseDraft.withInput(new SimulationInput(conditions, params));
+        var draft = baseDraft.withChoices(conditions, params);
         var result = submit.apply(draft);
         if (!result.applied()) {
             error = result.error();

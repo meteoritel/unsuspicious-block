@@ -19,6 +19,7 @@ import com.google.gson.JsonElement;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.resources.RegistryOps;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 单次战利品模拟使用的不可变场景配置。
@@ -73,6 +74,11 @@ public record SimulationProfile(
         }
         ResourceLocation conditionId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         return conditionId == null ? null : this.conditionTypeDefaults.get(conditionId);
+    }
+
+    /** 读取合成前提的场景绑定。 */
+    public @Nullable Boolean conditionOutcome(ConditionIdentity condition) {
+        return conditionOutcomes.get(condition);
     }
 
     // 创建仅替换条件结果的新 profile

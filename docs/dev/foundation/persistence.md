@@ -21,7 +21,7 @@
 | 玩家猫族关系 | NBT v3 | `CatFavorState`；兼容无版本旧格式及历史整数版本读取 |
 | 世界战利品追踪配置 | JSON v1 | 各 Loader 旧配置一次导入，共用 JSON 为世界权威；见[配置与联动](config-and-integrations.md#2-世界战利品追踪配置) |
 | 战利品表补充名称 | 标准语言 JSON | 按语言提交旧世界文件，并在整合包配置目录按源内容记录完成标记；保留世界源文件供旧版本读取 |
-| 战利品表概率缓存 | 格式 v6 | `LootProbabilityData`；版本或标签类型不匹配时整体按缓存未命中重算，不做迁移 |
+| 战利品表概率缓存 | `LootProbabilityData` 的 `FORMAT_VERSION` | 按输入保存概率证据、参考基线原因及略过的规则。格式不匹配时按缓存未命中重算 |
 | 客户端笔记 UI 偏好 | NBT v1 | `JournalReadingStateCodec`；无标记 v0 经副本迁移，保留旧偏好与条件偏移键 |
 | 淘洗账本、商人生成、结构回溯冷却、实体/方块实体扩展 | 各自现有格式 | 沿用既有序列化器与字段位置；若未来首次变更，以当前无标记格式作为隐式 v0 |
 
@@ -51,7 +51,7 @@ flowchart LR
 
 `JournalReadingStateCodec` 以 `uiPreferencesVersion` 管理 `journal_ui_preferences.dat`：无版本视为 v0，迁移在副本中加入阅读默认值后标记 v1。保留根 `lastSelectedTable`、`lastRightPageTab`、排序、过滤、收藏与 `simulationPreferences`，已有 `panels.scenario.conditionOffsets` 仍按表 ID 保存有界偏移。
 
-`simulationPreferences` 保存各表已提交的条件与参数；`ScenarioSession` 通过现有 store 恢复和写入。请求票据、内容版本内的分支引用、版本化草稿和单表快照属于连接内状态，断线时随会话退役。会话的归属与提交规则见[笔记 GUI 内部机制](../internals/journal-ui-internals.md#4-场景条件页与文档动作)。
+`simulationPreferences` 保存各表已提交的原始条件、参数和 `disabled_mods`。停用来源的独占条件仍保留在偏好中，缺省 `disabled_mods` 表示全部签发来源开启。`ScenarioSession` 恢复时按当前签发域筛选选择。请求票据、内容版本内的分支引用、草稿和单表快照随连接退役。 [笔记 GUI 内部机制](../internals/journal-ui-internals.md#4-场景条件页与文档动作)
 
 v1 的 `reading` compound 保存具名页号、活动物品标签或注入来源组、日志 entry ID 与详情模式。表身份与 Tab 来自同一次快照。批选和临时输入保留在内存，页号上界由内容面板钳制。缺页号时使用首页，既有物品标签字段继续读取。`JournalUiPreferencesStore` 在版本类型错误、未来版本或 IO 读取失败时保护源文件。
 

@@ -20,6 +20,8 @@ import com.meteorite.meteosuikit.api.text.TextMeasurer;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
@@ -170,8 +172,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         } else if (recommendation != null) {
             // 会话只为当前表与模拟选项有效的选择返回推荐。
             var structure = Objects.requireNonNull(snapshot).structure();
-            List<ConditionOption> conditions = Objects.requireNonNull(structure.options()).conditions();
-            appendComparison(content, conditions, recommendation);
+            appendComparison(content, Objects.requireNonNull(structure.options()), recommendation);
         } else if (notes.isEmpty()) {
             content.add(text("assist_invalid"));
         }
@@ -225,10 +226,16 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         return control;
     }
 
-    private void appendComparison(List<Component> content, List<ConditionOption> conditions, ScenarioSelection recommendation) {
+    private void appendComparison(List<Component> content, SimulationOptions options, ScenarioSelection recommendation) {
         content.add(text("recommend.compare"));
-        boolean anyDiff = appendConditionDiff(content, conditions,
-                original.enabledConditions(), recommendation.enabledConditions());
+        boolean anyDiff = appendConditionDiff(content, options.conditions(),
+                original.enabledConditions(), recommendation.enabledConditions(), original.disabledMods(), recommendation.disabledMods());
+        for (var source : options.controls().mods().entrySet()) {
+            if (original.disabledMods().contains(source.getKey()) && !recommendation.disabledMods().contains(source.getKey())) {
+                anyDiff = true;
+                content.add(text("scope.recommend_include", source.getValue()));
+            }
+        }
         if (!original.toolId().equals(recommendation.toolId())) {
             anyDiff = true;
             content.add(text("recommend.change", text("params.tool"),
@@ -259,7 +266,8 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
     }
 
     private static boolean appendConditionDiff(List<Component> content, List<ConditionOption> conditions,
-                                               List<String> current, List<String> recommended) {
+                                               List<String> current, List<String> recommended,
+                                               List<String> originallyDisabled, List<String> disabled) {
         if (conditions.isEmpty()) {
             return false;
         }
@@ -267,14 +275,15 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         Set<String> recommendedSet = new LinkedHashSet<>(recommended);
         boolean anyDiff = false;
         for (ConditionOption option : conditions) {
-            boolean was = currentSet.contains(option.id());
-            boolean will = recommendedSet.contains(option.id());
-            if (was == will) {
+            if (option.inverted() || !option.active(disabled)) continue;
+            Boolean was = option.active(originallyDisabled) ? option.outcome(currentSet) : null;
+            Boolean will = option.outcome(recommendedSet);
+            if (Objects.equals(was, will)) {
                 continue;
             }
             anyDiff = true;
-            content.add(text(will ? "recommend.check_condition" : "recommend.uncheck_condition",
-                    ScenarioLabel.optionLabel(option)));
+            content.add(text("recommend.change", ScenarioLabel.optionLabel(option),
+                    ScenarioControlsView.state(was), ScenarioControlsView.state(will)));
         }
         return anyDiff;
     }
@@ -294,7 +303,8 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
 
     @Override
     public @Nullable UiPointerHit hitTest(double x, double y) {
-        return JournalRichTooltip.attachText(UiInputContainer.super.hitTest(x, y));
+        var hit = UiInputContainer.super.hitTest(x, y);
+        return hit == null ? null : JournalRichTooltip.attachText(hit);
     }
 
     @Override

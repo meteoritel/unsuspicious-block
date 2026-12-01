@@ -9,6 +9,8 @@ import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.IntUnaryOperator;
+import java.util.function.DoubleToIntFunction;
 
 /** 有限 NumberProvider 的概率质量及其原版取整结果。 */
 final class LootNumberDistribution {
@@ -80,28 +82,41 @@ final class LootNumberDistribution {
         if (!Float.isFinite(range) || outsideFloorRange(min * luck) || outsideFloorRange((min + range) * luck)) {
             throw unsupported(provider);
         }
+        return uniformFloat(min, range, value -> LootLuck.bonusRolls((float) value, luck), MAX_VALUES, provider);
+    }
+
+    static Map<Integer, Double> damage(NumberProvider provider, DoubleToIntFunction result, int maximum) {
+        if (provider instanceof ConstantValue(var value)) return Map.of(result.applyAsInt(value), 1.0);
+        if (provider instanceof UniformGenerator(ConstantValue(var min), ConstantValue(var max))) {
+            if (min >= max) return Map.of(result.applyAsInt(min), 1.0);
+            if (!Float.isFinite(max - min)) throw unsupported(provider);
+            return uniformFloat(min, max - min, result, maximum, provider);
+        }
+        Map<Integer, Double> values = new LinkedHashMap<>();
+        integers(provider).forEach((value, mass) -> values.merge(result.applyAsInt(value), mass, Double::sum));
+        return values;
+    }
+
+    private static Map<Integer, Double> uniformFloat(float min, float range, DoubleToIntFunction result,
+                                                     int maximum, NumberProvider provider) {
         int steps = LootProbabilityMath.FLOAT_RANDOM_STEPS;
-        Map<Integer, Double> result = new LinkedHashMap<>();
+        IntUnaryOperator bucket = step -> result.applyAsInt((float) step / steps * range + min);
+        Map<Integer, Double> masses = new LinkedHashMap<>();
         // 每个取整结果占一段连续随机步，负幸运时依然可在步数上二分段尾。
         for (int start = 0; start < steps;) {
-            int value = bucket(start, min, range, luck);
+            int value = bucket.applyAsInt(start);
             int first = start + 1;
             int end = steps;
             while (first < end) {
                 int mid = (first + end) >>> 1;
-                if (bucket(mid, min, range, luck) == value) first = mid + 1;
+                if (bucket.applyAsInt(mid) == value) first = mid + 1;
                 else end = mid;
             }
-            result.put(value, (double) (end - start) / steps);
-            if (result.size() > MAX_VALUES) throw unsupported(provider);
+            masses.put(value, (double) (end - start) / steps);
+            if (masses.size() > maximum) throw unsupported(provider);
             start = end;
         }
-        return result;
-    }
-
-    private static int bucket(int step, float min, float range, float luck) {
-        float draw = (float) step / LootProbabilityMath.FLOAT_RANDOM_STEPS;
-        return LootLuck.bonusRolls(draw * range + min, luck);
+        return masses;
     }
 
     private static boolean outsideFloorRange(float value) {

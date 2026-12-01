@@ -2,26 +2,26 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
 import net.minecraft.resources.ResourceLocation;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Optional;
 
 /**
  * 每表一次下发的模拟约束：可勾选原子条件清单、工具基座、附魔上限与抽样档位。
  */
 public record SimulationOptions(long generation,
-                                List<ConditionOption> conditions,
+                                ScenarioControls controls,
                                 List<ToolOption> tools,
                                 Map<ResourceLocation, Integer> enchantments,
                                 boolean budgetExhausted,
                                 boolean toolSelectionAllowed) {
     public SimulationOptions {
-        conditions = List.copyOf(conditions);
         tools = List.copyOf(tools);
         enchantments = Map.copyOf(enchantments);
     }
@@ -30,30 +30,23 @@ public record SimulationOptions(long generation,
     public static SimulationOptions from(long generation, SimulationConstraintCatalog catalog) {
         return new SimulationOptions(
                 generation,
-                catalog.conditions(),
+                catalog.controls(),
                 catalog.tools(),
                 catalog.enchantmentMaxLevels(),
                 catalog.scenarioBudgetExhausted(),
                 catalog.toolSelectionAllowed());
     }
 
-    /** 校验客户端本地选择（勾选条件集 + 参数）是否全部落在当前表签发范围内。 */
-    public boolean rejects(List<String> enabledConditions, ScenarioParams params) {
-        if (enabledConditions == null || params == null || enabledConditions.size() > conditions.size()) {
-            return true;
-        }
-        Set<String> validIds = new LinkedHashSet<>(conditions.size());
-        for (ConditionOption option : conditions) {
-            validIds.add(option.id());
-        }
-        Set<String> seen = new LinkedHashSet<>(enabledConditions.size());
-        for (String id : enabledConditions) {
-            if (id == null || !validIds.contains(id) || !seen.add(id)) {
-                return true;
-            }
-        }
-        return !(tools.stream().anyMatch(tool -> tool.id().equals(params.toolId()))
-                && params.toolEnchantments().entrySet().stream()
-                .allMatch(entry -> entry.getValue() <= enchantments.getOrDefault(entry.getKey(), -1)));
+    /** 返回此表签发的条件。 */
+    public List<ConditionOption> conditions() {
+        return controls.conditions();
+    }
+
+    /** 校验本地选择并裁剪停用条件，生成用于传输的有效输入。 */
+    public Optional<SimulationInput> resolve(List<String> enabled, List<String> disabledMods, ScenarioParams params) {
+        if (tools.stream().noneMatch(tool -> tool.id().equals(params.toolId()))
+                || params.toolEnchantments().entrySet().stream()
+                .anyMatch(entry -> entry.getValue() > enchantments.getOrDefault(entry.getKey(), -1))) return Optional.empty();
+        return controls.resolve(enabled, disabledMods, params);
     }
 }

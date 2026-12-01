@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.network.journal;
 
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInputKey;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioCachePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioSimulationPayload;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
@@ -41,23 +40,22 @@ public final class ScenarioSimulationHandler {
             replyCache(player, payload, "", CacheOutcome.REJECTED_INPUT);
             return;
         }
-        String inputKey = SimulationInputKey.of(request.enabledConditions(), params);
         long now = System.currentTimeMillis();
         Long last = CACHE_REQUESTS.put(player, now);
         if (last != null && now - last < CACHE_COOLDOWN_MS) {
-            replyCache(player, payload, inputKey, CacheOutcome.BUSY);
+            replyCache(player, payload, "", CacheOutcome.BUSY);
             return;
         }
         if (request.generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
-            replyCache(player, payload, inputKey, CacheOutcome.STALE_HASH);
+            replyCache(player, payload, "", CacheOutcome.STALE_HASH);
             return;
         }
         var status = ArchaeologyJournalServerCatalog.cachedStatus(player, request.tableId(),
-                request.tableHash(), request.enabledConditions(), params, payload.fetchSelected());
+                request.tableHash(), request.enabledConditions(), request.disabledMods(), params, payload.fetchSelected());
         if (status.selected() != null) {
             CatalogSimulationDelivery.deliverCached(player, status.selected(), payload.requestId());
         }
-        replyCache(player, payload, inputKey, status.outcome());
+        replyCache(player, payload, status.inputKey(), status.outcome());
     }
 
     private static void replyCache(ServerPlayer player, RequestScenarioCachePayload payload, String inputKey, CacheOutcome outcome) {
@@ -89,7 +87,7 @@ public final class ScenarioSimulationHandler {
 
         ArchaeologyJournalServerCatalog.OnDemandResult result =
                 ArchaeologyJournalServerCatalog.requestSimulation(player, request.tableId(),
-                        request.tableHash(), request.enabledConditions(), params,
+                        request.tableHash(), request.enabledConditions(), request.disabledMods(), params,
                         new SimulationTicket(payload.requestId(), request.generation(), request.tableHash()));
         String inputKey = result.input() == null ? "" : result.input().key();
         switch (result.outcome()) {

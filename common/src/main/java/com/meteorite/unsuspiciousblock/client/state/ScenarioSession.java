@@ -10,7 +10,11 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RecommendationSolver.Outcome;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInputKey;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioCachePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioSimulationPayload;
@@ -104,6 +108,7 @@ public final class ScenarioSession {
         private SimulationAssistTarget assistTarget;
         @Nullable
         private Draft assistDraft;
+        private Draft recommendationDraft;
         private String assistInput = "";
         @Nullable
         private ResourceLocation assistTable;
@@ -160,8 +165,10 @@ public final class ScenarioSession {
      */
     public @Nullable ScenarioTableSnapshot snapshot(ResourceLocation table, SimulationPreferenceStore.Selection choice) {
         var structure = table(table);
-        if (structure == null) return null;
-        String input = inputKey(choice);
+        if (structure == null || structure.options() == null) return null;
+        var resolved = structure.options().resolve(choice.conditions(), choice.disabledMods(), choice.params());
+        if (resolved.isEmpty()) return null;
+        String input = resolved.get().key();
         CalculationState calculation = calculation(table, input);
         long version = presentationRevisions.getOrDefault(table, 0L);
         var old = snapshots.get(table);
@@ -203,6 +210,11 @@ public final class ScenarioSession {
         public Draft withInput(SimulationInput value) {
             return new Draft(session, table, generation, hash, selectionRevision, value);
         }
+
+        /** 参数与条件编辑沿用草稿内的模组选择。 */
+        public Draft withChoices(List<String> conditions, ScenarioParams params) {
+            return withInput(new SimulationInput(conditions, input.disabledMods(), params));
+        }
     }
 
     /**
@@ -215,10 +227,15 @@ public final class ScenarioSession {
      * 捕获当前会话、目录和选择版本，并绑定完整模拟输入。
      */
     public Draft draft(ResourceLocation table, List<String> conditions, ScenarioParams params) {
+        var current = selection(table);
+        return draft(table, new SimulationInput(conditions, current == null ? List.of() : current.disabledMods(), params));
+    }
+
+    /** 以当前版本建立含本地历史勾选的草稿。 */
+    public Draft draft(ResourceLocation table, SimulationInput input) {
         var dto = table(table);
         return new Draft(identity, table, dto == null || dto.options() == null ? 0 : dto.options().generation(),
-                dto == null ? "" : dto.hash(), selectionRevisions.getOrDefault(table, 0L),
-                new SimulationInput(conditions, params));
+                dto == null ? "" : dto.hash(), selectionRevisions.getOrDefault(table, 0L), input);
     }
 
     private CommitResult commit(Draft draft) {
@@ -229,9 +246,10 @@ public final class ScenarioSession {
             return new CommitResult(false, text("draft.content_changed"));
         if (selectionRevisions.getOrDefault(draft.table(), 0L) != draft.selectionRevision())
             return new CommitResult(false, text("draft.selection_changed"));
-        if (dto.options().rejects(draft.input().enabledConditions(), draft.input().params()))
+        if (dto.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(), draft.input().params()).isEmpty())
             return new CommitResult(false, text("failure.rejected_input"));
-        var choice = new SimulationPreferenceStore.Selection(draft.input().enabledConditions(), draft.input().params());
+        var choice = new SimulationPreferenceStore.Selection(
+                draft.input().enabledConditions(), draft.input().disabledMods(), draft.input().params());
         if (!choice.equals(state.SELECTIONS.get(draft.table()))) {
             state.SELECTIONS.put(draft.table(), choice);
             selectionRevisions.merge(draft.table(), 1L, Long::sum);
@@ -247,7 +265,7 @@ public final class ScenarioSession {
      */
     public CommitResult applyDraft(Draft draft) {
         CommitResult result = commit(draft);
-        if (result.applied()) queryCache(draft.table(), true);
+        if (result.applied()) queryCache(draft.table(), false);
         return result;
     }
 
@@ -281,8 +299,17 @@ public final class ScenarioSession {
         return state.SELECTIONS.get(id);
     }
 
-    public static String inputKey(SimulationPreferenceStore.Selection selection) {
-        return SimulationInputKey.of(selection.conditions(), selection.params());
+    private SimulationOptions signedOptions(ResourceLocation tableId) {
+        return Objects.requireNonNull(Objects.requireNonNull(table(tableId)).options());
+    }
+
+    private SimulationInput effectiveInput(ResourceLocation table, SimulationPreferenceStore.Selection selection) {
+        return signedOptions(table).controls()
+                .resolve(selection.conditions(), selection.disabledMods(), selection.params()).orElseThrow();
+    }
+
+    private String inputKey(ResourceLocation table, SimulationPreferenceStore.Selection selection) {
+        return effectiveInput(table, selection).key();
     }
 
     /**
@@ -314,7 +341,7 @@ public final class ScenarioSession {
                 state.FAILURES.keySet().removeIf(k -> k.startsWith(prefix));
             }
             var options = table.options();
-            if (!table.isSimulatable()) {
+            if (options == null || options.tools().isEmpty()) {
                 state.SELECTIONS.remove(table.id());
                 continue;
             }
@@ -322,9 +349,11 @@ public final class ScenarioSession {
             if (choice == null) {
                 choice = restoreSelection(table);
             }
-            if (choice == null || options.rejects(choice.conditions(), choice.params())) {
+            if (choice == null) {
                 choice = new SimulationPreferenceStore.Selection(List.of(),
                         ScenarioParams.baseline(options.tools().getFirst().id()));
+            } else {
+                choice = restoreAvailable(options, choice);
             }
             state.SELECTIONS.put(table.id(), choice);
         }
@@ -345,8 +374,27 @@ public final class ScenarioSession {
             return saved;
         }
         ScenarioParams params = saved.params();
-        return new SimulationPreferenceStore.Selection(saved.conditions(),
+        return new SimulationPreferenceStore.Selection(saved.conditions(), saved.disabledMods(),
                 new ScenarioParams(ScenarioParams.DEFAULT_LUCK, params.toolId(), params.toolEnchantments()));
+    }
+
+    private static SimulationPreferenceStore.Selection restoreAvailable(SimulationOptions options,
+                                                                        SimulationPreferenceStore.Selection saved) {
+        var mods = saved.disabledMods().stream().filter(options.controls().mods()::containsKey).toList();
+        Set<String> conditions = new LinkedHashSet<>();
+        for (ConditionOption option : options.conditions()) {
+            if (saved.conditions().contains(option.id()) && !conditions.contains(ConditionOption.oppositeId(option.id())))
+                conditions.add(option.id());
+        }
+        var params = saved.params();
+        if (options.tools().stream().noneMatch(tool -> tool.id().equals(saved.params().toolId()))) {
+            params = new ScenarioParams(params.luck(), options.tools().getFirst().id(), Map.of());
+        } else {
+            Map<ResourceLocation, Integer> enchantments = new LinkedHashMap<>(params.toolEnchantments());
+            enchantments.entrySet().removeIf(entry -> entry.getValue() > options.enchantments().getOrDefault(entry.getKey(), -1));
+            params = new ScenarioParams(params.luck(), params.toolId(), enchantments);
+        }
+        return new SimulationPreferenceStore.Selection(List.copyOf(conditions), mods, params);
     }
 
     private static boolean isLuckAffected(CatalogTableDto table) {
@@ -370,11 +418,33 @@ public final class ScenarioSession {
         if (current == null) {
             return;
         }
-        Set<String> next = new LinkedHashSet<>(current.conditions());
-        if (!next.add(conditionId)) {
-            next.remove(conditionId);
-        } else next.remove(ConditionOption.oppositeId(conditionId));
-        select(table, List.copyOf(next), current.params());
+        for (ConditionOption option : signedOptions(table).conditions()) {
+            if (!option.inverted() && option.id().equals(conditionId) && option.active(current.disabledMods())) {
+                Set<String> next = new LinkedHashSet<>(current.conditions());
+                option.cycle(next);
+                select(table, List.copyOf(next), current.params());
+                return;
+            }
+        }
+    }
+
+    /** 切换单个模组的概率计算口径并保留历史选择。 */
+    public void toggleMod(ResourceLocation table, String mod) {
+        var current = selection(table);
+        if (current == null) return;
+        Set<String> next = new LinkedHashSet<>(current.disabledMods());
+        if (!next.add(mod)) next.remove(mod);
+        applyDraft(draft(table, new SimulationInput(current.conditions(), List.copyOf(next), current.params())));
+    }
+
+    /** 清除当前可用条件，已停用来源的历史勾选保留。 */
+    public void clearConditions(ResourceLocation table) {
+        var current = selection(table);
+        if (current == null) return;
+        var options = signedOptions(table);
+        var retained = options.conditions().stream().filter(option -> !option.active(current.disabledMods()))
+                .map(ConditionOption::id).filter(current.conditions()::contains).toList();
+        select(table, retained, current.params());
     }
 
     /**
@@ -387,7 +457,7 @@ public final class ScenarioSession {
         if (request == null || selected == null) {
             return;
         }
-        String input = inputKey(selected);
+        String input = inputKey(table, selected);
         CacheQuery old = state.CACHE_QUERIES.get(table);
         long now = clock.getAsLong();
         if (!force && old != null && old.input().equals(input) && now - old.started() < CACHE_QUERY_TIMEOUT_MS) {
@@ -408,7 +478,7 @@ public final class ScenarioSession {
     public void ensureCacheQuery(ResourceLocation table) {
         var choice = selection(table);
         var query = state.CACHE_QUERIES.get(table);
-        if (choice != null && (query == null || !query.input().equals(inputKey(choice)))) {
+        if (choice != null && (query == null || !query.input().equals(inputKey(table, choice)))) {
             queryCache(table, false);
         } else if (query != null && query.outcome() == CacheOutcome.BUSY
                 && clock.getAsLong() - query.started() >= CACHE_BUSY_RETRY_MS) {
@@ -424,13 +494,16 @@ public final class ScenarioSession {
         var current = selection(payload.tableId());
         CacheQuery query = state.CACHE_QUERIES.get(payload.tableId());
         if (table == null || table.options() == null || current == null || query == null
-                || query.id() != payload.requestId() || !inputKey(current).equals(query.input())
+                || query.id() != payload.requestId() || !inputKey(table.id(), current).equals(query.input())
                 || !table.hash().equals(payload.tableHash())
                 || table.options().generation() != payload.generation()) {
             return;
         }
         if (!query.input().equals(payload.inputKey())
-                && !(payload.outcome() == CacheOutcome.REJECTED_INPUT && payload.inputKey().isEmpty())) return;
+                && !(payload.inputKey().isEmpty() && switch (payload.outcome()) {
+                    case BUSY, REJECTED_INPUT, STALE_HASH -> true;
+                    case HIT, MISS -> false;
+                })) return;
         state.CACHE_QUERIES.put(table.id(), new CacheQuery(query.id(), query.input(), query.started(), payload.outcome()));
         if (payload.outcome() == CacheOutcome.STALE_HASH) {
             refreshCatalog.run();
@@ -444,12 +517,14 @@ public final class ScenarioSession {
     public @Nullable ScenarioSelection requestOf(ResourceLocation table) {
         var dto = state.TABLES.get(table);
         var selection = state.SELECTIONS.get(table);
-        if (dto == null || !dto.isSimulatable() || selection == null) {
+        if (dto == null || selection == null) {
             return null;
         }
-        var p = selection.params();
-        return new ScenarioSelection(dto.options().generation(), table, dto.hash(),
-                selection.conditions(), p.luck(), p.toolId(), p.toolEnchantments());
+        var options = Objects.requireNonNull(dto.options());
+        var input = effectiveInput(table, selection);
+        var p = input.params();
+        return new ScenarioSelection(options.generation(), table, dto.hash(),
+                input.enabledConditions(), input.disabledMods(), p.luck(), p.toolId(), p.toolEnchantments());
     }
 
     /**
@@ -462,7 +537,7 @@ public final class ScenarioSession {
             return;
         }
 
-        if (!isBaselineInput(base, inputKey(choice))) {
+        if (!isBaselineInput(base, inputKey(table, choice))) {
             if (!selectionRevisions.containsKey(table) && choice.params().luck() == ScenarioParams.DEFAULT_LUCK
                     && isLuckAffected(base)) {
                 request(table, false);
@@ -485,7 +560,7 @@ public final class ScenarioSession {
         if (request == null || current == null) {
             return;
         }
-        String input = inputKey(current);
+        String input = inputKey(table, current);
         Status status = calculation(table, input).status();
         if (status == Status.PENDING || status == Status.CACHED || (!manual && status == Status.FAILED)) {
             return;
@@ -553,7 +628,7 @@ public final class ScenarioSession {
             state.RESULTS.remove(evicted);
             ResourceLocation evictedTable = ResourceLocation.parse(evicted.substring(0, evicted.indexOf('#')));
             var evictedChoice = selection(evictedTable);
-            if (evictedChoice != null && evicted.equals(keyOf(evictedTable, inputKey(evictedChoice))))
+            if (evictedChoice != null && evicted.equals(keyOf(evictedTable, inputKey(evictedTable, evictedChoice))))
                 projectionChanged(evictedTable);
         }
         if (payload.simulation() && complete) {
@@ -561,7 +636,7 @@ public final class ScenarioSession {
             state.FAILURES.remove(key);
         }
         var selected = selection(table.id());
-        if (selected != null && inputKey(selected).equals(payload.inputKey()))
+        if (selected != null && inputKey(table.id(), selected).equals(payload.inputKey()))
             projectionChanged(table.id());
         else presentationChanged(table.id());
     }
@@ -579,7 +654,7 @@ public final class ScenarioSession {
         if (entry == null) {
             var current = state.TABLES.get(payload.tableId());
             if (payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH
-                    && current != null && current.isSimulatable() && current.hash().equals(payload.tableHash())
+                    && current != null && current.options() != null && current.hash().equals(payload.tableHash())
                     && current.options().generation() == payload.generation()) refreshCatalog.run();
             return;
         }
@@ -609,8 +684,8 @@ public final class ScenarioSession {
 
     private static boolean isBaselineInput(CatalogTableDto table, String input) {
         var options = table.options();
-        return options != null && !options.tools().isEmpty() && input.equals(SimulationInputKey.of(List.of(),
-                ScenarioParams.baseline(options.tools().getFirst().id())));
+        return options != null && !options.tools().isEmpty() && input.equals(new SimulationInput(List.of(),
+                ScenarioParams.baseline(options.tools().getFirst().id())).key());
     }
 
     /**
@@ -627,16 +702,18 @@ public final class ScenarioSession {
                 output.put(id, reused);
                 return;
             }
-            String input = inputKey(selection);
+            String input = inputKey(id, selection);
             CatalogTableDto direct = result(id, input);
+            CatalogTableDto structure = state.TABLES.get(id);
+            TableDefinition reading;
             if (direct != null) {
-                output.put(id, direct.toTableDefinition());
+                reading = direct.toTableDefinition();
             } else {
-                CatalogTableDto structure = state.TABLES.get(id);
                 TableDefinition table = base.get(id);
-                output.put(id, isBaselineInput(structure, input) ? table
-                        : table.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED));
+                reading = isBaselineInput(structure, input) ? table
+                        : table.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED);
             }
+            output.put(id, CatalogDisplayDerivation.excludeSources(reading, structure.branches(), selection.disabledMods()));
             projections.put(id, output.get(id));
         });
         return output;
@@ -663,7 +740,7 @@ public final class ScenarioSession {
         state.assistTarget = target;
         state.assistDraft = draft(table, selection.conditions(), selection.params());
         state.assistTable = table;
-        state.assistInput = keyOf(table, inputKey(selection));
+        state.assistInput = keyOf(table, inputKey(table, selection));
         state.assistStarted = clock.getAsLong();
         state.assist = null;
         state.notes = List.of(text("assist_pending"));
@@ -683,7 +760,7 @@ public final class ScenarioSession {
                 || current == null || selection == null
                 || current.generation() != p.generation()
                 || !current.tableHash().equals(p.tableHash())
-                || !state.assistInput.equals(keyOf(p.tableId(), inputKey(selection)))) {
+                || !state.assistInput.equals(keyOf(p.tableId(), inputKey(p.tableId(), selection)))) {
             return;
         }
         if (payload.found() && !validAssist(payload)) {
@@ -697,6 +774,16 @@ public final class ScenarioSession {
         state.notesTable = p.tableId();
         state.assist = payload;
         state.assistStarted = 0;
+        if (payload.recommendation() && payload.found()) {
+            var merged = mergeAssist(p);
+            state.recommendationDraft = Objects.requireNonNull(state.assistDraft).withInput(merged);
+            var effective = effectiveInput(p.tableId(), new SimulationPreferenceStore.Selection(
+                    merged.enabledConditions(), merged.disabledMods(), merged.params()));
+            var preview = new ScenarioSelection(p.generation(), p.tableId(), p.tableHash(), effective.enabledConditions(),
+                    effective.disabledMods(), p.luck(), p.toolId(), p.toolEnchantments());
+            state.assist = new SyncSimulationAssistPayload(payload.requestId(), payload.target(), true, preview,
+                    payload.outcome(), payload.witness(), payload.notes());
+        }
         if (!payload.recommendation() && payload.found()) {
             List<Component> savedNotes = payload.notes().isEmpty()
                     ? List.of(text("probe_done")) : payload.notes();
@@ -711,7 +798,8 @@ public final class ScenarioSession {
         var p = payload.selection();
         var dto = table(p.tableId());
         ScenarioParams params = new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments());
-        if (dto == null || dto.options() == null || dto.options().rejects(p.enabledConditions(), params)) return false;
+        if (dto == null || dto.options() == null
+                || dto.options().resolve(p.enabledConditions(), p.disabledMods(), params).isEmpty()) return false;
         if (!payload.recommendation()) return payload.witness() == null;
         Witness witness = payload.witness();
         if (witness == null || witness.pathId().isBlank()
@@ -743,7 +831,7 @@ public final class ScenarioSession {
                 && Objects.requireNonNull(state.assist).selection().tableId().equals(table)
                 && Objects.requireNonNull(state.assist).selection().generation() == current.generation()
                 && Objects.requireNonNull(state.assist).selection().tableHash().equals(current.tableHash())
-                && state.assistInput.equals(keyOf(table, inputKey(selection)));
+                && state.assistInput.equals(keyOf(table, inputKey(table, selection)));
     }
 
     public @Nullable ScenarioSelection recommendation(ResourceLocation table) {
@@ -784,15 +872,46 @@ public final class ScenarioSession {
      */
     public CommitResult applyRecommendation(ResourceLocation table) {
         if (!hasRecommendation(table)) return new CommitResult(false, text("assist_stale"));
-        var p = Objects.requireNonNull(state.assist).selection();
-        return applyDraft(Objects.requireNonNull(state.assistDraft).withInput(new SimulationInput(p.enabledConditions(),
-                new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments()))));
+        return applyDraft(Objects.requireNonNull(state.recommendationDraft));
     }
 
     private void apply(SyncSimulationAssistPayload payload) {
         var p = payload.selection();
-        select(p.tableId(), p.enabledConditions(),
-                new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments()));
+        applyDraft(Objects.requireNonNull(state.assistDraft).withInput(mergeAssist(p)));
+    }
+
+    private SimulationInput mergeAssist(ScenarioSelection response) {
+        var original = Objects.requireNonNull(state.assistDraft).input();
+        Set<String> conditions = new LinkedHashSet<>(response.enabledConditions());
+        var structure = Objects.requireNonNull(table(response.tableId()));
+        var options = Objects.requireNonNull(structure.options());
+        var params = new ScenarioParams(response.luck(), response.toolId(), response.toolEnchantments());
+        for (ConditionOption option : options.conditions()) {
+            if ((!option.active(response.disabledMods())
+                    || !option.inverted() && option.condition().semantics() instanceof Controlled controlled
+                    && Boolean.TRUE.equals(controlled.outcome(false, false))
+                    && !conditions.contains(ConditionOption.oppositeId(option.id())))
+                    && original.enabledConditions().contains(option.id())) {
+                conditions.add(option.id());
+            }
+        }
+        var witness = Objects.requireNonNull(state.assist).witness();
+        if (witness == null) return new SimulationInput(List.copyOf(conditions), response.disabledMods(), params);
+
+        Set<String> restored = new LinkedHashSet<>(conditions);
+        for (ConditionOption option : options.conditions()) {
+            if (!option.active(original.disabledMods()) && option.active(response.disabledMods())
+                    && original.enabledConditions().contains(option.id())
+                    && !restored.contains(ConditionOption.oppositeId(option.id()))) restored.add(option.id());
+        }
+        if (!restored.equals(conditions)) {
+            var branch = structure.branches().stream()
+                    .filter(value -> value.reference().equals(witness.branchReference())).findFirst().orElseThrow();
+            var candidate = options.controls().resolve(List.copyOf(restored), response.disabledMods(), params).orElseThrow();
+            if (ScenarioConditionEvaluator.evaluateBranch(branch, Set.copyOf(candidate.enabledConditions()), params)
+                    .truth() == ConditionTree.Truth.TRUE) conditions = restored;
+        }
+        return new SimulationInput(List.copyOf(conditions), response.disabledMods(), params);
     }
 
     public List<Component> notes() {
@@ -822,6 +941,7 @@ public final class ScenarioSession {
         state.assist = null;
         state.assistTarget = null;
         state.assistDraft = null;
+        state.recommendationDraft = null;
         state.assistStarted = 0;
         state.assistTable = null;
         state.assistInput = "";

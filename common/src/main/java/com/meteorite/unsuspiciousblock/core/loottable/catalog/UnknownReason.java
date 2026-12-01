@@ -1,12 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
-/**
- * 「未知」的成因——{@link Probability.Unknown} 区分规则与计算状态，
- * 只有把原因分开，tooltip 才能如实说明"为什么这里是一个问号"（决策 36）。
- * <p>
- * 分工：{@link #UNCOVERED} 与静态可适用性有关；{@link #UNPARSED} 与规则本身不可用有关；
- * 其余是纯粹的"计算状态"（尚未请求 / 计算失败），与静态结构无关。
- */
+import org.jetbrains.annotations.Nullable;
+
+/** 阻碍当前场景得出单点概率的成因。 */
 public enum UnknownReason {
     /** 未被任何代表场景覆盖：可能需要预置列表之外的条件或输入。 */
     UNCOVERED,
@@ -21,5 +17,23 @@ public enum UnknownReason {
     /** 求值工作量超过上限。 */
     BUDGET_EXHAUSTED,
     /** 概率依赖尚未取得的世界事实。 */
-    WORLD_FACT
+    WORLD_FACT,
+    /** 地图的结构搜索结果依赖未指定的地点事实。 */
+    EXPLORATION_MAP,
+    /** 等级附魔的随机选择尚未解析到当前物品签名。 */
+    ENCHANTMENT_LEVELS,
+    /** 已知随机路径只提供触发率上界。 */
+    BOUNDED_TRIGGER;
+
+    /** 条件已确认有随机抽取、但欠缺完整分布时可展示推导出的上下界。 */
+    public boolean hasRandomDistribution() {
+        return this == ENCHANTMENT_LEVELS || this == BOUNDED_TRIGGER;
+    }
+
+    /** 合并求值缺口。存在事实或执行缺口时，优先报告该缺口。 */
+    public static @Nullable UnknownReason limitingCause(@Nullable UnknownReason first, @Nullable UnknownReason second) {
+        if (first == null) return second;
+        if (second == null) return first;
+        return first.hasRandomDistribution() ? second : first;
+    }
 }

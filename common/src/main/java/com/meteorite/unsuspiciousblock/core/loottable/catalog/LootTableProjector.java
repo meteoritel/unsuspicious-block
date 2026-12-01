@@ -370,7 +370,7 @@ public final class LootTableProjector {
                         resolved.tooltipHint(), resolved.signature()));
         accumulator.merge(resolved.displayName(), resolved.tooltipHint(), new LootAcquisitionPath(
                 route.child(), path.sourceItemTag(), resolved.conditions(), inheritedConditions,
-                functionUncertainty, luckAffected, luckGate(path, luckSpecs), luckSpecs, resolved.functions(), route.inlineSource(), true));
+                functionUncertainty, luckAffected, luckGate(path, luckSpecs), luckSpecs, resolved.functions(), route.inlineSource(), true, null));
     }
 
     // 函数自身条件原位保存到对应函数节点；描述通道已给出条件时以它为准，避免出现两份条件来源

@@ -139,7 +139,7 @@ final class LootProbabilitySimulationJob {
         var profile = this.input.params().applyTo(this.scenario.profile(), this.level.registryAccess());
         var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
         var compiler = new LootProgramCompiler(this.level, profile, host, tables, rules);
-        LootProgram program = compiler.compile(this.tableId);
+        LootProgram program = compiler.compile(this.tableId, this.input);
         this.diagnostics = program.modifiers().stream().filter(rule -> rule.paths().stream()
                         .anyMatch(path -> !path.gate().known() || path.operation().opaque()))
                 .map(rule -> rule.id().toString()).collect(Collectors.joining("|"));

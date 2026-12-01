@@ -69,24 +69,29 @@ public final class RecommendationSolver {
         for (Candidate candidate : candidates) {
             if (!budget.take()) break;
             LootAcquisitionPath path = candidate.path();
+            if (!path.active(current.disabledMods())) continue;
             boolean knownLuck = path.luckRequirements().isEmpty()
                     ? !path.luckAffected() && (path.luckGate() == null || path.luckGate().isTrivial())
                     : path.luckRequirements().stream().allMatch(spec -> spec.rolls() != null && spec.bonusRolls() != null)
                     && numericPath(path, current.params().luck());
-            if (!path.luckImpossible() && knownLuck && catalog.resolve(current.enabledConditions(), current.params()).isPresent()
+            if (!path.luckImpossible() && knownLuck
                     && ScenarioConditionEvaluator.evaluate(path.allConditions(), current) == ConditionTree.Truth.TRUE)
                 return found(candidate, current, unknown);
         }
-        for (Candidate candidate : candidates) {
+        List<Candidate> ordered = new ArrayList<>(candidates);
+        ordered.sort(Comparator.comparing(candidate -> !candidate.path().active(current.disabledMods())));
+        for (Candidate candidate : ordered) {
             if (!budget.take()) break;
             LootAcquisitionPath path = candidate.path();
+            List<String> disabled = path.active(current.disabledMods()) ? current.disabledMods()
+                    : current.disabledMods().stream().filter(mod -> !mod.equals(path.modifierSource())).toList();
             Float luck = jointLuck(path, current.params().luck(), budget, unknown);
             if (luck == null) continue;
-            SimulationInput preferred = new SimulationInput(current.enabledConditions(), new ScenarioParams(luck,
+            var preferred = catalog.resolve(current.enabledConditions(), disabled, new ScenarioParams(luck,
                     current.params().toolId(), current.params().toolEnchantments()));
-            if (catalog.resolve(preferred.enabledConditions(), preferred.params()).isPresent()
-                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), preferred) == ConditionTree.Truth.TRUE)
-                return found(candidate, preferred, unknown);
+            if (preferred.isPresent()
+                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), preferred.get()) == ConditionTree.Truth.TRUE)
+                return found(candidate, preferred.get(), unknown);
             Supplier<Stream<Requirement>> alternatives = requirements(path.allConditions(), budget);
             Iterator<Requirement> iterator = alternatives.get().iterator();
             while (!budget.exhausted() && iterator.hasNext()) {
@@ -97,7 +102,7 @@ public final class RecommendationSolver {
                 if (!requirement.equipment()) tools.removeIf(tool -> !tool.id().equals(current.params().toolId()));
                 Map<ResourceLocation, List<Integer>> domains = levelDomains(requirement, catalog, current.params());
                 for (ToolOption tool : tools) {
-                    Search search = new Search(path, catalog, enabled, luck, tool.id(),
+                    Search search = new Search(path, catalog, enabled, disabled, luck, tool.id(),
                             List.copyOf(domains.entrySet()), budget, unknown);
                     SimulationInput found = search.levels(0, new LinkedHashMap<>(current.params().toolEnchantments()));
                     if (found != null) return found(candidate, found, unknown);
@@ -233,6 +238,7 @@ public final class RecommendationSolver {
     }
 
     private record Search(LootAcquisitionPath path, SimulationConstraintCatalog catalog, List<String> enabled,
+                          List<String> disabled,
                           float luck, ResourceLocation tool,
                           List<Map.Entry<ResourceLocation, List<Integer>>> domains, Budget budget,
                           Set<String> unknown) {
@@ -252,7 +258,7 @@ public final class RecommendationSolver {
                 else values.put(domain.getKey(), previous);
                 return null;
             }
-            var input = catalog.resolve(enabled, new ScenarioParams(luck, tool, values));
+            var input = catalog.resolve(enabled, disabled, new ScenarioParams(luck, tool, values));
             if (input.isEmpty()) return null;
             ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(path.allConditions(), input.get());
             if (truth == ConditionTree.Truth.TRUE) return input.get();

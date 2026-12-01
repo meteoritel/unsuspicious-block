@@ -111,8 +111,8 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
         }
     }
 
-    /** 路径数值代表独立随机质量或仅代表触发率上界。 */
-    public enum Trigger { INDEPENDENT, UPPER_BOUND }
+    /** 路径的独立随机质量、随机触发上界或未量化的世界依赖。 */
+    public enum Trigger { INDEPENDENT, UPPER_BOUND, WORLD_FACT }
 
     /** 修改器对产物的操作及子表的输出方式。 */
     public enum Operation {

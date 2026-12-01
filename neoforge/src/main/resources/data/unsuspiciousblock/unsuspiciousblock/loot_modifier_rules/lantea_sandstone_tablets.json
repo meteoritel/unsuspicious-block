@@ -28,7 +28,8 @@
       },
       "world_conditions": [
         {
-          "key": "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece"
+          "key": "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece",
+          "assumption": true
         }
       ]
     },
@@ -49,10 +50,12 @@
       "world_conditions": [
         {
           "key": "unsuspiciousblock.loot_rule.lantea.outpost_seed_and_unclaimed",
-          "threshold_from_codec": "$.chance"
+          "threshold_from_codec": "$.chance",
+          "assumption": true
         },
         {
-          "key": "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece"
+          "key": "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece",
+          "assumption": true
         }
       ]
     }

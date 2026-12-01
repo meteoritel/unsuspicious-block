@@ -97,11 +97,11 @@ final class LootSampleBudget {
         int count = input.count();
         for (var function : functions) {
             requireKnown(function.gate());
-            if (function.worldDependent() || function.outcomes().isEmpty()) throw new LootProgramSampler.Unavailable();
-            int next = function.gate().chance() == 1 ? 0 : count;
+            if (function.uncertainty() != null) throw new LootProgramSampler.Unavailable();
+            int next = function.gate().chance() == 1 && function.stackOutcomes() == null ? 0 : count;
             for (var outcome : function.outcomes()) next = Math.max(next, outcome.count().upperBound(count));
             count = next;
-            perStack = bounded(perStack + 2L * function.outcomes().size() + 1);
+            perStack = bounded(perStack + 3L * function.maximumOutcomes() + 1);
         }
         return new Shape(bounded(input.work() + cappedProduct(input.stacks(), perStack)), input.stacks(), count);
     }

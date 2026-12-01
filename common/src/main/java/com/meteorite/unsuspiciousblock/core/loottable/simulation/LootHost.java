@@ -1,11 +1,13 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.projectile.FishingHook;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -13,6 +15,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 
 /** 目录代表场景提供的上下文参数，来源由实际宿主抽取入口决定。 */
 record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Actor actor) {
+    static final ConditionIdentity PLAYER_CONTEXT = new ConditionIdentity("host:player", true);
     enum Actor { PLAYER, FISHING_HOOK, OTHER, UNRESOLVED }
 
     static LootHost representative(ResourceLocation table, String type, LootContextParamSet parameters) {
@@ -28,7 +31,17 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
                 parameters.isAllowed(LootContextParams.THIS_ENTITY) ? Actor.UNRESOLVED : Actor.OTHER);
     }
 
-    Gate test(LootModifierRule.ParameterTest test) {
+    boolean controlsPlayer(LootModifierRule.ParameterTest test) {
+        return actor == Actor.PLAYER && test.parameter() == LootContextParams.THIS_ENTITY
+                && test.type() != null && Player.class.isAssignableFrom(test.type())
+                && test.type().isAssignableFrom(ServerPlayer.class);
+    }
+
+    Gate test(LootModifierRule.ParameterTest test, SimulationProfile profile) {
+        if (controlsPlayer(test)) {
+            boolean player = !Boolean.FALSE.equals(profile.conditionOutcome(PLAYER_CONTEXT));
+            return player == test.matches() ? Gate.ALWAYS : Gate.NEVER;
+        }
         if (!mightProvide(test.parameter())) return test.matches() ? Gate.NEVER : Gate.ALWAYS;
         if (test.type() == null && provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;
         if (test.type() != null && test.parameter() == LootContextParams.THIS_ENTITY) {

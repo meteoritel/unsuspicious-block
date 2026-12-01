@@ -69,25 +69,27 @@ final class LootProgramEvaluator {
         try {
             actual = evaluateChain(program);
         } catch (BudgetExceeded exceeded) {
-            return new Result(Vector.opaque(UnknownReason.BUDGET_EXHAUSTED), Vector.ZERO);
+            return new Result(Vector.opaque(UnknownReason.BUDGET_EXHAUSTED), Vector.ZERO, List.of());
         }
         if (unboundedOpaque.isEmpty() || !actual.items().unrestricted() && actual.events().entrySet().stream()
                 .noneMatch(entry -> !entry.getKey().persistent()
                         && entry.getValue().upper() >= 1 && entry.getValue().lower() < 1)) {
-            return new Result(actual, Vector.ZERO);
+            return new Result(actual, Vector.ZERO, List.of());
         }
 
         List<LootProgram.Modifier> retained = new ArrayList<>();
+        List<ResourceLocation> excluded = new ArrayList<>();
         for (var modifier : program.modifiers()) {
             List<LootProgram.Effect> paths = modifier.paths().stream()
                     .filter(path -> !unboundedOpaque.contains(path))
                     .toList();
             if (!paths.isEmpty()) retained.add(new LootProgram.Modifier(modifier.id(), paths));
+            if (paths.size() < modifier.paths().size()) excluded.add(modifier.id());
         }
         try {
-            return new Result(actual, evaluateChain(new LootProgram(program.root(), retained)));
+            return new Result(actual, evaluateChain(new LootProgram(program.root(), retained)), List.copyOf(excluded));
         } catch (BudgetExceeded exceeded) {
-            return new Result(actual, Vector.ZERO);
+            return new Result(actual, Vector.ZERO, List.of());
         }
     }
 
@@ -207,7 +209,8 @@ final class LootProgramEvaluator {
             if (signature == null) return new Bounds(0, bound.upper(), UnknownReason.UNSUPPORTED_EXECUTION);
             if (signatureItems.get(signature) != removed) return bound;
             return gate.known() ? bound.scale(1 - gate.chance())
-                    : new Bounds(Math.max(0, bound.lower() - gate.chance()), bound.upper(), gate.reason());
+                    : new Bounds(Math.max(0, bound.lower() - gate.chance()), bound.upper(),
+                            UnknownReason.limitingCause(gate.reason(), bound.reason()));
         });
         return new Vector(retained, old.items(), old.children());
     }
@@ -223,7 +226,8 @@ final class LootProgramEvaluator {
             Vector observed = stack(item, use, 0).scale(rule.itemChance());
             if (rule.operation() == Operation.APPEND_CANDIDATES || rule.operation() == Operation.REPLACE_CANDIDATES) {
                 extra = extra.unionConservative(observed.map(bound -> bound.upper() == 0 ? Bounds.ZERO
-                        : new Bounds(0, bound.upper(), UnknownReason.WORLD_FACT)));
+                        : new Bounds(0, bound.upper(), rule.gate().reason() == UnknownReason.BOUNDED_TRIGGER
+                                ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT)));
             } else extra = extra.union(observed);
         }
         if (rule.child() != null) {
@@ -449,8 +453,8 @@ final class LootProgramEvaluator {
         if (gate.equals(Gate.ALWAYS)) return new Expansion(inner, reason);
         List<Branch> branches = new ArrayList<>();
         // 未知门槛的两条边只用于计算可能产物，权重质量使用已知门槛的结果。
-        double chance = gate.known() ? gate.chance() : 0.5;
-        branches.add(Branch.FAILED.scale(1 - chance));
+        double chance = gate.known() ? gate.chance() : 1;
+        branches.add(Branch.FAILED.scale(gate.known() ? 1 - chance : 1));
         for (Branch branch : inner) branches.add(branch.scale(chance));
         return new Expansion(branches, reason);
     }
@@ -502,7 +506,10 @@ final class LootProgramEvaluator {
         EntranceProbe probe = use.probe();
         if (entry) {
             List<Event> observations = entranceObservations.getOrDefault(call.id(), Set.of()).stream()
-                    .filter(event -> event.query().entrance().site() == null || Objects.equals(site, event.query().entrance().site()))
+                    .filter(event -> {
+                        var entrance = Objects.requireNonNull(event.query().entrance());
+                        return entrance.site() == null || Objects.equals(site, entrance.site());
+                    })
                     .toList();
             if (!observations.isEmpty()) probe = new EntranceProbe(use.functions().size(), call.split(), observations);
         }
@@ -543,30 +550,40 @@ final class LootProgramEvaluator {
         }
         var function = functions.get(index);
         Gate gate = function.gate();
-        Vector missed = gate.equals(Gate.ALWAYS) && !function.worldDependent()
+        Vector missed = gate.equals(Gate.ALWAYS)
                 ? Vector.ZERO : stack(stack, use, index + 1);
         Vector hit;
-        if (function.outcomes().isEmpty()) {
+        List<LootProgram.Outcome> outcomes;
+        try {
+            outcomes = function.outcomes(stack);
+        } catch (LootProgramCompiler.UnsupportedRule unsupported) {
+            return Vector.opaque(UnknownReason.UNSUPPORTED_EXECUTION).with(RAW, Bounds.ONE);
+        }
+        if (outcomes.isEmpty()) {
             Item replacement = function.uncertainReplacement();
+            UnknownReason reason = function.uncertainty();
             if (replacement == null) {
-                hit = Vector.opaque(UnknownReason.UNSUPPORTED_EXECUTION).with(RAW, Bounds.ONE);
+                hit = Vector.opaque(reason).with(RAW, Bounds.ONE);
             } else {
-                Bounds unknown = Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION);
-                hit = Vector.ZERO.with(RAW, Bounds.ONE).with(NONEMPTY, unknown);
+                Bounds unknown = Bounds.unknown(reason);
+                var laterFunctions = functions.subList(index + 1, functions.size());
+                boolean preservesOutput = replacement == Items.ENCHANTED_BOOK && !stack.isEmpty()
+                        && laterFunctions.isEmpty();
+                hit = Vector.ZERO.with(RAW, Bounds.ONE).with(NONEMPTY, preservesOutput ? Bounds.ONE : unknown);
                 String group = use.route().inlineSource();
                 if (group != null && groups.contains(group)) {
-                    hit = hit.with(Event.projection(Query.group(group)), unknown);
+                    hit = hit.with(Event.projection(Query.group(group)), preservesOutput ? Bounds.ONE : unknown);
                 }
                 Set<Item> items = new LinkedHashSet<>();
-                items.add(stack.getItem());
-                if (replacement == Items.ENCHANTED_BOOK && stack.is(Items.BOOK)) items.add(replacement);
-                for (var later : functions.subList(index + 1, functions.size())) {
-                    if (later.outcomes().isEmpty() && later.uncertainReplacement() == null) {
+                items.add(replacement == Items.ENCHANTED_BOOK && stack.is(Items.BOOK) ? replacement : stack.getItem());
+                for (var later : laterFunctions) {
+                    if (later.uncertainty() == UnknownReason.UNSUPPORTED_EXECUTION && later.uncertainReplacement() == null) {
                         return Vector.opaque(UnknownReason.UNSUPPORTED_EXECUTION).with(RAW, Bounds.ONE);
                     }
                     if (later.uncertainReplacement() == Items.ENCHANTED_BOOK && items.contains(Items.BOOK))
                         items.add(Items.ENCHANTED_BOOK);
-                    if (later.worldDependent() && items.contains(Items.MAP)) items.add(Items.FILLED_MAP);
+                    if (later.gate().reason() == UnknownReason.EXPLORATION_MAP && items.contains(Items.MAP))
+                        items.add(Items.FILLED_MAP);
                 }
                 for (Item item : items) {
                     for (var candidate : known.apply(item)) {
@@ -583,14 +600,13 @@ final class LootProgramEvaluator {
                 }
             }
         } else {
-            Sum outcomes = new Sum();
-            for (var outcome : function.outcomes()) {
+            Sum result = new Sum();
+            for (var outcome : outcomes) {
                 var transformed = outcome.transform().apply(LootProgram.copyForFunction(stack));
-                outcomes.add(stack(transformed, use, index + 1), outcome.chance());
+                result.add(stack(transformed, use, index + 1), outcome.chance());
             }
-            hit = outcomes.finish();
+            hit = result.finish();
         }
-        if (function.worldDependent()) hit = missed.envelope(hit, UnknownReason.WORLD_FACT);
         if (!gate.known()) return missed.envelope(hit, gate.reason());
         return missed.scale(1 - gate.chance()).plus(hit.scale(gate.chance()));
     }
@@ -610,7 +626,7 @@ final class LootProgramEvaluator {
         return List.copyOf(result);
     }
 
-    record Result(Vector values, Vector baseline) {
+    record Result(Vector values, Vector baseline, List<ResourceLocation> excludedRules) {
         Probability.Evidence item(String key) { return evidence(new Event(key, null, false)); }
         Probability.Evidence child(ResourceLocation id) { return evidence(new Event(null, id, false)); }
         Probability.Evidence group(String source) { return evidence(Event.projection(Query.group(source))); }
@@ -627,10 +643,17 @@ final class LootProgramEvaluator {
                 double low = LootProbabilityMath.clamp(reference.lower());
                 double high = LootProbabilityMath.clamp(Math.max(low, reference.upper()));
                 boolean tightened = lower == 0 ? (low > 0 || high < 1) : high < 1;
-                if (high > 0 && tightened) return new Probability.Baseline(low, high, actual.reason());
+                if (high > 0 && tightened && (low == high || numericInterval(reference.reason()))) {
+                    return new Probability.Baseline(low, high, actual.reason(),
+                            low == high ? null : reference.reason(), excludedRules);
+                }
             }
-            if (lower != 0 || upper != 1) return new Probability.Interval(lower, upper, actual.reason());
+            if (numericInterval(actual.reason())) return new Probability.Interval(lower, upper, actual.reason());
             return Probability.unknown(actual.reason());
+        }
+
+        private static boolean numericInterval(@Nullable UnknownReason reason) {
+            return reason != null && reason.hasRandomDistribution();
         }
 
         Map<String, Set<Origin>> survivingOrigins() {
@@ -718,6 +741,14 @@ final class LootProgramEvaluator {
 
         static Bounds unknown(UnknownReason reason) { return new Bounds(0, 1, reason); }
 
+        Bounds {
+            if (lower == upper) reason = null;
+        }
+
+        private UnknownReason cause(Bounds other) {
+            return UnknownReason.limitingCause(reason, other.reason);
+        }
+
         boolean unrestricted() { return lower <= 0 && upper >= 1; }
 
         Bounds scale(double value) {
@@ -725,17 +756,17 @@ final class LootProgramEvaluator {
         }
 
         Bounds plus(Bounds other) {
-            return new Bounds(lower + other.lower, upper + other.upper, reason == null ? other.reason : reason);
+            return new Bounds(lower + other.lower, upper + other.upper, cause(other));
         }
 
         Bounds union(Bounds other) {
             return new Bounds(LootProbabilityMath.union(lower, other.lower), LootProbabilityMath.union(upper, other.upper),
-                    reason == null ? other.reason : reason);
+                    cause(other));
         }
 
         Bounds conservativeUnion(Bounds other) {
             return new Bounds(Math.max(lower, other.lower), Math.min(1, upper + other.upper),
-                    reason == null ? other.reason : reason);
+                    cause(other));
         }
 
         Bounds repeat(Map<Integer, Double> rolls) {
@@ -749,12 +780,14 @@ final class LootProgramEvaluator {
         }
 
         Bounds envelope(Bounds other, UnknownReason cause) {
-            return new Bounds(Math.min(lower, other.lower), Math.max(upper, other.upper), cause);
+            return new Bounds(Math.min(lower, other.lower), Math.max(upper, other.upper),
+                    UnknownReason.limitingCause(cause, cause(other)));
         }
 
         Bounds possible(UnknownReason cause) { return upper == 0 ? ZERO : unknown(cause); }
         Bounds gateUnknown(double chance, UnknownReason cause) {
-            return upper == 0 ? ZERO : new Bounds(0, Math.min(upper, chance), cause);
+            return upper == 0 ? ZERO : new Bounds(0, Math.min(upper, chance),
+                    UnknownReason.limitingCause(cause, reason));
         }
     }
 
@@ -804,7 +837,7 @@ final class LootProgramEvaluator {
             double gain = Math.max(0, changed.upper() - before.upper());
             if (loss == 0 && gain == 0) return current;
             return new Bounds(Math.max(0, current.lower() - loss), Math.min(1, current.upper() + gain),
-                    current.reason() != null ? current.reason() : changed.reason());
+                    current.cause(changed));
         }
 
         Vector scale(double chance) { return chance == 0 ? ZERO : chance == 1 ? this : map(value -> value.scale(chance)); }
@@ -823,12 +856,13 @@ final class LootProgramEvaluator {
             var replaced = combine(added, (before, after) -> {
                 if (!gate.known()) {
                     return new Bounds(Math.max(0, before.lower() - Math.min(chance, raw.upper())),
-                            Math.min(1, before.upper() + Math.min(chance, after.upper())), gate.reason());
+                            Math.min(1, before.upper() + Math.min(chance, after.upper())),
+                            UnknownReason.limitingCause(gate.reason(), before.cause(after)));
                 }
                 Bounds stay = new Bounds(1 - chance * raw.upper(), 1 - chance * raw.lower(), raw.reason());
                 return new Bounds(before.lower() * stay.lower() + chance * after.lower(),
                         Math.min(1, before.upper() * stay.upper() + chance * after.upper()),
-                        raw.reason() != null ? raw.reason() : before.reason() != null ? before.reason() : after.reason());
+                        UnknownReason.limitingCause(raw.reason(), before.cause(after)));
             });
             Map<Event, Bounds> values = new LinkedHashMap<>(replaced.events);
             values.replaceAll((event, bound) -> !event.persistent() ? bound : gate.known()

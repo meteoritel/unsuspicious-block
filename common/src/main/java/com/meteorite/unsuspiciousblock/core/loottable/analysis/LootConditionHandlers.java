@@ -383,6 +383,10 @@ public final class LootConditionHandlers {
             return new ConditionSemantics.Chance(1);
         if (info.conditionType().equals(ResourceLocation.withDefaultNamespace("random_chance"))
                 && info.probability() != null) return new ConditionSemantics.Chance(info.probability());
+        if (info.semantics() instanceof ConditionSemantics.Unknown unknown
+                && unknown.reason().equals("world_fact")) {
+            return new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL);
+        }
         return info.semantics();
     }
 

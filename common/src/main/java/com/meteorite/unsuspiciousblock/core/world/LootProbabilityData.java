@@ -27,7 +27,7 @@ import java.util.Map;
 public final class LootProbabilityData extends SavedData {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "unsuspiciousblock_loot_probability";
-    private static final int FORMAT_VERSION = 10;
+    private static final int FORMAT_VERSION = 11;
     private static final int MAX_PARAMETER_COMBINATIONS = 8;
 
     private static final String TAG_FORMAT_VERSION = "format_version";
@@ -55,6 +55,8 @@ public final class LootProbabilityData extends SavedData {
     private static final String TAG_HITS = "hits";
     private static final String TAG_DRAWS = "draws";
     private static final String TAG_REASON = "reason";
+    private static final String TAG_REFERENCE_REASON = "reference_reason";
+    private static final String TAG_EXCLUDED_RULES = "excluded_rules";
     private static final String TAG_STATE = "state";
     private static final String TAG_LOWER = "lower";
     private static final String TAG_UPPER = "upper";
@@ -218,8 +220,7 @@ public final class LootProbabilityData extends SavedData {
                                 UnknownReason.valueOf(value.getString(TAG_REASON))) : null;
                 case STATE_BASELINE -> value.contains(TAG_LOWER, Tag.TAG_DOUBLE)
                         && value.contains(TAG_UPPER, Tag.TAG_DOUBLE) && value.contains(TAG_REASON, Tag.TAG_STRING)
-                        ? new Probability.Baseline(value.getDouble(TAG_LOWER), value.getDouble(TAG_UPPER),
-                                UnknownReason.valueOf(value.getString(TAG_REASON))) : null;
+                        ? readBaseline(value) : null;
                 case STATE_SAMPLED -> value.contains(TAG_HITS, Tag.TAG_INT) && value.contains(TAG_DRAWS, Tag.TAG_INT)
                         ? new Probability.Sampled(value.getInt(TAG_HITS), value.getInt(TAG_DRAWS)) : null;
                 default -> null;
@@ -229,6 +230,16 @@ public final class LootProbabilityData extends SavedData {
             LOGGER.debug("概率缓存中的数值非法（{}），按缓存未命中处理", exception.getMessage());
             return null;
         }
+    }
+
+    private static Probability.Baseline readBaseline(CompoundTag value) {
+        var reasons = value.getList(TAG_EXCLUDED_RULES, Tag.TAG_STRING);
+        List<ResourceLocation> rules = new ArrayList<>(reasons.size());
+        for (int i = 0; i < reasons.size(); i++) rules.add(ResourceLocation.parse(reasons.getString(i)));
+        UnknownReason reference = value.contains(TAG_REFERENCE_REASON, Tag.TAG_STRING)
+                ? UnknownReason.valueOf(value.getString(TAG_REFERENCE_REASON)) : null;
+        return new Probability.Baseline(value.getDouble(TAG_LOWER), value.getDouble(TAG_UPPER),
+                UnknownReason.valueOf(value.getString(TAG_REASON)), reference, rules);
     }
 
     // ==================== 写入 ====================
@@ -329,6 +340,10 @@ public final class LootProbabilityData extends SavedData {
                 tag.putDouble(TAG_LOWER, baseline.lower());
                 tag.putDouble(TAG_UPPER, baseline.upper());
                 tag.putString(TAG_REASON, baseline.reason().name());
+                if (baseline.referenceReason() != null) tag.putString(TAG_REFERENCE_REASON, baseline.referenceReason().name());
+                ListTag rules = new ListTag();
+                for (var id : baseline.excludedRules()) rules.add(StringTag.valueOf(id.toString()));
+                tag.put(TAG_EXCLUDED_RULES, rules);
             }
             case Probability.Sampled sampled -> {
                 tag.putString(TAG_STATE, STATE_SAMPLED);

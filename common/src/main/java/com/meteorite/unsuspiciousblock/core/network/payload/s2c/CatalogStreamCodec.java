@@ -29,6 +29,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ChildTableEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ItemEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
@@ -242,10 +243,18 @@ final class CatalogStreamCodec {
         buf.writeBoolean(options != null);
         if (options == null) return;
         buf.writeVarLong(options.generation());
+        var mods = options.controls().mods();
+        buf.writeVarInt(mods.size());
+        mods.forEach((namespace, name) -> {
+            buf.writeUtf(namespace);
+            buf.writeUtf(componentJson(name, buf));
+        });
         buf.writeVarInt(options.conditions().size());
         for (var option : options.conditions()) {
             buf.writeUtf(option.id());
             writeCondition(buf, option.condition());
+            buf.writeVarInt(option.owners().size());
+            option.owners().stream().sorted().forEach(buf::writeUtf);
         }
         buf.writeVarInt(options.tools().size());
         for (var tool : options.tools()) {
@@ -269,10 +278,20 @@ final class CatalogStreamCodec {
     private static @Nullable SimulationOptions readOptions(RegistryFriendlyByteBuf buf) {
         if (!buf.readBoolean()) return null;
         long generation = buf.readVarLong();
-        int count = SimulationInputCodec.count(buf, SimulationScenarioPlanner.MAX_CONDITIONS);
+        int count = SimulationInputCodec.count(buf, ScenarioControls.MAX_MODS);
+        Map<String, Component> mods = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            mods.put(buf.readUtf(), Component.Serializer.fromJson(buf.readUtf(), buf.registryAccess()));
+        }
+        count = SimulationInputCodec.count(buf, SimulationScenarioPlanner.MAX_CONDITIONS);
         List<ConditionOption> conditions = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            conditions.add(new ConditionOption(buf.readUtf(), readCondition(buf)));
+            String id = buf.readUtf();
+            var condition = readCondition(buf);
+            int ownerCount = SimulationInputCodec.count(buf, ScenarioControls.MAX_MODS + 1);
+            Set<String> owners = new LinkedHashSet<>();
+            for (int owner = 0; owner < ownerCount; owner++) owners.add(buf.readUtf());
+            conditions.add(new ConditionOption(id, condition, owners));
         }
         count = SimulationInputCodec.count(buf, 4096);
         List<ToolOption> tools = new ArrayList<>();
@@ -286,7 +305,7 @@ final class CatalogStreamCodec {
         count = SimulationInputCodec.count(buf, 256);
         Map<ResourceLocation, Integer> enchantments = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) enchantments.put(buf.readResourceLocation(), buf.readVarInt());
-        return new SimulationOptions(generation, conditions, tools, enchantments,
+        return new SimulationOptions(generation, new ScenarioControls(conditions, mods), tools, enchantments,
                 buf.readBoolean(), buf.readBoolean());
     }
 
@@ -307,6 +326,7 @@ final class CatalogStreamCodec {
         writeFunctionList(buf, path.functions());
         buf.writeNullable(path.inlineSource(), (out, source) -> out.writeUtf(source));
         buf.writeBoolean(path.countsForCompletion());
+        buf.writeNullable(path.modifierSource(), (out, source) -> out.writeUtf(source));
     }
 
     private static LootAcquisitionPath readPath(RegistryFriendlyByteBuf buf) {
@@ -316,7 +336,8 @@ final class CatalogStreamCodec {
         List<LootConditionInfo> inheritedConditions = readConditionList(buf);
         return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions,
                 inheritedConditions, buf.readEnum(UncertaintyLevel.class), buf.readBoolean(),
-                readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(input -> input.readUtf()), buf.readBoolean());
+                readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(input -> input.readUtf()),
+                buf.readBoolean(), buf.readNullable(input -> input.readUtf()));
     }
 
     static int readCount(RegistryFriendlyByteBuf buf) {
@@ -337,6 +358,7 @@ final class CatalogStreamCodec {
     private static final int PROB_NEEDS_CONDITION = 3;
     private static final int PROB_INTERVAL = 4;
     private static final int PROB_BASELINE = 5;
+    private static final int PROB_EXCLUDED = 6;
 
     static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
         switch (probability) {
@@ -364,11 +386,15 @@ final class CatalogStreamCodec {
                 buf.writeDouble(baseline.lower());
                 buf.writeDouble(baseline.upper());
                 buf.writeEnum(baseline.reason());
+                buf.writeNullable(baseline.referenceReason(), (out, reason) -> out.writeEnum(reason));
+                buf.writeVarInt(baseline.excludedRules().size());
+                baseline.excludedRules().forEach(buf::writeResourceLocation);
             }
             case Probability.NeedsCondition needsCondition -> {
                 buf.writeByte(PROB_NEEDS_CONDITION);
                 writePathHints(buf, needsCondition.hints());
             }
+            case Probability.Excluded ignored -> buf.writeByte(PROB_EXCLUDED);
         }
     }
 
@@ -380,7 +406,17 @@ final class CatalogStreamCodec {
             case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
             case PROB_NEEDS_CONDITION -> Probability.needsCondition(readPathHints(buf));
             case PROB_INTERVAL -> new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
-            case PROB_BASELINE -> new Probability.Baseline(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
+            case PROB_BASELINE -> {
+                double lower = buf.readDouble();
+                double upper = buf.readDouble();
+                var reason = buf.readEnum(UnknownReason.class);
+                var referenceReason = buf.readNullable(input -> input.readEnum(UnknownReason.class));
+                int count = readCount(buf);
+                List<ResourceLocation> excludedRules = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) excludedRules.add(buf.readResourceLocation());
+                yield new Probability.Baseline(lower, upper, reason, referenceReason, excludedRules);
+            }
+            case PROB_EXCLUDED -> new Probability.Excluded();
             default -> throw new IllegalArgumentException("未知概率类型 " + kind);
         };
     }
@@ -651,7 +687,7 @@ final class CatalogStreamCodec {
             }
             case ConditionSemantics.Controlled controlled -> {
                 buf.writeEnum(SemanticKind.CONTROLLED);
-                buf.writeBoolean(controlled.explicit());
+                buf.writeEnum(controlled.mode());
             }
             case ConditionSemantics.Chance chance -> {
                 buf.writeEnum(SemanticKind.CHANCE);
@@ -685,7 +721,7 @@ final class CatalogStreamCodec {
     private static ConditionSemantics readSemantics(RegistryFriendlyByteBuf buf) {
         return switch (buf.readEnum(SemanticKind.class)) {
             case UNKNOWN -> new ConditionSemantics.Unknown(buf.readUtf());
-            case CONTROLLED -> new ConditionSemantics.Controlled(buf.readBoolean());
+            case CONTROLLED -> new ConditionSemantics.Controlled(buf.readEnum(ConditionSemantics.Controlled.Control.class));
             case CHANCE -> new ConditionSemantics.Chance(buf.readFloat());
             case ENCHANTED -> {
                 ResourceLocation id = buf.readResourceLocation();

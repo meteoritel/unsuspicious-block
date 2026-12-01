@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Set;
@@ -23,9 +24,14 @@ public record StaticTableProjection(String declaredType, List<ItemDefinition> it
     }
 
     /** 从宿主到首个保留子表的一条调用链，保留完整入口门槛。 */
-    public record ChildEntrance(ResourceLocation id, List<LootConditionInfo> conditions, LuckGate luck, boolean luckAffected) {
+    public record ChildEntrance(ResourceLocation id, List<LootConditionInfo> conditions, LuckGate luck, boolean luckAffected,
+                                @Nullable String modifierSource) {
         public ChildEntrance {
             conditions = List.copyOf(conditions);
+        }
+
+        public ChildEntrance(ResourceLocation id, List<LootConditionInfo> conditions, LuckGate luck, boolean luckAffected) {
+            this(id, conditions, luck, luckAffected, null);
         }
     }
 }

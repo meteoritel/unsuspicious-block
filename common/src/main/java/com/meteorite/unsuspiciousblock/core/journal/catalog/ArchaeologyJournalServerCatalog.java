@@ -62,7 +62,7 @@ import java.util.stream.Stream;
  * 生命周期：
  * <ul>
  *   <li>{@link #ensureLoaded(MinecraftServer)}：构建并发布新一代目录，恢复已缓存的基准证据。</li>
- *   <li>{@link #requestSimulation(ServerPlayer, ResourceLocation, String, List, ScenarioParams, SimulationTicket)}：
+ *   <li>{@link #requestSimulation(ServerPlayer, ResourceLocation, String, List, List, ScenarioParams, SimulationTicket)}：
  *       由网络层在主线程调用，校验后把玩家的按需输入排进高优先级队列。</li>
  *   <li>{@link #invalidate()}：释放当代目录（含资源快照与投影），下次 ensureLoaded 重新构建。</li>
  * </ul>
@@ -73,7 +73,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v44";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v46";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     /**
@@ -179,7 +179,8 @@ public final class ArchaeologyJournalServerCatalog {
             ResourceManager manager = server.getResourceManager();
             LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager, registries);
             var conditions = LootConditionDescriptions.load(manager);
-            LootRuleSet rules = new LootRuleSet(Services.PLATFORM.captureLootRules(server), server.registryAccess(), conditions);
+            LootRuleSet rules = new LootRuleSet(Services.PLATFORM.captureLootRules(server), server.registryAccess(), conditions,
+                    sources);
             List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
             LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, injectionEdges);
             var injectionsBySource = injectionEdges.stream().collect(Collectors.groupingBy(InjectionEdge::source));
@@ -353,7 +354,7 @@ public final class ArchaeologyJournalServerCatalog {
             ResourceAnalysis resources, LootTableAnalysisSession session, ResourceLocation tableId, ExpandedTable expansion,
             ServerLevel level, ResourceLocation defaultToolId) {
         TableDefinition table = expansion.planning();
-        SimulationScenarioPlanner.ConditionPlan plan = SimulationScenarioPlanner.planConditions(tableId, table);
+        SimulationScenarioPlanner.ConditionPlan plan = SimulationScenarioPlanner.planConditions(tableId, expansion, resources.rules());
         SimulationProfile baseProfile = SimulationProfile.eligibleConditions(level, table.type())
                 .withTool(new ItemStack(BuiltInRegistries.ITEM.get(defaultToolId)));
 
@@ -457,36 +458,36 @@ public final class ArchaeologyJournalServerCatalog {
      * 查询当前选定条件组合与参数的服务端缓存状态，并在请求时直接下发命中结果。
      */
     public static CachedStatus cachedStatus(ServerPlayer player, ResourceLocation tableId, String hash,
-                                            List<String> enabledConditions, ScenarioParams params,
+                                            List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
                                             boolean fetchSelected) {
-        if (!canReadProbability(player, tableId)) return new CachedStatus(CacheOutcome.REJECTED_INPUT, null);
+        if (!canReadProbability(player, tableId)) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         CatalogGeneration generation = currentGeneration();
         if (generation == null || !generation.matchesResources(player.server)
                 || !generation.isTracked(tableId) || !hash.equals(generation.tableHash(tableId))) {
-            return new CachedStatus(CacheOutcome.STALE_HASH, null);
+            return new CachedStatus(CacheOutcome.STALE_HASH, "", null);
         }
         SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
         Optional<SimulationInput> resolved = constraint == null
-                ? Optional.empty() : constraint.resolve(enabledConditions, params);
+                ? Optional.empty() : constraint.resolve(enabledConditions, disabledMods, params);
         if (resolved.isEmpty()) {
-            return new CachedStatus(CacheOutcome.REJECTED_INPUT, null);
+            return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         }
         SimulationInput input = resolved.get();
         LootProbabilityData data = LootProbabilityData.get(player.server.overworld());
         if (data.needsResimulation(tableId, hash)) {
-            return new CachedStatus(CacheOutcome.MISS, null);
+            return new CachedStatus(CacheOutcome.MISS, input.key(), null);
         }
         boolean cached = data.hasMeasurement(tableId, input.key());
         ScenarioResult selected = cached && fetchSelected
                 ? scenarioResult(generation, tableId, input, data) : null;
-        return new CachedStatus(cached ? CacheOutcome.HIT : CacheOutcome.MISS, selected);
+        return new CachedStatus(cached ? CacheOutcome.HIT : CacheOutcome.MISS, input.key(), selected);
     }
 
     /**
      * 服务端受理一次按需模拟请求：校验输入与表哈希，命中缓存则直接派生，否则入高优先级队列。
      */
     public static OnDemandResult requestSimulation(ServerPlayer player, ResourceLocation tableId,
-                                                   String expectedTableHash, List<String> enabledConditions,
+                                                   String expectedTableHash, List<String> enabledConditions, List<String> disabledMods,
                                                    ScenarioParams params, SimulationTicket ticket) {
         CatalogGeneration generation = currentGeneration();
         if (generation == null || !generation.isTracked(tableId) || !canReadProbability(player, tableId)) {
@@ -505,7 +506,7 @@ public final class ArchaeologyJournalServerCatalog {
         if (!hash.equals(expectedTableHash)) {
             return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
         }
-        Optional<SimulationInput> resolved = constraint.resolve(enabledConditions, params);
+        Optional<SimulationInput> resolved = constraint.resolve(enabledConditions, disabledMods, params);
         if (resolved.isEmpty()) {
             return new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null);
         }
@@ -519,7 +520,7 @@ public final class ArchaeologyJournalServerCatalog {
                     scenarioResult(generation, tableId, input, probabilityData));
         }
 
-        SimulationScenario scenario = constraint.buildExecutionScenario(input.enabledConditions(), planningTable);
+        SimulationScenario scenario = constraint.buildExecutionScenario(input, planningTable);
         LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
         if (worker == null) return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
         LootProbabilitySimulationWorker.EnqueueOutcome outcome = worker.enqueuePlayerRequest(
@@ -568,7 +569,7 @@ public final class ArchaeologyJournalServerCatalog {
     /**
      * 单输入缓存查询及可选的当前选择结果，由 handler 发送。
      */
-    public record CachedStatus(CacheOutcome outcome, @Nullable ScenarioResult selected) {
+    public record CachedStatus(CacheOutcome outcome, String inputKey, @Nullable ScenarioResult selected) {
     }
 
     /**
@@ -924,6 +925,7 @@ public final class ArchaeologyJournalServerCatalog {
         LootTableSourceSnapshot.updateDigest(digest, SIMULATION_CACHE_VERSION);
         signatureExclusions.stream().sorted()
                 .forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id));
+        updateLootFunctionRegistryDigest(digest, registries);
         byte[] sharedDigest = digest.digest();
 
         Map<ResourceLocation, byte[]> nodeDigests = new HashMap<>();
@@ -988,6 +990,28 @@ public final class ArchaeologyJournalServerCatalog {
             for (var condition : rule.conditions()) {
                 LootTableSourceSnapshot.updateDigest(digest, ConditionIdentity.of(condition).key());
             }
+        }
+    }
+
+    private static void updateLootFunctionRegistryDigest(MessageDigest digest, HolderLookup.Provider registries) {
+        var enchantments = registries.lookupOrThrow(Registries.ENCHANTMENT);
+        enchantments.listElements().sorted(Comparator.comparing(holder -> holder.key().location())).forEach(holder -> {
+            var enchantment = holder.value();
+            var definition = enchantment.definition();
+            LootTableSourceSnapshot.updateDigest(digest, holder.key().location() + "|" + enchantment.getMinLevel()
+                    + "|" + enchantment.getMaxLevel() + "|" + definition.minCost() + "|" + definition.maxCost());
+            enchantment.getSupportedItems().stream().map(item -> BuiltInRegistries.ITEM.getKey(item.value()))
+                    .sorted().forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id.toString()));
+            enchantment.exclusiveSet().stream().flatMap(value -> value.unwrapKey().stream())
+                    .map(ResourceKey::location).sorted()
+                    .forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id.toString()));
+        });
+        for (var registry : List.of(enchantments, registries.lookupOrThrow(Registries.STRUCTURE))) {
+            registry.listTags().sorted(Comparator.comparing(tag -> tag.key().location())).forEach(tag -> {
+                LootTableSourceSnapshot.updateDigest(digest, tag.key().location().toString());
+                tag.stream().flatMap(holder -> holder.unwrapKey().stream()).map(ResourceKey::location).sorted()
+                        .forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id.toString()));
+            });
         }
     }
 

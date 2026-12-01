@@ -1,8 +1,11 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 
 import java.util.Objects;
+import java.util.Collection;
+import java.util.Set;
 
 /**
  * 战利品表中可由玩家自由勾选的单个原子场景条件。
@@ -10,7 +13,9 @@ import java.util.Objects;
  * @param id        条件的确定性语义身份键（{@code ConditionIdentity.key()}）
  * @param condition 条件静态分析描述（含本地化文本与保真度元数据）
  */
-public record ConditionOption(String id, LootConditionInfo condition) {
+public record ConditionOption(String id, LootConditionInfo condition, Set<String> owners) {
+    /** 原表或不可分离规则的归属，始终参与计算。 */
+    public static final String TABLE = "";
     private static final String NEGATED_SUFFIX = "/outside";
 
     /** 返回此条件的显式反向选项 ID。 */
@@ -28,10 +33,35 @@ public record ConditionOption(String id, LootConditionInfo condition) {
         return id.endsWith(NEGATED_SUFFIX);
     }
 
+    /** 共享条件在任一归属仍参与计算时保持有效。 */
+    public boolean active(Collection<String> disabledMods) {
+        return !disabledMods.containsAll(owners);
+    }
+
+    /** 返回当前场景在该前提下的赋值。 */
+    public Boolean outcome(Collection<String> enabled) {
+        return ((Controlled) condition.semantics()).outcome(enabled.contains(id), enabled.contains(negativeId(id)));
+    }
+
+    /** 切换复选框，三态前提按默认、满足、不满足轮换。 */
+    public void cycle(Set<String> enabled) {
+        var controlled = (Controlled) condition.semantics();
+        if (!controlled.explicit()) {
+            if (!enabled.add(id)) enabled.remove(id);
+            return;
+        }
+        String negative = negativeId(id);
+        if (enabled.remove(negative)) return;
+        if (enabled.remove(id) || Boolean.TRUE.equals(controlled.outcome(false, false))) enabled.add(negative);
+        else enabled.add(id);
+    }
+
     public ConditionOption {
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("条件选项 id 不可为空");
         }
         Objects.requireNonNull(condition, "condition");
+        owners = Set.copyOf(owners);
+        if (owners.isEmpty()) throw new IllegalArgumentException("场景条件必须有归属");
     }
 }

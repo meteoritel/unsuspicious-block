@@ -33,6 +33,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
@@ -106,7 +107,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     }
                 }
                 case GridItem item -> {
-                    if (item.unlocked() && !item.adjustmentHints().isEmpty()) {
+                    if (recommendable(item)) {
                         String storedKey = item.signature().toStoredKey();
                         configureRecommendation(cell, "recommend:item:" + storedKey,
                                 () -> onRecommend.accept(SimulationAssistTarget.item(storedKey)));
@@ -153,7 +154,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         ModifierNotice.Summary modifiers = currentModifierNotices();
         return switch (cell.content()) {
             case GridItem item -> {
-                if (item.unlocked() && !item.adjustmentHints().isEmpty()
+                if (recommendable(item)
                         && recommendationBounds(cell).contains(x, y)) {
                     Component name = item.displayName() != null ? item.displayName() : stack.getHoverName();
                     yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRecommendRich(name));
@@ -204,9 +205,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 pageContents.addAll(group.members().subList(from, to));
             }
         } else {
-            List<GridContent> allContents = new ArrayList<>(groupView);
+            List<GridContent> allContents = new ArrayList<>();
+            groupView.stream().filter(group -> !unknownSource(group)).forEach(allContents::add);
             allContents.addAll(childTables);
             allContents.addAll(directItems);
+            groupView.stream().filter(ItemGridPanel::unknownSource).forEach(allContents::add);
             int from = getPage() * JournalLayout.GRID_ITEMS_PER_PAGE;
             int to = Math.min(allContents.size(), from + JournalLayout.GRID_ITEMS_PER_PAGE);
             pageContents.addAll(allContents.subList(from, to));
@@ -216,6 +219,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             cells.add(new GridCell(index, cellBounds(index), pageContents.get(index)));
         }
         visibleCells = List.copyOf(cells);
+    }
+
+    private static boolean unknownSource(GridGroup group) {
+        return group.id().kind() == GroupKind.SOURCE && group.probability() instanceof Probability.Unknown unknown
+                && unknown.reason() != UnknownReason.NOT_SIMULATED;
     }
 
     private UiRect cellBounds(int index) {
@@ -514,13 +522,16 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             guiGraphics.drawString(font, progress, cellX + (cellW - progressWidth) / 2,
                     cellY + PROB_Y_OFFSET, TAG_GROUP_TEXT_COLOR, false);
         } else {
-            PanelTextMetrics.Measured evidence = this.metrics.measure(probabilityText(group, probability), font);
+            String label = unknownSource(group) ? Component.translatable(
+                    "screen.unsuspiciousblock.archaeology_journal.probability_unknown_group").getString()
+                    : probabilityText(group, probability);
+            PanelTextMetrics.Measured evidence = this.metrics.measure(label, font);
             TextScroll.draw(guiGraphics, font, evidence.text(), evidence.width(),
                     cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6, JournalProbability.color(probability),
                     hovered, scrollTicks, true);
         }
 
-        if (!group.hasHighlightedMember()) {
+        if (!group.hasHighlightedMember() || probability instanceof Probability.Excluded) {
             guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, JournalPalette.DIM_MASK);
         }
     }
@@ -555,6 +566,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         TextScroll.draw(guiGraphics, font, probability.text(), probability.width(),
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 JournalProbability.color(child.probability()), hovered, scrollTicks, true);
+        if (child.probability() instanceof Probability.Excluded) {
+            guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, JournalPalette.DIM_MASK);
+        }
     }
 
     private void renderPreviewStacks(GuiGraphics guiGraphics, List<ItemStack> stacks, int centerX, int iconY) {
@@ -664,7 +678,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             UiRenderLayers.draw(guiGraphics, UiRenderLayers.FOREGROUND,
                     () -> guiGraphics.drawString(font, countText, badgeX, badgeY, badgeColor, true));
         }
-        boolean hasRecommendationBadge = !item.adjustmentHints().isEmpty();
+        boolean hasRecommendationBadge = recommendable(item);
         if (hasRecommendationBadge) {
             UiAtlas.icon(UiAtlas.Icon.RECOMMEND)
                     .render(guiGraphics, cellX + cellW - 12, cellY + 2);
@@ -689,7 +703,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 probColor, hovered, scrollTicks, true);
 
         // 搜索不匹配：覆盖暖棕半透明遮罩降低视觉权重
-        if (!item.highlighted()) {
+        if (!item.highlighted() || item.probability() instanceof Probability.Excluded) {
             guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, JournalPalette.DIM_MASK);
         }
     }
@@ -700,6 +714,10 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         if (count < 1_000_000) return formatOneDecimal(count / 1000.0) + "K";
         if (count < 1_000_000_000) return formatOneDecimal(count / 1_000_000.0) + "M";
         return formatOneDecimal(count / 1_000_000_000.0) + "B";
+    }
+
+    private static boolean recommendable(GridItem item) {
+        return item.unlocked() && (!item.adjustmentHints().isEmpty() || item.probability() instanceof Probability.Excluded);
     }
 
     private static int luckBadgeX(int cellX, int cellWidth, boolean hasRecommendationBadge) {

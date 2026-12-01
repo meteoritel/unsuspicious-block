@@ -52,9 +52,9 @@ The catalog supports continuous scrolling, `WASD` / arrow-key navigation, `Shift
 
 Many drops depend on biomes, weather, open water, tool enchantments, or luck. Use the **Scenarios** bar above the item grid to test your actual setup:
 
-- **Combine World Conditions**: Click the scenario selector to check conditions together (such as biome, rain, or open water).
+- **Choose conditions and sources.** Open the scenario selector to choose conditions such as biome, weather, or open water. Set assumptions such as explorer-map search success to true, false, or unspecified. Toggle a mod to compare the journal's odds with its rules excluded. Turning it on restores its saved choices.
 - **Adjust Tool, Enchantments, and Luck**: Click **Params…** to choose a tool, set enchantment levels, and adjust luck (`-5` to `10`), or click **Sync self** to auto-fill your current location, weather, held tool, enchantments, and luck.
-- **Calculate**: Click **Run** to evaluate the current rules on the server. The cached result can be an exact value, a range, a sample estimate, or an explanation of what is unknown.
+- **Calculate.** Click **Run** to evaluate the odds for the current scenario. The journal shows an exact value whenever it can calculate one, and a range when a known random mechanic yields only bounds. The tooltip explains missing assumptions, sample estimates, and reference odds.
 - **Condition Tree & Recommended Setup**: Expand the **Condition tree** (including a zoomable, draggable lightbox view) to inspect branch status, or request a **Recommended setup** for a discovered item or branch to see what conditions and loadout will unlock it.
 
 ## Logs and Coordinates

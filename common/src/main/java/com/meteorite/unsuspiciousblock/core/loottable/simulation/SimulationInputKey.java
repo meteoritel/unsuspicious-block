@@ -30,21 +30,20 @@ public final class SimulationInputKey {
     }
 
     /** 生成规范化的场景段标识（{@code baseline} 或 {@code cond:<16位hex>}）。 */
-    public static String scenarioSegment(List<String> enabledConditions) {
-        List<String> canonical = SimulationInput.canonicalize(enabledConditions);
-        if (canonical.isEmpty()) {
-            return SimulationScenarioPlanner.BASELINE_SCENARIO_KEY;
-        }
-        return CONDITION_KEY_PREFIX + shortSha256(String.join(",", canonical));
+    static String scenarioSegment(List<String> enabledConditions, List<String> disabledMods) {
+        String conditions = enabledConditions.isEmpty() ? SimulationScenarioPlanner.BASELINE_SCENARIO_KEY
+                : CONDITION_KEY_PREFIX + shortSha256(String.join(",", enabledConditions));
+        return disabledMods.isEmpty() ? conditions
+                : conditions + "+mods_off:" + shortSha256(String.join(",", disabledMods));
     }
 
     /** 生成完整规范缓存键。 */
-    public static String of(List<String> enabledConditions, ScenarioParams params) {
-        return ofScenarioSegment(scenarioSegment(enabledConditions), params);
+    public static String of(SimulationInput input) {
+        return ofScenarioSegment(input.scenarioKey(), input.params());
     }
 
     /** 根据已算好的场景段标识与参数生成完整规范键。 */
-    public static String ofScenarioSegment(String scenarioSegment, ScenarioParams params) {
+    private static String ofScenarioSegment(String scenarioSegment, ScenarioParams params) {
         StringBuilder builder = new StringBuilder(96);
         builder.append("scenario=").append(scenarioSegment);
         builder.append(FIELD_SEPARATOR).append("luck=")

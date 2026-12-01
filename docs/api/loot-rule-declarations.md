@@ -36,7 +36,7 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 | `branches[].items.from_codec_item_list` | 该路径的封闭候选产物列表，使用注册物品 ID。 |
 | `branches[].location_structures` | `from_codec_id_list` 绑定结构 ID 或 `#namespace:tag`。 `when_absent` 可为缺省字段提供显式列表。匹配使用结构部件。 |
 | `branches[].probability` | `mode` 使用 `world_fact`。 `upper_bound_from_codec` 表示已知的 `LootContext.nextFloat()` 触发率上界。 `seed_threshold_from_codec` 表示地点种子门槛，零值排除该分支。 |
-| `branches[].world_conditions` | `key` 指向玩家可读文案。可用 `threshold_from_codec` 绑定格式化的门槛值。 |
+| `branches[].world_conditions` | `key` 指向玩家可读文案。`threshold_from_codec` 可绑定格式化门槛。设置 `assumption: true` 将该事实签发为场景三态选项，默认未指定。设为成立时仍执行声明的概率门槛，设为不成立时排除该分支。缺省 `assumption` 时该行提供说明。 |
 | `branches[].counts_for_completion` | 默认 `true`。设为 `false` 后，掉落仍可显示、搜索、解锁并记日志。该签名具备其他常规路径时仍计入完成度。 |
 
 分支按 JSON 顺序判定表范围和地点条件。前一分支先取得执行资格时，后一分支保持排除，哪怕前一分支的随机门槛未通过。白名单应覆盖该路径的全部新增产物，替换还要求实际列表操作与声明一致。Codec 类型、字段或注册值绑定失败时，整条 GLM 交回常规捕获。

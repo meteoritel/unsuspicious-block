@@ -11,15 +11,17 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.UnaryOperator;
 
 /** 已绑定场景的概率规则。抽取时只操作隔离的物品副本。 */
 record LootProgram(Table root, List<Modifier> modifiers) {
+    @SuppressWarnings("deprecation")
     static ItemStack copyForFunction(ItemStack stack) {
         if (!stack.isEmpty()) return stack.copy();
         if (stack == ItemStack.EMPTY) return new ItemStack(Items.AIR, 0);
         // 计数归零后，下一条 set_count 仍可恢复同一物品及其组件。
-        return new ItemStack(stack.item.builtInRegistryHolder(), 0, stack.components.asPatch());
+        return new ItemStack(Objects.requireNonNull(stack.item).builtInRegistryHolder(), 0, stack.components.asPatch());
     }
 
     record Table(List<Pool> pools, List<Function> functions) {
@@ -40,12 +42,12 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         Gate and(Gate other) {
             if (chance == 0 || other.chance == 0) return NEVER;
             double upper = known() && other.known() ? chance * other.chance : Math.min(chance, other.chance);
-            return new Gate(upper, reason == null ? other.reason : reason);
+            return new Gate(upper, UnknownReason.limitingCause(reason, other.reason));
         }
 
         Gate or(Gate other) {
             if (equals(ALWAYS) || other.equals(ALWAYS)) return ALWAYS;
-            if (!known() || !other.known()) return new Gate(1, reason == null ? other.reason : reason);
+            if (!known() || !other.known()) return new Gate(1, UnknownReason.limitingCause(reason, other.reason));
             return probability(LootProbabilityMath.union(chance, other.chance));
         }
 
@@ -76,10 +78,33 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         }
     }
 
-    record Function(Gate gate, List<Outcome> outcomes, boolean worldDependent, Item uncertainReplacement) {
+    record Function(Gate gate, List<Outcome> outcomes,
+                    @Nullable StackOutcomes stackOutcomes, int maximumOutcomes,
+                    @Nullable UnknownReason uncertainty, @Nullable Item uncertainReplacement) {
         Function(Gate gate, List<Outcome> outcomes) {
-            this(gate, outcomes, false, null);
+            this(gate, outcomes, null, outcomes.size(), null, null);
         }
+
+        static Function dynamic(Gate gate, int maximumOutcomes, StackOutcomes outcomes) {
+            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null);
+        }
+
+        static Function uncertain(Gate gate, @Nullable Item replacement) {
+            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement);
+        }
+
+        static Function levelEnchantments(Gate gate, StackOutcomes outcomes, UnknownReason reason) {
+            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK);
+        }
+
+        List<Outcome> outcomes(ItemStack stack) {
+            return stackOutcomes == null ? outcomes : stackOutcomes.resolve(stack);
+        }
+    }
+
+    @FunctionalInterface
+    interface StackOutcomes {
+        List<Outcome> resolve(ItemStack stack);
     }
 
     record Outcome(double chance, UnaryOperator<ItemStack> transform, CountEffect count) {
@@ -90,7 +115,7 @@ record LootProgram(Table root, List<Modifier> modifiers) {
 
     record CountEffect(boolean add, int value) {
         int upperBound(int incoming) {
-            return (int) Math.clamp((add ? (long) incoming : 0) + (add ? Math.max(value, 0) : value),
+            return Math.clamp((add ? (long) incoming : 0) + (add ? Math.max(value, 0) : value),
                     0, Integer.MAX_VALUE);
         }
     }

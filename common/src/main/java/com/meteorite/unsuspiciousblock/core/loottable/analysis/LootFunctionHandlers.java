@@ -23,6 +23,7 @@ import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
+import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
 import net.minecraft.world.level.storage.loot.functions.SetComponentsFunction;
 import net.minecraft.world.level.storage.loot.functions.SetCustomDataFunction;
 import net.minecraft.world.level.storage.loot.functions.SetCustomModelDataFunction;
@@ -1351,7 +1352,9 @@ public final class LootFunctionHandlers {
                     ? hint("exploration_map", LootReadableFormat.explorationMapDestination(destination))
                     : hint("exploration_map_default");
             return FunctionSemantics.contextual(info(typeId(function, "exploration_map"), description, FunctionEffectKind.COMPONENT,
-                    "destination", destination != null ? destination.toString() : "default"));
+                    "destination", destination != null ? destination.toString() : "default")
+                    .withMetadata(ExplorationMapAssumption.METADATA_KEY,
+                            ExplorationMapAssumption.identity((ExplorationMapFunction) function, source).key()));
         }
 
     }

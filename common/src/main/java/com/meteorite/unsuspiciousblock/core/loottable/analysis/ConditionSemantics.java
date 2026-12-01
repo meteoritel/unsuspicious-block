@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,28 @@ public sealed interface ConditionSemantics {
     /**
      * 环境真值由签发条件身份和输入中的勾选集合决定。
      */
-    record Controlled(boolean explicit) implements ConditionSemantics {
+    record Controlled(Control mode) implements ConditionSemantics {
+        public enum Control { ENVIRONMENT, LOCATION, HYPOTHETICAL, PLAYER_CONTEXT }
+
+        public Controlled(boolean explicit) {
+            this(explicit ? Control.LOCATION : Control.ENVIRONMENT);
+        }
+
+        /** 需要正反两种覆盖的条件。 */
+        public boolean explicit() {
+            return mode != Control.ENVIRONMENT;
+        }
+
+        /** 读取场景覆盖，未指定的世界事实保持未知。 */
+        public @Nullable Boolean outcome(boolean positive, boolean negative) {
+            if (positive) return true;
+            if (negative) return false;
+            return switch (mode) {
+                case ENVIRONMENT -> Boolean.FALSE;
+                case PLAYER_CONTEXT -> Boolean.TRUE;
+                case LOCATION, HYPOTHETICAL -> null;
+            };
+        }
     }
 
     /**

@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -51,11 +52,12 @@ public final class JournalProbability {
         return switch (probability) {
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
             case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
-            case Probability.Baseline baseline -> Component.literal(baselineNumeric(baseline));
+            case Probability.Baseline baseline -> text("probability_baseline_value", baselineNumeric(baseline));
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
             case Probability.Unknown ignored -> text("probability_question");
+            case Probability.Excluded ignored -> text("simulation.scope.excluded_card");
             case Probability.NeedsCondition needed -> text(ProbabilityFormat.hasUnresolvedConditions(needed.hints())
                     ? "probability_unresolved_condition" : "probability_needs_condition");
         };
@@ -66,11 +68,13 @@ public final class JournalProbability {
         return switch (probability) {
             case Probability.Exact ignored -> JournalTextColors.PROB_DEFAULT;
             case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
-            case Probability.Baseline ignored -> JournalTextColors.PROB_BASELINE;
+            case Probability.Baseline baseline -> baseline.referenceReason() == null
+                    ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_RUNTIME;
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? JournalTextColors.PROB_UNKNOWN
                     : JournalTextColors.PROB_PROBABILISTIC;
             case Probability.Unknown ignored -> JournalTextColors.PROB_UNKNOWN;
+            case Probability.Excluded ignored -> JournalTextColors.PROB_UNKNOWN;
             case Probability.NeedsCondition ignored -> JournalTextColors.PROB_UNKNOWN;
         };
     }
@@ -80,12 +84,14 @@ public final class JournalProbability {
         return switch (probability) {
             case Probability.Exact ignored -> card(probability).copy().withStyle(TooltipBuilder.TITLE);
             case Probability.Interval ignored -> card(probability).copy().withStyle(TooltipBuilder.NAME);
-            case Probability.Baseline baseline -> Component.literal(baselineNumeric(baseline))
-                    .withStyle(TooltipBuilder.ACCENT);
+            case Probability.Baseline baseline -> card(baseline).copy()
+                    .withStyle(TooltipBuilder.ACCENT)
+                    .withStyle(style -> style.withItalic(baseline.referenceReason() != null));
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
                     : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
             case Probability.Unknown ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
+            case Probability.Excluded ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
             case Probability.NeedsCondition ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
         };
     }
@@ -99,21 +105,24 @@ public final class JournalProbability {
             case Probability.Exact ignored -> {
             }
             case Probability.Interval interval -> {
-                if (interval.reason() == UnknownReason.WORLD_FACT) {
-                    spec.line(playerReason(interval.reason()), TooltipBuilder.HINT);
-                } else if (advanced) {
-                    spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
-                }
+                spec.line(playerReason(interval.reason()), TooltipBuilder.HINT);
+                if (advanced) spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
             }
             case Probability.Baseline baseline -> {
-                Component sources = formatNoticeSources(modifiers);
+                if (baseline.referenceReason() != null) {
+                    spec.line(playerReason(baseline.referenceReason()), TooltipBuilder.HINT);
+                }
+                Component sources = formatExcludedSources(baseline, modifiers);
                 if (sources != null) {
                     spec.line(text("probability_baseline_hint_mods", sources), TooltipBuilder.LABEL);
                 } else {
                     spec.line(text("probability_baseline_hint"), TooltipBuilder.LABEL);
                 }
                 spec.line(text("probability_baseline_hint_see_scenarios"), TooltipBuilder.HINT);
-                if (advanced) spec.line(advancedReason(baseline.reason()), TooltipBuilder.HINT);
+                if (advanced) {
+                    spec.line(advancedReason(baseline.reason()), TooltipBuilder.HINT);
+                    for (var id : baseline.excludedRules()) spec.line(Component.literal(id.toString()), TooltipBuilder.HINT);
+                }
             }
             case Probability.Sampled sampled -> {
                 if (sampled.hits() == 0) {
@@ -126,6 +135,7 @@ public final class JournalProbability {
             case Probability.Unknown unknown ->
                     spec.line(advanced ? advancedReason(unknown.reason()) : playerReason(unknown.reason()),
                             TooltipBuilder.HINT);
+            case Probability.Excluded ignored -> spec.line(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT);
             case Probability.NeedsCondition ignored -> {
             }
         }
@@ -137,16 +147,15 @@ public final class JournalProbability {
                 : range(baseline.lower(), baseline.upper());
     }
 
-    private static @Nullable Component formatNoticeSources(@Nullable ModifierNotice.Summary modifiers) {
-        if (modifiers == null || modifiers.notices().isEmpty()) {
-            return null;
-        }
+    private static @Nullable Component formatExcludedSources(Probability.Baseline baseline,
+                                                              @Nullable ModifierNotice.Summary modifiers) {
         Set<String> names = new LinkedHashSet<>();
-        for (ModifierNotice notice : modifiers.notices()) {
-            String label = notice.source().getString();
-            if (!label.isBlank()) {
-                names.add(label);
-            }
+        for (var id : baseline.excludedRules()) {
+            var display = modifiers == null ? null : modifiers.notices().stream()
+                    .filter(notice -> notice.id().equals(id)).map(ModifierNotice::source).findFirst().orElse(null);
+            if (display != null) names.add(display.getString());
+            else if (Services.PLATFORM.isModLoaded(id.getNamespace()))
+                names.add(Services.PLATFORM.getModDisplayName(id.getNamespace()));
         }
         if (names.isEmpty()) {
             return null;
@@ -155,7 +164,7 @@ public final class JournalProbability {
         String joined = list.size() <= 2
                 ? String.join(", ", list)
                 : list.get(0) + ", " + list.get(1);
-        return list.size() > 2 || modifiers.omitted() > 0
+        return list.size() > 2
                 ? text("probability_baseline_mods_etc", joined)
                 : Component.literal(joined);
     }
@@ -164,6 +173,9 @@ public final class JournalProbability {
         return text(switch (reason) {
             case NOT_SIMULATED -> "unknown_reason.not_simulated";
             case WORLD_FACT -> "unknown_reason.world_fact";
+            case EXPLORATION_MAP -> "unknown_reason.exploration_map";
+            case ENCHANTMENT_LEVELS -> "unknown_reason.enchantment_levels";
+            case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";
             case UNCOVERED -> "unknown_reason.uncovered";
             case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED ->
                     "unknown_reason.unavailable";
@@ -179,6 +191,9 @@ public final class JournalProbability {
             case UNSUPPORTED_EXECUTION -> "unknown_reason.unsupported_execution";
             case BUDGET_EXHAUSTED -> "unknown_reason.budget_exhausted";
             case WORLD_FACT -> "unknown_reason.world_fact";
+            case EXPLORATION_MAP -> "unknown_reason.exploration_map";
+            case ENCHANTMENT_LEVELS -> "unknown_reason.enchantment_levels";
+            case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";
         });
     }
 

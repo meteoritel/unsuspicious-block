@@ -3,16 +3,19 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ExplorationMapAssumption;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTypeDescriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.mojang.logging.LogUtils;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
@@ -56,26 +59,24 @@ public final class SimulationScenarioPlanner {
     /**
      * 条件提取结果。
      *
-     * @param conditions      该表子树中去重保序的原子可勾选环境条件
+     * @param controls        该表子树中可控制的条件与模组
      * @param budgetExhausted 语义分析不完整或超出节点/数量预算；服务端应停用该表数值模拟
      */
-    public record ConditionPlan(List<ConditionOption> conditions, boolean budgetExhausted) {
-        public ConditionPlan {
-            conditions = List.copyOf(conditions);
-        }
-    }
+    public record ConditionPlan(ScenarioControls controls, boolean budgetExhausted) {}
 
     /**
      * 线性扫描整张表的获取路径、函数条件与子表入口条件，提取所有可勾选原子环境条件。
      */
-    public static ConditionPlan planConditions(ResourceLocation tableId, TableDefinition table) {
-        Map<String, ConditionOption> collected = new LinkedHashMap<>();
+    public static ConditionPlan planConditions(ResourceLocation tableId, ExpandedTable table, LootRuleSet rules) {
+        Map<String, OwnedCondition> collected = new LinkedHashMap<>();
+        Map<String, Component> mods = new LinkedHashMap<>();
         NodeBudget budget = new NodeBudget();
 
-        for (ItemDefinition item : table.items()) {
+        for (ItemDefinition item : table.planning().items()) {
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
-                collectConditions(path.allConditions(), collected, budget);
-                collectFunctions(path.functions(), collected, budget);
+                String owner = owner(path.modifierSource());
+                collectConditions(path.allConditions(), owner, collected, budget);
+                collectFunctions(path.functions(), owner, collected, budget);
                 if (budget.exhausted) {
                     break;
                 }
@@ -85,48 +86,56 @@ public final class SimulationScenarioPlanner {
             }
         }
         if (!budget.exhausted) {
-            for (ChildTableProbability child : table.childTableProbabilities()) {
-                collectConditions(child.conditions(), collected, budget);
+            for (var child : table.entrances()) {
+                collectConditions(child.conditions(), owner(child.modifierSource()), collected, budget);
                 if (budget.exhausted) {
                     break;
                 }
             }
         }
-        if (!budget.exhausted) {
-            for (var notice : table.modifierNotices().notices()) {
-                collectConditions(notice.conditions(), collected, budget);
-                if (budget.exhausted) break;
-            }
+        for (var entry : rules.scenarioConditions(tableId).entrySet()) {
+            if (!entry.getKey().equals(ConditionOption.TABLE))
+                mods.put(entry.getKey(), rules.scenarioSourceName(entry.getKey()));
+            collectConditions(entry.getValue(), entry.getKey(), collected, budget);
         }
-        if (collected.size() > MAX_CONDITIONS) {
+        if (collected.size() > MAX_CONDITIONS || mods.size() > ScenarioControls.MAX_MODS) {
             budget.exhausted = true;
         }
         if (budget.exhausted && WARNED_BUDGET_TABLES.add(tableId)) {
             LOGGER.warn("战利品表 {} 的条件分析超出预算（节点上限 {}，条件上限 {}）或函数语义不完整；该表将停止数值模拟",
                     tableId, EXPANSION_NODE_BUDGET, MAX_CONDITIONS);
         }
-        List<ConditionOption> result = collected.size() > MAX_CONDITIONS
-                ? List.copyOf(new ArrayList<>(collected.values()).subList(0, MAX_CONDITIONS))
-                : List.copyOf(collected.values());
-        return new ConditionPlan(result, budget.exhausted);
+        List<ConditionOption> result = collected.entrySet().stream().limit(MAX_CONDITIONS)
+                .map(entry -> new ConditionOption(entry.getKey(), entry.getValue().condition(), entry.getValue().owners()))
+                .toList();
+        return new ConditionPlan(new ScenarioControls(result, mods.size() <= ScenarioControls.MAX_MODS ? mods : Map.of()),
+                budget.exhausted);
     }
+
+    private static String owner(@Nullable String source) {
+        return source == null ? ConditionOption.TABLE : source;
+    }
+
+    private record OwnedCondition(LootConditionInfo condition, Set<String> owners) {}
 
     /**
      * 根据已校验的条件勾选集合，即时构建供模拟器使用的 {@link SimulationScenario}。
      */
-    public static SimulationScenario buildScenario(String scenarioKey,
-                                                   List<String> enabledConditions,
+    public static SimulationScenario buildScenario(SimulationInput input,
                                                    List<ConditionOption> issuedConditions,
                                                    TableDefinition table,
                                                    SimulationProfile baseProfile) {
-        Set<String> enabledSet = Set.copyOf(enabledConditions);
+        Set<String> enabledSet = Set.copyOf(input.enabledConditions());
         Map<ConditionIdentity, Boolean> outcomes = new LinkedHashMap<>(issuedConditions.size());
         List<LootConditionInfo> assumptions = new ArrayList<>();
         for (ConditionOption option : issuedConditions) {
+            if (!option.active(input.disabledMods())) continue;
             boolean enabled = enabledSet.contains(option.id());
-            if (option.condition().semantics() instanceof ConditionSemantics.Controlled controlled && controlled.explicit()) {
-                if (enabled) outcomes.put(option.condition().identity(), !option.inverted());
-            } else outcomes.put(option.condition().identity(), enabled);
+            if (!option.inverted()) {
+                var controlled = (ConditionSemantics.Controlled) option.condition().semantics();
+                Boolean outcome = controlled.outcome(enabled, enabledSet.contains(ConditionOption.negativeId(option.id())));
+                if (outcome != null) outcomes.put(option.condition().identity(), outcome);
+            }
             if (enabled) {
                 assumptions.add(option.condition());
             }
@@ -146,6 +155,7 @@ public final class SimulationScenarioPlanner {
                 if (path.sourceChildTable() != null) {
                     childrenWithStaticPath.add(path.sourceChildTable());
                 }
+                if (!path.active(input.disabledMods())) continue;
                 if (ScenarioConditionEvaluator.areScenarioConditionsSatisfied(path.allConditions(), enabledSet)) {
                     applicableSignatures.add(storedKey);
                     if (path.sourceChildTable() != null) {
@@ -160,16 +170,16 @@ public final class SimulationScenarioPlanner {
             }
         }
         return new SimulationScenario(
-                scenarioKey,
+                input.scenarioKey(),
                 baseProfile.withConditionOutcomes(outcomes, Map.of()),
                 assumptions,
                 applicableSignatures,
                 applicableChildren,
-                enabledSet.isEmpty());
+                input.isBaseline());
     }
 
-    private static void collectConditions(List<LootConditionInfo> conditions,
-                                          Map<String, ConditionOption> collected,
+    private static void collectConditions(List<LootConditionInfo> conditions, String owner,
+                                          Map<String, OwnedCondition> collected,
                                           NodeBudget budget) {
         for (LootConditionInfo condition : conditions) {
             if (budget.exhausted) {
@@ -182,7 +192,7 @@ public final class SimulationScenarioPlanner {
                 if (ConditionTree.kind(node) != ConditionTree.Kind.LEAF) {
                     return;
                 }
-                if (!isScenarioControlled(node.conditionType())) {
+                if (!(node.semantics() instanceof ConditionSemantics.Controlled controlled)) {
                     return;
                 }
                 if (!ConditionIdentity.isStable(node)) {
@@ -190,17 +200,17 @@ public final class SimulationScenarioPlanner {
                     return;
                 }
                 String key = ConditionIdentity.of(node).key();
-                collected.putIfAbsent(key, new ConditionOption(key, node));
-                if (node.semantics() instanceof ConditionSemantics.Controlled controlled && controlled.explicit()) {
+                collected.computeIfAbsent(key, ignored -> new OwnedCondition(node, new LinkedHashSet<>())).owners().add(owner);
+                if (controlled.explicit()) {
                     String outside = ConditionOption.negativeId(key);
-                    collected.putIfAbsent(outside, new ConditionOption(outside, node));
+                    collected.computeIfAbsent(outside, ignored -> new OwnedCondition(node, new LinkedHashSet<>())).owners().add(owner);
                 }
             });
         }
     }
 
-    private static void collectFunctions(List<LootFunctionInfo> functions,
-                                         Map<String, ConditionOption> collected,
+    private static void collectFunctions(List<LootFunctionInfo> functions, String owner,
+                                         Map<String, OwnedCondition> collected,
                                          NodeBudget budget) {
         for (LootFunctionInfo function : functions) {
             if (budget.exhausted || budget.exceedsNodeBudget()) {
@@ -210,8 +220,10 @@ public final class SimulationScenarioPlanner {
                 budget.exhausted = true;
                 return;
             }
-            collectConditions(function.conditions(), collected, budget);
-            collectFunctions(function.children(), collected, budget);
+            collectConditions(function.conditions(), owner, collected, budget);
+            var premise = ExplorationMapAssumption.condition(function);
+            if (premise != null) collectConditions(List.of(premise), owner, collected, budget);
+            collectFunctions(function.children(), owner, collected, budget);
         }
     }
 

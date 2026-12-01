@@ -71,15 +71,15 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 
 ## 3. 概率模拟：引擎与条件规划
 
-模拟以 `SimulationInput`（已勾选原子条件 ID 列表 `enabledConditions` + `ScenarioParams`）作为输入身份。其中场景段身份使用稳定键：未勾选任何条件时固定为 `baseline`；勾选至少一项原子条件时对规范去重排序后的条件 ID 列表取 SHA-256 前 16 位 hex，记为 `cond:<16位hex>`。缓存键格式化为如下形式：
+一次求值使用一个有效 `SimulationInput`，由原子条件 ID、排除的模组命名空间和 `ScenarioParams` 组成。`ScenarioControls` 校验签发的条件和模组，剔除停用来源的独占条件，并折叠与默认值相同的明确选择。条件为空时场景键使用 `baseline`，有条件时使用 `cond:<摘要>`。排除任一来源时在场景键加 `+mods_off:<摘要>`。各摘要取对应规范排序列表的 SHA-256 前 16 个十六进制字符。
 
 ```text
-scenario=baseline|luck=0.00|tool=minecraft:diamond_pickaxe|ench=|n=10000
+scenario=baseline|luck=0.00|tool=minecraft:diamond_pickaxe|ench=
 ```
 
 ### 3.1 概率求值引擎 (`LootProbabilitySimulator`)
 
-`LootProbabilitySimulationJob` 从已加载的表和平台修改器捕获规则。Fabric 使用加载期修改后的表以及考古替换规则。NeoForge 适配器按运行时顺序捕获已启用的修改器。子表调用保留 raw 语义，内置追加执行功能旗标筛选与分栈。
+`LootProbabilitySimulationJob` 从已加载的表和平台修改器捕获规则。Fabric 使用加载期修改后的表以及考古替换规则。NeoForge 适配器按运行时顺序捕获已启用的修改器。`LootRuleSet` 按实际命中表签发可独立排除的外部来源，编译器依该表的有效选择筛选根表修改器。Fabric 加载事件写入的池随生效表求值。子表调用保留 raw 语义，内置追加执行功能旗标筛选与分栈。
 
 ```mermaid
 flowchart TD
@@ -93,7 +93,7 @@ flowchart TD
 
 池内以本轮通过条件的候选总权重为分母。独立重复抽取与多个池使用未命中概率递推。签名匹配、组内去重与分组联合命中均从最终物品计算。保留子表入口统计通过物理调用路径抵达该入口并产生非空结果的机会，独立子表页使用自身场景。
 
-探索地图根据结构事实产生具名空白地图或已填充地图。事实尚未确定时，物品概率保留区间。概率任务处理虚拟产物，真实结构查找、地图编号与地形预览留在玩法路径。可达的未建模操作使受影响的结果保持未知。
+探险地图可为目标结构设置搜索成功或失败的假设。搜索在代表宿主可用且前提未指定时，受影响的地图签名保留未知，并记录结构事实缺口。概率任务处理虚拟产物，真实结构查找、地图编号与地形预览留在玩法路径。已知随机分布按质量求和发布单点，确认有随机抽取且仅能界定其分布时才发布区间。
 
 ### 3.2 条件组合模型与按需规划 (`SimulationScenarioPlanner`)
 
@@ -111,9 +111,9 @@ flowchart TD
 | 含结构部件的 `location_check` | 可选择位于部件内或外。两项均空时保留未知。读取当前位置使用已加载区块和结构起始区块。 |
 
 - **环境候选投影**：`buildScenario` 为签发的环境条件建立真值。纯求值另从生效规则和代表宿主读取工具、随机门槛与配置条件。
-- **原子提取与身份**：`planConditions` 沿获取路径、函数条件和子表入口提取去重保序选项，整表共享节点与条件数量预算。预算耗尽或分析不完整时停用该表数值模拟并保留静态条目。`ConditionIdentity` 用注册表上下文编码并排序 JSON 键，签发选项只采用稳定身份。
+- **原子提取与身份**。`planConditions` 沿获取路径、函数条件、子表入口和适用修改器提取选项，整表共享分析预算。`ConditionIdentity` 使用注册表上下文和规范 JSON 签发稳定 ID。同一条件合并各来源归属，任一归属活跃时继续参与计算。假设前提默认未指定，可设为成立或不成立。
 - **分支范围与路径见证**：`ScenarioBranchCatalog.Plan` 同源派生展示分支和完整候选。展示同义去重合并候选集合，原始 `sourceKey` 区分同名注入来源；`CatalogGeneration` 保存本代索引。`BRANCH` 只搜索该引用的集合，`ITEM / CHILD_TABLE` 可选目标的任意候选。空子表入口保留入口条件；纯运行时观测分支没有可规划路径，tag 分支保留目标级候选并说明分支推荐能力。成功返回分支、实际目标、物品签名与 pathId；引用在 generation/hash 所属内容版本内有效。
-- **结构化有界搜索**：`RecommendationSolver` 先检查范围内是否已有路径支持当前完整输入，再沿 `ALL / ANY / NOT` 惰性生成需求。AND 合并时剔除同 identity 的真假冲突，OR 保留替代项，未涉及的勾选和附魔沿用当前值。工具与附魔仅搜索需求引用的维度，等级取当前值及语义变化点；wildcard 在已签发附魔域内构造候选，求值仍读取默认工具实际组件。幸运按真实 `LuckSpec` 公式在合法网格查找，动态 provider 保留未知。候选经约束目录及完整树回验，执行尝试与时间预算由求解器统一管理。
+- **结构化有界搜索**。`RecommendationSolver` 先检查当前有效输入和活跃路径，再搜索同范围内需要启用来源的路径。沿 `ALL / ANY / NOT` 惰性生成需求，AND 排除真假冲突，OR 保留替代项。工具、附魔和幸运只搜索需求引用的维度，并按完整条件树和 `LuckSpec` 回验候选。
 
 搜索终态为 `FOUND`、`NO_CANDIDATE`、`UNSUPPORTED`、`BUDGET_EXHAUSTED`；未知诊断保留条件身份或幸运原因。推荐只提供可核对的输入见证，实际掉落与数值概率由显式模拟产生。
 
@@ -134,7 +134,7 @@ flowchart TD
 
 固定权重池直接汇总产出观测。组合条目先按原版控制流计算候选分支的权重与产出质量。随机候选池对前缀总权重传播概率，再反向求各状态的期望权重倒数，得到各分支的选择质量并合入物品、入口及分组事件。同一候选的所有观测共用选择质量。状态转移和合并仍受单池预算约束。无法解释或超预算的规则保留可证区间或原因，可纯执行时以完整有界批次补充抽样证据。
 
-NeoForge 修改器沿生效顺序应用。支持追加、替换、raw 子表非空才替换和分栈子表追加。钓鱼的泥地打捞用新建上下文执行 raw 子表，子表的查询 ID 条件读取 NeoForge 初始 ID。支持的配置条件从生效实例读取，场景说明与概率共用采集到的值。 [平台接线](../subsystems/loottable.md#6-战利品注入与自定义条件)
+NeoForge 修改器沿生效顺序应用。支持追加、替换、raw 子表非空才替换和分栈子表追加。钓鱼的泥地打捞用新建上下文执行 raw 子表，子表的查询 ID 条件读取 NeoForge 初始 ID。支持的配置条件从生效实例及同代码来源的静态配置读取。配置表达式按原版浮点运算求值，`nextFloat()` 和 `nextDouble()` 比较使用各自的离散取值域。条件说明、概率和表哈希共用捕获到的结果。 [平台接线](../subsystems/loottable.md#6-战利品注入与自定义条件)
 
 每次上下文随机读取有自己的离散取值域。同一值的多个比较逐步缩小同一个域，独立读取分别计算。已知种子创建的局部 `java.util.Random` 按代码顺序执行，门槛后的有界索引继续使用同一实例。精确求值合计互斥路径，抽样在同一修改器的可达路径间按概率选择一次。未知追加保留已有掉落的下界。可能破坏列表的路径按触发上界扣除保守概率质量，独立随机路径按已证质量合成。封闭替换候选可收紧原有产物的上界。当无上界破坏性未知使实际结果落入完整的 `[0,1]` 时，求值器可沿同一顺序略过这些未知路径，计算有用的已知规则基准。后续规则仍读取各自的前序列表。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
@@ -171,7 +171,7 @@ NeoForge 修改器沿生效顺序应用。支持追加、替换、raw 子表非�
 
 ## 6. 约束目录与按需请求链路
 
-[`SimulationConstraintCatalog`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java) 签发原子环境条件、基座工具、被引用附魔最高等级，按完整输入校验而不预先枚举组合。默认工具复用分类 `default_tool`，缺省为空手；工具来自整棵子树的 `match_tool`，标签取代表成员并保留谓词说明。附魔引用覆盖路径和子表入口的冻结语义，工具选项仅承载选择域，当前附魔真值由完整输入解释。
+[`SimulationConstraintCatalog`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java) 签发场景控件、基座工具和被引用附魔的等级范围，按完整输入校验模拟、缓存和辅助请求。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。
 
 ```mermaid
 sequenceDiagram

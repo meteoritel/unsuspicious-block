@@ -54,7 +54,7 @@ public final class SimulationAssistHandler {
                 try {
                     var params = new ScenarioParams(selected.luck(), selected.toolId(),
                             selected.toolEnchantments());
-                    var previous = catalog.resolve(selected.enabledConditions(), params);
+                    var previous = catalog.resolve(selected.enabledConditions(), selected.disabledMods(), params);
                     boolean validTarget = switch (request.target().kind()) {
                         case PLAYER_STATE -> request.target().value().isEmpty();
                         case ITEM ->
@@ -103,7 +103,7 @@ public final class SimulationAssistHandler {
                             found = true;
                             var p = result.params();
                             response = new ScenarioSelection(generation.generation(), table.id(),
-                                    selected.tableHash(), result.enabledConditions(), p.luck(), p.toolId(),
+                                    selected.tableHash(), result.enabledConditions(), result.disabledMods(), p.luck(), p.toolId(),
                                     p.toolEnchantments());
                         }
                     } else {

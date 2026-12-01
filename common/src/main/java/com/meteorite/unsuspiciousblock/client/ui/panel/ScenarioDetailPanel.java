@@ -196,8 +196,10 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     private static int findModifiersOffset(UiDocumentView view) {
-        String heading = ScenarioSession.text("modifiers.heading").getString();
-        int foundScreenY = findHeadingScreenY(view.layoutNodes(), heading);
+        int foundScreenY = findHeadingScreenY(view.layoutNodes(), ScenarioSession.text("scope.heading").getString());
+        if (foundScreenY < 0) {
+            foundScreenY = findHeadingScreenY(view.layoutNodes(), ScenarioSession.text("modifiers.heading").getString());
+        }
         if (foundScreenY < 0) {
             return -1;
         }
@@ -333,8 +335,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
         conditionTree = ScenarioPageBuilder.buildConditions(snapshot, options,
                 () -> JournalClientConnection.scenario().clearNotes(),
-                () -> JournalClientConnection.scenario().select(currentTable, List.of(), params),
+                () -> JournalClientConnection.scenario().clearConditions(currentTable),
                 conditionId -> JournalClientConnection.scenario().toggleCondition(currentTable, conditionId),
+                source -> JournalClientConnection.scenario().toggleMod(currentTable, source),
                 locateTarget);
         conditionView.setContent(conditionTree);
 

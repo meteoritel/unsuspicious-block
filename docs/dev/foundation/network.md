@@ -56,10 +56,10 @@ NeoForge 握手阶段要求服务端具备客户端声明的必需通道；同�
 
 ### 3.1 通用协议原则
 
-- **协议版本与共用编解码器**。目录全量下发与按需结果共用 `CatalogStreamCodec` 和 `CatalogTableDto`。物品路径的内联来源、完成度资格、来源分组概率和表级修改器摘要走同一读模型。线格式调整成套修改读写两端并递增 `ModPayloads.PROTOCOL_VERSION`。
+- **协议版本与共用编解码器**。全量目录和按需结果通过 `CatalogStreamCodec` 传输相同的 `CatalogTableDto`。物品和入口路径携带修改器归属，场景选项携带条件归属及签发来源，概率证据携带参考基线略过的具体规则。线格式调整时同步修改读写两端、Fabric 受影响的版本化通道和 `ModPayloads.PROTOCOL_VERSION`。
 - **目录快照一致性**：全量目录下发与目录 SHA-256 计算共同消费 `CatalogGeneration.readSnapshot()` 生成的冻结字节流，确保服务端校验与客户端读取同源（构建细节见[笔记目录构建细节](../internals/journal-catalog-build.md)）。
 - **按需概率计算的协议约束**（业务链路见[战利品表系统](../subsystems/loottable.md)）：
-  - **共享选择值**：`ScenarioSelection` 保存原始 generation/hash、表身份、已勾选原子条件与独立参数，模拟、缓存查询和辅助请求各自拥有外层 `requestId`；参数规范化与 `ConditionPlan` / `ConditionOption` 签发校验由服务端受理入口执行；
+  - **共享选择值**。`ScenarioSelection` 携带 generation/hash、表身份、有效原子条件、排除来源和独立参数。服务端按同一份签发域校验并规范化输入。模拟、缓存查询和辅助请求各自携带外层 `requestId`。
   - **测值身份与交互身份分开**：结果按 `generation + tableHash + inputKey` 校验并进入对应输入缓存；有效旧输入结果保留供切换查看，当前选择保持原值。只有种类和 `requestId` 匹配的回执能结束对应等待。Worker 按同代 `(表, 输入)` 去重，每玩家等待关系保存最新票据，重试替换票据且只占一次额度；
   - **受理拒绝与缓存查询**。`ScenarioRequestRejectedPayload` 回显原票据、表及内容身份，并带当前代次和拒绝原因。匹配票据即可结束等待，过期回执仍匹配当前表身份时可以刷新目录。缓存查询返回命中、未命中、忙、过期或输入拒绝。被新票据替换、重复提交或交付时已失权的请求通过客户端超时或连接复位释放等待。
   - **单表回执**：按需结果与输入计算状态单播给等待玩家。查看表时发起的基准请求可加入现有共享任务，其共享提交仍由基准任务负责；

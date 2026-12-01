@@ -162,8 +162,10 @@ final class LootProgramSampler {
         for (var function : functions) {
             charge();
             if (!passes(function.gate())) continue;
-            if (function.worldDependent() || function.outcomes().isEmpty()) throw new Unavailable();
-            stack = choose(function.outcomes(), LootProgram.Outcome::chance).transform().apply(stack);
+            if (function.uncertainty() != null) throw new Unavailable();
+            var outcomes = function.outcomes(stack);
+            charge(outcomes.size());
+            stack = choose(outcomes, LootProgram.Outcome::chance).transform().apply(stack);
         }
         return stack;
     }

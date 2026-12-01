@@ -137,7 +137,7 @@ GUI 覆盖范围 = 屏幕内的 **hover tooltip**（按钮 / 条目 / 帮助等�
 
 浅色羊皮纸（约 `#E8DCBC`）无阴影文字要求至少达到 WCAG AA（≥ 4.5:1）：次要提示与辅助标签统一取 `UiTextScheme.PARCHMENT.label()`（5.03:1），概率语义色与合集绿色已按浅底亮度校准，新增自绘文本需按实际底色核对对比度。
 
-> **概率文字的分工**：浅底羊皮纸网格按概率类型取 `JournalTextColors.PROB_*`（精确值 `PROB_DEFAULT`、抽样估算 `PROB_PROBABILISTIC`、保守区间 `PROB_RUNTIME`、未计入外部未知规则的参考基线 `PROB_BASELINE`），基线卡片直接展示纯数值并以字体语义色区分状态；暗底 Tooltip 走 `JournalProbability.tooltipValue`（精确值取 `TITLE`、区间取 `NAME`、基线取 `ACCENT` 常规直出数值并在后续短行分行说明未计入的模组规则与场景页入口、抽样估算取 `ACCENT + ITALIC`），通过颜色与样式直接区分概率类型而不堆砌冗长单行；**状态词**——`?`、「需要条件」、「未命中」——统一走深暖灰/灰色槽位（网格 `JournalTextColors.PROB_UNKNOWN`，tooltip 里的 `LABEL` 语义），因为此时没有数值色相可表达。状态由服务端派生的 `Probability` 决定，客户端只做这一层映射：不要把浅底 `JournalTextColors` 传进暗底 Tooltip，也不要为「需要条件」补一个数字。
+> **概率文字**。浅底网格从 `JournalTextColors.PROB_*` 取色。单点基线使用 `PROB_BASELINE`，区间基线和普通区间使用 `PROB_RUNTIME`。暗底 Tooltip 由 `JournalProbability.tooltipValue` 赋色，基线数字使用 `ACCENT`，区间基线加斜体。「需要条件」、「已排除」及「未命中」使用状态语义色。概率值与解释规则见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md#11-当前场景的概率)。
 
 ### 8.3 归并与边界规则
 

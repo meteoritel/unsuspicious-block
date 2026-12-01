@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -72,7 +73,14 @@ public final class PlayerStateProbe {
         Set<String> previousEnabled = Set.copyOf(previous.enabledConditions());
         Set<String> desired = new LinkedHashSet<>();
         for (ConditionOption option : catalog.conditions()) {
+            if (!option.active(previous.disabledMods())) continue;
             LootConditionInfo info = option.condition();
+            if (info.semantics() instanceof Controlled controlled
+                    && (controlled.mode() == Controlled.Control.HYPOTHETICAL
+                    || controlled.mode() == Controlled.Control.PLAYER_CONTEXT)) {
+                if (previousEnabled.contains(option.id())) desired.add(option.id());
+                continue;
+            }
             var source = info.source();
             String type = info.conditionType().getPath();
             Boolean value = source instanceof LocationCheck check
@@ -88,7 +96,7 @@ public final class PlayerStateProbe {
             }
         }
         var params = new ScenarioParams(luck, tool, levels);
-        return new Result(catalog.resolve(List.copyOf(desired), params).orElse(previous), List.copyOf(notes));
+        return new Result(catalog.resolve(List.copyOf(desired), previous.disabledMods(), params).orElse(previous), List.copyOf(notes));
     }
 
     private static @Nullable Boolean readCondition(LootConditionInfo info, String type, LootContext context) {

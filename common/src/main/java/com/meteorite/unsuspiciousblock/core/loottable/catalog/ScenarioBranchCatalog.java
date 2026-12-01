@@ -71,13 +71,21 @@ public final class ScenarioBranchCatalog {
                             names.getOrDefault(contribution.source(), contribution.source()), contribution.mode(), contribution.source(), pathId++);
                 }
             if (contribution.childTable() != null && contribution.items().isEmpty()) addPath(grouped, "",
-                    entryPath(contribution.childTable(), contribution.entryConditions()),
+                    entryPath(contribution.childTable(), contribution.entryConditions())
+                            .withModifierSource(CatalogTopology.modifierSource(contribution.source())),
                     names.getOrDefault(contribution.source(), contribution.source()), contribution.mode(), contribution.source(), pathId++);
         }
-        for (var child : (expansion == null ? table : expansion.planning()).childTableProbabilities()) {
+        if (expansion == null) for (var child : table.childTableProbabilities()) {
             if (grouped.keySet().stream().anyMatch(branch -> branch.kind().equals("table")
                     && branch.target().equals(child.tableId().toString()))) continue;
             addPath(grouped, "", entryPath(child.tableId(), child.conditions()), "", "", "", pathId++);
+        }
+        if (expansion != null) for (var child : expansion.entrances()) {
+            String source = child.modifierSource() == null ? "" : child.modifierSource();
+            if (grouped.keySet().stream().anyMatch(branch -> branch.kind().equals("table")
+                    && branch.sourceKey().equals(source) && branch.target().equals(child.id().toString()))) continue;
+            addPath(grouped, "", entryPath(child.id(), child.conditions()).withModifierSource(child.modifierSource()),
+                    names.getOrDefault(source, source), "", source, pathId++);
         }
         for (var item : table.items()) {
             if (item.origins().contains(LootOriginKind.UNKNOWN_RUNTIME)) grouped.putIfAbsent(new ScenarioBranch(
@@ -143,6 +151,9 @@ public final class ScenarioBranchCatalog {
             return true;
         }
         if (condition.semantics() instanceof ConditionSemantics.Chance) {
+            return false;
+        }
+        if (condition.semantics() instanceof ConditionSemantics.Controlled) {
             return false;
         }
         return LootConditionHandlers.descriptor(condition.conditionType()) == null

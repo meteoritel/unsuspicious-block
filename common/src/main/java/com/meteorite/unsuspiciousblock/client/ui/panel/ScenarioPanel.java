@@ -118,10 +118,13 @@ public final class ScenarioPanel implements UiInputContainer {
 
         UiControl scene = place("scene", x, y + 6, width - actionWidth - 2);
         scene.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-        Component summary = ScenarioLabel.selectionSummary(structure.options(), choice.conditions());
+        var effective = structure.options().controls().resolve(choice.conditions(), choice.disabledMods(), choice.params()).orElseThrow();
+        Component summary = ScenarioLabel.selectionSummary(structure.options(), effective.enabledConditions());
+        if (!choice.disabledMods().isEmpty())
+            summary = text("scope.summary", summary, choice.disabledMods().size());
         scene.configure(font, summary, UiTextScheme.PARCHMENT.title(),
                 UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
-                ScenarioLabel.selectionTooltipLines(structure.options(), choice.conditions(), choice.params()),
+                ScenarioLabel.selectionTooltipLines(structure.options(), effective.enabledConditions(), choice.params()),
                 () -> {
                     if (openConditions != null) {
                         openConditions.run();
@@ -131,14 +134,16 @@ public final class ScenarioPanel implements UiInputContainer {
         Status status = presentation.status();
         boolean canCalculate = status.canCalculate();
         boolean ready = status == Status.CACHED;
-        boolean showModifierAction = ready && !modifiers.isEmpty();
+        boolean showModifierAction = ready && (!modifiers.isEmpty() || !structure.options().controls().mods().isEmpty());
 
         UiControl calculate = place("calculate", x + width - actionWidth, y + 6, actionWidth);
         if (showModifierAction) {
             calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
-            calculate.configure(font, text("modifiers.affected_button"),
+            Component scope = choice.disabledMods().isEmpty() ? text("modifiers.affected_button")
+                    : text("scope.excluded_count", choice.disabledMods().size());
+            calculate.configure(font, scope,
                     null, buildModifierTooltipLines(modifiers, advanced), openModifiers);
-            calculate.setAccessibleName(text("modifiers.affected_button"));
+            calculate.setAccessibleName(scope);
             calculate.setEnabled(true);
         } else {
             calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);

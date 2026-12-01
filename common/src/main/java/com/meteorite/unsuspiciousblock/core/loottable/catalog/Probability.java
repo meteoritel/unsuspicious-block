@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
+
 import java.util.List;
 import java.util.Objects;
 
@@ -26,7 +29,8 @@ public sealed interface Probability {
     }
 
     /** 跳过无上界破坏性规则后的数值，实际概率边界仍未知。 */
-    record Baseline(double lower, double upper, UnknownReason reason) implements Evidence {
+    record Baseline(double lower, double upper, UnknownReason reason,
+                    @Nullable UnknownReason referenceReason, List<ResourceLocation> excludedRules) implements Evidence {
         public Baseline {
             requireFraction(lower);
             requireFraction(upper);
@@ -34,6 +38,12 @@ public sealed interface Probability {
                 throw new IllegalArgumentException("无效的基准概率");
             }
             Objects.requireNonNull(reason);
+            excludedRules = List.copyOf(excludedRules);
+        }
+
+        /** 构造仅携带数值与未知原因的参考基线。 */
+        public Baseline(double lower, double upper, UnknownReason reason) {
+            this(lower, upper, reason, lower == upper ? null : reason, List.of());
         }
     }
 
@@ -64,6 +74,9 @@ public sealed interface Probability {
         }
     }
 
+    /** 从当前计算口径排除的已知来源，保留在目录中供对照。 */
+    record Excluded() implements Probability {}
+
     /** 当前目标无可用数值。 */
     static Unknown unknown(UnknownReason reason) {
         return new Unknown(reason);
@@ -88,6 +101,7 @@ public sealed interface Probability {
             case Unknown ignored -> -1;
             case Baseline ignored -> -1;
             case NeedsCondition ignored -> -1;
+            case Excluded ignored -> -1;
         };
     }
 

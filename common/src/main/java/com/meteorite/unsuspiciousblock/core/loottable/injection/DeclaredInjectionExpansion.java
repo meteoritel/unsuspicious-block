@@ -83,13 +83,15 @@ public final class DeclaredInjectionExpansion {
         declarations.forEach((id, rules) -> {
             List<ExpandedContribution> contributions = new ArrayList<>();
             for (DeclaredLootInjection rule : rules) {
+                String source = CatalogTopology.modifierSource(rule.source());
                 List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
                 if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
                         LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
                 ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
                         Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
                 item = withPaths(item, List.of(new LootAcquisitionPath(null, conditions, List.of())
-                        .withInlineSource(CatalogTopology.modifierSource(rule.source()))
+                        .withInlineSource(source)
+                        .withModifierSource(source)
                         .withCompletion(rule.countsForCompletion())));
                 contributions.add(new ExpandedContribution(id, rule.source(), rule.mode(), null,
                         List.of(item), conditions));
@@ -127,11 +129,12 @@ public final class DeclaredInjectionExpansion {
             List<LootConditionInfo> conditions = edge.conditions();
             String source = CatalogTopology.modifierSource(edge.owner());
             if (retained) {
-                retainedEntrances.add(new ChildEntrance(child, conditions, LuckGate.NONE, false));
+                retainedEntrances.add(new ChildEntrance(child, conditions, LuckGate.NONE, false, source));
             } else {
                 for (ChildEntrance entry : entrances.get(child)) {
                     retainedEntrances.add(new ChildEntrance(entry.id(),
-                            CatalogProjection.mergeConditions(conditions, entry.conditions()), entry.luck(), entry.luckAffected()));
+                            CatalogProjection.mergeConditions(conditions, entry.conditions()),
+                            entry.luck(), entry.luckAffected(), source));
                 }
             }
             TableDefinition target = tables.get(child);
@@ -143,7 +146,7 @@ public final class DeclaredInjectionExpansion {
                             path.functionUncertainty(), path.luckAffected(), path.luckGate(),
                             path.luckRequirements(), path.functions(),
                             retained || path.sourceChildTable() != null ? null
-                                    : source != null ? source : path.inlineSource(), path.countsForCompletion())).toList())).toList();
+                                    : source != null ? source : path.inlineSource(), path.countsForCompletion(), source)).toList())).toList();
             result.add(new ExpandedContribution(edge.source(), edge.owner(), edge.mode(),
                     retained ? child : null, items, conditions));
         }

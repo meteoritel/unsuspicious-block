@@ -11,7 +11,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,7 +21,7 @@ import java.util.Set;
  * 被引用附魔上限与抽样次数档位，并在按需请求时校验并即时构造执行场景。
  */
 public record SimulationConstraintCatalog(
-        List<ConditionOption> conditions,
+        ScenarioControls controls,
         boolean scenarioBudgetExhausted,
         List<ToolOption> tools,
         boolean toolSelectionAllowed,
@@ -34,7 +33,6 @@ public record SimulationConstraintCatalog(
     public SimulationConstraintCatalog {
         childEntryLuckGates = childEntryLuckGates == null ? Map.of() : Map.copyOf(childEntryLuckGates);
         luckAffectedChildren = luckAffectedChildren == null ? Set.of() : Set.copyOf(luckAffectedChildren);
-        conditions = List.copyOf(conditions);
         tools = List.copyOf(tools);
         enchantmentMaxLevels = Map.copyOf(enchantmentMaxLevels);
         if (tools.isEmpty()) {
@@ -66,7 +64,7 @@ public record SimulationConstraintCatalog(
                     Component.literal(entry.getValue()));
             tools.add(option);
         }
-        return new SimulationConstraintCatalog(plan.conditions(), plan.budgetExhausted(),
+        return new SimulationConstraintCatalog(plan.controls(), plan.budgetExhausted(),
                 tools, toolSelectionAllowed, enchantmentMaxLevels,
                 childEntryLuckGates, luckAffectedChildren, baseProfile);
     }
@@ -99,20 +97,14 @@ public record SimulationConstraintCatalog(
      * 构建基准执行场景。
      */
     public SimulationScenario baselineScenario(TableDefinition planningTable) {
-        return buildExecutionScenario(List.of(), planningTable);
+        return buildExecutionScenario(baselineInput(), planningTable);
     }
 
     /**
      * 根据校验后的勾选条件列表即时构建模拟执行场景。
      */
-    public SimulationScenario buildExecutionScenario(List<String> enabledConditions, TableDefinition planningTable) {
-        List<String> canonical = SimulationInput.canonicalize(enabledConditions);
-        return SimulationScenarioPlanner.buildScenario(
-                SimulationInputKey.scenarioSegment(canonical),
-                canonical,
-                this.conditions,
-                planningTable,
-                this.baseProfile);
+    public SimulationScenario buildExecutionScenario(SimulationInput input, TableDefinition planningTable) {
+        return SimulationScenarioPlanner.buildScenario(input, conditions(), planningTable, baseProfile);
     }
 
     /**
@@ -148,19 +140,11 @@ public record SimulationConstraintCatalog(
      * 任一项越权或包含未签发条件 ID 时整体拒绝，不做静默修正。
      */
     public Optional<SimulationInput> resolve(List<String> enabledConditions, ScenarioParams params) {
-        if (enabledConditions == null || params == null) {
-            return Optional.empty();
-        }
-        if (enabledConditions.size() > this.conditions.size()) {
-            return Optional.empty();
-        }
-        Set<String> validIds = validConditionIds();
-        Set<String> seen = new LinkedHashSet<>(enabledConditions.size());
-        for (String id : enabledConditions) {
-            if (id == null || !validIds.contains(id) || seen.contains(ConditionOption.oppositeId(id)) || !seen.add(id)) {
-                return Optional.empty();
-            }
-        }
+        return resolve(enabledConditions, List.of(), params);
+    }
+
+    /** 校验签发的所有输入维度并返回有效选择。 */
+    public Optional<SimulationInput> resolve(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params) {
         if (tool(params.toolId()) == null) {
             return Optional.empty();
         }
@@ -170,15 +154,12 @@ public record SimulationConstraintCatalog(
                 return Optional.empty();
             }
         }
-        return Optional.of(new SimulationInput(List.copyOf(seen), params));
+        return controls.resolve(enabledConditions, disabledMods, params);
     }
 
-    private Set<String> validConditionIds() {
-        Set<String> ids = new LinkedHashSet<>(this.conditions.size());
-        for (ConditionOption option : this.conditions) {
-            ids.add(option.id());
-        }
-        return ids;
+    /** 返回本表签发的条件。 */
+    public List<ConditionOption> conditions() {
+        return controls.conditions();
     }
 
     /**
@@ -187,7 +168,7 @@ public record SimulationConstraintCatalog(
     public String describe() {
         Map<String, Integer> levels = new LinkedHashMap<>();
         this.enchantmentMaxLevels.forEach((id, level) -> levels.put(id.toString(), level));
-        return "conditions=" + this.conditions.size()
+        return "conditions=" + conditions().size()
                 + ",tools=" + this.tools.size() + ",ench=" + levels;
     }
 }

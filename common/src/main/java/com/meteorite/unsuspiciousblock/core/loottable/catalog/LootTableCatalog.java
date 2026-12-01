@@ -18,6 +18,7 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -105,7 +106,7 @@ public final class LootTableCatalog {
                                       boolean luckAffected,
                                       @Nullable LuckGate luckGate, List<LuckSpec> luckRequirements,
                                       List<LootFunctionInfo> functions, @Nullable String inlineSource,
-                                      boolean countsForCompletion) {
+                                      boolean countsForCompletion, @Nullable String modifierSource) {
         public LootAcquisitionPath {
             entryConditions = List.copyOf(entryConditions);
             inheritedConditions = List.copyOf(inheritedConditions);
@@ -116,7 +117,7 @@ public final class LootTableCatalog {
 
         /** 获取路径的保序去重键，条件按语义或有效出处比较。 */
         public Identity identity() {
-            return new Identity(sourceChildTable, sourceItemTag, inlineSource, countsForCompletion,
+            return new Identity(sourceChildTable, sourceItemTag, inlineSource, modifierSource, countsForCompletion,
                     identities(entryConditions), identities(inheritedConditions), functionUncertainty,
                     luckAffected, luckGate, luckRequirements, functions.stream().map(FunctionIdentity::of).toList());
         }
@@ -127,6 +128,7 @@ public final class LootTableCatalog {
 
         /** 静态投影和注入展开共用的路径等价性。 */
         public record Identity(@Nullable ResourceLocation child, @Nullable ResourceLocation tag, @Nullable String origin,
+                               @Nullable String modifierSource,
                                boolean countsForCompletion, List<ConditionIdentity> entry, List<ConditionIdentity> inherited,
                                LootConditionHandler.UncertaintyLevel uncertainty, boolean luckAffected,
                                @Nullable LuckGate gate, List<LuckSpec> luck, List<FunctionIdentity> functions) {}
@@ -151,7 +153,7 @@ public final class LootTableCatalog {
                                    boolean luckAffected, @Nullable LuckGate luckGate,
                                    List<LuckSpec> luckRequirements) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of(), null, true);
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of(), null, true, null);
         }
 
         // 完整数值约束只在服务端保留；网络读模型不参与证明。
@@ -162,7 +164,7 @@ public final class LootTableCatalog {
                                    LootConditionHandler.UncertaintyLevel functionUncertainty,
                                    boolean luckAffected, @Nullable LuckGate luckGate) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, List.of(), List.of(), null, true);
+                    functionUncertainty, luckAffected, luckGate, List.of(), List.of(), null, true, null);
         }
 
         /** 未经投影器分析的路径保守标记；仅在条目签名近似时使用该兜底。 */
@@ -197,13 +199,27 @@ public final class LootTableCatalog {
         /** 保留获取路径并附加内联来源。 */
         public LootAcquisitionPath withInlineSource(@Nullable String source) {
             return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, source, countsForCompletion);
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, source, countsForCompletion,
+                    modifierSource);
+        }
+
+        /** 绑定控制此路径的修改器命名空间，保留原有展示位置。 */
+        public LootAcquisitionPath withModifierSource(@Nullable String source) {
+            return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, inlineSource,
+                    countsForCompletion, source);
+        }
+
+        /** 当前输入是否保留这条获取路径。 */
+        public boolean active(Collection<String> disabledMods) {
+            return modifierSource == null || !disabledMods.contains(modifierSource);
         }
 
         /** 为声明注入设置此获取路径的完成度资格。 */
         public LootAcquisitionPath withCompletion(boolean counts) {
             return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, inlineSource, counts);
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, inlineSource, counts,
+                    modifierSource);
         }
 
         /** 该路径是否被静态证明在任何可表示的幸运下都拿不到。 */

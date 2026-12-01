@@ -21,9 +21,14 @@ public final class SimulationPreferenceStore {
     }
 
     /** 同一张表的当前条件勾选集合与参数。 */
-    public record Selection(List<String> conditions, ScenarioParams params) {
+    public record Selection(List<String> conditions, List<String> disabledMods, ScenarioParams params) {
         public Selection {
             conditions = SimulationInput.canonicalize(conditions);
+            disabledMods = SimulationInput.canonicalize(disabledMods);
+        }
+
+        public Selection(List<String> conditions, ScenarioParams params) {
+            this(conditions, List.of(), params);
         }
     }
 
@@ -35,20 +40,14 @@ public final class SimulationPreferenceStore {
         }
         try {
             JsonObject object = JsonParser.parseString(json).getAsJsonObject();
-            List<String> conditions = new ArrayList<>();
-            if (object.has("conditions") && object.get("conditions").isJsonArray()) {
-                for (JsonElement element : object.getAsJsonArray("conditions")) {
-                    if (element.isJsonPrimitive()) {
-                        conditions.add(element.getAsString());
-                    }
-                }
-            }
+            List<String> conditions = readStrings(object, "conditions");
+            List<String> disabledMods = readStrings(object, "disabled_mods");
             Map<ResourceLocation, Integer> levels = new LinkedHashMap<>();
             if (object.has("enchantments") && object.get("enchantments").isJsonObject()) {
                 object.getAsJsonObject("enchantments").entrySet().forEach(entry ->
                         levels.put(ResourceLocation.parse(entry.getKey()), entry.getValue().getAsInt()));
             }
-            return new Selection(conditions, new ScenarioParams(
+            return new Selection(conditions, disabledMods, new ScenarioParams(
                     object.get("luck").getAsFloat(),
                     ResourceLocation.parse(object.get("tool").getAsString()),
                     levels));
@@ -60,17 +59,30 @@ public final class SimulationPreferenceStore {
     /** 保存单表当前条件勾选集合与参数。 */
     public static void put(ResourceLocation table, Selection selection) {
         JsonObject object = new JsonObject();
-        JsonArray conditions = new JsonArray();
-        for (String id : selection.conditions()) {
-            conditions.add(id);
-        }
-        object.add("conditions", conditions);
+        object.add("conditions", writeStrings(selection.conditions()));
+        object.add("disabled_mods", writeStrings(selection.disabledMods()));
         object.addProperty("luck", selection.params().luck());
         object.addProperty("tool", selection.params().toolId().toString());
         JsonObject levels = new JsonObject();
         selection.params().toolEnchantments().forEach((id, value) -> levels.addProperty(id.toString(), value));
         object.add("enchantments", levels);
         JournalUiPreferencesStore.setSimulationPreference(table.toString(), object.toString());
+    }
+
+    private static List<String> readStrings(JsonObject object, String key) {
+        List<String> strings = new ArrayList<>();
+        if (object.get(key) instanceof JsonArray array) {
+            for (JsonElement element : array) {
+                if (element.isJsonPrimitive()) strings.add(element.getAsString());
+            }
+        }
+        return strings;
+    }
+
+    private static JsonArray writeStrings(List<String> strings) {
+        JsonArray array = new JsonArray();
+        strings.forEach(array::add);
+        return array;
     }
 
     /** 若存在脏数据则立即刷盘。 */

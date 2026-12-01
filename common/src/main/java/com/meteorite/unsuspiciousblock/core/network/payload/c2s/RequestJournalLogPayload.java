@@ -13,7 +13,7 @@ import org.jetbrains.annotations.Nullable;
 public record RequestJournalLogPayload(Action action, long ticket, @Nullable ResourceLocation tableId)
         implements CustomPacketPayload {
     public static final Type<RequestJournalLogPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_journal_log_v5"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_journal_log_v6"));
     public static final StreamCodec<RegistryFriendlyByteBuf, RequestJournalLogPayload> STREAM_CODEC = StreamCodec.of(
             (buffer, payload) -> {
                 buffer.writeEnum(payload.action());
