@@ -1,0 +1,22 @@
+{
+  "type": "usb_loot_probe:declaration_scope",
+  "conditions": [
+    {
+      "condition": "minecraft:any_of",
+      "terms": [
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/declaration_a"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/declaration_b"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/declaration_d"
+        }
+      ]
+    }
+  ]
+}

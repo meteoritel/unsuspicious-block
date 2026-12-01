@@ -1,0 +1,11 @@
+{
+  "type": "usb_loot_probe:deep_paths",
+  "conditions": [],
+  "tables": [
+    "usb_loot_probe:archaeology/alias_zero",
+    "usb_loot_probe:archaeology/alias_copy",
+    "usb_loot_probe:archaeology/alias_branch",
+    "usb_loot_probe:archaeology/repeat_draw"
+  ],
+  "child": "usb_loot_probe:extra/gold_or_empty"
+}

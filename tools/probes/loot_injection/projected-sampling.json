@@ -1,0 +1,30 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/projected_sampling": {
+      "status": "COMPLETE",
+      "possibleUnlisted": true,
+      "rules": [
+        {
+          "id": "usb_loot_probe:projected_append",
+          "operation": "APPEND_CANDIDATES"
+        }
+      ],
+      "evidence": {
+        "minecraft:gold_ingot": {
+          "kind": "Exact"
+        },
+        "minecraft:stone": {
+          "kind": "Sampled"
+        },
+        "minecraft:emerald": {
+          "kind": "Unknown"
+        }
+      },
+      "childEvidence": {
+        "usb_loot_probe:extra/apple": {
+          "kind": "Sampled"
+        }
+      }
+    }
+  }
+}

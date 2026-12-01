@@ -44,7 +44,8 @@ Probe.lootInjection = function (tableId) {
     var context = catalog.simulationContext(Probe.server(), id);
     var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
                   hash: context === null ? null : String(context.tableHash()),
-                  status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {}, evidence: {}};
+                  status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {},
+                  evidence: {}, childEvidence: {}};
     function describe(probability) {
         return [Number(probability.lowerBound()), Number(probability.upperBound())];
     }
@@ -53,6 +54,17 @@ Probe.lootInjection = function (tableId) {
         var Exact = Probe.type(model + 'Exact'), Interval = Probe.type(model + 'Interval');
         var Sampled = Probe.type(model + 'Sampled'), Unknown = Probe.type(model + 'Unknown');
         var Baseline = Probe.type(model + 'Baseline');
+        var evidence = function (probability) {
+            if (probability instanceof Sampled)
+                return {kind: 'Sampled', hits: Number(probability.hits()), draws: Number(probability.draws())};
+            if (probability instanceof Exact) return {kind: 'Exact'};
+            if (probability instanceof Interval) return {kind: 'Interval', reason: String(probability.reason())};
+            if (probability instanceof Baseline)
+                return {kind: 'Baseline', lower: Number(probability.lower()), upper: Number(probability.upper()),
+                    reason: String(probability.reason())};
+            if (probability instanceof Unknown) return {kind: 'Unknown', reason: String(probability.reason())};
+            return {kind: 'NeedsCondition'};
+        };
         result.notices = [];
         result.possibleUnlisted = Boolean(table.possibleUnlisted());
         table.modifierNotices().notices().forEach(function (notice) {
@@ -70,16 +82,12 @@ Probe.lootInjection = function (tableId) {
         table.items().forEach(function (entry) {
             var item = String(entry.id()), probability = entry.probability();
             result.items[item] = describe(probability);
-            if (probability instanceof Sampled) {
-                result.evidence[item] = {kind: 'Sampled', hits: Number(probability.hits()), draws: Number(probability.draws())};
-            } else if (probability instanceof Exact) result.evidence[item] = {kind: 'Exact'};
-            else if (probability instanceof Interval) result.evidence[item] = {kind: 'Interval', reason: String(probability.reason())};
-            else if (probability instanceof Baseline) result.evidence[item] = {kind: 'Baseline', lower: Number(probability.lower()), upper: Number(probability.upper()), reason: String(probability.reason())};
-            else if (probability instanceof Unknown) result.evidence[item] = {kind: 'Unknown', reason: String(probability.reason())};
-            else result.evidence[item] = {kind: 'NeedsCondition'};
+            result.evidence[item] = evidence(probability);
         });
         table.childTableProbabilities().forEach(function (entry) {
-            result.children[String(entry.tableId())] = describe(entry.probability());
+            var child = String(entry.tableId()), probability = entry.probability();
+            result.children[child] = describe(probability);
+            result.childEvidence[child] = evidence(probability);
         });
     }
     var server = Probe.server();
@@ -106,8 +114,12 @@ Probe.lootInjection = function (tableId) {
                 parameters.push({id: String(test.parameter().getName()), present: Boolean(test.matches()),
                                  type: test.type() === null ? null : String(test.type().getName())});
             });
+            var draws = [];
+            path.draws().forEach(function (draw) {
+                draws.push({table: String(draw.table()), kind: String(draw.kind())});
+            });
             paths.push({tests: tests, parameters: parameters, operation: String(path.operation()), chance: Number(path.chance()),
-                        child: path.child() === null ? null : String(path.child()),
+                        child: draws.length === 1 ? draws[0].table : null, draws: draws,
                         removedItem: path.removedItem() === null ? null : String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(path.removedItem()))});
         });
         var first = paths[0];
@@ -158,6 +170,29 @@ Probe.lootModifierAudit = function (types) {
             moduleSource: String(reference.get().reference().location().get()), activities: activities});
     });
     return result;
+};
+
+Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
+    var access = Probe.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
+    var modifier = access.unsuspiciousblock$getLootModifierManager().unsuspiciousblock$rules().get(Probe.id(modifierId));
+    var ids = new (Probe.type('java.util.ArrayList'))();
+    tableIds.forEach(function (id) { ids.add(Probe.id(id)); });
+    Probe.type('com.meteorite.tools.lootprobe.LootProbe').selectFixtureTables(modifier, ids);
+    return true;
+};
+
+Probe.lootInjectionActiveOrder = function () {
+    var access = Probe.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
+    var manager = access.unsuspiciousblock$getLootModifierManager();
+    var ids = new (Probe.type('java.util.IdentityHashMap'))();
+    manager.unsuspiciousblock$rules().forEach(function (id, modifier) { ids.put(modifier, String(id)); });
+    var ordered = [];
+    manager.getAllLootMods().forEach(function (modifier) {
+        var id = ids.get(modifier);
+        if (id === null) throw new Error('活跃 GLM 缺少资源 ID');
+        ordered.push(String(id));
+    });
+    return ordered;
 };
 
 Probe.lootInjectionTicks = function () {

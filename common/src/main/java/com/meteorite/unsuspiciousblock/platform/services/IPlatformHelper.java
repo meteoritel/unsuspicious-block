@@ -1,6 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.services;
 
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import java.nio.file.Path;
@@ -34,8 +34,8 @@ public interface IPlatformHelper {
     }
 
     /** 取得本次重载实际启用的修改器，保留执行次序。 */
-    default List<LootModifierRule> captureLootRules(MinecraftServer server) {
-        return List.of();
+    default LootRuleCapture captureLootRules(MinecraftServer server) {
+        return new LootRuleCapture(List.of());
     }
 
     /** 返回已核实的纯配置条件概率。缺失值交由通用条件解释。 */

@@ -28,8 +28,11 @@ final class LootSampleBudget {
                 requireKnown(path.gate());
                 if (path.operation().opaque()) throw new LootProgramSampler.Unavailable();
                 work = bounded(work + 1 + cappedProduct(path.tests().size(), stacks));
-                Shape extra = path.child() == null ? EMPTY : table(path.child().table());
-                if (path.child() != null && path.child().split()) extra = split(extra);
+                Shape extra = EMPTY;
+                for (var child : path.draws()) {
+                    Shape drawn = table(child.table());
+                    extra = plus(extra, child.split() ? split(drawn) : drawn);
+                }
                 if (path.removedItem() != null) {
                     appliedWork = Math.max(appliedWork, stacks);
                     continue;

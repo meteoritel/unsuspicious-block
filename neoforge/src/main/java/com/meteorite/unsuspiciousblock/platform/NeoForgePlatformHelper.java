@@ -1,8 +1,7 @@
 package com.meteorite.unsuspiciousblock.platform;
 
 import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootProbabilityRules;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
-import java.util.List;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
@@ -20,7 +19,7 @@ import java.nio.file.Path;
 public class NeoForgePlatformHelper implements IPlatformHelper {
 
     @Override
-    public List<LootModifierRule> captureLootRules(MinecraftServer server) {
+    public LootRuleCapture captureLootRules(MinecraftServer server) {
         return NeoForgeLootProbabilityRules.capture(server);
     }
 

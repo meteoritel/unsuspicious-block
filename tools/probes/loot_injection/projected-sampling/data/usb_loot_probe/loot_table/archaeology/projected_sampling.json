@@ -1,0 +1,23 @@
+{"type": "minecraft:archaeology", "pools": [
+    {"rolls": 1, "entries": [
+      {"type": "minecraft:loot_table", "value": "usb_loot_probe:extra/apple", "weight": 65536},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 1, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 2, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 4, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 8, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 16, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 32, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 64, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 128, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 256, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 512, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 1024, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 2048, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 4096, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 8192, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 16384, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 32768, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+      {"type": "minecraft:item", "name": "minecraft:stone", "weight": 65536, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]}
+    ]},
+    {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:gold_ingot"}]}
+]}

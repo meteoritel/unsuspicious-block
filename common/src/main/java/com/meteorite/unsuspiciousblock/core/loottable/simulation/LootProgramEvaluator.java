@@ -179,7 +179,7 @@ final class LootProgramEvaluator {
             extra = generated(rule);
         } catch (BudgetExceeded exceeded) {
             var uncertain = Bounds.unknown(UnknownReason.BUDGET_EXHAUSTED);
-            extra = new Vector(Map.of(), uncertain, rule.child() == null ? Bounds.ZERO : uncertain);
+            extra = new Vector(Map.of(), uncertain, rule.draws().isEmpty() ? Bounds.ZERO : uncertain);
         }
         if (rule.operation() == Operation.UNKNOWN_APPEND || rule.operation() == Operation.UNKNOWN_REPLACE)
             extra = restrictGeneratedSources(old, extra, rule.inlineSource());
@@ -233,12 +233,13 @@ final class LootProgramEvaluator {
                                 ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT)));
             } else extra = extra.union(observed);
         }
-        if (rule.child() != null) {
-            var call = rule.child();
+        for (var call : rule.draws()) {
             extra = extra.union(call(call, use));
         }
         if (hasOpenItems(rule.operation())) {
-            UnknownReason reason = rule.gate().known() ? UnknownReason.UNSUPPORTED_EXECUTION : rule.gate().reason();
+            Gate trigger = rule.gate();
+            UnknownReason reason = !trigger.known() ? trigger.reason() : trigger.chance() < 1
+                    ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.UNSUPPORTED_EXECUTION;
             var unknown = Bounds.unknown(reason);
             extra = new Vector(extra.events(), unknown, extra.children());
         }

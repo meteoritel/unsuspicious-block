@@ -83,11 +83,10 @@ final class LootProgramSampler {
             items.removeIf(drop -> drop.stack().is(path.removedItem()));
             return;
         }
-        var child = path.child();
         Route<LootCallSite> route = Route.begin(path.inlineSource());
         if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
             List<Drop> added = new ArrayList<>();
-            call(child, added::add, route);
+            call(path.draws().getFirst(), added::add, route);
             if (!added.isEmpty()) {
                 items.clear();
                 items.addAll(added);
@@ -100,7 +99,7 @@ final class LootProgramSampler {
                 append(items, new Drop(item.copy(), route), false);
             }
         }
-        if (child != null) call(child, drop -> append(items, drop, child.split()), route);
+        for (var child : path.draws()) call(child, drop -> append(items, drop, child.split()), route);
     }
 
     private void table(LootProgram.Table table, Consumer<Drop> output, Route<LootCallSite> route) {

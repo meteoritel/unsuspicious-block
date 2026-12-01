@@ -2,7 +2,6 @@
   "schema_version": 1,
   "target_modifier": "relics:greed_loot",
   "target_modifier_type": "relics:greed_loot",
-  "mod_version": "0.12.8",
   "descriptions_only": true,
   "branches": [
     {

@@ -46,7 +46,7 @@ public abstract class NestedLootTableMixin {
 
     @Shadow
     @Final
-    private Either<ResourceKey<LootTable>, LootTable> contents;
+    public Either<ResourceKey<LootTable>, LootTable> contents;
 
     // 包装 getRandomItemsRaw 的 Consumer，在追踪上下文激活时收集子表物品后批量发布追踪事件
     @WrapOperation(
@@ -73,7 +73,7 @@ public abstract class NestedLootTableMixin {
             return;
         }
 
-        if (!ArchaeologyJournalServerCatalog.traverses(ctx.player().server, ctx.tableStack(), childTableId)) {
+        if (ArchaeologyJournalServerCatalog.blocksTraversal(ctx.player().server, ctx.tableStack(), childTableId)) {
             original.call(lootTable, lootContext, consumer);
             return;
         }

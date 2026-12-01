@@ -3,9 +3,11 @@
     "minecraft:chests/ancient_city": {
       "rules": [{"id": "archaion:ancient_keep_map_in_ancient_city", "operation": "APPEND_RAW_TABLE", "child": "archaion:chests/ancient_keep_map"}],
       "items": {
-        "minecraft:map": [0.0, 0.40000003576278687],
-        "minecraft:filled_map": [0.0, 0.40000003576278687],
         "minecraft:silence_armor_trim_smithing_template": [0.0125, 0.0125]
+      },
+      "evidence": {
+        "minecraft:map": {"kind": "Unknown", "reason": "EXPLORATION_MAP"},
+        "minecraft:filled_map": {"kind": "Unknown", "reason": "EXPLORATION_MAP"}
       }
     }
   },

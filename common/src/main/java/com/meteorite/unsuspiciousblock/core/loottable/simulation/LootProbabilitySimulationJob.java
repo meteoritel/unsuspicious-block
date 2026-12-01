@@ -203,15 +203,30 @@ final class LootProbabilitySimulationJob {
         });
         var exact = new SimulationMeasurement(items, children, groups, discovered, direct, sources, inlineSources, result.unlisted());
         if (exact.isExact()) return new Evaluation(exact, null);
-        var sampler = new LootProgramSampler(program, enabled, this.catalogView);
+        var projection = LootListProjection.sampling(program);
+        var itemTargets = new HashSet<String>();
+        items.forEach((key, evidence) -> {
+            var signature = discovered.containsKey(key) ? discovered.get(key) : signatures.get(key);
+            if (projection.item(evidence, BuiltInRegistries.ITEM.get(signature.itemId()))) itemTargets.add(key);
+        });
+        var groupTargets = new HashSet<String>();
+        groups.forEach((source, evidence) -> {
+            if (projection.group(evidence, source)) groupTargets.add(source);
+        });
+        boolean unlisted = projection.complete() && exact.possibleUnlisted();
+        if (!unlisted && itemTargets.isEmpty() && groupTargets.isEmpty()
+                && children.values().stream().noneMatch(Probability.Unknown.class::isInstance))
+            return new Evaluation(exact, null);
+        var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView);
         int draws = sampler.batchSize(MAX_SAMPLES);
         this.samplingStatus = draws == 0 ? "unavailable" : "scheduled";
         return draws == 0 ? new Evaluation(exact, null)
-                : new Evaluation(exact, () -> sample(sampler, draws, exact, classify));
+                : new Evaluation(exact, () -> sample(sampler, draws, exact, classify, itemTargets, groupTargets, unlisted));
     }
 
     private SimulationMeasurement sample(LootProgramSampler sampler, int draws, SimulationMeasurement partial,
-                                         Function<ItemStack, LootResultSignature> match) {
+                                         Function<ItemStack, LootResultSignature> match, Set<String> itemTargets,
+                                         Set<String> groupTargets, boolean unlisted) {
         Map<String, Integer> hits = new HashMap<>();
         Map<ResourceLocation, Integer> childHits = new HashMap<>();
         Map<String, Integer> groupHits = new HashMap<>();
@@ -230,17 +245,16 @@ final class LootProbabilitySimulationJob {
                     ItemStack stack = drop.stack();
                     if (stack.isEmpty()) continue;
                     String source = drop.source();
-                    if (source != null && partial.groupProbabilities().get(source) instanceof Probability.Unknown
-                            && seenGroups.add(source)) {
+                    if (groupTargets.contains(source) && seenGroups.add(source)) {
                         groupHits.merge(source, 1, Integer::sum);
                     }
                     var signature = match.apply(stack);
                     String key = signature.toStoredKey();
                     Evidence evidence = partial.itemProbabilities().get(key);
                     if (evidence == null) {
-                        if (!partial.possibleUnlisted()) continue;
+                        if (!unlisted) continue;
                         discovered.putIfAbsent(key, signature);
-                    } else if (!(evidence instanceof Probability.Unknown)) {
+                    } else if (!itemTargets.contains(key)) {
                         continue;
                     }
                     if (discovered.containsKey(key)) {
@@ -263,7 +277,7 @@ final class LootProbabilitySimulationJob {
         this.samplingStatus = "complete";
         this.samples = draws;
         Map<String, Evidence> items = new LinkedHashMap<>(partial.itemProbabilities());
-        items.replaceAll((key, value) -> value instanceof Probability.Unknown
+        items.replaceAll((key, value) -> itemTargets.contains(key)
                 ? new Probability.Sampled(hits.getOrDefault(key, 0), draws) : value);
         discovered.forEach((key, signature) -> items.putIfAbsent(key,
                 new Probability.Sampled(hits.getOrDefault(key, 0), draws)));
@@ -271,7 +285,7 @@ final class LootProbabilitySimulationJob {
         children.replaceAll((child, value) -> value instanceof Probability.Unknown
                 ? new Probability.Sampled(childHits.getOrDefault(child, 0), draws) : value);
         Map<String, Evidence> groups = new LinkedHashMap<>(partial.groupProbabilities());
-        groups.replaceAll((source, value) -> value instanceof Probability.Unknown
+        groups.replaceAll((source, value) -> groupTargets.contains(source)
                 ? new Probability.Sampled(groupHits.getOrDefault(source, 0), draws) : value);
         Map<String, List<String>> discoveredSources = new LinkedHashMap<>();
         inline.forEach((key, sources) -> discoveredSources.put(key, sources.stream().sorted().toList()));

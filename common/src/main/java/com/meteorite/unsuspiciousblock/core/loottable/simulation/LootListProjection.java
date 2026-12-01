@@ -1,10 +1,12 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramEvaluator.Bounds;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -66,6 +68,57 @@ final class LootListProjection {
 
     Set<Query> observations() {
         return this.observations;
+    }
+
+    /** 排除不会改变目标或后续列表观测的不透明追加。 */
+    static Sampling sampling(LootProgram program) {
+        List<LootProgram.Modifier> retained = new ArrayList<>();
+        Set<Item> affectedItems = new LinkedHashSet<>();
+        Set<String> affectedGroups = new LinkedHashSet<>();
+        boolean openItems = false;
+        boolean laterReadsList = false;
+        for (var modifier : program.modifiers().reversed()) {
+            if (laterReadsList || !skippableAppend(modifier)) {
+                retained.add(modifier);
+                laterReadsList |= modifier.readsList();
+                continue;
+            }
+            for (var path : modifier.paths()) {
+                openItems |= path.operation() == LootModifierRule.Operation.UNKNOWN_APPEND;
+                if (path.inlineSource() != null) affectedGroups.add(path.inlineSource());
+                for (ItemStack item : path.items()) {
+                    if (!item.isEmpty()) affectedItems.add(item.getItem());
+                }
+            }
+        }
+        if (retained.size() == program.modifiers().size())
+            return new Sampling(program, true, false, Set.of(), Set.of());
+        return new Sampling(new LootProgram(program.root(), List.copyOf(retained.reversed())), false, openItems,
+                Set.copyOf(affectedItems), Set.copyOf(affectedGroups));
+    }
+
+    private static boolean skippableAppend(LootProgram.Modifier modifier) {
+        boolean unsupported = false;
+        for (var path : modifier.paths()) {
+            if (!path.draws().isEmpty()) return false;
+            switch (path.operation()) {
+                case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_CANDIDATES, UNKNOWN_APPEND -> {}
+                default -> { return false; }
+            }
+            unsupported |= !path.gate().known() || path.operation().opaque();
+        }
+        return unsupported;
+    }
+
+    record Sampling(LootProgram program, boolean complete, boolean openItems, Set<Item> affectedItems,
+                    Set<String> affectedGroups) {
+        boolean item(Probability.Evidence evidence, Item item) {
+            return evidence instanceof Probability.Unknown && !openItems && !affectedItems.contains(item);
+        }
+
+        boolean group(Probability.Evidence evidence, String source) {
+            return evidence instanceof Probability.Unknown && !affectedGroups.contains(source);
+        }
     }
 
     Map<Query, Double> evaluate(Function<Query, Bounds> root,

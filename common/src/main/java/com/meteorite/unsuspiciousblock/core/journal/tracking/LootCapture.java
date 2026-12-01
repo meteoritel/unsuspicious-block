@@ -61,7 +61,7 @@ public final class LootCapture {
         LootSession parentSession = LootTrackingContextHolder.currentSession();
         if (parent != null && parentSession != null && parent.player() == source.player()
                 && parent.lootSource().equals(source.type()) && !parent.currentTableId().equals(source.table())) {
-            return new CaptureHandle(parentSession, parent.descend(source.table()), false);
+            return new CaptureHandle(new ActiveCapture(parentSession, parent.descend(source.table()), false));
         }
         return beginIndependent(source);
     }
@@ -71,10 +71,10 @@ public final class LootCapture {
         LootTrackingContext parent = LootTrackingContextHolder.current();
         LootSession session = LootTrackingContextHolder.currentSession();
         if (session == null || parent == null || parent.player() != player
-                || !ArchaeologyJournalServerCatalog.traverses(player.server, parent.tableStack(), tableId)) {
-            return new CaptureHandle(null, null, false);
+                || ArchaeologyJournalServerCatalog.blocksTraversal(player.server, parent.tableStack(), tableId)) {
+            return new CaptureHandle(null);
         }
-        return new CaptureHandle(session, parent.descend(tableId), false);
+        return new CaptureHandle(new ActiveCapture(session, parent.descend(tableId), false));
     }
 
     /** 每份新库存独立提交，即使生成发生在另一份库存的回调中。 */
@@ -88,11 +88,11 @@ public final class LootCapture {
         if (player == null
                 || !ArchaeologyJournalServerCatalog.tracked(player.server, source.table())
                 || ArchaeologyJournalStateHolder.getState(player) == null) {
-            return new CaptureHandle(null, null, true);
+            return new CaptureHandle(null);
         }
         LootTrackingContext context = LootTrackingContext.root(player, source.table(), source.type(),
                 source.gameTime(), source.dayTime(), source.pos(), source.block());
-        return new CaptureHandle(new LootSession(context), context, true);
+        return new CaptureHandle(new ActiveCapture(new LootSession(context), context, true));
     }
 
     /** 记录玩家领取已经生成的扫描来源。 */
@@ -100,26 +100,24 @@ public final class LootCapture {
         RecentLootTableService.record(player, tableId);
     }
 
+    private record ActiveCapture(LootSession session, LootTrackingContext context, boolean root) {}
+
     /** 每个根入口独占一个句柄；嵌套表继续使用栈顶会话。 */
     public static final class CaptureHandle implements AutoCloseable {
-        private final @Nullable LootSession session;
-        private final @Nullable LootTrackingContext context;
-        private final boolean root;
+        private final @Nullable ActiveCapture active;
         private boolean completed;
         private boolean closed;
 
-        private CaptureHandle(@Nullable LootSession session, @Nullable LootTrackingContext context, boolean root) {
-            this.session = session;
-            this.context = context;
-            this.root = root;
+        private CaptureHandle(@Nullable ActiveCapture active) {
+            this.active = active;
         }
 
-        public @Nullable LootTrackingContext context() { return context; }
+        public @Nullable LootTrackingContext context() { return active == null ? null : active.context(); }
 
         public <T> T roll(Supplier<T> generator) {
             requireOpen();
-            try (var ignored = session == null ? LootTrackingContextHolder.suspend()
-                    : LootTrackingContextHolder.open(session, context)) {
+            try (var ignored = active == null ? LootTrackingContextHolder.suspend()
+                    : LootTrackingContextHolder.open(active.session(), active.context())) {
                 return generator.get();
             } catch (RuntimeException | Error failure) {
                 close();
@@ -130,10 +128,11 @@ public final class LootCapture {
         public void complete(Iterable<ItemStack> stacks, LootSettlementTarget target) {
             requireOpen();
             Map<String, Integer> counts = new LinkedHashMap<>();
-            if (session != null && (root || ArchaeologyJournalServerCatalog.tracked(context.currentTableId()))) {
+            if (active != null
+                    && (active.root() || ArchaeologyJournalServerCatalog.tracked(active.context().currentTableId()))) {
                 for (ItemStack stack : stacks) {
                     if (stack.isEmpty()) continue;
-                    LootResultSignature signature = resolveSignature(session, stack);
+                    LootResultSignature signature = resolveSignature(active, stack);
                     counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
                 }
             }
@@ -145,17 +144,18 @@ public final class LootCapture {
         public void complete(Map<String, Integer> counts, LootSettlementTarget target) {
             requireOpen();
             completed = true;
-            if (session == null) return;
-            if (root) LootTrackingEvents.submit(session, counts, target);
-            else session.capture(context, counts);
+            if (active == null) return;
+            if (active.root()) LootTrackingEvents.submit(active.session(), counts, target);
+            else active.session().capture(active.context(), counts);
         }
 
-        private LootResultSignature resolveSignature(LootSession session, ItemStack stack) {
-            if (!root && context != null) {
-                LootResultSignature local = ArchaeologyLootRuntimeTracker.resolveSignature(context.currentTableId(), stack);
+        private static LootResultSignature resolveSignature(ActiveCapture capture, ItemStack stack) {
+            if (!capture.root()) {
+                LootResultSignature local = ArchaeologyLootRuntimeTracker.resolveSignature(
+                        capture.context().currentTableId(), stack);
                 if (local != null) return local;
             }
-            for (ResourceLocation table : session.discoveredTableIds()) {
+            for (ResourceLocation table : capture.session().discoveredTableIds()) {
                 LootResultSignature signature = ArchaeologyLootRuntimeTracker.resolveSignature(table, stack);
                 if (signature != null) return signature;
             }

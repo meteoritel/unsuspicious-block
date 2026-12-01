@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.platform;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableIds;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTest;
 import com.meteorite.unsuspiciousblock.platform.loot.LootInjection;
@@ -27,10 +28,10 @@ public class FabricPlatformHelper implements IPlatformHelper {
     }
 
     @Override
-    public List<LootModifierRule> captureLootRules(MinecraftServer server) {
-        return List.of(
+    public LootRuleCapture captureLootRules(MinecraftServer server) {
+        return new LootRuleCapture(List.of(
                 archaeologyReplacement(LootInjection.TRAIL_RUINS_COMMON_ID, ModItems.ANCIENT_COIN, LootInjection.ANCIENT_COIN_CHANCE),
-                archaeologyReplacement(LootInjection.TRAIL_RUINS_RARE_ID, ModItems.LOST_PAGE, LootInjection.LOST_PAGE_CHANCE));
+                archaeologyReplacement(LootInjection.TRAIL_RUINS_RARE_ID, ModItems.LOST_PAGE, LootInjection.LOST_PAGE_CHANCE)));
     }
 
     private static LootModifierRule archaeologyReplacement(ResourceLocation table, Item item, float chance) {

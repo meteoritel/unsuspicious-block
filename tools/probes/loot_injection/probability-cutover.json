@@ -16,7 +16,7 @@
       "items": {"minecraft:iron_ingot": [0.1875, 0.1875], "minecraft:apple": [1, 1]}
     },
     "usb_loot_probe:archaeology/partial_random": {
-      "items": {"minecraft:iron_ingot": [0.25, 0.75], "minecraft:apple": [1, 1]}
+      "items": {"minecraft:iron_ingot": [0.25, 0.25], "minecraft:apple": [1, 1]}
     },
     "usb_loot_probe:archaeology/sampling_budget": {
       "items": {"minecraft:apple": [1, 1], "minecraft:gold_ingot": [1, 1]},

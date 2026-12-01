@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
@@ -105,16 +107,15 @@ final class LootProgramCompiler {
         this.queriedTable = initialQuery;
         LootProgram.Table root = namedTable(id, 0);
         List<LootProgram.Modifier> modifiers = new ArrayList<>();
-        for (var indexed : rules.indexedForTable(id)) {
-            LootModifierRule rule = indexed.rule();
+        for (var rule : rules.forTable(id)) {
             if (input.disabledMods().contains(rule.id().getNamespace())) continue;
             this.queriedTable = id;
             Gate outer = all(rule.conditions());
             if (outer.chance() == 0) continue;
-            List<LootProgram.Effect> paths = new ArrayList<>(rule.paths().size());
-            for (int index = 0; index < rule.paths().size(); index++) {
-                var path = rule.paths().get(index);
-                if (path.tables().stream().anyMatch(test -> !test.passes(id))) continue;
+            var applicable = rules.matchingPaths(rule, id);
+            List<LootProgram.Effect> paths = new ArrayList<>(applicable.size());
+            for (int index = 0; index < applicable.size(); index++) {
+                var path = applicable.get(index);
                 var operation = path.operation();
                 boolean independent = operation == Operation.APPEND_INDEPENDENT_ITEMS;
                 this.queriedTable = id;
@@ -138,10 +139,13 @@ final class LootProgramCompiler {
                     gate = gate.and(trigger);
                 }
                 if (gate.chance() == 0 || path.chance() == 0) continue;
-                if (operation == Operation.APPEND_FRESH_RAW_TABLE) this.queriedTable = initialQuery;
-                LootProgram.Call child = path.child() == null ? null
-                        : new LootProgram.Call(indexed.call(id, index), namedTable(path.child(), 0));
-                paths.add(new LootProgram.Effect(gate, operation, path.items(), child,
+                List<LootProgram.Call> draws = new ArrayList<>(path.draws().size());
+                for (int draw = 0; draw < path.draws().size(); draw++) {
+                    var site = LootRuleSet.call(id, rule.id(), index, path, draw);
+                    this.queriedTable = site.kind() == LootCallSite.Kind.MODIFIER_FRESH_RAW ? initialQuery : id;
+                    draws.add(new LootProgram.Call(site, namedTable(site.target(), 0)));
+                }
+                paths.add(new LootProgram.Effect(gate, operation, path.items(), List.copyOf(draws),
                         independent ? path.chance() : 1, path.tests(), path.removedItem(),
                         CatalogTopology.modifierSource(rule.id().getNamespace())));
             }

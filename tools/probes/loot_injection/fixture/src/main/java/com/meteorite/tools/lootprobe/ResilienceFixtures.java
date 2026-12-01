@@ -13,6 +13,9 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.neoforge.common.loot.LootModifier;
 
+import java.util.Collections;
+import java.util.function.Supplier;
+
 /** 在已知表范围内分别验证未知追加、破坏和结构部件条件。 */
 final class ResilienceFixtures {
     private ResilienceFixtures() {}
@@ -36,7 +39,8 @@ final class ResilienceFixtures {
         }
 
         private void append(ObjectArrayList<ItemStack> drops) {
-            drops.add(new ItemStack(item));
+            Supplier<Item> supplier = () -> item;
+            drops.add(new ItemStack(supplier.get()));
         }
 
         @Override
@@ -56,10 +60,9 @@ final class ResilienceFixtures {
 
         @Override
         protected ObjectArrayList<ItemStack> doApply(ObjectArrayList<ItemStack> drops, LootContext context) {
-            if (context.getLevel().getGameTime() >= 0) {
-                drops.clear();
-                drops.add(new ItemStack(item));
-            }
+            Collections.reverse(drops);
+            drops.clear();
+            drops.add(new ItemStack(item));
             return drops;
         }
 

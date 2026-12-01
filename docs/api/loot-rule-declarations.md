@@ -39,7 +39,9 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 | `branches[].world_conditions` | `key` 指向玩家可读文案。`threshold_from_codec` 可绑定格式化门槛。设置 `assumption: true` 将该事实签发为场景三态选项，默认未指定。设为成立时仍执行声明的概率门槛，设为不成立时排除该分支。缺省 `assumption` 时该行提供说明。 |
 | `branches[].counts_for_completion` | 默认 `true`。设为 `false` 后，掉落仍可显示、搜索、解锁并记日志。该签名具备其他常规路径时仍计入完成度。 |
 
-分支按 JSON 顺序判定表范围和地点条件。前一分支先取得执行资格时，后一分支保持排除，哪怕前一分支的随机门槛未通过。封闭候选须覆盖该路径的全部新增产物，替换和清空须符合实际列表操作。完整的通用证据优先。部分证据可在表和地点交集内补足已声明的效果或候选，其余区域沿用原证据。代入声明范围时，已证明的上下文要求须覆盖声明要求。GLM 整体无法分析时，绑定成功的声明提供该 GLM 的规则。绑定失败时沿用通用结果。
+分支按 JSON 顺序判定表范围和地点条件。前序分支取得执行资格后占用对应范围。封闭候选须覆盖该路径的全部新增产物，替换和清空须符合实际列表操作。
+
+完整的通用证据优先。全未知和部分未知路径都按表、上下文参数和地点拆分，声明补充交集内仍缺失的证据，余集保留通用结果。分支绑定失败时诊断包含分支 ID 和字段原因。已取得的前序范围继续约束后续分支，能证明独立的后续分支仍可绑定。表范围无法绑定时，通用结果覆盖剩余分支。
 
 ### 整合包示例
 
@@ -63,4 +65,4 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 }
 ```
 
-使用 `descriptions_only: true` 可沿用通用分析的范围和数值，并为匹配的列表操作补充条件文案。纯说明分支的 `world_conditions` 使用普通文案。内置 Relics 资源通过这一机制解释装备和模板条件。 [Relics 清空说明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json)
+使用 `descriptions_only: true` 可沿用通用分析的范围和数值，并为具备世界依赖且操作匹配的路径补充条件文案。纯说明分支的 `world_conditions` 使用普通文案。内置 Relics 说明按目标 ID、Codec 类型和已识别的列表操作匹配。 [Relics 清空说明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json)

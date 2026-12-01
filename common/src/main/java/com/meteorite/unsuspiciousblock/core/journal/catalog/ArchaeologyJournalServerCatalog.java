@@ -13,6 +13,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
@@ -52,37 +53,16 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * 服务端目录——解析所有考古战利品表，按需通过主线程 tick 工作器填充概率。
- * <p>
- * 状态模型：整轮重载的静态部分（快照 / 引用图 / 编译产物 / 静态投影 / 每表哈希 / 分类结构）
- * 全部在局部对象上构建完成，再通过单个 volatile 引用（{@link #currentGeneration}）
- * <b>原子发布</b>，读取方只会看到上一代的完整状态或新一代的完整静态部分。模拟结果作为该代的
- * overlay 随进度增长；提交时校验 generation，旧代结果不会写入新代。
- * <p>
- * 生命周期：
- * <ul>
- *   <li>{@link #ensureLoaded(MinecraftServer)}：构建并发布新一代目录，恢复已缓存的基准证据。</li>
- *   <li>{@link #requestSimulation(ServerPlayer, ResourceLocation, String, List, List, ScenarioParams, SimulationTicket)}：
- *       由网络层在主线程调用，校验后把玩家的按需输入排进高优先级队列。</li>
- *   <li>{@link #invalidate()}：释放当代目录（含资源快照与投影），下次 ensureLoaded 重新构建。</li>
- * </ul>
- * <p>
- * 线程安全：读取走当前 {@link CatalogGeneration}——静态部分不可变、模拟 overlay 使用
- * ConcurrentHashMap，读路径无锁；写路径仅在主线程发生（ensureLoaded / 结果提交）。
+ * 构建和发布服务端考古目录，调度按需概率模拟。
+ * 主线程一次发布目录、配置与签名策略，模拟结果按目录代次校验后提交。
  */
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v47";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v48";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
-    /**
-     * 唯一发布点：整代目录状态一次成型后整体替换。
-     */
     private static volatile Applied applied;
-    /**
-     * 代次计数器；仅在主线程递增。
-     */
     private static long generationCounter;
     private static boolean loadAttempted;
     private static boolean rebuildFailed;
@@ -105,25 +85,33 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static void refreshLootConfiguration(MinecraftServer server) {
         if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()
-                || server.getTickCount() % CONFIGURATION_POLL_TICKS != 0
-                || !resourceAnalysis.rules().configurationChanged()) return;
-        resourceAnalysis = null;
-        rebuild(server, ServerLootTableConfigManager.snapshot(), false);
+                || server.getTickCount() % CONFIGURATION_POLL_TICKS != 0) return;
+        LootRuleCapture captures = resourceAnalysis.captures().refresh();
+        if (captures == resourceAnalysis.captures() && !resourceAnalysis.rules().configurationChanged()) return;
+        rebuild(server, ServerLootTableConfigManager.snapshot(), false, captures);
     }
 
     /**
      * 资源或配置更新后构建并发布新目录。手动重建可替换旧概率缓存。
      */
     public static boolean rebuild(MinecraftServer server, Snapshot settings, boolean discardMeasurements) {
+        return rebuild(server, settings, discardMeasurements, null);
+    }
+
+    private static boolean rebuild(MinecraftServer server, Snapshot settings, boolean discardMeasurements,
+                                   @Nullable LootRuleCapture captures) {
         CachePolicy policy = discardMeasurements ? CachePolicy.REPLACE : CachePolicy.REUSE;
         loadAttempted = true;
         CatalogGeneration generation;
+        ResourceAnalysis previousResources = resourceAnalysis;
         SignatureExcludedComponents signatureExclusions = SignatureExcludedComponents.resolve(
                 settings.settings().signatureExclusions());
         try {
+            if (captures != null) resourceAnalysis = captureResources(server, captures);
             generation = buildGeneration(server, settings, signatureExclusions, policy);
             generation.readSnapshot();
         } catch (RuntimeException exception) {
+            if (captures != null) resourceAnalysis = previousResources;
             rebuildFailed = true;
             LOGGER.error("加载考古战利品表目录失败", exception);
             if (!canExecute(server)) {
@@ -164,9 +152,6 @@ public final class ArchaeologyJournalServerCatalog {
         return generation != null && generation.matchesResources(server);
     }
 
-    /**
-     * 最近一次目录构建是否失败。
-     */
     public static boolean hasRebuildFailed() {
         return rebuildFailed;
     }
@@ -174,21 +159,24 @@ public final class ArchaeologyJournalServerCatalog {
     private enum CachePolicy {REUSE, REPLACE}
 
     private static ResourceAnalysis resources(MinecraftServer server) {
-        ReloadableServerRegistries.Holder registries = server.reloadableRegistries();
-        if (resourceAnalysis == null || resourceAnalysis.registries() != registries) {
-            ResourceManager manager = server.getResourceManager();
-            LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager, registries);
-            var conditions = LootConditionDescriptions.load(manager);
-            LootRuleSet rules = new LootRuleSet(Services.PLATFORM.captureLootRules(server), server.registryAccess(), conditions,
-                    sources);
-            List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
-            LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, injectionEdges);
-            var injectionsBySource = injectionEdges.stream().collect(Collectors.groupingBy(InjectionEdge::source));
-            resourceAnalysis = new ResourceAnalysis(registries, sources, graph, injectionEdges, injectionsBySource, rules,
-                    UUID.randomUUID().toString(), new LootTableCompiler(server.registryAccess(), sources, conditions),
-                    JournalCategoryLoader.load(manager), conditions);
+        if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()) {
+            resourceAnalysis = captureResources(server, Services.PLATFORM.captureLootRules(server));
         }
         return resourceAnalysis;
+    }
+
+    private static ResourceAnalysis captureResources(MinecraftServer server, LootRuleCapture captures) {
+        var registries = server.reloadableRegistries();
+        ResourceManager manager = server.getResourceManager();
+        LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager, registries);
+        var conditions = LootConditionDescriptions.load(manager);
+        LootRuleSet rules = new LootRuleSet(captures.rules(), server.registryAccess(), conditions, sources);
+        List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
+        LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, injectionEdges);
+        var injectionsBySource = injectionEdges.stream().collect(Collectors.groupingBy(InjectionEdge::source));
+        return new ResourceAnalysis(registries, sources, graph, injectionEdges, injectionsBySource, rules, captures,
+                UUID.randomUUID().toString(), new LootTableCompiler(server.registryAccess(), sources, conditions),
+                JournalCategoryLoader.load(manager), conditions);
     }
 
     /**
@@ -198,16 +186,12 @@ public final class ArchaeologyJournalServerCatalog {
         return resources(server).rules().forTable(table);
     }
 
-    /**
-     * 当前资源代次的生效表及平台规则。
-     */
+    /** 读取当前运行时资源的生效表快照。 */
     public static LootTableSourceSnapshot effectiveTables(MinecraftServer server) {
         return resources(server).sources();
     }
 
-    /**
-     * 当前资源代次捕获的条件配置。
-     */
+    /** 读取当前运行时资源的注入规则与条件配置。 */
     public static LootRuleSet effectiveRules(MinecraftServer server) {
         return resources(server).rules();
     }
@@ -215,7 +199,7 @@ public final class ArchaeologyJournalServerCatalog {
     record ResourceAnalysis(ReloadableServerRegistries.Holder registries, LootTableSourceSnapshot sources,
                             LootTableReferenceGraph graph, List<InjectionEdge> injectionEdges,
                             Map<ResourceLocation, List<InjectionEdge>> injectionsBySource,
-                            LootRuleSet rules, String reloadSalt, LootTableCompiler compiler,
+                            LootRuleSet rules, LootRuleCapture captures, String reloadSalt, LootTableCompiler compiler,
                             JournalCategoryLoader.CategorySet categories, LootConditionDescriptions conditionDescriptions) {
     }
 
@@ -236,9 +220,6 @@ public final class ArchaeologyJournalServerCatalog {
         return current == null ? null : current.config();
     }
 
-    /**
-     * 读取供运行时抽样使用的签名策略。
-     */
     public static SignatureExcludedComponents signatureExclusions() {
         Applied current = applied;
         return current == null ? SignatureExcludedComponents.EMPTY : current.signatureExclusions();
@@ -307,7 +288,6 @@ public final class ArchaeologyJournalServerCatalog {
             SimulationConstraintCatalog constraint = buildConstraintCatalog(
                     resources, loadResult.session(), entry.getKey(), expansions.get(entry.getKey()), level,
                     loadResult.defaultTools().get(entry.getKey()));
-            // 只为"有信息量"的表留一行：存在可勾选环境条件或分析预算异常的表
             if (!constraint.conditions().isEmpty() || constraint.scenarioBudgetExhausted()) {
                 LOGGER.info("战利品表 {} 的模拟约束：{}；可见旋钮 {}",
                         entry.getKey(), constraint.describe(), constraint.parameterKinds());
@@ -325,7 +305,6 @@ public final class ArchaeologyJournalServerCatalog {
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
                 config.settings().signatureExclusions(), loadResult.foldedItems());
 
-        // 从 SavedData 恢复与生效规则一致的基准证据。
         LootProbabilityData probabilityData = LootProbabilityData.get(level);
         int restored = 0;
         if (policy == CachePolicy.REUSE) {
@@ -344,12 +323,7 @@ public final class ArchaeologyJournalServerCatalog {
         return catalogGeneration;
     }
 
-    /**
-     * 由表内容派生约束描述——可勾选环境条件清单、工具基座与被引用附魔三份清单。
-     * <p>
-     * 工具与附魔都取自**整棵子树**：父表页签里出现的物品来自子表，其 {@code match_tool} 谓词与
-     * 读附魔的机制也都写在子表里；只看本表 JSON 会让这些旋钮在父表上凭空消失。
-     */
+    /** 父表的场景参数涵盖其子表路径使用的工具与附魔。 */
     private static SimulationConstraintCatalog buildConstraintCatalog(
             ResourceAnalysis resources, LootTableAnalysisSession session, ResourceLocation tableId, ExpandedTable expansion,
             ServerLevel level, ResourceLocation defaultToolId) {
@@ -370,14 +344,11 @@ public final class ArchaeologyJournalServerCatalog {
             CompiledLootTable compiled = products.get(node);
             toolSelectionAllowed |= compiled.hasMatchTool();
             compiled.referencedTools().forEach(tools::putIfAbsent);
-            // 附魔清单与哈希摘要同源（JSON 引用 ∪ 本表注入边门槛）：门槛移到注入处之后，
-            // 父表与子表的 JSON 都不再提这个附魔，而它正是"能不能拿到注入物"的旋钮
             for (ResourceLocation enchantmentId : summaryEnchantments(compiled, node.equals(tableId) ? injections : List.of())) {
                 if (enchantmentLevels.containsKey(enchantmentId)) {
                     continue;
                 }
-                // 附魔定义缺失（数据包只删了定义但表还引用着）时不生成等级控件：控件范围无从确定，
-                // 而这已经由不可用诊断覆盖，不必在这里再猜一个上限
+                // 等级控件的范围由生效的附魔定义决定。
                 enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, enchantmentId))
                         .ifPresent(holder -> enchantmentLevels.put(enchantmentId,
                                 holder.value().definition().maxLevel()));
@@ -398,12 +369,10 @@ public final class ArchaeologyJournalServerCatalog {
         return SimulationConstraintCatalog.build(plan, baseProfile, tools, toolSelectionAllowed,
                 enchantmentLevels,
                 collectChildEntryLuckGates(expansion), Set.copyOf(expansion.entrances().stream()
-                        .filter(entry -> entry.luckAffected()).map(entry -> entry.id()).toList()));
+                         .filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));
     }
 
-    /**
-     * 汇总本表直接引用各子表的入口幸运门槛（多处引用同一子表时取最宽松入口）。
-     */
+    /** 同一子表有多个入口时，采用最宽松的幸运门槛。 */
     private static Map<ResourceLocation, LuckGate> collectChildEntryLuckGates(
             ExpandedTable expansion) {
         Map<ResourceLocation, List<LuckGate>> gatesByTarget = new LinkedHashMap<>();
@@ -418,11 +387,6 @@ public final class ArchaeologyJournalServerCatalog {
             }
         }
         return result;
-    }
-
-    public static CatalogTableDto clientTable(TableDefinition table) {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? CatalogTableDto.assemble(table, "", null, null, Map.of(), 0) : generation.project(table);
     }
 
     public static CatalogReadSnapshot readSnapshot() {
@@ -455,7 +419,7 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     /**
-     * 查询当前选定条件组合与参数的服务端缓存状态，并在请求时直接下发命中结果。
+     * 查询已解锁表的模拟缓存。仅在请求选中结果且缓存命中时返回展示数据。
      */
     public static CachedStatus cachedStatus(ServerPlayer player, ResourceLocation tableId, String hash,
                                             List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
@@ -556,9 +520,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
-    /**
-     * 按需请求的受理结果——{@code input} 非空时调用方可以拿它生成回执里的输入键。
-     */
+    /** 按需请求的受理结果，已签发的输入提供回执所需的输入键。 */
     public record OnDemandResult(OnDemandOutcome outcome, @Nullable SimulationInput input,
                                  @Nullable ScenarioResult scenario) {
         public OnDemandResult(OnDemandOutcome outcome, @Nullable SimulationInput input) {
@@ -566,9 +528,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
-    /**
-     * 单输入缓存查询及可选的当前选择结果，由 handler 发送。
-     */
+    /** 单输入的缓存状态及按请求附带的展示结果。 */
     public record CachedStatus(CacheOutcome outcome, String inputKey, @Nullable ScenarioResult selected) {
     }
 
@@ -578,9 +538,7 @@ public final class ArchaeologyJournalServerCatalog {
     public record ScenarioResult(long generation, String hash, String inputKey, CatalogTableDto table) {
     }
 
-    /**
-     * 单次提交的结果，传输层只消费它，不再判定缓存或发布规则。
-     */
+    /** 模拟提交结果，携带传输层所需的输入身份和等待者。 */
     public record SubmissionResult(SubmissionOutcome outcome, long generation, ResourceLocation tableId,
                                    String inputKey, Map<UUID, SimulationTicket> requesters,
                                    @Nullable ScenarioResult scenario) {
@@ -595,40 +553,18 @@ public final class ArchaeologyJournalServerCatalog {
      * 按需模拟请求的受理结果。
      */
     public enum OnDemandOutcome {
-        /**
-         * 已入队，结果随后由 {@code SyncScenarioResultPayload} 下发。
-         */
         QUEUED,
-        /**
-         * 该输入在当前表内容下已有测量值：当场派生并下发，未占用队列与在途额度。
-         * <p>
-         * 客户端表现与 {@link #QUEUED} 完全相同（都是一份结果包）；分开是为了让"这次到底复用了
-         * 缓存还是又算了一遍"在受理路径上是一个可判别的事实，而不是只能靠启动日志推测。
-         */
+        /** 当前表内容和输入已有测量值，可直接生成同格式的结果。 */
         CACHE_HIT,
-        /**
-         * 表未收录、尚未解锁或不可用。
-         */
+        /** 表未收录、尚未解锁或不可用。 */
         UNKNOWN_TABLE,
-        /**
-         * 客户端持有的表哈希已过期，需要先重新同步目录。
-         */
+        /** 客户端需要同步当前目录。 */
         STALE_HASH,
-        /**
-         * 输入未被当前目录签发（自造参数、超界幸运、未签发的档位）。
-         */
+        /** 条件或参数组合未获当前目录签发。 */
         REJECTED_INPUT,
-        /**
-         * 玩家请求队列已满。
-         */
         REJECTED_QUEUE_FULL,
-        /**
-         * 该玩家的在途请求已达上限；只在**确实需要入队**时判定，缓存命中不会走到这里。
-         */
+        /** 需要入队，且该玩家的在途请求达到上限。 */
         PLAYER_LIMIT,
-        /**
-         * 表为空或抽取过程抛异常：本次没有测量值，不写缓存。
-         */
         SIMULATION_FAILED
     }
 
@@ -673,7 +609,6 @@ public final class ArchaeologyJournalServerCatalog {
             return submissionResult(SubmissionOutcome.COMMITTED, submission,
                     new ScenarioResult(generation.generation(), hash, inputKey, generation.project(preview)));
         }
-        // 当前内容哈希下的测量才可复用；不同哈希由 putMeasurement 替换旧输入集。
         boolean alreadyStored = !probabilityData.needsResimulation(tableId, hash)
                 && probabilityData.getMeasurement(tableId, inputKey) != null;
         if (!alreadyStored) {
@@ -714,15 +649,12 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
 
-    /**
-     * 释放当代目录并标记为未加载；下次 ensureLoaded 会重新构建（含资源快照与投影一并释放）
-     */
+    /** 服务端停止后释放目录状态，允许下次启动重新加载。 */
     public static void invalidate() {
         applied = null;
         resourceAnalysis = null;
         loadAttempted = false;
         rebuildFailed = false;
-        // 预览栈按签名内容缓存，跨代仍然有效；此处只做释放以限制内存
         LootResultPreviewCache.clear();
     }
 
@@ -748,10 +680,7 @@ public final class ArchaeologyJournalServerCatalog {
         return generation == null ? Map.of() : generation.session().compileFailures();
     }
 
-    /**
-     * 获取原始目录的只读视图（概率为 "?" 占位符，但物品列表完整）。
-     * ensureLoaded 后立即可用，不受渐进模拟影响；供成就判定等需要完整表集合的场景使用
-     */
+    /** 目录发布后即可读取静态候选，概率由模拟结果另行提供。 */
     public static Map<ResourceLocation, TableDefinition> staticTables() {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? Map.of() : generation.staticTables();
@@ -790,9 +719,7 @@ public final class ArchaeologyJournalServerCatalog {
         return generation == null ? null : generation.structure().rootCategories().get(tableId);
     }
 
-    /**
-     * 预览中有已有精确候选将合并到新增的物品级候选。
-     */
+    /** 检测签名折叠是否将精确候选合并为物品级候选。 */
     public static boolean hasMergedVariants(@Nullable TableDefinition previous, TableDefinition next,
                                             Set<ResourceLocation> foldedItems, SignatureExcludedComponents exclusions) {
         if (previous == null) return false;
@@ -818,16 +745,12 @@ public final class ArchaeologyJournalServerCatalog {
         return generation == null ? List.of() : generation.completionItems(tableId);
     }
 
-    /**
-     * 获取原始表定义（概率为占位符），供工作线程模拟时查询
-     */
+    /** 获取当前目录的静态表定义，表未收录时返回 {@code null}。 */
     @Nullable
     public static TableDefinition staticTable(ResourceLocation tableId) {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? null : generation.staticTable(tableId);
     }
-
-    // 判断指定表是否已被当前服务端的原始目录收录；不受概率模拟进度影响
 
     /**
      * 只为当前运行时资源建立新的追踪归属。
@@ -837,16 +760,16 @@ public final class ArchaeologyJournalServerCatalog {
         return generation != null && generation.matchesResources(server) && generation.staticTable(tableId) != null;
     }
 
-    /** 根生成中允许经过折叠表，目录写入仍按正式成员结算。 */
-    public static boolean traverses(MinecraftServer server, List<ResourceLocation> path, ResourceLocation child) {
+    /** 仅当资源代次匹配、子表未在路径中出现，且最近的目录祖先收录或折叠该子表时放行。 */
+    public static boolean blocksTraversal(MinecraftServer server, List<ResourceLocation> path, ResourceLocation child) {
         CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(server) || path.contains(child)) return false;
+        if (generation == null || !generation.matchesResources(server) || path.contains(child)) return true;
         for (ResourceLocation ancestor : path.reversed()) {
             if (!generation.isTracked(ancestor)) continue;
             var view = generation.topology().view(ancestor);
-            return view.children().contains(child) || view.folded().contains(child);
+            return !view.children().contains(child) && !view.folded().contains(child);
         }
-        return false;
+        return true;
     }
 
     /** 当前目录中折叠表的宿主，可用于追踪管理。 */
@@ -872,9 +795,7 @@ public final class ArchaeologyJournalServerCatalog {
                 Objects.requireNonNull(probabilityData.getMeasurement(tableId, input.key())), EvaluationStatus.COMPLETE);
     }
 
-    // 外部依赖按代失效：reference 的间接引用与 furnace_smelt 的配方、标签、组件
-    // 不做不完整的内容摘要。只给相关表及其父表加盐，同一代内仍复用输入缓存。
-    // 遍历原始函数 JSON，避免展示树的裁剪、深度限制影响依赖识别。
+    // 读取原始函数 JSON，确保展示树的裁剪不会遗漏需按资源代次失效的外部依赖。
     private static boolean hasReloadSensitiveFunctions(@Nullable CompiledLootTable compiled) {
         if (compiled == null) {
             return true;
@@ -1000,7 +921,7 @@ public final class ArchaeologyJournalServerCatalog {
             var definition = enchantment.definition();
             LootTableSourceSnapshot.updateDigest(digest, holder.key().location() + "|" + enchantment.getMinLevel()
                     + "|" + enchantment.getMaxLevel() + "|" + definition.minCost() + "|" + definition.maxCost());
-            enchantment.getSupportedItems().stream().map(item -> BuiltInRegistries.ITEM.getKey(item.value()))
+            definition.supportedItems().stream().map(item -> BuiltInRegistries.ITEM.getKey(item.value()))
                     .sorted().forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id.toString()));
             enchantment.exclusiveSet().stream().flatMap(value -> value.unwrapKey().stream())
                     .map(ResourceKey::location).sorted()
@@ -1030,13 +951,7 @@ public final class ArchaeologyJournalServerCatalog {
         return enchantments;
     }
 
-    /**
-     * 被引用附魔的定义摘要——只取 {@code max_level}。
-     * <p>
-     * 取这个字段而不是整份定义：决定模拟行为的是等级上限（它决定模拟用的满级工具与等级控件范围），
-     * 其余字段（anvil 花费、权重等）不影响任何概率。因此本摘要**不覆盖**附魔定义的其它字段——
-     * 这一条残余与其余外部注册表依赖一起写进 {@code docs/dev/internals/loottable-mechanics.md}。
-     */
+    /** 附魔等级上限影响模拟工具和等级控件，纳入每表哈希。 */
     private static void updateEnchantmentDigest(MessageDigest digest, HolderLookup.Provider registries,
                                                 Set<ResourceLocation> enchantments) {
         if (enchantments.isEmpty()) {
@@ -1059,8 +974,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
-    // 编译产物摘要——tag 展开后的物品签名与物品 id，是"JSON 不变但解析结果变"的唯一失效信号。
-    // 表未被解析（无物品）时写入固定标记，使"空表变为有物品"同样能改变父表摘要。
+    // 展开的物品签名使标签成员变动能改变表内容哈希。
     private static void updateCompiledProductDigest(MessageDigest digest, @Nullable TableDefinition table) {
         if (table == null) {
             LootTableSourceSnapshot.updateDigest(digest, "no_compiled_product");

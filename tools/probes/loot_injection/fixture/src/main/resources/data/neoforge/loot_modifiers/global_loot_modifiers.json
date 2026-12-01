@@ -19,6 +19,8 @@
     "usb_loot_probe:partial_random",
     "usb_loot_probe:seeded_hit",
     "usb_loot_probe:seeded_miss",
-    "usb_loot_probe:after_random"
+    "usb_loot_probe:after_random",
+    "usb_loot_probe:deep_paths",
+    "usb_loot_probe:declaration_scope"
   ]
 }

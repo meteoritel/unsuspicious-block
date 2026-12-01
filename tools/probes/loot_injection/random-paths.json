@@ -47,45 +47,12 @@
     },
     "usb_loot_probe:archaeology/partial_random": {
       "items": {
-        "minecraft:stone": [0.25, 0.75],
-        "minecraft:iron_ingot": [0.25, 0.75],
+        "minecraft:stone": [0.75, 0.75],
+        "minecraft:iron_ingot": [0.25, 0.25],
         "minecraft:apple": [1, 1]
       }
     },
-    "usb_loot_probe:archaeology/seeded_hit": {
-      "itemIds": ["minecraft:apple", "minecraft:emerald", "minecraft:stone"],
-      "rules": [
-        {
-          "id": "usb_loot_probe:seeded_hit",
-          "operation": "REPLACE",
-          "paths": [{
-            "parameters": [
-              {"id": "minecraft:origin", "present": true, "type": null},
-              {"id": "minecraft:damage_source", "present": false, "type": null},
-              {"id": "minecraft:this_entity", "present": false, "type": "net.minecraft.world.entity.projectile.FishingHook"}
-            ]
-          }]
-        },
-        {
-          "id": "usb_loot_probe:after_random",
-          "operation": "APPEND_RAW_TABLE"
-        }
-      ],
-      "items": {
-        "minecraft:stone": [
-          0,
-          0
-        ],
-        "minecraft:emerald": [
-          1,
-          1
-        ],
-        "minecraft:apple": [
-          1,
-          1
-        ]
-      }
-    },
+    "usb_loot_probe:archaeology/seeded_hit": {"itemIds": ["minecraft:apple", "minecraft:emerald", "minecraft:stone"]},
     "usb_loot_probe:archaeology/outside_prefix": {
       "rules": [],
       "itemIds": ["minecraft:stone"],
@@ -127,14 +94,115 @@
     }
   },
   "worldDraws": {
-    "usb_loot_probe:archaeology/seeded_hit": [
-      "minecraft:apple:1",
-      "minecraft:emerald:1"
-    ],
     "usb_loot_probe:archaeology/outside_prefix": ["minecraft:stone:1"],
     "usb_loot_probe:archaeology/seeded_miss": [
       "minecraft:apple:1",
       "minecraft:stone:1"
+    ]
+  },
+  "orderedTables": {
+    "usb_loot_probe:archaeology/seeded_hit": [
+      {
+        "rules": [
+          {
+            "id": "usb_loot_probe:seeded_hit",
+            "operation": "REPLACE",
+            "paths": [
+              {
+                "parameters": [
+                  {
+                    "id": "minecraft:origin",
+                    "present": true,
+                    "type": null
+                  },
+                  {
+                    "id": "minecraft:damage_source",
+                    "present": false,
+                    "type": null
+                  },
+                  {
+                    "id": "minecraft:this_entity",
+                    "present": false,
+                    "type": "net.minecraft.world.entity.projectile.FishingHook"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "usb_loot_probe:after_random",
+            "operation": "APPEND_RAW_TABLE"
+          }
+        ],
+        "items": {
+          "minecraft:stone": [
+            0,
+            0
+          ],
+          "minecraft:emerald": [
+            1,
+            1
+          ],
+          "minecraft:apple": [
+            1,
+            1
+          ]
+        },
+        "worldDraw": [
+          "minecraft:apple:1",
+          "minecraft:emerald:1"
+        ]
+      },
+      {
+        "rules": [
+          {
+            "id": "usb_loot_probe:after_random",
+            "operation": "APPEND_RAW_TABLE"
+          },
+          {
+            "id": "usb_loot_probe:seeded_hit",
+            "operation": "REPLACE",
+            "paths": [
+              {
+                "parameters": [
+                  {
+                    "id": "minecraft:origin",
+                    "present": true,
+                    "type": null
+                  },
+                  {
+                    "id": "minecraft:damage_source",
+                    "present": false,
+                    "type": null
+                  },
+                  {
+                    "id": "minecraft:this_entity",
+                    "present": false,
+                    "type": "net.minecraft.world.entity.projectile.FishingHook"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "items": {
+          "minecraft:stone": [
+            0,
+            0
+          ],
+          "minecraft:emerald": [
+            1,
+            1
+          ],
+          "minecraft:apple": [
+            0,
+            0
+          ]
+        },
+        "worldDraw": [
+          "minecraft:emerald:1"
+        ]
+      }
     ]
   }
 }

@@ -1,6 +1,7 @@
 package com.meteorite.tools.lootprobe;
 
 import com.mojang.serialization.MapCodec;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -14,6 +15,8 @@ import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.event.LootTableLoadEvent;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.neoforged.neoforge.registries.NeoForgeRegistries;
+
+import java.util.List;
 
 /** 提供同一结构不同运行行为的 GLM 和加载期追加夹具。 */
 @Mod(LootProbe.ID)
@@ -37,8 +40,15 @@ public final class LootProbe {
         modifiers.register("unknown_append", () -> ResilienceFixtures.Append.CODEC);
         modifiers.register("unknown_rewrite", () -> ResilienceFixtures.Rewrite.CODEC);
         modifiers.register("structure_piece", () -> ResilienceFixtures.Piece.CODEC);
+        modifiers.register("deep_paths", () -> DeepPaths.CODEC);
+        modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);
         modifiers.register(bus);
         NeoForge.EVENT_BUS.addListener(this::loaded);
+    }
+
+    /** 更新本轮已经装载的实例，保留原集合及资源代身份。 */
+    public static void selectFixtureTables(IGlobalLootModifier modifier, List<ResourceLocation> ids) {
+        ((DeepPaths) modifier).selectTables(ids);
     }
 
     private void loaded(LootTableLoadEvent event) {

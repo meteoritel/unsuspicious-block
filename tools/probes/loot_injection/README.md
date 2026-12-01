@@ -22,9 +22,11 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `fixture.json` | `--fixture` | 加载期追加与替换、改名 GLM、同类实例参数、直接实现、条件禁用、Mixin 转换、真实抽取 |
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
 | `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
+| `deepening.json` | `--fixture --rebuild-tables` | 栈别名与复制、继承辅助方法、重复子表调用、声明余集、字段漂移和生效集合原地更新 |
 | `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知追加、触发上界、基准值、结构部件条件及表级摘要 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 世界条件后的表范围与可空参数、未知列表变换、固定种子真实掉落 |
 | `sampling-budget.json` | `--fixture` | 随机权重同产物的精确概率、同表独立精确证据 |
+| `projected-sampling.json` | `--fixture --datapack tools/probes/loot_injection/projected-sampling --include-table usb_loot_probe:extra/apple` | 预算耗尽后补算独立物品和子表入口，保留可能受追加影响的候选证据 |
 | `probability-cutover.json` | `--fixture`、Archaion 和 AAA Particles | 解锁前状态与请求权限、全精确及空表零抽样、局部抽样、幸运次数分布、真实抽取和客户端卡片 |
 | `archaion.json` | Archaion 及 AAA Particles | 真实第三方 GLM 的有效定义、raw 子表和地图区间 |
 | `artifacts.json` | Artifacts、Curios、`--datapack tools/probes/loot_injection/ordered-probability` | 非空替换、追加、循环引用、关闭饰品掉落后的概率 |
@@ -32,7 +34,7 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `direct-items.json` | Nautec、GeckoLib、Curios、Flame Chase Artifacts、`--datapack tools/probes/loot_injection/independent-drops` | 二次条件判定、容器组件、同签名逐件抽签 |
 | `pack-check.json` | 同口径整包模组、配置和世界副本 | 队列收敛，以及远古城、冷水废墟和沙漠水井各自的规则与概率 |
 
-断言 JSON 用 `tables` 声明待观察的表及预期字段。每个表会校验调用位点身份唯一且带有位置。`audit` 声明规则 ID 和实现类型供探针定位。`draws` 通过 loot API 按指定种子获取返回列表，`worldDraws` 则经 mcfunction 执行服务端 `/loot` 并读取真实掉落实体。`configuration` 是隔离配置文本的替换及下一资源代次的预期结果。带 `client` 的场景通过开发运行器启动双端，`search` 用于定位截图页面。
+断言 JSON 用 `tables` 声明待观察的表及预期字段。每个表会校验调用位点身份唯一且带有位置。`audit` 声明规则 ID 和实现类型供探针定位。`orderedTables` 可按 Loader 活跃顺序选用事先编写的对照结果。`draws` 通过 loot API 按固定种子获取返回列表，`worldDraws` 经 mcfunction 执行服务端 `/loot` 并读取真实掉落实体。`configuration` 可替换隔离配置或更新夹具实例的集合，对照下一代次的规则、概率和缓存摘要。带 `client` 的场景通过开发运行器启动双端，`search` 用于定位截图页面。
 
 同输入对照时，`--record-draws` 采集观察表的固定种子掉落，`--probability-cache` 将旧缓存复制到隔离世界，`--rebuild-tables` 分别检查数据包重载和手动目录重建后的表断言。结果包含各表的目录哈希及代次。
 

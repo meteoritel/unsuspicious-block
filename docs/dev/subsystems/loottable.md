@@ -173,7 +173,7 @@ classDiagram
 
 NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。同一随机值的重复比较使用同一个离散区间。预算耗尽时保留已完成的路径，将未完成的状态按其已知守卫发布为未知效果。已核验的调用可继续传播列表形状，第三方 Java 逻辑由真实掉落调用链执行。代码来源无法确认时，已知的外层条件仍限定未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
-通用 GLM 编译器识别输入列表的空判断、物品类型匹配、上下文参数存在性和类型测试。`LootHost` 用代表宿主提供的参数和角色信息绑定条件，需要现场事实时产生带原因的概率证据。清空使用空列表替换。表级介入摘要与目录候选共享路径匹配，概率求值按活跃顺序读取每条修改器收到的列表。NeoForge 优先采用内置规则和通用分析，数据包声明补充条件说明及剩余证据缺口。 [数据包格式](../../api/loot-rule-declarations.md) · [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
+平台捕获模块向 `LootRuleSet` 提供有序规则。NeoForge 用生效实例的守卫、列表效果与具名子表调用生成路径，数据包声明在路径覆盖范围内补充候选、效果或条件说明。`LootHost` 绑定代表宿主的参数和角色。目录候选、调用位点和概率共享路径匹配，求值按活跃顺序读取每条修改器收到的列表。 [数据包格式](../../api/loot-rule-declarations.md) · [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
 精确求值从目标签名、来源及入口逆向推导列表观测，通过同一加权池计算所需的并集概率。子表入口观察子表回调送入父表函数前的非空产物。替换与过滤更新存活物品的来源，保留已发生的入口事件。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 

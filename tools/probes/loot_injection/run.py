@@ -35,6 +35,24 @@ def contains(actual, expected):
     return actual == expected
 
 
+def bind_order_expectations(control, expected):
+    variants = expected.pop('orderedTables', {})
+    if not variants:
+        return None
+    active = control.evaluate('Probe.lootInjectionActiveOrder()')
+    for table, orders in variants.items():
+        ids = {rule['id'] for rule in orders[0]['rules']}
+        ordered = [rule for rule in active if rule in ids]
+        for outcome in orders:
+            if ordered == [rule['id'] for rule in outcome['rules']]:
+                expected['tables'][table].update(rules=outcome['rules'], items=outcome['items'])
+                expected.setdefault('worldDraws', {})[table] = outcome['worldDraw']
+                break
+        else:
+            raise AssertionError(f'{table} 的 Loader 顺序缺少对照: {ordered}')
+    return active
+
+
 def observe(control, tables):
     observations = {}
     for table in tables:
@@ -50,26 +68,34 @@ def observe(control, tables):
     return observations
 
 
-def update_configuration(runtime, control, changes, previous):
+def update_configuration(runtime, control, changes, baseline):
     root = (runtime.directory / 'server/config').resolve()
     results = []
+    previous = max(row['generation'] for row in baseline.values())
     for change in changes:
-        path = (root / change['file']).resolve(strict=True)
-        if not path.is_relative_to(root):
-            raise ProbeError(f'配置夹具须位于隔离目录: {path}')
-        content = path.read_text(encoding='utf-8')
-        updated = content.replace(change['find'], change['replace'])
-        if updated == content:
-            raise ProbeError(f'配置夹具未找到待替换文本: {path}')
-        path.write_text(updated, encoding='utf-8')
+        if 'fixtureTables' in change:
+            control.evaluate(expression('lootInjectionSelectFixtureTables', change['modifier'], change['fixtureTables']))
+        else:
+            path = (root / change['file']).resolve(strict=True)
+            if not path.is_relative_to(root):
+                raise ProbeError(f'配置夹具须位于隔离目录: {path}')
+            content = path.read_text(encoding='utf-8')
+            updated = content.replace(change['find'], change['replace'])
+            if updated == content:
+                raise ProbeError(f'配置夹具未找到待替换文本: {path}')
+            path.write_text(updated, encoding='utf-8')
         tables = change['expect']['tables']
         first = next(iter(tables))
         wait_for(lambda: control.evaluate(expression('lootInjection', first)),
                  lambda row: row['generation'] > previous, timeout=75)
         control.evaluate(expression('lootInjectionUnlock', list(tables)))
         current = observe(control, tables)
+        for table, changed in change.get('hashChanges', {}).items():
+            if (current[table]['hash'] != baseline[table]['hash']) != changed:
+                raise AssertionError(f'{table} 的配置变更后缓存摘要不匹配')
         results.append({'tables': current})
         previous = max(row['generation'] for row in current.values())
+        baseline = baseline | current
     return results
 
 
@@ -324,6 +350,9 @@ def main(argv=None):
             shutil.copytree(source, server / 'world/datapacks' / source.name)
         control = runtime.start('server', wait_for_tick=True)
         control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
+        active_order = bind_order_expectations(control, expected)
+        if active_order is not None:
+            result['activeOrder'] = active_order
         if args.spark_cold:
             result['sparkCold'] = save_cold_profile(runtime)
         result['beforeUnlock'] = {table: control.evaluate(expression('lootInjection', table)) for table in tables}
@@ -359,7 +388,7 @@ def main(argv=None):
         if 'worldDraws' in expected:
             runtime.console.command('forceload add -16 -16 15 15')
             wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
-            runtime.console.command('fill -1 99 -1 1 99 1 minecraft:barrier')
+            runtime.console.command('function usb_loot_probe:loot_injection/setup')
             result['worldDraws'] = {}
             for index, (table, wanted) in enumerate(expected['worldDraws'].items()):
                 runtime.console.command(
@@ -382,19 +411,19 @@ def main(argv=None):
                                  for table, wanted in verdict['client'].items()}
         if not contains(result, verdict):
             raise AssertionError('有效规则或概率不匹配，见 result.json')
+        current = result['tables']
+        if args.rebuild_tables:
+            previous = max(row['generation'] for row in current.values())
+            for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
+                current = rebuild_tables(runtime, control, command, tables, previous)
+                result[key] = current
+                previous = max(row['generation'] for row in current.values())
+                if not contains(current, tables):
+                    raise AssertionError(f'{command} 后目录断言失败，见 result.json')
         if 'configuration' in expected:
-            result['configuration'] = update_configuration(runtime, control, expected['configuration'],
-                                                           max(row['generation'] for row in result['tables'].values()))
+            result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
             if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
                 raise AssertionError('配置生效后的概率不匹配，见 result.json')
-        if args.rebuild_tables:
-            previous = max(row['generation'] for row in result['tables'].values())
-            for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
-                rows = rebuild_tables(runtime, control, command, tables, previous)
-                result[key] = rows
-                previous = max(row['generation'] for row in rows.values())
-                if not contains(rows, tables):
-                    raise AssertionError(f'{command} 后目录断言失败，见 result.json')
         if args.spark_seconds:
             result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
         if args.native_map:

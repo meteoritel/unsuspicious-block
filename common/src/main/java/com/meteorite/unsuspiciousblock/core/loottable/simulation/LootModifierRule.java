@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -21,15 +22,28 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
 
     /** 一条执行路径。未知触发可覆盖其他路径的上界，列表条件统一读取修改器收到的列表。 */
     public record Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
-                       double chance, List<ItemStack> items, @Nullable ResourceLocation child,
-                       @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables,
-                       Trigger trigger, PathNotes notes) {
+                       double chance, List<ItemStack> items, @Nullable Item removedItem,
+                       List<ParameterTest> parameters, List<TableTest> tables, Trigger trigger, PathNotes notes,
+                       List<Draw> draws) {
         public Path {
             tests = List.copyOf(tests);
             conditions = List.copyOf(conditions);
             items = items.stream().map(ItemStack::copy).toList();
             parameters = List.copyOf(parameters);
             tables = List.copyOf(tables);
+            draws = List.copyOf(draws);
+        }
+
+        /** 构造至多调用一个子表的路径。 */
+        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation, double chance,
+                    List<ItemStack> items, @Nullable ResourceLocation child, @Nullable Item removedItem,
+                    List<ParameterTest> parameters, List<TableTest> tables, Trigger trigger, PathNotes notes) {
+            this(tests, conditions, operation, chance, items, removedItem, parameters, tables, trigger, notes,
+                    child == null ? List.of() : List.of(new Draw(child, switch (operation) {
+                        case APPEND_SPLIT_TABLE -> LootCallSite.Kind.MODIFIER_SPLIT_RAW;
+                        case APPEND_FRESH_RAW_TABLE -> LootCallSite.Kind.MODIFIER_FRESH_RAW;
+                        default -> LootCallSite.Kind.MODIFIER_RAW;
+                    })));
         }
 
         /** 构造比较 `RandomSource.nextFloat` 的独立随机路径。 */
@@ -40,6 +54,9 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
                     null, parameters, tables, Trigger.INDEPENDENT, PathNotes.DEFAULT);
         }
     }
+
+    /** 一次具名子表抽取，顺序以路径列表为准。 */
+    public record Draw(ResourceLocation table, LootCallSite.Kind kind) {}
 
     /** 路径的展示补充与完成度资格。 */
     public record PathNotes(boolean countsForCompletion, List<LootConditionInfo> conditions) {

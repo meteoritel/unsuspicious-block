@@ -19,7 +19,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRul
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Trigger;
-import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierConditionsAccess;
 import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.DynamicOps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -95,10 +94,6 @@ final class NeoForgeLootRuleDeclarations {
                 throw new IllegalArgumentException("需要沿用 LootModifier 的外层条件");
             }
             var declared = bindPaths(id, patch, encoded);
-            if (!patch.descriptionsOnly() && compiled.paths().size() == 1 && entirelyUnknown(compiled.paths().getFirst())) {
-                var conditions = List.of(((LootModifierConditionsAccess) modifier).unsuspiciousblock$conditions());
-                return new LootModifierRule(id, conditions, declared, "declarative");
-            }
             return completeRegions(compiled, declared, patch.descriptionsOnly(), ops);
         } catch (ReflectiveOperationException | RuntimeException failure) {
             String reason = id + "|" + failure.getClass().getSimpleName() + "|" + failure.getMessage();
@@ -109,11 +104,6 @@ final class NeoForgeLootRuleDeclarations {
         }
     }
 
-    private static boolean entirelyUnknown(Path path) {
-        return path.operation() == Operation.UNKNOWN && path.trigger() == Trigger.INDEPENDENT && path.chance() == 1
-                && path.tests().isEmpty() && path.parameters().isEmpty() && path.tables().isEmpty() && path.conditions().isEmpty();
-    }
-
     private LootModifierRule completeRegions(LootModifierRule compiled, List<Path> declarations, boolean descriptionsOnly,
                                              DynamicOps<JsonElement> ops) {
         var tables = server.reloadableRegistries().getKeys(Registries.LOOT_TABLE);
@@ -122,7 +112,6 @@ final class NeoForgeLootRuleDeclarations {
         for (var proved : compiled.paths()) {
             List<Path> remaining = List.of(proved);
             for (var declared : declarations) {
-                if (!proved.parameters().containsAll(declared.parameters())) continue;
                 var residual = new ArrayList<Path>();
                 for (var region : remaining) {
                     if (completePath(region, declared, descriptionsOnly) == region) {
@@ -144,6 +133,12 @@ final class NeoForgeLootRuleDeclarations {
 
     private static @Nullable Path intersect(Path region, Path declared, Collection<ResourceLocation> tables,
                                             DynamicOps<JsonElement> ops, List<Path> residual) {
+        for (var test : declared.parameters()) {
+            if (region.parameters().contains(new ParameterTest(test.parameter(), test.type(), !test.matches()))) {
+                residual.add(region);
+                return null;
+            }
+        }
         var known = new LinkedHashSet<ConditionIdentity>();
         for (var guard : region.conditions()) known.add(ConditionIdentity.ofRaw(guard, ops));
         var additional = new ArrayList<LootItemCondition>();
@@ -158,26 +153,34 @@ final class NeoForgeLootRuleDeclarations {
         List<TableTest> matchingTables = region.tables();
         if (!declared.tables().isEmpty()) {
             var inside = new LinkedHashSet<ResourceLocation>();
-            var outside = new LinkedHashSet<ResourceLocation>();
             for (var table : tables) {
-                if (inScope(region, table)) (inScope(declared, table) ? inside : outside).add(table);
+                if (inScope(region, table) && inScope(declared, table)) inside.add(table);
             }
             if (inside.isEmpty()) {
                 residual.add(region);
                 return null;
             }
-            if (!outside.isEmpty()) {
-                residual.add(restrict(region, List.of(new TableTest(new TableIds(outside), true)), region.conditions()));
-                matchingTables = List.of(new TableTest(new TableIds(inside), true));
-            }
+            var target = new TableIds(inside);
+            var remainingTables = new ArrayList<>(region.tables());
+            remainingTables.add(new TableTest(target, false));
+            residual.add(restrict(region, remainingTables, region.conditions(), region.parameters()));
+            matchingTables = List.of(new TableTest(target, true));
+        }
+        var parameters = new ArrayList<>(region.parameters());
+        for (var test : declared.parameters()) {
+            if (parameters.contains(test)) continue;
+            var inverse = new ParameterTest(test.parameter(), test.type(), !test.matches());
+            parameters.add(inverse);
+            residual.add(restrict(region, matchingTables, region.conditions(), parameters));
+            parameters.set(parameters.size() - 1, test);
         }
         var conditions = new ArrayList<>(region.conditions());
         for (var guard : additional) {
             conditions.add(invert(guard));
-            residual.add(restrict(region, matchingTables, conditions));
+            residual.add(restrict(region, matchingTables, conditions, parameters));
             conditions.set(conditions.size() - 1, guard);
         }
-        return restrict(region, matchingTables, conditions);
+        return restrict(region, matchingTables, conditions, parameters);
     }
 
     private static LootItemCondition invert(LootItemCondition guard) {
@@ -188,9 +191,10 @@ final class NeoForgeLootRuleDeclarations {
         return path.tables().stream().allMatch(test -> test.passes(table));
     }
 
-    private static Path restrict(Path path, List<TableTest> tables, List<LootItemCondition> conditions) {
-        return new Path(path.tests(), conditions, path.operation(), path.chance(), path.items(), path.child(),
-                path.removedItem(), path.parameters(), tables, path.trigger(), path.notes());
+    private static Path restrict(Path path, List<TableTest> tables, List<LootItemCondition> conditions,
+                                 List<ParameterTest> parameters) {
+        return new Path(path.tests(), conditions, path.operation(), path.chance(), path.items(), path.removedItem(),
+                parameters, tables, path.trigger(), path.notes(), path.draws());
     }
 
     private static Path completePath(Path proved, Path declared, boolean descriptionsOnly) {
@@ -206,8 +210,9 @@ final class NeoForgeLootRuleDeclarations {
             return new Path(proved.tests(), proved.conditions(), declared.operation(), chance, declared.items(), null, null,
                     proved.parameters(), proved.tables(), trigger, declared.notes());
         }
+        if (descriptionsOnly && proved.trigger() == Trigger.INDEPENDENT) return proved;
         if (descriptionsOnly && declared.operation() == Operation.REPLACE
-                && (proved.operation() != Operation.REPLACE || !proved.items().isEmpty() || proved.child() != null)) return proved;
+                && (proved.operation() != Operation.REPLACE || !proved.items().isEmpty() || !proved.draws().isEmpty())) return proved;
         if (descriptionsOnly && declared.operation() == Operation.UNKNOWN_APPEND
                 && proved.operation() != Operation.UNKNOWN_APPEND && proved.operation() != Operation.APPEND
                 && proved.operation() != Operation.APPEND_RAW_TABLE) return proved;
@@ -217,9 +222,9 @@ final class NeoForgeLootRuleDeclarations {
             if (condition.semantics() instanceof ConditionSemantics.Unknown) conditions.add(condition);
         }
         if (conditions.size() == proved.notes().conditions().size()) return proved;
-        return new Path(proved.tests(), proved.conditions(), proved.operation(), proved.chance(), proved.items(), proved.child(),
+        return new Path(proved.tests(), proved.conditions(), proved.operation(), proved.chance(), proved.items(),
                 proved.removedItem(), proved.parameters(), proved.tables(), proved.trigger(),
-                new PathNotes(proved.notes().countsForCompletion(), conditions));
+                new PathNotes(proved.notes().countsForCompletion(), conditions), proved.draws());
     }
 
     private List<Path> bindPaths(ResourceLocation id, Patch patch, JsonObject encoded) {
@@ -232,87 +237,129 @@ final class NeoForgeLootRuleDeclarations {
             parameters.add(new ParameterTest(LootContextParams.THIS_ENTITY, FakePlayer.class, false));
         }
         for (Branch branch : patch.branches()) {
-            TableTarget target = switch (branch.tables()) {
-                case CodecTables(var path) -> new TableIds(Set.copyOf(ids(readList(path, encoded))));
-                case PrefixTables(var prefix) -> new TablePrefix(prefix);
-                case ExplicitIds(var ids) -> new TableIds(Set.copyOf(ids));
-            };
-            var location = branch.structures() == null ? null : location(branch.structures().resolve(encoded));
-            List<ItemStack> items = new ArrayList<>();
-            List<ResourceLocation> itemIds = switch (branch.items()) {
-                case null -> List.of();
-                case CodecItems(var path) -> ids(readList(path, encoded));
-                case ExplicitIds(var entries) -> entries;
-            };
-            for (var itemId : itemIds) {
-                var item = BuiltInRegistries.ITEM.getOptional(itemId)
-                        .orElseThrow(() -> new IllegalArgumentException("未知物品 " + itemId));
-                var stack = new ItemStack(item);
-                if (stack.isEmpty()) throw new IllegalArgumentException("产物为空 " + itemId);
-                items.add(stack);
+            TableTarget target;
+            try {
+                target = bindTable(branch, encoded);
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                reportBinding(id, branch, failure);
+                break;
             }
-            double chance = branch.upperBound() == null ? 1 : fraction(branch.upperBound().single(encoded));
-            if (branch.upperBound() != null) chance = Math.ceil((double) (float) chance * 0x1.0p24) / 0x1.0p24;
-            if (branch.seedThreshold() != null && fraction(branch.seedThreshold().single(encoded)) == 0) chance = 0;
-            List<LootConditionInfo> descriptions = new ArrayList<>();
-            for (Text text : branch.world()) {
-                String formattedThreshold = text.threshold() == null ? ""
-                        : String.format(Locale.ROOT, "%.3g%%", fraction(text.threshold().single(encoded)) * 100);
-                Component label = text.threshold() == null ? Component.translatable(text.key())
-                        : Component.translatable(text.key(), formattedThreshold);
-                descriptions.add(new LootConditionInfo(id, label, null, ConditionTree.Kind.LEAF, List.of(), List.of(),
-                        Map.of(), null, new ConditionIdentity(id + "|" + branch.id() + "|" + text.key() + "|" + formattedThreshold, true),
-                        text.assumption()
-                                ? new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL)
-                                : new ConditionSemantics.Unknown("world_fact")));
+
+            LocationCheck location;
+            try {
+                location = branch.structures() == null ? null : location(branch.structures().resolve(encoded));
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                reportBinding(id, branch, failure);
+                claims.add(new Claim(target, null));
+                continue;
             }
-            PathNotes notes = new PathNotes(branch.counts(), descriptions);
-            Trigger trigger = branch.upperBound() == null ? Trigger.WORLD_FACT : Trigger.UPPER_BOUND;
+
             var seed = new Scope(target instanceof TablePrefix(var prefix) && prefix.isEmpty()
                     ? List.of() : List.of(new TableTest(target, true)),
                     location == null ? List.of() : List.of(location));
-            List<Scope> regions = List.of(seed);
-            for (Claim prior : claims) {
-                List<Scope> remaining = new ArrayList<>();
-                for (Scope region : regions) {
-                    remaining.add(region.with(new TableTest(prior.tables(), false), null));
-                    if (prior.location() != null) {
-                        remaining.add(region.with(new TableTest(prior.tables(), true),
-                                new InvertedLootItemCondition(prior.location())));
-                    }
-                }
-                if (remaining.size() > MAX_PATHS) throw new IllegalArgumentException("分支展开超出容量");
-                regions = remaining;
-            }
+            List<Scope> regions = subtractClaims(seed, claims);
+            if (regions.size() > MAX_PATHS) break;
             claims.add(new Claim(target, location));
-            if (chance == 0 || branch.items() instanceof CodecItems && items.isEmpty()) continue;
-            boolean complete = branch.items() instanceof CodecItems;
-            Operation append = complete ? Operation.APPEND_CANDIDATES : Operation.UNKNOWN_APPEND;
-            Operation replace = complete ? Operation.REPLACE_CANDIDATES : Operation.UNKNOWN_REPLACE;
-            for (Scope region : regions) {
-                switch (branch.operation()) {
-                    case "append" -> paths.add(path(region, append, chance, items, parameters, trigger, notes));
-                    case "replace" -> paths.add(path(region, replace, chance, items, parameters, trigger, notes));
-                    case "clear" -> paths.add(path(region, Operation.REPLACE, chance, List.of(), parameters, trigger, notes));
-                    case "replace_archaeology" -> {
-                        var archaeology = new TablePrefix(ARCHAEOLOGY_PREFIX);
-                        paths.add(path(region.with(new TableTest(archaeology, true), null), replace,
-                                chance, items, parameters, trigger, notes));
-                        paths.add(path(region.with(new TableTest(archaeology, false), null), append,
-                                chance, items, parameters, trigger, notes));
-                    }
-                    default -> throw new IllegalStateException("未验证的分支操作");
-                }
-                if (paths.size() > MAX_PATHS) throw new IllegalArgumentException("分支展开超出容量");
+
+            BoundEffect effect;
+            try {
+                effect = bindEffect(id, branch, encoded);
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                reportBinding(id, branch, failure);
+                continue;
             }
+            if (effect.chance() == 0 || branch.items() instanceof CodecItems && effect.items().isEmpty()) continue;
+            var additions = new ArrayList<Path>();
+            for (Scope region : regions) addPaths(additions, region, branch, effect, parameters);
+            if (paths.size() + additions.size() > MAX_PATHS) break;
+            paths.addAll(additions);
         }
         return paths;
     }
 
-    private static Path path(Scope scope, Operation operation, double chance, List<ItemStack> items,
-                             List<ParameterTest> parameters, Trigger trigger, PathNotes notes) {
-        return new Path(List.of(), scope.conditions(), operation, chance, items, null, null, parameters,
-                scope.tables(), trigger, notes);
+    private static TableTarget bindTable(Branch branch, JsonObject encoded) {
+        return switch (branch.tables()) {
+            case CodecTables(var path) -> new TableIds(Set.copyOf(ids(readList(path, encoded))));
+            case PrefixTables(var prefix) -> new TablePrefix(prefix);
+            case ExplicitIds(var ids) -> new TableIds(Set.copyOf(ids));
+        };
+    }
+
+    private static List<Scope> subtractClaims(Scope seed, List<Claim> claims) {
+        List<Scope> regions = List.of(seed);
+        for (Claim prior : claims) {
+            List<Scope> remaining = new ArrayList<>();
+            for (Scope region : regions) {
+                remaining.add(region.with(new TableTest(prior.tables(), false), null));
+                if (prior.location() != null)
+                    remaining.add(region.with(new TableTest(prior.tables(), true), invert(prior.location())));
+            }
+            if (remaining.size() > MAX_PATHS) return remaining;
+            regions = remaining;
+        }
+        return regions;
+    }
+
+    private static BoundEffect bindEffect(ResourceLocation id, Branch branch, JsonObject encoded) {
+        List<ItemStack> items = new ArrayList<>();
+        List<ResourceLocation> itemIds = switch (branch.items()) {
+            case null -> List.of();
+            case CodecItems(var path) -> ids(readList(path, encoded));
+            case ExplicitIds(var entries) -> entries;
+        };
+        for (var itemId : itemIds) {
+            var item = BuiltInRegistries.ITEM.getOptional(itemId)
+                    .orElseThrow(() -> new IllegalArgumentException("未知物品 " + itemId));
+            var stack = new ItemStack(item);
+            if (stack.isEmpty()) throw new IllegalArgumentException("产物为空 " + itemId);
+            items.add(stack);
+        }
+        double chance = branch.upperBound() == null ? 1 : fraction(branch.upperBound().single(encoded));
+        if (branch.upperBound() != null) chance = Math.ceil((double) (float) chance * 0x1.0p24) / 0x1.0p24;
+        if (branch.seedThreshold() != null && fraction(branch.seedThreshold().single(encoded)) == 0) chance = 0;
+        List<LootConditionInfo> descriptions = new ArrayList<>();
+        for (Text text : branch.world()) {
+            String formattedThreshold = text.threshold() == null ? ""
+                    : String.format(Locale.ROOT, "%.3g%%", fraction(text.threshold().single(encoded)) * 100);
+            Component label = text.threshold() == null ? Component.translatable(text.key())
+                    : Component.translatable(text.key(), formattedThreshold);
+            descriptions.add(new LootConditionInfo(id, label, null, ConditionTree.Kind.LEAF, List.of(), List.of(),
+                    Map.of(), null, new ConditionIdentity(id + "|" + branch.id() + "|" + text.key() + "|" + formattedThreshold, true),
+                    text.assumption()
+                            ? new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL)
+                            : new ConditionSemantics.Unknown("world_fact")));
+        }
+        Trigger trigger = branch.upperBound() == null ? Trigger.WORLD_FACT : Trigger.UPPER_BOUND;
+        return new BoundEffect(chance, items, trigger, new PathNotes(branch.counts(), descriptions));
+    }
+
+    private static void addPaths(List<Path> paths, Scope region, Branch branch, BoundEffect effect,
+                                 List<ParameterTest> parameters) {
+        boolean complete = branch.items() instanceof CodecItems;
+        Operation append = complete ? Operation.APPEND_CANDIDATES : Operation.UNKNOWN_APPEND;
+        Operation replace = complete ? Operation.REPLACE_CANDIDATES : Operation.UNKNOWN_REPLACE;
+        switch (branch.operation()) {
+            case APPEND -> paths.add(path(region, append, effect, parameters));
+            case REPLACE -> paths.add(path(region, replace, effect, parameters));
+            case CLEAR -> paths.add(path(region, Operation.REPLACE, effect, parameters));
+            case REPLACE_ARCHAEOLOGY -> {
+                var archaeology = new TablePrefix(ARCHAEOLOGY_PREFIX);
+                paths.add(path(region.with(new TableTest(archaeology, true), null), replace, effect, parameters));
+                paths.add(path(region.with(new TableTest(archaeology, false), null), append, effect, parameters));
+            }
+        }
+    }
+
+    private static void reportBinding(ResourceLocation id, Branch branch, RuntimeException failure) {
+        String diagnostic = id + "|" + branch.id() + "|" + failure.getMessage();
+        if (REPORTED.add(diagnostic)) {
+            Constants.LOG.warn("{}GLM 声明绑定失败 {} / {}：{}", Constants.LOG_TAG, id, branch.id(), failure.getMessage());
+        }
+    }
+
+    private static Path path(Scope scope, Operation operation, BoundEffect effect, List<ParameterTest> parameters) {
+        return new Path(List.of(), scope.conditions(), operation, effect.chance(), effect.items(), null, null,
+                parameters, scope.tables(), effect.trigger(), effect.notes());
     }
 
     private LocationCheck location(List<JsonElement> values) {
@@ -350,13 +397,16 @@ final class NeoForgeLootRuleDeclarations {
             String id = string(branch, "id");
             if (!KEY.matcher(id).matches() || !branchIds.add(id)) throw new IllegalArgumentException("无效或重复分支 ID");
             TableBinding tables = tables(branch.getAsJsonObject("tables"), descriptionsOnly);
-            String operation = string(branch, "operation");
-            if (!Set.of("append", "replace", "replace_archaeology", "clear").contains(operation)) {
-                throw new IllegalArgumentException("未知分支操作");
-            }
+            BranchOperation operation = switch (string(branch, "operation")) {
+                case "append" -> BranchOperation.APPEND;
+                case "replace" -> BranchOperation.REPLACE;
+                case "replace_archaeology" -> BranchOperation.REPLACE_ARCHAEOLOGY;
+                case "clear" -> BranchOperation.CLEAR;
+                default -> throw new IllegalArgumentException("未知分支操作");
+            };
             var probability = branch.getAsJsonObject("probability");
             if (!string(probability, "mode").equals("world_fact")) throw new IllegalArgumentException("未知概率模式");
-            ItemBinding items = items(branch.getAsJsonObject("items"), operation.equals("clear"), descriptionsOnly);
+            ItemBinding items = items(branch.getAsJsonObject("items"), operation == BranchOperation.CLEAR, descriptionsOnly);
             StructureBinding structures = null;
             if (branch.has("location_structures")) {
                 var binding = branch.getAsJsonObject("location_structures");
@@ -456,7 +506,7 @@ final class NeoForgeLootRuleDeclarations {
 
     private record Patch(ResourceLocation type, @Nullable String version, boolean descriptionsOnly,
                          boolean requiresOrigin, boolean requiresPlayer, List<Branch> branches) {}
-    private record Branch(String id, TableBinding tables, String operation, @Nullable ItemBinding items, @Nullable StructureBinding structures,
+    private record Branch(String id, TableBinding tables, BranchOperation operation, @Nullable ItemBinding items, @Nullable StructureBinding structures,
                           @Nullable CodecPath upperBound, @Nullable CodecPath seedThreshold, boolean counts, List<Text> world) {}
     private record StructureBinding(CodecPath path, @Nullable List<JsonElement> fallback) {
         List<JsonElement> resolve(JsonElement encoded) {
@@ -476,6 +526,8 @@ final class NeoForgeLootRuleDeclarations {
     private record PrefixTables(String prefix) implements TableBinding {}
     private record ExplicitIds(List<ResourceLocation> ids) implements TableBinding, ItemBinding {}
     private record Text(String key, @Nullable CodecPath threshold, boolean assumption) {}
+    private enum BranchOperation { APPEND, REPLACE, CLEAR, REPLACE_ARCHAEOLOGY }
+    private record BoundEffect(double chance, List<ItemStack> items, Trigger trigger, PathNotes notes) {}
     private record Claim(TableTarget tables, @Nullable LocationCheck location) {}
 
     private record Scope(List<TableTest> tables, List<LootItemCondition> conditions) {
