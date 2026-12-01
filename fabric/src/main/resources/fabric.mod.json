@@ -13,6 +13,7 @@
     "homepage": "https://github.com/meteoritel/unsuspicious-block"
   },
   "license": "${license}",
+  "icon": "assets/unsuspiciousblock/icon.png",
   "environment": "*",
   "accessWidener": "unsuspiciousblock.accesswidener",
   "entrypoints": {
