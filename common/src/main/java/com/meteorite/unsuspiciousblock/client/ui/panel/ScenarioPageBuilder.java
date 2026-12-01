@@ -62,6 +62,7 @@ final class ScenarioPageBuilder {
         SECTION_AVAILABLE,
         SECTION_BLOCKED,
         SECTION_UNCERTAIN,
+        SECTION_EXCLUDED,
         SECTION_MODIFIERS,
         ENTRY
     }
@@ -156,36 +157,37 @@ final class ScenarioPageBuilder {
         }
 
         var rows = ScenarioControlsView.rows(options);
-        if (!rows.isEmpty()) {
-            List<UiNode.InlineIcon> clear = enabledSet.isEmpty() ? List.of() : List.of(
-                    new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.CLOSE),
-                            List.of(text("conditions.clear").withStyle(TooltipBuilder.BODY)), null, clearConditions::run));
-            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.toggles"), clear, List.of()));
-        }
+        boolean hasMods = !options.controls().mods().isEmpty();
+        boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.conditions(), disabled);
+        List<UiNode.InlineIcon> resetIcons = hasCustom ? List.of(
+                new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.RESET),
+                        List.of(text(hasMods ? "scope.reset_default" : "conditions.clear").withStyle(TooltipBuilder.BODY)),
+                        null, clearConditions::run)) : List.of();
         boolean firstMod = true;
         for (var row : rows) {
             if (row.condition() == null && row.base()) {
-                content.add(sectionHeading(Heading.SECTION_NEUTRAL, row.title(), List.of(), List.of()));
+                content.add(sectionHeading(Heading.SECTION_NEUTRAL, row.title(), resetIcons, List.of()));
+                resetIcons = List.of();
                 continue;
             }
             if (row.condition() == null && firstMod) {
-                content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), List.of(),
+                if (!content.isEmpty() && !(content.getLast() instanceof UiNode.Gap)) {
+                    content.add(new UiNode.Gap(4));
+                }
+                content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), resetIcons,
                         List.of(text("scope.computation_only").withStyle(TooltipBuilder.LABEL))));
+                resetIcons = List.of();
                 firstMod = false;
             }
             boolean active = row.active(disabled);
-            Boolean outcome = row.outcome(choice.conditions(), disabled);
-            var icon = UiAtlas.icon(outcome == null ? UiAtlas.Icon.HELP
-                    : outcome ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
+            UiAtlas.Icon rowIcon = row.icon(choice.conditions(), disabled);
             var tip = row.tooltip(choice.conditions(), disabled);
             UiAction action = row.condition() == null ? () -> toggleMod.accept(row.source())
                     : active ? () -> toggleCondition.accept(row.condition().id()) : null;
-            int color = row.condition() == null && active ? UiTextScheme.PARCHMENT.title()
-                    : !active ? UiTextScheme.PARCHMENT.hint()
-                    : Boolean.TRUE.equals(outcome) ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
             content.add(new UiNode.Row(row.condition() == null ? 6 : 12, UiNode.NO_PARENT,
-                    new UiNode.InlineIcon(icon, tip, null, action),
-                    row.label(choice.conditions(), disabled), color, List.of(), tip, null, action));
+                    rowIcon == null ? null : new UiNode.InlineIcon(UiAtlas.icon(rowIcon), tip, null, action),
+                    row.styledLabel(choice.conditions(), disabled),
+                    row.nameColor(choice.conditions(), disabled), List.of(), tip, null, action));
         }
         if (!rows.isEmpty()) content.add(new UiNode.Gap(6));
 
@@ -219,6 +221,7 @@ final class ScenarioPageBuilder {
             List<EvaluatedGroup> available = new ArrayList<>();
             List<EvaluatedGroup> blocked = new ArrayList<>();
             List<EvaluatedGroup> uncertain = new ArrayList<>();
+            List<EvaluatedGroup> excluded = new ArrayList<>();
             int ordinal = 0;
             for (GroupEntry entry : groups.values()) {
                 Group group = entry.group();
@@ -229,7 +232,8 @@ final class ScenarioPageBuilder {
                         ? BranchAppearance.EXCLUDED : BranchAppearance.from(status, group.uncertain());
                 EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, appearance);
                 switch (appearance) {
-                    case BLOCKED, EXCLUDED -> blocked.add(evaluated);
+                    case BLOCKED -> blocked.add(evaluated);
+                    case EXCLUDED -> excluded.add(evaluated);
                     case UNCERTAIN -> uncertain.add(evaluated);
                     case TRIGGERABLE, AVAILABLE -> available.add(evaluated);
                 }
@@ -250,6 +254,11 @@ final class ScenarioPageBuilder {
                     text("branches.uncertain", uncertain.size()),
                     List.of(text("branches.uncertain_hint").withStyle(TooltipBuilder.LABEL)),
                     uncertain, toggleCondition, locate);
+            appendBucket(content, snapshot, enabledSet, params,
+                    Heading.SECTION_EXCLUDED,
+                    text("branches.excluded", excluded.size()),
+                    List.of(text("branches.excluded_hint").withStyle(TooltipBuilder.LABEL)),
+                    excluded, toggleCondition, locate);
         }
 
         appendModifierSection(content, snapshot, structure, enabledSet, params, toggleCondition);
@@ -775,12 +784,14 @@ final class ScenarioPageBuilder {
             case SECTION_AVAILABLE -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.ENABLED), tooltip, null, null);
             case SECTION_BLOCKED -> new UiNode.InlineIcon(UiAtlas.STATUS_BLOCKED, tooltip, null, null);
             case SECTION_UNCERTAIN -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HELP), tooltip, null, null);
+            case SECTION_EXCLUDED -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.DISABLED), tooltip, null, null);
             case SECTION_NEUTRAL, SECTION_MODIFIERS, ENTRY -> null;
         };
         int color = switch (kind) {
             case SECTION_AVAILABLE -> JournalTextColors.COMPLETED;
             case SECTION_BLOCKED -> JournalTextColors.SEVERE;
             case SECTION_UNCERTAIN -> JournalTextColors.PROB_UNKNOWN;
+            case SECTION_EXCLUDED -> UiTextScheme.PARCHMENT.hint();
             case SECTION_NEUTRAL, SECTION_MODIFIERS, ENTRY -> UiTextScheme.PARCHMENT.title();
         };
         return new UiNode.Row(4, UiNode.NO_PARENT, leading, value.copy().withStyle(ChatFormatting.BOLD),

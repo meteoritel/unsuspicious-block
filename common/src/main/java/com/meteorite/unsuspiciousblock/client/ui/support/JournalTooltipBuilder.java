@@ -421,8 +421,17 @@ public final class JournalTooltipBuilder {
                     .append(sources.get(index)));
         }
         if (hasFunctions) {
-            appendTreeLabel(spec, prefix, true, KEY_PREFIX + "function.rules_header");
-            appendFunctionChain(spec, functions, prefix + "   ", 0, false);
+            boolean compactSingleFunction = !hasConditions && !hasLuck && sources.isEmpty()
+                    && functions.size() == 1
+                    && !functions.getFirst().hasConditions()
+                    && functions.getFirst().children().isEmpty()
+                    && !functions.getFirst().metadata().containsKey(LootFunctionInfo.METADATA_TRUNCATED);
+            if (compactSingleFunction) {
+                appendFunctionChain(spec, functions, prefix, 0, false);
+            } else {
+                appendTreeLabel(spec, prefix, true, KEY_PREFIX + "function.rules_header");
+                appendFunctionChain(spec, functions, prefix + "   ", 0, false);
+            }
         }
     }
 

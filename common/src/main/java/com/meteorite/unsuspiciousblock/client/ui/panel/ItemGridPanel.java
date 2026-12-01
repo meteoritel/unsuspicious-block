@@ -194,6 +194,15 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         }
     }
 
+    private List<GridContent> orderedTopLevelContents() {
+        List<GridContent> allContents = new ArrayList<>(groupView.size() + childTables.size() + directItems.size());
+        groupView.stream().filter(group -> !unknownSource(group)).forEach(allContents::add);
+        allContents.addAll(childTables);
+        allContents.addAll(directItems);
+        groupView.stream().filter(ItemGridPanel::unknownSource).forEach(allContents::add);
+        return allContents;
+    }
+
     private void rebuildVisibleCells() {
         List<GridContent> pageContents = new ArrayList<>();
         if (activeGroup != null) {
@@ -205,11 +214,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 pageContents.addAll(group.members().subList(from, to));
             }
         } else {
-            List<GridContent> allContents = new ArrayList<>();
-            groupView.stream().filter(group -> !unknownSource(group)).forEach(allContents::add);
-            allContents.addAll(childTables);
-            allContents.addAll(directItems);
-            groupView.stream().filter(ItemGridPanel::unknownSource).forEach(allContents::add);
+            List<GridContent> allContents = orderedTopLevelContents();
             int from = getPage() * JournalLayout.GRID_ITEMS_PER_PAGE;
             int to = Math.min(allContents.size(), from + JournalLayout.GRID_ITEMS_PER_PAGE);
             pageContents.addAll(allContents.subList(from, to));
@@ -344,22 +349,41 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     public boolean locateTarget(String kind, String target) {
         locatedKind = kind;
         locatedTarget = target;
+        List<GridContent> ordered = orderedTopLevelContents();
         int index = -1;
         if (kind.equals("tag")) {
             ResourceLocation tag = ResourceLocation.tryParse(target);
-            if (tag != null) index = new ArrayList<>(groups.keySet()).indexOf(GroupKey.tag(tag));
+            if (tag != null) {
+                GroupKey wanted = GroupKey.tag(tag);
+                for (int position = 0; position < ordered.size(); position++) {
+                    if (ordered.get(position) instanceof GridGroup group && group.id().equals(wanted)) {
+                        index = position;
+                        break;
+                    }
+                }
+            }
         } else if (kind.equals("table")) {
-            for (int position = 0; position < childTables.size(); position++)
-                if (childTables.get(position).tableId().toString().equals(target)) index = groups.size() + position;
+            for (int position = 0; position < ordered.size(); position++) {
+                if (ordered.get(position) instanceof ChildTableEntry child
+                        && child.tableId().toString().equals(target)) {
+                    index = position;
+                    break;
+                }
+            }
         } else {
-            for (int position = 0; position < directItems.size(); position++)
-                if (directItems.get(position).unlocked() && directItems.get(position).signature().toStoredKey().equals(target))
-                    index = groups.size() + childTables.size() + position;
+            for (int position = 0; position < ordered.size(); position++) {
+                if (ordered.get(position) instanceof GridItem item && item.unlocked()
+                        && item.signature().toStoredKey().equals(target)) {
+                    index = position;
+                    break;
+                }
+            }
             if (index < 0) {
                 for (var entry : groups.entrySet()) {
                     var members = entry.getValue().members();
                     for (int position = 0; position < members.size(); position++) {
-                        if (!members.get(position).unlocked() || !members.get(position).signature().toStoredKey().equals(target)) continue;
+                        if (!members.get(position).unlocked()
+                                || !members.get(position).signature().toStoredKey().equals(target)) continue;
                         if (!entry.getValue().unlocked()) return false;
                         showPage(entry.getKey(), position / GROUP_MEMBERS_PER_PAGE);
                         return true;

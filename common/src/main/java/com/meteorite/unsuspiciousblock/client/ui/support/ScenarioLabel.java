@@ -19,9 +19,11 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 场景与原子条件勾选的展示文案工具：提供简洁勾选文本、当前勾选摘要与规范暗底 Tooltip。
@@ -58,56 +60,95 @@ public final class ScenarioLabel {
     }
 
     /**
-     * 网格顶栏或页头的简洁状态摘要。
+     * 网格顶栏或页头的简洁状态摘要（按唯一逻辑条件与偏离默认项计数，并纳入已排除模组数）。
      */
-    public static Component selectionSummary(SimulationOptions options, List<String> enabledConditions) {
-        int total = options.conditions().size();
-        if (total == 0) {
+    public static Component selectionSummary(SimulationOptions options, List<String> enabledConditions,
+                                             Collection<String> disabledMods) {
+        int modified = ScenarioControlsView.modifiedConditionCount(options, enabledConditions, disabledMods);
+        int excludedMods = disabledMods.size();
+        if (modified == 0 && excludedMods == 0) {
             return ScenarioSession.text("default_setup");
         }
-        if (enabledConditions.isEmpty()) {
-            return ScenarioSession.text("conditions.summary_count", 0, total);
+        if (modified == 0) {
+            return ScenarioSession.text("scope.excluded_count", excludedMods);
         }
-        if (enabledConditions.size() == 1) {
-            String target = enabledConditions.getFirst();
-            for (ConditionOption option : options.conditions()) {
-                if (option.id().equals(target)) {
-                    return ScenarioSession.text("conditions.summary_single",
-                            optionLabel(option).getString());
-                }
-            }
+        Component conditionPart;
+        if (modified == 1) {
+            Component single = ScenarioControlsView.singleModifiedLabel(options, enabledConditions, disabledMods);
+            conditionPart = single != null ? single : ScenarioSession.text("conditions.modified_count", 1);
+        } else {
+            conditionPart = ScenarioSession.text("conditions.modified_count", modified);
         }
-        return ScenarioSession.text("conditions.summary_count", enabledConditions.size(), total);
+        return excludedMods == 0
+                ? conditionPart
+                : ScenarioSession.text("scope.summary", conditionPart, excludedMods);
     }
 
     /**
-     * 网格顶栏场景选择按钮的 Tooltip（分段列出已选环境条件与当前工具/幸运/附魔配置）。
+     * 网格顶栏场景选择按钮的 Tooltip（分段列出已调整条件、模组视角与当前模拟装备）。
      */
     public static List<Component> selectionTooltipLines(SimulationOptions options, List<String> enabledConditions,
-                                                      ScenarioParams params) {
+                                                        Collection<String> disabledMods, ScenarioParams params) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
-        int total = options.conditions().size();
-        if (total == 0) {
+        int total = ScenarioControlsView.uniqueConditionCount(options);
+        int modified = ScenarioControlsView.modifiedConditionCount(options, enabledConditions, disabledMods);
+        boolean hasMods = !options.controls().mods().isEmpty();
+        if (total == 0 && !hasMods) {
             spec.line(ScenarioSession.text("no_assumptions"), TooltipBuilder.LABEL);
-        } else if (enabledConditions.isEmpty()) {
-            spec.line(ScenarioSession.text("conditions.none_checked", total), TooltipBuilder.LABEL);
+        } else if (modified == 0) {
+            spec.line(total == 0
+                    ? ScenarioSession.text("conditions.default_no_env")
+                    : ScenarioSession.text("conditions.none_checked", total), TooltipBuilder.LABEL);
         } else {
             spec.section(ScenarioSession.text("scene.tooltip.assumptions"));
-            Set<String> enabled = new LinkedHashSet<>(enabledConditions);
             for (ConditionOption option : options.conditions()) {
-                if (!enabled.contains(option.id())) {
+                if (!ScenarioControlsView.isModified(option, enabledConditions, disabledMods)) {
                     continue;
                 }
-                spec.line(Component.literal("• ").withStyle(TooltipBuilder.POSITIVE)
-                        .append(plainOptionLabel(option).copy().withStyle(TooltipBuilder.BODY)));
+                Boolean outcome = option.outcome(enabledConditions);
+                Component name = plainOptionLabel(option);
+                if (Boolean.FALSE.equals(outcome)) {
+                    spec.line(Component.literal("• ").withStyle(TooltipBuilder.NEGATIVE)
+                            .append(name.copy().withStyle(TooltipBuilder.BODY))
+                            .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                            .append(ScenarioControlsView.state(false).copy().withStyle(TooltipBuilder.NEGATIVE)));
+                } else if (outcome == null) {
+                    spec.line(Component.literal("• ").withStyle(TooltipBuilder.CONDITION_PROBABILISTIC)
+                            .append(name.copy().withStyle(TooltipBuilder.BODY))
+                            .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                            .append(ScenarioControlsView.state(null).copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC)));
+                } else {
+                    spec.line(Component.literal("• ").withStyle(TooltipBuilder.POSITIVE)
+                            .append(name.copy().withStyle(TooltipBuilder.BODY)));
+                }
+            }
+        }
+
+        if (hasMods) {
+            spec.blank();
+            spec.section(ScenarioSession.text("scope.heading"));
+            if (disabledMods.isEmpty()) {
+                spec.line(ScenarioSession.text("scope.all_included"), TooltipBuilder.POSITIVE);
+            } else {
+                Set<String> disabledSet = new LinkedHashSet<>(disabledMods);
+                options.controls().mods().forEach((modId, modName) -> {
+                    boolean excluded = disabledSet.contains(modId);
+                    spec.line(Component.literal("• ").withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.POSITIVE)
+                            .append(modName.copy().withStyle(excluded ? TooltipBuilder.LABEL : TooltipBuilder.BODY))
+                            .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                            .append(ScenarioSession.text(excluded ? "scope.state_excluded" : "scope.state_included")
+                                    .copy().withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.POSITIVE)));
+                });
             }
         }
 
         spec.blank();
         spec.section(ScenarioSession.text("params.title"));
-        Component toolName = toolDisplayName(options, params);
-        spec.line(Component.translatable(KEY_PREFIX + "simulation.tool",
-                toolName.copy().withStyle(TooltipBuilder.BODY)).withStyle(TooltipBuilder.LABEL));
+        if (options.toolSelectionAllowed() || !params.toolId().getPath().equals("air")) {
+            Component toolName = toolDisplayName(options, params);
+            spec.line(Component.translatable(KEY_PREFIX + "simulation.tool",
+                    toolName.copy().withStyle(TooltipBuilder.BODY)).withStyle(TooltipBuilder.LABEL));
+        }
         spec.line(Component.translatable(KEY_PREFIX + "simulation.conditions.current_luck",
                 Component.literal(ProbabilityFormat.formatLuck(params.luck())).withStyle(TooltipBuilder.ACCENT))
                 .withStyle(TooltipBuilder.LABEL));
@@ -119,32 +160,41 @@ public final class ScenarioLabel {
         }
 
         spec.blank();
-        spec.line(ScenarioSession.text("conditions.tooltip_open"), TooltipBuilder.HINT);
+        spec.line(ScenarioSession.text(hasMods ? "scope.tooltip_open" : "conditions.tooltip_open"), TooltipBuilder.HINT);
         return spec.build().lines();
     }
 
     /**
-     * 单个环境条件选项复选框的暗底 Tooltip（保留显式反向语义，避免“非 …”复选框误显示正向标题）。
+     * 单个环境条件选项复选框的暗底 Tooltip（区分二态勾选与三态假设状态，避免误导性提示）。
      */
-    public static List<Component> conditionTooltipLines(ConditionOption option, boolean checked) {
-        return conditionTooltipLines(option.condition(), option.inverted(), checked);
+    public static List<Component> conditionTooltipLines(ConditionOption option, @Nullable Boolean outcome,
+                                                        boolean explicit) {
+        return conditionTooltipLines(option.condition(), option.inverted(), outcome, explicit);
     }
 
     /**
      * 单个原子条件复选框的暗底 Tooltip（仅补充行内未呈现的完整描述、复合子条件与 F3+H ID，不复现图标与药丸）。
      */
     public static List<Component> conditionTooltipLines(ConditionPresentation condition, boolean checked) {
-        return conditionTooltipLines(condition, false, checked);
+        return conditionTooltipLines(condition, false, checked, false);
     }
 
     private static List<Component> conditionTooltipLines(ConditionPresentation condition, boolean inverted,
-                                                         boolean checked) {
+                                                         @Nullable Boolean outcome, boolean explicit) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
         Component baseShort = plainShortLabel(condition);
         Component shortLabel = inverted
                 ? Component.translatable(CONDITION_PREFIX + "op.not").append(baseShort)
                 : baseShort;
-        spec.line(shortLabel, checked ? TooltipBuilder.POSITIVE : TooltipBuilder.BODY);
+        var titleStyle = Boolean.TRUE.equals(outcome) ? TooltipBuilder.POSITIVE
+                : explicit && Boolean.FALSE.equals(outcome) ? TooltipBuilder.NEGATIVE : TooltipBuilder.BODY;
+        spec.line(shortLabel, titleStyle);
+        if (explicit) {
+            var stateStyle = outcome == null ? TooltipBuilder.CONDITION_PROBABILISTIC
+                    : outcome ? TooltipBuilder.POSITIVE : TooltipBuilder.NEGATIVE;
+            spec.line(ScenarioSession.text("scope.current_state",
+                    ScenarioControlsView.state(outcome).copy().withStyle(stateStyle)), TooltipBuilder.LABEL);
+        }
         if (inverted) {
             spec.line(ScenarioSession.text("conditions.inverted_hint"), TooltipBuilder.LABEL);
         }
@@ -170,8 +220,10 @@ public final class ScenarioLabel {
             spec.line(Component.literal(condition.conditionType().toString()), TooltipBuilder.HINT);
         }
 
-        spec.line(ScenarioSession.text(checked ? "conditions.click_uncheck" : "conditions.click_check"),
-                TooltipBuilder.HINT);
+        if (!explicit) {
+            spec.line(ScenarioSession.text(Boolean.TRUE.equals(outcome) ? "conditions.click_uncheck" : "conditions.click_check"),
+                    TooltipBuilder.HINT);
+        }
         return spec.build().lines();
     }
 

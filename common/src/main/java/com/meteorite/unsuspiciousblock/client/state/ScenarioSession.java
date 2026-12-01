@@ -437,14 +437,11 @@ public final class ScenarioSession {
         applyDraft(draft(table, new SimulationInput(current.conditions(), List.copyOf(next), current.params())));
     }
 
-    /** 清除当前可用条件，已停用来源的历史勾选保留。 */
-    public void clearConditions(ResourceLocation table) {
+    /** 恢复当前表的默认场景条件与全部模组视角（保留工具、幸运与附魔参数）。 */
+    public void resetControls(ResourceLocation table) {
         var current = selection(table);
         if (current == null) return;
-        var options = signedOptions(table);
-        var retained = options.conditions().stream().filter(option -> !option.active(current.disabledMods()))
-                .map(ConditionOption::id).filter(current.conditions()::contains).toList();
-        select(table, retained, current.params());
+        applyDraft(draft(table, new SimulationInput(List.of(), List.of(), current.params())));
     }
 
     /**

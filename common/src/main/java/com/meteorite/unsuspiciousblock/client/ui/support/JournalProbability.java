@@ -47,12 +47,12 @@ public final class JournalProbability {
 
     private JournalProbability() {}
 
-    /** 卡片所用的简短概率文本（基线直接呈现数值，以字体语义色区分状态）。 */
+    /** 卡片所用的简短概率文本（基线使用紧凑星标并以冷石青色区分，避免满屏重复前缀）。 */
     public static Component card(Probability probability) {
         return switch (probability) {
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
             case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
-            case Probability.Baseline baseline -> text("probability_baseline_value", baselineNumeric(baseline));
+            case Probability.Baseline baseline -> text("probability_baseline_card", baselineNumeric(baseline));
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
@@ -84,7 +84,7 @@ public final class JournalProbability {
         return switch (probability) {
             case Probability.Exact ignored -> card(probability).copy().withStyle(TooltipBuilder.TITLE);
             case Probability.Interval ignored -> card(probability).copy().withStyle(TooltipBuilder.NAME);
-            case Probability.Baseline baseline -> card(baseline).copy()
+            case Probability.Baseline baseline -> text("probability_baseline_value", baselineNumeric(baseline)).copy()
                     .withStyle(TooltipBuilder.ACCENT)
                     .withStyle(style -> style.withItalic(baseline.referenceReason() != null));
             case Probability.Sampled sampled -> sampled.hits() == 0
@@ -96,7 +96,7 @@ public final class JournalProbability {
         };
     }
 
-    /** 追加当前抽取口径与必要说明，在参考基线证据下分行说明未计入的模组规则；技术明细仅在 F3+H 下显示。 */
+    /** 追加当前抽取口径与必要说明，将区间浮动原因与无法解析的黑盒规则分行解耦；技术明细仅在 F3+H 下显示。 */
     public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability,
                                      @Nullable ModifierNotice.Summary modifiers) {
         boolean advanced = JournalTooltipSpec.showAdvancedIds();
@@ -105,12 +105,14 @@ public final class JournalProbability {
             case Probability.Exact ignored -> {
             }
             case Probability.Interval interval -> {
-                spec.line(playerReason(interval.reason()), TooltipBuilder.HINT);
+                spec.line(text("probability_interval_cause", playerReason(interval.reason())),
+                        TooltipBuilder.CONDITION_PROBABILISTIC);
                 if (advanced) spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
             }
             case Probability.Baseline baseline -> {
                 if (baseline.referenceReason() != null) {
-                    spec.line(playerReason(baseline.referenceReason()), TooltipBuilder.HINT);
+                    spec.line(text("probability_interval_cause", playerReason(baseline.referenceReason())),
+                            TooltipBuilder.CONDITION_PROBABILISTIC);
                 }
                 Component sources = formatExcludedSources(baseline, modifiers);
                 if (sources != null) {
@@ -121,7 +123,9 @@ public final class JournalProbability {
                 spec.line(text("probability_baseline_hint_see_scenarios"), TooltipBuilder.HINT);
                 if (advanced) {
                     spec.line(advancedReason(baseline.reason()), TooltipBuilder.HINT);
-                    for (var id : baseline.excludedRules()) spec.line(Component.literal(id.toString()), TooltipBuilder.HINT);
+                    for (var id : baseline.excludedRules()) {
+                        spec.line(Component.literal("  • " + id), TooltipBuilder.HINT);
+                    }
                 }
             }
             case Probability.Sampled sampled -> {

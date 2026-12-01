@@ -250,13 +250,15 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
         SimulationOptions options = snapshot == null ? null : snapshot.structure().options();
         if (snapshot == null || options == null) {
-            layoutPanel(false, conditionView);
+            layoutPanel(false, false, conditionView);
             configureUnavailable(font, conditionView);
         } else {
+            ItemStack toolStack = new ItemStack(BuiltInRegistries.ITEM.get(snapshot.choice().params().toolId()));
+            boolean showTool = options.toolSelectionAllowed() || !toolStack.isEmpty();
             boolean showEnchantments = !options.enchantments().isEmpty()
                     || !snapshot.choice().params().toolEnchantments().isEmpty();
-            layoutPanel(showEnchantments, conditionView);
-            configureAvailable(font, conditionView, snapshot, options, showEnchantments);
+            layoutPanel(showTool, showEnchantments, conditionView);
+            configureAvailable(font, conditionView, snapshot, options, showTool, showEnchantments, toolStack);
         }
         if (nextViewKey != null) {
             conditionView.setOffset(sameTable ? previousOffset : conditionPositions.getOrDefault(nextViewKey, 0));
@@ -282,7 +284,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         return view;
     }
 
-    private void layoutPanel(boolean showEnchantments, UiDocumentView conditionView) {
+    private void layoutPanel(boolean showTool, boolean showEnchantments, UiDocumentView conditionView) {
         int x = layout.rightPageX() + 4;
         int y = layout.rightPageY();
         int width = layout.rightPageWidth() - 8;
@@ -291,16 +293,23 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         int iconGap = 2;
         int actionWidth = iconSize * 3 + iconGap * 2;
         int actionX = x + Math.max(0, width - actionWidth);
-        summary.setBounds(x, headerY, 18, 18);
-        int readoutAreaWidth = Math.max(0, actionX - x - 21 - 3);
+        int readoutX;
+        if (showTool) {
+            summary.setBounds(x, headerY, 18, 18);
+            readoutX = x + 21;
+        } else {
+            summary.setBounds(0, 0, 0, 0);
+            readoutX = x;
+        }
+        int readoutAreaWidth = Math.max(0, actionX - readoutX - 3);
         if (showEnchantments) {
             int pillGap = 3;
             int luckWidth = Math.max(0, (readoutAreaWidth - pillGap) / 2);
             int enchWidth = Math.max(0, readoutAreaWidth - pillGap - luckWidth);
-            luck.setBounds(x + 21, headerY + 1, luckWidth, 16);
-            enchantments.setBounds(x + 21 + luckWidth + pillGap, headerY + 1, enchWidth, 16);
+            luck.setBounds(readoutX, headerY + 1, luckWidth, 16);
+            enchantments.setBounds(readoutX + luckWidth + pillGap, headerY + 1, enchWidth, 16);
         } else {
-            luck.setBounds(x + 21, headerY + 1, readoutAreaWidth, 16);
+            luck.setBounds(readoutX, headerY + 1, readoutAreaWidth, 16);
             enchantments.setBounds(0, 0, 0, 0);
         }
         probeButton.setBounds(actionX, headerY + 1, iconSize, iconSize);
@@ -323,7 +332,8 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     private void configureAvailable(Font font, UiDocumentView conditionView, ScenarioTableSnapshot snapshot,
-                                    SimulationOptions options, boolean showEnchantments) {
+                                    SimulationOptions options, boolean showTool, boolean showEnchantments,
+                                    ItemStack toolStack) {
         CatalogTableDto structure = snapshot.structure();
         ResourceLocation currentTable = structure.id();
         var choice = snapshot.choice();
@@ -335,50 +345,56 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
         conditionTree = ScenarioPageBuilder.buildConditions(snapshot, options,
                 () -> JournalClientConnection.scenario().clearNotes(),
-                () -> JournalClientConnection.scenario().clearConditions(currentTable),
+                () -> JournalClientConnection.scenario().resetControls(currentTable),
                 conditionId -> JournalClientConnection.scenario().toggleCondition(currentTable, conditionId),
                 source -> JournalClientConnection.scenario().toggleMod(currentTable, source),
                 locateTarget);
         conditionView.setContent(conditionTree);
 
-        ResourceLocation toolId = params.toolId();
-        Component toolName = Component.literal(toolId.toString());
-        for (var tool : options.tools()) {
-            if (tool.id().equals(toolId)) {
-                toolName = tool.displayName();
-                break;
-            }
-        }
-        ItemStack toolStack = new ItemStack(BuiltInRegistries.ITEM.get(toolId));
-        UiIcon toolIcon = new UiIcon.Item(toolStack);
+        UiAction openParams = () -> overlays.open(new ScenarioParamsOverlay(overlays, currentTable, choice.conditions(),
+                options, params));
 
-        List<Component> summaryTooltip = List.of(
-                toolName.copy().withStyle(TooltipBuilder.BODY),
-                ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.LABEL)
-        );
-        summary.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL);
-        summary.configure(font, Component.empty(), JournalTextColors.NAME,
-                toolIcon, summaryTooltip, null);
+        summary.setVisible(showTool);
+        if (showTool) {
+            ResourceLocation toolId = params.toolId();
+            Component toolName = Component.literal(toolId.toString());
+            for (var tool : options.tools()) {
+                if (tool.id().equals(toolId)) {
+                    toolName = tool.displayName();
+                    break;
+                }
+            }
+            UiIcon toolIcon = toolStack.isEmpty() ? UiAtlas.icon(UiAtlas.Icon.PARAMS) : new UiIcon.Item(toolStack);
+            List<Component> summaryTooltip = List.of(
+                    toolName.copy().withStyle(TooltipBuilder.BODY),
+                    ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT)
+            );
+            summary.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL);
+            summary.configure(font, Component.empty(), JournalTextColors.NAME,
+                    toolIcon, summaryTooltip, openParams);
+            summary.setAccessibleName(toolName);
+        }
 
         List<Component> luckTooltip = List.of(
                 ScenarioSession.text("params.luck_description").copy().withStyle(TooltipBuilder.LABEL),
                 ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT)
         );
         configureValue(font, luck, UiAtlas.LUCK_ICON, "params.luck_short",
-                ProbabilityFormat.formatLuck(params.luck()), luckTooltip);
+                ProbabilityFormat.formatLuck(params.luck()), luckTooltip, openParams);
 
         enchantments.setVisible(showEnchantments);
         if (showEnchantments) {
             List<Component> enchTooltip = new ArrayList<>();
             if (params.toolEnchantments().isEmpty()) {
-                enchTooltip.add(ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.LABEL));
+                enchTooltip.add(ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT));
             } else {
                 params.toolEnchantments().forEach((id, level) -> enchTooltip.add(
                         ScenarioSession.text("params.enchant_level",
                                 ScenarioParamsOverlay.enchantmentName(id), level).copy().withStyle(TooltipBuilder.ACCENT)));
+                enchTooltip.add(ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT));
             }
             configureValue(font, enchantments, null, "params.enchantments_short",
-                    Integer.toString(params.toolEnchantments().size()), List.copyOf(enchTooltip));
+                    Integer.toString(params.toolEnchantments().size()), List.copyOf(enchTooltip), openParams);
         }
 
         List<Component> probeTooltip = List.of(
@@ -396,9 +412,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 ScenarioSession.text("params.tooltip_open").copy().withStyle(TooltipBuilder.LABEL)
         );
         paramsButton.configure(font, Component.empty(), UiAtlas.icon(UiAtlas.Icon.PARAMS),
-                paramsTooltip,
-                () -> overlays.open(new ScenarioParamsOverlay(overlays, currentTable, choice.conditions(),
-                        options, params)));
+                paramsTooltip, openParams);
         paramsButton.setAccessibleName(ScenarioSession.text("params.title"));
 
         configureCalculateButton(font, snapshot);
@@ -441,13 +455,13 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     private void configureValue(Font font, UiControl control, @Nullable UiIcon icon, String key, String value,
-                                List<Component> tooltip) {
+                                List<Component> tooltip, @Nullable UiAction action) {
         Component full = ScenarioSession.text(key, value);
         int iconReserve = icon == null ? 0 : icon.width() + 4;
         Component label = font.width(full) <= control.bounds().width() - 4 - iconReserve
                 ? full : Component.literal(value);
         control.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL);
-        control.configure(font, label, icon, tooltip, null);
+        control.configure(font, label, icon, tooltip, action);
     }
 
     static void renderConditionBackground(GuiGraphics graphics, UiDocumentTarget target, boolean selected) {
@@ -458,7 +472,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 case SECTION_NEUTRAL, SECTION_MODIFIERS -> UiAtlas.STAT_PILL;
                 case SECTION_AVAILABLE -> UiAtlas.SECTION_PILL_AVAILABLE;
                 case SECTION_BLOCKED -> UiAtlas.SECTION_PILL_BLOCKED;
-                case SECTION_UNCERTAIN -> UiAtlas.STAT_PILL_SUBTLE;
+                case SECTION_UNCERTAIN, SECTION_EXCLUDED -> UiAtlas.STAT_PILL_SUBTLE;
                 case ENTRY -> null;
             };
             if (pill != null) {

@@ -7,7 +7,9 @@ import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
@@ -119,12 +121,10 @@ public final class ScenarioPanel implements UiInputContainer {
         UiControl scene = place("scene", x, y + 6, width - actionWidth - 2);
         scene.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
         var effective = structure.options().controls().resolve(choice.conditions(), choice.disabledMods(), choice.params()).orElseThrow();
-        Component summary = ScenarioLabel.selectionSummary(structure.options(), effective.enabledConditions());
-        if (!choice.disabledMods().isEmpty())
-            summary = text("scope.summary", summary, choice.disabledMods().size());
+        Component summary = ScenarioLabel.selectionSummary(structure.options(), effective.enabledConditions(), choice.disabledMods());
         scene.configure(font, summary, UiTextScheme.PARCHMENT.title(),
                 UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
-                ScenarioLabel.selectionTooltipLines(structure.options(), effective.enabledConditions(), choice.params()),
+                ScenarioLabel.selectionTooltipLines(structure.options(), effective.enabledConditions(), choice.disabledMods(), choice.params()),
                 () -> {
                     if (openConditions != null) {
                         openConditions.run();
@@ -135,20 +135,27 @@ public final class ScenarioPanel implements UiInputContainer {
         boolean canCalculate = status.canCalculate();
         boolean ready = status == Status.CACHED;
         boolean showModifierAction = ready && (!modifiers.isEmpty() || !structure.options().controls().mods().isEmpty());
+        var result = JournalClientConnection.scenario().result(table, input);
 
         UiControl calculate = place("calculate", x + width - actionWidth, y + 6, actionWidth);
         if (showModifierAction) {
             calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
-            Component scope = choice.disabledMods().isEmpty() ? text("modifiers.affected_button")
-                    : text("scope.excluded_count", choice.disabledMods().size());
+            boolean hasBaseline = hasBaselineProbability(result);
+            Component scope;
+            if (!choice.disabledMods().isEmpty()) {
+                scope = text("scope.excluded_count", choice.disabledMods().size());
+            } else if (hasBaseline) {
+                scope = text("modifiers.baseline_button");
+            } else {
+                scope = text("modifiers.affected_button");
+            }
             calculate.configure(font, scope,
-                    null, buildModifierTooltipLines(modifiers, advanced), openModifiers);
+                    null, buildModifierTooltipLines(modifiers, hasBaseline, !choice.disabledMods().isEmpty(), advanced), openModifiers);
             calculate.setAccessibleName(scope);
             calculate.setEnabled(true);
         } else {
             calculate.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
             String labelKey = canCalculate ? "calculate" : "results.status." + status.key();
-            var result = JournalClientConnection.scenario().result(table, input);
             String coverage = result == null ? "" : result.coverage();
             List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(presentation.calculation(), canCalculate));
             if (!coverage.isEmpty()) {
@@ -166,9 +173,22 @@ public final class ScenarioPanel implements UiInputContainer {
         controls.endUpdate();
     }
 
-    private static List<Component> buildModifierTooltipLines(ModifierNotice.Summary modifiers, boolean advanced) {
+    private static boolean hasBaselineProbability(@Nullable CatalogTableDto result) {
+        if (result == null) return false;
+        return result.items().stream().anyMatch(item -> item.probability() instanceof Probability.Baseline)
+                || result.childProbabilities().stream().anyMatch(child -> child.probability() instanceof Probability.Baseline)
+                || result.sourceGroups().values().stream().anyMatch(Probability.Baseline.class::isInstance);
+    }
+
+    private static List<Component> buildModifierTooltipLines(ModifierNotice.Summary modifiers, boolean hasBaseline,
+                                                             boolean hasExcludedMods, boolean advanced) {
         List<Component> tip = new ArrayList<>();
         tip.add(text("modifiers.short_heading").copy().withStyle(TooltipBuilder.TITLE));
+        if (hasBaseline) {
+            tip.add(text("modifiers.baseline_hint").copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
+        } else if (hasExcludedMods) {
+            tip.add(text("modifiers.excluded_hint").copy().withStyle(TooltipBuilder.LABEL));
+        }
         Set<String> seenSummaries = new LinkedHashSet<>();
         for (ModifierNotice notice : modifiers.notices()) {
             Component summary = text(impactKey(notice.impact()), notice.source());
