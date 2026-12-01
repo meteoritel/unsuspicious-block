@@ -4,6 +4,8 @@
     "usb_loot_probe:resilience_append",
     "usb_loot_probe:resilience_bounded",
     "usb_loot_probe:resilience_baseline",
-    "usb_loot_probe:resilience_piece"
+    "usb_loot_probe:resilience_piece",
+    "usb_loot_probe:resilience_clear",
+    "usb_loot_probe:resilience_group"
   ]
 }

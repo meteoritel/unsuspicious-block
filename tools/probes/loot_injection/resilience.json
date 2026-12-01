@@ -58,6 +58,9 @@
           "reason": "WORLD_FACT"
         }
       },
+      "groupEvidence": {
+        "usb_loot_probe": {"kind": "Unknown", "reason": "WORLD_FACT"}
+      },
       "notices": [
         {
           "id": "usb_loot_probe:resilience_piece",
@@ -65,6 +68,32 @@
           "worldDependent": true
         }
       ]
+    },
+    "usb_loot_probe:archaeology/resilience_clear": {
+      "rules": [
+        {"id": "usb_loot_probe:resilience_clear", "operation": "REPLACE"}
+      ],
+      "evidence": {
+        "minecraft:apple": {
+          "kind": "Baseline",
+          "lower": 0.25,
+          "upper": 0.25,
+          "reason": "WORLD_FACT",
+          "excludedRules": ["usb_loot_probe:resilience_clear"]
+        },
+        "minecraft:diamond": {"kind": "Unknown", "reason": "WORLD_FACT"}
+      }
+    }
+  },
+  "worldDraws": {
+    "usb_loot_probe:archaeology/resilience_clear": ["minecraft:diamond:1"]
+  },
+  "client": {
+    "usb_loot_probe:archaeology/resilience_piece": {
+      "search": "resilience_piece",
+      "gridSources": {
+        "usb_loot_probe": {"slot": 0, "opens": true}
+      }
     }
   }
 }

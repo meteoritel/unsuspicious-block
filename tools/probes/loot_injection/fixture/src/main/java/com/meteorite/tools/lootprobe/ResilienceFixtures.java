@@ -8,6 +8,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.tags.StructureTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
@@ -93,5 +94,26 @@ final class ResilienceFixtures {
 
         @Override
         public MapCodec<Piece> codec() { return CODEC; }
+    }
+
+    static final class WorldReplacement extends LootModifier {
+        static final MapCodec<WorldReplacement> CODEC = RecordCodecBuilder.mapCodec(
+                instance -> codecStart(instance).apply(instance, WorldReplacement::new));
+
+        private WorldReplacement(LootItemCondition[] conditions) {
+            super(conditions);
+        }
+
+        @Override
+        protected ObjectArrayList<ItemStack> doApply(ObjectArrayList<ItemStack> drops, LootContext context) {
+            if (!context.getLevel().isRaining()) {
+                drops.clear();
+                drops.add(new ItemStack(Items.DIAMOND));
+            }
+            return drops;
+        }
+
+        @Override
+        public MapCodec<WorldReplacement> codec() { return CODEC; }
     }
 }

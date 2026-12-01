@@ -18,6 +18,7 @@ import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -50,7 +51,7 @@ final class LootProgramEvaluator {
     private final Set<Event> rawObservations = new LinkedHashSet<>();
     private final Map<ResourceLocation, Set<Event>> entranceObservations = new HashMap<>();
     private final Set<Event> additionalObservations = new LinkedHashSet<>();
-    private final Set<LootProgram.Effect> unboundedOpaque = new LinkedHashSet<>();
+    private final Set<LootProgram.Effect> referenceExclusions = Collections.newSetFromMap(new IdentityHashMap<>());
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
 
@@ -71,9 +72,8 @@ final class LootProgramEvaluator {
         } catch (BudgetExceeded exceeded) {
             return new Result(Vector.opaque(UnknownReason.BUDGET_EXHAUSTED), Vector.ZERO, List.of());
         }
-        if (unboundedOpaque.isEmpty() || !actual.items().unrestricted() && actual.events().entrySet().stream()
-                .noneMatch(entry -> !entry.getKey().persistent()
-                        && entry.getValue().upper() >= 1 && entry.getValue().lower() < 1)) {
+        if (referenceExclusions.isEmpty() || !actual.items().needsReference() && actual.events().entrySet().stream()
+                .noneMatch(entry -> !entry.getKey().persistent() && entry.getValue().needsReference())) {
             return new Result(actual, Vector.ZERO, List.of());
         }
 
@@ -81,7 +81,7 @@ final class LootProgramEvaluator {
         List<ResourceLocation> excluded = new ArrayList<>();
         for (var modifier : program.modifiers()) {
             List<LootProgram.Effect> paths = modifier.paths().stream()
-                    .filter(path -> !unboundedOpaque.contains(path))
+                    .filter(path -> !referenceExclusions.contains(path))
                     .toList();
             if (!paths.isEmpty()) retained.add(new LootProgram.Modifier(modifier.id(), paths));
             if (paths.size() < modifier.paths().size()) excluded.add(modifier.id());
@@ -128,7 +128,7 @@ final class LootProgramEvaluator {
                 continue;
             }
             double mass = path.gate().chance();
-            if (mass == 1 && hasOpenItems(path.operation())) unboundedOpaque.add(path);
+            considerForReference(path, path.gate());
             proved = proved.plus(apply(before, path, Gate.ALWAYS).scale(mass));
             residualMass -= mass;
         }
@@ -141,7 +141,7 @@ final class LootProgramEvaluator {
             if (selected.chance() == 0) continue;
             UnknownReason reason = selected.known() ? UnknownReason.UNSUPPORTED_EXECUTION : selected.reason();
             double conditionalUpper = Math.min(1, selected.chance() / residualMass);
-            if (selected.chance() == 1 && hasOpenItems(path.operation())) unboundedOpaque.add(path);
+            considerForReference(path, selected);
             Vector changed = apply(before, path, new Gate(conditionalUpper, reason));
             residual = residual.withChanges(before, changed);
         }
@@ -164,8 +164,16 @@ final class LootProgramEvaluator {
 
     private Vector modify(Vector old, LootProgram.Effect rule, Gate gate) {
         if (gate.chance() == 0) return old;
-        if (gate.chance() == 1 && hasOpenItems(rule.operation())) unboundedOpaque.add(rule);
+        considerForReference(rule, gate);
         return apply(old, rule, gate);
+    }
+
+    private void considerForReference(LootProgram.Effect path, Gate selected) {
+        if (selected.chance() < 1) return;
+        if (hasOpenItems(path.operation()) || !path.gate().known() && switch (path.operation()) {
+            case REPLACE, REPLACE_CANDIDATES, REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM -> true;
+            default -> false;
+        }) referenceExclusions.add(path);
     }
 
     private static boolean hasOpenItems(Operation operation) {
@@ -647,22 +655,18 @@ final class LootProgramEvaluator {
             double lower = LootProbabilityMath.clamp(actual.lower());
             double upper = LootProbabilityMath.clamp(Math.max(lower, actual.upper()));
             if (lower == upper) return new Probability.Exact(lower);
-            if (upper == 1 && !event.persistent()) {
+            if (actual.needsReference() && !event.persistent()) {
                 Bounds reference = baseline.get(event);
                 double low = LootProbabilityMath.clamp(reference.lower());
                 double high = LootProbabilityMath.clamp(Math.max(low, reference.upper()));
-                boolean tightened = lower == 0 ? (low > 0 || high < 1) : high < 1;
-                if (high > 0 && tightened && (low == high || numericInterval(reference.reason()))) {
+                boolean tighter = high < upper || lower == 0 && low > 0;
+                if (high > 0 && tighter && (low == high || reference.numericInterval())) {
                     return new Probability.Baseline(low, high, actual.reason(),
                             low == high ? null : reference.reason(), excludedRules);
                 }
             }
-            if (numericInterval(actual.reason())) return new Probability.Interval(lower, upper, actual.reason());
+            if (actual.numericInterval()) return new Probability.Interval(lower, upper, actual.reason());
             return Probability.unknown(actual.reason());
-        }
-
-        private static boolean numericInterval(@Nullable UnknownReason reason) {
-            return reason != null && reason.hasRandomDistribution();
         }
 
         Map<String, Set<Origin>> survivingOrigins() {
@@ -758,7 +762,11 @@ final class LootProgramEvaluator {
             return UnknownReason.limitingCause(reason, other.reason);
         }
 
-        boolean unrestricted() { return lower <= 0 && upper >= 1; }
+        boolean numericInterval() { return reason != null && reason.hasRandomDistribution(); }
+
+        boolean needsReference() {
+            return lower < upper && (upper >= 1 && lower < 1 || lower == 0 && !numericInterval());
+        }
 
         Bounds scale(double value) {
             return value == 0 ? ZERO : new Bounds(lower * value, upper * value, reason);

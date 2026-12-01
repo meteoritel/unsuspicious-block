@@ -1,0 +1,10 @@
+{
+  "type": "usb_loot_probe:roll",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/resilience_piece"
+    }
+  ],
+  "source": "usb_loot_probe:extra/resilience_group"
+}

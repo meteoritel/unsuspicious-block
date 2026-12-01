@@ -1,0 +1,38 @@
+{
+  "beforeUnlock": {
+    "minecraft:chests/buried_treasure": {"status": "PENDING"}
+  },
+  "tables": {
+    "minecraft:chests/buried_treasure": {
+      "status": "COMPLETE",
+      "evidence": {
+        "minecraft:cooked_cod": {
+          "kind": "Baseline",
+          "lower": 0.75,
+          "upper": 0.75,
+          "reason": "WORLD_FACT",
+          "excludedRules": ["relics:greed_loot", "relics:relic_loot"]
+        },
+        "minecraft:heart_of_the_sea": {
+          "kind": "Baseline",
+          "lower": 1,
+          "upper": 1
+        }
+      },
+      "groupEvidence": {
+        "artifacts": {"kind": "Baseline", "lower": 0.25, "upper": 0.25}
+      }
+    }
+  },
+  "client": {
+    "minecraft:chests/buried_treasure": {
+      "search": "埋藏的宝藏",
+      "items": {
+        "minecraft:cooked_cod": {"state": "BASELINE", "card": "75%*"}
+      },
+      "gridSources": {
+        "artifacts": {"slot": 0, "opens": true}
+      }
+    }
+  }
+}

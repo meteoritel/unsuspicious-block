@@ -111,6 +111,7 @@ def rebuild_tables(runtime, control, command, tables, previous):
 def observe_client(runtime, expected, result):
     client = runtime.start('client')
     client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
+    client.install((SOURCE / 'observe-client.js').read_text(encoding='utf-8'))
     wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
     runtime.console.command('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
     for table in expected:
@@ -139,6 +140,20 @@ def observe_client(runtime, expected, result):
             case.click(f'table/{table}')
             case.click('journal/tab/archaeology')
             case.screenshot('loot-' + table.replace(':', '-').replace('/', '-'))
+        if 'gridSources' in wanted:
+            back = client.evaluate(expression('label', 'screen.unsuspiciousblock.archaeology_journal.tag_group_back_tooltip'))
+            view['gridSources'] = {}
+            for source in wanted['gridSources']:
+                name = client.evaluate(expression('lootSourceName', source))
+                slot = client.evaluate(expression('lootGridSlot', name))
+                opens = False
+                if slot >= 0:
+                    case.click({'name': name})
+                    case.stable_layout()
+                    opens = client.evaluate(expression('lootGridSlot', back)) == 0
+                    if opens:
+                        case.click({'name': back})
+                view['gridSources'][source] = dict(slot=slot, opens=opens)
 
 
 def profile(runtime, control, tables, seconds):
@@ -390,7 +405,7 @@ def main(argv=None):
             wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
             runtime.console.command('function usb_loot_probe:loot_injection/setup')
             result['worldDraws'] = {}
-            for index, (table, wanted) in enumerate(expected['worldDraws'].items()):
+            for index, table in enumerate(expected['worldDraws']):
                 runtime.console.command(
                     'function usb_loot_probe:loot_injection/clear',
                     f'data modify storage usb_loot_probe:probe table set value "{table}"',
@@ -399,9 +414,7 @@ def main(argv=None):
                 marker = f'USB_LOOT_PROBE_DRAW_DONE_{index}'
                 runtime.console.wait(lambda line, _: marker in line or None, timeout=15,
                                      description=f'真实抽取 {table}')
-                drops = wait_for(lambda: control.evaluate('Probe.lootInjectionDrops()'),
-                                 lambda values: values == wanted, timeout=15)
-                result['worldDraws'][table] = drops
+                result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
         if 'client' in expected:
             observe_client(runtime, expected['client'], result)
         verdict = {key: value for key, value in expected.items() if key != 'configuration'}

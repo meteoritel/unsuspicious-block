@@ -45,7 +45,7 @@ Probe.lootInjection = function (tableId) {
     var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
                   hash: context === null ? null : String(context.tableHash()),
                   status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {},
-                  evidence: {}, childEvidence: {}};
+                  evidence: {}, childEvidence: {}, groupEvidence: {}};
     function describe(probability) {
         return [Number(probability.lowerBound()), Number(probability.upperBound())];
     }
@@ -59,9 +59,12 @@ Probe.lootInjection = function (tableId) {
                 return {kind: 'Sampled', hits: Number(probability.hits()), draws: Number(probability.draws())};
             if (probability instanceof Exact) return {kind: 'Exact'};
             if (probability instanceof Interval) return {kind: 'Interval', reason: String(probability.reason())};
-            if (probability instanceof Baseline)
+            if (probability instanceof Baseline) {
+                var excluded = [];
+                probability.excludedRules().forEach(function (id) { excluded.push(String(id)); });
                 return {kind: 'Baseline', lower: Number(probability.lower()), upper: Number(probability.upper()),
-                    reason: String(probability.reason())};
+                    reason: String(probability.reason()), excludedRules: excluded.sort()};
+            }
             if (probability instanceof Unknown) return {kind: 'Unknown', reason: String(probability.reason())};
             return {kind: 'NeedsCondition'};
         };
@@ -88,6 +91,9 @@ Probe.lootInjection = function (tableId) {
             var child = String(entry.tableId()), probability = entry.probability();
             result.children[child] = describe(probability);
             result.childEvidence[child] = evidence(probability);
+        });
+        table.sourceGroups().forEach(function (source, probability) {
+            result.groupEvidence[String(source)] = evidence(probability);
         });
     }
     var server = Probe.server();

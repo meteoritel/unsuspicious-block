@@ -39,6 +39,7 @@ public final class LootProbe {
         modifiers.register("scope_recovery", () -> ScopeRecovery.CODEC);
         modifiers.register("unknown_append", () -> ResilienceFixtures.Append.CODEC);
         modifiers.register("unknown_rewrite", () -> ResilienceFixtures.Rewrite.CODEC);
+        modifiers.register("world_replacement", () -> ResilienceFixtures.WorldReplacement.CODEC);
         modifiers.register("structure_piece", () -> ResilienceFixtures.Piece.CODEC);
         modifiers.register("deep_paths", () -> DeepPaths.CODEC);
         modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);

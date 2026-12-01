@@ -28,7 +28,7 @@ public sealed interface Probability {
         }
     }
 
-    /** 跳过无上界破坏性规则后的数值，实际概率边界仍未知。 */
+    /** 略过无法量化的修改器路径后求得的参考数值。 */
     record Baseline(double lower, double upper, UnknownReason reason,
                     @Nullable UnknownReason referenceReason, List<ResourceLocation> excludedRules) implements Evidence {
         public Baseline {

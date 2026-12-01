@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "conditions": [
+        {
+          "condition": "minecraft:location_check",
+          "predicate": {"structures": "#minecraft:village"}
+        }
+      ],
+      "entries": [
+        {"type": "minecraft:item", "name": "minecraft:diamond"},
+        {"type": "minecraft:item", "name": "minecraft:gold_ingot"},
+        {"type": "minecraft:item", "name": "minecraft:lapis_lazuli"},
+        {"type": "minecraft:item", "name": "minecraft:redstone"},
+        {"type": "minecraft:item", "name": "minecraft:iron_ingot"}
+      ]
+    }
+  ]
+}

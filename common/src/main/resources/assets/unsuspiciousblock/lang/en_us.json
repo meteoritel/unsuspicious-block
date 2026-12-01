@@ -741,7 +741,7 @@
   "screen.unsuspiciousblock.archaeology_journal.probability_child_entry": "Subtable entry chance: %s",
   "screen.unsuspiciousblock.archaeology_journal.probability_exact_detail": "Exact for the current scenario",
   "screen.unsuspiciousblock.archaeology_journal.probability_approximate": "≈%s",
-  "screen.unsuspiciousblock.archaeology_journal.probability_baseline_hint": "Excludes unmodeled external rules (see top bar or Scenarios)",
+  "screen.unsuspiciousblock.archaeology_journal.probability_baseline_hint": "Skips rule paths with unresolved conditions or effects (see top bar or Scenarios)",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_card": "%s*",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_value": "Reference %s",
   "screen.unsuspiciousblock.archaeology_journal.probability_interval_cause": "Range cause: %s",

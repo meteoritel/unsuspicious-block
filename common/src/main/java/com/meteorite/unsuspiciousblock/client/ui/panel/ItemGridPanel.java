@@ -193,10 +193,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private List<GridContent> orderedTopLevelContents() {
         List<GridContent> allContents = new ArrayList<>(groupView.size() + childTables.size() + directItems.size());
-        groupView.stream().filter(group -> !unknownSource(group)).forEach(allContents::add);
+        allContents.addAll(groupView);
         allContents.addAll(childTables);
         allContents.addAll(directItems);
-        groupView.stream().filter(ItemGridPanel::unknownSource).forEach(allContents::add);
         return allContents;
     }
 
@@ -221,11 +220,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             cells.add(new GridCell(index, cellBounds(index), pageContents.get(index)));
         }
         visibleCells = List.copyOf(cells);
-    }
-
-    private static boolean unknownSource(GridGroup group) {
-        return group.id().kind() == GroupKind.SOURCE && group.probability() instanceof Probability.Unknown(var reason)
-                && reason != UnknownReason.NOT_SIMULATED;
     }
 
     private UiRect cellBounds(int index) {
@@ -554,7 +548,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             guiGraphics.drawString(font, progress, cellX + (cellW - progressWidth) / 2,
                     cellY + PROB_Y_OFFSET, TAG_GROUP_TEXT_COLOR, false);
         } else {
-            String label = unknownSource(group) ? Component.translatable(
+            boolean unavailable = probability instanceof Probability.Unknown(var reason) && reason != UnknownReason.NOT_SIMULATED;
+            String label = unavailable ? Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.probability_unknown_group").getString()
                     : probabilityText(group, probability);
             PanelTextMetrics.Measured evidence = this.metrics.measure(label, font);
@@ -845,13 +840,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             }
             if (hasDirectPath) this.directItems.add(item);
         }
-        groupedItems.forEach((key, members) -> {
-            if (key.kind() == GroupKind.TAG) addGroup(key, List.copyOf(members.values()), null);
-        });
         sourceGroups.keySet().stream().sorted().forEach(source -> {
             GroupKey key = GroupKey.source(source);
             var members = groupedItems.get(key);
             if (members != null) addGroup(key, List.copyOf(members.values()), sourceGroups.get(source));
+        });
+        groupedItems.forEach((key, members) -> {
+            if (key.kind() == GroupKind.TAG) addGroup(key, List.copyOf(members.values()), null);
         });
         this.groupView = List.copyOf(this.groups.values());
     }
