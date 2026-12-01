@@ -17,6 +17,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -197,7 +198,15 @@ public final class RightPageContainer implements UiInputContainer {
             targets.put("item#" + item.signature().toStoredKey(), new ScenarioTableSnapshot.Target(item.unlocked(),
                     item.unlocked() ? item.displayName() : Component.empty()));
             for (var path : item.acquisitionPaths()) {
-                if (path.sourceItemTag() == null || path.inlineSource() != null && sourceGroups.containsKey(path.inlineSource())) continue;
+                if (path.inlineSource() != null && sourceGroups.containsKey(path.inlineSource())) {
+                    String key = "source#" + path.inlineSource();
+                    boolean visible = item.unlocked() || targets.containsKey(key) && targets.get(key).visible();
+                    targets.put(key, new ScenarioTableSnapshot.Target(visible,
+                            visible ? Component.literal(Services.PLATFORM.getModDisplayName(path.inlineSource()))
+                                    : Component.empty()));
+                    continue;
+                }
+                if (path.sourceItemTag() == null) continue;
                 String key = "tag#" + path.sourceItemTag();
                 boolean visible = item.unlocked() || targets.containsKey(key) && targets.get(key).visible();
                 targets.put(key, new ScenarioTableSnapshot.Target(visible,
@@ -208,7 +217,7 @@ public final class RightPageContainer implements UiInputContainer {
             targets.put("table#" + child.tableId(),
                     new ScenarioTableSnapshot.Target(child.unlocked(), child.unlocked() ? child.displayName() : Component.empty()));
         if (tableId != null) JournalClientConnection.scenario().setTargets(tableId, targets);
-        this.gridPanel.setTable(tableId, items, childTables, sourceGroups);
+        this.gridPanel.setTable(items, childTables, sourceGroups);
         this.detailPanel.setData(tableId, parsedCount, totalCount, introItems);
 
         if (sameTable) {

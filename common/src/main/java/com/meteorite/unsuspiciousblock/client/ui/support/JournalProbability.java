@@ -2,24 +2,18 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import org.jetbrains.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
 public final class JournalProbability {
@@ -96,9 +90,8 @@ public final class JournalProbability {
         };
     }
 
-    /** 追加当前抽取口径与必要说明，将区间浮动原因与无法解析的黑盒规则分行解耦；技术明细仅在 F3+H 下显示。 */
-    public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability,
-                                     @Nullable ModifierNotice.Summary modifiers) {
+    /** 追加当前抽取口径与必要说明，表级黑盒规则明细由顶栏与「场景」页承载，物品级仅保留紧凑提示。 */
+    public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability) {
         boolean advanced = JournalTooltipSpec.showAdvancedIds();
         spec.labelValue(scope.key, tooltipValue(probability));
         switch (probability) {
@@ -114,19 +107,7 @@ public final class JournalProbability {
                     spec.line(text("probability_interval_cause", playerReason(baseline.referenceReason())),
                             TooltipBuilder.CONDITION_PROBABILISTIC);
                 }
-                Component sources = formatExcludedSources(baseline, modifiers);
-                if (sources != null) {
-                    spec.line(text("probability_baseline_hint_mods", sources), TooltipBuilder.LABEL);
-                } else {
-                    spec.line(text("probability_baseline_hint"), TooltipBuilder.LABEL);
-                }
-                spec.line(text("probability_baseline_hint_see_scenarios"), TooltipBuilder.HINT);
-                if (advanced) {
-                    spec.line(advancedReason(baseline.reason()), TooltipBuilder.HINT);
-                    for (var id : baseline.excludedRules()) {
-                        spec.line(Component.literal("  • " + id), TooltipBuilder.HINT);
-                    }
-                }
+                spec.line(text("probability_baseline_hint"), TooltipBuilder.HINT);
             }
             case Probability.Sampled sampled -> {
                 if (sampled.hits() == 0) {
@@ -149,28 +130,6 @@ public final class JournalProbability {
         return baseline.lower() == baseline.upper()
                 ? percent(baseline.lower(), RoundingMode.HALF_UP)
                 : range(baseline.lower(), baseline.upper());
-    }
-
-    private static @Nullable Component formatExcludedSources(Probability.Baseline baseline,
-                                                              @Nullable ModifierNotice.Summary modifiers) {
-        Set<String> names = new LinkedHashSet<>();
-        for (var id : baseline.excludedRules()) {
-            var display = modifiers == null ? null : modifiers.notices().stream()
-                    .filter(notice -> notice.id().equals(id)).map(ModifierNotice::source).findFirst().orElse(null);
-            if (display != null) names.add(display.getString());
-            else if (Services.PLATFORM.isModLoaded(id.getNamespace()))
-                names.add(Services.PLATFORM.getModDisplayName(id.getNamespace()));
-        }
-        if (names.isEmpty()) {
-            return null;
-        }
-        List<String> list = List.copyOf(names);
-        String joined = list.size() <= 2
-                ? String.join(", ", list)
-                : list.get(0) + ", " + list.get(1);
-        return list.size() > 2
-                ? text("probability_baseline_mods_etc", joined)
-                : Component.literal(joined);
     }
 
     private static Component playerReason(UnknownReason reason) {

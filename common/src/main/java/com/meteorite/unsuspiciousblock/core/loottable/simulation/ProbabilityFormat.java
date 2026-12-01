@@ -11,6 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 import java.math.BigDecimal;
+import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -34,19 +35,27 @@ public final class ProbabilityFormat {
                         KEY_PREFIX + "item_hint.alternative_separator"));
             }
             DeclaredChance chance = chances.get(i);
-            String lower = exactPercent(chance.lower());
+            String lower = roundedPercent(chance.lower());
             result.append(chance.lower() == chance.upper()
-                    ? lower : lower + "-" + exactPercent(chance.upper()));
+                    ? lower : lower + "-" + roundedPercent(chance.upper()));
         }
         return result;
     }
 
-    /** 将声明概率转为百分比，保留配置小数。 */
-    public static String exactPercent(double fraction) {
+    /**
+     * 将 [0, 1] 比例转为受控精度百分比：最多保留 4 位小数以吸收 2^24 步长离散尾数，
+     * 极小非零值退回 2 位有效数字以免被误舍入为 0%。
+     */
+    public static String roundedPercent(double fraction) {
         if (!Double.isFinite(fraction)) {
             return "?%";
         }
-        return BigDecimal.valueOf(fraction).movePointRight(2).stripTrailingZeros().toPlainString() + "%";
+        BigDecimal percent = BigDecimal.valueOf(fraction).movePointRight(2);
+        BigDecimal scaled = percent.setScale(4, RoundingMode.HALF_UP);
+        if (scaled.signum() == 0 && percent.signum() != 0) {
+            scaled = percent.round(new MathContext(2, RoundingMode.HALF_UP));
+        }
+        return scaled.stripTrailingZeros().toPlainString() + "%";
     }
 
     /** 将单精度声明概率转为百分比，使用最短十进制表示避免 {@code float -> double} 精度尾数。 */

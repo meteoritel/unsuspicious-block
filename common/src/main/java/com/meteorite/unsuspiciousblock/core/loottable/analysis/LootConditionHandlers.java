@@ -297,7 +297,12 @@ public final class LootConditionHandlers {
             Double configured = Services.PLATFORM.lootConfigurationChance(condition);
             if (configured != null) {
                 var info = new LootConditionInfo(conditionId, Component.translatable(
-                        I18N_PREFIX + "loot_config", ProbabilityFormat.exactPercent(configured)), configured.floatValue());
+                        I18N_PREFIX + "loot_config", ProbabilityFormat.roundedPercent(configured)), configured.floatValue());
+                if (configured > 0.0 && configured < 1.0) {
+                    String value = Double.toString(configured);
+                    info = info.withMetadata(DeclaredChance.MIN_KEY, value)
+                            .withMetadata(DeclaredChance.MAX_KEY, value);
+                }
                 results.add(withSimulationMetadata(info, condition).withSemantics(new ConditionSemantics.Chance(configured.floatValue())));
                 continue;
             }

@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescrip
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice.Impact;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
@@ -334,7 +335,7 @@ public final class LootRuleSet {
                 }
                 var key = new NoticeKey(rule.id(), impact, world, conditions.stream().map(LootConditionInfo::identity).toList());
                 if (!matches.containsKey(key)) {
-                    var source = sourceLabels.computeIfAbsent(rule.id().getNamespace(), LootRuleSet::sourceLabel);
+                    var source = ruleSourceLabel(rule.id());
                     matches.put(key, new ModifierNotice(rule.id(), source, impact, world, conditions, rule.analysis()));
                 }
             }
@@ -357,6 +358,21 @@ public final class LootRuleSet {
 
     private record NoticeKey(ResourceLocation id, Impact impact, boolean world, List<ConditionIdentity> conditions) {}
 
+    private Component ruleSourceLabel(ResourceLocation ruleId) {
+        String namespace = ruleId.getNamespace();
+        if ("minecraft".equals(namespace) || Services.PLATFORM.isModLoaded(namespace)) {
+            return sourceLabels.computeIfAbsent(namespace, LootRuleSet::sourceLabel);
+        }
+        String humanized = LootReadableFormat.humanizePath(ruleId.getPath());
+        if (!humanized.isBlank() && humanized.length() <= 96) {
+            return Component.literal(humanized);
+        }
+        String raw = ruleId.toString();
+        return raw.length() <= 96
+                ? Component.literal(raw)
+                : Component.translatable(NOTICE_TEXT + "source_unknown");
+    }
+
     private static Component sourceLabel(String namespace) {
         if (!"minecraft".equals(namespace) && !Services.PLATFORM.isModLoaded(namespace)) {
             return Component.translatable(NOTICE_TEXT + "source_unknown");
@@ -368,7 +384,7 @@ public final class LootRuleSet {
 
     private static boolean requiresWorld(LootConditionInfo info) {
         return info.semantics() instanceof ConditionSemantics.Controlled
-                || info.semantics() instanceof ConditionSemantics.Unknown unknown && unknown.reason().equals("world_fact")
+                || info.semantics() instanceof ConditionSemantics.Unknown(String reason) && reason.equals("world_fact")
                 || info.logicChildren().stream().anyMatch(LootRuleSet::requiresWorld);
     }
 
