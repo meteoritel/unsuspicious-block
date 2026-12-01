@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "target_modifier": "relics:relic_loot",
+  "target_modifier_type": "relics:relic_loot",
+  "mod_version": "0.12.8",
+  "descriptions_only": true,
+  "branches": [
+    {
+      "id": "matched_template",
+      "operation": "append",
+      "probability": {"mode": "world_fact"},
+      "world_conditions": [
+        {"key": "unsuspiciousblock.loot_rule.relics.matched_template"}
+      ]
+    }
+  ]
+}

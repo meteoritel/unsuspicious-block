@@ -28,17 +28,14 @@ public final class NeoForgeLootProbabilityRules {
         List<LootModifierRule> rules = new ArrayList<>();
         var declarations = new NeoForgeLootRuleDeclarations(server);
         active().forEach((id, modifier) -> {
-            var declaration = declarations.bind(id, modifier);
-            if (declaration != null) {
-                rules.add(declaration);
-                return;
-            }
             LootModifierRule builtIn = builtInRule(server, id, modifier);
             if (builtIn != null) {
                 rules.add(builtIn);
                 return;
             }
-            LootModifierCompiler.compile(server, id, modifier).ifPresent(rules::add);
+            LootModifierCompiler.compile(server, id, modifier)
+                    .map(compiled -> declarations.complete(compiled, modifier))
+                    .ifPresent(rules::add);
         });
         return List.copyOf(rules);
     }

@@ -26,17 +26,41 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ## NeoForge 修改器声明
 
-在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json` 中设置 `schema_version`、`target_modifier`、`target_modifier_type` 和有序的 `branches`。目标 ID 匹配实际启用的 GLM，类型匹配分发 Codec 输出。声明的候选来自生效实例的字段。内置 Lantea 补丁展示了完整配置和绑定方式。[Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
+在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json` 中设置 `schema_version: 1`、`target_modifier`、`target_modifier_type` 和有序的 `branches`。目标 ID 匹配实际启用的 GLM，类型匹配分发 Codec 输出。可用 `mod_version` 精确匹配目标 ID 命名空间对应的模组版本。内置 Lantea 声明展示了怎样从生效 Codec 绑定表范围、候选和概率上界。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
 
 | 字段 | 语义 |
 |---|---|
 | `requires_origin`、`requires_player` | 整条规则的上下文要求。玩家要求为真实服务端玩家。 |
-| `branches[].tables` | 选择 `prefix` 或 `from_codec_id_list`。前缀匹配表路径，名单使用完整资源 ID。 |
-| `branches[].operation` | `append` 保留前序掉落，`replace` 允许以候选替换。 `replace_archaeology` 在 `archaeology/` 表替换，在其他适用表追加。 |
-| `branches[].items.from_codec_item_list` | 该路径的封闭候选产物列表，使用注册物品 ID。 |
+| `branches[].tables` | 选择 `prefix`、`ids` 或 `from_codec_id_list`。前缀匹配表路径，名单使用完整资源 ID。仅提供说明时省略此字段即沿用分析范围。 |
+| `branches[].operation` | `append` 保留前序掉落，`replace` 以候选替换，`clear` 返回空列表。`replace_archaeology` 在 `archaeology/` 表替换，在其他适用表追加。 |
+| `branches[].items` | `from_codec_item_list` 绑定封闭候选名单。`ids` 声明开放候选，分析继续保留名单外产物的可能。两种名单都使用注册物品 ID。清空和纯说明分支省略此字段。 |
 | `branches[].location_structures` | `from_codec_id_list` 绑定结构 ID 或 `#namespace:tag`。 `when_absent` 可为缺省字段提供显式列表。匹配使用结构部件。 |
 | `branches[].probability` | `mode` 使用 `world_fact`。 `upper_bound_from_codec` 表示已知的 `LootContext.nextFloat()` 触发率上界。 `seed_threshold_from_codec` 表示地点种子门槛，零值排除该分支。 |
 | `branches[].world_conditions` | `key` 指向玩家可读文案。`threshold_from_codec` 可绑定格式化门槛。设置 `assumption: true` 将该事实签发为场景三态选项，默认未指定。设为成立时仍执行声明的概率门槛，设为不成立时排除该分支。缺省 `assumption` 时该行提供说明。 |
 | `branches[].counts_for_completion` | 默认 `true`。设为 `false` 后，掉落仍可显示、搜索、解锁并记日志。该签名具备其他常规路径时仍计入完成度。 |
 
-分支按 JSON 顺序判定表范围和地点条件。前一分支先取得执行资格时，后一分支保持排除，哪怕前一分支的随机门槛未通过。白名单应覆盖该路径的全部新增产物，替换还要求实际列表操作与声明一致。Codec 类型、字段或注册值绑定失败时，整条 GLM 交回常规捕获。
+分支按 JSON 顺序判定表范围和地点条件。前一分支先取得执行资格时，后一分支保持排除，哪怕前一分支的随机门槛未通过。封闭候选须覆盖该路径的全部新增产物，替换和清空须符合实际列表操作。完整的通用证据优先。部分证据可在表和地点交集内补足已声明的效果或候选，其余区域沿用原证据。代入声明范围时，已证明的上下文要求须覆盖声明要求。GLM 整体无法分析时，绑定成功的声明提供该 GLM 的规则。绑定失败时沿用通用结果。
+
+### 整合包示例
+
+将以下资源放在 `data/example/unsuspiciousblock/loot_modifier_rules/clear.json`。填写实际 GLM ID、Codec 类型、版本、适用表和资源包翻译键，再执行 `/reload`。示例中的触发取决于玩家状态，因此使用 `world_fact`。
+
+```json
+{
+  "schema_version": 1,
+  "target_modifier": "example:clear_chest",
+  "target_modifier_type": "example:clear_chest",
+  "mod_version": "1.2.0",
+  "branches": [
+    {
+      "id": "clear_chest",
+      "tables": {"ids": ["minecraft:chests/buried_treasure"]},
+      "operation": "clear",
+      "probability": {"mode": "world_fact"},
+      "world_conditions": [{"key": "example.loot.clear_chest"}]
+    }
+  ]
+}
+```
+
+使用 `descriptions_only: true` 可沿用通用分析的范围和数值，并为匹配的列表操作补充条件文案。纯说明分支的 `world_conditions` 使用普通文案。内置 Relics 资源通过这一机制解释装备和模板条件。 [Relics 清空说明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json)

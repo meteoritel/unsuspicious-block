@@ -19,7 +19,7 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
         paths = List.copyOf(paths);
     }
 
-    /** 一条完整且互斥的执行路径。列表条件在该修改器收到的列表上判定。 */
+    /** 一条执行路径。未知触发可覆盖其他路径的上界，列表条件统一读取修改器收到的列表。 */
     public record Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
                        double chance, List<ItemStack> items, @Nullable ResourceLocation child,
                        @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables,
@@ -117,12 +117,12 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
     /** 修改器对产物的操作及子表的输出方式。 */
     public enum Operation {
         APPEND, APPEND_INDEPENDENT_ITEMS, REPLACE, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE, APPEND_SPLIT_TABLE,
-        REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM, APPEND_CANDIDATES, REPLACE_CANDIDATES, UNKNOWN_APPEND, UNKNOWN;
+        REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM, APPEND_CANDIDATES, REPLACE_CANDIDATES, UNKNOWN_APPEND, UNKNOWN_REPLACE, UNKNOWN;
 
         /** 此操作需要保守求值。 */
         public boolean opaque() {
             return switch (this) {
-                case UNKNOWN_APPEND, UNKNOWN, APPEND_CANDIDATES, REPLACE_CANDIDATES -> true;
+                case UNKNOWN_APPEND, UNKNOWN_REPLACE, UNKNOWN, APPEND_CANDIDATES, REPLACE_CANDIDATES -> true;
                 default -> false;
             };
         }

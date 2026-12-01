@@ -121,7 +121,7 @@ final class LootListProjection {
             }
             case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE, APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND ->
                     added == 0 ? 0 : added * (passes - passingAndPresent);
-            case UNKNOWN, REMOVE_ITEM -> Double.NaN;
+            case UNKNOWN, UNKNOWN_REPLACE, REMOVE_ITEM -> Double.NaN;
         };
     }
 
@@ -132,7 +132,7 @@ final class LootListProjection {
     }
 
     private static boolean overwrites(LootProgram.Modifier step) {
-        if (step.readsList()) return false;
+        if (step.paths().size() != 1 || step.readsList()) return false;
         var path = step.paths().getFirst();
         return path.operation() == LootModifierRule.Operation.REPLACE && path.gate().equals(LootProgram.Gate.ALWAYS);
     }

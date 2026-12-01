@@ -119,27 +119,33 @@ final class LootProgramEvaluator {
             var path = paths.getFirst();
             return modify(before, path, selectedGate(before, path));
         }
-        if (paths.stream().allMatch(path -> path.tests().isEmpty() && path.gate().known())) {
-            Vector result = Vector.ZERO;
-            double unchanged = 1;
-            for (var path : paths) {
-                double mass = path.gate().chance();
-                result = result.plus(apply(before, path, Gate.ALWAYS).scale(mass));
-                if (mass == 1 && isUnboundedOpaque(path)) unboundedOpaque.add(path);
-                unchanged -= mass;
-            }
-            return result.plus(before.scale(Math.max(0, unchanged)));
-        }
-        // 每条互斥臂只能改变自己的触发质量。多臂的变化量相加，列表测试始终读取同一份输入。
-        Vector result = before;
+        Vector proved = Vector.ZERO;
+        double residualMass = 1;
+        var unresolved = new ArrayList<LootProgram.Effect>();
         for (var path : paths) {
+            if (!path.tests().isEmpty() || !path.gate().known()) {
+                unresolved.add(path);
+                continue;
+            }
+            double mass = path.gate().chance();
+            if (mass == 1 && hasOpenItems(path.operation())) unboundedOpaque.add(path);
+            proved = proved.plus(apply(before, path, Gate.ALWAYS).scale(mass));
+            residualMass -= mass;
+        }
+        residualMass = Math.max(0, residualMass);
+        if (residualMass == 0) return proved;
+        // 剩余执行路径的触发率可能相关，列表测试仍读取同一份输入。
+        Vector residual = before;
+        for (var path : unresolved) {
             Gate selected = selectedGate(before, path);
             if (selected.chance() == 0) continue;
             UnknownReason reason = selected.known() ? UnknownReason.UNSUPPORTED_EXECUTION : selected.reason();
-            Vector changed = modify(before, path, new Gate(selected.chance(), reason));
-            result = result.withChanges(before, changed);
+            double conditionalUpper = Math.min(1, selected.chance() / residualMass);
+            if (selected.chance() == 1 && hasOpenItems(path.operation())) unboundedOpaque.add(path);
+            Vector changed = apply(before, path, new Gate(conditionalUpper, reason));
+            residual = residual.withChanges(before, changed);
         }
-        return result;
+        return proved.plus(residual.scale(residualMass));
     }
 
     private static Gate selectedGate(Vector before, LootProgram.Effect effect) {
@@ -158,12 +164,12 @@ final class LootProgramEvaluator {
 
     private Vector modify(Vector old, LootProgram.Effect rule, Gate gate) {
         if (gate.chance() == 0) return old;
-        if (gate.chance() == 1 && isUnboundedOpaque(rule)) unboundedOpaque.add(rule);
+        if (gate.chance() == 1 && hasOpenItems(rule.operation())) unboundedOpaque.add(rule);
         return apply(old, rule, gate);
     }
 
-    private static boolean isUnboundedOpaque(LootProgram.Effect effect) {
-        return effect.operation() == Operation.UNKNOWN || effect.operation() == Operation.UNKNOWN_APPEND;
+    private static boolean hasOpenItems(Operation operation) {
+        return operation == Operation.UNKNOWN || operation == Operation.UNKNOWN_APPEND || operation == Operation.UNKNOWN_REPLACE;
     }
 
     private Vector apply(Vector old, LootProgram.Effect rule, Gate gate) {
@@ -175,9 +181,10 @@ final class LootProgramEvaluator {
             var uncertain = Bounds.unknown(UnknownReason.BUDGET_EXHAUSTED);
             extra = new Vector(Map.of(), uncertain, rule.child() == null ? Bounds.ZERO : uncertain);
         }
-        if (rule.operation() == Operation.UNKNOWN_APPEND) extra = restrictAppendSources(old, extra, rule.inlineSource());
+        if (rule.operation() == Operation.UNKNOWN_APPEND || rule.operation() == Operation.UNKNOWN_REPLACE)
+            extra = restrictGeneratedSources(old, extra, rule.inlineSource());
         return switch (rule.operation()) {
-            case REPLACE, REPLACE_CANDIDATES, UNKNOWN -> old.replaceItems(extra, gate, false);
+            case REPLACE, REPLACE_CANDIDATES, UNKNOWN_REPLACE, UNKNOWN -> old.replaceItems(extra, gate, false);
             case REPLACE_NONEMPTY_RAW_TABLE -> old.replaceItems(extra, gate, true);
             case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE,
                     APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND -> gate.known() ? old.union(extra.scale(gate.chance()))
@@ -186,7 +193,7 @@ final class LootProgramEvaluator {
         };
     }
 
-    private Vector restrictAppendSources(Vector before, Vector extra, @Nullable String source) {
+    private Vector restrictGeneratedSources(Vector before, Vector extra, @Nullable String source) {
         Map<Event, Bounds> values = new LinkedHashMap<>(extra.events());
         for (String group : groups) {
             if (!group.equals(source)) values.put(Event.projection(Query.group(group)), Bounds.ZERO);
@@ -216,15 +223,11 @@ final class LootProgramEvaluator {
     }
 
     private Vector generated(LootProgram.Effect rule) {
-        if (rule.operation() == Operation.UNKNOWN || rule.operation() == Operation.UNKNOWN_APPEND) {
-            UnknownReason reason = rule.gate().known() ? UnknownReason.UNSUPPORTED_EXECUTION : rule.gate().reason();
-            return new Vector(Map.of(), Bounds.unknown(reason), Bounds.ZERO);
-        }
         Vector extra = Vector.ZERO;
         var use = new TableUse(List.of(), false, Route.begin(rule.inlineSource()), null);
         for (ItemStack item : rule.items()) {
             Vector observed = stack(item, use, 0).scale(rule.itemChance());
-            if (rule.operation() == Operation.APPEND_CANDIDATES || rule.operation() == Operation.REPLACE_CANDIDATES) {
+            if (rule.operation().opaque()) {
                 extra = extra.unionConservative(observed.map(bound -> bound.upper() == 0 ? Bounds.ZERO
                         : new Bounds(0, bound.upper(), rule.gate().reason() == UnknownReason.BOUNDED_TRIGGER
                                 ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT)));
@@ -233,6 +236,11 @@ final class LootProgramEvaluator {
         if (rule.child() != null) {
             var call = rule.child();
             extra = extra.union(call(call, use));
+        }
+        if (hasOpenItems(rule.operation())) {
+            UnknownReason reason = rule.gate().known() ? UnknownReason.UNSUPPORTED_EXECUTION : rule.gate().reason();
+            var unknown = Bounds.unknown(reason);
+            extra = new Vector(extra.events(), unknown, extra.children());
         }
         return extra;
     }

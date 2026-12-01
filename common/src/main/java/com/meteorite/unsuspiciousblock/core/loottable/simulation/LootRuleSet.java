@@ -315,17 +315,17 @@ public final class LootRuleSet {
     public ModifierNotice.Summary notices(ResourceLocation table) {
         Map<NoticeKey, ModifierNotice> matches = new LinkedHashMap<>();
         for (LootModifierRule rule : forTable(table)) {
-            boolean declarative = "declarative".equals(rule.analysis());
             for (var path : rule.paths()) {
                 if (!applies(path, table)) continue;
                 var conditions = describe(table, rule, path);
                 boolean world = path.trigger() != LootModifierRule.Trigger.INDEPENDENT
                         || conditions.stream().anyMatch(LootRuleSet::requiresWorld);
-                if (!path.operation().opaque() && !world && !declarative) continue;
+                if (!path.operation().opaque() && !world && path.notes().conditions().isEmpty()) continue;
                 Impact impact = switch (path.operation()) {
                     case REMOVE_ITEM -> Impact.REMOVE;
                     case UNKNOWN -> Impact.MAY_CHANGE;
-                    case REPLACE, REPLACE_NONEMPTY_RAW_TABLE, REPLACE_CANDIDATES -> Impact.REPLACE;
+                    case REPLACE -> path.items().isEmpty() && path.child() == null ? Impact.REMOVE : Impact.REPLACE;
+                    case REPLACE_NONEMPTY_RAW_TABLE, REPLACE_CANDIDATES, UNKNOWN_REPLACE -> Impact.REPLACE;
                     case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE,
                             APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND -> Impact.ADD;
                 };
@@ -510,7 +510,7 @@ public final class LootRuleSet {
 
     private static String mode(LootModifierRule.Path path) {
         return switch (path.operation()) {
-            case REPLACE, REPLACE_NONEMPTY_RAW_TABLE, REPLACE_CANDIDATES -> "replace";
+            case REPLACE, REPLACE_NONEMPTY_RAW_TABLE, REPLACE_CANDIDATES, UNKNOWN_REPLACE -> "replace";
             default -> "append";
         };
     }
