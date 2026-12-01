@@ -469,7 +469,7 @@ final class LootModifierCompiler {
                 case Opcodes.GETSTATIC -> stack.add(platformConstant(owner, (FieldInsnNode) instruction));
                 case Opcodes.GETFIELD -> {
                     Object receiver = stack.removeLast();
-                    stack.add(receiver instanceof ScopeChoices ? receiver : field((FieldInsnNode) instruction, receiver, true));
+                    stack.add(receiver instanceof ScopeChoices ? receiver : field((FieldInsnNode) instruction, receiver, !conditionMode));
                 }
                 case Opcodes.INVOKEDYNAMIC -> stack.add(lambda((InvokeDynamicInsnNode) instruction, stack));
                 case Opcodes.INVOKEINTERFACE, Opcodes.INVOKEVIRTUAL, Opcodes.INVOKESPECIAL, Opcodes.INVOKESTATIC -> {
@@ -540,8 +540,8 @@ final class LootModifierCompiler {
                     Object value = stack.removeLast();
                     boolean jumpOnTrue = instruction.getOpcode() == Opcodes.IFNE;
                     var label = ((JumpInsnNode) instruction).label;
-                    if (value instanceof StructureLookup location) {
-                        if (observesLocation(location.condition()) == jumpOnTrue) instruction = label;
+                    if (value instanceof StructureLookup(var location)) {
+                        if (observesLocation(location) == jumpOnTrue) instruction = label;
                     } else if (value instanceof LootItemCondition condition) {
                         verifyGuard(jumpOnTrue ? instruction.getNext() : label, locals, depth);
                         repeatedConditions.add(condition);
@@ -610,9 +610,10 @@ final class LootModifierCompiler {
             var holder = registry.getHolder(key).orElseThrow(() -> Unsupported.INSTANCE);
             return LoadedLootLocation.structurePieceCondition(HolderSet.direct(holder));
         }
-        if (parameters[1].equals(Type.getType(TagKey.class)) && argument instanceof TagKey<?> key
-                && key.registry().equals(Registries.STRUCTURE)) {
-            var tag = TagKey.create(Registries.STRUCTURE, key.location());
+        if (parameters[1].equals(Type.getType(TagKey.class))
+                && argument instanceof TagKey<?>(ResourceKey<?> registryKey, ResourceLocation location)
+                && registryKey.equals(Registries.STRUCTURE)) {
+            var tag = TagKey.create(Registries.STRUCTURE, location);
             return LoadedLootLocation.structurePieceCondition(registry.getTag(tag).orElseThrow(() -> Unsupported.INSTANCE));
         }
         if (parameters[1].equals(Type.getType(HolderSet.class))
@@ -638,6 +639,8 @@ final class LootModifierCompiler {
         return switch (name) {
             case "java/lang/Boolean" -> value instanceof Boolean;
             case "java/lang/Double" -> value instanceof Double;
+            case "java/lang/Float" -> value instanceof Float;
+            case "java/lang/Integer" -> value instanceof Integer;
             default ->
                     name.equals(TABLE) && value instanceof TableReference || name.equals(ITEM) && value instanceof Item
                             || name.equals(ITEM_STACK) && value == Symbol.INPUT_STACK;
@@ -718,7 +721,8 @@ final class LootModifierCompiler {
             double a = first.doubleValue();
             double b = second.doubleValue();
             if (Double.isNaN(a) || Double.isNaN(b)) return nanOrder;
-            return a < b ? -1 : a > b ? 1 : 0;
+            if (a == b) return 0;
+            return Double.compare(a, b);
         }
         throw Unsupported.INSTANCE;
     }
@@ -807,9 +811,11 @@ final class LootModifierCompiler {
             if (source == null || !source.equals(declaring.getProtectionDomain().getCodeSource())) throw Unsupported.INSTANCE;
             var constant = declaring.getDeclaredField(field.name);
             int modifiers = constant.getModifiers();
-            if (Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers)
-                    && field.desc.equals(Type.getDescriptor(constant.getType())) && constant.trySetAccessible())
-                return constant.get(null);
+            if (Modifier.isStatic(modifiers)
+                    && field.desc.equals(Type.getDescriptor(constant.getType())) && constant.trySetAccessible()) {
+                Object value = constant.get(null);
+                if (value != null) return value;
+            }
         }
         if (scopeChoices != null) return scopeChoices;
         throw Unsupported.INSTANCE;
@@ -1111,21 +1117,40 @@ final class LootModifierCompiler {
         if (receiver instanceof Double && signature.equals("doubleValue()D") && call.owner.equals("java/lang/Double")) {
             return receiver;
         }
+        if (receiver instanceof Float && signature.equals("floatValue()F") && call.owner.equals("java/lang/Float")) {
+            return receiver;
+        }
+        if (receiver instanceof Integer && signature.equals("intValue()I") && call.owner.equals("java/lang/Integer")) {
+            return receiver;
+        }
         if (receiver == null || receiver instanceof Symbol || args.length != 0
                 || Type.getReturnType(call.desc).getSort() != Type.OBJECT
                 || (call.getOpcode() != Opcodes.INVOKEVIRTUAL && call.getOpcode() != Opcodes.INVOKEINTERFACE)) {
             throw Unsupported.INSTANCE;
         }
         Class<?> target = receiver.getClass().getMethod(call.name).getDeclaringClass();
-        MethodNode getter = method(target, call.name, call.desc, false);
-        var instructions = getter.instructions.iterator();
-        if (getter.instructions.size() != 3 || !(instructions.next() instanceof VarInsnNode load)
-                || load.getOpcode() != Opcodes.ALOAD || load.var != 0
-                || !(instructions.next() instanceof FieldInsnNode field) || field.getOpcode() != Opcodes.GETFIELD
-                || instructions.next().getOpcode() != Opcodes.ARETURN) throw Unsupported.INSTANCE;
+        FieldInsnNode field = simpleGetterField(method(target, call.name, call.desc, false));
         Object value = field(field, receiver, false);
-        if (value instanceof Boolean || value instanceof Double) return value;
+        if (value instanceof Boolean || value instanceof Double || value instanceof Float || value instanceof Integer) {
+            return value;
+        }
         throw Unsupported.INSTANCE;
+    }
+
+    // 跳过 ASM 附带的 LabelNode / LineNumberNode / FrameNode，只校验返回单实例字段的简单 getter
+    private static FieldInsnNode simpleGetterField(MethodNode getter) {
+        List<AbstractInsnNode> real = new ArrayList<>(4);
+        for (AbstractInsnNode node = getter.instructions.getFirst(); node != null; node = node.getNext()) {
+            if (node.getOpcode() >= 0) {
+                real.add(node);
+                if (real.size() > 3) throw Unsupported.INSTANCE;
+            }
+        }
+        if (real.size() != 3 || !(real.get(0) instanceof VarInsnNode load)
+                || load.getOpcode() != Opcodes.ALOAD || load.var != 0
+                || !(real.get(1) instanceof FieldInsnNode field) || field.getOpcode() != Opcodes.GETFIELD
+                || real.get(2).getOpcode() != Opcodes.ARETURN) throw Unsupported.INSTANCE;
+        return field;
     }
 
     private @Nullable TableReference table(Object value) {
@@ -1227,8 +1252,8 @@ final class LootModifierCompiler {
     }
 
     private boolean observesTable(TableTarget target) {
-        if (target instanceof TableIds ids && ids.ids().isEmpty()) return false;
-        if (target instanceof TablePrefix prefix && prefix.prefix().isEmpty()) return true;
+        if (target instanceof TableIds(var ids) && ids.isEmpty()) return false;
+        if (target instanceof TablePrefix(var prefix) && prefix.isEmpty()) return true;
         for (var test : decisions.tables()) {
             if (test.matches() && contains(target, test.target())) return true;
             if (test.matches() && disjoint(target, test.target())) return false;
@@ -1239,14 +1264,14 @@ final class LootModifierCompiler {
 
     private static boolean contains(TableTarget outer, TableTarget inner) {
         return switch (inner) {
-            case TableIds ids -> ids.ids().stream().allMatch(outer::includes);
-            case TablePrefix prefix -> outer instanceof TablePrefix parent && prefix.prefix().startsWith(parent.prefix());
+            case TableIds(var ids) -> ids.stream().allMatch(outer::includes);
+            case TablePrefix(var prefix) -> outer instanceof TablePrefix(var parent) && prefix.startsWith(parent);
         };
     }
 
     private static boolean disjoint(TableTarget first, TableTarget second) {
-        if (first instanceof TableIds ids) return ids.ids().stream().noneMatch(second::includes);
-        if (second instanceof TableIds ids) return ids.ids().stream().noneMatch(first::includes);
+        if (first instanceof TableIds(var ids)) return ids.stream().noneMatch(second::includes);
+        if (second instanceof TableIds(var ids)) return ids.stream().noneMatch(first::includes);
         return !contains(first, second) && !contains(second, first);
     }
 

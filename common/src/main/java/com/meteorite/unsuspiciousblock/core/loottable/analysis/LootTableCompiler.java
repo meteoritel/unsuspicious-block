@@ -92,15 +92,43 @@ public final class LootTableCompiler {
     public CompiledLootTable compileTable(ResourceLocation tableId, JsonElement element) {
         MetadataScan metadata = new MetadataScan();
         collectMetadata(element, metadata);
-        for (ResourceLocation type : metadata.unknownConditions) {
-            if (conditionDescriptions.contains(type)) continue;
-            LOGGER.warn("战利品表 {} 含未识别条件类型 {}；条件说明将降级，检查对应模组或数据包", tableId, type);
-        }
         CompileState state = new CompileState(tableId);
         state.referencedEnchantments.addAll(metadata.enchantments);
         walkNode(element, state);
+        if (!metadata.unknownConditions.isEmpty()) {
+            Set<ResourceLocation> resolved = collectResolvedConditionTypes(state.events);
+            for (ResourceLocation type : metadata.unknownConditions) {
+                if (conditionDescriptions.contains(type) || resolved.contains(type)) continue;
+                LOGGER.warn("战利品表 {} 含未识别条件类型 {}；条件说明将降级，检查对应模组或数据包", tableId, type);
+            }
+        }
         return new CompiledLootTable(tableId, declaredType(element), state.events,
                 state.referencedEnchantments, metadata.tools, metadata.hasMatchTool);
+    }
+
+    private static Set<ResourceLocation> collectResolvedConditionTypes(List<CompiledLootTable.Event> events) {
+        Set<ResourceLocation> resolved = new LinkedHashSet<>();
+        for (CompiledLootTable.Event event : events) {
+            if (event instanceof CompiledLootTable.ItemPath path) {
+                collectResolvedFromList(path.entryConditions(), resolved);
+                collectResolvedFromList(path.inheritedConditions(), resolved);
+            } else if (event instanceof CompiledLootTable.ReferenceSite site) {
+                collectResolvedFromList(site.siteConditions(), resolved);
+                collectResolvedFromList(site.inheritedConditions(), resolved);
+            }
+        }
+        return resolved;
+    }
+
+    private static void collectResolvedFromList(List<LootConditionInfo> conditions, Set<ResourceLocation> out) {
+        for (LootConditionInfo condition : conditions) {
+            ConditionTree.walkLogic(condition, node -> {
+                if (!LootConditionHandlers.FIDELITY_UNREADABLE.equals(
+                        node.metadata().get(LootConditionHandlers.FIDELITY_METADATA_KEY))) {
+                    out.add(node.conditionType());
+                }
+            });
+        }
     }
 
     /** 旁路扫描覆盖全部 JSON 子树，与持有继承条件/函数链的语义 walkNode 分开。 */
