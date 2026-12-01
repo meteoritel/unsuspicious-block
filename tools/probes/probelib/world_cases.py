@@ -132,10 +132,20 @@ def panning_settlement(case):
 
     before = case.action('server', 'Probe.preparePanning("water")')
     entity_input_ready(case, before['target'], 'unsuspiciousblock:copper_pan')
-    case.action('client', 'Probe.tapPanning()')
-    tapped = wait_for(query, lambda value: value['tick'] >= before['tick'] + before['duration'] + 4)
-    case.check('panning-tap', {key: tapped[key] for key in ('remaining', 'damage', 'logs', 'using')},
-               {key: before[key] for key in ('remaining', 'damage', 'logs', 'using')})
+    wait_for(query, lambda value: value['targeted'])
+    case.action('client', 'Probe.holdUse()')
+    started = case.expect('短按右键启动目标会话', query,
+                          lambda value: value['using'] and value['session'] is not None
+                          and value['session']['target'] == before['target'], expected=before['target'])
+    case.action('client', 'Probe.releaseInput()')
+    stopped = case.expect('松开右键停止淘洗', query, lambda value: not value['using'] and value['session'] is None,
+                          expected='using=false, session=null')
+    case.equal('松开时仍在结算时限内',
+               int(stopped['gameTime']) - int(started['session']['startedAt']) < started['session']['duration'], True)
+    tapped = wait_for(query, lambda value: int(value['gameTime']) >=
+                      int(started['session']['startedAt']) + started['session']['duration'])
+    keys = ('remaining', 'damage', 'produced', 'logs', 'using', 'session')
+    case.check('panning-tap', {key: tapped[key] for key in keys}, {key: before[key] for key in keys})
 
     before = case.action('server', 'Probe.preparePanning("water")')
     entity_input_ready(case, before['target'], 'unsuspiciousblock:copper_pan')

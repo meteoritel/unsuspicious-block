@@ -33,6 +33,8 @@ python tools/probes/inspect_tooltips.py --background --artifact build/probes/art
 
 运行前用 `--list` 查看用例、套件、启动端、AutoJS 需求和夹具。通过 `--only` 精确选例，重复时保留首次出现的位置。`--suite core` 运行日常回归，`--suite journal-catalog` 与 `--suite journal-ui` 运行专项，`--suite all` 运行自动功能回归和配方导出。`--validate` 输出会话计划。
 
+已授权的 AutoJS 探针在准备隔离会话前运行[静态门禁](../checks/check-probes.py)。脚本以字面量传入 Java 类名，在关键调用点用 `@java` 标出构造器、方法的擦除签名或字段类型。门禁核对仓内声明，也识别 Python 内嵌表达式中的字面量类名。发现漂移时，运行器报告脚本行号并中止启动。每次运行命令检查一次。
+
 ## 战利品数据流
 
 `run.py loot-injection` 运行战利品数据流模块，按场景核对加载的战利品表和修改器、真实抽取、服务端概率及客户端笔记显示。模块与回归用例共用 NeoForge 会话运行器。整包、原生宿主和 Spark 采样由该模块按需启动，场景与参数见[战利品数据流探针](loot_injection/README.md)。
@@ -92,7 +94,7 @@ UI 场景位于 `probelib/ui_cases.py`，使用既有 Case 的动作记账、等
 | `runtime-artifact` | core / server | 指定发布 JAR 来源与摘要、专用服务器加载 |
 | `scan-take-journal` | core / gui | 扫描发现与实物交付分开、主副手让位、pending、去重、双端日志；详情/奇数窗口命中与搜索保持、取消清空、代表 PNG |
 | `journal-restart` | core / gui | 正常停服与空缓存同步恢复进度、上下文、时间、备注及历史，重复登录奖励去重和详情 PNG |
-| `panning-settlement` | core / server | 正常客户端长按、会话时钟、切换目标、中断、变体门槛与实物结算镜像 |
+| `panning-settlement` | core / server | 正常客户端长按、会话时钟、切换目标、短按起手与释放、变体门槛和实物结算镜像 |
 | `panning-generation` | 专项 / server | 区块接缝采样、特殊再生的锚点、来源和账本 |
 | `cat-player-journey` | core / server | 真实携带绑定、主人喂食受伤猫、食物/治疗/羁绊/镜像与冷却 |
 | `journal-viewport` | 专项 / gui | 窗口/GUI scale 矩阵、整数物理倍率、输入命中、阅读状态和 Tooltip PNG |
@@ -100,7 +102,8 @@ UI 场景位于 `probelib/ui_cases.py`，使用既有 Case 的动作记账、等
 | `ui-form-bodies` | 专项 / gui | 专属表保留/裁剪提交、数字过滤、Tab reveal、管理语言草稿、配置失败/重置/取消及窄窗 PNG |
 | `cat-ledger` | 专项 / model | 独立状态的关系门槛、冷却边界、去重、阶段、命数和序列化 |
 | `cat-carried-binding` | 专项 / server | 第一层标本箱绑定写回、他人身份、额外空白信物规则 |
-| `simulation-reload` | 专项 / gui | 真实模拟与拒绝回执、重载代次、旧 DTO 接收规则和新请求 |
+| `simulation-reload` | 专项 / gui | 场景页提交、未签发输入拒绝、重载后的旧代和无票据拒收、同代回执更新场景展示 |
+| `creative-tab` | 专项 / gui | 注册标签的标题、图标与物品顺序，NeoForge 实际翻页和当前页截图 |
 | `journal-catalog-loading` | 专项 / gui | 冷缓存完整目录、未解锁子表的静态候选、基准回填与阅读位置 |
 | `core-architecture-inventory` | 专项 / server | 标本箱、失落书页、自然骨块、陶轮及世界状态到期 |
 | `core-architecture-catalog` | 专项 / server | 组合条目、内联引用、目录重建与投影结果 |

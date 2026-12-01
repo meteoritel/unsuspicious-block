@@ -1,5 +1,6 @@
 """独立启动材料与隔离存档的所有权。"""
 from dataclasses import dataclass
+from functools import cache
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import tomllib
 import zipfile
@@ -116,6 +118,16 @@ def gradle(root: Path, arguments: list[str], log: Path):
         raise ProbeError(f'Gradle 退出 {result.returncode}: {log}')
 
 
+@cache
+def check_script_contracts(root: Path):
+    checker = root / 'tools/checks/check-probes.py'
+    result = subprocess.run([sys.executable, str(checker), '--root', str(root)], cwd=root, check=False,
+                            capture_output=True, encoding='utf-8')
+    if result.returncode:
+        detail = '\n'.join(output.strip() for output in (result.stdout, result.stderr) if output.strip())
+        raise ProbeError(f'探针静态门禁退出 {result.returncode}\n{detail}')
+
+
 class Runtime:
     def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
                  loot_profile=None, compatibility_jar=None, neoforge_version=None):
@@ -138,6 +150,8 @@ class Runtime:
 
     def prepare(self, artifact: Path, recipe_card_artifact: Path | None = None, *,
                 installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (), offline: bool = False):
+        if self.needs.script_sides:
+            check_script_contracts(self.root)
         host = read_artifact(artifact)
         host_jar = Path(host['jar']).resolve(strict=True)
         with zipfile.ZipFile(host_jar) as archive:

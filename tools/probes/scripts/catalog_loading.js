@@ -94,18 +94,17 @@ Probe.catalogView = function(table) {
 };
 
 Probe.probabilityPresentation = function() {
-    var root = 'com.meteorite.unsuspiciousblock.';
-    var model = root + 'core.loottable.catalog.';
-    var Exact = this.type(model + 'Probability$Exact');
-    var Interval = this.type(model + 'Probability$Interval');
-    var Sampled = this.type(model + 'Probability$Sampled');
-    var Reason = this.type(model + 'UnknownReason');
-    var view = this.type(root + 'client.ui.support.JournalProbability');
-    var Scope = this.type(root + 'client.ui.support.JournalProbability$Scope');
-    var spec = this.type(root + 'client.ui.tooltip.JournalTooltipSpec');
+    var Exact = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
+    var Interval = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Interval');
+    var Sampled = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Sampled');
+    var Reason = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason');
+    var view = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
+    var Scope = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability$Scope');
+    var spec = this.type('com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec');
     var zero = new Exact(0), miss = new Sampled(0, 10000), range = new Interval(0, 0.4, Reason.WORLD_FACT);
     var tooltip = spec.builder();
-    view.appendSummary(tooltip, Scope.CHILD, range, null);
+    // @java static JournalProbability#appendSummary(JournalTooltipSpec.Builder,Scope,Probability) -> void
+    view.appendSummary(tooltip, Scope.CHILD, range);
     return {exact: String(view.card(new Exact(0.0125)).getString()),
             zero: String(view.card(zero).getString()), miss: String(view.card(miss).getString()),
             estimate: String(view.card(new Sampled(125, 10000)).getString()),
@@ -115,10 +114,9 @@ Probe.probabilityPresentation = function() {
 };
 
 Probe.legacyMapProgress = function() {
-    var root = 'com.meteorite.unsuspiciousblock.core.';
-    var Progress = this.type(root + 'journal.state.ArchaeologyJournalState$TableProgress');
-    var Signature = this.type(root + 'loottable.signature.LootResultSignature');
-    var Kind = this.type(root + 'loottable.signature.LootResultSignature$SignatureType');
+    var Progress = this.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState$TableProgress');
+    var Signature = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature');
+    var Kind = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature$SignatureType');
     var Tag = this.type('net.minecraft.nbt.CompoundTag');
     var Patch = this.type('net.minecraft.core.component.DataComponentPatch');
     var Components = this.type('net.minecraft.core.component.DataComponents');

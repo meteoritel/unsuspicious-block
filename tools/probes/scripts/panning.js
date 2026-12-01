@@ -28,12 +28,6 @@ Probe.prepareSecondPanningTarget = function() {
     this.panSecond = target;
     return this.panningState();
 };
-Probe.tapPanning = function() {
-    var client = this.client();
-    this.type('net.minecraft.client.KeyMapping').click(this.type('com.mojang.blaze3d.platform.InputConstants$Type').MOUSE.getOrCreate(1));
-    client.options.keyUse.setDown(false);
-    return true;
-};
 Probe.aimPanningAtSecond = function() {
     // 只改变服务端视线，客户端持续按键并停在原目标上。
     this.player().setYRot(-18.435);
@@ -56,11 +50,13 @@ Probe.panningState = function() {
     result.targeted = Pan.findTargetedShimmer(player) === target;
     result.targetingSecond = this.panSecond !== null && Pan.findTargetedShimmer(player) === this.panSecond;
     result.secondRemaining = this.panSecond === null ? null : this.panSecond.getPanRemaining();
+    // @java static PanningSession#of(ServerPlayer) -> PanningSession
     var session = this.type('com.meteorite.unsuspiciousblock.core.pan.PanningSession').of(player);
     result.session = session === null ? null : {
         target: String(session.target().getUUID()), duration: Number(session.duration()), startedAt: String(session.startedAt())
     };
     result.tick = Number(this.server().getTickCount());
+    result.gameTime = String(player.level().getGameTime());
     result.duration = player.getMainHandItem().getUseDuration(player);
     return result;
 };

@@ -202,14 +202,35 @@ Probe.graphProjection = function(path) {
     var Graph = this.type('com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph');
     var Compiler = this.type('com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler');
     var Projector = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableProjector');
-    var Map = this.type('java.util.Map');
+    var Topology = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology');
+    var Descriptions = this.type('com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions');
+    var List = this.type('java.util.List');
     var Set = this.type('java.util.Set');
     var id = this.id(path);
     var snapshot = Snapshot.capture(server.getResourceManager(), server.reloadableRegistries());
-    var graph = Graph.build(snapshot, Map.of());
-    var compiled = new Compiler(registries, snapshot).compile(graph.descendantsInclusive(id));
+    var injections = List.of();
+    var descriptions = Descriptions.load(server.getResourceManager());
+    // @java static LootTableReferenceGraph#build(LootTableSourceSnapshot,List) -> LootTableReferenceGraph
+    var graph = Graph.build(snapshot, injections);
+    var roots = Set.of(id), reachable = graph.reachableFrom(roots);
+    var cycles = new (this.type('java.util.HashSet'))();
+    graph.nativeCyclesIn(reachable).forEach(function(component) { cycles.addAll(component); });
+    // @java new LootTableCompiler(HolderLookup.Provider,LootTableSourceSnapshot,LootConditionDescriptions)
+    var compiler = new Compiler(registries, snapshot, descriptions);
+    // @java method LootTableCompiler#compile(Set) -> Batch
+    var batch = compiler.compile(graph.reachableFrom(roots, cycles));
+    // @java method LootTableCompiler$Batch#tables() -> Map
+    // @java method LootTableCompiler$Batch#failures() -> Map
+    var compiled = batch.tables(), failed = batch.failures().keySet();
+    // @java static CatalogTopology#build(Set,Set,LootTableReferenceGraph,LootTableSourceSnapshot,List) -> CatalogTopology
+    var topology = Topology.build(roots, compiled.keySet(), graph, snapshot, injections);
     var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents');
-    return function() { return new Projector(compiled, Set.of(), registries, null, exclusions.EMPTY).project(id); };
+    return function() {
+        // @java new LootTableProjector(Map,Set,Set,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,SignatureExcludedComponents,LootConditionDescriptions)
+        var projector = new Projector(compiled, cycles, failed, topology, registries, null, exclusions.EMPTY, descriptions);
+        // @java method LootTableProjector#project(ResourceLocation) -> StaticTableProjection
+        return projector.project(id);
+    };
 };
 
 Probe.graphFacts = function(result) {

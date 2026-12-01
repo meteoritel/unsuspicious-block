@@ -94,7 +94,10 @@ Probe.buildTooltipSamples = function() {
         { id: 'eye_of_cat', stack: new Stack(items.EYE_OF_CAT) },
         { id: 'hand_of_cat_unbound', stack: new Stack(items.HAND_OF_CAT) },
         { id: 'hand_of_cat_self', stack: boundHandSelf() },
-        { id: 'hand_of_cat_other', stack: boundHandOther() }
+        { id: 'hand_of_cat_other', stack: boundHandOther() },
+        { id: 'purrmint', stack: new Stack(items.PURRMINT) },
+        { id: 'purrmint_seeds', stack: new Stack(items.PURRMINT_SEEDS) },
+        { id: 'purrmint_sprig', stack: new Stack(items.PURRMINT_SPRIG) }
     ];
 };
 
@@ -106,17 +109,22 @@ Probe.prepareTooltipChest = function() {
     this.command('fill -3 99 -3 3 99 3 minecraft:stone');
     this.command('fill -3 100 -3 3 103 3 minecraft:air');
     this.command('tp UsbProbe 0.5 100 -0.5 0 35');
-    this.command('setblock 0 100 1 minecraft:chest');
+    this.command('setblock 0 100 1 minecraft:chest[facing=north]');
+    this.command('setblock 1 100 1 minecraft:chest[facing=north,type=right]');
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    var chest = player.serverLevel().getBlockEntity(pos);
+    var level = player.serverLevel(), state = level.getBlockState(pos);
+    var ChestBlock = this.type('net.minecraft.world.level.block.ChestBlock');
+    var chest = ChestBlock.getContainer(state.getBlock(), state, level, pos, false);
     var samples = this.buildTooltipSamples();
+    if (chest === null || samples.length > chest.getContainerSize())
+        throw new Error('Tooltip 巡检箱容量小于样本清单');
     var ids = [];
     for (var i = 0; i < samples.length; i++) {
         chest.setItem(i, samples[i].stack);
         ids.push(samples[i].id);
     }
     chest.setChanged();
-    player.openMenu(chest);
+    player.openMenu(state.getMenuProvider(level, pos));
     return { slots: ids };
 };
 

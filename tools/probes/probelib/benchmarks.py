@@ -63,7 +63,7 @@ def catalog_codec(case):
         result = case.server.evaluate('Probe.codecSample()')
         if SCAN_TABLE not in result['members'] or result['bytes'] <= 0:
             raise ProbeError('目录编码负载缺少固定表或数据')
-        return dict(metrics={'codec_ns': result['ns'], 'packet_bytes': result['bytes']},
+        return dict(metrics={'codec_ns': result['ns'], 'catalog_body_bytes': result['bytes']},
                     workload=dict(members=result['members'], hash=result['hash']))
 
     return sample
@@ -150,7 +150,7 @@ def journal_visible(case):
         selection = time.perf_counter_ns()
         measured_before_selection = case.action('client', click)
         ready, table = milestone(selection, client, lambda value: same(value) and value['measured'] == 'COMPLETE')
-        shared, sync = milestone(started, client, lambda value: same(value) and value['sharedSamples'] > 0)
+        shared, sync = milestone(started, client, lambda value: same(value) and value['shared'] == 'COMPLETE')
         if cold['fixtures'] != CATALOG_FIXTURE or ready['generation'] != generation or shared['generation'] != generation:
             raise ProbeError('目录可见性采样的夹具或目录代次异常')
         return dict(metrics=dict(directory_observed_ns=directory[1], selected_table_observed_ns=table[1],
@@ -176,8 +176,8 @@ class Benchmark:
 BENCHMARKS = {
     'loot-projection': Benchmark(projection, LaunchNeeds(fixtures=(PACK,)), '已编译引用图的根表投影',
                                  'fresh-projector', 'projection_ns', {'root': GRAPH_ROOT}, stage_projection),
-    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(SCAN,)), '稳定目录负载的 Codec 编码',
-                               'settled-catalog', 'codec_ns', {}),
+    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(SCAN,)), '冻结目录主体的 Codec 编码',
+                               'settled-catalog', 'codec_ns', {'body': 'JournalCatalogData'}),
     'shimmer-ledger': Benchmark(ledger, LaunchNeeds(), '写入未到期条目后的新 tick 维护',
                                 'initialized-ledger', 'maintenance_ns', {'entries': LEDGER_ENTRIES, 'due': 0}),
     'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(fixtures=(SCAN,)), '命令重建后的完整模拟队列',

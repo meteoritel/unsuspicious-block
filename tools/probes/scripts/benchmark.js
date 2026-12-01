@@ -19,15 +19,29 @@ Probe.benchmarkEnvironment = function() {
 
 Probe.codecSample = function() {
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var snapshot = catalog.readSnapshot(), payload = snapshot.payload();
+    // @java static ArchaeologyJournalServerCatalog#readSnapshot() -> CatalogReadSnapshot
+    // @java method CatalogReadSnapshot#identity() -> CatalogIdentity
+    var snapshot = catalog.readSnapshot(), identity = snapshot.identity();
+    var registries = this.server().registryAccess();
+    var CatalogReadSnapshot = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot');
+    // 冻结线路只对发送队列开放。基准读取该版本实际发送的内容，并将解码排除在编码计时外。
+    // @java field CatalogReadSnapshot#wire() -> byte[]
+    var wire = snapshot.getClass().getDeclaredField('wire');
+    wire.setAccessible(true);
+    var bytes = wire.get(snapshot);
+    if (bytes === null) throw new Error('目录快照无可交付的线路内容');
+    // @java static CatalogReadSnapshot#decode(byte[],CatalogIdentity,RegistryAccess) -> JournalCatalogData
+    var payload = CatalogReadSnapshot.decode(bytes, identity, registries);
     var buffer = new (this.type('net.minecraft.network.RegistryFriendlyByteBuf'))(
-            this.type('io.netty.buffer.Unpooled').buffer(), this.server().registryAccess());
-    var codec = this.type('com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncArchaeologyCatalogPayload').STREAM_CODEC;
+            this.type('io.netty.buffer.Unpooled').buffer(), registries);
+    // @java field JournalCatalogData#STREAM_CODEC() -> StreamCodec
+    // @java method JournalCatalogData#catalog() -> List
+    var codec = this.type('com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalCatalogData').STREAM_CODEC;
     var rows = payload.catalog().iterator(), members = [];
     while (rows.hasNext()) members.push(String(rows.next().id()));
     try {
         var sample = this.clockSample(function() { codec.encode(buffer, payload); });
-        return {ns: sample.ns, bytes: buffer.readableBytes(), members: members.sort(), hash: String(snapshot.hash())};
+        return {ns: sample.ns, bytes: buffer.readableBytes(), members: members.sort(), hash: String(identity.hash())};
     } finally {
         buffer.release();
     }
@@ -35,10 +49,15 @@ Probe.codecSample = function() {
 
 Probe.simulationWorkload = function() {
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var rows = catalog.readSnapshot().payload().catalog().iterator(), workload = {};
-    while (rows.hasNext()) {
-        var row = rows.next();
-        workload[String(row.id())] = [String(row.hash()), String(row.evaluationStatus())];
+    // @java static ArchaeologyJournalServerCatalog#displayTables() -> Map
+    var contexts = catalog.displayTables().entrySet().iterator(), workload = {};
+    while (contexts.hasNext()) {
+        var entry = contexts.next(), id = entry.getKey();
+        // @java static ArchaeologyJournalServerCatalog#simulationContext(MinecraftServer,ResourceLocation) -> SimulationContext
+        // @java method SimulationContext#tableHash() -> String
+        var context = catalog.simulationContext(this.server(), id);
+        if (context !== null)
+            workload[String(id)] = [String(context.tableHash()), String(entry.getValue().evaluationStatus())];
     }
     return workload;
 };

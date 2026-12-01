@@ -50,10 +50,11 @@ Probe.lootInjection = function (tableId) {
         return [Number(probability.lowerBound()), Number(probability.upperBound())];
     }
     if (table !== null) {
-        var model = 'com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$';
-        var Exact = Probe.type(model + 'Exact'), Interval = Probe.type(model + 'Interval');
-        var Sampled = Probe.type(model + 'Sampled'), Unknown = Probe.type(model + 'Unknown');
-        var Baseline = Probe.type(model + 'Baseline');
+        var Exact = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
+        var Interval = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Interval');
+        var Sampled = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Sampled');
+        var Unknown = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Unknown');
+        var Baseline = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Baseline');
         var evidence = function (probability) {
             if (probability instanceof Sampled)
                 return {kind: 'Sampled', hits: Number(probability.hits()), draws: Number(probability.draws())};

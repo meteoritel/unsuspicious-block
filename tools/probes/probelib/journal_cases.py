@@ -243,6 +243,21 @@ def journal_restart(case):
     case.screenshot('restored-log')
 
 
+def calculate_scenario(case, luck):
+    def label(key):
+        return case.client.evaluate(f'Probe.label("screen.unsuspiciousblock.archaeology_journal.simulation.{key}")')
+
+    case.click({'name': label('params.title')})
+    case.click({'kind': 'TEXT_INPUT', 'name': label('params.luck')})
+    case.action('client', f'Probe.replaceText({json.dumps(luck)})')
+    case.click({'name': label('params.apply_calculate')})
+    result = case.expect('场景页输入模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({json.dumps(SCAN_TABLE)})'),
+                         lambda value: value and math.isclose(value['luck'], float(luck), abs_tol=1e-6)
+                         and value['status'] == 'cached', expected={'luck': float(luck), 'status': 'cached'})
+    case.equal('场景页输入求值完成', result['evaluation'], 'COMPLETE')
+    return result
+
+
 def simulation_reload(case):
     scan_and_take(case)
     select_probe_table(case)
@@ -250,11 +265,10 @@ def simulation_reload(case):
     script = (case.runtime.root / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8')
     case.client.install(script)
     table = json.dumps(SCAN_TABLE)
-    case.action('client', f'Probe.requestSimulation({table})')
-    normal = case.expect('模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({table})'), lambda value: value['status'] == 'cached', expected='status=cached')
-    case.equal('本次求值已完成', normal['evaluation'], 'COMPLETE')
+    normal = calculate_scenario(case, '0.37')
     case.action('client', f'Probe.requestUnissuedTool({table})')
-    rejected = case.expect('未签发输入被拒绝', lambda: case.client.evaluate(f'Probe.simulationState({table})'), lambda value: value['status'] == 'failed', expected='status=failed')
+    rejected = case.expect('未签发输入被拒绝', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
+                           lambda value: value and value['status'] == 'failed', expected='status=failed')
     case.check('simulation-rejection', rejected['failure'], 'rejected_input')
     case.screenshot('rejected-input')
     case.action('server', 'Probe.command("reload")')
@@ -267,21 +281,14 @@ def simulation_reload(case):
     current = case.expect('重载目录同步', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
                           lambda value: value is not None and value['generation'] > normal['generation'],
                           expected={'generationGreaterThan': normal['generation']})
-    case.action('client', f'Probe.requestSimulation({table})')
-    result = case.expect('重载后模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({table})'), lambda value: value['status'] == 'cached', expected='status=cached')
-    case.equal('重载后合法输入仍完成', result['evaluation'], 'COMPLETE')
-    offset = normal['generation'] - current['generation']
-    replay_name = json.dumps('Current reply')
-    replayed = case.action('client', f'''(function() {{
-        Probe.replaySimulation({table},{offset},{replay_name});
-        var stale = Probe.simulationState({table}).name;
-        Probe.replaySimulation({table},0,{replay_name});
-        return {{stale: stale, current: Probe.simulationState({table}).name}};
-    }})()''')
-    case.check('stale-reply', replayed['stale'], result['name'])
-    case.check('unsolicited-current-reply', replayed['current'], result['name'])
     select_probe_table(case)
     case.click('journal/tab/scenario')
+    result = calculate_scenario(case, '0.61')
+    case.equal('模拟结果属于重载代次', result['generation'], current['generation'])
+    replayed = case.action('client', f'Probe.simulationReplies({table},{normal["generation"]})')
+    case.check('stale-reply', replayed['stale'], replayed['pending'])
+    case.check('unsolicited-current-reply', replayed['unsolicited'], replayed['baseline'])
+    case.check('current-reply', replayed['accepted'], dict(status='cached', result='Current reply', view='Current reply'))
     case.screenshot('after-reload')
 
 
