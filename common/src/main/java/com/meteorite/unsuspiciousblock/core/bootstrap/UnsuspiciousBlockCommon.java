@@ -14,8 +14,8 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemConditionType;
 /** Common 模块统一入口，由各平台模块调用 */
 public class UnsuspiciousBlockCommon {
     /** 平台交付条件类型的延迟引用，初始化时不解析尚未绑定的 holder。 */
-    public static void init(Supplier<LootItemConditionType> toolEnchantmentType) {
-        ModLootConditions.registerAnalysisHandlers(toolEnchantmentType);
+    public static void init(Supplier<LootItemConditionType> toolEnchantmentType, Supplier<LootItemConditionType> lootWorldType) {
+        ModLootConditions.registerAnalysisHandlers(toolEnchantmentType, lootWorldType);
         Constants.LOG.info(Constants.LOG_TAG + "Common init start (platform={})", Services.PLATFORM.getPlatformName());
         EnchantmentEffects.registerAll();
         // 注册附魔揭示内建条件（服务端评估，决定是否下发完整候选列表）

@@ -1,0 +1,7 @@
+{
+  "type": "usb_loot_probe:fallback_draws",
+  "conditions": [{"condition": "neoforge:loot_table_id", "loot_table_id": "usb_loot_probe:chests/glm_fallback"}],
+  "mode": 3,
+  "rewards": ["minecraft:amethyst_shard", "minecraft:prismarine_shard", "minecraft:prismarine_crystals",
+    "minecraft:blaze_powder", "minecraft:fire_charge"]
+}

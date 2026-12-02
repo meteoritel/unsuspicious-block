@@ -171,7 +171,7 @@ classDiagram
 
 真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录按目标表导航，场景页保留各路径的条件。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
 
-NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。受支持的集合读取、纯回调与浮点加权比较共用解释预算。对可证明物品身份的默认栈创建，记录物品 ID 并将组件物化留给真实掉落调用链。预算耗尽时保留已完成的路径，将未完成的状态按已知守卫发布为未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
+NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。表匹配在已注册 ID 集合上收紧可达范围，复用匹配结果。集合读取、纯回调与浮点加权比较受解释预算约束，文本匹配另有扫描预算。对可证明物品身份的默认栈创建，记录物品 ID 并将组件物化留给真实掉落调用链。预算耗尽时保留已完成的路径，按已知守卫记录其余效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 平台捕获模块向 `LootRuleSet` 提供有序规则。NeoForge 用生效实例的守卫、列表效果与具名子表调用生成路径，数据包声明在路径覆盖范围内补充候选、效果或条件说明。`LootHost` 绑定代表宿主的参数和角色。目录候选、调用位点和概率共享路径匹配，求值按活跃顺序读取每条修改器收到的列表。 [数据包格式](../../api/loot-rule-declarations.md) · [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
@@ -179,9 +179,10 @@ NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换�
 
 笔记读取玩家当前状态时，地点条件使用玩家服务端坐标和条件偏移。结构部件查询读取已加载的区块引用和起始区块。缺少所需的区块或条件涉及方块实体 NBT 时，未取得的结果保留原勾选状态。 [地点读取](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LoadedLootLocation.java)
 
-### 6.2 自定义条件 (`unsuspiciousblock:tool_enchantment`)
+### 6.2 自定义条件
 
-- `ModLootConditions` 注册模组唯一的自定义战利品条件 `unsuspiciousblock:tool_enchantment`（[`ToolEnchantmentCondition`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/ToolEnchantmentCondition.java)），同时表达 `enchantment`（必填）、`min_level`（可选，默认 `1`）与 `chance`（可选 `LevelBasedValue`）。
+- `tool_enchantment` 表达 `enchantment`（必填）、`min_level`（可选，默认 `1`）与 `chance`（可选 `LevelBasedValue`）。 [条件定义](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/ToolEnchantmentCondition.java)
+- `loot_world` 表达地点条件使用的世界和原点取整规则。通用编译器用它区分实体所在世界和掉落上下文世界。 [条件定义](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/LootWorldCondition.java)
 - **单一门槛声明**：钓鱼额外掉落门槛 `RuntimeLootLinks.MUD_DREDGING_GATE` 由 Fabric 注入池与 NeoForge `FishingLootModifier` 共用；被注入子表 `gameplay/fishing/mud_dredging` 自身不重复书写该门槛。
 - **时序前提**：条件类型注册必须在 `UnsuspiciousBlockCommon.init()` 之前完成（见[架构总览](../foundation/architecture.md)）。未注册的条件类型会导致整张表 JSON 解析失败。
 

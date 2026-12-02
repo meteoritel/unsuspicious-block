@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -75,17 +76,18 @@ public final class PlayerStateProbe {
         for (ConditionOption option : catalog.conditions()) {
             if (!option.active(previous.disabledMods())) continue;
             LootConditionInfo info = option.condition();
-            if (info.semantics() instanceof Controlled controlled
-                    && (controlled.mode() == Controlled.Control.HYPOTHETICAL
-                    || controlled.mode() == Controlled.Control.PLAYER_CONTEXT)) {
+            if (info.semantics() instanceof Controlled(var mode)
+                    && (mode == Controlled.Control.HYPOTHETICAL || mode == Controlled.Control.PLAYER_CONTEXT)) {
                 if (previousEnabled.contains(option.id())) desired.add(option.id());
                 continue;
             }
             var source = info.source();
             String type = info.conditionType().getPath();
-            Boolean value = source instanceof LocationCheck check
-                    ? LoadedLootLocation.test(player.serverLevel(), player.position(), check)
-                    : readCondition(info, type, context);
+            Boolean value = switch (source) {
+                case LocationCheck check -> LoadedLootLocation.test(player.serverLevel(), player.position(), check);
+                case LootWorldCondition condition -> condition.read(context);
+                case null, default -> readCondition(info, type, context);
+            };
             if (value == null) {
                 if (!(source instanceof LocationCheck) && previousEnabled.contains(option.id())) {
                     desired.add(option.id());

@@ -40,7 +40,8 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
     public record Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
                        double chance, List<ItemStack> items, @Nullable Item removedItem,
                        List<ParameterTest> parameters, List<TableTest> tables, Trigger trigger, PathNotes notes,
-                       List<Draw> draws, List<ResourceLocation> possibleItems) {
+                       List<Draw> draws, List<ResourceLocation> possibleItems, List<ResourceLocation> identityItems,
+                       List<IndexedDraw> indexedDraws) {
         public Path {
             tests = List.copyOf(tests);
             conditions = List.copyOf(conditions);
@@ -49,6 +50,25 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
             tables = List.copyOf(tables);
             draws = List.copyOf(draws);
             possibleItems = List.copyOf(possibleItems);
+            identityItems = List.copyOf(identityItems);
+            indexedDraws = List.copyOf(indexedDraws);
+        }
+
+        /** 保留已知身份和未量化候选。 */
+        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation, double chance,
+                    List<ItemStack> items, @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables,
+                    Trigger trigger, PathNotes notes, List<Draw> draws, List<ResourceLocation> possibleItems,
+                    List<ResourceLocation> identityItems) {
+            this(tests, conditions, operation, chance, items, removedItem, parameters, tables, trigger, notes, draws,
+                    possibleItems, identityItems, List.of());
+        }
+
+        /** 构造含候选物品、无身份级产物的路径。 */
+        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation, double chance,
+                    List<ItemStack> items, @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables,
+                    Trigger trigger, PathNotes notes, List<Draw> draws, List<ResourceLocation> possibleItems) {
+            this(tests, conditions, operation, chance, items, removedItem, parameters, tables, trigger, notes, draws,
+                    possibleItems, List.of());
         }
 
         /** 构造不含未量化物品身份的路径。 */
@@ -76,6 +96,13 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
                                        List<ParameterTest> parameters, List<TableTest> tables) {
             return new Path(tests, conditions, operation, LootProbabilityMath.floatChance(threshold), items, child,
                     null, parameters, tables, Trigger.INDEPENDENT, PathNotes.DEFAULT);
+        }
+    }
+
+    /** 一次均匀索引抽取。相同随机序号共享索引，重复项保留权重。 */
+    public record IndexedDraw(int randomIndex, List<ResourceLocation> choices) {
+        public IndexedDraw {
+            choices = List.copyOf(choices);
         }
     }
 

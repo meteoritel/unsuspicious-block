@@ -26,7 +26,7 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ## NeoForge 修改器声明
 
-将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 使用有序的 `branches`。版本 2 还可使用 `candidates`，两个字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
+将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 支持有序的 `branches`，版本 2 加入 `candidates`，版本 3 加入 `condition_bindings`。各字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
 
 | 字段 | 语义 |
 |---|---|
@@ -65,7 +65,15 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 }
 ```
 
-使用 `descriptions_only: true` 可沿用通用分析的范围和数值，并为具备世界依赖且操作匹配的路径补充条件文案。纯说明分支的 `world_conditions` 使用普通文案。内置 Relics 说明按目标 ID、Codec 类型和已识别的列表操作匹配。 [Relics 清空说明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json)
+使用 `descriptions_only: true` 可沿用通用分析的范围和数值，并为具备世界依赖且操作匹配的路径补充条件文案。纯说明分支的 `world_conditions` 使用普通文案。
+
+### 补充未知条件
+
+版本 3 的 `condition_bindings` 为每项指定唯一的 `id`。填写 `condition_type` 时，按条件注册 ID 与可选的 `matches` 完整 Codec 对象，匹配唯一一个尚未解析的外层条件。用 `predicate` 提供谓词，或用 `predicate_from_codec` 从生效修改器的 Codec 输出读取一个谓词。
+
+内联条件填写 `effect: "append"` 或 `effect: "clear"`，匹配尚未确定触发条件的对应列表效果。可用 `tables` 指定显式 ID 或路径前缀，省略时沿用匹配路径范围。填写 `predicate` 或 `assumption` 之一。后者使用语言键签发可选的场景前提，默认未指定。已证明的随机门槛继续参与计算。默认 `completes_trigger: true` 表示该绑定补全触发条件，相交的多个残余分支会报告冲突。设为 `false` 则保留其他未确定的条件，场景中明确排除该前提仍可排除对应路径。 [天气示例](../../tools/probes/loot_injection/glm-fallback/data/usb_loot_probe/unsuspiciousblock/loot_modifier_rules/bindings.json) · [Greed 场景前提](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json)
+
+谓词支持位置、时段、天气、实体属性、方块状态和 `unsuspiciousblock:loot_world`。后者用 `predicate` 包裹地点相关条件，可通过 `entity` 指定实体角色所在的世界，并用 `truncate_origin` 选择向零取整的原点。 [条件定义](../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/LootWorldCondition.java)
 
 ### 补充开放候选
 

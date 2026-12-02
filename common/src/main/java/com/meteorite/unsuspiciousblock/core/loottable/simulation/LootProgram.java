@@ -128,5 +128,7 @@ record LootProgram(Table root, List<Modifier> modifiers) {
 
     record Effect(Gate gate, Operation operation, List<ItemStack> items, List<Call> draws,
                   double itemChance, List<LootModifierRule.InputTest> tests, @Nullable Item removedItem,
-                  @Nullable String inlineSource, List<Item> possibleItems) {}
+                  @Nullable String inlineSource, List<Item> possibleItems, List<Item> identityItems, List<IndexedDraw> indexedDraws) {}
+
+    record IndexedDraw(int randomIndex, List<Item> choices) {}
 }

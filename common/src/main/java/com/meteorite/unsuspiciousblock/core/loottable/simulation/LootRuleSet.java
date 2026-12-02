@@ -54,6 +54,7 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -241,7 +242,7 @@ public final class LootRuleSet {
         var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
         var notes = path.notes().conditions().stream().map(info -> info.identity().key() + "|" + info.semantics()).toList();
         return path.operation() + "|" + path.trigger() + "|" + path.chance() + "|" + path.draws() + "|"
-                + items + "|" + path.possibleItems() + "|" + gates + "|" + config + "|" + tests + "|" + parameters + "|" + removed
+                + items + "|" + path.indexedDraws() + "|" + path.identityItems() + "|" + path.possibleItems() + "|" + gates + "|" + config + "|" + tests + "|" + parameters + "|" + removed
                 + "|" + path.notes().countsForCompletion() + "|" + notes;
     }
 
@@ -414,13 +415,24 @@ public final class LootRuleSet {
             for (var path : rule.paths()) {
                 if (!applies(path, table)) continue;
                 boolean supplements = path.operation().openOutputs() && !rule.candidates().isEmpty();
-                if (path.items().isEmpty() && path.possibleItems().isEmpty() && !supplements) continue;
+                if (path.items().isEmpty() && path.identityItems().isEmpty() && path.possibleItems().isEmpty()
+                        && path.indexedDraws().isEmpty() && !supplements) continue;
                 List<LootConditionInfo> conditions = describe(table, rule, path);
                 float declaredChance = path.trigger() == LootModifierRule.Trigger.INDEPENDENT ? (float) path.chance() : 1;
                 for (var stack : path.items()) {
                     if (stack.isEmpty()) continue;
                     result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
                             rule.id().getNamespace(), mode(path), declaredChance, conditions, path.notes().countsForCompletion()));
+                }
+                for (var item : path.identityItems()) {
+                    result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
+                            mode(path), declaredChance, conditions, path.notes().countsForCompletion()));
+                }
+                var indexedItems = new LinkedHashSet<ResourceLocation>();
+                for (var draw : path.indexedDraws()) indexedItems.addAll(draw.choices());
+                for (var item : indexedItems) {
+                    result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
+                            mode(path), 1, conditions, path.notes().countsForCompletion()));
                 }
                 for (var item : path.possibleItems()) {
                     result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),

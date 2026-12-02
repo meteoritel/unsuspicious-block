@@ -24,6 +24,7 @@ import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.platform.loot.AddItemLootModifier;
 import com.meteorite.unsuspiciousblock.platform.loot.FishingLootModifier;
 import com.meteorite.unsuspiciousblock.platform.loot.InjectItemLootModifier;
+import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ModLootConditions;
 import com.meteorite.unsuspiciousblock.platform.NeoForgeSpiritCatConfig;
 import com.meteorite.unsuspiciousblock.core.pan.PanningSession;
@@ -134,6 +135,10 @@ public class UnsuspiciousBlockNeoForge {
             LOOT_CONDITIONS.register(ModLootConditions.TOOL_ENCHANTMENT.getPath(),
                     () -> new LootItemConditionType(ModLootConditions.TOOL_ENCHANTMENT_CODEC));
 
+    private static final DeferredHolder<LootItemConditionType, LootItemConditionType> LOOT_WORLD_TYPE =
+            LOOT_CONDITIONS.register(ModLootConditions.LOOT_WORLD.getPath(),
+                    () -> new LootItemConditionType(LootWorldCondition.CODEC));
+
     // 全局战利品修改器序列化器注册——add_item 类型供 JSON 文件引用
     private static final DeferredRegister<MapCodec<? extends IGlobalLootModifier>> LOOT_MODIFIERS =
             DeferredRegister.create(NeoForgeRegistries.Keys.GLOBAL_LOOT_MODIFIER_SERIALIZERS, Constants.MOD_ID);
@@ -234,7 +239,7 @@ public class UnsuspiciousBlockNeoForge {
 
     public UnsuspiciousBlockNeoForge(IEventBus modEventBus, ModContainer container) {
         // 在 common init 前设置平台注册的 LootItemConditionType，供 ToolEnchantmentCondition 运行时使用
-        UnsuspiciousBlockCommon.init(TOOL_ENCHANTMENT_TYPE);
+        UnsuspiciousBlockCommon.init(TOOL_ENCHANTMENT_TYPE, LOOT_WORLD_TYPE);
         NeoForgeEnchantmentEventAdapter.register();
 
         container.registerConfig(ModConfig.Type.COMMON, NeoForgeSpiritCatConfig.COMMON_CONFIG_SPEC);

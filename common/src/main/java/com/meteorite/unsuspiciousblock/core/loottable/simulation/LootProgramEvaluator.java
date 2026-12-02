@@ -46,6 +46,7 @@ final class LootProgramEvaluator {
     private final Set<String> groups;
     private final Map<String, Set<Event>> groupObservations = new HashMap<>();
     private final Map<LootProgram.Table, Map<TableUse, Vector>> evaluated = new IdentityHashMap<>();
+    private final Set<ResourceLocation> identityItems;
     private final Map<String, Item> signatureItems = new HashMap<>();
     private final Map<Item, Set<Event>> itemObservations = new HashMap<>();
     private final Map<String, Set<Event>> signatureObservations = new HashMap<>();
@@ -58,12 +59,13 @@ final class LootProgramEvaluator {
 
     LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify,
                          Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
-                         CatalogTopology.View catalogView, Set<String> groups) {
+                         CatalogTopology.View catalogView, Set<String> groups, Set<ResourceLocation> identityItems) {
         this.classify = classify;
         this.known = known;
         this.enabled = enabled;
         this.catalogView = catalogView;
         this.groups = groups;
+        this.identityItems = identityItems;
     }
 
     Result evaluate(LootProgram program) {
@@ -178,7 +180,6 @@ final class LootProgramEvaluator {
     }
 
     private Vector apply(Vector old, LootProgram.Effect rule, Gate gate) {
-        if (rule.removedItem() != null) return remove(old, rule.removedItem(), gate);
         Vector extra;
         try {
             extra = generated(rule);
@@ -194,7 +195,10 @@ final class LootProgramEvaluator {
             case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE,
                     APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND -> gate.known() ? old.union(extra.scale(gate.chance()))
                     : old.unionConservative(extra.gate(gate));
-            case REMOVE_ITEM -> throw new IllegalStateException("缺少移除物品");
+            case REMOVE_ITEM -> {
+                var result = remove(old, Objects.requireNonNull(rule.removedItem()), gate);
+                yield extra == Vector.ZERO ? result : result.unionConservative(extra.gate(gate));
+            }
         };
     }
 
@@ -238,16 +242,19 @@ final class LootProgramEvaluator {
                                 ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT)));
             } else extra = extra.union(observed);
         }
-        for (Item item : rule.possibleItems()) {
-            Set<LootResultSignature> signatures = new LinkedHashSet<>(known.apply(item));
-            signatures.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(item)));
-            Vector output = Vector.ZERO;
-            for (var signature : signatures) {
-                charge(1);
-                output = output.union(observeOutput(item, signature.toStoredKey(), null, rule.inlineSource()));
+        for (var draw : rule.indexedDraws()) {
+            Vector possible = Vector.ZERO;
+            for (Item item : new LinkedHashSet<>(draw.choices())) {
+                possible = possible.union(identityOutput(item, rule.inlineSource()));
             }
-            extra = extra.unionConservative(output.map(bound -> bound.upper() == 0
-                    ? Bounds.ZERO : Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION)));
+            UnknownReason reason = UnknownReason.BUDGET_EXHAUSTED;
+            extra = extra.unionConservative(possible.possible(reason));
+        }
+        for (Item item : rule.identityItems()) {
+            extra = extra.union(identityOutput(item, rule.inlineSource()));
+        }
+        for (Item item : rule.possibleItems()) {
+            extra = extra.unionConservative(unknownSignatures(item, rule.inlineSource()));
         }
         for (var call : rule.draws()) {
             extra = extra.union(call(call, use));
@@ -260,6 +267,25 @@ final class LootProgramEvaluator {
             extra = new Vector(extra.events(), unknown, extra.children());
         }
         return extra;
+    }
+
+    private Vector identityOutput(Item item, @Nullable String source) {
+        var id = BuiltInRegistries.ITEM.getKey(item);
+        if (identityItems.contains(id)) return observeOutput(item, LootResultSignature.plain(id).toStoredKey(), null, source);
+        var exact = observe(Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE), item, null, null, source);
+        if (source != null && groups.contains(source)) exact = exact.with(Event.projection(Query.group(source)), Bounds.ONE);
+        return exact.unionConservative(unknownSignatures(item, source));
+    }
+
+    private Vector unknownSignatures(Item item, @Nullable String source) {
+        Set<LootResultSignature> signatures = new LinkedHashSet<>(known.apply(item));
+        signatures.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(item)));
+        Vector output = Vector.ZERO;
+        for (var signature : signatures) {
+            charge(1);
+            output = output.union(observeOutput(item, signature.toStoredKey(), null, source));
+        }
+        return output.map(bound -> bound.upper() == 0 ? Bounds.ZERO : Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION));
     }
 
     private Vector projectListReads(LootProgram program, Vector fallback) {

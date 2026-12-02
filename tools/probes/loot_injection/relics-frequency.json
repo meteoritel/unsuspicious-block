@@ -1,0 +1,36 @@
+{
+  "tables": {
+    "minecraft:chests/ancient_city": {"status": "COMPLETE"}
+  },
+  "frequency": {
+    "minecraft:chests/ancient_city": {
+      "chest": [-1, 100, 0],
+      "biome": "minecraft:deep_dark",
+      "setup": [
+        "fillbiome -4 96 -4 3 103 3 minecraft:deep_dark",
+        "setblock -1 100 0 minecraft:chest{LootTable:\"minecraft:chests/ancient_city\",LootTableSeed:42L}"
+      ],
+      "seed": 91307947,
+      "targets": {
+        "relics:roller_skate": ["relics:roller_skate"],
+        "relics:experience_disperser": ["relics:experience_disperser"],
+        "@relics": ["relics:*"]
+      },
+      "withoutActor": ["relics:roller_skate", "relics:experience_disperser"],
+      "excludedSources": ["relics"],
+      "assumptions": {"greed": false},
+      "cards": {
+        "relics:roller_skate": "Exact",
+        "relics:experience_disperser": "Exact"
+      }
+    }
+  },
+  "client": {
+    "minecraft:chests/ancient_city": {
+      "search": "Ancient City",
+      "gridSources": {
+        "relics": {"slot": 0, "opens": true}
+      }
+    }
+  }
+}

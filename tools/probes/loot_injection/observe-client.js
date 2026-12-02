@@ -2,6 +2,38 @@ Probe.lootSourceName = function (source) {
     return String(this.type('com.meteorite.unsuspiciousblock.platform.Services').PLATFORM.getModDisplayName(source));
 };
 
+Probe.lootSelectScenario = function (table, conditions) {
+    var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
+    var id = this.id(table), issued = new (this.type('java.util.ArrayList'))();
+    conditions.forEach(function (value) { issued.add(value); });
+    session.select(id, issued, session.selection(id).params());
+    session.request(id, true);
+};
+
+Probe.lootScenarioCards = function (table) {
+    var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
+    var id = this.id(table), input = this.scenarioInput(session, id);
+    if (input === null) return null;
+    var result = session.result(id, input.key());
+    if (result === null || String(result.evaluationStatus()) !== 'COMPLETE') return null;
+    var format = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
+    function card(probability) {
+        return {kind: Probe.lootEvidenceKind(probability), text: String(format.card(probability).getString())};
+    }
+    var cards = {items: {}, groups: {}};
+    result.items().forEach(function (item) {
+        var id = String(item.id()), entry = cards.items[id];
+        if (entry === undefined) {
+            entry = card(item.probability());
+            entry.signatures = 0;
+            cards.items[id] = entry;
+        }
+        entry.signatures++;
+    });
+    result.sourceGroups().forEach(function (source, probability) { cards.groups[String(source)] = card(probability); });
+    return cards;
+};
+
 Probe.lootGridSlot = function (name) {
     var nodes = this.layout().nodes.filter(function (node) {
         return node.name === name && node.visible && node.enabled;

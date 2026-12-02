@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 
@@ -347,7 +348,7 @@ public final class LootConditionHandlers {
                                                         DynamicOps<JsonElement> ops) {
         if (info.kind() != ConditionTree.Kind.LEAF) return new ConditionSemantics.Unknown("composite");
         if (supports(info.conditionType(), SCENARIO)) {
-            boolean explicit = condition instanceof LocationCheck check
+            boolean explicit = condition instanceof LootWorldCondition || condition instanceof LocationCheck check
                     && check.predicate().flatMap(LocationPredicate::structures).isPresent();
             return new ConditionSemantics.Controlled(explicit);
         }
@@ -388,8 +389,7 @@ public final class LootConditionHandlers {
             return new ConditionSemantics.Chance(1);
         if (info.conditionType().equals(ResourceLocation.withDefaultNamespace("random_chance"))
                 && info.probability() != null) return new ConditionSemantics.Chance(info.probability());
-        if (info.semantics() instanceof ConditionSemantics.Unknown unknown
-                && unknown.reason().equals("world_fact")) {
+        if (info.semantics() instanceof ConditionSemantics.Unknown(var reason) && reason.equals("world_fact")) {
             return new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL);
         }
         return info.semantics();

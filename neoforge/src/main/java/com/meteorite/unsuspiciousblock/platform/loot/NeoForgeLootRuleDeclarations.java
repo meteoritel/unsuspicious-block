@@ -44,6 +44,12 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
+import net.minecraft.world.level.storage.loot.predicates.LootItemBlockStatePropertyCondition;
+import net.minecraft.world.level.storage.loot.predicates.LootItemEntityPropertyCondition;
+import net.minecraft.world.level.storage.loot.predicates.TimeCheck;
+import net.minecraft.world.level.storage.loot.predicates.WeatherCheck;
+import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.common.loot.LootModifier;
@@ -57,6 +63,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -76,7 +83,7 @@ final class NeoForgeLootRuleDeclarations {
     NeoForgeLootRuleDeclarations(MinecraftServer server) {
         this.server = server;
         this.patches = RuleDataPacks.load(server.getResourceManager(), "loot_modifier_rules",
-                "target_modifier", true, Set.of(1, 2), NeoForgeLootRuleDeclarations::parse);
+                "target_modifier", true, Set.of(1, 2, 3), NeoForgeLootRuleDeclarations::parse);
     }
 
     LootModifierRule complete(LootModifierRule compiled, IGlobalLootModifier modifier) {
@@ -93,16 +100,17 @@ final class NeoForgeLootRuleDeclarations {
             if (!patch.type().equals(ResourceLocation.parse(string(encoded, "type")))) {
                 throw new IllegalArgumentException("Codec 类型与声明不符");
             }
-            var completed = compiled;
+            var completed = bindOuterConditions(compiled, patch, encoded, ops);
             if (!patch.branches().isEmpty()) {
                 if (modifier instanceof LootModifier && modifier.getClass()
                         .getMethod("apply", ObjectArrayList.class, LootContext.class).getDeclaringClass() == LootModifier.class) {
                     var declared = bindPaths(id, patch, encoded);
-                    completed = completeRegions(compiled, declared, patch.descriptionsOnly(), ops);
+                    completed = completeRegions(completed, declared, patch.descriptionsOnly(), ops);
                 } else {
                     reportBinding(patch.file(), "branches", "执行分支需要沿用 LootModifier 的外层条件");
                 }
             }
+            completed = bindInlineConditions(completed, patch, ops);
             var entries = patch.candidates();
             if (entries == null) return completed;
             var bound = candidateBindings.computeIfAbsent(id, key -> readCandidates(patch.file(), entries, ops));
@@ -117,6 +125,125 @@ final class NeoForgeLootRuleDeclarations {
             }
             return compiled;
         }
+    }
+
+    private LootModifierRule bindOuterConditions(LootModifierRule rule, Patch patch, JsonObject encoded,
+                                                  DynamicOps<JsonElement> ops) {
+        if (patch.bindings().isEmpty()) return rule;
+        var conditions = new ArrayList<>(rule.conditions());
+        for (var binding : patch.bindings()) {
+            if (binding.conditionType() == null) continue;
+            try {
+                var registered = BuiltInRegistries.LOOT_CONDITION_TYPE.getOptional(binding.conditionType())
+                        .orElseThrow(() -> new IllegalArgumentException("未知条件类型 " + binding.conditionType()));
+                var matching = new ArrayList<Integer>();
+                for (int index = 0; index < conditions.size(); index++) {
+                    var original = conditions.get(index);
+                    if (original.getType() != registered
+                            || NeoForgeLootProbabilityRules.tableCondition(original) != null
+                            || NeoForgeLootProbabilityRules.configurationChance(original) != null
+                            || LootConditionHandlers.get(binding.conditionType()) != null) continue;
+                    if (binding.matches() != null) {
+                        var raw = LootItemCondition.DIRECT_CODEC.encodeStart(ops, original).getOrThrow();
+                        if (!binding.matches().equals(raw)) continue;
+                    }
+                    matching.add(index);
+                }
+                if (matching.size() != 1) throw new IllegalArgumentException("条件绑定需要一个唯一且尚未解析的外层条件");
+                JsonElement value = binding.predicateFromCodec() == null ? binding.predicate()
+                        : binding.predicateFromCodec().single(encoded);
+                conditions.set(matching.getFirst(), readPredicate(ops, value));
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                reportBinding(patch.file(), binding.id(), failure.getMessage());
+            }
+        }
+        return conditions.equals(rule.conditions()) ? rule : new LootModifierRule(rule.id(), conditions, rule.paths(),
+                "bytecode + declarative condition", rule.candidates());
+    }
+
+    private LootModifierRule bindInlineConditions(LootModifierRule rule, Patch patch, DynamicOps<JsonElement> ops) {
+        var paths = rule.paths();
+        var tables = server.reloadableRegistries().getKeys(Registries.LOOT_TABLE);
+        for (var binding : patch.bindings()) {
+            if (binding.conditionType() != null) continue;
+            try {
+                TableTarget target = bindTable(Objects.requireNonNull(binding.tables()), new JsonObject());
+                var scope = target instanceof TablePrefix(var prefix) && prefix.isEmpty()
+                        ? List.<TableTest>of() : List.of(new TableTest(target, true));
+                var selector = new Path(List.of(), List.of(), Operation.UNKNOWN, 1, List.of(), null, null,
+                        List.of(), scope, Trigger.WORLD_FACT, PathNotes.DEFAULT);
+                var candidates = paths.stream().filter(path -> path.trigger() != Trigger.INDEPENDENT
+                        && matchesEffect(path, binding.effect())).toList();
+                if (candidates.isEmpty()) continue;
+                if (binding.completesTrigger() && ambiguous(candidates, selector, tables, ops))
+                    throw new IllegalArgumentException("内联条件匹配多个相交的未解析分支");
+                var result = new ArrayList<Path>();
+                for (var path : paths) {
+                    if (!candidates.contains(path)) {
+                        result.add(path);
+                        continue;
+                    }
+                    var matched = intersect(path, selector, tables, ops, result);
+                    if (matched == null) continue;
+                    result.add(bindInline(rule.id(), matched, binding, ops));
+                }
+                if (result.size() > Math.max(MAX_PATHS, paths.size()))
+                    throw new IllegalArgumentException("条件绑定超出路径预算");
+                paths = List.copyOf(result);
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                reportBinding(patch.file(), binding.id(), failure.getMessage());
+            }
+        }
+        return paths.equals(rule.paths()) ? rule : new LootModifierRule(rule.id(), rule.conditions(), paths,
+                "bytecode + declarative condition", rule.candidates());
+    }
+
+    private static boolean ambiguous(List<Path> paths, Path selector, Collection<ResourceLocation> tables,
+                                     DynamicOps<JsonElement> ops) {
+        for (int first = 0; first < paths.size(); first++) {
+            Path a = paths.get(first);
+            for (int second = first + 1; second < paths.size(); second++) {
+                Path b = paths.get(second);
+                if (a.parameters().stream().anyMatch(test ->
+                        b.parameters().contains(new ParameterTest(test.parameter(), test.type(), !test.matches())))) continue;
+                Set<ConditionIdentity> inverted = new LinkedHashSet<>();
+                for (var condition : b.conditions()) inverted.add(ConditionIdentity.ofRaw(invert(condition), ops));
+                if (a.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops)).anyMatch(inverted::contains))
+                    continue;
+                if (tables.stream().anyMatch(table -> inScope(selector, table) && inScope(a, table) && inScope(b, table))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesEffect(Path path, @Nullable String effect) {
+        if ("clear".equals(effect)) return path.operation() == Operation.REPLACE && path.items().isEmpty()
+                && path.identityItems().isEmpty() && path.draws().isEmpty() && path.indexedDraws().isEmpty();
+        return "append".equals(effect) && (path.operation() == Operation.APPEND || path.operation() == Operation.UNKNOWN_APPEND);
+    }
+
+    private static Path bindInline(ResourceLocation rule, Path path, ConditionBinding binding, DynamicOps<JsonElement> ops) {
+        List<LootItemCondition> guards = new ArrayList<>(path.conditions());
+        if (binding.predicate() != null) guards.add(readPredicate(ops, binding.predicate()));
+        List<LootConditionInfo> descriptions = new ArrayList<>(path.notes().conditions());
+        if (binding.assumption() != null) {
+            descriptions.add(new LootConditionInfo(rule, Component.translatable(binding.assumption()), null)
+                    .withIdentity(new ConditionIdentity(rule + "|assumption|" + binding.id() + "|" + binding.assumption(), true))
+                    .withSemantics(new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL)));
+        }
+        return new Path(path.tests(), guards, path.operation(), path.chance(), path.items(), path.removedItem(),
+                path.parameters(), path.tables(), binding.completesTrigger() ? Trigger.INDEPENDENT : path.trigger(),
+                new PathNotes(path.notes().countsForCompletion(), descriptions), path.draws(), path.possibleItems(), path.identityItems(), path.indexedDraws());
+    }
+
+    private static LootItemCondition readPredicate(DynamicOps<JsonElement> ops, JsonElement value) {
+        var parsed = LootItemCondition.DIRECT_CODEC.parse(ops, value).getOrThrow(IllegalArgumentException::new);
+        if (!(parsed instanceof LocationCheck || parsed instanceof LootWorldCondition || parsed instanceof TimeCheck
+                || parsed instanceof WeatherCheck || parsed instanceof LootItemEntityPropertyCondition
+                || parsed instanceof LootItemBlockStatePropertyCondition)) {
+            throw new IllegalArgumentException("补充条件需要一个受支持的场景谓词");
+        }
+        return parsed;
     }
 
     private LootModifierRule completeRegions(LootModifierRule compiled, List<Path> declarations, boolean descriptionsOnly,
@@ -210,7 +337,7 @@ final class NeoForgeLootRuleDeclarations {
     private static Path restrict(Path path, List<TableTest> tables, List<LootItemCondition> conditions,
                                  List<ParameterTest> parameters) {
         return new Path(path.tests(), conditions, path.operation(), path.chance(), path.items(), path.removedItem(),
-                parameters, tables, path.trigger(), path.notes(), path.draws(), path.possibleItems());
+                parameters, tables, path.trigger(), path.notes(), path.draws(), path.possibleItems(), path.identityItems(), path.indexedDraws());
     }
 
     private static Path completePath(Path proved, Path declared, boolean descriptionsOnly) {
@@ -240,7 +367,7 @@ final class NeoForgeLootRuleDeclarations {
         if (conditions.size() == proved.notes().conditions().size()) return proved;
         return new Path(proved.tests(), proved.conditions(), proved.operation(), proved.chance(), proved.items(),
                 proved.removedItem(), proved.parameters(), proved.tables(), proved.trigger(),
-                new PathNotes(proved.notes().countsForCompletion(), conditions), proved.draws(), proved.possibleItems());
+                new PathNotes(proved.notes().countsForCompletion(), conditions), proved.draws(), proved.possibleItems(), proved.identityItems(), proved.indexedDraws());
     }
 
     private List<Path> bindPaths(ResourceLocation id, Patch patch, JsonObject encoded) {
@@ -294,7 +421,11 @@ final class NeoForgeLootRuleDeclarations {
     }
 
     private static TableTarget bindTable(Branch branch, JsonObject encoded) {
-        return switch (branch.tables()) {
+        return bindTable(branch.tables(), encoded);
+    }
+
+    private static TableTarget bindTable(TableBinding binding, JsonObject encoded) {
+        return switch (binding) {
             case CodecTables(var path) -> new TableIds(Set.copyOf(ids(readList(path, encoded))));
             case PrefixTables(var prefix) -> new TablePrefix(prefix);
             case ExplicitIds(var ids) -> new TableIds(Set.copyOf(ids));
@@ -399,8 +530,10 @@ final class NeoForgeLootRuleDeclarations {
         var candidates = json.getAsJsonArray("candidates");
         int schema = json.get("schema_version").getAsInt();
         if (schema == 1 && candidates != null) throw new IllegalArgumentException("候选记录需要 schema_version 2");
-        if (entries == null && candidates == null || entries != null && entries.size() > MAX_BRANCHES
-                || entries != null && entries.isEmpty() && candidates == null) {
+        var rawBindings = json.getAsJsonArray("condition_bindings");
+        if (rawBindings != null && schema < 3) throw new IllegalArgumentException("条件绑定需要 schema_version 3");
+        if (entries == null && candidates == null && rawBindings == null || entries != null && entries.size() > MAX_BRANCHES
+                || entries != null && entries.isEmpty() && candidates == null && rawBindings == null) {
             throw new IllegalArgumentException("分支数量越界");
         }
         if (candidates != null && (candidates.isEmpty() || candidates.size() > MAX_PATHS)) {
@@ -448,7 +581,44 @@ final class NeoForgeLootRuleDeclarations {
                     List.copyOf(world)));
         }
         return new Patch(file, type, version, descriptionsOnly, flag(json, "requires_origin", false),
-                flag(json, "requires_player", false), List.copyOf(branches), candidates);
+                flag(json, "requires_player", false), List.copyOf(branches), candidates, parseBindings(file, rawBindings));
+    }
+
+    private static List<ConditionBinding> parseBindings(ResourceLocation file, @Nullable JsonArray entries) {
+        if (entries == null) return List.of();
+        if (entries.isEmpty() || entries.size() > MAX_BRANCHES) throw new IllegalArgumentException("条件绑定数量越界");
+        Set<String> ids = new LinkedHashSet<>();
+        List<ConditionBinding> result = new ArrayList<>();
+        for (var element : entries) {
+            String id = "condition_bindings";
+            try {
+                var row = element.getAsJsonObject();
+                id = string(row, "id");
+                if (!KEY.matcher(id).matches() || !ids.add(id)) throw new IllegalArgumentException("无效或重复绑定 ID");
+                JsonElement predicate = row.get("predicate");
+                CodecPath fromCodec = optionalPath(row, "predicate_from_codec");
+                if (row.has("condition_type")) {
+                    if ((predicate == null) == (fromCodec == null))
+                        throw new IllegalArgumentException("外层条件需要唯一的谓词来源");
+                    result.add(new ConditionBinding(id, ResourceLocation.parse(string(row, "condition_type")), row.get("matches"),
+                            null, null, predicate, fromCodec, null, true));
+                    continue;
+                }
+                String effect = string(row, "effect");
+                if (!effect.equals("append") && !effect.equals("clear")) throw new IllegalArgumentException("未知内联效果");
+                String assumption = row.has("assumption") ? string(row, "assumption") : null;
+                if (assumption != null && !KEY.matcher(assumption).matches()) throw new IllegalArgumentException("无效的场景假设键");
+                if ((assumption == null) == (predicate == null) || fromCodec != null)
+                    throw new IllegalArgumentException("内联条件需要一个谓词或显式场景假设");
+                var scope = tables(row.getAsJsonObject("tables"), true);
+                if (scope instanceof CodecTables) throw new IllegalArgumentException("内联条件范围需要显式表 ID 或路径前缀");
+                result.add(new ConditionBinding(id, null, null, scope, effect, predicate, null, assumption,
+                        flag(row, "completes_trigger", true)));
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                reportBinding(file, id, failure.getMessage());
+            }
+        }
+        return List.copyOf(result);
     }
 
     private List<Candidate> readCandidates(ResourceLocation file, JsonArray entries, DynamicOps<JsonElement> ops) {
@@ -614,7 +784,10 @@ final class NeoForgeLootRuleDeclarations {
     }
 
     private record Patch(ResourceLocation file, ResourceLocation type, @Nullable String version, boolean descriptionsOnly,
-                         boolean requiresOrigin, boolean requiresPlayer, List<Branch> branches, @Nullable JsonArray candidates) {}
+                         boolean requiresOrigin, boolean requiresPlayer, List<Branch> branches, @Nullable JsonArray candidates, List<ConditionBinding> bindings) {}
+    private record ConditionBinding(String id, @Nullable ResourceLocation conditionType, @Nullable JsonElement matches,
+                                    @Nullable TableBinding tables, @Nullable String effect, @Nullable JsonElement predicate,
+                                    @Nullable CodecPath predicateFromCodec, @Nullable String assumption, boolean completesTrigger) {}
     private record Branch(String id, TableBinding tables, BranchOperation operation, @Nullable ItemBinding items, @Nullable StructureBinding structures,
                           @Nullable CodecPath upperBound, @Nullable CodecPath seedThreshold, boolean counts, List<Text> world) {}
     private record StructureBinding(CodecPath path, @Nullable List<JsonElement> fallback) {

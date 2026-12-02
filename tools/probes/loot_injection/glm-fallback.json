@@ -1,0 +1,74 @@
+{
+  "tables": {
+    "usb_loot_probe:chests/glm_fallback": {"status": "COMPLETE"}
+  },
+  "frequency": {
+    "usb_loot_probe:chests/glm_fallback": {
+      "chest": [-1, 100, 0],
+      "biome": "minecraft:plains",
+      "setup": [
+        "fillbiome -4 96 -4 3 103 3 minecraft:plains",
+        "fillbiome -4 96 0 -1 103 3 minecraft:desert",
+        "function usb_loot_probe:loot_injection/fallback"
+      ],
+      "seed": 11639007,
+      "targets": {
+        "minecraft:bread": ["minecraft:bread"],
+        "minecraft:carrot": ["minecraft:carrot"],
+        "minecraft:emerald": ["minecraft:emerald"],
+        "minecraft:redstone": ["minecraft:redstone"],
+        "minecraft:iron_ingot": ["minecraft:iron_ingot"],
+        "minecraft:copper_ingot": ["minecraft:copper_ingot"],
+        "@usb_probe_c": ["minecraft:iron_ingot", "minecraft:copper_ingot", "minecraft:brick",
+          "minecraft:nether_brick", "minecraft:coal", "minecraft:charcoal"]
+      },
+      "withoutActor": ["minecraft:emerald"],
+      "floorBiome": "minecraft:desert",
+      "itemKinds": {
+        "minecraft:bread": "Exact",
+        "minecraft:redstone": "Exact",
+        "minecraft:copper_ingot": "Sampled",
+        "minecraft:amethyst_shard": "Unknown"
+      },
+      "groupKinds": {
+        "usb_probe_a": "Exact",
+        "usb_probe_b": "Exact",
+        "usb_probe_c": "Sampled",
+        "usb_probe_d": "Unknown"
+      },
+      "reload": [
+        {
+          "name": "声明 Codec 不同",
+          "file": "glm-fallback/data/usb_loot_probe/unsuspiciousblock/loot_modifier_rules/bindings.json",
+          "fields": {"target_modifier_type": "usb_loot_probe:observed_filter"},
+          "itemKinds": {"minecraft:redstone": "Interval"},
+          "compare": ["minecraft:bread", "minecraft:carrot"]
+        },
+        {
+          "name": "后置过滤改读其他标记",
+          "file": "glm-fallback/data/usb_probe_c/loot_modifiers/filter.json",
+          "fields": {"marker": "minecraft:nether_star"},
+          "compare": ["minecraft:copper_ingot", "minecraft:iron_ingot", "@usb_probe_c"]
+        }
+      ],
+      "cards": {
+        "minecraft:bread": "Exact",
+        "minecraft:carrot": "Exact",
+        "minecraft:redstone": "Exact",
+        "minecraft:copper_ingot": "Sampled",
+        "minecraft:amethyst_shard": "Unknown"
+      }
+    }
+  },
+  "client": {
+    "usb_loot_probe:chests/glm_fallback": {
+      "search": "Glm Fallback",
+      "gridSources": {
+        "usb_probe_a": {"slot": 0, "opens": true},
+        "usb_probe_b": {"slot": 1, "opens": true},
+        "usb_probe_c": {"slot": 2, "opens": true},
+        "usb_probe_d": {"slot": 3, "opens": true}
+      }
+    }
+  }
+}

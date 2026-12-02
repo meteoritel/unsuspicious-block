@@ -110,10 +110,13 @@ def rebuild_tables(runtime, control, command, tables, previous):
     return observe(control, tables)
 
 
-def observe_client(runtime, expected, result):
+def observe_client(runtime, expected, result, control, frequency_specs):
     client = runtime.start('client')
     client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
     client.install((SOURCE / 'observe-client.js').read_text(encoding='utf-8'))
+    if frequency_specs:
+        client.install((ROOT / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8'))
+        client.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
     wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
     runtime.console.command('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
     for table in expected:
@@ -141,7 +144,18 @@ def observe_client(runtime, expected, result):
             case.action('client', expression('replaceText', wanted['search']))
             case.click(f'table/{table}')
             case.click('journal/tab/archaeology')
-            case.screenshot('loot-' + table.replace(':', '-').replace('/', '-'))
+        if table in frequency_specs:
+            from loot_injection.frequency import observe as observe_frequency
+
+            frequency = result.setdefault('frequency', {})
+            frequency[table] = {}
+            conditions = observe_frequency(runtime, control, table, frequency_specs[table], frequency[table])
+            case.action('client', expression('lootSelectScenario', table, conditions))
+            view['scenario'] = wait_for(lambda: client.evaluate(expression('lootScenarioCards', table)), bool, timeout=100)
+            for item, kind in frequency_specs[table].get('cards', {}).items():
+                card = view['scenario']['items'][item]
+                if card['kind'] != kind or card['signatures'] != 1:
+                    raise AssertionError(f'客户端 {item} 应有一张 {kind} 卡片，实际 {card}')
         if 'gridSources' in wanted:
             back = client.evaluate(expression('label', 'screen.unsuspiciousblock.archaeology_journal.tag_group_back_tooltip'))
             view['gridSources'] = {}
@@ -156,6 +170,13 @@ def observe_client(runtime, expected, result):
                     if opens:
                         case.click({'name': back})
                 view['gridSources'][source] = dict(slot=slot, opens=opens)
+        if 'search' in wanted:
+            case.stable_layout()
+            case.screenshot('loot-' + table.replace(':', '-').replace('/', '-'))
+        if table in frequency_specs and frequency_specs[table].get('reload'):
+            from loot_injection.frequency import verify_reload
+
+            verify_reload(runtime, control, table, frequency_specs[table], result['frequency'][table])
 
 
 def profile(runtime, control, tables, seconds):
@@ -312,6 +333,7 @@ def main(argv=None):
         return hosts.main(argv[1:])
     args = parse(argv)
     expected = json.loads(args.expect.read_text(encoding='utf-8'))
+    frequency_specs = expected.pop('frequency', {})
     tables = expected['tables']
     if not tables:
         raise ProbeError('至少声明一个待观察的表')
@@ -418,7 +440,7 @@ def main(argv=None):
                                      description=f'真实抽取 {table}')
                 result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
         if 'client' in expected:
-            observe_client(runtime, expected['client'], result)
+            observe_client(runtime, expected['client'], result, control, frequency_specs)
         verdict = {key: value for key, value in expected.items() if key != 'configuration'}
         if 'client' in verdict:
             verdict['client'] = {table: {key: value for key, value in wanted.items()

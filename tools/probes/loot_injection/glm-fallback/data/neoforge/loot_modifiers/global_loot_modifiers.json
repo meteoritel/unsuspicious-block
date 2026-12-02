@@ -1,0 +1,10 @@
+{
+  "replace": true,
+  "entries": [
+    "usb_probe_a:general",
+    "usb_probe_b:declared",
+    "usb_probe_c:sampled",
+    "usb_probe_d:unknown",
+    "usb_probe_c:filter"
+  ]
+}

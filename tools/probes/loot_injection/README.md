@@ -15,7 +15,7 @@ python tools/probes/run.py loot-injection --background --fixture `
 
 默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物。会话输出遵循[运行目录与证据](../../../docs/guides/probes.md#运行目录与证据)。用多个 `--mod` 或 `--mods-dir` 装载附加模组。用 `--include-table` 将表加入隔离世界的目录。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
 
-用 `--installed-server` 选择官方安装器准备的普通 NeoForge 服务端。探针使用该安装的 `libraries`，由本次会话持有世界和配置。含客户端断言的场景使用开发运行器。`--offline` 使用 Gradle 本地缓存，`--language zh_cn` 指定客户端语言。大型整合包可用 `--heap-gib` 固定配对试验的 JVM 最大堆。
+用 `--installed-server` 选择官方安装器准备的 NeoForge 服务端。探针复用安装的 `libraries` 和启动参数，世界和配置写入隔离会话。需要 UI 断言时，开发运行器启动同版本客户端并连接该服务端。`--neoforge` 可按本次会话选择版本，例如 `21.1.268` 可搭配 Curios 9.6.1。`--offline` 使用 Gradle 本地缓存，`--language zh_cn` 指定客户端语言。大型整合包可用 `--heap-gib` 固定配对试验的 JVM 最大堆。
 
 | 断言文件 | 附加输入 | 观察 |
 | --- | --- | --- |
@@ -23,10 +23,11 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
 | `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
 | `deepening.json` | `--fixture --rebuild-tables` | 栈别名与复制、继承辅助方法、重复子表调用、声明余集、字段漂移和生效集合原地更新 |
-| `collection-weights.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/collection-weights` | 循环与 Stream 表筛选、同物品权重合计、奖励组概率、原地权重变更与缓存失效、开放候选的生效范围及真实掉落 |
+| `collection-weights.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/collection-weights` | 循环与 Stream 表筛选、同物品权重合计、原地权重变更与缓存失效、开放候选的生效范围及真实掉落 |
 | `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知追加、触发上界、世界条件替换的参考值及真实掉落、未知来源组的首格与下钻 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 世界条件后的表范围与可空参数、未知列表变换、固定种子真实掉落 |
-| `sampling-budget.json` | `--fixture` | 随机权重同产物的精确概率、同表独立精确证据 |
+| `glm-fallback.json` | `--fixture --datapack tools/probes/loot_injection/glm-fallback --include-table usb_loot_probe:chests/glm_fallback` | 同一张表的通用解析、数据包条件、抽样和未知。对照真实开箱、批量开奖及笔记首屏 |
+| `relics-frequency.json` | Relics、Curios、OctoLib、Architectury | 远古城市开箱与角色缺席对照。比较实际掉落频率、给定场景下的概率及客户端卡片 |
 | `projected-sampling.json` | `--fixture --datapack tools/probes/loot_injection/projected-sampling --include-table usb_loot_probe:extra/apple` | 预算耗尽后补算独立物品和子表入口，保留可能受追加影响的候选证据 |
 | `probability-cutover.json` | `--fixture`、Archaion 和 AAA Particles | 解锁前状态与请求权限、全精确及空表零抽样、局部抽样、幸运次数分布、真实抽取和客户端卡片 |
 | `archaion.json` | Archaion 及 AAA Particles | 真实第三方 GLM 的有效定义、raw 子表和地图区间 |
@@ -37,7 +38,9 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `direct-items.json` | Nautec、GeckoLib、Curios、Flame Chase Artifacts、`--datapack tools/probes/loot_injection/independent-drops` | 二次条件判定、容器组件、同签名逐件抽签 |
 | `pack-check.json` | 同口径整包模组、配置和世界副本 | 队列收敛，以及远古城、冷水废墟和沙漠水井各自的规则与概率 |
 
-断言 JSON 用 `tables` 声明待观察的表及预期字段。每个表会校验调用位点身份唯一且带有位置。`audit` 声明规则 ID 和实现类型供探针定位。`orderedTables` 可按 Loader 活跃顺序选用事先编写的对照结果。`draws` 通过 loot API 按固定种子获取返回列表，`worldDraws` 经 mcfunction 执行服务端 `/loot` 并读取真实掉落实体。`configuration` 可替换隔离配置或更新夹具实例的集合，对照下一代次的规则、概率和缓存摘要。带 `client` 的场景通过开发运行器启动双端。`search` 定位考古页并截图，`gridSources` 核对活动网格上以 0 为起点的实际格位，以及点击来源组能否进入成员页。
+断言 JSON 用 `tables` 声明待观察的表及预期字段。每个表会校验调用位点身份唯一且带有位置。`audit` 声明规则 ID 和实现类型供探针定位。`orderedTables` 可按 Loader 活跃顺序选用事先编写的对照结果。`draws` 通过 loot API 按固定种子获取返回列表，`worldDraws` 经 mcfunction 执行服务端 `/loot` 并读取真实掉落实体。`configuration` 可替换隔离配置或更新夹具实例的集合，对照下一代次的规则、概率和缓存摘要。`client` 启用客户端观察。`search` 定位考古页并截图，`gridSources` 核对活动网格上以 0 为起点的实际格位，以及点击来源组能否进入成员页。
+
+`frequency` 通过真实箱子核对宿主接线，再用独立种子调用游戏抽取接口，按每轮最终列表统计物品和来源组是否出现。比较发布值与实测频率，并在同一场景核对客户端卡片的概率类型和物品签名。可以重载隔离数据包，对照变化后的表摘要和实际掉落。
 
 同输入对照时，`--record-draws` 采集观察表的固定种子掉落，`--probability-cache` 将旧缓存复制到隔离世界，`--rebuild-tables` 分别检查数据包重载和手动目录重建后的表断言。结果包含各表的目录哈希及代次。
 

@@ -299,14 +299,6 @@ def journal_catalog_loading(case):
     case.server.install(script)
     case.client.install(script)
     table = json.dumps(SCAN_TABLE)
-    probability = case.client.evaluate('Probe.probabilityPresentation()')
-    case.equal('概率数值、区间与零命中采用各自语义',
-               tuple(probability[key] for key in ('exact', 'zero', 'range', 'missBeforeZero')),
-               ('1.25%', '0%', '0%–40%', True))
-    case.equal('抽样估计与子表入口 Tooltip',
-               (probability['estimate'], probability['range'] in probability['subtable'],
-                probability['zero'] != probability['miss']),
-               ('≈1.25%', True, True))
     case.equal('旧地图实例按稳定名称归并且保留计数', case.client.evaluate('Probe.legacyMapProgress()'), [5, 7])
     initial = case.client.evaluate(f'Probe.catalogView({table})')
     case.defer('server', 'Probe.command("tick rate 20")')

@@ -27,6 +27,7 @@ import com.meteorite.unsuspiciousblock.platform.loot.BuriedTreasureLootInjection
 import com.meteorite.unsuspiciousblock.platform.loot.FabricArchaeologyLootInjector;
 import com.meteorite.unsuspiciousblock.platform.loot.FishingLootInjection;
 import com.meteorite.unsuspiciousblock.platform.loot.VillageWeaponsmithLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ModLootConditions;
 import com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxTotemProxy;
 import com.meteorite.unsuspiciousblock.core.network.ModPayloads;
@@ -98,7 +99,9 @@ public class UnsuspiciousBlockFabric implements ModInitializer {
                 BuiltInRegistries.LOOT_CONDITION_TYPE,
                 ModLootConditions.TOOL_ENCHANTMENT,
                 new LootItemConditionType(ModLootConditions.TOOL_ENCHANTMENT_CODEC));
-        UnsuspiciousBlockCommon.init(() -> toolEnchantmentType);
+        var lootWorldType = Registry.register(BuiltInRegistries.LOOT_CONDITION_TYPE, ModLootConditions.LOOT_WORLD,
+                new LootItemConditionType(LootWorldCondition.CODEC));
+        UnsuspiciousBlockCommon.init(() -> toolEnchantmentType, () -> lootWorldType);
 
         // 注册 Fabric 端考古战利品注入器（mixin 与概率模拟器共用，NeoForge 端通过 GLM 实现等价语义）
         ArchaeologyLootInjectors.register(FabricArchaeologyLootInjector.INSTANCE);

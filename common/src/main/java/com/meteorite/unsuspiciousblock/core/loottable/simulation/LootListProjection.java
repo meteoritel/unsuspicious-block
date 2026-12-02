@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramEvaluator.Bounds;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.resources.ResourceLocation;
@@ -76,17 +77,28 @@ final class LootListProjection {
         Set<Item> affectedItems = new LinkedHashSet<>();
         Set<String> affectedGroups = new LinkedHashSet<>();
         boolean openItems = false;
-        boolean laterReadsList = false;
+        var observedItems = new LinkedHashSet<Item>();
+        boolean observesAny = false;
         for (var modifier : program.modifiers().reversed()) {
-            if (laterReadsList || !skippableAppend(modifier)) {
+            if (!skippableAppend(modifier) || observesAny || touches(modifier, observedItems)) {
                 retained.add(modifier);
-                laterReadsList |= modifier.readsList();
+                if (overwrites(modifier)) {
+                    observedItems.clear();
+                    observesAny = false;
+                }
+                for (var path : modifier.paths()) {
+                    for (var test : path.tests()) {
+                        if (test.item() == null) observesAny = true;
+                        else observedItems.add(test.item());
+                    }
+                }
                 continue;
             }
             for (var path : modifier.paths()) {
                 openItems |= path.operation() == LootModifierRule.Operation.UNKNOWN_APPEND;
                 if (path.inlineSource() != null) affectedGroups.add(path.inlineSource());
                 affectedItems.addAll(path.possibleItems());
+                affectedItems.addAll(path.identityItems());
                 for (ItemStack item : path.items()) {
                     if (!item.isEmpty()) affectedItems.add(item.getItem());
                 }
@@ -96,6 +108,19 @@ final class LootListProjection {
             return new Sampling(program, true, false, Set.of(), Set.of());
         return new Sampling(new LootProgram(program.root(), List.copyOf(retained.reversed())), false, openItems,
                 Set.copyOf(affectedItems), Set.copyOf(affectedGroups));
+    }
+
+    private static boolean touches(LootProgram.Modifier modifier, Set<Item> observed) {
+        if (observed.isEmpty()) return false;
+        for (var path : modifier.paths()) {
+            if (path.operation().openOutputs()) return true;
+            if (!Collections.disjoint(observed, path.possibleItems())
+                    || !Collections.disjoint(observed, path.identityItems())) return true;
+            for (var stack : path.items()) {
+                if (observed.contains(stack.getItem())) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean skippableAppend(LootProgram.Modifier modifier) {
@@ -114,11 +139,16 @@ final class LootListProjection {
     record Sampling(LootProgram program, boolean complete, boolean openItems, Set<Item> affectedItems,
                     Set<String> affectedGroups) {
         boolean item(Probability.Evidence evidence, Item item) {
-            return evidence instanceof Probability.Unknown && !openItems && !affectedItems.contains(item);
+            return needsSample(evidence) && !openItems && !affectedItems.contains(item);
         }
 
         boolean group(Probability.Evidence evidence, String source) {
-            return evidence instanceof Probability.Unknown && !affectedGroups.contains(source);
+            return needsSample(evidence) && !affectedGroups.contains(source);
+        }
+
+        private static boolean needsSample(Probability.Evidence evidence) {
+            return evidence instanceof Probability.Unknown
+                    || evidence instanceof Probability.Interval interval && interval.reason() == UnknownReason.BUDGET_EXHAUSTED;
         }
     }
 
@@ -141,14 +171,23 @@ final class LootListProjection {
                     result = before.get(query);
                     for (int arm = 0; arm < choices.size(); arm++) {
                         var effect = step.paths().get(arm);
+                        var extra = extras.get(arm);
+                        Query surviving = effect.removedItem() == null ? query : query.without(effect.removedItem());
+                        if (effect.removedItem() != null && Double.isFinite(before.get(query))
+                                && before.get(query).equals(before.get(surviving)) && exact(extra.apply(query)) == 0) continue;
                         var selection = choices.get(arm);
                         double selected = selection.mass(before, null);
                         if (selected == 0) continue;
                         double selectedAndPresent = selection.mass(before, query);
-                        double change = effect.removedItem() == null
-                                ? transfer(effect, query, extras.get(arm), selected, selectedAndPresent,
-                                        replaces(effect) ? selection.mass(before, query.persistent()) : 0)
-                                : selection.mass(before, query.without(effect.removedItem())) - selectedAndPresent;
+                        double change;
+                        if (effect.removedItem() == null) {
+                            change = transfer(effect, query, extra, selected, selectedAndPresent,
+                                    replaces(effect) ? selection.mass(before, query.persistent()) : 0);
+                        } else {
+                            double retained = selection.mass(before, surviving);
+                            double added = exact(extra.apply(query));
+                            change = retained - selectedAndPresent + (selected - retained) * added;
+                        }
                         if (change == 0) continue;
                         result += effect.gate().known() ? effect.gate().chance() * change : Double.NaN;
                     }

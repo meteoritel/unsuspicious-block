@@ -1,16 +1,13 @@
 {
-  "schema_version": 1,
+  "schema_version": 3,
   "target_modifier": "relics:greed_loot",
   "target_modifier_type": "relics:greed_loot",
-  "descriptions_only": true,
-  "branches": [
+  "condition_bindings": [
     {
       "id": "greed",
-      "operation": "clear",
-      "probability": {"mode": "world_fact"},
-      "world_conditions": [
-        {"key": "unsuspiciousblock.loot_rule.relics.greed"}
-      ]
+      "effect": "clear",
+      "assumption": "unsuspiciousblock.loot_rule.relics.greed",
+      "completes_trigger": false
     }
   ]
 }

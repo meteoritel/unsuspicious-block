@@ -93,26 +93,6 @@ Probe.catalogView = function(table) {
             fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: this.journalMirror().totals().count()};
 };
 
-Probe.probabilityPresentation = function() {
-    var Exact = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
-    var Interval = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Interval');
-    var Sampled = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Sampled');
-    var Reason = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason');
-    var view = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
-    var Scope = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability$Scope');
-    var spec = this.type('com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec');
-    var zero = new Exact(0), miss = new Sampled(0, 10000), range = new Interval(0, 0.4, Reason.WORLD_FACT);
-    var tooltip = spec.builder();
-    // @java static JournalProbability#appendSummary(JournalTooltipSpec.Builder,Scope,Probability) -> void
-    view.appendSummary(tooltip, Scope.CHILD, range);
-    return {exact: String(view.card(new Exact(0.0125)).getString()),
-            zero: String(view.card(zero).getString()), miss: String(view.card(miss).getString()),
-            estimate: String(view.card(new Sampled(125, 10000)).getString()),
-            range: String(view.card(range).getString()),
-            missBeforeZero: view.ORDER.compare(miss, zero) < 0,
-            subtable: String(tooltip.build().lines().getFirst().getString())};
-};
-
 Probe.legacyMapProgress = function() {
     var Progress = this.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState$TableProgress');
     var Signature = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature');

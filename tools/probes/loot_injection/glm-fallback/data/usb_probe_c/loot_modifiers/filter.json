@@ -1,0 +1,6 @@
+{
+  "type": "usb_loot_probe:observed_filter",
+  "conditions": [{"condition": "neoforge:loot_table_id", "loot_table_id": "usb_loot_probe:chests/glm_fallback"}],
+  "marker": "minecraft:iron_ingot",
+  "rejected": "minecraft:iron_ingot"
+}

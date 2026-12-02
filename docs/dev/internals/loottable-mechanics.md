@@ -140,9 +140,11 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追
 
 触发上界为 1 的路径中，开放产物路径以及触发条件未确定的清空、替换和移除路径可以从参考求值中略过。保留的路径按原顺序计算，后续规则继续读取前序列表。当参考值为实际结果补充了有用的数值时，证据记录实际结果的不确定原因和略过的规则 ID。 [考古笔记概率呈现](loottable-functions-and-display.md)
 
-来源已核验的辅助方法在分派目标确定时共用指令和调用深度预算。列表复制保留元素引用，`ItemStack.copy` 开始跟踪独立栈。路径分叉隔离可变状态，返回时读取列表和元素的最终状态。空栈可参与后续列表长度判断，目录只收录非空产物。等价的 ID 比较和已支持的集合成员测试归到同一表谓词。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
+来源已核验的辅助方法在分派目标确定时共用指令和调用深度预算。列表复制保留元素引用，`ItemStack.copy` 开始跟踪独立栈。路径分叉隔离可变状态，返回时读取列表和元素的最终状态。空栈可参与后续列表长度判断，目录只收录非空产物。字面比较、前缀、正则与集合成员测试逐步拆分同一个已注册表域，分支复用已计算的分区。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 解释中断后，保留已定位的表范围、参数、随机约束和其他已完成路径。入口的数据流能证明原列表只被读取、追加或返回时，残余路径保留相应的输入保留性。无法证明输入保留时，残余路径按可能改变列表传播。 [列表用途分析](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierOutputUsage.java)
+
+概率按通用解析、数据包补充、抽样、未知依次求值。数据包只填补活跃规则范围内的缺口。抽样消费已绑定的场景与冻结规则，只保留目标依赖能够完整重放的程序。一次抽取按最终列表是否保留目标计一次命中，共用随机索引的产物沿用同一轮取值。完整批次发布命中数和抽取次数。缺失场景事实、相关操作不可重放或抽样预算耗尽时保留已有区间或未知。 [规则声明](../../api/loot-rule-declarations.md#补充未知条件) · [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
 ## 4. 调度与性能观测
 

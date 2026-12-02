@@ -59,7 +59,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v50";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v51";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     private static volatile Applied applied;

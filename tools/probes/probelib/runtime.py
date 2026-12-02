@@ -171,9 +171,11 @@ class Runtime:
 
         launch_dir = self.directory / 'launch'
         launch_version = self.neoforge_version or host['neoforge']
-        if installed_server is None:
+        developer_sides = tuple(side for side in self.needs.sides
+                                if side != 'server' or installed_server is None)
+        if developer_sides:
             runtime = self.root / 'tools/probes/runtime'
-            runtime_args = ['-p', str(runtime), f'-Pprobe_sides={",".join(self.needs.sides)}',
+            runtime_args = ['-p', str(runtime), f'-Pprobe_sides={",".join(developer_sides)}',
                             f'-Pprobe_neoforge_version={launch_version}',
                             f'-Pprobe_launch_dir={launch_dir}']
             if self.recipe_cards is not None:
@@ -183,8 +185,10 @@ class Runtime:
             runtime_args.append('prepareProbeRuntime')
             gradle(self.root, runtime_args, self.directory / 'prepare.log')
             self.launch = json.loads((launch_dir / 'launch.json').read_text(encoding='utf-8'))
-        else:
-            self.launch = self.installed_launch(installed_server, launch_dir, host['minecraft'], launch_version)
+        if installed_server is not None:
+            installed = self.installed_launch(installed_server, launch_dir, host['minecraft'], launch_version)
+            self.launch = installed | self.launch
+            write_json(launch_dir / 'launch.json', self.launch)
         if (host['minecraft'], launch_version) != (self.launch['minecraft'], self.launch['neoforge']):
             raise ProbeError('当前探针启动材料的 Minecraft 或 NeoForge 版本不符')
         if self.recipe_cards is not None and self.launch.get('jei') != self.recipe_card_artifact['jei']:
@@ -257,8 +261,6 @@ class Runtime:
         write_json(self.directory / 'manifest.json', self.manifest)
 
     def installed_launch(self, installed: Path, directory: Path, minecraft: str, version: str):
-        if self.needs.sides != ('server',) or self.recipe_cards is not None:
-            raise ProbeError('普通 NeoForge 安装入口只支持独立服务端探针')
         libraries = installed.resolve(strict=True) / 'libraries'
         name = 'win_args.txt' if os.name == 'nt' else 'unix_args.txt'
         source = libraries / 'net/neoforged/neoforge' / version / name
@@ -274,13 +276,11 @@ class Runtime:
                 line = '"' + line.replace('=libraries', '=' + path, 1).replace(os.pathsep + 'libraries/',
                              os.pathsep + path + '/') + '"'
             lines.append(line)
-        directory.mkdir()
+        directory.mkdir(exist_ok=True)
         args = directory / name
         args.write_text('\n'.join(lines) + '\n', encoding='utf-8')
-        launch = dict(java='java', minecraft=minecraft, neoforge=version, source=str(source),
-                      server=['@' + str(args), 'nogui'])
-        write_json(directory / 'launch.json', launch)
-        return launch
+        return dict(java='java', minecraft=minecraft, neoforge=version, source=str(source),
+                    server=['@' + str(args), 'nogui'])
 
     def start(self, side: str, *, wait_for_tick: bool = False):
         if side not in self.needs.sides:

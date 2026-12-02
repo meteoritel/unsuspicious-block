@@ -1,0 +1,6 @@
+{
+  "type": "usb_loot_probe:fallback_draws",
+  "conditions": [{"condition": "neoforge:loot_table_id", "loot_table_id": "usb_loot_probe:chests/glm_fallback"}],
+  "mode": 1,
+  "rewards": ["minecraft:redstone", "minecraft:flint", "minecraft:gunpowder", "minecraft:sugar", "minecraft:stick"]
+}

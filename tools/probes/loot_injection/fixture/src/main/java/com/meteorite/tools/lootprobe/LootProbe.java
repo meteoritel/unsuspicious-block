@@ -44,6 +44,7 @@ public final class LootProbe {
         modifiers.register("deep_paths", () -> DeepPaths.CODEC);
         modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);
         modifiers.register("weighted_choices", () -> WeightedChoices.CODEC);
+        modifiers.register("fallback_draws", () -> FallbackDraws.CODEC);
         modifiers.register(bus);
         NeoForge.EVENT_BUS.addListener(this::loaded);
     }

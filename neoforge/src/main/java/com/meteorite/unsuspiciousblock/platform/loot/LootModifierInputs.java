@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.platform.loot;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -19,6 +20,7 @@ final class LootModifierInputs {
     private final Map<Field, Map<Object, Read>> fields = new HashMap<>();
     private final Map<Collection<?>, CollectionRead> collections = new IdentityHashMap<>();
     private final Map<ItemStack, ItemStack> stacks = new IdentityHashMap<>();
+    private final Map<Object, Object> arrays = new IdentityHashMap<>();
 
     @Nullable Object read(Field field, @Nullable Object receiver) throws IllegalAccessException {
         if (Modifier.isFinal(field.getModifiers())) return field.get(receiver);
@@ -40,6 +42,15 @@ final class LootModifierInputs {
 
     ItemStack stack(ItemStack value) {
         return stacks.computeIfAbsent(value, ItemStack::copy);
+    }
+
+    Object array(Object value) {
+        return arrays.computeIfAbsent(value, live -> {
+            int length = Array.getLength(live);
+            Object copy = Array.newInstance(live.getClass().getComponentType(), length);
+            for (int index = 0; index < length; index++) Array.set(copy, index, Array.get(live, index));
+            return copy;
+        });
     }
 
     boolean changed() {
@@ -68,6 +79,16 @@ final class LootModifierInputs {
         }
         for (var stack : stacks.entrySet()) {
             if (!ItemStack.matches(stack.getKey(), stack.getValue())) return true;
+        }
+        for (var array : arrays.entrySet()) {
+            Object live = array.getKey();
+            Object frozen = array.getValue();
+            boolean primitive = live.getClass().getComponentType().isPrimitive();
+            for (int index = 0; index < Array.getLength(frozen); index++) {
+                Object saved = Array.get(frozen, index);
+                Object current = Array.get(live, index);
+                if (primitive ? !Objects.equals(saved, current) : saved != current) return true;
+            }
         }
         return false;
     }

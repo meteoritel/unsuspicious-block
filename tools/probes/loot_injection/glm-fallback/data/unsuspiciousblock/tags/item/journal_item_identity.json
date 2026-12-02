@@ -1,0 +1,6 @@
+{
+  "replace": false,
+  "values": ["minecraft:diamond", "minecraft:emerald", "minecraft:lapis_lazuli", "minecraft:gold_nugget",
+    "minecraft:quartz", "minecraft:iron_ingot", "minecraft:copper_ingot", "minecraft:brick",
+    "minecraft:nether_brick", "minecraft:coal", "minecraft:charcoal"]
+}

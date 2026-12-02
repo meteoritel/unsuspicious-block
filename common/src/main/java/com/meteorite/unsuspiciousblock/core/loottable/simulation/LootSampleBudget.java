@@ -33,13 +33,10 @@ final class LootSampleBudget {
                     Shape drawn = table(child.table());
                     extra = plus(extra, child.split() ? split(drawn) : drawn);
                 }
-                if (path.removedItem() != null) {
-                    appliedWork = Math.max(appliedWork, stacks);
-                    continue;
-                }
-                long produced = bounded(path.items().size() + extra.stacks());
+                long produced = bounded(path.items().size() + path.identityItems().size() + path.indexedDraws().size() + extra.stacks());
                 long effectWork = extra.work() + produced;
-                if (path.operation() == Operation.REPLACE || path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
+                if (path.removedItem() != null || path.operation() == Operation.REPLACE
+                        || path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
                     effectWork += stacks;
                 }
                 appliedWork = Math.max(appliedWork, bounded(effectWork));

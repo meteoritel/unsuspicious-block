@@ -7,7 +7,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gat
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.projectile.FishingHook;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -33,8 +32,7 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
 
     boolean controlsPlayer(LootModifierRule.ParameterTest test) {
         return actor == Actor.PLAYER && test.parameter() == LootContextParams.THIS_ENTITY
-                && test.type() != null && Player.class.isAssignableFrom(test.type())
-                && test.type().isAssignableFrom(ServerPlayer.class);
+                && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class));
     }
 
     Gate test(LootModifierRule.ParameterTest test, SimulationProfile profile) {

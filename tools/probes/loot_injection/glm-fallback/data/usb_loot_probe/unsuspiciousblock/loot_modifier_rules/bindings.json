@@ -1,0 +1,16 @@
+{
+  "schema_version": 3,
+  "target_modifier": "usb_probe_b:declared",
+  "target_modifier_type": "usb_loot_probe:fallback_draws",
+  "condition_bindings": [
+    {
+      "id": "declared_fact",
+      "effect": "append",
+      "tables": {"ids": ["usb_loot_probe:chests/glm_fallback"]},
+      "predicate": {
+        "condition": "unsuspiciousblock:loot_world",
+        "predicate": {"condition": "minecraft:weather_check", "raining": false}
+      }
+    }
+  ]
+}

@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.condition;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -16,6 +17,7 @@ import com.mojang.serialization.MapCodec;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.enchantment.LevelBasedValue;
+import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemConditionType;
 
@@ -26,9 +28,6 @@ import java.util.function.Supplier;
 
 /**
  * 模组战利品条件类型注册中心——暴露 codec 并持有平台注册后的 {@link LootItemConditionType}。
- * <p>
- * 只注册唯一的规范名 {@link #TOOL_ENCHANTMENT}：它同时覆盖"工具附魔资格"与"按附魔等级掷概率"，
- * 旧的两个注册名与 legacy 字段已随内置资源一并移除，不承担跨版本兼容。
  * <p>
  * 实际注册由平台代码完成：NeoForge 使用 {@code DeferredRegister}，
  * Fabric 使用 {@code Registry.register()}。
@@ -43,8 +42,11 @@ public final class ModLootConditions {
 
     public static final MapCodec<ToolEnchantmentCondition> TOOL_ENCHANTMENT_CODEC =
             ToolEnchantmentCondition.CODEC;
+    /** 捕获的世界来源和原版谓词。 */
+    public static final ResourceLocation LOOT_WORLD = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_world");
 
     private static Supplier<LootItemConditionType> toolEnchantmentType;
+    private static Supplier<LootItemConditionType> lootWorldType;
 
     private ModLootConditions() {
     }
@@ -59,6 +61,11 @@ public final class ModLootConditions {
         return toolEnchantmentType.get();
     }
 
+    /** 使用时解析已注册的世界条件类型。 */
+    public static LootItemConditionType lootWorld() {
+        return lootWorldType.get();
+    }
+
     /**
      * 注册该条件的静态描述。
      * <p>
@@ -66,15 +73,38 @@ public final class ModLootConditions {
      * 等级门槛仅在 {@code min_level > 1} 时出子行，概率子行仅在给出 {@code chance} 时出现，
      * 避免"需要等级 ≥ 1"与"无额外概率"这类噪音行。
      */
-    public static void registerAnalysisHandlers(Supplier<LootItemConditionType> type) {
+    public static void registerAnalysisHandlers(Supplier<LootItemConditionType> type,
+                                                Supplier<LootItemConditionType> worldType) {
         if (toolEnchantmentType != null) {
             throw new IllegalStateException("tool_enchantment 条件类型重复绑定");
         }
         toolEnchantmentType = Objects.requireNonNull(type, "tool_enchantment 类型 Supplier");
+        lootWorldType = worldType;
+        LootConditionHandlers.register(LOOT_WORLD, new ConditionTypeDescriptor(
+                new WorldConditionDescription(), Set.of(ConditionTypeDescriptor.Capability.SCENARIO), Set.of()));
         LootConditionHandlers.register(TOOL_ENCHANTMENT, new ConditionTypeDescriptor(
                 new ToolEnchantmentDescriptionHandler(), Set.of(ConditionTypeDescriptor.Capability.TOOL,
                 ConditionTypeDescriptor.Capability.ENCHANTMENT_LEVEL, ConditionTypeDescriptor.Capability.RANDOM,
                 ConditionTypeDescriptor.Capability.SECONDARY), Set.of()));
+    }
+
+    private static final class WorldConditionDescription implements LootConditionHandler {
+        @Override
+        public LootConditionInfo analyze(LootItemCondition condition) {
+            var world = (LootWorldCondition) condition;
+            var delegate = LootConditionHandlers.analyzeAll(List.of(world.predicate())).getFirst();
+            var source = world.entity().map(EntityTarget::getSerializedName).orElse("context");
+            String key = LootConditionHandlers.I18N_PREFIX + "world_source.";
+            var text = Component.translatable(key + source, delegate.description());
+            if (world.truncateOrigin()) text = Component.translatable(key + "truncate", text);
+            return new LootConditionInfo(LOOT_WORLD, text, null, ConditionTree.Kind.LEAF, List.of(),
+                    delegate.displayRows(), delegate.metadata(), null);
+        }
+
+        @Override
+        public boolean addsUncertainty() {
+            return true;
+        }
     }
 
     /**

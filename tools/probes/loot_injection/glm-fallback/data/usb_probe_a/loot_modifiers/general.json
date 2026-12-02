@@ -1,0 +1,7 @@
+{
+  "type": "usb_loot_probe:fallback_draws",
+  "conditions": [],
+  "mode": 0,
+  "rewards": ["minecraft:emerald", "minecraft:emerald", "minecraft:diamond", "minecraft:lapis_lazuli",
+    "minecraft:gold_nugget", "minecraft:quartz"]
+}

@@ -8,11 +8,13 @@ import java.util.concurrent.CancellationException;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -27,14 +29,15 @@ final class LootProgramSampler {
     private final LootProgram program;
     private final Predicate<ItemStack> enabled;
     private final CatalogTopology.View catalogView;
-    private final Random random = new Random();
+    private final Random random;
     private final Set<ResourceLocation> children = new HashSet<>();
     private int operations = MAX_OPERATIONS;
 
-    LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView) {
+    LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView, long seed) {
         this.program = program;
         this.enabled = enabled;
         this.catalogView = catalogView;
+        this.random = new Random(seed);
     }
 
     int batchSize(int requested) {
@@ -56,7 +59,7 @@ final class LootProgramSampler {
                 boolean selected = true;
                 for (var test : path.tests()) {
                     charge(items.size());
-                    if (items.stream().anyMatch(drop -> test.observes(drop.stack())) != test.present()) {
+                    if (items.stream().anyMatch(drop -> test.item() == null || test.item() == drop.item()) != test.present()) {
                         selected = false;
                         break;
                     }
@@ -80,8 +83,7 @@ final class LootProgramSampler {
     private void apply(LootProgram.Effect path, List<Drop> items) {
         if (path.removedItem() != null) {
             charge(items.size());
-            items.removeIf(drop -> drop.stack().is(path.removedItem()));
-            return;
+            items.removeIf(drop -> drop.item() == path.removedItem());
         }
         Route<LootCallSite> route = Route.begin(path.inlineSource());
         if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
@@ -99,13 +101,25 @@ final class LootProgramSampler {
                 append(items, new Drop(item.copy(), route), false);
             }
         }
+        for (Item item : path.identityItems()) {
+            charge();
+            items.add(new Drop(ItemStack.EMPTY, item, route));
+        }
+        if (!path.indexedDraws().isEmpty()) {
+            var indices = new HashMap<Integer, Integer>();
+            for (var draw : path.indexedDraws()) {
+                charge();
+                int index = indices.computeIfAbsent(draw.randomIndex(), ignored -> random.nextInt(draw.choices().size()));
+                items.add(new Drop(ItemStack.EMPTY, draw.choices().get(index), route));
+            }
+        }
         for (var child : path.draws()) call(child, drop -> append(items, drop, child.split()), route);
     }
 
     private void table(LootProgram.Table table, Consumer<Drop> output, Route<LootCallSite> route) {
         charge();
         for (var pool : table.pools()) {
-            if (!passes(pool.gate())) continue;
+            if (fails(pool.gate())) continue;
             int rolls = choose(new ArrayList<>(pool.rolls().keySet()), value -> pool.rolls().get(value));
             Consumer<Drop> consumer = drop -> output.accept(new Drop(
                     apply(apply(drop.stack(), pool.functions()), table.functions()), drop.route()));
@@ -140,7 +154,7 @@ final class LootProgramSampler {
 
     private boolean expand(LootProgram.Entry entry, List<LootProgram.Ticket> output) {
         charge();
-        if (!passes(entry.gate())) return false;
+        if (fails(entry.gate())) return false;
         return switch (entry.mode()) {
             case OPAQUE -> throw new Unavailable();
             case LEAF -> {
@@ -160,7 +174,7 @@ final class LootProgramSampler {
     private ItemStack apply(ItemStack stack, List<LootProgram.Function> functions) {
         for (var function : functions) {
             charge();
-            if (!passes(function.gate())) continue;
+            if (fails(function.gate())) continue;
             if (function.uncertainty() != null) throw new Unavailable();
             var outcomes = function.outcomes(stack);
             charge(outcomes.size());
@@ -181,9 +195,9 @@ final class LootProgramSampler {
         return choices.getLast();
     }
 
-    private boolean passes(Gate gate) {
+    private boolean fails(Gate gate) {
         if (!gate.known()) throw new Unavailable();
-        return gate.chance() == 1 || gate.chance() > 0 && this.random.nextDouble() < gate.chance();
+        return gate.chance() != 1 && (gate.chance() == 0 || this.random.nextDouble() >= gate.chance());
     }
 
     private void append(List<Drop> items, Drop drop, boolean split) {
@@ -212,7 +226,9 @@ final class LootProgramSampler {
         if (this.operations < 0) throw new Unavailable();
     }
 
-    record Drop(ItemStack stack, Route<LootCallSite> route) {
+    record Drop(ItemStack stack, @Nullable Item identity, Route<LootCallSite> route) {
+        Drop(ItemStack stack, Route<LootCallSite> route) { this(stack, null, route); }
+        Item item() { return identity == null ? stack.getItem() : identity; }
         @Nullable String source() { return route.inlineSource(); }
         @Nullable ResourceLocation child() { return route.child() == null ? null : route.child().target(); }
     }

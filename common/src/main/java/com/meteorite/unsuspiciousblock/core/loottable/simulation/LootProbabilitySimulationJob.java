@@ -32,6 +32,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -54,6 +55,7 @@ final class LootProbabilitySimulationJob {
     private long captureNanos;
     private String diagnostics = "";
     private int samples;
+    private long sampleSeed;
     private String samplingStatus = "not_requested";
 
     LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable, CatalogTopology.View catalogView,
@@ -177,7 +179,7 @@ final class LootProbabilitySimulationJob {
             return signature;
         };
         var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()),
-                enabled, this.catalogView, rawTable.sourceGroups().keySet());
+                enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds());
         var result = evaluator.evaluate(program);
         Map<String, Evidence> items = new LinkedHashMap<>();
         signatures.keySet().forEach(key -> items.put(key, result.item(key)));
@@ -215,17 +217,21 @@ final class LootProbabilitySimulationJob {
         });
         boolean unlisted = projection.complete() && exact.possibleUnlisted();
         if (!unlisted && itemTargets.isEmpty() && groupTargets.isEmpty()
-                && children.values().stream().noneMatch(Probability.Unknown.class::isInstance))
+                && children.values().stream().noneMatch(Probability.Unknown.class::isInstance)) {
+            this.samplingStatus = "no_replayable_target";
             return new Evaluation(exact, null);
-        var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView);
+        }
+        this.sampleSeed = ThreadLocalRandom.current().nextLong();
+        var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView, this.sampleSeed);
         int draws = sampler.batchSize(MAX_SAMPLES);
         this.samplingStatus = draws == 0 ? "unavailable" : "scheduled";
         return draws == 0 ? new Evaluation(exact, null)
-                : new Evaluation(exact, () -> sample(sampler, draws, exact, classify, itemTargets, groupTargets, unlisted));
+                : new Evaluation(exact, () -> sample(sampler, draws, exact, classify, exclusions.itemIds(),
+                        itemTargets, groupTargets, unlisted));
     }
 
     private SimulationMeasurement sample(LootProgramSampler sampler, int draws, SimulationMeasurement partial,
-                                         Function<ItemStack, LootResultSignature> match, Set<String> itemTargets,
+                                         Function<ItemStack, LootResultSignature> match, Set<ResourceLocation> normalizedItems, Set<String> itemTargets,
                                          Set<String> groupTargets, boolean unlisted) {
         Map<String, Integer> hits = new HashMap<>();
         Map<ResourceLocation, Integer> childHits = new HashMap<>();
@@ -243,12 +249,19 @@ final class LootProbabilitySimulationJob {
                 Set<String> seenGroups = new HashSet<>();
                 for (var drop : roll.items()) {
                     ItemStack stack = drop.stack();
-                    if (stack.isEmpty()) continue;
+                    if (drop.identity() == null && stack.isEmpty()) continue;
                     String source = drop.source();
                     if (groupTargets.contains(source) && seenGroups.add(source)) {
                         groupHits.merge(source, 1, Integer::sum);
                     }
-                    var signature = match.apply(stack);
+                    LootResultSignature signature;
+                    if (drop.identity() == null) {
+                        signature = match.apply(stack);
+                    } else {
+                        var id = BuiltInRegistries.ITEM.getKey(drop.identity());
+                        if (!normalizedItems.contains(id)) continue;
+                        signature = LootResultSignature.plain(id);
+                    }
                     String key = signature.toStoredKey();
                     Evidence evidence = partial.itemProbabilities().get(key);
                     if (evidence == null) {
@@ -316,7 +329,7 @@ final class LootProbabilitySimulationJob {
 
     String metricsSummary() {
         return this.diagnostics + ", capture_us=" + this.captureNanos / 1_000 + ", samples=" + this.samples
-                + ", sampling=" + this.samplingStatus;
+                + ", sampling=" + this.samplingStatus + (this.samples == 0 ? "" : ", sample_seed=" + this.sampleSeed);
     }
 
     private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}
