@@ -110,7 +110,8 @@ def read_recipe_card_artifact(path: Path, host: dict) -> dict:
 
 
 def gradle(root: Path, arguments: list[str], log: Path):
-    command = [str(root / ('gradlew.bat' if os.name == 'nt' else 'gradlew')), *arguments, '--console=plain']
+    wrapper = root / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
+    command = [str(wrapper), '--no-daemon', '--console=plain', *arguments]
     with log.open('w', encoding='utf-8') as output:
         result = subprocess.run(command, cwd=root, stdout=output, stderr=subprocess.STDOUT, check=False,
                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
