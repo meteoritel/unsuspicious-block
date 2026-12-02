@@ -1,32 +1,92 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
+import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
-/** 浮层和场景文档共用的来源分组、状态、语义着色与操作提示。 */
+/** 浮层、顶栏与场景文档共用的来源分组、稳定排序、图标状态、模组影响聚合与操作提示。 */
 public final class ScenarioControlsView {
     private static final String CONDITION_PREFIX = "screen.unsuspiciousblock.archaeology_journal.condition.";
+    private static final String DIMENSION_KEY = CONDITION_PREFIX + "location_check_dimension";
+    private static final String BIOMES_KEY = CONDITION_PREFIX + "location_check_biomes";
 
-    private ScenarioControlsView() {}
+    private ScenarioControlsView() {
+    }
 
     /**
-     * 单条场景控制行：无条件时表示原表标题或一个模组开关，有条件时表示归属该分组的原子条件。
+     * 按来源模组聚合后的影响摘要，供顶栏与场景页「模组联动」共享消费。
+     *
+     * @param modId           模组命名空间
+     * @param displayName     玩家可读的模组展示名
+     * @param impacts         该模组对当前表可能产生的改动类型集合
+     * @param worldDependent  是否包含依赖实时世界状态或进度的规则
+     * @param excludedRuleIds 参考基线未计入的规则 ID（供 F3+H 高级提示展示）
+     * @param modeledRuleIds  已纳入计算的规则 ID（供 F3+H 高级提示展示）
+     */
+    public record ModSummary(String modId, Component displayName, Set<ModifierNotice.Impact> impacts,
+                             boolean worldDependent, List<ResourceLocation> excludedRuleIds,
+                             List<ResourceLocation> modeledRuleIds) {
+        public ModSummary {
+            impacts = Set.copyOf(impacts);
+            excludedRuleIds = List.copyOf(excludedRuleIds);
+            modeledRuleIds = List.copyOf(modeledRuleIds);
+        }
+
+        /** 是否存在未计入参考基线的动态/特殊规则。 */
+        public boolean hasExcludedBaseline() {
+            return !excludedRuleIds.isEmpty();
+        }
+
+        /** 合并后的单句玩家可读影响描述（如「可能增减掉落」）。 */
+        public Component impactText() {
+            if (impacts.size() == 1) {
+                return ScenarioSession.text(impactShortKey(impacts.iterator().next()));
+            }
+            if (impacts.contains(ModifierNotice.Impact.ADD) && impacts.contains(ModifierNotice.Impact.REMOVE)
+                    && !impacts.contains(ModifierNotice.Impact.REPLACE)) {
+                return ScenarioSession.text("modifiers.impact_short.add_remove");
+            }
+            return ScenarioSession.text("modifiers.impact_short.may_change");
+        }
+
+        /** 带模组名的单行影响摘要（如「Relics：可能增减掉落」）。 */
+        public Component namedImpact() {
+            return ScenarioSession.text("modifiers.named_impact", displayName, impactText());
+        }
+    }
+
+    /**
+     * 单条场景控制行：无条件时表示原表标题或一个模组分组头/开关，有条件时表示归属该分组的原子条件。
      *
      * @param source      来源键（{@link ConditionOption#TABLE} 或模组命名空间）
      * @param title       分组或条件主名称
@@ -61,17 +121,28 @@ public final class ScenarioControlsView {
             return condition.outcome(enabled);
         }
 
-        /** 返回该行的状态图标；原表标题行无图标返回 {@code null}。 */
-        public @Nullable UiAtlas.Icon icon(Collection<String> enabled, Collection<String> disabled) {
+        /** 返回该行的状态图标（互斥冲突时统一回落为闭合锁）；原表标题行无图标返回 {@code null}。 */
+        public @Nullable UiIcon displayIcon(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
+            if (conflict) {
+                return UiAtlas.icon(UiAtlas.Icon.DISABLED);
+            }
+            return icon(enabled, disabled);
+        }
+
+        /** 返回该行的常态交互图标；原表标题行无图标返回 {@code null}。 */
+        public @Nullable UiIcon icon(Collection<String> enabled, Collection<String> disabled) {
             if (condition == null) {
-                return base() ? null : active(disabled) ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED;
+                return base() ? null : active(disabled) ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
             }
             Boolean value = outcome(enabled, disabled);
             if (!explicit()) {
-                return Boolean.TRUE.equals(value) ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED;
+                return UiAtlas.icon(Boolean.TRUE.equals(value)
+                        ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
             }
-            if (value == null) return UiAtlas.Icon.HELP;
-            return value ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.DISABLED;
+            if (value == null) {
+                return UiAtlas.TRISTATE_UNSET;
+            }
+            return value ? UiAtlas.icon(UiAtlas.Icon.CHECKBOX_CHECKED) : UiAtlas.TRISTATE_FALSE;
         }
 
         /** 返回右侧/尾部的紧凑状态短词；原表标题与二态环境条件无需后缀返回 {@code null}。 */
@@ -86,7 +157,9 @@ public final class ScenarioControlsView {
         public int nameColor(Collection<String> enabled, Collection<String> disabled) {
             if (!active(disabled)) return UiTextScheme.PARCHMENT.hint();
             if (condition == null) return UiTextScheme.PARCHMENT.title();
-            if (!explicit() && Boolean.TRUE.equals(outcome(enabled, disabled))) return JournalTextColors.COMPLETED;
+            Boolean value = outcome(enabled, disabled);
+            if (Boolean.TRUE.equals(value)) return JournalTextColors.COMPLETED;
+            if (explicit() && Boolean.FALSE.equals(value)) return JournalTextColors.SEVERE;
             return UiTextScheme.PARCHMENT.body();
         }
 
@@ -95,15 +168,18 @@ public final class ScenarioControlsView {
             if (!active(disabled)) return UiTextScheme.PARCHMENT.hint();
             if (condition == null) return JournalTextColors.COMPLETED;
             Boolean value = outcome(enabled, disabled);
-            if (value == null) return JournalTextColors.PROB_PROBABILISTIC;
+            if (value == null) return UiTextScheme.PARCHMENT.label();
             return value ? JournalTextColors.COMPLETED : JournalTextColors.SEVERE;
         }
 
-        /** 场景文档行使用的分段着色标签（名称主色 + 语义状态短词）。 */
+        /**
+         * 场景文档行使用的分段着色标签：默认「不限」与已启用模组省略冗余文字后缀，
+         * 依靠行首统一图标与颜色表达，减少狭窄书页上的不必要折行。
+         */
         public Component styledLabel(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
             int nameColor = conflict ? UiTextScheme.PARCHMENT.hint() : nameColor(enabled, disabled);
             MutableComponent result = title.copy().withStyle(style -> style.withColor(nameColor));
-            Component badge = conflict ? ScenarioSession.text("scope.location_conflict_short") : statusBadge(enabled, disabled);
+            Component badge = compactDocumentBadge(enabled, disabled, conflict);
             if (badge != null) {
                 int statusColor = conflict ? UiTextScheme.PARCHMENT.hint() : statusColor(enabled, disabled);
                 result.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
@@ -112,24 +188,29 @@ public final class ScenarioControlsView {
             return result;
         }
 
+        private @Nullable Component compactDocumentBadge(Collection<String> enabled, Collection<String> disabled,
+                                                         boolean conflict) {
+            if (conflict) {
+                return ScenarioSession.text("scope.location_conflict_short");
+            }
+            if (condition == null) {
+                return base() || active(disabled) ? null : ScenarioSession.text("scope.state_excluded");
+            }
+            if (!explicit()) {
+                return null;
+            }
+            Boolean value = outcome(enabled, disabled);
+            return value == null ? null : state(value);
+        }
+
         public List<Component> tooltip(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
             if (condition == null) {
                 if (base()) return List.of();
-                boolean included = active(disabled);
-                if (conflict) {
-                    return List.of(title.copy().withStyle(TooltipBuilder.TITLE),
-                            ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.HINT));
-                }
-                return List.of(
-                        title.copy().withStyle(TooltipBuilder.TITLE),
-                        ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
-                                .copy().withStyle(included ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL),
-                        ScenarioSession.text("scope.computation_only").copy().withStyle(TooltipBuilder.HINT)
-                );
+                return modToggleTooltip(title, active(disabled), conflict, null, false);
             }
             boolean isActive = active(disabled);
             Boolean value = outcome(enabled, disabled);
-            List<Component> lines = new ArrayList<>(ScenarioLabel.conditionTooltipLines(condition, value, explicit()));
+            List<Component> lines = new ArrayList<>(ScenarioLabel.conditionTooltipLines(condition, value, explicit(), conflict));
             if (conflict) {
                 lines.add(ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.HINT));
             } else if (!isActive) {
@@ -139,6 +220,166 @@ public final class ScenarioControlsView {
             }
             return List.copyOf(lines);
         }
+    }
+
+    /**
+     * 构建模组开关的统一暗底 Tooltip（含模组名、计入状态、聚合影响摘要与可选 F3+H 规则 ID）。
+     */
+    public static List<Component> modToggleTooltip(Component modName, boolean included, boolean conflict,
+                                                   @Nullable ModSummary summary, boolean advanced) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(modName.copy().withStyle(TooltipBuilder.TITLE));
+        if (conflict) {
+            lines.add(ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.NEGATIVE));
+        } else {
+            lines.add(ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
+                    .copy().withStyle(included ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL));
+        }
+        if (summary != null) {
+            lines.add(summary.impactText().copy().withStyle(TooltipBuilder.LABEL));
+            if (summary.hasExcludedBaseline()) {
+                lines.add(ScenarioSession.text("modifiers.dynamic_mod_hint").copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
+            }
+            if (advanced) {
+                appendAdvancedRuleIds(lines, summary);
+            }
+        }
+        lines.add(ScenarioSession.text("scope.computation_only").copy().withStyle(TooltipBuilder.HINT));
+        return List.copyOf(lines);
+    }
+
+    /**
+     * 构建只读外部模组规则（无独立开关）的统一暗底 Tooltip。
+     */
+    public static List<Component> modNoticeTooltip(ModSummary summary, boolean advanced) {
+        List<Component> lines = new ArrayList<>();
+        lines.add(summary.displayName().copy().withStyle(TooltipBuilder.TITLE));
+        lines.add(summary.impactText().copy().withStyle(TooltipBuilder.LABEL));
+        if (summary.hasExcludedBaseline()) {
+            lines.add(ScenarioSession.text("modifiers.dynamic_mod_hint").copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
+        } else if (summary.worldDependent()) {
+            lines.add(ScenarioSession.text("modifiers.world_fact_hint").copy().withStyle(TooltipBuilder.LABEL));
+        }
+        if (advanced) {
+            appendAdvancedRuleIds(lines, summary);
+        }
+        return List.copyOf(lines);
+    }
+
+    private static void appendAdvancedRuleIds(List<Component> lines, ModSummary summary) {
+        if (!summary.excludedRuleIds().isEmpty()) {
+            lines.add(ScenarioSession.text("modifiers.excluded_assumptions_header").copy().withStyle(TooltipBuilder.HINT));
+            for (ResourceLocation ruleId : summary.excludedRuleIds()) {
+                lines.add(Component.literal("  • " + ruleId).withStyle(TooltipBuilder.HINT));
+            }
+        }
+        if (!summary.modeledRuleIds().isEmpty()) {
+            lines.add(ScenarioSession.text("modifiers.modeled_header").copy().withStyle(TooltipBuilder.HINT));
+            for (ResourceLocation ruleId : summary.modeledRuleIds()) {
+                lines.add(Component.literal("  • " + ruleId).withStyle(TooltipBuilder.HINT));
+            }
+        }
+    }
+
+    /** 检查当前测值中是否存在带星标的参考基线概率。 */
+    public static boolean hasBaselineProbability(@Nullable CatalogTableDto result) {
+        if (result == null) return false;
+        return result.items().stream().anyMatch(item -> item.probability() instanceof Probability.Baseline)
+                || result.childProbabilities().stream().anyMatch(child -> child.probability() instanceof Probability.Baseline)
+                || result.sourceGroups().values().stream().anyMatch(Probability.Baseline.class::isInstance);
+    }
+
+    /** 汇总当前测值中被参考基线略过的全部外部规则 ID。 */
+    public static Set<ResourceLocation> collectBaselineExcludedRules(@Nullable CatalogTableDto result) {
+        if (result == null) return Set.of();
+        Set<ResourceLocation> rules = new LinkedHashSet<>();
+        for (var item : result.items()) {
+            if (item.probability() instanceof Probability.Baseline baseline) {
+                rules.addAll(baseline.excludedRules());
+            }
+        }
+        for (var child : result.childProbabilities()) {
+            if (child.probability() instanceof Probability.Baseline baseline) {
+                rules.addAll(baseline.excludedRules());
+            }
+        }
+        for (var probability : result.sourceGroups().values()) {
+            if (probability instanceof Probability.Baseline baseline) {
+                rules.addAll(baseline.excludedRules());
+            }
+        }
+        return Set.copyOf(rules);
+    }
+
+    /**
+     * 按模组命名空间聚合所有外部战利品规则与基线略过规则，确保每个模组只产出一条清晰摘要且必含模组展示名。
+     */
+    public static Map<String, ModSummary> summarizeModifiers(ModifierNotice.Summary modifiers,
+                                                             Set<ResourceLocation> excludedBaselineRules,
+                                                             Map<String, Component> controlMods) {
+        record Accumulator(Component name, EnumSet<ModifierNotice.Impact> impacts, boolean[] worldDependent,
+                           Set<ResourceLocation> excludedIds, Set<ResourceLocation> modeledIds) {
+        }
+        Map<String, Accumulator> grouped = new LinkedHashMap<>();
+        for (ModifierNotice notice : modifiers.notices()) {
+            String modId = notice.id().getNamespace();
+            Component name = resolveModDisplayName(modId, notice.source(), controlMods);
+            Accumulator acc = grouped.computeIfAbsent(modId, ignored -> new Accumulator(
+                    name, EnumSet.noneOf(ModifierNotice.Impact.class), new boolean[1],
+                    new LinkedHashSet<>(), new LinkedHashSet<>()));
+            acc.impacts().add(notice.impact());
+            acc.worldDependent()[0] |= notice.worldDependent();
+            if (excludedBaselineRules.contains(notice.id())) {
+                acc.excludedIds().add(notice.id());
+            } else {
+                acc.modeledIds().add(notice.id());
+            }
+        }
+        for (ResourceLocation ruleId : excludedBaselineRules) {
+            String modId = ruleId.getNamespace();
+            Component name = resolveModDisplayName(modId, null, controlMods);
+            Accumulator acc = grouped.computeIfAbsent(modId, ignored -> new Accumulator(
+                    name, EnumSet.noneOf(ModifierNotice.Impact.class), new boolean[1],
+                    new LinkedHashSet<>(), new LinkedHashSet<>()));
+            if (acc.impacts().isEmpty()) {
+                acc.impacts().add(ModifierNotice.Impact.MAY_CHANGE);
+            }
+            acc.excludedIds().add(ruleId);
+        }
+        Map<String, ModSummary> result = new LinkedHashMap<>();
+        grouped.forEach((modId, acc) -> result.put(modId, new ModSummary(
+                modId, acc.name(), acc.impacts(), acc.worldDependent()[0],
+                List.copyOf(acc.excludedIds()), List.copyOf(acc.modeledIds()))));
+        return Map.copyOf(result);
+    }
+
+    /** 解析外部来源对应的玩家可读模组名。 */
+    public static Component resolveModDisplayName(String modId, @Nullable Component noticeSource,
+                                                  Map<String, Component> controlMods) {
+        Component controlled = controlMods.get(modId);
+        if (controlled != null && !controlled.getString().isBlank()) {
+            return controlled;
+        }
+        if (noticeSource != null && !noticeSource.getString().isBlank()) {
+            return noticeSource;
+        }
+        if ("minecraft".equals(modId) || Services.PLATFORM.isModLoaded(modId)) {
+            String name = Services.PLATFORM.getModDisplayName(modId);
+            if (!name.isBlank()) {
+                return Component.literal(name);
+            }
+        }
+        String humanized = LootReadableFormat.humanizePath(modId);
+        return Component.literal(humanized.isBlank() ? modId : humanized);
+    }
+
+    private static String impactShortKey(ModifierNotice.Impact impact) {
+        return switch (impact) {
+            case ADD -> "modifiers.impact_short.add";
+            case REMOVE -> "modifiers.impact_short.remove";
+            case REPLACE -> "modifiers.impact_short.replace";
+            case MAY_CHANGE -> "modifiers.impact_short.may_change";
+        };
     }
 
     public static Component state(@Nullable Boolean value) {
@@ -170,7 +411,7 @@ public final class ScenarioControlsView {
         return !disabled.isEmpty() || modifiedConditionCount(options, enabled, disabled) > 0;
     }
 
-    /** 判断当前是否偏离表默认环境口径、条件勾选或模组范围。 */
+    /** 判断当前是否偏离表默认环境范围、条件勾选或模组范围。 */
     public static boolean hasCustomSelection(SimulationOptions options, Collection<String> enabled,
                                              Collection<String> disabled, Environment environment) {
         Environment defaultEnvironment = options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL;
@@ -205,7 +446,139 @@ public final class ScenarioControlsView {
         return base;
     }
 
+    /** 返回该表是否需要展示计算地点选择器（具有自然生成预设或任何地点条件）。 */
+    public static boolean hasEnvironmentSelector(SimulationOptions options) {
+        return options.naturalEnvironment()
+                || options.conditions().stream().anyMatch(ConditionOption::location);
+    }
+
+    /** 返回统一的计算地点展示顺序（自然生成地优先，其次全部地点与自选地点）。 */
+    public static List<Environment> environmentOrder(SimulationOptions options) {
+        return options.naturalEnvironment()
+                ? List.of(Environment.NATURAL, Environment.ALL, Environment.SPECIFIC)
+                : List.of(Environment.ALL, Environment.SPECIFIC);
+    }
+
+    /** 判断当前是否已手动选定任意一条活跃的地点条件（维度、群系或结构）。 */
+    public static boolean hasSelectedLocationCondition(SimulationOptions options, Collection<String> enabled,
+                                                       Collection<String> disabled) {
+        for (ConditionOption option : options.conditions()) {
+            if (!option.inverted() && option.location() && option.active(disabled) && option.outcome(enabled) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 判断在当前地点模式下，是否存在因非自选地点而收起的活跃地点条件。 */
+    public static boolean hasHiddenLocationConditions(SimulationOptions options, Collection<String> disabled,
+                                                      Environment environment) {
+        if (environment == Environment.SPECIFIC) {
+            return false;
+        }
+        for (ConditionOption option : options.conditions()) {
+            if (!option.inverted() && option.location() && option.active(disabled)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 判断单条条件在当前地点模式下是否应展开显示（非自选地点时收起未选中的维度/群系等地点条件）。 */
+    public static boolean isConditionVisible(ConditionOption option, Collection<String> enabled,
+                                             Environment environment) {
+        return !option.location() || environment == Environment.SPECIFIC || option.outcome(enabled) != null;
+    }
+
+    /** 返回当前计算地点模式的一行实时说明文案，供浮层与场景详情页共享。 */
+    public static Component environmentCaption(SimulationOptions options, Collection<String> enabled,
+                                               Collection<String> disabled, Environment environment,
+                                               boolean includeNaturalPlace) {
+        return switch (environment) {
+            case NATURAL -> {
+                Component place = includeNaturalPlace ? ScenarioLabel.naturalLocationLabel(options, true) : null;
+                yield place != null
+                        ? ScenarioSession.text("environment.natural_active_detail", place)
+                        : ScenarioSession.text(includeNaturalPlace ? "environment.natural_hint" : "environment.natural_active");
+            }
+            case ALL -> ScenarioSession.text("environment.all_active");
+            case SPECIFIC -> ScenarioSession.text(hasSelectedLocationCondition(options, enabled, disabled)
+                    ? "environment.specific_active" : "environment.specific_empty");
+        };
+    }
+
+    /** 返回计算地点选项的统一暗底 Tooltip（自然生成地附带完整折行维度/群系清单）。 */
+    public static List<Component> environmentTooltip(SimulationOptions options, Environment environment) {
+        Component title = ScenarioSession.text(switch (environment) {
+            case NATURAL -> "environment.natural";
+            case ALL -> "environment.all";
+            case SPECIFIC -> "environment.specific";
+        });
+        Component hint = ScenarioSession.text(switch (environment) {
+            case NATURAL -> "environment.natural_hint";
+            case ALL -> "environment.all_hint";
+            case SPECIFIC -> "environment.specific_hint";
+        });
+        List<Component> lines = new ArrayList<>();
+        lines.add(title.copy().withStyle(TooltipBuilder.TITLE));
+        if (environment == Environment.NATURAL) {
+            Component place = ScenarioLabel.naturalLocationLabel(options, false);
+            if (place != null) {
+                Component presetLine = ScenarioSession.text("environment.natural_preset",
+                        place.copy().withStyle(TooltipBuilder.POSITIVE)).copy().withStyle(TooltipBuilder.LABEL);
+                lines.addAll(ClientTooltipBridge.splitLines(presetLine, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+            }
+        }
+        lines.addAll(ClientTooltipBridge.splitLines(hint.copy().withStyle(TooltipBuilder.LABEL),
+                TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        return List.copyOf(lines);
+    }
+
+    /** 按来源分组返回完整行模型（含模组开关行与组内稳定排序的条件行），供场景详情页使用。 */
     public static List<Row> rows(SimulationOptions options) {
+        Map<String, List<ConditionOption>> groups = groupOptions(options);
+        var mods = options.controls().mods();
+        List<Row> rows = new ArrayList<>();
+        groups.forEach((source, choices) -> {
+            if (source.equals(ConditionOption.TABLE) && choices.isEmpty()) return;
+            Component title = source.equals(ConditionOption.TABLE) ? ScenarioSession.text("scope.table") : mods.get(source);
+            rows.add(new Row(source, title, null, choices.isEmpty()));
+            appendSortedConditions(rows, source, choices);
+        });
+        return List.copyOf(rows);
+    }
+
+    /**
+     * 供分层条件浮层使用的纯条件行列表：仅展示原表条件与当前已计入模组的可调条件，
+     * 模组被排除时自动收起其独占条件，非「自选地点」模式下自动收起未选中的地点条件。
+     */
+    public static List<Row> activeConditionRows(SimulationOptions options, Collection<String> enabled,
+                                                Collection<String> disabledMods, Environment environment) {
+        Map<String, List<ConditionOption>> groups = groupOptions(options);
+        var mods = options.controls().mods();
+        Map<String, List<ConditionOption>> visibleGroups = new LinkedHashMap<>();
+        groups.forEach((source, choices) -> {
+            if (!source.equals(ConditionOption.TABLE) && disabledMods.contains(source)) return;
+            List<ConditionOption> visible = choices.stream()
+                    .filter(option -> isConditionVisible(option, enabled, environment))
+                    .toList();
+            if (visible.isEmpty()) return;
+            visibleGroups.put(source, visible);
+        });
+        boolean showHeaders = visibleGroups.size() > 1 || !mods.isEmpty();
+        List<Row> rows = new ArrayList<>();
+        visibleGroups.forEach((source, choices) -> {
+            if (showHeaders) {
+                Component title = source.equals(ConditionOption.TABLE)
+                        ? ScenarioSession.text("scope.table") : mods.get(source);
+                rows.add(new Row(source, title, null, false));
+            }
+            appendSortedConditions(rows, source, choices);
+        });
+        return List.copyOf(rows);
+    }
+
+    private static Map<String, List<ConditionOption>> groupOptions(SimulationOptions options) {
         var mods = options.controls().mods();
         var groups = new LinkedHashMap<String, List<ConditionOption>>();
         groups.put(ConditionOption.TABLE, new ArrayList<>());
@@ -216,16 +589,39 @@ public final class ScenarioControlsView {
             if (!groups.containsKey(source)) source = ConditionOption.TABLE;
             groups.get(source).add(option);
         }
-        List<Row> rows = new ArrayList<>();
-        groups.forEach((source, choices) -> {
-            if (source.equals(ConditionOption.TABLE) && choices.isEmpty()) return;
-            Component title = source.equals(ConditionOption.TABLE) ? ScenarioSession.text("scope.table") : mods.get(source);
-            rows.add(new Row(source, title, null, choices.isEmpty()));
-            for (int index = 0; index < choices.size(); index++) {
-                ConditionOption option = choices.get(index);
-                rows.add(new Row(source, ScenarioLabel.optionLabel(option), option, index == choices.size() - 1));
-            }
-        });
-        return List.copyOf(rows);
+        return groups;
+    }
+
+    private static void appendSortedConditions(List<Row> target, String source, List<ConditionOption> choices) {
+        List<ConditionOption> sorted = new ArrayList<>(choices);
+        sorted.sort(Comparator.comparingInt(ScenarioControlsView::conditionSortBucket));
+        for (int index = 0; index < sorted.size(); index++) {
+            ConditionOption option = sorted.get(index);
+            target.add(new Row(source, ScenarioLabel.optionLabel(option), option, index == sorted.size() - 1));
+        }
+    }
+
+    /** 稳定语义排序：非地点前提 → 维度 → 群系 → 其他地点/结构，点击状态切换不改变行序。 */
+    private static int conditionSortBucket(ConditionOption option) {
+        if (!option.location()) {
+            return 0;
+        }
+        String key = primaryTranslationKey(option.condition());
+        if (DIMENSION_KEY.equals(key)) {
+            return 1;
+        }
+        if (BIOMES_KEY.equals(key)) {
+            return 2;
+        }
+        return 3;
+    }
+
+    private static String primaryTranslationKey(ConditionPresentation condition) {
+        ConditionPresentation target = condition.displayChildren().size() == 1
+                ? condition.displayChildren().getFirst() : condition;
+        if (target.description().getContents() instanceof TranslatableContents contents) {
+            return contents.getKey();
+        }
+        return "";
     }
 }

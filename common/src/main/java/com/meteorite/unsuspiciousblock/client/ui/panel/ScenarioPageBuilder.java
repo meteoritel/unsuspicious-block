@@ -6,29 +6,32 @@ import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.Row;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -41,7 +44,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,7 +51,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
- * 场景详情文档构建器：将原子环境条件勾选区与按可获得性分层的分支状态组装为紧凑排版节点。
+ * 场景详情文档构建器：按「计算地点 → 原表条件 → 模组联动 → 掉落分支」输出与条件浮层同源的紧凑排版节点。
  * 严格遵守未发现物品防剧透约定：未解锁目标只渲染占位图标且不暴露名称与跳转。
  */
 final class ScenarioPageBuilder {
@@ -79,34 +81,23 @@ final class ScenarioPageBuilder {
     private record GroupEntry(Group group, List<ScenarioBranch> branches) {
     }
 
-    private record ModifierMergeKey(String source, ModifierNotice.Impact impact, boolean worldDependent,
-                                    List<String> conditionKeys) {
-    }
-
-    private record ModifierDiagnostic(ResourceLocation id, String diagnostic) {
-    }
-
-    private record MergedModifier(ModifierNotice primary, List<LootConditionInfo> visibleConditions,
-                                  Set<ModifierDiagnostic> diagnostics) {
-    }
-
     private record EvaluatedGroup(int ordinal, Group group, List<ScenarioBranch> branches, BranchStatus status,
                                   BranchAppearance appearance) {
     }
 
     private enum BranchAppearance {
-        BLOCKED("branch.unmet", JournalTextColors.SEVERE, UiAtlas.Icon.DISABLED, TooltipBuilder.NEGATIVE),
-        EXCLUDED("scope.excluded_card", UiTextScheme.PARCHMENT.hint(), UiAtlas.Icon.DISABLED, TooltipBuilder.HINT),
-        UNCERTAIN("branch.uncertain", UiTextScheme.PARCHMENT.label(), UiAtlas.Icon.HELP, TooltipBuilder.LABEL),
-        TRIGGERABLE("branch.triggerable", JournalTextColors.PROB_PROBABILISTIC, UiAtlas.Icon.CLOCK, TooltipBuilder.TITLE),
-        AVAILABLE("branch.met", JournalTextColors.COMPLETED, UiAtlas.Icon.ENABLED, TooltipBuilder.POSITIVE);
+        BLOCKED("branch.unmet", JournalTextColors.SEVERE, UiAtlas.STATUS_BLOCKED, TooltipBuilder.NEGATIVE),
+        EXCLUDED("scope.excluded_card", UiTextScheme.PARCHMENT.hint(), UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), TooltipBuilder.HINT),
+        UNCERTAIN("branch.uncertain", UiTextScheme.PARCHMENT.label(), UiAtlas.icon(UiAtlas.Icon.HELP), TooltipBuilder.LABEL),
+        TRIGGERABLE("branch.triggerable", JournalTextColors.PROB_PROBABILISTIC, UiAtlas.CHANCE_DICE, TooltipBuilder.TITLE),
+        AVAILABLE("branch.met", JournalTextColors.COMPLETED, UiAtlas.icon(UiAtlas.Icon.ENABLED), TooltipBuilder.POSITIVE);
 
         private final String labelKey;
         private final int color;
-        private final UiAtlas.Icon icon;
+        private final UiIcon icon;
         private final ChatFormatting tooltipStyle;
 
-        BranchAppearance(String labelKey, int color, UiAtlas.Icon icon, ChatFormatting tooltipStyle) {
+        BranchAppearance(String labelKey, int color, UiIcon icon, ChatFormatting tooltipStyle) {
             this.labelKey = labelKey;
             this.color = color;
             this.icon = icon;
@@ -137,7 +128,7 @@ final class ScenarioPageBuilder {
                                         BiConsumer<String, String> locate) {
         CatalogTableDto structure = snapshot.structure();
         var choice = snapshot.choice();
-        ScenarioParams params = snapshot.choice().params();
+        ScenarioParams params = choice.params();
         List<Component> notes = snapshot.notes();
         Set<String> disabled = Set.copyOf(choice.disabledMods());
         var input = options.controls().resolve(choice.conditions(), choice.disabledMods(), params).orElseThrow();
@@ -158,61 +149,60 @@ final class ScenarioPageBuilder {
             content.add(new UiNode.Gap(6));
         }
 
-        for (var environment : Environment.values()) {
-            if (environment == Environment.NATURAL && !options.naturalEnvironment()) continue;
-            boolean selected = choice.environment() == environment;
-            var label = text(switch (environment) {
-                case ALL -> "environment.all";
-                case SPECIFIC -> "environment.specific";
-                case NATURAL -> "environment.natural";
-            });
-            boolean conflict = environment == Environment.NATURAL
-                    && options.locationConflict(enabledSet, disabled, environment);
-            var tip = environment == Environment.NATURAL
-                    ? List.<Component>of(text(conflict ? "scope.location_conflict" : "environment.natural_hint")) : List.<Component>of();
-            UiAction action = selected || conflict ? null : () -> selectEnvironment.accept(environment);
-            content.add(new UiNode.Row(6, UiNode.NO_PARENT,
-                    new UiNode.InlineIcon(UiAtlas.icon(selected ? UiAtlas.Icon.ENABLED : UiAtlas.Icon.DISABLED), tip, null, action),
-                    label, conflict ? UiTextScheme.PARCHMENT.hint() : UiTextScheme.PARCHMENT.body(), List.of(), tip, null, action));
-        }
-        content.add(new UiNode.Gap(6));
-
-        var rows = ScenarioControlsView.rows(options);
         boolean hasMods = !options.controls().mods().isEmpty();
         boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.conditions(), disabled, choice.environment());
         List<UiNode.InlineIcon> resetIcons = hasCustom ? List.of(
                 new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.RESET),
                         List.of(text(hasMods ? "scope.reset_default" : "conditions.clear").withStyle(TooltipBuilder.BODY)),
                         null, clearConditions::run)) : List.of();
-        boolean firstMod = true;
-        for (var row : rows) {
-            if (row.condition() == null && row.base()) {
-                content.add(sectionHeading(Heading.SECTION_NEUTRAL, row.title(), resetIcons, List.of()));
-                resetIcons = List.of();
-                continue;
-            }
-            if (row.condition() == null && firstMod) {
-                if (!content.isEmpty() && !(content.getLast() instanceof UiNode.Gap)) {
-                    content.add(new UiNode.Gap(4));
+
+        if (ScenarioControlsView.hasEnvironmentSelector(options)) {
+            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("environment.heading"), resetIcons,
+                    List.of(text("environment.heading_hint").withStyle(TooltipBuilder.LABEL))));
+            resetIcons = List.of();
+            Component naturalPlace = ScenarioLabel.naturalLocationLabel(options, true);
+            for (Environment environment : ScenarioControlsView.environmentOrder(options)) {
+                boolean selected = choice.environment() == environment;
+                int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
+                MutableComponent label = text(switch (environment) {
+                    case NATURAL -> "environment.natural";
+                    case ALL -> "environment.all";
+                    case SPECIFIC -> "environment.specific";
+                }).withStyle(style -> style.withColor(color));
+                if (environment == Environment.NATURAL && naturalPlace != null) {
+                    appendSuffix(label, naturalPlace, selected ? UiTextScheme.PARCHMENT.body() : UiTextScheme.PARCHMENT.label());
                 }
-                content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), resetIcons,
-                        List.of(text("scope.computation_only").withStyle(TooltipBuilder.LABEL))));
-                resetIcons = List.of();
-                firstMod = false;
+                List<Component> tip = ScenarioControlsView.environmentTooltip(options, environment);
+                UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
+                UiAction action = selected ? null : () -> selectEnvironment.accept(environment);
+                content.add(new UiNode.Row(6, UiNode.NO_PARENT,
+                        new UiNode.InlineIcon(icon, tip, null, action),
+                        label, color, List.of(), tip, null, action));
             }
-            boolean active = row.active(disabled);
-            boolean conflict = row.conflicts(options, choice.conditions(), disabled, choice.environment());
-            UiAtlas.Icon rowIcon = conflict ? UiAtlas.Icon.DISABLED : row.icon(choice.conditions(), disabled);
-            var tip = row.tooltip(choice.conditions(), disabled, conflict);
-            UiAction action = conflict ? null : row.condition() == null ? () -> toggleMod.accept(row.source())
-                    : active ? () -> toggleCondition.accept(row.condition().id()) : null;
-            content.add(new UiNode.Row(row.condition() == null ? 6 : 12, UiNode.NO_PARENT,
-                    rowIcon == null ? null : new UiNode.InlineIcon(UiAtlas.icon(rowIcon), tip, null, action),
-                    row.styledLabel(choice.conditions(), disabled, conflict),
-                    conflict ? UiTextScheme.PARCHMENT.hint() : row.nameColor(choice.conditions(), disabled),
-                    List.of(), tip, null, action));
+            Component envCaption = ScenarioControlsView.environmentCaption(
+                    options, choice.conditions(), disabled, choice.environment(), naturalPlace == null);
+            content.add(new UiNode.Row(10, UiNode.NO_PARENT, envCaption, UiTextScheme.PARCHMENT.label(),
+                    List.of(), ScenarioControlsView.environmentTooltip(options, choice.environment()), null, null));
+            content.add(new UiNode.Gap(6));
         }
-        if (!rows.isEmpty()) content.add(new UiNode.Gap(6));
+
+        List<Row> rows = ScenarioControlsView.rows(options);
+        List<Row> baseConditionRows = rows.stream()
+                .filter(row -> row.base() && row.condition() != null
+                        && ScenarioControlsView.isConditionVisible(row.condition(), choice.conditions(), choice.environment()))
+                .toList();
+        if (!baseConditionRows.isEmpty()) {
+            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("scope.table"), resetIcons, List.of()));
+            resetIcons = List.of();
+            for (Row row : baseConditionRows) {
+                appendControlConditionRow(content, row, options, choice.conditions(), disabled,
+                        choice.environment(), 6, toggleCondition);
+            }
+            content.add(new UiNode.Gap(6));
+        }
+
+        resetIcons = appendModIntegrationSection(content, snapshot, options, rows, disabled, resetIcons,
+                toggleCondition, toggleMod);
 
         Map<GroupKey, GroupEntry> groups = new LinkedHashMap<>();
         for (ScenarioBranch branch : structure.branches()) {
@@ -232,8 +222,8 @@ final class ScenarioPageBuilder {
         }
 
         if (groups.isEmpty()) {
-            if (structure.modifierNotices().isEmpty()) {
-                content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.branches"), List.of(), List.of()));
+            if (structure.modifierNotices().isEmpty() && !hasMods) {
+                content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.branches"), resetIcons, List.of()));
                 content.add(new UiNode.Gap(4));
                 content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                         new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.ENABLED), List.of(), null, null),
@@ -284,8 +274,125 @@ final class ScenarioPageBuilder {
                     excluded, toggleCondition, locate);
         }
 
-        appendModifierSection(content, snapshot, structure, enabledSet, params, toggleCondition);
         return List.copyOf(content);
+    }
+
+    private static List<UiNode.InlineIcon> appendModIntegrationSection(List<UiNode> content,
+                                                                       ScenarioTableSnapshot snapshot,
+                                                                       SimulationOptions options,
+                                                                       List<Row> rows,
+                                                                       Set<String> disabled,
+                                                                       List<UiNode.InlineIcon> resetIcons,
+                                                                       Consumer<String> toggleCondition,
+                                                                       Consumer<String> toggleMod) {
+        CatalogTableDto structure = snapshot.structure();
+        var choice = snapshot.choice();
+        Map<String, Component> controlMods = options.controls().mods();
+        Set<ResourceLocation> excludedBaseline = ScenarioControlsView.collectBaselineExcludedRules(snapshot.measurement());
+        Map<String, ModSummary> modSummaries = ScenarioControlsView.summarizeModifiers(
+                structure.modifierNotices(), excludedBaseline, controlMods);
+
+        List<ModSummary> noticeOnlyMods = modSummaries.values().stream()
+                .filter(summary -> !controlMods.containsKey(summary.modId()))
+                .toList();
+        if (controlMods.isEmpty() && noticeOnlyMods.isEmpty()) {
+            return resetIcons;
+        }
+
+        if (!content.isEmpty() && !(content.getLast() instanceof UiNode.Gap)) {
+            content.add(new UiNode.Gap(6));
+        }
+        content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), resetIcons,
+                List.of(text("scope.heading_hint").withStyle(TooltipBuilder.LABEL),
+                        text("scope.computation_only").withStyle(TooltipBuilder.HINT))));
+
+        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        Map<String, List<Row>> conditionsByMod = new LinkedHashMap<>();
+        for (Row row : rows) {
+            if (!row.base() && row.condition() != null
+                    && ScenarioControlsView.isConditionVisible(row.condition(), choice.conditions(), choice.environment())) {
+                conditionsByMod.computeIfAbsent(row.source(), ignored -> new ArrayList<>()).add(row);
+            }
+        }
+
+        for (var entry : controlMods.entrySet()) {
+            String modId = entry.getKey();
+            Component modName = entry.getValue();
+            ModSummary summary = modSummaries.get(modId);
+            boolean active = !disabled.contains(modId);
+            boolean conflict = options.modConflict(modId, choice.conditions(), disabled, choice.environment());
+            UiIcon icon = conflict ? UiAtlas.icon(UiAtlas.Icon.DISABLED)
+                    : active ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
+            UiAction action = conflict ? null : () -> toggleMod.accept(modId);
+            int nameColor = conflict || !active ? UiTextScheme.PARCHMENT.hint() : UiTextScheme.PARCHMENT.title();
+
+            MutableComponent label = modName.copy().withStyle(style -> style.withColor(nameColor));
+            if (conflict) {
+                appendSuffix(label, text("scope.location_conflict_short"), UiTextScheme.PARCHMENT.hint());
+            } else if (!active) {
+                appendSuffix(label, text("scope.state_excluded"), UiTextScheme.PARCHMENT.hint());
+            } else if (summary != null && summary.hasExcludedBaseline()) {
+                appendSuffix(label, text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
+            } else if (summary != null) {
+                appendSuffix(label, summary.impactText(), UiTextScheme.PARCHMENT.label());
+            }
+
+            List<Component> tip = ScenarioControlsView.modToggleTooltip(modName, active, conflict, summary, advanced);
+            content.add(new UiNode.Row(6, UiNode.NO_PARENT,
+                    new UiNode.InlineIcon(icon, tip, null, action),
+                    label, nameColor, List.of(), tip, null, action));
+
+            if (active) {
+                List<Row> modConditions = conditionsByMod.getOrDefault(modId, List.of());
+                for (Row condRow : modConditions) {
+                    appendControlConditionRow(content, condRow, options, choice.conditions(), disabled,
+                            choice.environment(), 14, toggleCondition);
+                }
+            }
+        }
+
+        for (ModSummary noticeMod : noticeOnlyMods) {
+            MutableComponent label = noticeMod.displayName().copy()
+                    .withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.title()));
+            appendSuffix(label, noticeMod.impactText(),
+                    noticeMod.hasExcludedBaseline() ? JournalTextColors.PROB_PROBABILISTIC : UiTextScheme.PARCHMENT.label());
+            UiIcon icon = noticeMod.hasExcludedBaseline()
+                    ? UiAtlas.icon(UiAtlas.Icon.HELP) : UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE);
+            List<Component> tip = ScenarioControlsView.modNoticeTooltip(noticeMod, advanced);
+            content.add(new UiNode.Row(6, UiNode.NO_PARENT,
+                    new UiNode.InlineIcon(icon, tip, null, null),
+                    label, UiTextScheme.PARCHMENT.body(), List.of(), tip, null, null));
+        }
+
+        content.add(new UiNode.Gap(6));
+        return List.of();
+    }
+
+    private static void appendSuffix(MutableComponent target, Component badge, int badgeColor) {
+        target.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
+                .append(badge.copy().withStyle(style -> style.withColor(badgeColor)));
+    }
+
+    private static void appendControlConditionRow(List<UiNode> content,
+                                                  Row row,
+                                                  SimulationOptions options,
+                                                  List<String> enabledConditions,
+                                                  Set<String> disabled,
+                                                  Environment environment,
+                                                  int indent,
+                                                  Consumer<String> toggleCondition) {
+        ConditionOption condition = row.condition();
+        if (condition == null) return;
+        boolean active = row.active(disabled);
+        boolean conflict = row.conflicts(options, enabledConditions, disabled, environment);
+        UiIcon icon = row.displayIcon(enabledConditions, disabled, conflict);
+        List<Component> tip = row.tooltip(enabledConditions, disabled, conflict);
+        UiAction action = conflict || !active ? null : () -> toggleCondition.accept(condition.id());
+        content.add(new UiNode.Row(indent, UiNode.NO_PARENT,
+                icon == null ? null : new UiNode.InlineIcon(icon, tip, null, action),
+                row.styledLabel(enabledConditions, disabled, conflict),
+                conflict ? UiTextScheme.PARCHMENT.hint() : row.nameColor(enabledConditions, disabled),
+                List.of(), tip, null, action));
     }
 
     private static List<LootConditionInfo> visibleBranchConditions(List<LootConditionInfo> raw) {
@@ -312,118 +419,6 @@ final class ScenarioPageBuilder {
         }
         String fidelity = condition.metadata().getOrDefault(LootConditionHandlers.FIDELITY_METADATA_KEY, "");
         return "disp:" + condition.description().getString() + "|" + fidelity;
-    }
-
-    private static boolean isPreviousDropHidden(LootConditionInfo condition,
-                                                CatalogTableDto structure,
-                                                ScenarioTableSnapshot snapshot) {
-        String previousDrop = condition.metadata().get("previous_drop_item");
-        if (previousDrop == null) {
-            return false;
-        }
-        return structure.items().stream().noneMatch(item ->
-                item.id().toString().equals(previousDrop)
-                        && snapshot.target("item", item.signature().toStoredKey()).visible());
-    }
-
-    private static void appendModifierSection(List<UiNode> content,
-                                              ScenarioTableSnapshot snapshot,
-                                              CatalogTableDto structure,
-                                              Set<String> enabledSet,
-                                              ScenarioParams params,
-                                              Consumer<String> toggleCondition) {
-        var modifiers = structure.modifierNotices();
-        if (modifiers.isEmpty()) {
-            return;
-        }
-        if (!content.isEmpty() && !(content.getLast() instanceof UiNode.Gap)) {
-            content.add(new UiNode.Gap(6));
-        }
-        content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("modifiers.heading"), List.of(),
-                List.of(text("modifiers.heading_hint").withStyle(TooltipBuilder.LABEL))));
-        Map<ModifierMergeKey, MergedModifier> merged = new LinkedHashMap<>();
-        for (var notice : modifiers.notices()) {
-            List<LootConditionInfo> visibleConditions = visibleBranchConditions(notice.conditions());
-            List<String> conditionKeys = visibleConditions.stream()
-                    .map(condition -> isPreviousDropHidden(condition, structure, snapshot)
-                            ? "hidden_previous_loot"
-                            : conditionDisplayKey(condition))
-                    .toList();
-            ModifierMergeKey key = new ModifierMergeKey(
-                    notice.source().getString(), notice.impact(), notice.worldDependent(), conditionKeys);
-            MergedModifier entry = merged.computeIfAbsent(key, ignored -> new MergedModifier(
-                    notice, visibleConditions, new LinkedHashSet<>()));
-            entry.diagnostics().add(new ModifierDiagnostic(notice.id(), notice.diagnostic()));
-        }
-        for (MergedModifier entry : merged.values()) {
-            ModifierNotice notice = entry.primary();
-            List<LootConditionInfo> visibleConditions = entry.visibleConditions();
-            content.add(new UiNode.Gap(2));
-            int parent = content.size();
-            Component baseImpact = text(switch (notice.impact()) {
-                case ADD -> "modifiers.add";
-                case REMOVE -> "modifiers.remove";
-                case REPLACE -> "modifiers.replace";
-                case MAY_CHANGE -> "modifiers.may_change";
-            }, notice.source());
-            MutableComponent impact = baseImpact.copy();
-            boolean excluded = snapshot.choice().disabledMods().contains(notice.id().getNamespace());
-            if (excluded) {
-                impact.append(" · ").append(text("scope.excluded_card"));
-            }
-            if (notice.worldDependent() && visibleConditions.isEmpty()) {
-                impact.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
-                        .append(text("modifiers.world_fact").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.label())));
-            }
-            List<Component> tip = buildModifierRowTooltip(entry, baseImpact);
-            content.add(new UiNode.Row(6, UiNode.NO_PARENT, impact, UiTextScheme.PARCHMENT.body(),
-                    List.of(), tip, null, null));
-            for (var condition : visibleConditions) {
-                if (isPreviousDropHidden(condition, structure, snapshot)) {
-                    List<Component> hiddenTip = List.of(text("modifiers.previous_loot_hint").withStyle(TooltipBuilder.LABEL));
-                    content.add(new UiNode.Row(ITEM_INDENT, parent,
-                            new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HELP), hiddenTip, null, null),
-                            text("modifiers.previous_loot"), UiTextScheme.PARCHMENT.label(),
-                            List.of(), hiddenTip, null, null));
-                    continue;
-                }
-                addScenarioCondition(content, condition, enabledSet, params, ITEM_INDENT, parent, null,
-                        excluded ? null : toggleCondition);
-            }
-        }
-        if (modifiers.omitted() > 0) {
-            content.add(new UiNode.Gap(2));
-            content.add(new UiNode.Row(6, UiNode.NO_PARENT, text("modifiers.omitted", modifiers.omitted()),
-                    UiTextScheme.PARCHMENT.label(), List.of(), List.of(), null, null));
-        }
-    }
-
-    private static List<Component> buildModifierRowTooltip(MergedModifier entry, Component baseImpact) {
-        List<Component> tip = new ArrayList<>();
-        tip.add(baseImpact.copy().withStyle(TooltipBuilder.BODY));
-        if (entry.primary().worldDependent()) {
-            tip.add(text("modifiers.world_fact_hint").withStyle(TooltipBuilder.LABEL));
-        }
-        if (JournalTooltipSpec.showAdvancedIds()) {
-            for (ModifierDiagnostic diag : entry.diagnostics()) {
-                MutableComponent line = Component.literal(diag.id().toString()).withStyle(TooltipBuilder.HINT);
-                if (!diag.diagnostic().isBlank()) {
-                    line.append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                            .append(diagnosticLabel(diag.diagnostic()).copy().withStyle(TooltipBuilder.HINT));
-                }
-                tip.add(line);
-            }
-        }
-        return List.copyOf(tip);
-    }
-
-    private static Component diagnosticLabel(String diagnostic) {
-        return switch (diagnostic) {
-            case "declarative" -> text("modifiers.diagnostic.declarative");
-            case "built_in" -> text("modifiers.diagnostic.built_in");
-            case "compiled", "bytecode" -> text("modifiers.diagnostic.compiled");
-            default -> text("modifiers.diagnostic.other", diagnostic);
-        };
     }
 
     private static void appendBucket(List<UiNode> content,
@@ -486,7 +481,7 @@ final class ScenarioPageBuilder {
             List<Component> immutableBranchTooltip = List.copyOf(branchTooltip);
 
             nodes.add(new UiNode.Row(4, UiNode.NO_PARENT,
-                    new UiNode.InlineIcon(UiAtlas.icon(appearance.icon), immutableBranchTooltip, status, null),
+                    new UiNode.InlineIcon(appearance.icon, immutableBranchTooltip, status, null),
                     title, UiTextScheme.PARCHMENT.title(), List.of(), immutableBranchTooltip,
                     Heading.ENTRY, null));
 
@@ -737,7 +732,8 @@ final class ScenarioPageBuilder {
         Component titleText = ScenarioLabel.plainShortLabel(condition);
         Component fullDesc = ScenarioLabel.displayDescription(condition);
         if (!fullDesc.getString().equals(titleText.getString()) && !ProbabilityFormat.isGenericWrapper(condition)) {
-            tooltipLines.add(fullDesc.copy().withStyle(TooltipBuilder.BODY));
+            tooltipLines.addAll(ClientTooltipBridge.splitLines(
+                    fullDesc.copy().withStyle(TooltipBuilder.BODY), TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
         }
         if (JournalTooltipSpec.showAdvancedIds()) {
             tooltipLines.add(Component.literal(condition.conditionType().toString()).withStyle(TooltipBuilder.HINT));
@@ -807,7 +803,7 @@ final class ScenarioPageBuilder {
             case SECTION_AVAILABLE -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.ENABLED), tooltip, null, null);
             case SECTION_BLOCKED -> new UiNode.InlineIcon(UiAtlas.STATUS_BLOCKED, tooltip, null, null);
             case SECTION_UNCERTAIN -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HELP), tooltip, null, null);
-            case SECTION_EXCLUDED -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.DISABLED), tooltip, null, null);
+            case SECTION_EXCLUDED -> new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), tooltip, null, null);
             case SECTION_NEUTRAL, SECTION_MODIFIERS, ENTRY -> null;
         };
         int color = switch (kind) {

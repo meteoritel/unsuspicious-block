@@ -440,12 +440,12 @@ public final class ScenarioSession {
         }
     }
 
-    /** 选择概率计算的环境口径。 */
+    /** 选择概率计算的地点模式；切至自然生成地或全部地点时清除手选地点条件。 */
     public void selectEnvironment(ResourceLocation table, Environment environment) {
         var current = selection(table);
         if (current == null || current.environment() == environment) return;
         List<String> conditions = current.conditions();
-        if (environment == Environment.ALL) {
+        if (environment != Environment.SPECIFIC) {
             var scoped = signedOptions(table).conditions().stream().filter(ConditionOption::location)
                     .map(ConditionOption::id).collect(Collectors.toSet());
             conditions = conditions.stream().filter(id -> !scoped.contains(id)).toList();

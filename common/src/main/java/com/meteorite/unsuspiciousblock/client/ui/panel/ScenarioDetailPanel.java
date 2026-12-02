@@ -198,9 +198,6 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private static int findModifiersOffset(UiDocumentView view) {
         int foundScreenY = findHeadingScreenY(view.layoutNodes(), ScenarioSession.text("scope.heading").getString());
         if (foundScreenY < 0) {
-            foundScreenY = findHeadingScreenY(view.layoutNodes(), ScenarioSession.text("modifiers.heading").getString());
-        }
-        if (foundScreenY < 0) {
             return -1;
         }
         int contentY = foundScreenY - view.bounds().y() + view.offset();

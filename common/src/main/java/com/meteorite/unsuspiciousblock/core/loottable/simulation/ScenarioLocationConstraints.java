@@ -51,6 +51,28 @@ public final class ScenarioLocationConstraints {
         return !natural.isEmpty();
     }
 
+    /** 返回自然生成预设绑定的维度 ID 列表（去重且保序）。 */
+    public List<ResourceLocation> naturalDimensions() {
+        Set<ResourceLocation> dimensions = new LinkedHashSet<>();
+        for (var test : natural) {
+            if (!test.read().biome()) {
+                dimensions.addAll(test.matches());
+            }
+        }
+        return List.copyOf(dimensions);
+    }
+
+    /** 返回自然生成预设绑定的生物群系 ID 列表（去重且保序）。 */
+    public List<ResourceLocation> naturalBiomes() {
+        Set<ResourceLocation> biomes = new LinkedHashSet<>();
+        for (var test : natural) {
+            if (test.read().biome()) {
+                biomes.addAll(test.matches());
+            }
+        }
+        return List.copyOf(biomes);
+    }
+
     /** 在同一地点读取上求允许集合的交集，再移除所有明确排除的值。 */
     public boolean conflicts(ScenarioControls controls, Collection<String> enabled, Collection<String> disabledMods,
                              Environment environment) {

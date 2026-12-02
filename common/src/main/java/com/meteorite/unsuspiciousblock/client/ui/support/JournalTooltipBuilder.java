@@ -81,10 +81,14 @@ public final class JournalTooltipBuilder {
         }
 
         if (data.probability() != null) {
-            JournalProbability.appendSummary(spec, JournalProbability.Scope.ITEM, data.probability());
+            JournalProbability.appendValue(spec, JournalProbability.Scope.ITEM, data.probability());
         }
 
         boolean countSummarized = appendDropCountSummary(spec, data.acquisitionPaths());
+
+        if (data.probability() != null) {
+            JournalProbability.appendDetails(spec, data.probability());
+        }
 
         if (!data.declaredChances().isEmpty()) {
             spec.labelValue(KEY_PREFIX + "probability_trigger",

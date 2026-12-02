@@ -1,37 +1,49 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
-
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControlGroup;
 import com.meteorite.meteosuikit.api.control.UiListView;
 import com.meteorite.meteosuikit.api.control.UiOverlay;
 import com.meteorite.meteosuikit.api.control.UiWidgetRow;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.input.*;
+import com.meteorite.meteosuikit.api.input.UiAction;
+import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiInputContainer;
+import com.meteorite.meteosuikit.api.input.UiInputTarget;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
+import com.meteorite.meteosuikit.api.layout.UiFlowLayout;
 import com.meteorite.meteosuikit.api.layout.UiLinearLayout;
+import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.Row;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -41,7 +53,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -50,10 +64,17 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * 网格页顶栏打开的紧凑条件勾选浮层：允许玩家直接勾选想要组合测试的环境条件，
- * 并可一键同步自身状态、跳转参数配置或立即发起模拟计算。
+ * 网格页顶栏打开的分层条件与模组选择浮层：上方集中展示工具栏、计算地点与实时说明、独立模组开关条，
+ * 下方滚动列表按地点模式专注呈现原表与当前计入模组的可调条件。
  */
 final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInputContainer {
+    private static final int OVERLAY_MAX_WIDTH = 316;
+    private static final int LIST_ROW_HEIGHT = 22;
+    private static final int ENV_ROW_HEIGHT = 16;
+    private static final int MOD_CHIP_HEIGHT = 16;
+    private static final int MOD_CHIP_GAP = 4;
+    private static final int MOD_CHIP_MIN_WIDTH = 46;
+
     private final JournalOverlays owner;
     private final ResourceLocation table;
     private final SimulationOptions options;
@@ -64,10 +85,14 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private final Set<String> draftConditions = new LinkedHashSet<>();
     private final Set<String> disabledMods = new LinkedHashSet<>();
     private Environment draftEnvironment;
+    private final boolean hasMods;
     private final boolean showEnvironmentSelector;
     private final Map<Environment, UiControl> environmentButtons = new EnumMap<>(Environment.class);
     private final UiWidgetRow environmentRow = new UiWidgetRow(4, UiWidgetRow.Alignment.START);
-    private final List<Row> rows;
+    private final UiControlGroup modControls = new UiControlGroup();
+    private final Map<String, UiControl> modButtons = new LinkedHashMap<>();
+    private final Map<String, ModSummary> modSummaries;
+    private List<Row> rows = List.of();
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private final UiListView<Row> list;
     private final UiChildren<UiControl> actions = new UiChildren<>();
@@ -78,6 +103,10 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private final UiWidgetRow confirmationRow = new UiWidgetRow(4, UiWidgetRow.Alignment.START);
     private final UiLayer layer;
     private UiRect bounds = new UiRect(0, 0, 1, 1);
+    private UiRect statusPillBounds = new UiRect(0, 0, 0, 0);
+    private UiRect envCaptionBounds = new UiRect(0, 0, 0, 0);
+    private int envBarTop;
+    private int modBarTop;
 
     ScenarioConditionOverlay(JournalOverlays owner, ResourceLocation table, SimulationOptions options,
                              List<String> currentConditions, ScenarioParams params) {
@@ -87,62 +116,28 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         this.params = params;
         session = JournalClientConnection.scenario();
         baseDraft = session.draft(table, currentConditions, params);
-        this.draftConditions.addAll(currentConditions);
+        draftConditions.addAll(currentConditions);
         disabledMods.addAll(baseDraft.input().disabledMods());
         draftEnvironment = baseDraft.input().environment();
-        showEnvironmentSelector = options.naturalEnvironment()
-                || options.conditions().stream().anyMatch(ConditionOption::location);
-        rows = ScenarioControlsView.rows(options);
+        hasMods = !options.controls().mods().isEmpty();
+        showEnvironmentSelector = ScenarioControlsView.hasEnvironmentSelector(options);
+        if (draftEnvironment != Environment.SPECIFIC
+                && ScenarioControlsView.hasSelectedLocationCondition(options, draftConditions, disabledMods)) {
+            draftEnvironment = Environment.SPECIFIC;
+        }
+        modSummaries = buildModSummaries();
+        modControls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT);
 
-        boolean hasMods = !options.controls().mods().isEmpty();
         Font font = Minecraft.getInstance().font;
-        list = new UiListView<>(() -> UnsuspiciousUiTheme.PARCHMENT,
-                (graphics, rowFont, option, index, row, selected, hovered, focused) -> {
-                    boolean heading = option.condition() == null;
-                    boolean active = option.active(disabledMods);
-                    boolean conflict = conflicts(option);
-                    int muted = UiTextScheme.PARCHMENT.hint();
-                    if (heading) {
-                        if (index > 0) {
-                            graphics.fill(row.x() + 2, row.y(), row.right() - 2, row.y() + 1, JournalPalette.SEPARATOR);
-                        }
-                        int bg = active ? JournalPalette.CARD_SUBTLE_LIGHT : JournalPalette.CARD_MUTED_HOVER;
-                        graphics.fill(row.x() + 1, row.y() + 1, row.right() - 1, row.bottom() - 1, bg);
-                    } else {
-                        int guideX = row.x() + 8;
-                        int midY = row.y() + row.height() / 2;
-                        graphics.fill(guideX, row.y(), guideX + 1, option.lastInGroup() ? midY + 1 : row.bottom(),
-                                JournalPalette.SEPARATOR);
-                        graphics.fill(guideX, midY, guideX + 5, midY + 1, JournalPalette.SEPARATOR);
-                    }
-                    int indent = heading ? 5 : 15;
-                    UiAtlas.Icon icon = conflict ? UiAtlas.Icon.DISABLED : option.icon(draftConditions, disabledMods);
-                    int textX = row.x() + indent;
-                    if (icon != null) {
-                        UiAtlas.icon(icon).render(graphics, textX, row.y() + (row.height() - UiAtlas.ICON_SIZE) / 2);
-                        textX += UiAtlas.ICON_SIZE + 4;
-                    }
-                    Component badge = conflict ? ScenarioSession.text("scope.location_conflict_short")
-                            : option.statusBadge(draftConditions, disabledMods);
-                    int badgeReserve = 0;
-                    int textY = row.y() + (row.height() - rowFont.lineHeight) / 2;
-                    if (badge != null) {
-                        int badgeWidth = rowFont.width(badge);
-                        badgeReserve = badgeWidth + 10;
-                        graphics.drawString(rowFont, badge, row.right() - 6 - badgeWidth, textY,
-                                conflict ? muted : option.statusColor(draftConditions, disabledMods), false);
-                    }
-                    int maxNameWidth = Math.max(0, row.right() - 6 - badgeReserve - textX);
-                    String clipped = rowFont.plainSubstrByWidth(option.title().getString(), maxNameWidth);
-                    graphics.drawString(rowFont, clipped, textX, textY,
-                            conflict ? muted : option.nameColor(draftConditions, disabledMods), false);
-                });
-        list.setItems(rows).setRowHeight(22);
+        list = new UiListView<>(() -> UnsuspiciousUiTheme.PARCHMENT, this::renderConditionRow);
+        list.setRowHeight(LIST_ROW_HEIGHT);
+        list.setSelectionMarkerVisible(false);
         list.setEmptyMessage(Component.empty());
         list.setActivateOnSingleClick(true);
         list.setOnActivate(this::toggle);
+        refreshConditionRows();
 
-        probe = button(font, ScenarioSession.text("probe.short"), UiAtlas.Icon.BIOME, () -> {
+        probe = button(font, ScenarioSession.text("probe.short"), UiAtlas.SYNC_PLAYER, () -> {
             var applied = session.applyDraft(draft());
             if (!applied.applied()) {
                 error = applied.error();
@@ -151,22 +146,22 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             session.requestPlayerProbe(table);
             owner.close();
         });
-        paramsButton = button(font, ScenarioSession.text("params.short"), UiAtlas.Icon.PARAMS, () ->
+        paramsButton = button(font, ScenarioSession.text("params.short"), UiAtlas.icon(UiAtlas.Icon.PARAMS), () ->
                 owner.open(new ScenarioParamsOverlay(owner, options, draft())));
-        clear = button(font, ScenarioSession.text(hasMods ? "scope.reset_default" : "conditions.clear"), null, () -> {
-            draftConditions.clear();
-            disabledMods.clear();
-            draftEnvironment = options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL;
-            error = null;
-            syncEnvironmentButtons();
-        });
+        clear = button(font, ScenarioSession.text(hasMods ? "scope.reset_default" : "conditions.clear"),
+                UiAtlas.icon(UiAtlas.Icon.RESET), () -> {
+                    draftConditions.clear();
+                    disabledMods.clear();
+                    draftEnvironment = options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL;
+                    error = null;
+                    refreshConditionRows();
+                    syncEnvironmentButtons();
+                });
+
         if (showEnvironmentSelector) {
-            List<Environment> order = options.naturalEnvironment()
-                    ? List.of(Environment.NATURAL, Environment.ALL, Environment.SPECIFIC)
-                    : List.of(Environment.ALL, Environment.SPECIFIC);
-            for (Environment environment : order) {
+            for (Environment environment : ScenarioControlsView.environmentOrder(options)) {
                 Component label = ScenarioSession.text(switch (environment) {
-                    case NATURAL -> "environment.natural_short";
+                    case NATURAL -> "environment.natural";
                     case ALL -> "environment.all";
                     case SPECIFIC -> "environment.specific";
                 });
@@ -177,81 +172,160 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             }
             syncEnvironmentButtons();
         }
+
         var calculateButton = button(font, ScenarioSession.text("params.apply_calculate"), null,
                 () -> submitDraft(session::applyDraftAndSimulate));
         calculateButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
         applyOnlyButton = button(font, ScenarioSession.text("params.apply_only"), null,
                 () -> submitDraft(session::applyDraft));
         var cancelButton = button(font, Component.translatable("gui.cancel"), null, owner::close);
-        List<UiControl> confirmationActions = List.of(calculateButton, applyOnlyButton, cancelButton);
-        for (UiControl action : confirmationActions) {
+        for (UiControl action : List.of(calculateButton, applyOnlyButton, cancelButton)) {
             actions.remove(action);
             confirmationRow.add(action, UiLinearLayout.Child.remain());
         }
 
-        children.add(list);
         children.add(actions);
         if (showEnvironmentSelector) children.add(environmentRow);
+        if (hasMods) children.add(modControls);
+        children.add(list);
         children.add(confirmationRow);
         layer = new UiOverlay(this).layer(() -> new UiRect(0, 0, owner.width(), owner.height()), 0x88000000,
                 (graphics, rowFont, pointer, depth) -> render(graphics, rowFont, pointer));
     }
 
-    private UiControl button(Font font, Component label, @Nullable UiAtlas.Icon icon, UiAction action) {
+    private Map<String, ModSummary> buildModSummaries() {
+        CatalogTableDto structure = session.table(table);
+        if (structure == null) {
+            return Map.of();
+        }
+        ScenarioTableSnapshot current = session.snapshot(table);
+        Set<ResourceLocation> excludedRules = ScenarioControlsView.collectBaselineExcludedRules(
+                current == null ? null : current.measurement());
+        return ScenarioControlsView.summarizeModifiers(
+                structure.modifierNotices(), excludedRules, options.controls().mods());
+    }
+
+    private void renderConditionRow(GuiGraphics graphics, Font rowFont, Row option, int index, UiRect row,
+                                    boolean selected, boolean hovered, boolean focused) {
+        boolean heading = option.condition() == null;
+        boolean conflict = conflicts(option);
+        int muted = UiTextScheme.PARCHMENT.hint();
+        int textY = row.y() + (row.height() - rowFont.lineHeight) / 2;
+        if (heading) {
+            if (index > 0) {
+                graphics.fill(row.x() + 2, row.y(), row.right() - 2, row.y() + 1, JournalPalette.SEPARATOR);
+            }
+            graphics.fill(row.x() + 1, row.y() + 1, row.right() - 1, row.bottom() - 1, JournalPalette.CARD_SUBTLE_LIGHT);
+            String clipped = ScenarioLabel.clipWithEllipsis(rowFont, option.title().getString(), Math.max(0, row.width() - 14));
+            graphics.drawString(rowFont, clipped, row.x() + 7, textY, UiTextScheme.PARCHMENT.title(), false);
+            return;
+        }
+
+        boolean grouped = !rows.isEmpty() && rows.getFirst().condition() == null;
+        if (grouped) {
+            int guideX = row.x() + 8;
+            int midY = row.y() + row.height() / 2;
+            graphics.fill(guideX, row.y(), guideX + 1, option.lastInGroup() ? midY + 1 : row.bottom(),
+                    JournalPalette.SEPARATOR);
+            graphics.fill(guideX, midY, guideX + 5, midY + 1, JournalPalette.SEPARATOR);
+        }
+        int textX = row.x() + (grouped ? 15 : 6);
+        UiIcon icon = option.displayIcon(draftConditions, disabledMods, conflict);
+        if (icon != null) {
+            icon.render(graphics, textX, row.y() + (row.height() - UiAtlas.ICON_SIZE) / 2);
+            textX += UiAtlas.ICON_SIZE + 4;
+        }
+        Component badge = conflict ? ScenarioSession.text("scope.location_conflict_short")
+                : option.statusBadge(draftConditions, disabledMods);
+        int badgeReserve = 0;
+        if (badge != null) {
+            int badgeWidth = rowFont.width(badge);
+            badgeReserve = badgeWidth + 10;
+            graphics.drawString(rowFont, badge, row.right() - 6 - badgeWidth, textY,
+                    conflict ? muted : option.statusColor(draftConditions, disabledMods), false);
+        }
+        int maxNameWidth = Math.max(0, row.right() - 6 - badgeReserve - textX);
+        String clipped = ScenarioLabel.clipWithEllipsis(rowFont, option.title().getString(), maxNameWidth);
+        graphics.drawString(rowFont, clipped, textX, textY,
+                conflict ? muted : option.nameColor(draftConditions, disabledMods), false);
+    }
+
+    private UiControl button(Font font, Component label, @Nullable UiIcon icon, UiAction action) {
         UiControl button = new UiControl();
         button.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
         button.setFocusable(true);
-        button.configure(font, label, icon == null ? null : UiAtlas.icon(icon), List.of(), action);
+        button.configure(font, label, icon, List.of(), action);
         button.setAccessibleName(label);
         actions.add(button);
         return button;
     }
 
+    private void refreshConditionRows() {
+        rows = ScenarioControlsView.activeConditionRows(options, draftConditions, disabledMods, draftEnvironment);
+        list.setItems(rows);
+        if (!list.focusState().isVisible()) {
+            list.setSelectedIndex(-1);
+        }
+    }
+
     private void selectDraftEnvironment(Environment environment) {
-        if (draftEnvironment == environment || environmentConflict(environment)) return;
+        if (draftEnvironment == environment) return;
         draftEnvironment = environment;
-        if (environment == Environment.ALL) {
+        if (environment != Environment.SPECIFIC) {
             Set<String> locationIds = options.conditions().stream().filter(ConditionOption::location)
                     .map(ConditionOption::id).collect(Collectors.toSet());
             draftConditions.removeAll(locationIds);
         }
         error = null;
+        refreshConditionRows();
         syncEnvironmentButtons();
     }
 
     private void syncEnvironmentButtons() {
         environmentButtons.forEach((environment, control) -> {
-            control.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT,
-                    environment == draftEnvironment ? UiControlRole.PRIMARY : UiControlRole.SECONDARY);
-            control.setEnabled(!environmentConflict(environment));
+            control.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
+            control.setSelected(environment == draftEnvironment);
+            control.setEnabled(true);
         });
     }
 
-    private boolean environmentConflict(Environment environment) {
-        return environment == Environment.NATURAL && options.locationConflict(draftConditions, disabledMods, environment);
+    private boolean modConflict(String modId) {
+        return options.modConflict(modId, draftConditions, disabledMods, draftEnvironment);
     }
 
     private boolean conflicts(Row row) {
         return row.conflicts(options, draftConditions, disabledMods, draftEnvironment);
     }
 
-    private void toggle(Row row) {
-        var condition = row.condition();
-        if (condition != null) {
-            if (!row.active(disabledMods)) return;
-            var next = options.cycleCondition(condition, draftConditions, disabledMods);
-            if (next == null) return;
-            draftConditions.clear();
-            draftConditions.addAll(next);
-            if (condition.location()) draftEnvironment = Environment.SPECIFIC;
-        } else {
-            if (row.base() || conflicts(row)) return;
-            if (!disabledMods.add(row.source())) {
-                disabledMods.remove(row.source());
-            }
+    private void toggleMod(String modId) {
+        if (modConflict(modId)) return;
+        if (!disabledMods.add(modId)) {
+            disabledMods.remove(modId);
         }
         error = null;
+        refreshConditionRows();
         syncEnvironmentButtons();
+    }
+
+    private void toggle(Row row) {
+        var condition = row.condition();
+        if (condition == null) {
+            if (!list.focusState().isVisible()) {
+                list.setSelectedIndex(-1);
+            }
+            return;
+        }
+        if (!row.active(disabledMods)) return;
+        var next = options.cycleCondition(condition, draftConditions, disabledMods);
+        if (next == null) return;
+        draftConditions.clear();
+        draftConditions.addAll(next);
+        if (condition.location()) draftEnvironment = Environment.SPECIFIC;
+        error = null;
+        syncEnvironmentButtons();
+        if (!list.focusState().isVisible()) {
+            list.setSelectedIndex(-1);
+        }
     }
 
     private ScenarioSession.Draft draft() {
@@ -267,38 +341,81 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         owner.close();
     }
 
+    private @Nullable ScenarioTableSnapshot draftSnapshot() {
+        return session.snapshot(table, new SimulationPreferenceStore.Selection(draft().input()));
+    }
+
+    private List<Component> buildStatusPillTooltip() {
+        ScenarioTableSnapshot presentation = draftSnapshot();
+        Status status = presentation == null ? Status.UNCOMPUTED : presentation.status();
+        ChatFormatting titleStyle = switch (status) {
+            case CACHED -> TooltipBuilder.POSITIVE;
+            case PENDING, QUERYING, RETRIEVING -> TooltipBuilder.TITLE;
+            case FAILED, QUERY_FAILED -> TooltipBuilder.NEGATIVE;
+            case UNCOMPUTED -> TooltipBuilder.BODY;
+        };
+        List<Component> tip = new ArrayList<>();
+        tip.add(ScenarioSession.text("results.status." + status.key()).copy().withStyle(titleStyle));
+        if (presentation != null && presentation.calculation() instanceof ScenarioSession.Failed(var reason)) {
+            tip.add(ScenarioSession.text("failure." + reason).copy().withStyle(TooltipBuilder.NEGATIVE));
+        } else {
+            tip.add(ScenarioSession.text(status == Status.CACHED ? "cached_hint" : status.key())
+                    .copy().withStyle(TooltipBuilder.LABEL));
+        }
+        if (status.canCalculate()) {
+            tip.add(ScenarioSession.text("results.status.recalculate_hint").copy().withStyle(TooltipBuilder.HINT));
+        }
+        return List.copyOf(tip);
+    }
+
     private void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         ScenarioUi.renderPage(graphics, bounds);
-        boolean hasMods = !options.controls().mods().isEmpty();
         graphics.drawString(font, ScenarioSession.text(hasMods ? "scope.overlay_title" : "conditions.overlay_title"),
                 bounds.x() + 8, bounds.y() + 9, UiTextScheme.PARCHMENT.title(), false);
-        var selection = new SimulationPreferenceStore.Selection(draft().input());
-        ScenarioTableSnapshot presentation = session.snapshot(table, selection);
+
+        ScenarioTableSnapshot presentation = draftSnapshot();
         Status status = presentation == null ? Status.UNCOMPUTED : presentation.status();
         Component statusLabel = ScenarioSession.text("results.status." + status.key());
         int statusWidth = font.width(statusLabel);
         int pillWidth = statusWidth + 22;
-        JournalPalette.drawStatPill(graphics, bounds.right() - 8 - pillWidth, bounds.y() + 6, pillWidth, 14, false);
-        UiAtlas.statusBadge(status).render(graphics, bounds.right() - 22, bounds.y() + 7);
-        graphics.drawString(font, statusLabel, bounds.right() - 26 - statusWidth,
-                bounds.y() + 9, UiTextScheme.PARCHMENT.label(), false);
+        statusPillBounds = new UiRect(bounds.right() - 8 - pillWidth, bounds.y() + 6, pillWidth, 14);
+        JournalPalette.drawStatPill(graphics, statusPillBounds.x(), statusPillBounds.y(),
+                statusPillBounds.width(), statusPillBounds.height(), pointer.contains(statusPillBounds));
+        UiAtlas.statusBadge(status).render(graphics, statusPillBounds.right() - 14, statusPillBounds.y() + 1);
+        graphics.drawString(font, statusLabel, statusPillBounds.x() + 5,
+                statusPillBounds.y() + 3, statusPillColor(status), false);
+
         graphics.fill(bounds.x() + 8, bounds.y() + 23, bounds.right() - 8, bounds.y() + 24, JournalPalette.SEPARATOR);
-        int envOffset = showEnvironmentSelector ? 20 : 0;
-        if (hasMods && !rows.isEmpty()) {
-            Component note = ScenarioSession.text("scope.computation_only");
-            String clippedNote = font.plainSubstrByWidth(note.getString(), Math.max(0, bounds.width() - 16));
-            graphics.drawString(font, clippedNote, bounds.x() + 8, bounds.y() + 49 + envOffset, UiTextScheme.PARCHMENT.hint(), false);
+        for (UiControl action : actions) action.render(graphics, font, pointer);
+        if (showEnvironmentSelector) {
+            graphics.drawString(font, ScenarioSession.text("environment.bar_label"),
+                    bounds.x() + 8, envBarTop + (ENV_ROW_HEIGHT - font.lineHeight) / 2,
+                    UiTextScheme.PARCHMENT.label(), false);
+            environmentRow.render(graphics, font, pointer);
+            Component caption = ScenarioControlsView.environmentCaption(
+                    options, draftConditions, disabledMods, draftEnvironment, true);
+            String clippedCaption = ScenarioLabel.clipWithEllipsis(font, caption.getString(), envCaptionBounds.width());
+            graphics.drawString(font, clippedCaption, envCaptionBounds.x(), envCaptionBounds.y(),
+                    UiTextScheme.PARCHMENT.label(), false);
         }
+        if (hasMods) {
+            graphics.drawString(font, ScenarioSession.text("scope.bar_label"),
+                    bounds.x() + 8, modBarTop + (MOD_CHIP_HEIGHT - font.lineHeight) / 2,
+                    UiTextScheme.PARCHMENT.label(), false);
+            modControls.render(graphics, font, pointer);
+        }
+
         list.render(graphics, font, pointer);
         if (rows.isEmpty()) {
             JournalPalette.drawEmptyState(graphics, font, list.bounds(), new ItemStack(Items.COMPASS),
-                    ScenarioSession.text("conditions.overlay_empty"));
+                    emptyListMessage());
+        }
+        if (error != null) {
+            String clippedError = ScenarioLabel.clipWithEllipsis(font, error.getString(), Math.max(0, bounds.width() - 16));
+            graphics.drawString(font, clippedError, bounds.x() + 8,
+                    bounds.bottom() - 36 - font.lineHeight, UiTextScheme.PARCHMENT.negative(), false);
         }
         graphics.fill(bounds.x() + 8, bounds.bottom() - 35, bounds.right() - 8, bounds.bottom() - 34, JournalPalette.SEPARATOR);
-        if (error != null) graphics.drawString(font, font.plainSubstrByWidth(error.getString(),
-                Math.max(0, bounds.width() - 16)), bounds.x() + 8, bounds.bottom() - 40, UiTextScheme.PARCHMENT.negative(), false);
-        for (UiControl action : actions) action.render(graphics, font, pointer);
-        if (showEnvironmentSelector) environmentRow.render(graphics, font, pointer);
         confirmationRow.render(graphics, font, pointer);
         if (pointer.allowsTooltip() && pointer.hit() != null) {
             UiTooltipPresenter.render(graphics, font, pointer.hit(), UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(),
@@ -306,15 +423,52 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         }
     }
 
+    private int statusPillColor(Status status) {
+        return switch (status) {
+            case FAILED, QUERY_FAILED -> UiTextScheme.PARCHMENT.negative();
+            case CACHED -> UiTextScheme.PARCHMENT.positive();
+            default -> UiTextScheme.PARCHMENT.label();
+        };
+    }
+
+    private Component emptyListMessage() {
+        if (ScenarioControlsView.hasHiddenLocationConditions(options, disabledMods, draftEnvironment)) {
+            return ScenarioSession.text(draftEnvironment == Environment.NATURAL
+                    ? "environment.hidden_locations_natural" : "environment.hidden_locations_all");
+        }
+        if (!hasMods) {
+            return ScenarioSession.text("conditions.overlay_empty");
+        }
+        if (!disabledMods.isEmpty() && ScenarioControlsView.uniqueConditionCount(options) > 0) {
+            return ScenarioSession.text("scope.overlay_conditions_hidden");
+        }
+        return ScenarioSession.text("scope.overlay_no_conditions");
+    }
+
     @Override
     public @Nullable UiPointerHit hitTest(double x, double y) {
-        UiControl natural = environmentButtons.get(Environment.NATURAL);
-        if (natural != null && !natural.isEnabled() && natural.bounds().contains(x, y)) {
-            var hit = UiPointerHit.leaf(natural, x, y).withTextTooltip(List.of(
-                    ScenarioSession.text("environment.natural").copy().withStyle(TooltipBuilder.TITLE),
-                    ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.LABEL)
-            ), natural.bounds());
+        if (statusPillBounds.contains(x, y)) {
+            var hit = UiPointerHit.leaf(this, x, y).withTextTooltip(buildStatusPillTooltip(), statusPillBounds);
             return JournalRichTooltip.attachText(hit).within(this);
+        }
+        if (showEnvironmentSelector && envCaptionBounds.contains(x, y)) {
+            var hit = UiPointerHit.leaf(this, x, y).withTextTooltip(
+                    ScenarioControlsView.environmentTooltip(options, draftEnvironment), envCaptionBounds);
+            return JournalRichTooltip.attachText(hit).within(this);
+        }
+        if (hasMods) {
+            boolean advanced = JournalTooltipSpec.showAdvancedIds();
+            for (var entry : modButtons.entrySet()) {
+                UiControl control = entry.getValue();
+                if (!control.isEnabled() && control.bounds().contains(x, y)) {
+                    String modId = entry.getKey();
+                    Component modName = options.controls().mods().get(modId);
+                    var hit = UiPointerHit.leaf(control, x, y).withTextTooltip(
+                            ScenarioControlsView.modToggleTooltip(modName, !disabledMods.contains(modId), true,
+                                    modSummaries.get(modId), advanced), control.bounds());
+                    return JournalRichTooltip.attachText(hit).within(this);
+                }
+            }
         }
         UiPointerHit hit = children.hitTest(x, y);
         if (hit == null) {
@@ -323,8 +477,10 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         int index = hit.rowIndex(list);
         if (index >= 0 && index < rows.size()) {
             var row = rows.get(index);
-            List<Component> lines = row.tooltip(draftConditions, disabledMods, conflicts(row));
-            hit = hit.withTextTooltip(lines, list.bounds());
+            if (row.condition() != null) {
+                List<Component> lines = row.tooltip(draftConditions, disabledMods, conflicts(row));
+                hit = hit.withTextTooltip(lines, list.bounds());
+            }
         } else if (hit.owns(probe)) {
             hit = hit.withTextTooltip(List.of(
                     ScenarioSession.text("probe.button").copy().withStyle(TooltipBuilder.TITLE),
@@ -336,7 +492,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                     ScenarioSession.text("params.tooltip_open").copy().withStyle(TooltipBuilder.LABEL)
             ), paramsButton.bounds());
         } else if (hit.owns(clear)) {
-            boolean hasMods = !options.controls().mods().isEmpty();
             hit = hit.withTextTooltip(List.of(
                     ScenarioSession.text(hasMods ? "scope.reset_default_hint" : "conditions.clear_hint")
                             .copy().withStyle(TooltipBuilder.LABEL)
@@ -348,21 +503,9 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         } else if (showEnvironmentSelector) {
             for (var entry : environmentButtons.entrySet()) {
                 if (!hit.owns(entry.getValue())) continue;
-                var env = entry.getKey();
-                Component title = ScenarioSession.text(switch (env) {
-                    case NATURAL -> "environment.natural";
-                    case ALL -> "environment.all";
-                    case SPECIFIC -> "environment.specific";
-                });
-                Component hint = ScenarioSession.text(switch (env) {
-                    case NATURAL -> "environment.natural_hint";
-                    case ALL -> "environment.all_hint";
-                    case SPECIFIC -> "environment.specific_hint";
-                });
-                hit = hit.withTextTooltip(List.of(
-                        title.copy().withStyle(TooltipBuilder.TITLE),
-                        hint.copy().withStyle(TooltipBuilder.LABEL)
-                ), entry.getValue().bounds());
+                hit = hit.withTextTooltip(
+                        ScenarioControlsView.environmentTooltip(options, entry.getKey()),
+                        entry.getValue().bounds());
                 break;
             }
         }
@@ -381,24 +524,50 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
 
     @Override
     public void prepare(Font font) {
-        boolean empty = rows.isEmpty();
-        boolean hasMods = !options.controls().mods().isEmpty();
-        int envOffset = showEnvironmentSelector ? 20 : 0;
-        int width = Math.clamp(owner.width() - 20, 0, 316);
-        int baseHeight = (hasMods ? 108 : 96) + envOffset;
-        int desiredHeight = empty
-                ? 156 + envOffset
-                : Math.clamp(baseHeight + rows.size() * 22L + 10, 152, 270);
+        int width = Math.clamp(owner.width() - 20, 0, OVERLAY_MAX_WIDTH);
+        int innerWidth = Math.max(0, width - 16);
+        int sideLabelWidth = 0;
+        if (showEnvironmentSelector) {
+            sideLabelWidth = Math.max(sideLabelWidth, font.width(ScenarioSession.text("environment.bar_label")) + 6);
+        }
+        if (hasMods) {
+            sideLabelWidth = Math.max(sideLabelWidth, font.width(ScenarioSession.text("scope.bar_label")) + 6);
+        }
+        int envSectionHeight = showEnvironmentSelector ? ENV_ROW_HEIGHT + 3 + font.lineHeight + 5 : 0;
+
+        UiFlowLayout.Wrap modWrap = null;
+        if (hasMods) {
+            int modsAvailWidth = Math.max(MOD_CHIP_MIN_WIDTH, innerWidth - sideLabelWidth);
+            var modEntries = options.controls().mods().entrySet().stream().toList();
+            int[] chipWidths = new int[modEntries.size()];
+            for (int index = 0; index < modEntries.size(); index++) {
+                int nameWidth = font.width(modEntries.get(index).getValue());
+                chipWidths[index] = Math.clamp(UiAtlas.ICON_SIZE + 4 + nameWidth + 12, MOD_CHIP_MIN_WIDTH, modsAvailWidth);
+            }
+            modWrap = UiFlowLayout.wrap(chipWidths, modsAvailWidth, MOD_CHIP_GAP, MOD_CHIP_HEIGHT);
+        }
+        int modSectionHeight = modWrap == null ? 0 : modWrap.height() + 5;
+        int errorReserve = error != null ? font.lineHeight + 4 : 0;
+        int listOffsetFromTop = 49 + envSectionHeight + modSectionHeight;
+        int chromeHeight = listOffsetFromTop + 39 + errorReserve;
+        // 切换计算地点模式时不改变弹窗高度，避免模式按钮在鼠标下发生纵向跳动
+        int sizingRows = showEnvironmentSelector
+                ? Math.max(rows.size(), ScenarioControlsView.activeConditionRows(
+                        options, draftConditions, disabledMods, Environment.SPECIFIC).size())
+                : rows.size();
+        int desiredHeight = sizingRows == 0
+                ? chromeHeight + 68
+                : Math.clamp(chromeHeight + sizingRows * (long) LIST_ROW_HEIGHT + 6, 160, 276);
         int height = Math.clamp(owner.height() - 20, 0, desiredHeight);
         bounds = new UiRect((owner.width() - width) / 2, (owner.height() - height) / 2, width, height);
-        int innerWidth = Math.max(0, width - 16);
         int left = bounds.x() + 8;
 
-        clear.setVisible(!empty || showEnvironmentSelector);
+        boolean showClear = !rows.isEmpty() || showEnvironmentSelector || hasMods;
+        clear.setVisible(showClear);
         clear.setEnabled(ScenarioControlsView.hasCustomSelection(options, draftConditions, disabledMods, draftEnvironment));
 
         int utilY = bounds.y() + 27;
-        if (empty && !showEnvironmentSelector) {
+        if (!showClear) {
             int twoWidth = Math.max(0, (innerWidth - 4) / 2);
             probe.setBounds(left, utilY, twoWidth, 18);
             paramsButton.setBounds(left + twoWidth + 4, utilY, innerWidth - twoWidth - 4, 18);
@@ -409,13 +578,61 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             clear.setBounds(left + (utilWidth + 4) * 2, utilY, innerWidth - (utilWidth + 4) * 2, 18);
         }
 
+        int cursorY = utilY + 22;
         if (showEnvironmentSelector) {
-            environmentRow.setBounds(left, utilY + 22, innerWidth, 16);
+            envBarTop = cursorY;
+            int envWidth = Math.max(0, innerWidth - sideLabelWidth);
+            environmentRow.setBounds(left + sideLabelWidth, envBarTop, envWidth, ENV_ROW_HEIGHT);
+            envCaptionBounds = new UiRect(left + sideLabelWidth, envBarTop + ENV_ROW_HEIGHT + 3, envWidth, font.lineHeight);
+            cursorY += envSectionHeight;
+        } else {
+            envCaptionBounds = new UiRect(0, 0, 0, 0);
+        }
+        if (modWrap != null) {
+            modBarTop = cursorY;
+            syncModControls(font, left + sideLabelWidth, modBarTop, modWrap);
+            cursorY += modSectionHeight;
         }
 
-        int listTop = bounds.y() + (hasMods && !empty ? 61 : 49) + envOffset;
-        list.setBounds(left, listTop, innerWidth, Math.max(0, bounds.bottom() - 39 - listTop));
-
+        int listBottom = bounds.bottom() - 39 - errorReserve;
+        list.setBounds(left, cursorY, innerWidth, Math.max(0, listBottom - cursorY));
         confirmationRow.setBounds(left, bounds.bottom() - 28, innerWidth, 20);
+        updateStatusPillBounds(font);
+    }
+
+    private void updateStatusPillBounds(Font font) {
+        ScenarioTableSnapshot presentation = draftSnapshot();
+        Status status = presentation == null ? Status.UNCOMPUTED : presentation.status();
+        int pillWidth = font.width(ScenarioSession.text("results.status." + status.key())) + 22;
+        statusPillBounds = new UiRect(bounds.right() - 8 - pillWidth, bounds.y() + 6, pillWidth, 14);
+    }
+
+    private void syncModControls(Font font, int originX, int originY, UiFlowLayout.Wrap wrap) {
+        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        modControls.beginUpdate();
+        modButtons.clear();
+        int index = 0;
+        for (var entry : options.controls().mods().entrySet()) {
+            String modId = entry.getKey();
+            Component modName = entry.getValue();
+            boolean included = !disabledMods.contains(modId);
+            boolean conflict = modConflict(modId);
+            UiRect chipRect = wrap.bounds(index++);
+            UiControl control = modControls.obtain(modId);
+            control.setBounds(originX + chipRect.x(), originY + chipRect.y(), chipRect.width(), chipRect.height());
+            control.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
+            control.setSelected(included && !conflict);
+            control.setFocusable(true);
+            UiIcon icon = conflict ? UiAtlas.icon(UiAtlas.Icon.DISABLED)
+                    : included ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
+            int textColor = conflict || !included ? UiTextScheme.PARCHMENT.hint() : UiTextScheme.PARCHMENT.title();
+            List<Component> tooltip = ScenarioControlsView.modToggleTooltip(
+                    modName, included, conflict, modSummaries.get(modId), advanced);
+            control.configure(font, modName, textColor, icon, tooltip, () -> toggleMod(modId));
+            control.setAccessibleName(modName);
+            control.setEnabled(!conflict);
+            modButtons.put(modId, control);
+        }
+        modControls.endUpdate();
     }
 }

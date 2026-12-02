@@ -92,10 +92,20 @@ public final class JournalProbability {
         };
     }
 
-    /** 追加当前抽取口径与必要说明，表级黑盒规则明细由顶栏与「场景」页承载，物品级仅保留紧凑提示。 */
+    /** 追加当前抽取口径与必要说明，表级规则明细由顶栏与「场景」页承载，物品级仅保留单行简洁提示。 */
     public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability) {
-        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        appendValue(spec, scope, probability);
+        appendDetails(spec, probability);
+    }
+
+    /** 仅追加「产出概率：…」单行数值，便于调用方将数量等核心数值紧邻排布后再附说明。 */
+    public static void appendValue(JournalTooltipSpec.Builder spec, Scope scope, Probability probability) {
         spec.labelValue(scope.key, tooltipValue(probability));
+    }
+
+    /** 追加概率的必要简短附注（参考值原因、区间说明、未命中提示或 F3+H 诊断）。 */
+    public static void appendDetails(JournalTooltipSpec.Builder spec, Probability probability) {
+        boolean advanced = JournalTooltipSpec.showAdvancedIds();
         switch (probability) {
             case Probability.Exact ignored -> {
             }
@@ -109,8 +119,7 @@ public final class JournalProbability {
                     spec.line(intervalDescription(baseline.referenceReason()),
                             TooltipBuilder.CONDITION_PROBABILISTIC);
                 }
-                spec.line(text("probability_baseline_hint"), TooltipBuilder.HINT);
-                spec.line(playerReason(baseline.reason()), TooltipBuilder.HINT);
+                spec.line(baselineSummary(baseline.reason()), TooltipBuilder.HINT);
                 if (advanced && !baseline.excludedRules().isEmpty()) {
                     spec.line(text("probability_baseline_rules", baseline.excludedRules().stream()
                             .map(Object::toString).collect(Collectors.joining(", "))), TooltipBuilder.HINT);
@@ -131,6 +140,12 @@ public final class JournalProbability {
             case Probability.NeedsCondition ignored -> {
             }
         }
+    }
+
+    private static Component baselineSummary(UnknownReason reason) {
+        return reason == UnknownReason.WORLD_FACT
+                ? text("probability_baseline_world_fact")
+                : text("probability_baseline_hint");
     }
 
     private static String baselineNumeric(Probability.Baseline baseline) {
