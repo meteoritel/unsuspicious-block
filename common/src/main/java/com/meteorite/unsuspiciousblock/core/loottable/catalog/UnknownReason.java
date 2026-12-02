@@ -25,7 +25,11 @@ public enum UnknownReason {
     /** 已知随机路径只提供触发率上界。 */
     BOUNDED_TRIGGER,
     /** 当前签发的世界条件没有相容环境。 */
-    NO_REACHABLE_ENVIRONMENT;
+    NO_REACHABLE_ENVIRONMENT,
+    /** 同一场景的可达地点有不同的概率边界。 */
+    ENVIRONMENT_RANGE,
+    /** 已建模的装备路径仍取决于玩家状态或技能触发率。 */
+    PLAYER_STATE;
 
     private boolean isRandomCause() {
         return this == ENCHANTMENT_LEVELS || this == BOUNDED_TRIGGER;

@@ -146,20 +146,27 @@ final class LootProgramCompiler {
                 Gate gate = all(path.conditions());
                 if (!independentOuter) gate = outer.and(gate);
                 for (var test : path.parameters()) gate = gate.and(host.test(test, profile));
+                boolean requiresEquipment = false;
                 for (var note : path.notes().conditions()) {
                     if (!(note.semantics() instanceof Controlled)) continue;
+                    boolean equipment = EquipmentRequirement.from(note) != null;
+                    requiresEquipment |= equipment;
                     Boolean outcome = profile.conditionOutcome(note.identity());
                     if (Boolean.FALSE.equals(outcome)) {
                         gate = Gate.NEVER;
                         break;
                     }
-                    if (outcome == null) gate = gate.and(new Gate(1, UnknownReason.WORLD_FACT));
+                    if (outcome == null) {
+                        gate = gate.and(new Gate(1, equipment ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT));
+                    }
                 }
                 if (!independent) {
                     var trigger = switch (path.trigger()) {
                         case INDEPENDENT -> Gate.probability(path.chance());
-                        case UPPER_BOUND -> new Gate(path.chance(), UnknownReason.BOUNDED_TRIGGER);
-                        case WORLD_FACT -> new Gate(path.chance(), UnknownReason.WORLD_FACT);
+                        case UPPER_BOUND -> new Gate(path.chance(),
+                                requiresEquipment ? UnknownReason.PLAYER_STATE : UnknownReason.BOUNDED_TRIGGER);
+                        case WORLD_FACT -> new Gate(path.chance(),
+                                requiresEquipment ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT);
                     };
                     gate = gate.and(trigger);
                 }

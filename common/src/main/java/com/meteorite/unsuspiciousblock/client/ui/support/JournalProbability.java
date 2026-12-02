@@ -143,9 +143,11 @@ public final class JournalProbability {
     }
 
     private static Component baselineSummary(UnknownReason reason) {
-        return reason == UnknownReason.WORLD_FACT
-                ? text("probability_baseline_world_fact")
-                : text("probability_baseline_hint");
+        return switch (reason) {
+            case WORLD_FACT -> text("probability_baseline_world_fact");
+            case PLAYER_STATE -> text("probability_baseline_player_state");
+            default -> text("probability_baseline_hint");
+        };
     }
 
     private static String baselineNumeric(Probability.Baseline baseline) {
@@ -155,7 +157,7 @@ public final class JournalProbability {
     }
 
     private static Component intervalDescription(UnknownReason reason) {
-        return reason == UnknownReason.WORLD_FACT ? text("probability_environment_range")
+        return reason == UnknownReason.ENVIRONMENT_RANGE ? text("probability_environment_range")
                 : text("probability_interval_cause", playerReason(reason));
     }
 
@@ -163,6 +165,8 @@ public final class JournalProbability {
         return text(switch (reason) {
             case NOT_SIMULATED -> "unknown_reason.not_simulated";
             case WORLD_FACT -> "unknown_reason.world_fact";
+            case ENVIRONMENT_RANGE -> "probability_environment_range";
+            case PLAYER_STATE -> "unknown_reason.player_state";
             case EXPLORATION_MAP -> "unknown_reason.exploration_map";
             case ENCHANTMENT_LEVELS -> "unknown_reason.enchantment_levels";
             case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";
@@ -183,6 +187,8 @@ public final class JournalProbability {
             case UNSUPPORTED_EXECUTION -> "unknown_reason.unsupported_execution";
             case BUDGET_EXHAUSTED -> "unknown_reason.budget_exhausted";
             case WORLD_FACT -> "unknown_reason.world_fact";
+            case ENVIRONMENT_RANGE -> "probability_environment_range";
+            case PLAYER_STATE -> "unknown_reason.player_state";
             case EXPLORATION_MAP -> "unknown_reason.exploration_map";
             case ENCHANTMENT_LEVELS -> "unknown_reason.enchantment_levels";
             case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";

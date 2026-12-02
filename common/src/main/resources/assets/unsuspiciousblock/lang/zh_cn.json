@@ -747,6 +747,7 @@
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.no_reachable_environment": "所选地点条件互相冲突，请调整地点或切换计算地点。",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_hint": "未计入部分特殊模组规则，仅供参考",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_world_fact": "未计入部分依赖实时状态的模组规则",
+  "screen.unsuspiciousblock.archaeology_journal.probability_baseline_player_state": "参考值略过了取决于玩家装备、能力或触发率的规则",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_card": "%s*",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_value": "参考 %s",
   "screen.unsuspiciousblock.archaeology_journal.probability_interval_cause": "浮动原因：%s",
@@ -754,6 +755,7 @@
   "screen.unsuspiciousblock.archaeology_journal.probability_samples_detail": "%s 次命中，共 %s 次抽样",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.budget_exhausted": "[高级] 超出计算预算",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.world_fact": "取决于游戏内实际环境或进度",
+  "screen.unsuspiciousblock.archaeology_journal.unknown_reason.player_state": "取决于玩家装备状态、能力是否可用或触发率",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.exploration_map": "取决于附近能否找到目标结构（可在「场景」页设定）",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.enchantment_levels": "按等级随机附魔，抽取结果会改变物品形态",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.bounded_trigger": "随机规则有已知触发上限，具体掉落分布未完全展开",
@@ -1639,6 +1641,6 @@
   "tag.item.minecraft.trim_templates": "锻造模板",
   "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece": "尚有未取得的石板碎片",
   "unsuspiciousblock.loot_rule.lantea.outpost_seed_and_unclaimed": "该遗迹尚未领取（约 %s 遗迹含石板）",
-  "unsuspiciousblock.loot_rule.relics.greed": "玩家装备七宗罪戒指，且其贪婪能力触发",
+  "unsuspiciousblock.loot_rule.relics.greed": "玩家装备七宗罪戒指",
   "unsuspiciousblock.loot_rule.relics.matched_template": "遗物模板匹配战利品表、维度和群系，且通过配置概率"
 }

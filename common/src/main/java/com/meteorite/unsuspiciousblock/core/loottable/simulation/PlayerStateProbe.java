@@ -28,7 +28,7 @@ import java.util.Set;
 
 /**
  * 玩家主动触发的当前状态快照：读取手持工具、附魔、幸运以及当前所处世界条件并转为可勾选条件集合；
- * 缺失上下文的条件保持原勾选状态并逐项报告。
+ * 读取失败的地点与天气保持未指定，其他缺失条件沿用原勾选并逐项报告。
  */
 public final class PlayerStateProbe {
     private static final Set<String> READABLE_SCENARIO_TYPES = Set.of(
@@ -82,20 +82,25 @@ public final class PlayerStateProbe {
                 && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
         Map<EquipmentRequirement, Equipped> equipment = new LinkedHashMap<>();
         for (ConditionOption option : catalog.conditions()) {
-            if (!option.active(previous.disabledMods())) continue;
+            if (option.inverted() || !option.active(previous.disabledMods())) continue;
             LootConditionInfo info = option.condition();
-            if (info.semantics() instanceof Controlled(var mode)
-                    && (mode == Controlled.Control.HYPOTHETICAL || mode == Controlled.Control.PLAYER_CONTEXT)) {
+            var controlled = (Controlled) info.semantics();
+            String previousChoice = previousEnabled.contains(option.id())
+                    ? option.id() : ConditionOption.negativeId(option.id());
+            if (controlled.mode() == Controlled.Control.HYPOTHETICAL
+                    || controlled.mode() == Controlled.Control.PLAYER_CONTEXT) {
                 var requirement = EquipmentRequirement.from(info);
                 Equipped result = requirement == null ? Equipped.UNAVAILABLE
                         : equipment.computeIfAbsent(requirement, needed -> opening
                                 && needed.role() != EquipmentRequirement.Role.ATTACKING_ENTITY
                                 ? Services.ACCESSORY.equipped(needed.provider(), player, BuiltInRegistries.ITEM.get(needed.item()))
                                 : Equipped.UNAVAILABLE);
-                if (result == Equipped.ABSENT ? option.inverted() : previousEnabled.contains(option.id())) {
-                    desired.add(option.id());
+                if (result == Equipped.ABSENT) {
+                    desired.add(ConditionOption.negativeId(option.id()));
+                } else if (previousEnabled.contains(previousChoice)) {
+                    desired.add(previousChoice);
                 }
-                if (requirement != null && !option.inverted() && result != Equipped.ABSENT) {
+                if (requirement != null && result != Equipped.ABSENT) {
                     notes.add(note(result == Equipped.PRESENT ? "probe_equipped_needed" : "probe_equipment_unavailable",
                             info.description()));
                 }
@@ -109,12 +114,15 @@ public final class PlayerStateProbe {
                 case null, default -> readCondition(info, type, context);
             };
             if (value == null) {
-                if (previousEnabled.contains(option.id())) {
-                    desired.add(option.id());
+                if (!option.location() && controlled.mode() != Controlled.Control.WORLD
+                        && previousEnabled.contains(previousChoice)) {
+                    desired.add(previousChoice);
                 }
                 notes.add(note("probe_missing", info.description()));
-            } else if (value != option.inverted()) {
+            } else if (value) {
                 desired.add(option.id());
+            } else if (controlled.explicit()) {
+                desired.add(ConditionOption.negativeId(option.id()));
             }
         }
         var params = new ScenarioParams(luck, tool, levels);

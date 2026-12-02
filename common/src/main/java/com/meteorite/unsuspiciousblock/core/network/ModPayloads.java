@@ -54,7 +54,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  * 公共网络声明：维护通道类型、codec 与 C2S 服务端处理函数。
  */
 public final class ModPayloads {
-    public static final String PROTOCOL_VERSION = "4.35";
+    public static final String PROTOCOL_VERSION = "4.36";
 
     private ModPayloads() {
     }

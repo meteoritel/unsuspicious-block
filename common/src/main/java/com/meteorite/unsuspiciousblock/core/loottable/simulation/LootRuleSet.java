@@ -117,9 +117,15 @@ public final class LootRuleSet {
             String source = CatalogTopology.modifierSource(rule.id().getNamespace());
             var conditions = sources.computeIfAbsent(source == null ? ConditionOption.TABLE : source,
                     ignored -> new ArrayList<>());
-            for (var path : rule.paths()) {
-                if (applies(path, table)) conditions.addAll(describe(table, rule, path));
+            var weightedConditions = new LinkedHashSet<LootItemCondition>();
+            for (var path : matchingPaths(rule, table)) {
+                conditions.addAll(describe(table, rule, path));
+                path.weightedDraws().stream().flatMap(draw -> draw.choices().stream())
+                        .filter(choice -> choice.conditions().stream().noneMatch(condition -> truth(condition, table) == Truth.FALSE))
+                        .forEach(choice -> weightedConditions.addAll(choice.conditions()));
             }
+            // 加权候选即使没有独立的物品获取路径，也会影响同一次抽取的总权重。
+            conditions.addAll(LootConditionHandlers.analyzeAll(List.copyOf(weightedConditions), ops, descriptions));
         }
         return sources;
     }

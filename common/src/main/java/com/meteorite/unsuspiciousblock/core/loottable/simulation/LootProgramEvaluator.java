@@ -970,7 +970,7 @@ final class LootProgramEvaluator {
         }
 
         UnknownReason intervalReason() {
-            return proof == IntervalProof.CONDITION ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT;
+            return proof == IntervalProof.ENVIRONMENT ? UnknownReason.ENVIRONMENT_RANGE : reason;
         }
 
         boolean needsReference() { return lower < upper && proof != IntervalProof.CONDITION; }
@@ -1021,17 +1021,16 @@ final class LootProgramEvaluator {
         }
 
         Bounds across(Bounds other) {
-            if (equals(other)) return proof == IntervalProof.CONDITION
-                    ? new Bounds(lower, upper, reason, IntervalProof.ENVIRONMENT) : this;
+            if (equals(other)) return this;
             double low = Math.min(lower, other.lower);
             double high = Math.max(upper, other.upper);
             var proof = mergeProof(other);
-            if (this.proof == IntervalProof.REMOVAL || other.proof == IntervalProof.REMOVAL) {
-                if (proof != IntervalProof.NONE) proof = IntervalProof.REMOVAL;
-            } else if (lower == upper && other.lower == other.upper || proof != IntervalProof.NONE) {
+            boolean differentBounds = lower != other.lower || upper != other.upper;
+            boolean bothExact = lower == upper && other.lower == other.upper;
+            if (differentBounds && proof != IntervalProof.REMOVAL && (bothExact || proof != IntervalProof.NONE)) {
                 proof = IntervalProof.ENVIRONMENT;
             }
-            return new Bounds(low, high, UnknownReason.limitingCause(cause(other), UnknownReason.WORLD_FACT), proof);
+            return new Bounds(low, high, UnknownReason.limitingCause(cause(other), UnknownReason.ENVIRONMENT_RANGE), proof);
         }
 
         Bounds multiply(Gate gate) {
@@ -1129,7 +1128,7 @@ final class LootProgramEvaluator {
             var replaced = combine(added, (before, after) -> {
                 if (gate.conditionRange() && !ifRaw) return before.mix(after, gate);
                 if (!gate.known()) {
-                    boolean clears = gate.reason() == UnknownReason.WORLD_FACT && !ifRaw
+                    boolean clears = (gate.reason() == UnknownReason.WORLD_FACT || gate.reason() == UnknownReason.PLAYER_STATE) && !ifRaw
                             && after.upper() == 0 && (before.lower() == before.upper()
                             || before.proof() == IntervalProof.REMOVAL);
                     return new Bounds(Math.max(0, before.lower() - Math.min(chance, raw.upper())),

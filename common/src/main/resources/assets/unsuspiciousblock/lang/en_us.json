@@ -747,6 +747,7 @@
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.no_reachable_environment": "The selected location conditions conflict. Adjust them or switch location mode.",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_hint": "Excludes some special mod rules (reference)",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_world_fact": "Excludes live-state mod rules (reference)",
+  "screen.unsuspiciousblock.archaeology_journal.probability_baseline_player_state": "Reference excludes rules that depend on equipment, ability availability, or trigger chance",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_card": "%s*",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_value": "Reference %s",
   "screen.unsuspiciousblock.archaeology_journal.probability_interval_cause": "Range cause: %s",
@@ -754,6 +755,7 @@
   "screen.unsuspiciousblock.archaeology_journal.probability_samples_detail": "%s hits in %s draws",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.budget_exhausted": "[Adv] Calculation budget reached",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.world_fact": "Depends on in-game world state or progress",
+  "screen.unsuspiciousblock.archaeology_journal.unknown_reason.player_state": "Depends on the player's equipment, ability availability, or trigger chance",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.exploration_map": "Depends on finding a nearby target structure (toggle in Scenarios)",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.enchantment_levels": "Level-based enchantment rolls can change the resulting item",
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.bounded_trigger": "A random rule has a known trigger bound without a full drop distribution",
@@ -1639,6 +1641,6 @@
   "tag.item.minecraft.trim_templates": "Smithing Templates",
   "unsuspiciousblock.loot_rule.lantea.missing_tablet_piece": "Missing a tablet piece",
   "unsuspiciousblock.loot_rule.lantea.outpost_seed_and_unclaimed": "Unclaimed ruin (~%s of sites hold a tablet)",
-  "unsuspiciousblock.loot_rule.relics.greed": "A player's equipped Ring of the Seven Deadly Sins triggers Greed",
+  "unsuspiciousblock.loot_rule.relics.greed": "Player has the Ring of the Seven Deadly Sins equipped",
   "unsuspiciousblock.loot_rule.relics.matched_template": "A relic template matches the loot table, dimension, and biome, and the configured roll passes"
 }
