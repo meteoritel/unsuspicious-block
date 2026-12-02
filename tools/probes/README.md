@@ -4,6 +4,8 @@
 
 实装 GLM、加载期注入和整包概率回归使用[战利品注入探针](loot_injection/README.md)。
 
+新增或修改探针见[探针编写指南](../../docs/guides/probe-authoring.md)。
+
 ## 本地运行
 
 Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授权范围。
@@ -47,7 +49,7 @@ python tools/probes/inspect_tooltips.py --background --artifact build/probes/art
 
 > **专项巡检模板**：[`inspect_tooltips.py`](inspect_tooltips.py) 配合 [`scripts/tooltip_inspect.js`](scripts/tooltip_inspect.js) 提供纯检查全部物品 Tooltip 的独立入口（支持 `--lang zh_cn|en_us|both`、`--shift up|down|both`、`--items` 与 `--no-screenshots`），输出 `tooltip-report.json` / `tooltip-report.md` 及容器槽位悬停 PNG，不拖慢日常核心回归套件。
 
-运行器仅关闭自身进程。正常停服保留存档；超时后的副作用先查询动作结果，状态不明时结束实例。退出码 `0` 为选定集合通过，`1` 为业务断言失败，`2` 为配置、协议、采集或环境错误。
+运行器先请求游戏正常退出，以保留存档。Windows 上 Gradle 和每个游戏进程在执行前加入本次启动的 Job Object。回收时等待仍存活的子进程退出，运行器异常退出时由系统终止 Job 中的进程。游戏进程的回收结果记入会话清单。超时后的 AutoJS 动作先查询结果，状态不明时结束实例。退出码 `0` 为选定集合通过，`1` 为业务断言失败，`2` 为配置、协议、采集或环境错误。
 
 ## 运行拓扑与证据
 
@@ -75,15 +77,11 @@ flowchart TD
 
 `scripts/shared.js` 统一双端的物品签名和日志条目表示。服务端保存完整历史、终身累计与来源统计。客户端从 `JournalMirror` 读取日志摘要，并在实际日志页打开后核对已同步的条目。Java long 经十进制字符串传递，Python 计算时转 int。扫描和淘洗的实物数量预期来自固定场景，日志身份差集与终身累计增量用于识别新结算。
 
-Case 负责一次场景的状态所有权：使用正式命令重置自有表，登记自有材料并在 finally 逆序清理；释放输入与采集，恢复窗口、GUI scale 和原 op 权限。表单专项使用 `usb_probe:archaeology/ui_forms`，猫族清理先移除信物再重置关系，自有实体和掉落限定在场景区域。重启场景内部保留服务端存档，外部清理通过 Runtime 当前连接执行。`Case.expect` 对业务条件只轮询读取，超时记录最后观察并产生 fail；`wait_for` 用于启动、布局和采集前置，异常归 error。
+场景模块负责区块加载、布景回执和玩家落点同步。Case 按用例登记资源，在清理时恢复窗口、GUI scale、已登记的玩家状态和 op 权限。领域脚本清理各自创建的实体与材料。重启保留本次会话的存档，清理通过 Runtime 当前连接执行。业务等待超时记为 fail。启动、场景、布局和采集前置失败记为 error。[探针编写指南](../../docs/guides/probe-authoring.md)
 
-UI 场景位于 `probelib/ui_cases.py`，使用既有 Case 的动作记账、等待和截图 interface。`scripts/ui_scenarios.js` 仅装配已注册配置的真实 Screen；场景不反射控件，不维护第二份输入树。后台 native adapter 收敛在 `probelib/desktop.py`，Runtime 统一关闭自有客户端再释放 desktop；`manifest.json` 保存后台 desktop 与输入 desktop 状态。
+UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scripts/ui_scenarios.js` 装配注册配置对应的真实 Screen。`probelib/desktop.py` 管理独立 desktop，`probelib/windows_process.py` 持有 Windows 进程树。Runtime 关闭客户端后释放 desktop。`manifest.json` 保存运行进程、退出码和 desktop 状态。
 
-新增 UI 场景时，优先选择稳定业务 key；无 key 的字段可使用 `case.click({'kind': 'TEXT_INPUT', 'name': '<字段无障碍名称>'})`。每个选择器须唯一，操作后断言实际页面、字段或服务端结果；PNG 用于复核渲染。普通 Tab 路径验证 reveal，避免直接调用字段 setter 或正文 reveal 代替用户操作。
-
-`probe-run.json` 保存判定，HTML 与 JUnit 从它派生。业务通过要求每个登记的必验项完成且相等，GUI 还需目标 PNG。缺项、准备、协议或清理错误归工具错误，停止后例。清理成功时，发生业务失败的运行可继续其他用例。正常重启在同一服务端存档中进行，通过空缓存客户端验证恢复。
-
-新增必验项时，在注册表登记 ID、预期依据与观察面，并通过 `Case.check` 或 `Case.await_check` 提交业务观察。报告保留独立预期、实际值和比较结果。动作回执、截图、就绪条件和两端镜像各对应自身验证目标。评审时用固定夹具和真实入口，并用已知旧产物、受控业务变化或契约反例核对断言确实失败，再用正常产物执行同一用例。
+`probe-run.json` 保存判定，HTML 与 JUnit 从它派生。必验项的 `actionIds` 指向实际提交，HTML 链接到对应动作。业务通过要求每个登记的必验项完成且相等，GUI 还需目标 PNG。缺项、准备、协议或清理错误归工具错误，停止后例。清理成功时，发生业务失败的运行可继续其他用例。正常重启在同一服务端存档中进行，通过空缓存客户端验证恢复。
 
 ## 核心用例与选择
 
@@ -152,4 +150,4 @@ python tools/probes/benchmark.py compare $baseline $candidate --report .local/pr
 
 比较要求负载、环境、缓存、profile 模式、采样配置和单位一致。先同机运行同产物确认波动，再交替采样基线与候选。原始文件保留各轮样本；输出包括中位数和离散程度，样本充足时附 p95。指定 `--absolute`、`--percent` 与 `--min-samples` 后，主指标同时超过两种阈值时返回 `1`。采样及兼容比较返回 `0`，不可比较或采集错误返回 `2`。
 
-依赖与验证入口见[仓库工具](../README.md)；授权边界、临时诊断/截图脚本编写与 Rhino/AutoJS 注意事项见[探针使用指南](../../docs/guides/probes.md)。
+依赖与验证入口见[仓库工具](../README.md)。授权与运行命令见[探针使用指南](../../docs/guides/probes.md)。

@@ -1,6 +1,6 @@
 # 探针使用与诊断指南
 
-本指南说明 NeoForge 探针的授权、运行与场景编写。会话架构、素材入口和选跑矩阵见[探针工具](../../tools/probes/README.md)。
+本指南说明 NeoForge 探针的授权、运行与诊断。新增或修改探针见[探针编写指南](probe-authoring.md)。会话架构、素材入口和选跑矩阵见[探针工具](../../tools/probes/README.md)。
 
 ## 1. 授权与工具选择
 
@@ -17,7 +17,7 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 | **命令日志 / Wiki 素材** | [`tools/probes/`](../../tools/probes/README.md#命令日志与素材) | 数据包函数与真实玩家验证、工作台和范围扫描截图、JEI 配方卡片 |
 | **可复用专项巡检模板** | [`tools/probes/inspect_tooltips.py`](../../tools/probes/inspect_tooltips.py) | 纯检查全部物品 Tooltip 双语文案、色值、像素行宽与真实容器悬停 PNG |
 | **性能基准** | [`tools/probes/benchmark.py`](../../tools/probes/benchmark.py) | 单独采集真实负载并比较同口径原始记录 |
-| **临时诊断 / 截图探针** | `.local/probes/scripts/` | 定向复现 UI 缺陷、切换语言截多图、排查崩溃 |
+| **临时诊断 / 截图探针** | `.local/probes/scripts/` | 修改后定向验证 UI、切换语言截多图、排查崩溃 |
 
 ## 2. 环境准备与快速校验
 
@@ -64,85 +64,11 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 - 判定源为 `probe-run.json`。每个会话目录保存 `manifest.json`、运行日志与 PNG，HTML 和 JUnit 由原始记录派生。
 - 定向选跑映射表与核心用例职责见[核心探针](../../tools/probes/README.md)。
 
-运行时显式选择套件或用例。修改判定前先写下业务预期、观察来源及应失败的反例。性能采样与对照的命令、范围和接入见[性能基准](../../tools/probes/README.md#性能基准)。
+运行时显式选择套件或用例。性能采样与对照的命令、范围和接入见[性能基准](../../tools/probes/README.md#性能基准)。发布用素材通过 `--suite assets` 或明确的用例 ID 获取。`wiki-reader-screenshot` 需要可见客户端按 F2。[命令日志与素材](../../tools/probes/README.md#命令日志与素材)
 
-### 选择场景和观察方式
+探针场景、动作、判定和清理的编写方式见[探针编写指南](probe-authoring.md)。
 
-优先把固定世界搭建写入 `tools/probes/datapack/data/usb_probe/function/`，在用例中声明所需函数和夹具。世界方块、实体和命令返回可以经 stdin 执行命令后读取本轮日志。运行存储只写实际观察，业务期望留在 `Verdict` 中。`cat-bond-command` 展示真实玩家接入、运行标识和日志读回。
-
-需要读取应用状态、真实客户端输入或验证双端同步时，在相应端接入 AutoJS。发布用素材通过 `--suite assets` 或明确的用例 ID 获取，`wiki-reader-screenshot` 需要可见客户端按 F2。 [命令日志与素材](../../tools/probes/README.md#命令日志与素材)
-
-## 4. 编写临时诊断与 GUI 截图探针
-
-需要临时排查 UI 输入或复现特定战利品表崩溃时，在 `.local/probes/scripts/` 编写 Python 脚本，复用 [`Runtime`](../../tools/probes/probelib/runtime.py)、[`Case`](../../tools/probes/probelib/cases.py) 和[运行目录解析](../../tools/probes/probelib/workspace.py)。
-
-### 4.1 最小脚本骨架
-
-```python
-import sys
-from pathlib import Path
-
-ROOT = Path(r'<仓库根目录>')
-sys.path.insert(0, str(ROOT / 'tools/probes'))
-
-from probelib.cases import Case, wait_for
-from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_config
-from probelib.workspace import resolve_run_directory
-
-needs = LaunchNeeds(WITH_CLIENT)
-config = read_config(ROOT / '.local/probes.json', needs.script_sides)
-run_dir = resolve_run_directory(ROOT, prefix='inspect-')
-run_dir.mkdir(parents=True)
-
-runtime = Runtime(ROOT, run_dir, config, needs)
-record = dict(name='inspect', phase='prepare', actions=[], assertions=[], screenshots=[])
-case = None
-
-try:
-    runtime.prepare(ROOT / 'build/probes/artifact.json')
-    runtime.start('server')
-    case = Case(runtime, record)
-
-    # 如需切换语言，应在启动客户端前写入 client/options.txt（见 4.2）
-    options_file = runtime.directory / 'client/options.txt'
-    options_file.parent.mkdir(parents=True, exist_ok=True)
-    options_file.write_text('lang:zh_cn\n', encoding='utf-8')
-
-    # 通过 case.client 首次启动并等待双端玩家就绪
-    client = case.client
-    case.action('server', 'Probe.command("execute as UsbProbe run usb give journal")')
-    ...
-finally:
-    record['cleanupErrors'] = case.cleanup() if case is not None else []
-    record['cleanupErrors'].extend(runtime.close())
-```
-
-### 4.2 多语言与资源包切换
-
-- 在调用 `runtime.start('client')`（或首次访问 `case.client`）**之前**写入 `<run_dir>/client/options.txt` 的 `lang:zh_cn` 或 `lang:en_us`。
-- 在游戏已启动后调用 `mc.reloadResourcePacks().join()` 会阻塞主线程超过 AutoJS `3000ms` 同步求值上限，导致 `eval_js` 超时断开；多语种截屏应分两次独立 `Runtime`（各自全新目录）预先写入 `options.txt`。
-
-### 4.3 GUI 操作、悬停与截图时序
-
-1. **打开笔记与点击控件**：使用 `Probe.openJournal()` 或执行 `/execute as UsbProbe run ...` 后 `case.stable_layout()`，再用 `case.click('<layout-key>')` 点击目标；每次交互前后重新读取 `Probe.layout()` 获取最新坐标与可见裁剪区。无业务 key 的字段可通过唯一语义选择器定位，例如 `case.click({'kind': 'TEXT_INPUT', 'name': '<字段名>'})`；字段值与逻辑焦点也来自同一活动快照。
-2. **模拟滚轮与按键**：使用 `Probe.scroll(selector, delta)` 与 `Probe.key(keyCode, modifiers)`，由 UI 输入 module 统一派发。发送滚轮后若界面启用平滑滚动插值，使用 `wait_for(...)` 等待预期位置后再截图。
-3. **悬停 Tooltip 截图**：使用 `case.hover('<layout-key>')` 由已安装的 GLFW 回调更新 `MouseHandler`，系统鼠标保持原位，再调用 `case.screenshot('<tag>')`；`Case.screenshot` 会清除无关 Toast、等待布局连续两帧稳定并验证输出 PNG 尺寸。
-
-业务完成条件使用 `case.expect(label, query, accept, expected=...)`，query 仅读取真实状态；超时形成带最后 actual 的业务失败。启动、布局和采集前置使用 `wait_for(...)`。实际输入只投递一次，等待期间持续查询；传输和程序异常交给运行器记录并停止实例。
-
-准备场景时用 `case.own_scene()` 登记自有区域和权限恢复，用 `case.own_table(table)` 经正式命令建立单表基线；额外资源创建后立即 `case.defer(side, expression)` 登记清理。清理表达式通过当前 Runtime 连接执行，避免捕获重启前的 control。破坏性表单使用专属表，实物预期采用固定输入与玩法常量；镜像检查读取自然网络同步后的状态。
-
-### 4.4 Rhino / AutoJS 短求值注意事项
-
-| 场景 | 正确写法 | 说明 |
-|---|---|---|
-| **求值耗时限制** | 保持单次 `eval_js` 为纯同步短操作 | AutoJS `eval_js` 有约 3 秒同步超时；耗时过程用 Python `wait_for(...)` 分步轮询 |
-| **需要玩家源的指令** | `case.action('server', 'Probe.command("execute as UsbProbe run ...")')` | `Probe.command(...)` 以控制台身份执行，依赖玩家上下文的指令使用 `execute as` |
-| **Long 观察值** | 使用共享观察的十进制字符串，需要计算时 Python `int(value)` | 保留 Java 64 位整数精度，避免先转换成 JavaScript Number |
-| **Java 反射与类型判断** | 直接使用 `Probe.type('...')` 与 `instanceof` | Rhino 代理对象调用 JS `.getClass()` 易触发歧义；优先通过 [`shared.js`](../../tools/probes/scripts/shared.js) 与 [`client.js`](../../tools/probes/scripts/client.js) 封装的助手访问类 |
-| **Windows 运行目录锁定** | 每次测试创建全新目录，避免覆盖旧 `run_dir` | Windows 上日志句柄未完全释放前复用旧目录容易触发文件占用或残留 `world/` 状态干扰 |
-
-## 5. 常见故障排查
+## 4. 常见故障排查
 
 | 现象 | 排查重点 |
 |---|---|
@@ -151,7 +77,7 @@ finally:
 | `eval_js` 超时断开 | 核对脚本是否在单次 `eval_js` 内执行了 `.join()`、重型资源重载或死循环 |
 | 客户端启动即退出 | 检查运行目录下的客户端进程日志、`acceptEula` 配置，以及桌面/OpenGL 会话是否可用 |
 
-## 6. 相关文档
+## 5. 相关文档
 
 - [核心探针（套件结构与用例矩阵）](../../tools/probes/README.md)
 - [开发流程](development.md)
