@@ -15,6 +15,7 @@ import zipfile
 
 from .autojs import AutoJS, ProbeError
 from .console import ServerConsole
+from .processes import close_process, start_process
 from .workspace import resolve_session_directory
 
 
@@ -113,10 +114,14 @@ def gradle(root: Path, arguments: list[str], log: Path):
     wrapper = root / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
     command = [str(wrapper), '--no-daemon', '--console=plain', *arguments]
     with log.open('w', encoding='utf-8') as output:
-        result = subprocess.run(command, cwd=root, stdout=output, stderr=subprocess.STDOUT, check=False,
-                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-    if result.returncode:
-        raise ProbeError(f'Gradle 退出 {result.returncode}: {log}')
+        process = start_process(command, root, output)
+        try:
+            code = process.wait()
+        finally:
+            if close_process(process):
+                output.write('\n探针已回收 Gradle 进程树中的剩余进程。\n')
+    if code:
+        raise ProbeError(f'Gradle 退出 {code}: {log}')
 
 
 @cache
@@ -150,7 +155,8 @@ class Runtime:
         self.recipe_card_artifact = None
 
     def prepare(self, artifact: Path, recipe_card_artifact: Path | None = None, *,
-                installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (), offline: bool = False):
+                installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (),
+                offline: bool = False, world: Path | None = None):
         if self.needs.script_sides:
             check_script_contracts(self.root)
         host = read_artifact(artifact)
@@ -248,6 +254,9 @@ class Runtime:
             'max-players=1\nallow-flight=true\ngamemode=survival\ndifficulty=peaceful\n'
             'function-permission-level=2\n', encoding='utf-8')
         resources = self.root / 'tools/probes/datapack'
+        if world is not None:
+            shutil.copytree(world, server / 'world', ignore=shutil.ignore_patterns(
+                'session.lock', 'unsuspiciousblock_loot_probability.dat'))
         if self.needs.fixtures:
             pack = server / 'world/datapacks/usb_probe'
             for relative in dict.fromkeys(('pack.mcmeta', *self.needs.fixtures)):
@@ -286,8 +295,10 @@ class Runtime:
     def start(self, side: str, *, wait_for_tick: bool = False):
         if side not in self.needs.sides:
             raise ProbeError(f'会话未声明 {side}')
-        if side in self.processes and self.processes[side].poll() is None:
-            raise ProbeError(f'{side} 已在运行')
+        if side in self.processes:
+            if self.processes[side].poll() is None:
+                raise ProbeError(f'{side} 已在运行')
+            self.stop(side)
         output = (self.directory / f'{side}-process-{time.time_ns()}.log').open('w', encoding='utf-8')
         self.outputs[side] = output
         argv = [self.config.get('java', self.launch['java']), '-Xmx' + str(self.config.get('heapGib', 2)) + 'G']
@@ -302,17 +313,16 @@ class Runtime:
                      '--width', '1100', '--height', '720']
         environment = {key: value for key, value in os.environ.items() if not key.startswith('AUTOJS_')}
         try:
+            desktop = None
             if side == 'client' and self.config.get('background', False):
                 from .desktop import BackgroundDesktop
                 if self.desktop is None:
                     self.desktop = BackgroundDesktop()
                 self.manifest['desktop'] = self.desktop.state()
-                process = self.desktop.start(argv, self.directory / side, output, environment)
-            else:
-                process = subprocess.Popen(argv, cwd=self.directory / side, stdin=subprocess.PIPE,
-                        stdout=output, stderr=subprocess.STDOUT, text=True, encoding='utf-8', env=environment,
-                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        except (OSError, ProbeError):
+                desktop = self.desktop.name
+            process = start_process(argv, self.directory / side, output, environment=environment,
+                                    with_input=side == 'server', desktop=desktop)
+        except BaseException:
             output.close()
             self.outputs.pop(side)
             raise
@@ -351,32 +361,35 @@ class Runtime:
         if process is None:
             return
         forced = False
-        if process.poll() is None:
-            if side == 'server':
+        entry = next(entry for entry in reversed(self.history) if entry['pid'] == process.pid)
+        try:
+            if process.poll() is None:
+                if side == 'server':
+                    try:
+                        process.stdin.write('stop\n')
+                        process.stdin.flush()
+                    except BrokenPipeError:
+                        pass  # 退出码仍由自有进程报告。
+                elif side in self.controls:
+                    try:
+                        self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)')
+                    except ProbeError:
+                        pass  # stop 可先关闭 MCP；退出状态由自有进程确认。
                 try:
-                    process.stdin.write('stop\n')
-                    process.stdin.flush()
-                except BrokenPipeError:
-                    pass  # 退出码仍由自有进程报告。
-            elif side in self.controls:
-                try:
-                    self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)')
-                except ProbeError:
-                    pass  # stop 可先关闭 MCP；退出状态由自有进程确认。
+                    process.wait(timeout=40)
+                except subprocess.TimeoutExpired:
+                    forced = True
+        finally:
             try:
-                process.wait(timeout=40)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=10)
-                forced = True
-        self.outputs[side].close()
-        process.stdin.close()
-        self.controls.pop(side, None)
-        self.processes.pop(side, None)
-        if side == 'server':
-            self.console = None
-        next(entry for entry in reversed(self.history) if entry['pid'] == process.pid)['exitCode'] = process.returncode
-        write_json(self.directory / 'manifest.json', self.manifest)
+                entry['terminatedProcessTree'] = close_process(process)
+            finally:
+                self.outputs.pop(side).close()
+                self.controls.pop(side, None)
+                self.processes.pop(side)
+                if side == 'server':
+                    self.console = None
+                entry['exitCode'] = process.returncode
+                write_json(self.directory / 'manifest.json', self.manifest)
         if forced:
             raise ProbeError(f'{side} 未正常退出，已终止自有 PID {process.pid}')
         if process.returncode:
@@ -400,7 +413,7 @@ class Runtime:
         for side in ('client', 'server'):
             try:
                 self.stop(side)
-            except (ProbeError, OSError) as error:
+            except (ProbeError, OSError, subprocess.TimeoutExpired) as error:
                 errors.append(str(error))
         if self.desktop:
             try:
