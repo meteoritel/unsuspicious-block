@@ -17,6 +17,7 @@ import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
+import net.minecraft.world.level.storage.loot.predicates.WeatherCheck;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayDeque;
@@ -38,7 +39,21 @@ import java.util.stream.Collectors;
 record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
     private static final int MAX_REGIONS = 128;
     private static final int MAX_SHAPES = 4096;
-    record Read(Optional<EntityTarget> entity, boolean biome, boolean truncate, BlockPos offset) {}
+    private static final ResourceLocation NO_RAIN = ResourceLocation.withDefaultNamespace("no_rain");
+    private static final ResourceLocation RAIN = ResourceLocation.withDefaultNamespace("rain");
+    private static final ResourceLocation THUNDER = ResourceLocation.withDefaultNamespace("thunder");
+    private static final Set<ResourceLocation> WEATHER = Set.of(NO_RAIN, RAIN, THUNDER);
+
+    enum Kind { DIMENSION, BIOME, WEATHER }
+    record Read(Optional<EntityTarget> entity, Kind kind, boolean truncate, BlockPos offset) {
+        Set<ResourceLocation> domain(LootTableSourceSnapshot sources) {
+            return switch (kind) {
+                case DIMENSION -> sources.environmentDomain(false);
+                case BIOME -> sources.environmentDomain(true);
+                case WEATHER -> WEATHER;
+            };
+        }
+    }
     record Test(Read read, Set<ResourceLocation> matches) {}
     private record GuardGroup(List<LootItemCondition> guards, List<Test> tests) {}
 
@@ -119,7 +134,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         for (var test : allTests) {
             var read = test.read();
             if (available(read, host, profile)) {
-                domains.computeIfAbsent(read, key -> sources.environmentDomain(key.biome()));
+                domains.computeIfAbsent(read, key -> key.domain(sources));
             }
         }
         for (var entry : fixed.entrySet()) {
@@ -133,16 +148,16 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         if (work.remaining <= 0) sensitiveTables = Set.copyOf(visited);
         if (domains.values().stream().anyMatch(Set::isEmpty)) return new Plan(List.of(), sensitiveTables, true);
 
-        // 先按维度做等价类切分，再在每个维度区域内仅针对仍可能触发的分支做群系等价类切分，避免跨维度笛卡尔积。
+        // 先切分维度与天气，已排除的分支无需继续按群系切分。
         List<LootEnvironment> regions = new ArrayList<>();
         regions.add(new LootEnvironment(Map.copyOf(domains)));
         boolean complete = work.remaining > 0;
 
-        List<Test> dimensionTests = allTests.stream()
-                .filter(test -> !test.read().biome() && domains.containsKey(test.read())).toList();
-        var dimResult = splitRegions(regions, region -> dimensionTests);
-        regions = dimResult.regions();
-        complete &= dimResult.complete();
+        List<Test> worldTests = allTests.stream()
+                .filter(test -> test.read().kind() != Kind.BIOME && domains.containsKey(test.read())).toList();
+        var worldResult = splitRegions(regions, region -> worldTests);
+        regions = worldResult.regions();
+        complete &= worldResult.complete();
 
         var biomeResult = splitRegions(regions, region -> activeBiomeTests(region, groups, domains.keySet()));
         regions = biomeResult.regions();
@@ -162,7 +177,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         for (var group : groups) {
             if (isFalsified(region, group.guards())) continue;
             for (var test : group.tests()) {
-                if (test.read().biome() && activeReads.contains(test.read())) {
+                if (test.read().kind() == Kind.BIOME && activeReads.contains(test.read())) {
                     active.add(test);
                 }
             }
@@ -289,13 +304,13 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         Set<ResourceLocation> dimSet = Set.of(prior.dimension());
         Set<ResourceLocation> biomeSet = prior.biomes().isEmpty() ? Set.of() : Set.copyOf(prior.biomes());
         for (var entity : entities) {
-            target.put(new Read(entity, false, false, BlockPos.ZERO), dimSet);
+            target.put(new Read(entity, Kind.DIMENSION, false, BlockPos.ZERO), dimSet);
             if (!biomeSet.isEmpty()) {
                 if (prior.entity().equals(Optional.of(EntityTarget.ATTACKER))) {
-                    target.put(new Read(entity, true, prior.truncate(), BlockPos.ZERO), biomeSet);
+                    target.put(new Read(entity, Kind.BIOME, prior.truncate(), BlockPos.ZERO), biomeSet);
                 } else {
-                    target.put(new Read(entity, true, false, BlockPos.ZERO), biomeSet);
-                    target.put(new Read(entity, true, true, BlockPos.ZERO), biomeSet);
+                    target.put(new Read(entity, Kind.BIOME, false, BlockPos.ZERO), biomeSet);
+                    target.put(new Read(entity, Kind.BIOME, true, BlockPos.ZERO), biomeSet);
                 }
             }
         }
@@ -363,7 +378,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
     }
 
     private static boolean available(Read read, LootHost host, SimulationProfile profile) {
-        if (read.biome() && !host.origin()) return false;
+        if (read.kind() == Kind.BIOME && !host.origin()) return false;
         return read.entity().isEmpty()
                 || host.test(new ParameterTest(read.entity().get().getParam(), true), profile).equals(LootProgram.Gate.ALWAYS);
     }
@@ -409,6 +424,14 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
             truncate = truncateOrigin;
             condition = vanilla;
         }
+        if (condition instanceof WeatherCheck(var raining, var thundering)) {
+            // Level 的雷暴强度乘以降雨强度，达到雷暴门槛时也已达到降雨门槛。
+            Set<ResourceLocation> matches = WEATHER.stream()
+                    .filter(state -> raining.isEmpty() || raining.get() != state.equals(NO_RAIN))
+                    .filter(state -> thundering.isEmpty() || thundering.get() == state.equals(THUNDER))
+                    .collect(Collectors.toUnmodifiableSet());
+            return List.of(new Test(new Read(entity, Kind.WEATHER, false, BlockPos.ZERO), matches));
+        }
         if (!(condition instanceof LocationCheck(var location, var offset)) || location.isEmpty()) return List.of();
         LocationPredicate predicate = location.get();
         if (predicate.position().isPresent() || predicate.structures().isPresent() || predicate.smokey().isPresent()
@@ -416,7 +439,8 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
                 || predicate.canSeeSky().isPresent()) return List.of();
         List<Test> result = new ArrayList<>(2);
         if (predicate.dimension().isPresent()) {
-            result.add(new Test(new Read(entity, false, false, BlockPos.ZERO), Set.of(predicate.dimension().get().location())));
+            result.add(new Test(new Read(entity, Kind.DIMENSION, false, BlockPos.ZERO),
+                    Set.of(predicate.dimension().get().location())));
         }
         if (predicate.biomes().isPresent()) {
             var ids = new LinkedHashSet<ResourceLocation>();
@@ -425,7 +449,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
                 if (key.isEmpty()) return List.of();
                 ids.add(key.get().location());
             }
-            result.add(new Test(new Read(entity, true, truncate, offset), Set.copyOf(ids)));
+            result.add(new Test(new Read(entity, Kind.BIOME, truncate, offset), Set.copyOf(ids)));
         }
         return result;
     }

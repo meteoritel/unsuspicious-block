@@ -106,11 +106,11 @@ public final class ScenarioControlsView {
             return condition != null && ((Controlled) condition.condition().semantics()).explicit();
         }
 
-        /** 判断这行的下一步操作是否与当前地点选择互斥。 */
+        /** 判断这行的下一步操作是否与当前世界条件互斥。 */
         public boolean conflicts(SimulationOptions options, Collection<String> enabled, Collection<String> disabled,
                                  Environment environment) {
             if (condition == null) return options.modConflict(source, enabled, disabled, environment);
-            return active(disabled) && condition.location() && options.cycleCondition(condition, enabled, disabled) == null;
+            return active(disabled) && options.cycleCondition(condition, enabled, disabled, environment) == null;
         }
 
         /** 返回分组的启用状态或条件真值，未指定的条件保留 {@code null}。 */

@@ -122,7 +122,8 @@ public final class SimulationScenarioPlanner {
     public static SimulationScenario buildScenario(SimulationInput input,
                                                    List<ConditionOption> issuedConditions,
                                                    TableDefinition table,
-                                                   SimulationProfile baseProfile) {
+                                                    SimulationProfile baseProfile,
+                                                    ScenarioWorldConstraints.Selection world) {
         Set<String> enabledSet = Set.copyOf(input.enabledConditions());
         Map<ConditionIdentity, Boolean> outcomes = new LinkedHashMap<>(issuedConditions.size());
         List<LootConditionInfo> assumptions = new ArrayList<>();
@@ -154,7 +155,7 @@ public final class SimulationScenarioPlanner {
                     childrenWithStaticPath.add(path.sourceChildTable());
                 }
                 if (!path.active(input.disabledMods())) continue;
-                if (ScenarioConditionEvaluator.areScenarioConditionsSatisfied(path.allConditions(), enabledSet)) {
+                if (ScenarioConditionEvaluator.areScenarioConditionsSatisfied(path.allConditions(), enabledSet, world)) {
                     applicableSignatures.add(storedKey);
                     if (path.sourceChildTable() != null) {
                         applicableChildren.add(path.sourceChildTable());

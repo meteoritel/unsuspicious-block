@@ -182,7 +182,7 @@ final class NeoForgeLootRuleDeclarations {
                 var candidates = paths.stream().filter(path -> path.trigger() != Trigger.INDEPENDENT
                         && matchesEffect(path, binding.effect())).toList();
                 if (candidates.isEmpty()) continue;
-                if (binding.completesTrigger() && ambiguous(candidates, selector, tables, ops))
+                if (binding.completesTrigger() && ambiguous(candidates, selector, tables, ops, rule.partition(), originals))
                     throw new IllegalArgumentException("The inline condition matches multiple intersecting unresolved branches");
                 var requirement = binding.equipment();
                 var equipment = requirement;
@@ -230,21 +230,28 @@ final class NeoForgeLootRuleDeclarations {
     }
 
     private static boolean ambiguous(List<Path> paths, Path selector, Collection<ResourceLocation> tables,
-                                     DynamicOps<JsonElement> ops) {
+                                     DynamicOps<JsonElement> ops, LootModifierRule.Partition partition,
+                                     Map<Path, Path> originals) {
         for (int first = 0; first < paths.size(); first++) {
             Path a = paths.get(first);
             for (int second = first + 1; second < paths.size(); second++) {
                 Path b = paths.get(second);
-                if (a.parameters().stream().anyMatch(test ->
-                        b.parameters().contains(new ParameterTest(test.parameter(), test.type(), !test.matches())))) continue;
-                Set<ConditionIdentity> inverted = new LinkedHashSet<>();
-                for (var condition : b.conditions()) inverted.add(ConditionIdentity.ofRaw(invert(condition), ops));
-                if (a.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops)).anyMatch(inverted::contains))
-                    continue;
-                if (tables.stream().anyMatch(table -> inScope(selector, table) && inScope(a, table) && inScope(b, table))) return true;
+                if (partition.disjoint(originals.get(a), originals.get(b))) continue;
+                if (intersects(a, b, selector, tables, ops)) return true;
             }
         }
         return false;
+    }
+
+    private static boolean intersects(Path a, Path b, Path selector, Collection<ResourceLocation> tables,
+                                      DynamicOps<JsonElement> ops) {
+        if (a.parameters().stream().anyMatch(test ->
+                b.parameters().contains(new ParameterTest(test.parameter(), test.type(), !test.matches())))) return false;
+        Set<ConditionIdentity> inverted = new LinkedHashSet<>();
+        for (var condition : b.conditions()) inverted.add(ConditionIdentity.ofRaw(invert(condition), ops));
+        if (a.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops)).anyMatch(inverted::contains))
+            return false;
+        return tables.stream().anyMatch(table -> inScope(selector, table) && inScope(a, table) && inScope(b, table));
     }
 
     private static boolean matchesEffect(Path path, @Nullable String effect) {
@@ -339,7 +346,7 @@ final class NeoForgeLootRuleDeclarations {
                                          Collection<ResourceLocation> tables, DynamicOps<JsonElement> ops) {
         for (var other : compiled.paths()) {
             if (other == original || compiled.partition().disjoint(original, other)) continue;
-            if (ambiguous(List.of(region, other), region, tables, ops)) return true;
+            if (intersects(region, other, region, tables, ops)) return true;
         }
         return false;
     }

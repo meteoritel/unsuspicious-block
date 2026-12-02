@@ -22,7 +22,7 @@ public sealed interface ConditionSemantics {
      * 环境真值由签发条件身份和输入中的勾选集合决定。
      */
     record Controlled(Control mode) implements ConditionSemantics {
-        public enum Control { ENVIRONMENT, LOCATION, HYPOTHETICAL, PLAYER_CONTEXT }
+        public enum Control { ENVIRONMENT, LOCATION, HYPOTHETICAL, PLAYER_CONTEXT, WORLD }
 
         public Controlled(boolean explicit) {
             this(explicit ? Control.LOCATION : Control.ENVIRONMENT);
@@ -40,7 +40,7 @@ public sealed interface ConditionSemantics {
             return switch (mode) {
                 case ENVIRONMENT -> Boolean.FALSE;
                 case PLAYER_CONTEXT -> Boolean.TRUE;
-                case LOCATION, HYPOTHETICAL -> null;
+                case LOCATION, HYPOTHETICAL, WORLD -> null;
             };
         }
     }

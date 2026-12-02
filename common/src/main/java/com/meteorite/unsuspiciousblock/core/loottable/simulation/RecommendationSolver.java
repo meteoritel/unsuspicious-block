@@ -66,6 +66,7 @@ public final class RecommendationSolver {
                                int maxAttempts, long duration, LongSupplier clock) {
         Budget budget = new Budget(maxAttempts, duration, clock);
         Set<String> unknown = new LinkedHashSet<>();
+        var currentWorld = catalog.worldSelection(current);
         for (Candidate candidate : candidates) {
             if (!budget.take()) break;
             LootAcquisitionPath path = candidate.path();
@@ -75,7 +76,7 @@ public final class RecommendationSolver {
                     : path.luckRequirements().stream().allMatch(spec -> spec.rolls() != null && spec.bonusRolls() != null)
                     && numericPath(path, current.params().luck());
             if (!path.luckImpossible() && knownLuck
-                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), current) == ConditionTree.Truth.TRUE)
+                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), current, currentWorld) == ConditionTree.Truth.TRUE)
                 return found(candidate, current, unknown);
         }
         List<Candidate> ordered = new ArrayList<>(candidates);
@@ -90,7 +91,8 @@ public final class RecommendationSolver {
             var preferred = catalog.resolve(current.enabledConditions(), disabled, new ScenarioParams(luck,
                     current.params().toolId(), current.params().toolEnchantments()), current.environment());
             if (preferred.isPresent()
-                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), preferred.get()) == ConditionTree.Truth.TRUE)
+                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), preferred.get(), catalog.worldSelection(preferred.get()))
+                    == ConditionTree.Truth.TRUE)
                 return found(candidate, preferred.get(), unknown);
             Supplier<Stream<Requirement>> alternatives = requirements(path.allConditions(), budget);
             Iterator<Requirement> iterator = alternatives.get().iterator();
@@ -263,14 +265,15 @@ public final class RecommendationSolver {
                 input = catalog.resolve(enabled, disabled, new ScenarioParams(luck, tool, values),
                         SimulationInput.Environment.SPECIFIC);
             }
-            var valid = input;
             if (input.isEmpty()) return null;
-            ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(path.allConditions(), input.get());
-            if (truth == ConditionTree.Truth.TRUE) return input.get();
+            var valid = input.get();
+            var world = catalog.worldSelection(valid);
+            ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(path.allConditions(), valid, world);
+            if (truth == ConditionTree.Truth.TRUE) return valid;
             if (truth == ConditionTree.Truth.UNKNOWN) for (LootConditionInfo condition : path.allConditions())
                 ConditionTree.walkLogic(condition, node -> {
                     if (node.kind() == ConditionTree.Kind.LEAF
-                            && ScenarioConditionEvaluator.evaluate(node, valid.get()) == ConditionTree.Truth.UNKNOWN)
+                            && ScenarioConditionEvaluator.evaluate(node, valid, world) == ConditionTree.Truth.UNKNOWN)
                         unknown.add(node.identity().key());
                 });
             return null;

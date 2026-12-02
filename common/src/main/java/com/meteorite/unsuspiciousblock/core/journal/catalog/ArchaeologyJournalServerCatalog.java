@@ -56,7 +56,7 @@ import java.util.stream.Stream;
  */
 public final class ArchaeologyJournalServerCatalog {
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v53";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v54";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     private static volatile Applied applied;
@@ -361,7 +361,7 @@ public final class ArchaeologyJournalServerCatalog {
         semanticEnchantments.forEach(id -> enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, id))
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
         return SimulationConstraintCatalog.build(plan, baseProfile, tools, toolSelectionAllowed,
-                enchantmentLevels, resources.sources().contextPrior(tableId),
+                enchantmentLevels, resources.sources().contextPrior(tableId), resources.sources(),
                 collectChildEntryLuckGates(expansion), Set.copyOf(expansion.entrances().stream()
                          .filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));
     }

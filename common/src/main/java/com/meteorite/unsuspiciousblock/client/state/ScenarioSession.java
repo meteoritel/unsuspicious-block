@@ -249,12 +249,12 @@ public final class ScenarioSession {
             return new CommitResult(false, text("draft.content_changed"));
         if (selectionRevisions.getOrDefault(draft.table(), 0L) != draft.selectionRevision())
             return new CommitResult(false, text("draft.selection_changed"));
+        if (dto.options().worldConflict(draft.input().enabledConditions(), draft.input().disabledMods(),
+                draft.input().environment()))
+            return new CommitResult(false, text("scope.location_conflict"));
         if (dto.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
                 draft.input().params(), draft.input().environment()).isEmpty())
             return new CommitResult(false, text("failure.rejected_input"));
-        if (dto.options().locationConflict(Set.copyOf(draft.input().enabledConditions()), draft.input().disabledMods(),
-                draft.input().environment()))
-            return new CommitResult(false, text("scope.location_conflict"));
         var choice = new SimulationPreferenceStore.Selection(draft.input());
         if (!choice.equals(state.SELECTIONS.get(draft.table()))) {
             state.SELECTIONS.put(draft.table(), choice);
@@ -389,10 +389,14 @@ public final class ScenarioSession {
     private static SimulationPreferenceStore.Selection restoreAvailable(SimulationOptions options,
                                                                         SimulationPreferenceStore.Selection saved) {
         var mods = saved.disabledMods().stream().filter(options.controls().mods()::containsKey).toList();
+        var environment = saved.environment() == Environment.NATURAL && !options.naturalEnvironment()
+                ? Environment.ALL : saved.environment();
         Set<String> conditions = new LinkedHashSet<>();
         for (ConditionOption option : options.conditions()) {
-            if (saved.conditions().contains(option.id()) && !conditions.contains(ConditionOption.oppositeId(option.id())))
-                conditions.add(option.id());
+            if (!saved.conditions().contains(option.id()) || conditions.contains(ConditionOption.oppositeId(option.id())))
+                continue;
+            conditions.add(option.id());
+            if (options.worldConflict(conditions, mods, environment)) conditions.remove(option.id());
         }
         var params = saved.params();
         if (options.tools().stream().noneMatch(tool -> tool.id().equals(saved.params().toolId()))) {
@@ -402,8 +406,6 @@ public final class ScenarioSession {
             enchantments.entrySet().removeIf(entry -> entry.getValue() > options.enchantments().getOrDefault(entry.getKey(), -1));
             params = new ScenarioParams(params.luck(), params.toolId(), enchantments);
         }
-        var environment = saved.environment() == Environment.NATURAL && !options.naturalEnvironment()
-                ? Environment.ALL : saved.environment();
         return new SimulationPreferenceStore.Selection(List.copyOf(conditions), mods, params, environment);
     }
 
@@ -431,7 +433,7 @@ public final class ScenarioSession {
         var options = signedOptions(table);
         for (ConditionOption option : options.conditions()) {
             if (!option.inverted() && option.id().equals(conditionId) && option.active(current.disabledMods())) {
-                var next = options.cycleCondition(option, current.conditions(), current.disabledMods());
+                var next = options.cycleCondition(option, current.conditions(), current.disabledMods(), current.environment());
                 if (next == null) return;
                 var environment = option.location() ? Environment.SPECIFIC : current.environment();
                 applyDraft(draft(table, new SimulationInput(List.copyOf(next), current.disabledMods(), current.params(), environment)));
@@ -931,9 +933,11 @@ public final class ScenarioSession {
         if (!restored.equals(conditions)) {
             var branch = structure.branches().stream()
                     .filter(value -> value.reference().equals(witness.branchReference())).findFirst().orElseThrow();
-            var candidate = options.controls().resolve(List.copyOf(restored), response.disabledMods(), params).orElseThrow();
-            if (ScenarioConditionEvaluator.evaluateBranch(branch, Set.copyOf(candidate.enabledConditions()), params)
-                    .truth() == ConditionTree.Truth.TRUE) conditions = restored;
+            var candidate = options.resolve(List.copyOf(restored), response.disabledMods(), params, response.environment());
+            if (candidate.isPresent() && ScenarioConditionEvaluator.evaluateBranch(
+                    branch, candidate.get(), options.worldSelection(candidate.get())).truth() == ConditionTree.Truth.TRUE) {
+                conditions = restored;
+            }
         }
         return new SimulationInput(List.copyOf(conditions), response.disabledMods(), params, response.environment());
     }

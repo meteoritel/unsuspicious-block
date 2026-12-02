@@ -60,6 +60,7 @@ public final class CatalogDisplayDerivation {
                     item.signature(), discoveredPaths(discovery.get(key)), item.origins()));
         }
 
+        var world = constraint.worldSelection(input);
         Set<String> enabled = Set.copyOf(input.enabledConditions());
         List<ChildTableProbability> childProbabilities = new ArrayList<>();
         for (ChildTableProbability child : raw.childTableProbabilities()) {
@@ -67,7 +68,7 @@ public final class CatalogDisplayDerivation {
             var conditions = child.conditions();
             var evidence = reading.children().get(id);
             boolean applicable = scenario.applicableChildTables().contains(id)
-                    && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(conditions, enabled);
+                    && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(conditions, enabled, world);
             List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsForChildEntry(

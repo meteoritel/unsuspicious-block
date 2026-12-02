@@ -8,6 +8,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHand
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -41,73 +42,66 @@ public final class ScenarioConditionEvaluator {
         }
     }
 
-    /**
-     * 使用完整输入解释同一棵逻辑树。
-     */
-    public static ConditionTree.Truth evaluate(LootConditionInfo condition, SimulationInput input) {
+    /** 优先使用签发的世界读取约束，再解释其余场景前提与工具参数。 */
+    public static ConditionTree.Truth evaluate(LootConditionInfo condition, SimulationInput input,
+                                               Selection world) {
         Set<String> enabled = Set.copyOf(input.enabledConditions());
         return ConditionTree.fold(condition, false, (leaf, negated) -> {
             if (leaf.semantics() instanceof ConditionSemantics.Controlled) {
-                return scenarioTruth(leaf, enabled, negated);
+                return scenarioTruth(leaf, enabled, negated, world);
             }
             return ConditionSemantics.evaluate(leaf.semantics(), input.params(), negated);
         });
     }
 
-    public static ConditionTree.Truth evaluate(List<LootConditionInfo> conditions, SimulationInput input) {
+    /** 按合取解释一条路径的条件列表。 */
+    public static ConditionTree.Truth evaluate(List<LootConditionInfo> conditions, SimulationInput input,
+                                               Selection world) {
         ConditionTree.Truth result = ConditionTree.Truth.TRUE;
         for (LootConditionInfo condition : conditions) {
-            ConditionTree.Truth next = evaluate(condition, input);
+            ConditionTree.Truth next = evaluate(condition, input, world);
             if (next == ConditionTree.Truth.FALSE) return next;
             if (next == ConditionTree.Truth.UNKNOWN) result = next;
         }
-        return result;
+        return result == ConditionTree.Truth.UNKNOWN && world.excludes(conditions) ? ConditionTree.Truth.FALSE : result;
     }
 
     /**
      * 判断一组条件在给定已勾选场景条件集合下是否未被阻塞（允许三值中的 TRUE 与 UNKNOWN）。
      */
     public static boolean areScenarioConditionsSatisfied(List<LootConditionInfo> conditions,
-                                                         Set<String> enabledConditionIds) {
+                                                         Set<String> enabledConditionIds, Selection world) {
         for (LootConditionInfo condition : conditions) {
-            ConditionTree.Truth result = evaluateScenarioTree(condition, enabledConditionIds);
+            ConditionTree.Truth result = ConditionTree.fold(condition, false,
+                    (leaf, negated) -> scenarioTruth(leaf, enabledConditionIds, negated, world));
             if (result == ConditionTree.Truth.FALSE) {
                 return false;
             }
         }
-        return true;
+        return !world.excludes(conditions);
     }
 
-    /**
-     * 以三值代数对单棵条件树求值场景控制叶子（未参与投影的叶子保持 {@code UNKNOWN}）。
-     */
-    public static ConditionTree.Truth evaluateScenarioTree(LootConditionInfo condition,
-                                                           Set<String> enabledConditionIds) {
-        return ConditionTree.fold(condition, false, (leaf, negated) -> {
-            return scenarioTruth(leaf, enabledConditionIds, negated);
-        });
-    }
-
-    private static ConditionTree.Truth scenarioTruth(LootConditionInfo leaf, Set<String> enabled, boolean negated) {
+    private static ConditionTree.Truth scenarioTruth(LootConditionInfo leaf, Set<String> enabled, boolean negated,
+                                                     Selection world) {
         if (!(leaf.semantics() instanceof ConditionSemantics.Controlled controlled) || !ConditionIdentity.isStable(leaf)) {
             return ConditionTree.Truth.UNKNOWN;
         }
         String id = leaf.identity().key();
-        Boolean outcome = controlled.outcome(enabled.contains(id), enabled.contains(ConditionOption.negativeId(id)));
+        Boolean outcome = world.outcome(leaf);
+        if (outcome == null) {
+            outcome = controlled.outcome(enabled.contains(id), enabled.contains(ConditionOption.negativeId(id)));
+        }
         return outcome == null ? ConditionTree.Truth.UNKNOWN : ConditionTree.Truth.of(outcome != negated);
     }
 
     /**
      * 综合评估分支在当前已勾选条件、工具、附魔与幸运参数下的实时状态。
      */
-    public static BranchStatus evaluateBranch(ScenarioBranch branch,
-                                              Set<String> enabledConditionIds,
-                                              ScenarioParams params) {
-        SimulationInput input = new SimulationInput(List.copyOf(enabledConditionIds), params);
+    public static BranchStatus evaluateBranch(ScenarioBranch branch, SimulationInput input, Selection world) {
         List<LootConditionInfo> conditions = new ArrayList<>(branch.conditions());
         conditions.addAll(branch.requirements());
-        ConditionTree.Truth truth = isLuckSatisfied(branch.luck(), params.luck())
-                ? evaluate(conditions, input) : ConditionTree.Truth.FALSE;
+        ConditionTree.Truth truth = isLuckSatisfied(branch.luck(), input.params().luck())
+                ? evaluate(conditions, input, world) : ConditionTree.Truth.FALSE;
         boolean random = hasRandomCondition(conditions);
         return new BranchStatus(truth, random, truth == ConditionTree.Truth.UNKNOWN);
     }

@@ -2,8 +2,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioLocationConstraints;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
@@ -27,7 +27,7 @@ public record SimulationOptions(long generation,
                                 Map<ResourceLocation, Integer> enchantments,
                                 boolean budgetExhausted,
                                 boolean toolSelectionAllowed,
-                                ScenarioLocationConstraints locations) {
+                                ScenarioWorldConstraints worldConstraints) {
     public SimulationOptions {
         tools = List.copyOf(tools);
         enchantments = Map.copyOf(enchantments);
@@ -41,29 +41,34 @@ public record SimulationOptions(long generation,
                 catalog.tools(),
                 catalog.enchantmentMaxLevels(),
                 catalog.scenarioBudgetExhausted(),
-                catalog.toolSelectionAllowed(), catalog.locations());
+                catalog.toolSelectionAllowed(), catalog.worldConstraints());
     }
 
     /** 返回该表是否签发了自然生成环境。 */
     public boolean naturalEnvironment() {
-        return locations.naturalEnvironment();
+        return worldConstraints.naturalEnvironment();
     }
 
-    /** 检查当前参与计算的地点选择是否互斥。 */
-    public boolean locationConflict(Collection<String> enabled, Collection<String> disabled, Environment environment) {
-        return locations.conflicts(controls, enabled, disabled, environment);
+    /** 检查当前参与计算的世界事实是否互斥。 */
+    public boolean worldConflict(Collection<String> enabled, Collection<String> disabled, Environment environment) {
+        return worldConstraints.conflicts(controls, enabled, disabled, environment);
+    }
+
+    /** 绑定有效输入，用同一世界读取约束解释场景分支。 */
+    public ScenarioWorldConstraints.Selection worldSelection(SimulationInput input) {
+        return worldConstraints.selection(controls, input.enabledConditions(), input.disabledMods(), input.environment());
     }
 
     /**
-     * 返回地点条件进入具体场景后的下一组勾选。未选条件发生冲突时返回 {@code null}，
+     * 返回下一组勾选。未选条件发生冲突时返回 {@code null}，
      * 已选条件的下一状态冲突时可直接撤销该条件。
      */
     public @Nullable Set<String> cycleCondition(ConditionOption option, Collection<String> enabled,
-                                                 Collection<String> disabled) {
+                                                 Collection<String> disabled, Environment environment) {
         Set<String> next = new LinkedHashSet<>(enabled);
         option.cycle(next);
-        if (!option.location() || enabled.containsAll(next)
-                || !locationConflict(next, disabled, Environment.SPECIFIC)) return next;
+        if (enabled.containsAll(next) || !worldConflict(next, disabled,
+                option.location() ? Environment.SPECIFIC : environment)) return next;
 
         String negative = ConditionOption.negativeId(option.id());
         if (!enabled.contains(option.id()) && !enabled.contains(negative)) return null;
@@ -72,13 +77,13 @@ public record SimulationOptions(long generation,
         return next;
     }
 
-    /** 判断重新计入模组后，保留的勾选是否会造成地点冲突。 */
+    /** 判断重新计入模组后，保留的勾选是否会造成世界事实冲突。 */
     public boolean modConflict(String mod, Collection<String> enabled, Collection<String> disabled,
                                Environment environment) {
         if (!disabled.contains(mod)) return false;
         var included = new LinkedHashSet<>(disabled);
         included.remove(mod);
-        return locationConflict(enabled, included, environment);
+        return worldConflict(enabled, included, environment);
     }
 
     /** 返回此表签发的条件。 */
@@ -100,6 +105,7 @@ public record SimulationOptions(long generation,
                 || params.toolEnchantments().entrySet().stream()
                 .anyMatch(entry -> entry.getValue() > enchantments.getOrDefault(entry.getKey(), -1))) return Optional.empty();
         return controls.resolve(enabled, disabledMods, params)
+                .filter(input -> !worldConflict(input.enabledConditions(), input.disabledMods(), environment))
                 .map(input -> new SimulationInput(input.enabledConditions(), input.disabledMods(), params, environment));
     }
 }

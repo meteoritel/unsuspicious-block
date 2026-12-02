@@ -109,7 +109,7 @@ public final class PlayerStateProbe {
                 case null, default -> readCondition(info, type, context);
             };
             if (value == null) {
-                if (!(source instanceof LocationCheck) && previousEnabled.contains(option.id())) {
+                if (previousEnabled.contains(option.id())) {
                     desired.add(option.id());
                 }
                 notes.add(note("probe_missing", info.description()));

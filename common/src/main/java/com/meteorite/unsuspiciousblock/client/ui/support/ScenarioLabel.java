@@ -450,8 +450,8 @@ public final class ScenarioLabel {
         if (!options.naturalEnvironment()) {
             return null;
         }
-        List<ResourceLocation> dimensions = options.locations().naturalDimensions();
-        List<ResourceLocation> biomes = options.locations().naturalBiomes();
+        List<ResourceLocation> dimensions = options.worldConstraints().naturalDimensions();
+        List<ResourceLocation> biomes = options.worldConstraints().naturalBiomes();
         List<Component> dimNames = dimensions.stream()
                 .map(id -> (Component) Component.literal(JournalFormatHelper.formatDimensionName(id)))
                 .toList();

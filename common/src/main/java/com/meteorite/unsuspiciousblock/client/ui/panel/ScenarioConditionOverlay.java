@@ -316,7 +316,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             return;
         }
         if (!row.active(disabledMods)) return;
-        var next = options.cycleCondition(condition, draftConditions, disabledMods);
+        var next = options.cycleCondition(condition, draftConditions, disabledMods, draftEnvironment);
         if (next == null) return;
         draftConditions.clear();
         draftConditions.addAll(next);

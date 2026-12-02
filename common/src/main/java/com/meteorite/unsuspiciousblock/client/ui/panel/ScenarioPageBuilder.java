@@ -27,6 +27,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignat
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
@@ -131,8 +132,9 @@ final class ScenarioPageBuilder {
         ScenarioParams params = choice.params();
         List<Component> notes = snapshot.notes();
         Set<String> disabled = Set.copyOf(choice.disabledMods());
-        var input = options.controls().resolve(choice.conditions(), choice.disabledMods(), params).orElseThrow();
-        Set<String> enabledSet = Set.copyOf(input.enabledConditions());
+        var effective = options.controls().resolve(choice.conditions(), choice.disabledMods(), params).orElseThrow();
+        var input = new SimulationInput(effective.enabledConditions(), effective.disabledMods(), params, choice.environment());
+        var world = options.worldSelection(input);
         List<UiNode> content = new ArrayList<>();
 
         if (!notes.isEmpty()) {
@@ -240,7 +242,7 @@ final class ScenarioPageBuilder {
                 Group group = entry.group();
                 List<ScenarioBranch> branches = entry.branches();
                 BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(
-                        branches.getFirst(), enabledSet, params);
+                        branches.getFirst(), input, world);
                 BranchAppearance appearance = disabled.contains(branches.getFirst().sourceKey())
                         ? BranchAppearance.EXCLUDED : BranchAppearance.from(status, group.uncertain());
                 EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, appearance);
@@ -252,22 +254,22 @@ final class ScenarioPageBuilder {
                 }
             }
 
-            appendBucket(content, snapshot, enabledSet, params,
+            appendBucket(content, snapshot, input, world,
                     Heading.SECTION_AVAILABLE,
                     text("branches.available", available.size()),
                     List.of(text("branches.available_hint").withStyle(TooltipBuilder.LABEL)),
                     available, toggleCondition, locate);
-            appendBucket(content, snapshot, enabledSet, params,
+            appendBucket(content, snapshot, input, world,
                     Heading.SECTION_BLOCKED,
                     text("branches.blocked", blocked.size()),
                     List.of(text("branches.blocked_hint").withStyle(TooltipBuilder.LABEL)),
                     blocked, toggleCondition, locate);
-            appendBucket(content, snapshot, enabledSet, params,
+            appendBucket(content, snapshot, input, world,
                     Heading.SECTION_UNCERTAIN,
                     text("branches.uncertain", uncertain.size()),
                     List.of(text("branches.uncertain_hint").withStyle(TooltipBuilder.LABEL)),
                     uncertain, toggleCondition, locate);
-            appendBucket(content, snapshot, enabledSet, params,
+            appendBucket(content, snapshot, input, world,
                     Heading.SECTION_EXCLUDED,
                     text("branches.excluded", excluded.size()),
                     List.of(text("branches.excluded_hint").withStyle(TooltipBuilder.LABEL)),
@@ -423,8 +425,8 @@ final class ScenarioPageBuilder {
 
     private static void appendBucket(List<UiNode> content,
                                      ScenarioTableSnapshot snapshot,
-                                     Set<String> enabledSet,
-                                     ScenarioParams params,
+                                     SimulationInput input,
+                                     Selection world,
                                      Heading headingKind,
                                      Component title,
                                      List<Component> tooltip,
@@ -439,14 +441,14 @@ final class ScenarioPageBuilder {
         }
         content.add(sectionHeading(headingKind, title, List.of(), tooltip));
         for (EvaluatedGroup evaluated : bucket) {
-            addBranch(content, snapshot, enabledSet, params, evaluated, toggleCondition, locate);
+            addBranch(content, snapshot, input, world, evaluated, toggleCondition, locate);
         }
     }
 
     private static void addBranch(List<UiNode> nodes,
                                   ScenarioTableSnapshot snapshot,
-                                  Set<String> enabledSet,
-                                  ScenarioParams params,
+                                  SimulationInput input,
+                                  Selection world,
                                   EvaluatedGroup evaluated,
                                   Consumer<String> toggleCondition,
                                   BiConsumer<String, String> locate) {
@@ -460,7 +462,7 @@ final class ScenarioPageBuilder {
 
         int constraints = constraintCount(group);
         if (appearance != BranchAppearance.EXCLUDED && isSingleCollapsibleBranch(group, constraints)) {
-            addCollapsedBranchHeader(nodes, group, enabledSet, params, toggleCondition);
+            addCollapsedBranchHeader(nodes, group, input, world, toggleCondition);
         } else {
             Component badgeText = text(appearance.labelKey);
             MutableComponent title = summarizeGroup(group, evaluated.ordinal(), constraints)
@@ -486,13 +488,14 @@ final class ScenarioPageBuilder {
                     Heading.ENTRY, null));
 
             for (LootConditionInfo condition : group.conditions()) {
-                addScenarioCondition(nodes, condition, enabledSet, params, ITEM_INDENT, parent, null,
+                addScenarioCondition(nodes, condition, input, world, ITEM_INDENT, parent, null,
                         appearance == BranchAppearance.EXCLUDED ? null : toggleCondition);
             }
             for (LootConditionInfo extra : group.extras()) {
-                addExtraCondition(nodes, extra, params, parent);
+                var truth = ScenarioConditionEvaluator.evaluate(extra, input, world);
+                addGenericConditionNode(nodes, extra, truth, ITEM_INDENT, parent, true, null);
             }
-            addLuckRows(nodes, group.luck(), params, ITEM_INDENT, parent, null);
+            addLuckRows(nodes, group.luck(), input.params(), ITEM_INDENT, parent, null);
         }
 
         Set<String> seen = new HashSet<>();
@@ -572,22 +575,21 @@ final class ScenarioPageBuilder {
 
     private static void addCollapsedBranchHeader(List<UiNode> nodes,
                                                  Group group,
-                                                 Set<String> enabledSet,
-                                                 ScenarioParams params,
+                                                 SimulationInput input,
+                                                 Selection world,
                                                  Consumer<String> toggleCondition) {
         if (!group.conditions().isEmpty()) {
-            addScenarioCondition(nodes, group.conditions().getFirst(), enabledSet, params,
+            addScenarioCondition(nodes, group.conditions().getFirst(), input, world,
                     4, UiNode.NO_PARENT, Heading.ENTRY, toggleCondition);
             return;
         }
         if (!group.extras().isEmpty()) {
-            ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(group.extras().getFirst(),
-                    new SimulationInput(List.of(), params));
+            ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(group.extras().getFirst(), input, world);
             addGenericConditionNode(nodes, group.extras().getFirst(), truth,
                     4, UiNode.NO_PARENT, false, Heading.ENTRY);
             return;
         }
-        addLuckRows(nodes, group.luck(), params, 4, UiNode.NO_PARENT, Heading.ENTRY);
+        addLuckRows(nodes, group.luck(), input.params(), 4, UiNode.NO_PARENT, Heading.ENTRY);
     }
 
     private static void addLuckRows(List<UiNode> nodes,
@@ -660,8 +662,8 @@ final class ScenarioPageBuilder {
 
     private static void addScenarioCondition(List<UiNode> nodes,
                                              LootConditionInfo condition,
-                                             Set<String> enabledSet,
-                                             ScenarioParams params,
+                                             SimulationInput input,
+                                             Selection world,
                                              int indent,
                                              int parent,
                                              @Nullable Object payload,
@@ -670,7 +672,7 @@ final class ScenarioPageBuilder {
                 && condition.semantics() instanceof ConditionSemantics.Controlled controlled && !controlled.explicit()
                 && ConditionIdentity.isStable(condition)) {
             String key = condition.identity().key();
-            boolean met = enabledSet.contains(key);
+            boolean met = input.enabledConditions().contains(key);
             Component styled = ScenarioLabel.shortConditionLabel(condition);
             List<Component> tooltip = ScenarioLabel.conditionTooltipLines(condition, met);
             UiAction action = () -> toggleCondition.accept(key);
@@ -682,18 +684,8 @@ final class ScenarioPageBuilder {
                     List.of(), tooltip, payload != null ? payload : key, action));
             return;
         }
-        ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(condition,
-                new SimulationInput(List.copyOf(enabledSet), params));
+        ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(condition, input, world);
         addGenericConditionNode(nodes, condition, truth, indent, parent, false, payload);
-    }
-
-    private static void addExtraCondition(List<UiNode> nodes,
-                                          LootConditionInfo condition,
-                                          ScenarioParams params,
-                                          int parent) {
-        ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(condition,
-                new SimulationInput(List.of(), params));
-        addGenericConditionNode(nodes, condition, truth, ITEM_INDENT, parent, true, null);
     }
 
     private static void addGenericConditionNode(List<UiNode> nodes,

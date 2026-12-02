@@ -34,7 +34,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioLocationConstraints;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
 import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
@@ -273,7 +273,7 @@ final class CatalogStreamCodec {
                 });
         buf.writeBoolean(options.budgetExhausted());
         buf.writeBoolean(options.toolSelectionAllowed());
-        ScenarioLocationConstraints.STREAM_CODEC.encode(buf, options.locations());
+        ScenarioWorldConstraints.STREAM_CODEC.encode(buf, options.worldConstraints());
     }
 
     private static @Nullable SimulationOptions readOptions(RegistryFriendlyByteBuf buf) {
@@ -307,7 +307,7 @@ final class CatalogStreamCodec {
         Map<ResourceLocation, Integer> enchantments = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) enchantments.put(buf.readResourceLocation(), buf.readVarInt());
         return new SimulationOptions(generation, new ScenarioControls(conditions, mods), tools, enchantments,
-                buf.readBoolean(), buf.readBoolean(), ScenarioLocationConstraints.STREAM_CODEC.decode(buf));
+                buf.readBoolean(), buf.readBoolean(), ScenarioWorldConstraints.STREAM_CODEC.decode(buf));
     }
 
     private static void writePath(RegistryFriendlyByteBuf buf, LootAcquisitionPath path) {

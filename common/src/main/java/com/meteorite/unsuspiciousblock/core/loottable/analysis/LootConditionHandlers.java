@@ -348,9 +348,11 @@ public final class LootConditionHandlers {
                                                         DynamicOps<JsonElement> ops) {
         if (info.kind() != ConditionTree.Kind.LEAF) return new ConditionSemantics.Unknown("composite");
         if (supports(info.conditionType(), SCENARIO)) {
-            boolean explicit = condition instanceof LootWorldCondition || condition instanceof LocationCheck check
-                    && check.predicate().flatMap(LocationPredicate::structures).isPresent();
-            return new ConditionSemantics.Controlled(explicit);
+            if (condition instanceof WeatherCheck
+                    || condition instanceof LootWorldCondition world && world.predicate() instanceof WeatherCheck) {
+                return new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.WORLD);
+            }
+            return new ConditionSemantics.Controlled(condition instanceof LocationCheck || condition instanceof LootWorldCondition);
         }
         if (condition instanceof BonusLevelTableCondition(var enchantment, var probabilities)) {
             var key = enchantment.unwrapKey();
