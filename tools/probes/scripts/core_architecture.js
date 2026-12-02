@@ -224,9 +224,9 @@ Probe.graphProjection = function(path) {
     var compiled = batch.tables(), failed = batch.failures().keySet();
     // @java static CatalogTopology#build(Set,Set,LootTableReferenceGraph,LootTableSourceSnapshot,List) -> CatalogTopology
     var topology = Topology.build(roots, compiled.keySet(), graph, snapshot, injections);
-    var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents');
+    var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy');
     return function() {
-        // @java new LootTableProjector(Map,Set,Set,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,SignatureExcludedComponents,LootConditionDescriptions)
+        // @java new LootTableProjector(Map,Set,Set,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootConditionDescriptions)
         var projector = new Projector(compiled, cycles, failed, topology, registries, null, exclusions.EMPTY, descriptions);
         // @java method LootTableProjector#project(ResourceLocation) -> StaticTableProjection
         return projector.project(id);

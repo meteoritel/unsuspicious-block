@@ -45,7 +45,7 @@ Probe.lootInjection = function (tableId) {
     var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
                   hash: context === null ? null : String(context.tableHash()),
                   status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {},
-                  evidence: {}, childEvidence: {}, groupEvidence: {}};
+                  evidence: {}, childEvidence: {}, groups: {}, groupEvidence: {}, signatures: {}};
     function describe(probability) {
         return [Number(probability.lowerBound()), Number(probability.upperBound())];
     }
@@ -87,6 +87,8 @@ Probe.lootInjection = function (tableId) {
             var item = String(entry.id()), probability = entry.probability();
             result.items[item] = describe(probability);
             result.evidence[item] = evidence(probability);
+            if (!result.signatures[item]) result.signatures[item] = [];
+            result.signatures[item].push(String(entry.signature().toStoredKey()));
         });
         table.childTableProbabilities().forEach(function (entry) {
             var child = String(entry.tableId()), probability = entry.probability();
@@ -94,6 +96,7 @@ Probe.lootInjection = function (tableId) {
             result.childEvidence[child] = evidence(probability);
         });
         table.sourceGroups().forEach(function (source, probability) {
+            result.groups[String(source)] = describe(probability);
             result.groupEvidence[String(source)] = evidence(probability);
         });
     }
@@ -179,12 +182,20 @@ Probe.lootModifierAudit = function (types) {
     return result;
 };
 
-Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
+function activeLootModifier(modifierId) {
     var access = Probe.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
-    var modifier = access.unsuspiciousblock$getLootModifierManager().unsuspiciousblock$rules().get(Probe.id(modifierId));
+    return access.unsuspiciousblock$getLootModifierManager().unsuspiciousblock$rules().get(Probe.id(modifierId));
+}
+
+Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
     var ids = new (Probe.type('java.util.ArrayList'))();
     tableIds.forEach(function (id) { ids.add(Probe.id(id)); });
-    Probe.type('com.meteorite.tools.lootprobe.LootProbe').selectFixtureTables(modifier, ids);
+    Probe.type('com.meteorite.tools.lootprobe.LootProbe').selectFixtureTables(activeLootModifier(modifierId), ids);
+    return true;
+};
+
+Probe.lootInjectionSetFixtureWeight = function (modifierId, weight) {
+    Probe.type('com.meteorite.tools.lootprobe.LootProbe').setFixtureWeight(activeLootModifier(modifierId), weight);
     return true;
 };
 

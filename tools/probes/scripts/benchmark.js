@@ -54,7 +54,7 @@ Probe.simulationWorkload = function() {
     while (contexts.hasNext()) {
         var entry = contexts.next(), id = entry.getKey();
         // @java static ArchaeologyJournalServerCatalog#simulationContext(MinecraftServer,ResourceLocation) -> SimulationContext
-        // @java method SimulationContext#tableHash() -> String
+        // @java method ArchaeologyJournalServerCatalog.SimulationContext#tableHash() -> String
         var context = catalog.simulationContext(this.server(), id);
         if (context !== null)
             workload[String(id)] = [String(context.tableHash()), String(entry.getValue().evaluationStatus())];

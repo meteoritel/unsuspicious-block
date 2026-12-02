@@ -75,6 +75,8 @@ def update_configuration(runtime, control, changes, baseline):
     for change in changes:
         if 'fixtureTables' in change:
             control.evaluate(expression('lootInjectionSelectFixtureTables', change['modifier'], change['fixtureTables']))
+        elif 'fixtureWeight' in change:
+            control.evaluate(expression('lootInjectionSetFixtureWeight', change['modifier'], change['fixtureWeight']))
         else:
             path = (root / change['file']).resolve(strict=True)
             if not path.is_relative_to(root):

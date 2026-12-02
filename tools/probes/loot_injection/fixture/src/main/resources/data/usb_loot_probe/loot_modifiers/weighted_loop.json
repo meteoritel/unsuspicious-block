@@ -1,0 +1,6 @@
+{
+  "type": "usb_loot_probe:weighted_choices",
+  "conditions": [],
+  "stream": false,
+  "tables": ["usb_loot_probe:archaeology/weighted_loop"]
+}

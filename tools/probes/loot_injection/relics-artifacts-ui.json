@@ -5,6 +5,10 @@
   "tables": {
     "minecraft:chests/buried_treasure": {
       "status": "COMPLETE",
+      "signatures": {
+        "relics:experience_disperser": ["usb_sig|PLAIN|relics:experience_disperser|"],
+        "relics:roller_skate": ["usb_sig|PLAIN|relics:roller_skate|"]
+      },
       "evidence": {
         "minecraft:cooked_cod": {
           "kind": "Baseline",
@@ -31,7 +35,8 @@
         "minecraft:cooked_cod": {"state": "BASELINE", "card": "75%*"}
       },
       "gridSources": {
-        "artifacts": {"slot": 0, "opens": true}
+        "artifacts": {"slot": 0, "opens": true},
+        "relics": {"slot": 1, "opens": true}
       }
     }
   }

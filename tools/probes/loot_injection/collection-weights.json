@@ -1,0 +1,58 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/weighted_stream": {
+      "rules": [{"id": "usb_loot_probe:weighted_stream", "operation": "APPEND"}],
+      "itemIds": ["minecraft:apple", "minecraft:emerald", "minecraft:stone"],
+      "items": {"minecraft:apple": [0.5, 0.5], "minecraft:emerald": [0.5, 0.5], "minecraft:stone": [1, 1]},
+      "groups": {"usb_loot_probe": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/weighted_loop": {
+      "rules": [{"id": "usb_loot_probe:weighted_loop", "operation": "APPEND"}],
+      "itemIds": ["minecraft:apple", "minecraft:emerald", "minecraft:stone"],
+      "items": {"minecraft:apple": [0.5, 0.5], "minecraft:emerald": [0.5, 0.5], "minecraft:stone": [1, 1]},
+      "groups": {"usb_loot_probe": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/disabled": {
+      "rules": [],
+      "itemIds": ["minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/declaration_b": {
+      "rules": [{"id": "usb_loot_probe:declaration_scope", "operation": "UNKNOWN"}],
+      "itemIds": ["minecraft:apple", "minecraft:stone"],
+      "signatures": {"minecraft:apple": ["usb_sig|PLAIN|minecraft:apple|"]},
+      "completionItems": ["minecraft:stone"]
+    },
+    "usb_loot_probe:archaeology/declaration_c": {
+      "rules": [],
+      "itemIds": ["minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1]}
+    }
+  },
+  "worldDraws": {
+    "usb_loot_probe:archaeology/disabled": ["minecraft:stone:1"],
+    "usb_loot_probe:archaeology/declaration_b": ["minecraft:apple:1", "minecraft:stone:1"],
+    "usb_loot_probe:archaeology/declaration_c": ["minecraft:stone:1"]
+  },
+  "configuration": [
+    {
+      "modifier": "usb_loot_probe:weighted_stream",
+      "fixtureWeight": 6,
+      "expect": {
+        "tables": {
+          "usb_loot_probe:archaeology/weighted_stream": {
+            "items": {"minecraft:apple": [0.25, 0.25], "minecraft:emerald": [0.75, 0.75]},
+            "groups": {"usb_loot_probe": [1, 1]}
+          },
+          "usb_loot_probe:archaeology/weighted_loop": {
+            "items": {"minecraft:apple": [0.5, 0.5], "minecraft:emerald": [0.5, 0.5]}
+          }
+        }
+      },
+      "hashChanges": {
+        "usb_loot_probe:archaeology/weighted_stream": true,
+        "usb_loot_probe:archaeology/weighted_loop": false
+      }
+    }
+  ]
+}

@@ -23,6 +23,7 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
 | `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
 | `deepening.json` | `--fixture --rebuild-tables` | 栈别名与复制、继承辅助方法、重复子表调用、声明余集、字段漂移和生效集合原地更新 |
+| `collection-weights.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/collection-weights` | 循环与 Stream 表筛选、同物品权重合计、奖励组概率、原地权重变更与缓存失效、开放候选的生效范围及真实掉落 |
 | `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知追加、触发上界、世界条件替换的参考值及真实掉落、未知来源组的首格与下钻 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 世界条件后的表范围与可空参数、未知列表变换、固定种子真实掉落 |
 | `sampling-budget.json` | `--fixture` | 随机权重同产物的精确概率、同表独立精确证据 |
@@ -31,7 +32,8 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `archaion.json` | Archaion 及 AAA Particles | 真实第三方 GLM 的有效定义、raw 子表和地图区间 |
 | `artifacts.json` | Artifacts、Curios、`--datapack tools/probes/loot_injection/ordered-probability` | 非空替换、追加、循环引用、关闭饰品掉落后的概率 |
 | `artifacts-ui.json` | Artifacts、Curios、`--language zh_cn` | 真实客户端同步、概率卡片文案和截图 |
-| `relics-artifacts-ui.json` | Relics、Artifacts、Curios、OctoLib、Architectury、`--language zh_cn` | 埋藏宝藏的参考值、略过规则、客户端卡片和来源组首格，可注入旧缓存验证重算 |
+| `relics-artifacts-ui.json` | Relics、Artifacts、Curios、OctoLib、Architectury、`--language zh_cn` | 埋藏宝藏的参考值、遗物候选和单一物品签名、来源组顺序及下钻 |
+| `item-identity.json` | `--datapack tools/probes/loot_injection/item-identity --include-table usb_loot_probe:archaeology/item_identity` | 两个独立的 50% 掉落池各产一种命名变体，目录只收录一个签名，概率为 75% |
 | `direct-items.json` | Nautec、GeckoLib、Curios、Flame Chase Artifacts、`--datapack tools/probes/loot_injection/independent-drops` | 二次条件判定、容器组件、同签名逐件抽签 |
 | `pack-check.json` | 同口径整包模组、配置和世界副本 | 队列收敛，以及远古城、冷水废墟和沙漠水井各自的规则与概率 |
 

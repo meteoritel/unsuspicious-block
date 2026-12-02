@@ -1,0 +1,12 @@
+{
+  "schema_version": 2,
+  "target_modifier": "usb_loot_probe:disabled",
+  "target_modifier_type": "usb_loot_probe:direct",
+  "candidates": [
+    {
+      "id": "inactive_item",
+      "tables": {"ids": ["usb_loot_probe:archaeology/disabled"]},
+      "items": ["minecraft:diamond"]
+    }
+  ]
+}

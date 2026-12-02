@@ -1,0 +1,11 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/item_identity": {
+      "status": "COMPLETE",
+      "items": {"minecraft:iron_ingot": [0.75, 0.75]},
+      "evidence": {"minecraft:iron_ingot": {"kind": "Exact"}},
+      "signatures": {"minecraft:iron_ingot": ["usb_sig|PLAIN|minecraft:iron_ingot|"]},
+      "completionItems": ["minecraft:iron_ingot"]
+    }
+  }
+}
