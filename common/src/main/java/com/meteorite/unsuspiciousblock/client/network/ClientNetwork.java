@@ -26,7 +26,7 @@ public final class ClientNetwork {
     /** 向当前连接的服务端发送请求。 */
     public static void sendToServer(CustomPacketPayload payload) {
         if (sender == null) {
-            throw new IllegalStateException("客户端网络尚未安装");
+            throw new IllegalStateException("Client network is not installed");
         }
         sender.accept(payload);
     }

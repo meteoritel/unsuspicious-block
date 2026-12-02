@@ -37,7 +37,7 @@ public record SimulationConstraintCatalog(
         tools = List.copyOf(tools);
         enchantmentMaxLevels = Map.copyOf(enchantmentMaxLevels);
         if (tools.isEmpty()) {
-            throw new IllegalArgumentException("工具基座清单至少要含默认工具");
+            throw new IllegalArgumentException("The base tool list must include the default tool");
         }
     }
 

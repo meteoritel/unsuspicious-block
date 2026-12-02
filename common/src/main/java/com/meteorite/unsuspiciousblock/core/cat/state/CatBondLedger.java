@@ -17,7 +17,7 @@ public final class CatBondLedger {
     public record Behavior(CatFavorAction action, @Nullable UUID catUuid) implements Mutation {
         public Behavior {
             if ((action == CatFavorAction.HIT_CAT || action == CatFavorAction.KILL_CAT) && catUuid == null) {
-                throw new IllegalArgumentException("击打或击杀记账需要猫 UUID");
+                throw new IllegalArgumentException("Cat UUID is required to record a hit or kill");
             }
         }
     }

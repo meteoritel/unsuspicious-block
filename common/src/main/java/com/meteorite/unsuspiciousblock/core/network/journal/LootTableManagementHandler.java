@@ -155,7 +155,7 @@ public final class LootTableManagementHandler {
                     buf -> SyncLootTableManagementPayload.writePreview(buf, preview)));
             return EditResult.PREVIEWED;
         } catch (RuntimeException exception) {
-            Constants.LOG.warn("{}战利品表规则预览失败", Constants.LOG_TAG, exception);
+            Constants.LOG.warn("{}Failed to preview loot table rules", Constants.LOG_TAG, exception);
             return EditResult.PREVIEW_FAILED;
         }
     }

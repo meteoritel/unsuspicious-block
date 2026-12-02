@@ -114,7 +114,7 @@ public class FabricPanningConfig implements IPanningConfig {
                     return loaded;
                 }
             } catch (Exception exception) {
-                Constants.LOG.error("无法解析 Fabric 淘盘配置 {}，将使用默认值", path, exception);
+                Constants.LOG.error(Constants.LOG_TAG + "Failed to parse Fabric panning config {}; using defaults", path, exception);
             }
         }
         ConfigData defaults = new ConfigData();
@@ -135,7 +135,7 @@ public class FabricPanningConfig implements IPanningConfig {
                 GSON.toJson(data, writer);
             }
         } catch (IOException exception) {
-            Constants.LOG.error("无法写入 Fabric 淘盘配置 {}", path, exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to write Fabric panning config {}", path, exception);
         }
     }
 

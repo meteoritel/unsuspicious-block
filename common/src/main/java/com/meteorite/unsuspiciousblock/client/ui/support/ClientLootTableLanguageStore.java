@@ -131,7 +131,7 @@ public final class ClientLootTableLanguageStore {
                         }
                     });
                 } catch (IOException | RuntimeException exception) {
-                    Constants.LOG.warn("{}读取 {} 的资源翻译失败 {}", Constants.LOG_TAG, location,
+                    Constants.LOG.warn("{}Failed to read resource translations for {} from {}", Constants.LOG_TAG, location,
                             resource.sourcePackId(), exception);
                 }
             }

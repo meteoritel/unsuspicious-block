@@ -33,7 +33,7 @@ public record RequestJournalStateFullPayload(long ticket) implements CustomPacke
 
     private static RequestJournalStateFullPayload decode(RegistryFriendlyByteBuf buf) {
         long ticket = buf.readVarLong();
-        if (ticket < 1 || buf.isReadable()) throw new DecoderException("考古进度查询票据无效");
+        if (ticket < 1 || buf.isReadable()) throw new DecoderException("Invalid archaeology progress query ticket");
         return new RequestJournalStateFullPayload(ticket);
     }
 }

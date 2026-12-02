@@ -43,7 +43,7 @@ final class LootTableManagementActions {
         try {
             return new ImportResult.Ready(LootTableImportValidator.read(file, suggestedLanguage));
         } catch (LootTableImportValidator.ImportException exception) {
-            Constants.LOG.warn("{}导入战利品表名称失败 {} ({})", Constants.LOG_TAG, file, exception.failure(), exception);
+            Constants.LOG.warn("{}Failed to import loot table names from {} ({})", Constants.LOG_TAG, file, exception.failure(), exception);
             return new ImportResult.Failed(exception.failure());
         }
     }

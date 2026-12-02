@@ -193,7 +193,7 @@ public final class LootTableSourceSnapshot {
         if (resource != null) updateDigest(digest, resource.sourcePackId());
         boolean partial = effective == null;
         if (partial) {
-            Constants.LOG.warn("{}生效战利品表 {} 只能部分投影到目录：{}", Constants.LOG_TAG, tableId,
+            Constants.LOG.warn("{}Runtime loot table {} could only be partially projected into the catalog: {}", Constants.LOG_TAG, tableId,
                     encoded.error().orElseThrow().message());
             JsonObject projection = new JsonObject();
             LootContextParamSets.CODEC.encodeStart(ops, table.getParamSet()).result()

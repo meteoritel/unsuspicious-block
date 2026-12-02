@@ -49,7 +49,7 @@ public final class JournalLogSummary {
             int noted = tag.getInt("noted");
             int retention = tag.getInt("retention");
             if (noted < 0 || noted > count || retention < 1) {
-                throw new IllegalArgumentException("考古日志表摘要无效");
+                throw new IllegalArgumentException("Invalid archaeology log table summary");
             }
             boolean first = tag.contains("first_game", Tag.TAG_LONG);
             return new Table(first ? tag.getLong("first_game") : null, first ? tag.getLong("first_day") : null,
@@ -109,7 +109,7 @@ public final class JournalLogSummary {
             long archaeology = tag.getLong("archaeology");
             long containers = tag.getLong("containers");
             if (limit < 1 || noted < 0 || noted > count || archaeology < 0 || containers < 0) {
-                throw new IllegalArgumentException("考古日志汇总无效");
+                throw new IllegalArgumentException("Invalid archaeology log summary");
             }
             return new Totals(limit, count, noted, archaeology, containers,
                     tag.contains("latest", Tag.TAG_COMPOUND) ? Preview.fromTag(tag.getCompound("latest")) : null);

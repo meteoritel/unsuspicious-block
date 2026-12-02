@@ -1,14 +1,13 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonObject;
-import com.mojang.logging.LogUtils;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,7 +21,6 @@ import java.util.List;
  * {@link LootConditionInfo}（含场景指纹元数据）与函数顺序，否则签名与目录哈希会漂移。
  */
 public final class LootParseUtil {
-    private static final Logger LOGGER = LogUtils.getLogger();
 
     private LootParseUtil() {
     }
@@ -46,7 +44,7 @@ public final class LootParseUtil {
         JsonElement value = object.get(key);
         if (value == null) return fallback;
         if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
-            throw new IllegalArgumentException("战利品字段 " + key + " 应为字符串");
+            throw new IllegalArgumentException("Loot field " + key + " must be a string");
         }
         return value.getAsString();
     }
@@ -68,7 +66,7 @@ public final class LootParseUtil {
                     () -> {
                         ResourceLocation conditionId = extractTypeId(element, "condition");
                         String conditionType = conditionId != null ? conditionId.toString() : "<unknown>";
-                        LOGGER.warn("解析战利品条件失败: condition={}, error={}",
+                        Constants.LOG.warn(Constants.LOG_TAG + "Failed to decode loot condition: condition={}, error={}",
                                 conditionType, result.error().map(Object::toString).orElse("unknown"));
                         parsedConditions.add(null);
                     });

@@ -63,10 +63,10 @@ public record ConditionOption(String id, LootConditionInfo condition, Set<String
 
     public ConditionOption {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("条件选项 id 不可为空");
+            throw new IllegalArgumentException("Condition option ID must not be blank");
         }
         Objects.requireNonNull(condition, "condition");
         owners = Set.copyOf(owners);
-        if (owners.isEmpty()) throw new IllegalArgumentException("场景条件必须有归属");
+        if (owners.isEmpty()) throw new IllegalArgumentException("A scenario condition must have an owner");
     }
 }

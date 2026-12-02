@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioCachePayload;
@@ -9,9 +10,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.ScenarioRequestR
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload.CacheOutcome;
 import com.meteorite.unsuspiciousblock.platform.Services;
-import com.mojang.logging.LogUtils;
 import net.minecraft.server.level.ServerPlayer;
-import org.slf4j.Logger;
 
 import java.util.Map;
 import java.util.Objects;
@@ -21,7 +20,6 @@ import java.util.WeakHashMap;
  * 按需模拟请求与缓存查询的服务端处理。
  */
 public final class ScenarioSimulationHandler {
-    private static final Logger LOGGER = LogUtils.getLogger();
     private static final long CACHE_COOLDOWN_MS = 100;
     private static final Map<ServerPlayer, Long> CACHE_REQUESTS = new WeakHashMap<>();
 
@@ -79,7 +77,7 @@ public final class ScenarioSimulationHandler {
             params = new ScenarioParams(request.luck(), request.toolId(),
                     request.toolEnchantments());
         } catch (IllegalArgumentException exception) {
-            LOGGER.debug("拒绝越界的模拟参数请求（{}）：{}",
+            Constants.LOG.debug(Constants.LOG_TAG + "Rejected invalid loot simulation parameters for {}: {}",
                     player.getGameProfile().getName(), exception.getMessage());
             reject(player, payload, "", ScenarioRequestRejectedPayload.Reason.REJECTED_INPUT);
             return;

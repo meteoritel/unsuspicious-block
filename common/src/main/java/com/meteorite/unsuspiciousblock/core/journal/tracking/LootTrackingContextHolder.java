@@ -40,7 +40,7 @@ public final class LootTrackingContextHolder {
             return Scope.INACTIVE;
         }
         if (!session.rootContext().rootTableId().equals(ctx.rootTableId())) {
-            throw new IllegalArgumentException("LootSession 与 LootTrackingContext 的根表必须一致");
+            throw new IllegalArgumentException("LootSession and LootTrackingContext must use the same root table");
         }
         Deque<Frame> stack = STACK.get();
         if (stack == null) {
@@ -95,7 +95,7 @@ public final class LootTrackingContextHolder {
                 return;
             }
             if (Thread.currentThread() != this.ownerThread) {
-                throw new IllegalStateException("LootTrackingContext 作用域必须在创建线程关闭");
+                throw new IllegalStateException("LootTrackingContext must be closed on the thread that created it");
             }
 
             Deque<Frame> stack = STACK.get();

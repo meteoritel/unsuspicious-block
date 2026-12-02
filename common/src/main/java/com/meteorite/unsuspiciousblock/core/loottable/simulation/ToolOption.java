@@ -15,7 +15,7 @@ import org.jetbrains.annotations.Nullable;
 public record ToolOption(ResourceLocation id, Component displayName, @Nullable Component predicateText) {
     public ToolOption {
         if (id == null || displayName == null) {
-            throw new IllegalArgumentException("工具基座的 id 与展示名不可为空");
+            throw new IllegalArgumentException("A base tool requires an ID and a display name");
         }
     }
 }

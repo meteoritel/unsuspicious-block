@@ -1,9 +1,9 @@
 package com.meteorite.unsuspiciousblock.core.world;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.mojang.logging.LogUtils;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -15,7 +15,6 @@ import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,7 +24,6 @@ import java.util.Map;
 
 /** 战利品表逐输入求值证据及其候选来源的可重建缓存。 */
 public final class LootProbabilityData extends SavedData {
-    private static final Logger LOGGER = LogUtils.getLogger();
     private static final String FILE_NAME = "unsuspiciousblock_loot_probability";
     private static final int FORMAT_VERSION = 11;
     private static final int MAX_PARAMETER_COMBINATIONS = 8;
@@ -82,12 +80,12 @@ public final class LootProbabilityData extends SavedData {
     static LootProbabilityData load(CompoundTag tag, HolderLookup.Provider registries) {
         LootProbabilityData data = new LootProbabilityData();
         if (!tag.contains(TAG_FORMAT_VERSION, Tag.TAG_INT)) {
-            LOGGER.info("概率缓存缺少 format_version（旧格式），本轮按缓存未命中重建");
+            Constants.LOG.info(Constants.LOG_TAG + "Loot probability cache has no format_version; rebuilding as a cache miss");
             return data;
         }
         int version = tag.getInt(TAG_FORMAT_VERSION);
         if (version != FORMAT_VERSION) {
-            LOGGER.info("概率缓存格式版本 {} 与当前 {} 不符，本轮按缓存未命中重建", version, FORMAT_VERSION);
+            Constants.LOG.info(Constants.LOG_TAG + "Loot probability cache format {} does not match {}; rebuilding as a cache miss", version, FORMAT_VERSION);
             return data;
         }
 
@@ -109,9 +107,9 @@ public final class LootProbabilityData extends SavedData {
             data.entries.put(tableId, new TableProbabilityEntry(entryTag.getString(TAG_HASH), inputs));
         }
         if (skipped > 0) {
-            LOGGER.info("概率缓存有 {} 个表条目不完整，已按缓存未命中跳过", skipped);
+            Constants.LOG.info(Constants.LOG_TAG + "Skipped {} incomplete loot probability cache entries", skipped);
         }
-        LOGGER.debug("从存档加载了 {} 个战利品概率表数据", data.entries.size());
+        Constants.LOG.debug(Constants.LOG_TAG + "Loaded {} loot table probability entries from saved data", data.entries.size());
         return data;
     }
 
@@ -227,7 +225,7 @@ public final class LootProbabilityData extends SavedData {
             };
         } catch (IllegalArgumentException exception) {
             // 数值越界/非有限：视为该表缓存未命中，而不是把非法值交给下游
-            LOGGER.debug("概率缓存中的数值非法（{}），按缓存未命中处理", exception.getMessage());
+            Constants.LOG.debug(Constants.LOG_TAG + "Ignoring invalid cached loot probability ({}); treating it as a cache miss", exception.getMessage());
             return null;
         }
     }

@@ -154,7 +154,9 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追
 
 列表投影可在后续规则无需读取该列表时略过不透明追加。略过后只补算能证明独立的目标，例如同表中未列入封闭新增候选的物品、可归属到其他来源的分组及已知子表入口。已存在的精确值和区间继续用于展示。目录候选仍来自规则和有来源证据的发现。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
-性能日志中的「有效计算」表示主线程准备与轮询的累计墙钟时间，「跨 tick 历时」表示任务开始到交付的等待。单表规则捕获超过主线程预算时记录 `capture_us` 告警。队列排空后汇总优先级抢占和预算耗尽，后台计算可用 Spark 观察。
+INFO 记录目录表数、已恢复的基准数、已提交的模拟结果及队列排空汇总。DEBUG 提供逐表场景选项、完整输入键和抽样状态。规则捕获达到主线程单 tick 预算时记录 WARN。
+
+完成日志的 `elapsed_ms` 从任务首次推进计至最终交付，涵盖跨 tick 等待和后台求值。`server_active_ms` 和 `server_cpu_ms` 只统计服务端线程的推进切片。`capture_us` 是准备规则的墙钟时间，`publish_us` 是最终提交和交付的墙钟时间。
 
 ## 5. 结果缓存与失效机制
 

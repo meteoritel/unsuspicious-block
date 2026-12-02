@@ -36,7 +36,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /** 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。 */
 final class LootProbabilitySimulationJob {
@@ -53,7 +52,6 @@ final class LootProbabilitySimulationJob {
     private FutureTask<Evaluation> computation;
     private FutureTask<SimulationMeasurement> sampling;
     private long captureNanos;
-    private String diagnostics = "";
     private int samples;
     private long sampleSeed;
     private String samplingStatus = "not_requested";
@@ -78,8 +76,9 @@ final class LootProbabilitySimulationJob {
                 } finally {
                     this.captureNanos = System.nanoTime() - start;
                     if (this.captureNanos >= LootProbabilitySimulationWorker.TICK_BUDGET_NANOS) {
-                        Constants.LOG.warn("{}战利品表 {} 的输入 {} 捕获超过 tick 调度预算，capture_us={}",
-                                Constants.LOG_TAG, this.tableId, this.input.key(), this.captureNanos / 1_000);
+                        Constants.LOG.warn(Constants.LOG_TAG + "Loot rule capture reached the server tick budget: table={} environment={} capture_us={} budget_us={}",
+                                this.tableId, this.input.environment(), captureMicros(),
+                                LootProbabilitySimulationWorker.TICK_BUDGET_NANOS / 1_000);
                     }
                 }
                 executor.execute(this.computation);
@@ -99,7 +98,8 @@ final class LootProbabilitySimulationJob {
             this.sampling = new FutureTask<>(evaluation.sample()::get);
             return false;
         } catch (LootProgramCompiler.UnsupportedRule rule) {
-            this.diagnostics = "unsupported=" + rule.getMessage();
+            Constants.LOG.debug(Constants.LOG_TAG + "Loot rule capture has no evaluable program: table={} input={} reason={}",
+                    this.tableId, this.input.key(), rule.getMessage());
             this.result = result(unknownMeasurement());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
@@ -112,7 +112,7 @@ final class LootProbabilitySimulationJob {
                 cancel();
                 return true;
             }
-            Constants.LOG.warn(Constants.LOG_TAG + "求值 {} 的输入 {} 失败", this.tableId,
+            Constants.LOG.warn(Constants.LOG_TAG + "Loot simulation failed: table={} input={}", this.tableId,
                     this.input.key(), failure);
             this.result = SimResult.failure(this.tableId, this.input);
         }
@@ -153,11 +153,6 @@ final class LootProbabilitySimulationJob {
         }
         boolean missingProgram = programs.size() != plan.regions().size();
         boolean samplingAllowed = complete && programs.size() == 1;
-        this.diagnostics = programs.stream().flatMap(program -> program.modifiers().stream()).filter(rule -> !rule.outer().known() || rule.paths().stream()
-                        .anyMatch(path -> !path.gate().known() || path.operation().opaque()))
-                .map(rule -> rule.id().toString()).distinct().collect(Collectors.joining("|"));
-        if (this.diagnostics.isEmpty()) this.diagnostics = "compiled";
-        else this.diagnostics = "unsupported=" + this.diagnostics;
         LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
         FeatureFlagSet features = this.level.enabledFeatures();
         TableDefinition definition = this.rawTable;
@@ -245,7 +240,7 @@ final class LootProbabilitySimulationJob {
         this.sampleSeed = ThreadLocalRandom.current().nextLong();
         var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView, this.sampleSeed);
         int draws = sampler.batchSize(MAX_SAMPLES);
-        this.samplingStatus = draws == 0 ? "unavailable" : "scheduled";
+        if (draws == 0) this.samplingStatus = "unavailable";
         return draws == 0 ? new Evaluation(exact, null)
                 : new Evaluation(exact, () -> sample(sampler, draws, exact, classify, exclusions.itemIds(),
                         itemTargets, groupTargets, unlisted));
@@ -348,9 +343,16 @@ final class LootProbabilitySimulationJob {
         return this.result;
     }
 
-    String metricsSummary() {
-        return this.diagnostics + ", capture_us=" + this.captureNanos / 1_000 + ", samples=" + this.samples
-                + ", sampling=" + this.samplingStatus + (this.samples == 0 ? "" : ", sample_seed=" + this.sampleSeed);
+    long captureMicros() {
+        return this.captureNanos / 1_000;
+    }
+
+    int samples() {
+        return this.samples;
+    }
+
+    String samplingSummary() {
+        return "sampling=" + this.samplingStatus + (this.samples == 0 ? "" : " sample_seed=" + this.sampleSeed);
     }
 
     private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}

@@ -187,7 +187,7 @@ public class ModItems {
         Set<Integer> orders = new HashSet<>();
         for (ItemEntry entry : REGISTRY_MANIFEST) {
             if (entry.creativeOrder() != null && !orders.add(entry.creativeOrder())) {
-                throw new IllegalStateException("重复的创造栏顺序: " + entry.creativeOrder());
+                throw new IllegalStateException("Duplicate creative tab order: " + entry.creativeOrder());
             }
         }
         return REGISTRY_MANIFEST.stream().filter(entry -> entry.creativeOrder() != null)

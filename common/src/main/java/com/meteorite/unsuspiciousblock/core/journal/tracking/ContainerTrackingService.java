@@ -104,10 +104,10 @@ public final class ContainerTrackingService {
             }
             container.unsuspiciousblock$clearAllTrackingState();
         } catch (RuntimeException | Error failure) {
-            String context = "容器追踪终结失败: reason=" + reason + ", table=" + table
+            String context = "Failed to finalize container tracking: reason=" + reason + ", table=" + table
                     + ", owner=" + container.unsuspiciousblock$getTrackedPlayerUuid();
             failure.addSuppressed(new IllegalStateException(context));
-            Constants.LOG.error(context, failure);
+            Constants.LOG.error(Constants.LOG_TAG + context, failure);
             throw failure;
         }
     }

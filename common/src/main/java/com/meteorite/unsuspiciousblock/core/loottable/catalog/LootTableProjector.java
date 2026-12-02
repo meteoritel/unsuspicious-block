@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 
 import com.google.gson.JsonElement;
@@ -23,7 +24,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
-import com.mojang.logging.LogUtils;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.HolderLookup;
@@ -35,7 +35,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -72,7 +71,6 @@ public final class LootTableProjector {
     private static final String ENCHANTED_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted";
     private static final String APPROXIMATE_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.approximate";
 
-    private static final Logger LOGGER = LogUtils.getLogger();
 
     private final Map<ResourceLocation, CompiledLootTable> compiledTables;
     private final Set<ResourceLocation> excludedReferences;
@@ -156,15 +154,15 @@ public final class LootTableProjector {
             return;
         }
         if (walk.active.contains(target)) {
-            LOGGER.warn("检测到 loot_table 循环引用 {}，跳过展开", target);
+            Constants.LOG.warn(Constants.LOG_TAG + "Skipping cyclic loot table reference {}", target);
             return;
         }
         CompiledLootTable child = this.compiledTables.get(target);
         if (child == null) {
             if (this.failedReferences.contains(target)) {
-                LOGGER.warn("战利品表 {} 的引用 {} 编译失败，缺少该引用的候选", source, target);
+                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} references table {}, which failed to compile; its candidates are missing", source, target);
             } else {
-                LOGGER.warn("战利品表 {} 的引用 {} 缺少目标资源", source, target);
+                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} references missing table {}", source, target);
             }
             return;
         }
@@ -254,7 +252,7 @@ public final class LootTableProjector {
                 resolvedFunctions.add(withFunctionConditions(
                         LootFunctionDescriptions.unresolved(failedId, null), functionConditions));
                 functionHints.add(unknownFunctionHint(failedId));
-                LOGGER.warn("解析战利品函数失败: function={}, error={}",
+                Constants.LOG.warn(Constants.LOG_TAG + "Failed to decode loot function: function={}, error={}",
                         failedId, decodeResult.error().map(Object::toString).orElse("unknown"));
                 continue;
             }
@@ -328,7 +326,7 @@ public final class LootTableProjector {
                     signature = LootResultSignature.approximateItemOnly(
                             currentItemId(previewStack), "handler_error:" + functionName);
                 }
-                LOGGER.warn("应用战利品函数处理器失败: function={}", functionId, exception);
+                Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply loot function handler: function={}", functionId, exception);
             }
         }
 

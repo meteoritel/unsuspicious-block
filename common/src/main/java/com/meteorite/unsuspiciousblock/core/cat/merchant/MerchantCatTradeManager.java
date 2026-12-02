@@ -86,7 +86,7 @@ public final class MerchantCatTradeManager {
             try (Reader reader = entry.getValue().openAsReader()) {
                 JsonElement root = JsonParser.parseReader(reader);
                 if (!root.isJsonArray()) {
-                    throw new IllegalArgumentException("根节点必须是数组");
+                    throw new IllegalArgumentException("Root element must be an array");
                 }
                 for (JsonElement element : root.getAsJsonArray()) {
                     try {
@@ -94,12 +94,12 @@ public final class MerchantCatTradeManager {
                         result.get(definition.pool()).add(new PreparedTrade(definition,
                                 resolve(items, definition.buy()), resolve(items, definition.sell())));
                     } catch (RuntimeException exception) {
-                        Constants.LOG.warn("{}忽略无效猫猫商人交易 {}: {}", Constants.LOG_TAG,
+                        Constants.LOG.warn("{}Ignoring invalid merchant cat trade {}: {}", Constants.LOG_TAG,
                                 entry.getKey(), exception.getMessage());
                     }
                 }
             } catch (IOException | RuntimeException exception) {
-                Constants.LOG.error("{}无法加载猫猫商人交易资源 {}", Constants.LOG_TAG, entry.getKey(), exception);
+                Constants.LOG.error("{}Failed to load merchant cat trade resource {}", Constants.LOG_TAG, entry.getKey(), exception);
             }
         }
         result.replaceAll((pool, entries) -> List.copyOf(entries));
@@ -133,13 +133,13 @@ public final class MerchantCatTradeManager {
             for (JsonElement element : object.getAsJsonArray("dimensions")) {
                 ResourceLocation dimension = ResourceLocation.tryParse(element.getAsString());
                 if (dimension == null) {
-                    throw new IllegalArgumentException("无效维度 ID: " + element.getAsString());
+                    throw new IllegalArgumentException("Invalid dimension ID: " + element.getAsString());
                 }
                 dimensions.add(dimension);
             }
         }
         if (minimumBond > maximumBond) {
-            throw new IllegalArgumentException("min_cat_bond 不能大于 max_cat_bond");
+            throw new IllegalArgumentException("min_cat_bond must not exceed max_cat_bond");
         }
         return new MerchantCatTradeDefinition.TradeConditions(
                 minimumBond, maximumBond, Set.copyOf(dimensions));
@@ -150,7 +150,7 @@ public final class MerchantCatTradeManager {
         String rawId = tag ? object.get("tag").getAsString() : object.get("item").getAsString();
         ResourceLocation id = ResourceLocation.tryParse(rawId);
         if (id == null) {
-            throw new IllegalArgumentException("无效物品或 Tag ID: " + rawId);
+            throw new IllegalArgumentException("Invalid item or tag ID: " + rawId);
         }
         int count = Math.max(1, object.has("count") ? object.get("count").getAsInt() : 1);
         return new MerchantCatTradeDefinition.TradeIngredient(id, count, tag);
@@ -205,7 +205,7 @@ public final class MerchantCatTradeManager {
     private static List<Item> resolve(Registry<Item> items, MerchantCatTradeDefinition.TradeIngredient ingredient) {
         if (!ingredient.tag()) {
             Item item = items.getOptional(ingredient.id()).filter(value -> value != Items.AIR)
-                    .orElseThrow(() -> new IllegalArgumentException("无效交易物品 " + ingredient.id()));
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid trade item: " + ingredient.id()));
             return List.of(item);
         }
         TagKey<Item> tag = TagKey.create(Registries.ITEM, ingredient.id());
@@ -213,7 +213,7 @@ public final class MerchantCatTradeManager {
                 .map(values -> values.stream().map(Holder::value).filter(item -> item != Items.AIR).toList())
                 .orElseGet(List::of);
         if (candidates.isEmpty()) {
-            throw new IllegalArgumentException("空交易物品 Tag " + ingredient.id());
+            throw new IllegalArgumentException("Empty trade item tag: " + ingredient.id());
         }
         return candidates;
     }

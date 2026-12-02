@@ -109,16 +109,16 @@ public final class SimulationAssistHandler {
                                     p.toolEnchantments(), result.environment());
                         }
                     } else {
-                        Constants.LOG.warn("{} 辅助请求校验失败: table={}, resolved={}, validTarget={}",
+                        Constants.LOG.warn("{}Rejected simulation assist request: table={}, resolved={}, validTarget={}",
                                 Constants.LOG_TAG, selected.tableId(), previous.isPresent(), validTarget);
                         notes.add(note("assist_invalid"));
                     }
                 } catch (RuntimeException exception) {
-                    Constants.LOG.warn("{} 辅助请求处理异常: table={}", Constants.LOG_TAG, selected.tableId(), exception);
+                    Constants.LOG.warn("{}Simulation assist request failed: table={}", Constants.LOG_TAG, selected.tableId(), exception);
                     notes.add(note("assist_invalid"));
                 }
             } else {
-                Constants.LOG.warn("{} 辅助请求缺少约束或规划表: table={}", Constants.LOG_TAG, selected.tableId());
+                Constants.LOG.warn("{}Simulation assist request is missing constraints or a planning table: table={}", Constants.LOG_TAG, selected.tableId());
                 notes.add(note("assist_invalid"));
             }
         }

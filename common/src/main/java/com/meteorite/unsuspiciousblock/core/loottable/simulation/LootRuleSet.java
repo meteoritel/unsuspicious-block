@@ -545,7 +545,7 @@ public final class LootRuleSet {
             String conditionText = "screen.unsuspiciousblock.archaeology_journal.condition.";
             boolean hasOpaqueContextConstraint = false;
             for (var test : path.parameters()) {
-                Constants.LOG.debug("{} 修改器 {} 上下文参数条件: param={}, type={}, matches={}",
+                Constants.LOG.debug("{}Modifier {} context parameter condition: param={}, type={}, matches={}",
                         Constants.LOG_TAG, rule.id(), test.parameter().getName(),
                         test.type() == null ? "any" : test.type().getName(), test.matches());
                 if (host.controlsPlayer(test)) {

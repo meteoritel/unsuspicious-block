@@ -71,7 +71,7 @@ public final class NeoForgeLootProbabilityRules {
             ResourceLocation id = keys == null ? null : keys.pollFirst();
             if (id == null) {
                 id = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "unidentified_glm/" + ordered.size());
-                Constants.LOG.warn("{}无法从 NeoForge 管理器取得 GLM 资源 ID：{}", Constants.LOG_TAG, modifier.getClass().getName());
+                Constants.LOG.warn("{}NeoForge did not provide a GLM resource ID for {}", Constants.LOG_TAG, modifier.getClass().getName());
             }
             ordered.add(new ActiveModifier(id, modifier));
         }

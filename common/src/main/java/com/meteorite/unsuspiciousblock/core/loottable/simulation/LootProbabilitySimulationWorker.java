@@ -1,29 +1,26 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
-
-import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
-import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.SubmissionOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission.Publication;
-
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadMXBean;
-import java.util.List;
-
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import com.mojang.logging.LogUtils;
+import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -44,8 +41,6 @@ import java.util.concurrent.Executors;
  * 模拟仅消费与服务器有效资源一致的目录代次。
  */
 public final class LootProbabilitySimulationWorker {
-    private static final Logger LOGGER = LogUtils.getLogger();
-
     /**
      * 每 tick 用于准备和提交概率任务的时间预算。
      */
@@ -65,7 +60,8 @@ public final class LootProbabilitySimulationWorker {
      */
     private static final ThreadMXBean THREAD_MX =
             ManagementFactory.getThreadMXBean();
-    private static final boolean CPU_TIME_SUPPORTED = THREAD_MX.isCurrentThreadCpuTimeSupported();
+    private static final boolean CPU_TIME_ENABLED =
+            THREAD_MX.isCurrentThreadCpuTimeSupported() && THREAD_MX.isThreadCpuTimeEnabled();
 
     /**
      * 单例，随服务端生命周期创建/销毁
@@ -85,10 +81,6 @@ public final class LootProbabilitySimulationWorker {
      */
     private final Map<String, WorkItem> enqueued = new HashMap<>();
     /**
-     * 本轮实际失败的 {@code (表, 输入)}；仅供结束时汇总，不参与重试。
-     */
-    private final Map<String, String> failedInputs = new LinkedHashMap<>();
-    /**
      * 每玩家在途请求计数——入队时加、完成时减；玩家退出时残留由上限自行收敛。
      */
     private final Map<UUID, Integer> playerInFlight = new HashMap<>();
@@ -103,6 +95,9 @@ public final class LootProbabilitySimulationWorker {
     private int highTicks;
     private int preemptions;
     private int exhaustedTicks;
+    private int completedJobs;
+    private int failedJobs;
+    private int discardedJobs;
 
     private LootProbabilitySimulationWorker() {
     }
@@ -112,11 +107,11 @@ public final class LootProbabilitySimulationWorker {
      */
     public static void start() {
         if (instance != null) {
-            LOGGER.warn("模拟工作器已在运行，忽略重复 start 调用");
+            Constants.LOG.warn(Constants.LOG_TAG + "Loot simulation worker is already running");
             return;
         }
         instance = new LootProbabilitySimulationWorker();
-        LOGGER.info("战利品概率模拟工作器已就绪（主线程 tick 驱动，按 (表, 输入) 去重）");
+        Constants.LOG.debug(Constants.LOG_TAG + "Loot simulation worker started");
     }
 
     /**
@@ -129,7 +124,7 @@ public final class LootProbabilitySimulationWorker {
             worker.computation.shutdownNow();
         }
         instance = null;
-        LOGGER.info("战利品概率模拟工作器已停止");
+        Constants.LOG.debug(Constants.LOG_TAG + "Loot simulation worker stopped");
     }
 
     /**
@@ -161,7 +156,7 @@ public final class LootProbabilitySimulationWorker {
                                     @Nullable SimulationTicket ticket) {
         public SimulationRequest {
             if (tableId == null || rawTable == null || input == null || scenario == null) {
-                throw new IllegalArgumentException("模拟请求的表、输入与场景都不可为空");
+                throw new IllegalArgumentException("A simulation request requires a table, input and scenario");
             }
         }
 
@@ -241,12 +236,10 @@ public final class LootProbabilitySimulationWorker {
         lowQueue.clear();
         current = null;
         enqueued.clear();
-        failedInputs.clear();
         playerInFlight.clear();
         pendingPlayerTasks = 0;
         highTicks = 0;
-        preemptions = 0;
-        exhaustedTicks = 0;
+        resetQueueStats();
         return waiting;
     }
 
@@ -288,12 +281,9 @@ public final class LootProbabilitySimulationWorker {
         }
         if (System.nanoTime() >= deadlineNanos && isBusy()) exhaustedTicks++;
         if (drainedGeneration != 0L && this.current == null && highQueue.isEmpty() && lowQueue.isEmpty()) {
-            logFailedSummary();
-            if (preemptions != 0 || exhaustedTicks != 0) {
-                LOGGER.info("战利品模拟调度：优先级抢占 {}，主线程预算耗尽 {}", preemptions, exhaustedTicks);
-                preemptions = 0;
-                exhaustedTicks = 0;
-            }
+            Constants.LOG.info(Constants.LOG_TAG + "Loot simulation queue drained: generation={} completed={} failed={} discarded={} priority_switches={} budget_limited_ticks={}",
+                    drainedGeneration, completedJobs, failedJobs, discardedJobs, preemptions, exhaustedTicks);
+            resetQueueStats();
             JournalCatalogHandler.broadcast(server, drainedGeneration);
         }
     }
@@ -318,14 +308,12 @@ public final class LootProbabilitySimulationWorker {
         }
     }
 
-    // 本轮汇总清理后，共享基准的失败终态仍由当前目录代次持有。
-    private void logFailedSummary() {
-        if (this.failedInputs.isEmpty()) {
-            return;
-        }
-        LOGGER.warn("{} 个模拟输入失败，基准失败保留至下次目录重建：{}",
-                this.failedInputs.size(), String.join(", ", this.failedInputs.keySet()));
-        this.failedInputs.clear();
+    private void resetQueueStats() {
+        this.preemptions = 0;
+        this.exhaustedTicks = 0;
+        this.completedJobs = 0;
+        this.failedJobs = 0;
+        this.discardedJobs = 0;
     }
 
     private WorkItem pollNext() {
@@ -370,10 +358,6 @@ public final class LootProbabilitySimulationWorker {
 
     private void complete(MinecraftServer server, WorkItem item,
                           @Nullable LootProbabilitySimulator.SimResult result) {
-        long wallElapsedMs = item.startedNanos == 0L ? 0L
-                : (System.nanoTime() - item.startedNanos) / 1_000_000L;
-        long activeElapsedMs = item.activeNanos / 1_000_000L;
-        long cpuElapsedMs = item.activeCpuNanos / 1_000_000L;
         this.enqueued.remove(item.request.dedupKey());
         if (!item.requesters.isEmpty()) {
             this.pendingPlayerTasks--;
@@ -381,36 +365,42 @@ public final class LootProbabilitySimulationWorker {
                 this.playerInFlight.computeIfPresent(waiter, (player, count) -> count == 1 ? null : count - 1);
             }
         }
-        if (result == null) return;
+        if (result == null) {
+            this.discardedJobs++;
+            return;
+        }
         CatalogSimulationSubmission submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
         long publishStart = System.nanoTime();
-        CatalogSimulationDelivery.deliver(server, ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server));
-        long publishMicros = (System.nanoTime() - publishStart) / 1_000;
-        if (result.successful()) {
-            // 三个时间各有用处：线程 CPU 回答"这张表本身有多贵"；"有效计算"是墙钟，在服务端启动阶段
-            // 会因与区块生成等工作争抢 CPU 而虚高；"跨 tick 历时"还包含 tick 之间的等待。
-            LOGGER.info("已完成战利品表 {} 的输入模拟（publication={}, scenario={}, {}），有效计算 {}ms（线程 CPU {}ms），"
-                            + "跨 tick 历时 {}ms，剩余队列 {}，publish_us={}，{}",
-                    item.request.tableId(), item.publication, item.request.scenario().key(),
-                    item.request.input().params().describe(),
-                    activeElapsedMs, cpuElapsedMs, wallElapsedMs,
-                    enqueued.size(), publishMicros, item.job.metricsSummary());
-        } else {
-            // 失败输入不会在本轮重试：能确定性失败的情形（注册表中没有该表、条件求值抛异常）
-            // 用同一份输入重跑只会再失败一次并持续占用 tick 预算。这里只如实记录，
-            // 由本轮结束时的汇总说明其后续行为。
-            String reason = item.request.tableId() + " (scenario=" + item.request.scenario().key()
-                    + ", " + item.request.input().params().describe() + ")";
-            this.failedInputs.put(reason, result.input().key());
-            LOGGER.warn("战利品表 {} 的输入模拟未成功，不写入缓存，有效计算 {}ms（线程 CPU {}ms），跨 tick 历时 {}ms",
-                    item.request.tableId(), activeElapsedMs, cpuElapsedMs, wallElapsedMs);
+        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server);
+        CatalogSimulationDelivery.deliver(server, published);
+        long finishedNanos = System.nanoTime();
+        SubmissionOutcome outcome = published.outcome();
+        switch (outcome) {
+            case FAILED -> this.failedJobs++;
+            case STALE, DUPLICATE -> {
+                this.discardedJobs++;
+                Constants.LOG.debug(Constants.LOG_TAG + "Loot simulation result discarded: table={} generation={} outcome={}",
+                        item.request.tableId(), item.request.generation(), outcome);
+            }
+            case COMMITTED, NO_WAITERS -> {
+                this.completedJobs++;
+                Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={}"
+                                + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",
+                        item.request.tableId(), item.publication, item.request.input().environment(), item.request.generation(),
+                        item.job.samples(), (finishedNanos - item.startedNanos) / 1_000_000,
+                        item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
+                        item.job.captureMicros(), (finishedNanos - publishStart) / 1_000);
+                if (Constants.LOG.isDebugEnabled()) {
+                    Constants.LOG.debug(Constants.LOG_TAG + "Loot simulation details: table={} input={} {}",
+                            item.request.tableId(), item.request.input().key(), item.job.samplingSummary());
+                }
+            }
         }
-
     }
 
-    // 当前线程已消耗的 CPU 时间；平台不支持时返回 0，日志退化为只报墙钟时间
+    // JVM 未启用线程 CPU 计量时用 0 表示无计量。
     private static long currentThreadCpuTime() {
-        return CPU_TIME_SUPPORTED ? THREAD_MX.getCurrentThreadCpuTime() : 0L;
+        return CPU_TIME_ENABLED ? THREAD_MX.getCurrentThreadCpuTime() : 0L;
     }
 
     private void promote(WorkItem item) {
@@ -435,7 +425,7 @@ public final class LootProbabilitySimulationWorker {
         private long startedNanos;
         private long activeNanos;
         /**
-         * 同一批切片的线程 CPU 时间；用于把"这张表有多贵"从墙钟里分离出来。
+         * 服务端线程在这些调度切片中消耗的 CPU 时间。
          */
         private long activeCpuNanos;
 

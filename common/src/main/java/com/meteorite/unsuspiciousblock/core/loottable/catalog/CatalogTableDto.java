@@ -36,7 +36,7 @@ public record CatalogTableDto(
 
     public CatalogTableDto {
         if (options == null && !branches.isEmpty()) {
-            throw new IllegalArgumentException("场景分支需要模拟选项");
+            throw new IllegalArgumentException("Scenario branches require simulation options");
         }
         childTables = List.copyOf(childTables);
         items = List.copyOf(items);

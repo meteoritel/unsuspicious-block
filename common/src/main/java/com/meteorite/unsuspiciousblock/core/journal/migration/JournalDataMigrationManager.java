@@ -59,15 +59,15 @@ public final class JournalDataMigrationManager {
             mergeLegacyLog(session.mirroredState(), migrated);
             Set<ResourceLocation> migratedTables = Set.copyOf(migrated.getTables().keySet());
             if (!JournalLogStorage.persistTablesNow(server, player.getUUID(), migratedTables)) {
-                Constants.LOG.warn("玩家 {} 的旧考古日志尚未完整落盘，将保留源 NBT 等待重试",
+                Constants.LOG.warn(Constants.LOG_TAG + "Legacy archaeology log for player {} was only partially saved; retaining the source NBT for retry",
                         player.getGameProfile().getName());
                 return;
             }
             access.unsuspiciousblock$acknowledgeLegacyJournalLogMigration();
-            Constants.LOG.info("玩家 {} 的旧考古日志迁移完成: {} 张表",
+            Constants.LOG.info(Constants.LOG_TAG + "Migrated legacy archaeology log for player {}: {} tables",
                     player.getGameProfile().getName(), migratedTables.size());
         } catch (RuntimeException exception) {
-            Constants.LOG.error("玩家 {} 的旧考古日志迁移失败，源 NBT 已保留",
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to migrate the legacy archaeology log for player {}; source NBT retained",
                     player.getGameProfile().getName(), exception);
         }
     }
@@ -133,7 +133,7 @@ public final class JournalDataMigrationManager {
         }
 
         if (migrated > 0) {
-            Constants.LOG.info("为玩家 {} 迁移了 {} 条考古进度签名",
+            Constants.LOG.info(Constants.LOG_TAG + "Migrated archaeology progress for player {}: {} signatures",
                     player.getGameProfile().getName(), migrated);
         }
         return migrated;

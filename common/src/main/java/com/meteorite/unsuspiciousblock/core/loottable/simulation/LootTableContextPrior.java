@@ -36,7 +36,7 @@ public record LootTableContextPrior(Optional<EntityTarget> entity, ResourceLocat
             var result = new LinkedHashSet<ResourceLocation>();
             for (var id : ids(targets.get("ids"))) {
                 if (tables.contains(id)) result.add(id);
-                else Constants.LOG.warn("{}自然环境预设引用了未知表 {}", Constants.LOG_TAG, id);
+                else Constants.LOG.warn("{}Natural environment preset references unknown loot table {}", Constants.LOG_TAG, id);
             }
             return List.copyOf(result);
         }, (file, json) -> {
@@ -47,25 +47,25 @@ public record LootTableContextPrior(Optional<EntityTarget> entity, ResourceLocat
                 case "loot_context" -> Optional.<EntityTarget>empty();
                 case "this_entity" -> Optional.of(EntityTarget.THIS);
                 case "attacking_entity" -> Optional.of(EntityTarget.ATTACKER);
-                default -> throw new IllegalArgumentException("未知世界读取来源");
+                default -> throw new IllegalArgumentException("Unknown world data source");
             };
             var dimension = ResourceLocation.parse(string(context.get("dimension")));
             if (!worlds.contains(ResourceKey.create(Registries.DIMENSION, dimension))) {
-                throw new IllegalArgumentException("未知维度 " + dimension);
+                throw new IllegalArgumentException("Unknown dimension: " + dimension);
             }
             List<ResourceLocation> ids = context.has("biomes") ? ids(context.get("biomes")) : List.of();
             for (var biome : ids) {
                 if (biomes.getHolder(ResourceKey.create(Registries.BIOME, biome)).isEmpty()) {
-                    throw new IllegalArgumentException("未知群系 " + biome);
+                    throw new IllegalArgumentException("Unknown biome: " + biome);
                 }
             }
             if (ids.isEmpty() == context.has("origin_rounding")) {
-                throw new IllegalArgumentException("群系约束需要对应的原点取整");
+                throw new IllegalArgumentException("Biome constraints require the corresponding origin rounding mode");
             }
             boolean truncate = !ids.isEmpty() && switch (string(context.get("origin_rounding"))) {
                 case "floor" -> false;
                 case "truncate" -> true;
-                default -> throw new IllegalArgumentException("未知原点取整");
+                default -> throw new IllegalArgumentException("Unknown origin rounding mode");
             };
             return new LootTableContextPrior(world, dimension, ids.stream().sorted().toList(), truncate);
         });
@@ -73,7 +73,7 @@ public record LootTableContextPrior(Optional<EntityTarget> entity, ResourceLocat
 
     private static List<ResourceLocation> ids(JsonElement element) {
         if (element == null || !element.isJsonArray() || element.getAsJsonArray().isEmpty()) {
-            throw new IllegalArgumentException("预设需要非空 ID 列表");
+            throw new IllegalArgumentException("Preset requires a non-empty list of IDs");
         }
         return element.getAsJsonArray().asList().stream().map(LootTableContextPrior::string)
                 .map(ResourceLocation::parse).distinct().toList();
@@ -81,13 +81,13 @@ public record LootTableContextPrior(Optional<EntityTarget> entity, ResourceLocat
 
     private static void fields(JsonObject object, Set<String> allowed) {
         if (object == null || !allowed.containsAll(object.keySet())) {
-            throw new IllegalArgumentException("预设对象缺失或包含未知字段");
+            throw new IllegalArgumentException("Preset object is missing or contains unknown fields");
         }
     }
 
     private static String string(JsonElement element) {
         if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
-            throw new IllegalArgumentException("预设需要字符串字段");
+            throw new IllegalArgumentException("Preset requires a string field");
         }
         return element.getAsString();
     }

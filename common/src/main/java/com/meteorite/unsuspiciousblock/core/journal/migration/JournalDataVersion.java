@@ -35,7 +35,7 @@ public final class JournalDataVersion {
     public static final int STORAGE_VERSION_COMMITTED_INDEX = 3;
     public static final int LEGACY_STORAGE_VERSION = STORAGE_VERSION_SINGLE_FILE;
     public static final MigrationVersions STORAGE_LAYOUT = new MigrationVersions(
-            "考古日志存储", LEGACY_STORAGE_VERSION, STORAGE_VERSION_COMMITTED_INDEX);
+            "Archaeology log storage", LEGACY_STORAGE_VERSION, STORAGE_VERSION_COMMITTED_INDEX);
 
     private JournalDataVersion() {
     }

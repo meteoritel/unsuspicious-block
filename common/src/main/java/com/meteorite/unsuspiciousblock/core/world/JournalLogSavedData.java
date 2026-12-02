@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.world;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalLogState;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -9,8 +10,6 @@ import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.level.saveddata.SavedData;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Collections;
@@ -29,7 +28,6 @@ import java.util.UUID;
  * 取代旧的 PlayerJournalLogStateMixin 玩家 NBT 持久化方案，避免玩家 NBT 因日志条目过多而膨胀。
  */
 public final class JournalLogSavedData extends SavedData {
-    private static final Logger LOGGER = LoggerFactory.getLogger(JournalLogSavedData.class);
     private static final String FILE_NAME = "unsuspiciousblock_journal_logs";
     private static final String TAG_PLAYERS = "players";
 
@@ -65,7 +63,7 @@ public final class JournalLogSavedData extends SavedData {
                 data.playerStates.put(uuid, state);
             }
         }
-        LOGGER.debug("从存档加载了 {} 个玩家的考古日志数据", data.playerStates.size());
+        Constants.LOG.debug(Constants.LOG_TAG + "Loaded archaeology logs for {} players from saved data", data.playerStates.size());
         return data;
     }
 
@@ -89,7 +87,7 @@ public final class JournalLogSavedData extends SavedData {
         try {
             return UUID.fromString(value);
         } catch (IllegalArgumentException e) {
-            LOGGER.warn("无法解析玩家 UUID: {}", value);
+            Constants.LOG.warn(Constants.LOG_TAG + "Invalid player UUID: {}", value);
             return null;
         }
     }

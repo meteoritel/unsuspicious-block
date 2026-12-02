@@ -23,7 +23,7 @@ public record RequestJournalLogPayload(Action action, long ticket, @Nullable Res
                 Action action = buffer.readEnum(Action.class);
                 long ticket = buffer.readVarLong();
                 ResourceLocation table = action == Action.HISTORY ? buffer.readResourceLocation() : null;
-                if (ticket < 0 || buffer.isReadable()) throw new DecoderException("考古日志查询无效");
+                if (ticket < 0 || buffer.isReadable()) throw new DecoderException("Invalid archaeology log query");
                 return new RequestJournalLogPayload(action, ticket, table);
             });
 

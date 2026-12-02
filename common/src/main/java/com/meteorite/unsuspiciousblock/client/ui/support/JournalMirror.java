@@ -91,7 +91,7 @@ public final class JournalMirror {
             case LOG_SUMMARY -> !waitingSummary || piece.ticket() != summaryTicket || piece.revision() < committed;
             case LOG_HISTORY -> selected == null || piece.ticket() != historyTicket || status != Status.LOADING;
             case LOG_CHANGE -> piece.total() != 0 && (piece.revision() <= committed || waitingSummary);
-            default -> throw new IllegalArgumentException("非日志事务");
+            default -> throw new IllegalArgumentException("Expected a journal log transaction");
         }) return;
 
         if (piece.total() == 0) {
@@ -118,10 +118,10 @@ public final class JournalMirror {
                 case LOG_SUMMARY -> applyBaseline(piece.revision(), tag);
                 case LOG_HISTORY -> applyHistory(tag);
                 case LOG_CHANGE -> applyChange(piece, tag);
-                default -> throw new IllegalArgumentException("非日志事务");
+                default -> throw new IllegalArgumentException("Expected a journal log transaction");
             }
         } catch (IOException | RuntimeException exception) {
-            Constants.LOG.warn(Constants.LOG_TAG + "考古日志事务无法应用", exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply the archaeology log transaction", exception);
             recover();
         }
     }
@@ -157,7 +157,7 @@ public final class JournalMirror {
 
     private void applyHistory(CompoundTag tag) {
         if (!ResourceLocation.parse(tag.getString("table")).equals(selected)) {
-            throw new IllegalArgumentException("考古日志历史表与请求不一致");
+            throw new IllegalArgumentException("The received archaeology log history does not match the requested table");
         }
         List<ExcavationLogEntry> next = tag.contains("history", Tag.TAG_COMPOUND)
                 ? TableLogHistory.fromTag(tag.getCompound("history")).getEntries() : List.of();
@@ -185,7 +185,7 @@ public final class JournalMirror {
             ExcavationLogEntry updated = detail && tag.contains("entry", Tag.TAG_COMPOUND)
                     ? ExcavationLogEntry.fromTag(tag.getCompound("entry")) : null;
             if (detail && tag.contains("entry", Tag.TAG_COMPOUND) && updated == null) {
-                throw new IllegalArgumentException("考古日志条目无效");
+                throw new IllegalArgumentException("Invalid archaeology log entry");
             }
             List<UUID> removed = new ArrayList<>();
             if (detail) {

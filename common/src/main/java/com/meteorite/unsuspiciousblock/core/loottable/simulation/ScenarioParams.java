@@ -37,14 +37,14 @@ public record ScenarioParams(float luck, ResourceLocation toolId,
 
     public ScenarioParams {
         if (Float.isNaN(luck) || Float.isInfinite(luck)) {
-            throw new IllegalArgumentException("幸运必须是有限数值: " + luck);
+            throw new IllegalArgumentException("Luck must be finite: " + luck);
         }
         if (luck < LuckGateAnalysis.MIN_LUCK || luck > LuckGateAnalysis.MAX_LUCK) {
-            throw new IllegalArgumentException("幸运必须落在 " + LuckGateAnalysis.MIN_LUCK
+            throw new IllegalArgumentException("Luck must be within " + LuckGateAnalysis.MIN_LUCK
                     + ".." + LuckGateAnalysis.MAX_LUCK + ": " + luck);
         }
         if (toolId == null) {
-            throw new IllegalArgumentException("工具基座不可为空");
+            throw new IllegalArgumentException("Base tool is required");
         }
         luck = Math.round(luck * LUCK_GRID) / LUCK_GRID;
         toolEnchantments = canonicalizeEnchantments(toolEnchantments);
@@ -67,7 +67,7 @@ public record ScenarioParams(float luck, ResourceLocation toolId,
                 continue;
             }
             if (level > MAX_ENCHANTMENT_LEVEL) {
-                throw new IllegalArgumentException("附魔等级必须落在 0.." + MAX_ENCHANTMENT_LEVEL
+                throw new IllegalArgumentException("Enchantment level must be within 0.." + MAX_ENCHANTMENT_LEVEL
                         + ": " + entry.getKey() + "=" + level);
             }
             sorted.put(entry.getKey(), level);
@@ -94,7 +94,7 @@ public record ScenarioParams(float luck, ResourceLocation toolId,
             return tool;
         }
         if (registries == null) {
-            throw new IllegalStateException("写入附魔等级需要注册表访问");
+            throw new IllegalStateException("Applying enchantment levels requires registry access");
         }
         ItemEnchantments.Mutable enchantments = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
         HolderLookup.RegistryLookup<Enchantment> lookup = registries.lookupOrThrow(Registries.ENCHANTMENT);

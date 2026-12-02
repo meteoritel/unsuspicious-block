@@ -263,7 +263,7 @@ public final class JournalUiPreferencesStore {
             earlyReading = false;
         } catch (IllegalArgumentException exception) {
             writable = false;
-            Constants.LOG.warn("[{}] 笔记 UI 偏好格式无法读取，保留源文件: {}", Constants.MOD_ID, path, exception);
+            Constants.LOG.warn("[{}] Invalid journal UI preferences format; retaining the source file: {}", Constants.MOD_ID, path, exception);
         }
     }
 

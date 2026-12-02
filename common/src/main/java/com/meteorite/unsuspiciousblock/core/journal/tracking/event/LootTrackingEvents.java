@@ -53,11 +53,11 @@ public final class LootTrackingEvents {
         try {
             action.run();
         } catch (RuntimeException | Error failure) {
-            String context = "战利品结算失败: step=" + step + ", table="
+            String context = "Failed to record loot: step=" + step + ", table="
                     + event.commit().rootContext().rootTableId() + ", player="
                     + event.commit().rootContext().player().getUUID();
             failure.addSuppressed(new IllegalStateException(context));
-            Constants.LOG.error(context, failure);
+            Constants.LOG.error(Constants.LOG_TAG + context, failure);
             throw failure;
         }
     }

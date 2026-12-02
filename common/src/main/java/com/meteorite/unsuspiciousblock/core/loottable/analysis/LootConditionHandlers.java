@@ -313,7 +313,7 @@ public final class LootConditionHandlers {
                 try {
                     info = handler.analyze(condition);
                 } catch (RuntimeException exception) {
-                    Constants.LOG.warn("{} 条件分析失败: {}", Constants.LOG_TAG, conditionId, exception);
+                    Constants.LOG.warn("{}Failed to analyze loot condition {}", Constants.LOG_TAG, conditionId, exception);
                     info = null;
                 }
                 results.add(withSimulationMetadata(
@@ -336,7 +336,7 @@ public final class LootConditionHandlers {
         try {
             semantics = scenarioSemantics(condition, info, ops);
         } catch (RuntimeException exception) {
-            Constants.LOG.warn("{} 条件语义生成失败: {}", Constants.LOG_TAG, info.conditionType(), exception);
+            Constants.LOG.warn("{}Failed to derive semantics for loot condition {}", Constants.LOG_TAG, info.conditionType(), exception);
             semantics = new ConditionSemantics.Unknown("analysis_failed");
         }
         return info.withSource(condition).withSemantics(semantics)

@@ -22,7 +22,7 @@ public record RequestCatalogPayload(long ticket, @Nullable CatalogIdentity expec
             }, buf -> {
                 long ticket = buf.readVarLong();
                 CatalogIdentity expected = buf.readBoolean() ? CatalogIdentity.read(buf) : null;
-                if (ticket < 1 || buf.isReadable()) throw new DecoderException("考古目录请求无效");
+                if (ticket < 1 || buf.isReadable()) throw new DecoderException("Invalid archaeology catalog request");
                 return new RequestCatalogPayload(ticket, expected);
             });
 

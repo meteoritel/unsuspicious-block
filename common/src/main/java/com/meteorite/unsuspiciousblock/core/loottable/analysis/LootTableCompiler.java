@@ -6,7 +6,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.Constants;
-import com.mojang.logging.LogUtils;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.Holder;
@@ -20,7 +19,6 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -32,7 +30,6 @@ import java.util.Set;
 
 /** 将单张表编译为带权重、条件及函数链的物品路径与具名引用。 */
 public final class LootTableCompiler {
-    private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final String NESTED_TABLE = "loot_table";
     private static final String CONDITION_KEY = "screen.unsuspiciousblock.archaeology_journal.condition.";
@@ -83,7 +80,7 @@ public final class LootTableCompiler {
         try {
             return new Product(compileTable(tableId, this.sources.effectiveJson(tableId)));
         } catch (RuntimeException exception) {
-            LOGGER.warn("编译战利品表 {} 失败，跳过该表", tableId, exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Skipping loot table {} after compilation failed", tableId, exception);
             return new Failure(exception);
         }
     }
@@ -99,7 +96,7 @@ public final class LootTableCompiler {
             Set<ResourceLocation> resolved = collectResolvedConditionTypes(state.events);
             for (ResourceLocation type : metadata.unknownConditions) {
                 if (conditionDescriptions.contains(type) || resolved.contains(type)) continue;
-                LOGGER.warn("战利品表 {} 含未识别条件类型 {}；条件说明将降级，检查对应模组或数据包", tableId, type);
+                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} contains unknown condition type {}; its description may be incomplete", tableId, type);
             }
         }
         return new CompiledLootTable(tableId, declaredType(element), state.events,

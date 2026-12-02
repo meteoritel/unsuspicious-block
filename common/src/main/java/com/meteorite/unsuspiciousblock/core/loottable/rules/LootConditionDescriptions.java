@@ -50,32 +50,32 @@ public final class LootConditionDescriptions {
         var category = switch (string(json.get("category"))) {
             case "world_fact" -> "world_fact";
             case "custom" -> "custom";
-            default -> throw new IllegalArgumentException("未知条件分类");
+            default -> throw new IllegalArgumentException("Unknown loot condition category");
         };
         String label = string(json.get("label_key"));
-        if (!LABEL.matcher(label).matches()) throw new IllegalArgumentException("无效的 label_key");
+        if (!LABEL.matcher(label).matches()) throw new IllegalArgumentException("Invalid label_key");
         List<Binding> bindings = new ArrayList<>();
         if (json.has("field_bindings")) {
             var fields = json.getAsJsonArray("field_bindings");
-            if (fields.size() > MAX_ARGUMENTS) throw new IllegalArgumentException("条件参数过多");
+            if (fields.size() > MAX_ARGUMENTS) throw new IllegalArgumentException("Too many condition arguments");
             for (JsonElement field : fields) {
                 var entry = field.getAsJsonObject();
                 int index = entry.get("arg_index") == null ? -1 : entry.get("arg_index").getAsBigDecimal().intValueExact();
                 var path = new CodecPath(string(entry.get("codec_path")));
-                if (!string(entry.get("format")).equals("literal")) throw new IllegalArgumentException("未知条件参数格式");
+                if (!string(entry.get("format")).equals("literal")) throw new IllegalArgumentException("Unknown condition argument format");
                 bindings.add(new Binding(index, path));
             }
         }
         bindings.sort(Comparator.comparingInt(Binding::index));
         for (int index = 0; index < bindings.size(); index++) {
-            if (bindings.get(index).index() != index) throw new IllegalArgumentException("arg_index 需从零连续排列");
+            if (bindings.get(index).index() != index) throw new IllegalArgumentException("arg_index values must be consecutive starting from zero");
         }
         return new Description(category, label, List.copyOf(bindings));
     }
 
     private static String string(@Nullable JsonElement value) {
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
-            throw new IllegalArgumentException("需要字符串");
+            throw new IllegalArgumentException("Expected a string");
         }
         return value.getAsString();
     }
@@ -107,7 +107,7 @@ public final class LootConditionDescriptions {
             for (Binding binding : description.bindings()) {
                 JsonElement value = binding.path().single(encoded);
                 if (!value.isJsonPrimitive() || value.getAsString().length() > MAX_VALUE_LENGTH) {
-                    throw new IllegalArgumentException("条件参数需要有限长度的字面量");
+                    throw new IllegalArgumentException("Condition argument must be a literal within the length limit");
                 }
                 arguments[binding.index()] = value.getAsString();
             }
@@ -116,7 +116,7 @@ public final class LootConditionDescriptions {
         } catch (RuntimeException failure) {
             String key = id + "|" + failure.getClass().getSimpleName() + "|" + failure.getMessage();
             if (REPORTED_FAILURES.add(key)) {
-                Constants.LOG.warn("{}自定义条件描述绑定失败 {}：{}", Constants.LOG_TAG, id, failure.getMessage());
+                Constants.LOG.warn("{}Failed to bind custom condition description {}: {}", Constants.LOG_TAG, id, failure.getMessage());
             }
             return LootConditionHandlers.unreadable(LootConditionHandlers.fallbackInfo(id))
                     .withMetadata("diagnostic", "condition_description_binding_failed");

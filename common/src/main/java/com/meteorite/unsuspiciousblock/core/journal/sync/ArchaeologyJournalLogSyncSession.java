@@ -92,18 +92,18 @@ public final class ArchaeologyJournalLogSyncSession {
     public @Nullable Set<UUID> appendDeleteBatch(DeleteJournalLogPayload piece) {
         DeleteBatch batch = this.deleteBatch;
         if (batch == null || !batch.first.requestId().equals(piece.requestId())) {
-            throw new IllegalArgumentException("没有匹配的考古日志删除批次");
+            throw new IllegalArgumentException("No matching archaeology log deletion batch");
         }
         Set<UUID> ids = batch.ids;
         if (!Objects.equals(batch.first.tableId(), piece.tableId())
                 || batch.first.total() != piece.total() || ids.size() != piece.offset()) {
             this.deleteBatch = null;
-            throw new IllegalArgumentException("考古日志删除批次的范围或片号不连续");
+            throw new IllegalArgumentException("Archaeology log deletion batch ranges or fragment indices are not contiguous");
         }
         ids.addAll(piece.entryIds());
         if (ids.size() != piece.offset() + piece.entryIds().size()) {
             this.deleteBatch = null;
-            throw new IllegalArgumentException("考古日志删除批次包含重复 UUID");
+            throw new IllegalArgumentException("Archaeology log deletion batch contains duplicate UUIDs");
         }
         if (ids.size() < piece.total()) return null;
         this.deleteBatch = null;

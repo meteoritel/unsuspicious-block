@@ -148,6 +148,6 @@ final class LootModifierOutputUsage extends BasicInterpreter {
     }
 
     private static void reject(AbstractInsnNode instruction) throws AnalyzerException {
-        throw new AnalyzerException(instruction, "无法证明输入列表保留");
+        throw new AnalyzerException(instruction, "Could not prove that the input list is preserved");
     }
 }

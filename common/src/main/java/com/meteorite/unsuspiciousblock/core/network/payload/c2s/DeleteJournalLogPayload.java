@@ -33,7 +33,7 @@ public record DeleteJournalLogPayload(UUID requestId, Scope scope, @Nullable Res
     public static List<DeleteJournalLogPayload> batch(ResourceLocation tableId, List<UUID> entryIds) {
         int capacity = capacity(tableId);
         if (capacity < 1 || entryIds.isEmpty() || entryIds.size() > MAX_BATCH_ENTRIES) {
-            throw new IllegalArgumentException("考古日志批量删除超过线路容量");
+            throw new IllegalArgumentException("Archaeology log bulk deletion exceeds the wire format capacity");
         }
         UUID requestId = UUID.randomUUID();
         List<DeleteJournalLogPayload> parts = new ArrayList<>();
@@ -70,7 +70,7 @@ public record DeleteJournalLogPayload(UUID requestId, Scope scope, @Nullable Res
     }
 
     private static DeleteJournalLogPayload decode(RegistryFriendlyByteBuf buf) {
-        if (buf.readableBytes() > MAX_BYTES) throw new DecoderException("考古日志删除分片超过容量");
+        if (buf.readableBytes() > MAX_BYTES) throw new DecoderException("Archaeology log deletion fragment exceeds the capacity limit");
         UUID requestId = buf.readUUID();
         Scope scope = buf.readEnum(Scope.class);
         ResourceLocation tableId = scope == Scope.ALL ? null : buf.readResourceLocation();
@@ -87,7 +87,7 @@ public record DeleteJournalLogPayload(UUID requestId, Scope scope, @Nullable Res
             }
         };
         if (!valid || buf.readableBytes() % UUID_BYTES != 0) {
-            throw new DecoderException("考古日志删除范围或分片不一致");
+            throw new DecoderException("Inconsistent archaeology log deletion range or fragment");
         }
         List<UUID> ids = new ArrayList<>(count);
         for (int i = 0; i < count; i++) ids.add(buf.readUUID());

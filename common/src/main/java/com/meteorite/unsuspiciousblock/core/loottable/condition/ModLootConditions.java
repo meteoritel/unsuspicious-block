@@ -56,7 +56,7 @@ public final class ModLootConditions {
      */
     public static LootItemConditionType toolEnchantment() {
         if (toolEnchantmentType == null) {
-            throw new IllegalStateException("tool_enchantment 条件类型尚未绑定到 common init");
+            throw new IllegalStateException("The tool_enchantment condition type has not been bound during common initialization");
         }
         return toolEnchantmentType.get();
     }
@@ -76,9 +76,9 @@ public final class ModLootConditions {
     public static void registerAnalysisHandlers(Supplier<LootItemConditionType> type,
                                                 Supplier<LootItemConditionType> worldType) {
         if (toolEnchantmentType != null) {
-            throw new IllegalStateException("tool_enchantment 条件类型重复绑定");
+            throw new IllegalStateException("The tool_enchantment condition type is already bound");
         }
-        toolEnchantmentType = Objects.requireNonNull(type, "tool_enchantment 类型 Supplier");
+        toolEnchantmentType = Objects.requireNonNull(type, "tool_enchantment type supplier");
         lootWorldType = worldType;
         LootConditionHandlers.register(LOOT_WORLD, new ConditionTypeDescriptor(
                 new WorldConditionDescription(), Set.of(ConditionTypeDescriptor.Capability.SCENARIO), Set.of()));

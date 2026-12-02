@@ -36,7 +36,7 @@ public final class NbtMigration {
      */
     public void migrate(CompoundTag source) {
         if (source.contains(versionKey) && !source.contains(versionKey, Tag.TAG_INT)) {
-            throw new IllegalArgumentException(versions.name() + " 版本字段类型错误: " + versionKey);
+            throw new IllegalArgumentException(versions.name() + " has a version field of the wrong type: " + versionKey);
         }
         int version = source.contains(versionKey, Tag.TAG_INT)
                 ? source.getInt(versionKey) : versions.oldest();

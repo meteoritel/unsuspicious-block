@@ -42,7 +42,7 @@ final class LootModifierCode {
 
     static ClassNode require(Class<?> type) {
         if (EXTERNAL_TRANSFORMER) {
-            reportGlobal(Failure.EXTERNAL_AGENT, "检测到 JVM 外部代理参数，跳过第三方 GLM 字节码解析并走降级通道");
+            reportGlobal(Failure.EXTERNAL_AGENT, "Detected external JVM agents; using fallback analysis for third-party GLM bytecode");
             throw new Unavailable(Failure.EXTERNAL_AGENT);
         }
         ClassLoader loader = type.getClassLoader();
@@ -60,7 +60,7 @@ final class LootModifierCode {
             }
             ITransformerAuditTrail audit = launcher.environment().getProperty(IEnvironment.Keys.AUDITTRAIL.get())
                     .orElseThrow(() -> {
-                        reportGlobal(Failure.AUDIT_UNAVAILABLE, "ModLauncher 转换审计记录不可用，第三方 GLM 字节码解析将走降级通道");
+                        reportGlobal(Failure.AUDIT_UNAVAILABLE, "ModLauncher transformation audit is unavailable; using fallback analysis for third-party GLM bytecode");
                         return new Unavailable(Failure.AUDIT_UNAVAILABLE);
                     });
             if (List.copyOf(audit.getActivityFor(type.getName())).stream()
@@ -71,7 +71,7 @@ final class LootModifierCode {
             if (read.failure() != null) throw new Unavailable(read.failure());
             return read.node();
         } catch (LinkageError | SecurityException exception) {
-            reportGlobal(Failure.AUDIT_UNAVAILABLE, "无法访问 ModLauncher 转换审计环境，第三方 GLM 字节码解析将走降级通道");
+            reportGlobal(Failure.AUDIT_UNAVAILABLE, "Could not access the ModLauncher transformation audit; using fallback analysis for third-party GLM bytecode");
             throw new Unavailable(Failure.AUDIT_UNAVAILABLE);
         }
     }

@@ -36,7 +36,7 @@ public record JournalTransferPayload(Kind kind, long revision, long ticket,
                         && bytes.length == Math.min(PIECE_BYTES, total - offset);
                 if (revision < 0 || ticket < 0 || total > kind.maxBytes() || (!failure && !validPiece)
                         || buffer.isReadable()) {
-                    throw new DecoderException("考古笔记分片信封无效");
+                    throw new DecoderException("Invalid archaeology journal fragment envelope");
                 }
                 return new JournalTransferPayload(kind, revision, ticket, total, offset, bytes);
             });

@@ -58,7 +58,7 @@ final class JournalLocalPersistence {
         try (InputStream input = Files.newInputStream(path)) {
             return new Loaded(NbtIo.readCompressed(input, NbtAccounter.create(maximumBytes)), true);
         } catch (IOException | RuntimeException exception) {
-            Constants.LOG.warn("读取本地笔记文件失败: {}", path, exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to read local journal file: {}", path, exception);
             return new Loaded(new CompoundTag(), false);
         }
     }
@@ -79,14 +79,14 @@ final class JournalLocalPersistence {
             moved = true;
             return true;
         } catch (IOException | RuntimeException exception) {
-            Constants.LOG.warn("保存本地笔记文件失败，保留原路径快照重试: {}", path, exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to save local journal file; retaining the original snapshot for retry: {}", path, exception);
             return false;
         } finally {
             if (!moved) {
                 try {
                     Files.deleteIfExists(temporary);
                 } catch (IOException exception) {
-                    Constants.LOG.debug("清理本地笔记临时文件失败: {}", temporary, exception);
+                    Constants.LOG.debug(Constants.LOG_TAG + "Failed to remove the temporary journal file: {}", temporary, exception);
                 }
             }
         }

@@ -25,7 +25,7 @@ public final class StorageMigration<R> {
         for (Step<R> step : steps) {
             versions.validateStep(step.fromVersion(), step.toVersion());
             if (indexed.put(step.fromVersion(), step) != null) {
-                throw new IllegalArgumentException(versions.name() + " 重复迁移来源: " + step.fromVersion());
+                throw new IllegalArgumentException(versions.name() + " has duplicate migration steps from version " + step.fromVersion());
             }
         }
         versions.validateCompleteChain(indexed.keySet());
@@ -42,7 +42,7 @@ public final class StorageMigration<R> {
         if (pending != null) {
             versions.validateStep(pending.fromVersion(), pending.toVersion());
             if (pending.fromVersion() != initial.committedVersion()) {
-                throw new IllegalArgumentException(versions.name() + " pending 起点与已提交版本不一致");
+                throw new IllegalArgumentException(versions.name() + " has a pending migration whose start does not match the committed version");
             }
         }
 
@@ -55,10 +55,10 @@ public final class StorageMigration<R> {
             Step<R> step = steps.get(state.committedVersion());
             if (pending != null) {
                 if (step.recoveryPolicy() == RecoveryPolicy.ABORT_IF_INTERRUPTED) {
-                    throw new IllegalStateException(versions.name() + " 迁移 v" + step.fromVersion()
-                            + " -> v" + step.toVersion() + " 不支持自动重放，需要人工恢复");
+                    throw new IllegalStateException(versions.name() + " migration v" + step.fromVersion()
+                            + " -> v" + step.toVersion() + " requires manual recovery");
                 }
-                Constants.LOG.warn(Constants.LOG_TAG + "恢复 {} 迁移: v{} -> v{}，策略={}",
+                Constants.LOG.warn(Constants.LOG_TAG + "Resuming {} migration: v{} -> v{}, strategy={}",
                         versions.name(), step.fromVersion(), step.toVersion(), step.recoveryPolicy());
             } else {
                 checkpoint.writePending(new Pending(step.fromVersion(), step.toVersion()));
@@ -69,7 +69,7 @@ public final class StorageMigration<R> {
             state = new State<>(step.toVersion(), null, result);
             pending = null;
             step.cleanup().run();
-            Constants.LOG.info(Constants.LOG_TAG + "{} 迁移完成: v{} -> v{}",
+            Constants.LOG.info(Constants.LOG_TAG + "Completed {} migration: v{} -> v{}",
                     versions.name(), step.fromVersion(), step.toVersion());
         }
         return state;

@@ -13,7 +13,7 @@ public class FileSimulationPreference implements IClientSimulationPreference {
         Properties properties = new Properties();
         if (Files.isRegularFile(path)) {
             try (Reader reader = Files.newBufferedReader(path)) { properties.load(reader); }
-            catch (IOException | IllegalArgumentException e) { Constants.LOG.warn("读取模拟偏好失败", e); }
+            catch (IOException | IllegalArgumentException e) { Constants.LOG.warn(Constants.LOG_TAG + "Failed to read simulation preferences", e); }
         }
         Map<String, String> result = new LinkedHashMap<>();
         properties.stringPropertyNames().stream().limit(1024).forEach(k -> result.put(k, properties.getProperty(k)));
@@ -30,7 +30,7 @@ public class FileSimulationPreference implements IClientSimulationPreference {
             catch (AtomicMoveNotSupportedException e) {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (IOException e) { Constants.LOG.warn("保存模拟偏好失败", e); }
+        } catch (IOException e) { Constants.LOG.warn(Constants.LOG_TAG + "Failed to save simulation preferences", e); }
     }
 }
 

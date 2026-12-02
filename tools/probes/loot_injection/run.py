@@ -10,7 +10,9 @@ SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[2]
 if __package__ is None:
     sys.path.insert(0, str(SOURCE.parent))
+    sys.path.insert(0, str(SOURCE.parent.parent))
 
+from diagnostics.loot_simulation_profile import COMPLETION
 from probelib.autojs import ProbeError
 from probelib.cases import Case
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
@@ -416,8 +418,10 @@ def main(argv=None):
         result['tables'] = observe(control, tables)
         if 'sampleCounts' in expected:
             server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
-            counts = re.findall(r'已完成战利品表 (\S+) 的输入模拟.*?samples=(\d+)', server_log)
-            result['sampleCounts'] = {table: int(count) for table, count in counts}
+            result['sampleCounts'] = {
+                match['table']: int(match['samples']) for match in COMPLETION.finditer(server_log)
+                if match['publication'] == 'BASELINE'
+            }
         if 'scenarios' in expected:
             result['scenarios'] = {}
             for table, wanted in expected['scenarios'].items():

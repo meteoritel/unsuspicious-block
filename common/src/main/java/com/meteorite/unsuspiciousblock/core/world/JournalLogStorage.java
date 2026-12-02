@@ -184,7 +184,7 @@ public final class JournalLogStorage {
             Files.createDirectories(this.root);
             migrateStorage(loadStorageManifest());
         } catch (IOException exception) {
-            throw new IllegalStateException("初始化考古日志分片存储失败", exception);
+            throw new IllegalStateException("Failed to initialize archaeology log shard storage", exception);
         }
     }
 
@@ -197,7 +197,7 @@ public final class JournalLogStorage {
         try {
             manifestTag = readCompressed(manifestFile, MAX_MANIFEST_NBT_BYTES);
         } catch (IOException | RuntimeException exception) {
-            Constants.LOG.warn("考古日志存储 manifest 损坏，将从已知源数据重建: {}", manifestFile, exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Corrupt archaeology log storage manifest; rebuilding from known sources: {}", manifestFile, exception);
             return StorageManifest.initial();
         }
         return parseStorageManifest(manifestTag);
@@ -209,7 +209,7 @@ public final class JournalLogStorage {
             boolean hasPendingFrom = tag.contains(TAG_PENDING_FROM_VERSION, Tag.TAG_INT);
             boolean hasPendingTo = tag.contains(TAG_PENDING_TO_VERSION, Tag.TAG_INT);
             if (hasPendingFrom != hasPendingTo) {
-                throw new IllegalStateException("考古日志存储 manifest 的 pending 迁移字段不完整");
+                throw new IllegalStateException("The pending migration in the archaeology log storage manifest is incomplete");
             }
             Pending pending = hasPendingFrom
                     ? new Pending(tag.getInt(TAG_PENDING_FROM_VERSION), tag.getInt(TAG_PENDING_TO_VERSION))
@@ -222,7 +222,7 @@ public final class JournalLogStorage {
             return new StorageManifest(legacyVersion, null, readMigrationResult(tag), true);
         }
         if (legacyVersion == JournalDataVersion.STORAGE_VERSION_SHARDED) {
-            Constants.LOG.warn("检测到旧格式未完成的 v1 -> v2 迁移标记，将按显式步骤从源数据重跑");
+            Constants.LOG.warn(Constants.LOG_TAG + "Found an unfinished legacy v1 -> v2 migration; replaying the migration from source data");
             return new StorageManifest(
                     JournalDataVersion.STORAGE_VERSION_SINGLE_FILE,
                     new Pending(
@@ -231,7 +231,7 @@ public final class JournalLogStorage {
                     MigrationResult.EMPTY,
                     true);
         }
-        throw new IllegalStateException("无法确定旧格式 manifest 的已提交存储版本: " + legacyVersion);
+        throw new IllegalStateException("Could not determine the committed storage version of the legacy manifest: " + legacyVersion);
     }
 
     private void migrateStorage(StorageManifest manifest) throws IOException {
@@ -347,7 +347,7 @@ public final class JournalLogStorage {
                 log = readPlayer(playerId, readIndex(committed, playerId,
                         JournalDataVersion.STORAGE_VERSION_COMMITTED_INDEX));
             } catch (IOException | RuntimeException exception) {
-                throw new IllegalStateException("读取玩家 " + playerId + " 的考古日志提交索引失败", exception);
+                throw new IllegalStateException("Failed to read the committed archaeology log index for player " + playerId, exception);
             }
         } else {
             log = loadLegacyPlayer(playerId, player.resolve(INDEX_FILE));
@@ -365,7 +365,7 @@ public final class JournalLogStorage {
             try {
                 return readPlayer(playerId, readIndex(index, playerId, JournalDataVersion.STORAGE_VERSION_SHARDED));
             } catch (IOException | RuntimeException exception) {
-                Constants.LOG.error("读取玩家 {} 的考古日志旧索引失败，回退扫描旧分片", playerId, exception);
+                Constants.LOG.error(Constants.LOG_TAG + "Failed to read the legacy archaeology log index for player {}; scanning legacy shards", playerId, exception);
             }
         }
 
@@ -375,13 +375,13 @@ public final class JournalLogStorage {
                 loadTableInto(state, playerId, file);
             }
         } catch (IOException exception) {
-            Constants.LOG.error("扫描玩家 {} 的考古日志分片失败", playerId, exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to scan archaeology log shards for player {}", playerId, exception);
         }
         Map<ResourceLocation, String> shards = legacyShards(state);
         try {
             writeIndex(index, playerId, shards, JournalDataVersion.STORAGE_VERSION_SHARDED);
         } catch (IOException exception) {
-            Constants.LOG.error("重建玩家 {} 的考古日志旧索引失败", playerId, exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to rebuild the legacy archaeology log index for player {}", playerId, exception);
         }
         return new PlayerLog(state, shards);
     }
@@ -400,7 +400,7 @@ public final class JournalLogStorage {
         if (index.getInt(JournalDataVersion.STORAGE_VERSION_TAG) != version
                 || !playerId.toString().equals(index.getString(TAG_PLAYER_UUID))
                 || !index.contains(TAG_TABLES, Tag.TAG_LIST)) {
-            throw new IOException("玩家日志索引版本、玩家或分片清单不匹配");
+            throw new IOException("Player log index has a mismatched version, player ID or shard list");
         }
         Map<ResourceLocation, String> shards = new LinkedHashMap<>();
         ListTag tables = index.getList(TAG_TABLES, Tag.TAG_COMPOUND);
@@ -408,12 +408,12 @@ public final class JournalLogStorage {
             CompoundTag table = tables.getCompound(row);
             ResourceLocation id = ResourceLocation.tryParse(table.getString(TAG_TABLE_ID));
             if (id == null) {
-                throw new IOException("玩家日志索引含无效的战利品表 ID");
+                throw new IOException("Player log index contains an invalid loot table ID");
             }
             String name = version == JournalDataVersion.STORAGE_VERSION_SHARDED
                     ? legacyShard(id) : table.getString(TAG_FILE);
             if (!name.equals(legacyShard(id)) && !Path.of(REVISIONS_DIR).equals(Path.of(name).getParent())) {
-                throw new IOException("玩家日志索引含无效的表 " + id + " 分片路径");
+                throw new IOException("Player log index contains an invalid shard path for table " + id);
             }
             shards.put(id, name);
         }
@@ -444,7 +444,7 @@ public final class JournalLogStorage {
                     }
                 }
             } catch (IOException exception) {
-                Constants.LOG.warn("清理未引用的考古日志分片失败: {}", root, exception);
+                Constants.LOG.warn(Constants.LOG_TAG + "Failed to remove an unreferenced archaeology log shard: {}", root, exception);
             }
         }
     }
@@ -455,17 +455,17 @@ public final class JournalLogStorage {
             if (tag.getInt(JournalDataVersion.STORAGE_VERSION_TAG)
                     != JournalDataVersion.STORAGE_VERSION_SHARDED
                     || !playerId.toString().equals(tag.getString(TAG_PLAYER_UUID))) {
-                Constants.LOG.warn("跳过版本或玩家不匹配的考古日志分片: {}", file);
+                Constants.LOG.warn(Constants.LOG_TAG + "Skipping archaeology log shard with a mismatched version or player ID: {}", file);
                 return;
             }
             ResourceLocation tableId = ResourceLocation.tryParse(tag.getString(TAG_TABLE_ID));
             if (tableId == null || !tag.contains(TAG_HISTORY, Tag.TAG_COMPOUND)) {
-                Constants.LOG.warn("跳过缺少表 ID 或历史数据的考古日志分片: {}", file);
+                Constants.LOG.warn(Constants.LOG_TAG + "Skipping archaeology log shard without a table ID or history: {}", file);
                 return;
             }
             int dataVersion = JournalDataVersion.readNbtVersion(tag, JournalDataVersion.TABLE_LOG_HISTORY_NBT);
             if (dataVersion > JournalDataVersion.TABLE_LOG_HISTORY_NBT.current()) {
-                Constants.LOG.warn("跳过数据版本过新的考古日志分片 {}: {}", file, dataVersion);
+                Constants.LOG.warn(Constants.LOG_TAG + "Skipping archaeology log shard {} with an unsupported newer data version: {}", file, dataVersion);
                 return;
             }
             CompoundTag historyTag = tag.getCompound(TAG_HISTORY);
@@ -475,7 +475,7 @@ public final class JournalLogStorage {
             state.putTable(tableId,
                     ArchaeologyJournalLogState.TableLogHistory.fromTag(historyTag));
         } catch (IOException | RuntimeException exception) {
-            Constants.LOG.error("读取考古日志分片失败，已隔离到单表范围: {}", file, exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to read an archaeology log shard; the failure is isolated to one table: {}", file, exception);
         }
     }
 
@@ -492,7 +492,7 @@ public final class JournalLogStorage {
             flushSome(Integer.MAX_VALUE);
         }
         if (!this.dirtyTables.isEmpty() || !this.dirtyIndexes.isEmpty()) {
-            Constants.LOG.error(Constants.LOG_TAG + "日志刷新失败，停止重试；分片: {}，索引: {}",
+            Constants.LOG.error(Constants.LOG_TAG + "Log flush failed and retries stopped: shards={}, indexes={}",
                     this.dirtyTables, this.dirtyIndexes);
         }
     }
@@ -564,7 +564,7 @@ public final class JournalLogStorage {
                 next.put(tableId, revision);
             } catch (IOException exception) {
                 failedTables.add(tableId);
-                Constants.LOG.error("保存玩家 {} 的考古日志表 {} 失败", playerId, tableId, exception);
+                Constants.LOG.error(Constants.LOG_TAG + "Failed to save player {} archaeology log for table {}", playerId, tableId, exception);
                 break;
             }
         }
@@ -577,7 +577,7 @@ public final class JournalLogStorage {
             writeIndex(player.resolve(COMMITTED_INDEX_FILE), playerId, next,
                     JournalDataVersion.STORAGE_VERSION_COMMITTED_INDEX);
         } catch (IOException exception) {
-            Constants.LOG.error("提交玩家 {} 的考古日志索引失败", playerId, exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to commit the archaeology log index for player {}", playerId, exception);
             staged.forEach(JournalLogStorage::deleteUnusedShard);
             return new CommitResult(Set.of(), false);
         }
@@ -592,7 +592,7 @@ public final class JournalLogStorage {
         try {
             Files.deleteIfExists(file);
         } catch (IOException exception) {
-            Constants.LOG.warn("清理未被引用的考古日志分片失败: {}", file, exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to remove an unreferenced archaeology log shard: {}", file, exception);
         }
     }
 
@@ -698,7 +698,7 @@ public final class JournalLogStorage {
             }
             return result.append(".dat").toString();
         } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("JVM 缺少 SHA-256", exception);
+            throw new IllegalStateException("SHA-256 is unavailable in this JVM", exception);
         }
     }
 
@@ -706,7 +706,7 @@ public final class JournalLogStorage {
         Path normalizedParent = parent.toAbsolutePath().normalize();
         Path resolved = normalizedParent.resolve(child).toAbsolutePath().normalize();
         if (!resolved.startsWith(normalizedParent)) {
-            throw new IllegalArgumentException("考古日志路径越界: " + child);
+            throw new IllegalArgumentException("Archaeology log path escapes the storage directory: " + child);
         }
         return resolved;
     }

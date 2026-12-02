@@ -23,7 +23,7 @@ public record CatalogIdentity(long generation, long revision, String hash) imple
         String hash = buffer.readUtf(HASH_LENGTH);
         if (generation < 0 || revision < 0 || hash.length() != HASH_LENGTH
                 || !hash.chars().allMatch(c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) {
-            throw new DecoderException("考古目录身份无效");
+            throw new DecoderException("Invalid archaeology catalog identity");
         }
         return new CatalogIdentity(generation, revision, hash);
     }
@@ -34,7 +34,7 @@ public record CatalogIdentity(long generation, long revision, String hash) imple
             digest.update(bytes, offset, bytes.length - offset);
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 不可用", exception);
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
         }
     }
 

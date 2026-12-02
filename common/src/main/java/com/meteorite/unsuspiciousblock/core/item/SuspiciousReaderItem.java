@@ -474,10 +474,10 @@ public class SuspiciousReaderItem extends Item {
 
     private void logScanResult(BlockPos pos, ScanResult result) {
         if (result.lootItem().isEmpty()) {
-            Constants.LOG.debug("可疑方块 {} 内没有任何物品。", pos);
+            Constants.LOG.debug(Constants.LOG_TAG + "Suspicious block {} is empty", pos);
             return;
         }
-        Constants.LOG.debug("可疑方块 {} 包含: {} ×{}", pos,
+        Constants.LOG.debug(Constants.LOG_TAG + "Suspicious block {} contains {} x{}", pos,
                 result.lootItem().getHoverName().getString(), result.lootItem().getCount());
     }
 

@@ -13,7 +13,7 @@ public record MigrationVersions(String name, int oldest, int current) {
     /** 创建版本范围；当前版本须不低于最早支持版本。 */
     public MigrationVersions {
         if (oldest < 0 || current < oldest) {
-            throw new IllegalArgumentException(name + " 迁移版本范围无效: " + oldest + " -> " + current);
+            throw new IllegalArgumentException(name + " has an invalid migration version range: " + oldest + " -> " + current);
         }
     }
 
@@ -24,10 +24,10 @@ public record MigrationVersions(String name, int oldest, int current) {
      */
     public void validate(int version) {
         if (version < oldest) {
-            throw new IllegalArgumentException(name + " 数据版本无效: " + version);
+            throw new IllegalArgumentException(name + " has an invalid data version: " + version);
         }
         if (version > current) {
-            throw new IllegalArgumentException(name + " 数据版本过新: " + version);
+            throw new IllegalArgumentException(name + " uses a data version newer than supported: " + version);
         }
     }
 
@@ -36,7 +36,7 @@ public record MigrationVersions(String name, int oldest, int current) {
         validate(from);
         validate(to);
         if (to != from + 1) {
-            throw new IllegalArgumentException(name + " 迁移必须连续: " + from + " -> " + to);
+            throw new IllegalArgumentException(name + " requires consecutive migration steps: " + from + " -> " + to);
         }
     }
 
@@ -47,8 +47,8 @@ public record MigrationVersions(String name, int oldest, int current) {
         }
         for (int from = oldest; from < current; from++) {
             if (!fromVersions.contains(from)) {
-                throw new IllegalArgumentException(name + " 缺少 v" + from
-                        + " -> v" + (from + 1) + " 迁移步骤");
+                throw new IllegalArgumentException(name + " is missing migration v" + from
+                        + " -> v" + (from + 1));
             }
         }
     }

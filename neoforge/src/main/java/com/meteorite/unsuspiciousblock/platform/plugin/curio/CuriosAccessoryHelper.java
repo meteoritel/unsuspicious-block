@@ -41,7 +41,7 @@ public final class CuriosAccessoryHelper implements IAccessoryHelper {
             }
             return Equipped.ABSENT;
         } catch (RuntimeException | LinkageError failure) {
-            Constants.LOG.debug(Constants.LOG_TAG + "无法完整查询 Curios 装备槽", failure);
+            Constants.LOG.debug(Constants.LOG_TAG + "Failed to enumerate all Curios slots", failure);
             return Equipped.UNAVAILABLE;
         }
     }

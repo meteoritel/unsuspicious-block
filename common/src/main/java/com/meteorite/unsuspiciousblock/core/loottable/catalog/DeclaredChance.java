@@ -15,7 +15,7 @@ public record DeclaredChance(double lower, double upper) {
     public DeclaredChance {
         if (!Double.isFinite(lower) || !Double.isFinite(upper)
                 || lower < 0 || upper > 1 || lower > upper) {
-            throw new IllegalArgumentException("触发率必须为 [0, 1] 内的有序有限区间");
+            throw new IllegalArgumentException("The trigger chance must be a finite, ordered interval within [0, 1]");
         }
     }
 

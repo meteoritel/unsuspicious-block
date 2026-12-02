@@ -50,7 +50,7 @@ public final class RuleDataPacks {
             T value = null;
             try (var input = resource.open()) {
                 byte[] bytes = input.readNBytes(MAX_BYTES + 1);
-                if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("声明过大");
+                if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("Declaration exceeds the size limit");
                 var json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
                 targetIds = targets.apply(json);
                 if (usePriority && json.has("priority")) {
@@ -59,11 +59,11 @@ public final class RuleDataPacks {
                 var version = json.get("schema_version");
                 if (version == null || !version.isJsonPrimitive() || !version.getAsJsonPrimitive().isNumber()
                         || !versions.contains(version.getAsBigDecimal().intValueExact())) {
-                    throw new IllegalArgumentException("不支持的 schema_version");
+                    throw new IllegalArgumentException("Unsupported schema_version");
                 }
                 value = parser.apply(id, json);
             } catch (IOException | RuntimeException failure) {
-                Constants.LOG.warn("{}无法读取声明 {}：{}", Constants.LOG_TAG, id, failure.getMessage());
+                Constants.LOG.warn("{}Failed to read declaration {}: {}", Constants.LOG_TAG, id, failure.getMessage());
             }
             var next = new Selection<>(packs.indexOf(resource.sourcePackId()), priority, value, id);
             for (var target : targetIds) {
@@ -71,7 +71,7 @@ public final class RuleDataPacks {
                     int comparison = Integer.compare(previous.pack(), candidate.pack());
                     if (comparison == 0) comparison = Integer.compare(previous.priority(), candidate.priority());
                     if (comparison != 0) return comparison > 0 ? previous : candidate;
-                    Constants.LOG.warn("{}声明冲突 {}：{} / {}", Constants.LOG_TAG, target, previous.file(), id);
+                    Constants.LOG.warn("{}Conflicting declarations for {}: {} and {}", Constants.LOG_TAG, target, previous.file(), id);
                     return new Selection<>(candidate.pack(), candidate.priority(), null, id);
                 });
             }
@@ -86,7 +86,7 @@ public final class RuleDataPacks {
     private static ResourceLocation target(JsonObject json, String field) {
         var key = json.get(field);
         if (key == null || !key.isJsonPrimitive() || !key.getAsJsonPrimitive().isString()) {
-            throw new IllegalArgumentException("缺少目标 " + field);
+            throw new IllegalArgumentException("Missing target field: " + field);
         }
         return ResourceLocation.parse(key.getAsString());
     }

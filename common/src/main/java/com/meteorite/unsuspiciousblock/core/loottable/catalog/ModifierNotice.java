@@ -23,7 +23,7 @@ public record ModifierNotice(ResourceLocation id, Component source, Impact impac
     public record Summary(List<ModifierNotice> notices, int omitted) {
         public Summary {
             notices = List.copyOf(notices);
-            if (notices.size() > MAX_NOTICES || omitted < 0) throw new IllegalArgumentException("无效的修改器摘要");
+            if (notices.size() > MAX_NOTICES || omitted < 0) throw new IllegalArgumentException("Invalid loot modifier summary");
         }
 
         /** 当前表是否存在介入。 */

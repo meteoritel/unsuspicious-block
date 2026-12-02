@@ -8,7 +8,7 @@ public final class SimulationInputCodec {
 
     public static int count(RegistryFriendlyByteBuf buf, int max) {
         int value = buf.readVarInt();
-        if (value < 0 || value > max) throw new IllegalArgumentException("非法集合长度");
+        if (value < 0 || value > max) throw new IllegalArgumentException("Invalid collection length");
         return value;
     }
 }

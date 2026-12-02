@@ -56,7 +56,7 @@ public record LuckGate(boolean impossible, OptionalDouble minLuck, boolean range
 
     public LuckGate {
         if (impossible && (minLuck.isPresent() || bonusRollsGate.isPresent())) {
-            throw new IllegalArgumentException("不可达的路径不应同时给出幸运门槛数值");
+            throw new IllegalArgumentException("An unreachable path cannot specify a Luck threshold");
         }
         Objects.requireNonNull(trend, "trend");
     }

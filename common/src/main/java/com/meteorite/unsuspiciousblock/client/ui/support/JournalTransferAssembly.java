@@ -18,7 +18,7 @@ final class JournalTransferAssembly {
 
     byte @Nullable [] accept(JournalTransferPayload piece, long now) {
         if (data == null) {
-            if (piece.offset() != 0) throw new IllegalArgumentException("考古笔记缺少首片");
+            if (piece.offset() != 0) throw new IllegalArgumentException("Missing first archaeology journal fragment");
             if (piece.bytes().length == piece.total()) return piece.bytes();
             data = new byte[piece.total()];
             kind = piece.kind();
@@ -27,7 +27,7 @@ final class JournalTransferAssembly {
         }
         if (piece.kind() != kind || piece.revision() != revision || piece.ticket() != ticket
                 || piece.total() != data.length || piece.offset() > offset) {
-            throw new IllegalArgumentException("考古笔记分片不连续");
+            throw new IllegalArgumentException("Archaeology journal fragments are out of order");
         }
         if (piece.offset() < offset) return null;
         System.arraycopy(piece.bytes(), 0, data, offset, piece.bytes().length);

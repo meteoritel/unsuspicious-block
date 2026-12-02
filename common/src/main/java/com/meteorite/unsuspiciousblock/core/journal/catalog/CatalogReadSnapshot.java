@@ -43,7 +43,7 @@ public final class CatalogReadSnapshot {
             buffer.clear();
             identity.write(buffer);
             if (body.length > buffer.maxWritableBytes()) {
-                Constants.LOG.warn("{}目录代次 {} 修订 {} 的主体 {} 字节超过可用容量 {} 字节",
+                Constants.LOG.warn("{}Catalog generation {} revision {} is {} bytes; capacity is {} bytes",
                         Constants.LOG_TAG, generation, revision, body.length, buffer.maxWritableBytes());
                 return new CatalogReadSnapshot(identity, null);
             }
@@ -52,7 +52,7 @@ public final class CatalogReadSnapshot {
             buffer.readBytes(wire);
             return new CatalogReadSnapshot(identity, wire);
         } catch (IndexOutOfBoundsException exception) {
-            Constants.LOG.warn("{}目录代次 {} 修订 {} 超过编码容量 {} 字节",
+            Constants.LOG.warn("{}Catalog generation {} revision {} exceeds the encoding capacity of {} bytes",
                     Constants.LOG_TAG, generation, revision, Kind.CATALOG.maxBytes(), exception);
             return new CatalogReadSnapshot(new CatalogIdentity(generation, revision, "0".repeat(64)), null);
         } finally {
@@ -71,10 +71,10 @@ public final class CatalogReadSnapshot {
         try {
             CatalogIdentity actual = CatalogIdentity.read(buffer);
             if (!actual.equals(expected) || !actual.hash().equals(CatalogIdentity.digest(bytes, buffer.readerIndex()))) {
-                throw new DecoderException("考古目录身份或内容摘要不匹配");
+                throw new DecoderException("Archaeology catalog identity or content digest mismatch");
             }
             JournalCatalogData data = JournalCatalogData.STREAM_CODEC.decode(buffer);
-            if (buffer.isReadable()) throw new DecoderException("考古目录尾部存在额外字节");
+            if (buffer.isReadable()) throw new DecoderException("Unexpected trailing bytes in the archaeology catalog");
             return data;
         } finally {
             buffer.release();

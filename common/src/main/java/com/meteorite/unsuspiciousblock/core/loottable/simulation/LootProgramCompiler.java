@@ -541,7 +541,7 @@ final class LootProgramCompiler {
     }
 
     private void checkBudget(int depth) {
-        if (depth > MAX_DEPTH || ++this.nodes > MAX_NODES) throw new UnsupportedRule("规则规模超出求值预算");
+        if (depth > MAX_DEPTH || ++this.nodes > MAX_NODES) throw new UnsupportedRule("The rule exceeds the evaluation budget");
     }
 
     static final class UnsupportedRule extends RuntimeException {

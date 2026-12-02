@@ -163,7 +163,7 @@ public final class LootCapture {
         }
 
         private void requireOpen() {
-            if (closed || completed) throw new IllegalStateException("战利品捕获已结束");
+            if (closed || completed) throw new IllegalStateException("Loot capture has already ended");
         }
 
         @Override

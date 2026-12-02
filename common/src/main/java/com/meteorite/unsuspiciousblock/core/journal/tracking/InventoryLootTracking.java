@@ -148,7 +148,7 @@ public final class InventoryLootTracking {
                 JournalCompletionRewardChecker.checkAndReward(player, state, changedTables);
             }
         } catch (RuntimeException | Error failure) {
-            Constants.LOG.error(Constants.LOG_TAG + "库存领取结算失败: table={}, inventory={}, player={}",
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to record loot taken from inventory: table={}, inventory={}, player={}",
                     rootTable, generation, player.getUUID(), failure);
             throw failure;
         }

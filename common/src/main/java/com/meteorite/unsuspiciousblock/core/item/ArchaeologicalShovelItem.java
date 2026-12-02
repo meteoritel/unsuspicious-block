@@ -300,7 +300,7 @@ public class ArchaeologicalShovelItem extends ShovelItem {
 
         scanState.unsuspiciousblock$clearScanned();
         player.swing(context.getHand());
-        Constants.LOG.debug("从 {} 处取出了 {} ×{}",
+        Constants.LOG.debug(Constants.LOG_TAG + "Retrieved {}: {} x{}",
                 pos, delivered.getHoverName().getString(), delivered.getCount());
         return InteractionResult.SUCCESS;
     }

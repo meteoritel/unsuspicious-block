@@ -79,7 +79,8 @@ public final class JournalCatalogCommand {
             return 0;
         }
         int total = ArchaeologyJournalServerCatalog.staticTables().size();
-        Constants.LOG.info(Constants.LOG_TAG + "[catalog-rebuild] tables={}", total);
+        Constants.LOG.info(Constants.LOG_TAG + "[catalog-rebuild] generation={} tables={}",
+                ArchaeologyJournalServerCatalog.currentGenerationId(), total);
         source.sendSuccess(() -> Component.translatable(KEY + "rebuild.started", total), true);
         return 1;
     }

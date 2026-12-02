@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
@@ -12,11 +13,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
-import com.mojang.logging.LogUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,7 +41,6 @@ public final class SimulationScenarioPlanner {
      * 单张表的条件与函数节点访问预算，防止病态嵌套 JSON 拖垮构建。
      */
     private static final int EXPANSION_NODE_BUDGET = 4096;
-    private static final Logger LOGGER = LogUtils.getLogger();
     private static final Set<ResourceLocation> WARNED_UNSTABLE_TYPES = new LinkedHashSet<>();
     private static final Set<ResourceLocation> WARNED_BUDGET_TABLES = new LinkedHashSet<>();
 
@@ -102,8 +100,8 @@ public final class SimulationScenarioPlanner {
             budget.exhausted = true;
         }
         if (budget.exhausted && WARNED_BUDGET_TABLES.add(tableId)) {
-            LOGGER.warn("战利品表 {} 的条件分析超出预算（节点上限 {}，条件上限 {}）或函数语义不完整；该表将停止数值模拟",
-                    tableId, EXPANSION_NODE_BUDGET, MAX_CONDITIONS);
+            Constants.LOG.warn(Constants.LOG_TAG + "Loot scenario options are incomplete: table={} max_nodes={} max_conditions={} max_mods={}",
+                    tableId, EXPANSION_NODE_BUDGET, MAX_CONDITIONS, ScenarioControls.MAX_MODS);
         }
         List<ConditionOption> result = collected.entrySet().stream().limit(MAX_CONDITIONS)
                 .map(entry -> new ConditionOption(entry.getKey(), entry.getValue().condition(), entry.getValue().owners()))
@@ -229,8 +227,7 @@ public final class SimulationScenarioPlanner {
 
     private static void warnUnstableFingerprint(ResourceLocation conditionType) {
         if (WARNED_UNSTABLE_TYPES.add(conditionType)) {
-            LOGGER.warn("战利品条件 {} 的指纹不稳定（未实现确定性编码），无法参与条件勾选控制，"
-                    + "该条件在模拟中执行真实逻辑", conditionType);
+            Constants.LOG.warn(Constants.LOG_TAG + "Loot condition {} has no stable encoding for a scenario override", conditionType);
         }
     }
 

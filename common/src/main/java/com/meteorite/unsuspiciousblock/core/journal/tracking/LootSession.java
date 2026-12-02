@@ -53,7 +53,7 @@ public final class LootSession {
     // 用根入口观察到的最终结果完成会话；根表计数以最终结果为准，避免与子表捕获重复
     public Commit complete(Map<String, Integer> finalItemCounts) {
         if (this.completed) {
-            throw new IllegalStateException("LootSession 不能重复提交");
+            throw new IllegalStateException("LootSession has already been submitted");
         }
         this.completed = true;
 

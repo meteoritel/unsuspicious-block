@@ -58,13 +58,13 @@ public final class ModRecipeSerializers {
         Set<CraftingKey> declared = new HashSet<>();
         for (SerializerEntry entry : REGISTRY_MANIFEST) {
             if (entry.craftingKey() != null && !declared.add(entry.craftingKey())) {
-                throw new IllegalStateException("重复的载体配方: " + entry.craftingKey());
+                throw new IllegalStateException("Duplicate carrier recipe: " + entry.craftingKey());
             }
         }
         for (UnsuspiciousCarrier carrier : UnsuspiciousCarrier.values()) {
             for (CraftingKind kind : CraftingKind.values()) {
                 CraftingKey key = new CraftingKey(carrier, kind);
-                if (!declared.contains(key)) throw new IllegalStateException("缺少载体配方: " + key);
+                if (!declared.contains(key)) throw new IllegalStateException("Missing carrier recipe: " + key);
             }
         }
     }
@@ -91,7 +91,7 @@ public final class ModRecipeSerializers {
 
     private static RecipeSerializer<?> registered(CraftingKey key) {
         Supplier<RecipeSerializer<?>> serializer = CRAFTING.get(key);
-        if (serializer == null) throw new IllegalStateException("载体配方尚未注册: " + key);
+        if (serializer == null) throw new IllegalStateException("Carrier recipe is not registered: " + key);
         return serializer.get();
     }
 

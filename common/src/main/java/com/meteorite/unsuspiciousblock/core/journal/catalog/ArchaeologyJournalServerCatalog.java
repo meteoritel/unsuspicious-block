@@ -31,7 +31,6 @@ import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandle
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload.CacheOutcome;
 import com.meteorite.unsuspiciousblock.core.world.LootProbabilityData;
 import com.meteorite.unsuspiciousblock.platform.Services;
-import com.mojang.logging.LogUtils;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -45,7 +44,6 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.security.MessageDigest;
 import java.util.*;
@@ -57,7 +55,6 @@ import java.util.stream.Stream;
  * 主线程一次发布目录、配置与签名策略，模拟结果按目录代次校验后提交。
  */
 public final class ArchaeologyJournalServerCatalog {
-    private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
     private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v52";
     private static final int CONFIGURATION_POLL_TICKS = 100;
@@ -113,7 +110,7 @@ public final class ArchaeologyJournalServerCatalog {
         } catch (RuntimeException exception) {
             if (captures != null) resourceAnalysis = previousResources;
             rebuildFailed = true;
-            LOGGER.error("加载考古战利品表目录失败", exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to load the archaeology loot catalog", exception);
             if (!canExecute(server)) {
                 retireSimulations(server);
             }
@@ -257,11 +254,11 @@ public final class ArchaeologyJournalServerCatalog {
         loadResult.staticTables().keySet().stream().sorted().forEach(LootTableNames::resolveDisplayName);
         LootTableNames.logMissingTranslationSummary();
         if (!loadResult.cyclicTables().isEmpty()) {
-            LOGGER.warn("检测到战利品表循环引用，排除闭环成员 {}", loadResult.cyclicTables());
+            Constants.LOG.warn(Constants.LOG_TAG + "Excluding loot tables involved in reference cycles: {}", loadResult.cyclicTables());
         }
         var compileFailures = loadResult.session().compileFailures();
         if (!compileFailures.isEmpty()) {
-            LOGGER.warn("{}目录代次 {} 有 {} 张战利品表编译失败：{}", Constants.LOG_TAG, generation,
+            Constants.LOG.warn(Constants.LOG_TAG + "Catalog generation {} failed to compile {} loot tables: {}", generation,
                     compileFailures.size(), compileFailures.keySet().stream().sorted().toList());
         }
         var declarations = loadResult.declarations();
@@ -280,21 +277,16 @@ public final class ArchaeologyJournalServerCatalog {
                 }
             }
         }
-        LOGGER.info("解析到 {} 个考古战利品表原始目录", staticTables.size());
-
         ServerLevel level = server.overworld();
         Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs = new LinkedHashMap<>();
         for (Map.Entry<ResourceLocation, TableDefinition> entry : staticTables.entrySet()) {
             SimulationConstraintCatalog constraint = buildConstraintCatalog(
                     resources, loadResult.session(), entry.getKey(), expansions.get(entry.getKey()), level,
                     loadResult.defaultTools().get(entry.getKey()));
-            if (!constraint.conditions().isEmpty() || constraint.scenarioBudgetExhausted()) {
-                LOGGER.info("战利品表 {} 的模拟约束：{}；可见旋钮 {}",
-                        entry.getKey(), constraint.describe(), constraint.parameterKinds());
-            }
-            if (constraint.scenarioBudgetExhausted()) {
-                LOGGER.warn("战利品表 {} 的场景选项分析不完整或超预算",
-                        entry.getKey());
+            if (Constants.LOG.isDebugEnabled()) {
+                Constants.LOG.debug(Constants.LOG_TAG + "Loot scenario options: table={} {} parameters={} natural_environment={} truncated={}",
+                        entry.getKey(), constraint.describe(), constraint.parameterKinds(), constraint.contextPrior() != null,
+                        constraint.scenarioBudgetExhausted());
             }
             constraintCatalogs.put(entry.getKey(), constraint);
         }
@@ -320,7 +312,8 @@ public final class ArchaeologyJournalServerCatalog {
                 restored++;
             }
         }
-        LOGGER.info("恢复 {} 张表的基准概率缓存", restored);
+        Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={} restored_baselines={}",
+                generation, staticTables.size(), restored);
         return catalogGeneration;
     }
 
@@ -480,7 +473,7 @@ public final class ArchaeologyJournalServerCatalog {
         LootProbabilityData probabilityData = LootProbabilityData.get(player.server.overworld());
         if (!probabilityData.needsResimulation(tableId, hash)
                 && probabilityData.getMeasurement(tableId, input.key()) != null) {
-            LOGGER.debug("复用缓存的测量值：表 {} 输入 {}", tableId, input.key());
+            Constants.LOG.debug(Constants.LOG_TAG + "Reusing cached loot simulation: table={} input={}", tableId, input.key());
             return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input,
                     scenarioResult(generation, tableId, input, probabilityData));
         }
@@ -794,7 +787,7 @@ public final class ArchaeologyJournalServerCatalog {
                                                SimulationConstraintCatalog constraint, SimulationInput input, LootProbabilityData probabilityData) {
         TableDefinition raw = generation.staticTable(tableId);
         TableDefinition planning = generation.planningTable(tableId);
-        if (raw == null || planning == null) throw new IllegalStateException("表不在当代目录中: " + tableId);
+        if (raw == null || planning == null) throw new IllegalStateException("Table is absent from the current catalog generation: " + tableId);
         return CatalogDisplayDerivation.derive(raw, constraint, planning, input,
                 Objects.requireNonNull(probabilityData.getMeasurement(tableId, input.key())), EvaluationStatus.COMPLETE);
     }

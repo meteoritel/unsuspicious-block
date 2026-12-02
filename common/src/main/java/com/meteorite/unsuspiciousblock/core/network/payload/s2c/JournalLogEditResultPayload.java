@@ -39,7 +39,7 @@ public record JournalLogEditResultPayload(UUID requestId, Operation operation, @
                 int limit = buf.readVarInt();
                 if (revision < 0 || removed < 0 || retention < 0 || limit < 1
                         || (result == Result.APPLIED) != (revision > 0) || buf.isReadable()) {
-                    throw new DecoderException("考古日志编辑回执无效");
+                    throw new DecoderException("Invalid archaeology log edit receipt");
                 }
                 return new JournalLogEditResultPayload(requestId, operation, table, result, revision, removed, retention, limit);
             });

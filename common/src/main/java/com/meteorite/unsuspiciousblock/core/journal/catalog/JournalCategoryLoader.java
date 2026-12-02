@@ -47,13 +47,13 @@ final class JournalCategoryLoader {
             try (Reader reader = entry.getValue().openAsReader()) {
                 loaded.add(parse(categoryId, JsonParser.parseReader(reader).getAsJsonObject()));
             } catch (Exception exception) {
-                Constants.LOG.error("无法加载考古笔记分类资源 {}", entry.getKey(), exception);
+                Constants.LOG.error(Constants.LOG_TAG + "Failed to load archaeology journal category resource {}", entry.getKey(), exception);
             }
         }
         loaded.sort(Comparator.comparingInt((CategoryRule value) -> value.definition().order())
                 .thenComparing(value -> value.definition().id().toString()));
         if (loaded.stream().noneMatch(value -> value.definition().id().equals(OTHER_ID))) {
-            Constants.LOG.warn("考古笔记分类缺少兜底分类 {}", OTHER_ID);
+            Constants.LOG.warn(Constants.LOG_TAG + "Archaeology journal is missing fallback category {}", OTHER_ID);
         }
         return new CategorySet(List.copyOf(loaded));
     }
@@ -87,7 +87,7 @@ final class JournalCategoryLoader {
         }
         ResourceLocation defaultTool = parseId(string(object, "default_tool", "minecraft:air"), "minecraft:air");
         if (!BuiltInRegistries.ITEM.containsKey(defaultTool)) {
-            Constants.LOG.warn("目录分类 {} 的默认工具 {} 不存在，使用空手", id, defaultTool);
+            Constants.LOG.warn(Constants.LOG_TAG + "Catalog category {} has unknown default tool {}; using an empty hand", id, defaultTool);
             defaultTool = BuiltInRegistries.ITEM.getKey(Items.AIR);
         }
         return new CategoryRule(definition, defaultTool, Set.copyOf(types), List.copyOf(specials),
@@ -173,20 +173,20 @@ final class JournalCategoryLoader {
                     .toList();
             if (!typeMatches.isEmpty()) {
                 if (typeMatches.size() > 1 && typeMatches.get(0).priority() == typeMatches.get(1).priority()) {
-                    Constants.LOG.warn("战利品表 {} 的 type {} 同时匹配多个目录分类 {}，使用 {}",
+                    Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} type {} matches multiple catalog categories {}; using {}",
                             tableId, type, typeMatches, typeMatches.getFirst().categoryId());
                 }
                 return typeMatches.getFirst().categoryId();
             }
             if (type == null) {
-                Constants.LOG.warn("战利品表 {} 缺少或使用无效 type '{}'，归入其他", tableId, declaredType);
+                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} has missing or invalid type '{}'; using the fallback category", tableId, declaredType);
             }
             return OTHER_ID;
         }
 
         private static void warnTie(ResourceLocation tableId, List<Match> matches) {
             if (matches.size() > 1 && matches.get(0).priority() == matches.get(1).priority()) {
-                Constants.LOG.warn("战利品表 {} 同时命中平级特殊分类规则 {}，使用 {}",
+                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} matches equally ranked special category rules {}; using {}",
                         tableId, matches, matches.getFirst().categoryId());
             }
         }

@@ -195,7 +195,7 @@ public final class ArchaeologyJournalClientState {
             state.committedCatalog = expected;
             state.catalogRetried = false;
         } catch (RuntimeException exception) {
-            Constants.LOG.warn(Constants.LOG_TAG + "考古目录事务无法应用", exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply the archaeology catalog transaction", exception);
             recoverCatalog(state);
         }
     }
@@ -285,7 +285,7 @@ public final class ArchaeologyJournalClientState {
                 flushUnlocks(state);
             }
         } catch (IOException | RuntimeException exception) {
-            Constants.LOG.warn(Constants.LOG_TAG + "考古进度事务无法应用", exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply the archaeology progress transaction", exception);
             recoverProgress(state);
         }
     }

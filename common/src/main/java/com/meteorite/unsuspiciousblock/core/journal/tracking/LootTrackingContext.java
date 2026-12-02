@@ -37,7 +37,7 @@ public record LootTrackingContext(
 ) {
     public LootTrackingContext {
         if (player == null || rootTableId == null || lootSource == null) {
-            throw new IllegalArgumentException("LootTrackingContext 必须包含非 null 的 player/rootTableId/lootSource");
+            throw new IllegalArgumentException("LootTrackingContext requires a player, root table ID and loot source");
         }
         tableStack = tableStack == null ? List.of(rootTableId) : List.copyOf(tableStack);
         if (pos == null) {

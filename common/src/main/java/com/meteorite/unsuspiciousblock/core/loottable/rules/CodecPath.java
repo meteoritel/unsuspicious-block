@@ -13,7 +13,7 @@ public record CodecPath(String expression) {
 
     public CodecPath {
         if (expression.length() > 160 || !PATH.matcher(expression).matches()) {
-            throw new IllegalArgumentException("无效的 Codec 路径 " + expression);
+            throw new IllegalArgumentException("Invalid codec path: " + expression);
         }
     }
 
@@ -25,12 +25,12 @@ public record CodecPath(String expression) {
             String key = expand ? step.substring(0, step.length() - 2) : step;
             List<JsonElement> next = new ArrayList<>();
             for (JsonElement value : values) {
-                if (!value.isJsonObject()) throw new IllegalArgumentException("Codec 路径需要对象 " + expression);
+                if (!value.isJsonObject()) throw new IllegalArgumentException("Codec path requires an object: " + expression);
                 JsonElement field = value.getAsJsonObject().get(key);
                 if (field == null) throw new MissingField(expression);
                 if (expand) {
                     var children = field.getAsJsonArray();
-                    if (children.size() > MAX_VALUES - next.size()) throw new IllegalArgumentException("Codec 数组过大");
+                    if (children.size() > MAX_VALUES - next.size()) throw new IllegalArgumentException("Codec array exceeds the size limit");
                     children.forEach(next::add);
                 } else next.add(field);
             }
@@ -42,14 +42,14 @@ public record CodecPath(String expression) {
     /** 配置显式允许缺省时，由绑定方处理缺失字段。 */
     public static final class MissingField extends IllegalArgumentException {
         private MissingField(String expression) {
-            super("缺少 Codec 字段 " + expression);
+            super("Missing codec field: " + expression);
         }
     }
 
     /** 读取唯一字段，数组应在调用方按业务类型解析。 */
     public JsonElement single(JsonElement encoded) {
         var values = read(encoded);
-        if (values.size() != 1) throw new IllegalArgumentException("Codec 路径应绑定单值 " + expression);
+        if (values.size() != 1) throw new IllegalArgumentException("Codec path must resolve to a single value: " + expression);
         return values.getFirst();
     }
 }

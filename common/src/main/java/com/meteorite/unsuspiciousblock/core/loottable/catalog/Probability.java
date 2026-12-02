@@ -23,7 +23,7 @@ public sealed interface Probability {
         public Interval {
             requireFraction(lower);
             requireFraction(upper);
-            if (lower >= upper) throw new IllegalArgumentException("概率区间下界必须小于上界");
+            if (lower >= upper) throw new IllegalArgumentException("The probability interval lower bound must be less than its upper bound");
             Objects.requireNonNull(reason);
         }
     }
@@ -35,7 +35,7 @@ public sealed interface Probability {
             requireFraction(lower);
             requireFraction(upper);
             if (lower > upper || upper == 0 || lower == 0 && upper == 1) {
-                throw new IllegalArgumentException("无效的基准概率");
+                throw new IllegalArgumentException("Invalid baseline probability");
             }
             Objects.requireNonNull(reason);
             excludedRules = List.copyOf(excludedRules);
@@ -51,7 +51,7 @@ public sealed interface Probability {
     record Sampled(int hits, int draws) implements Evidence {
         public Sampled {
             if (draws <= 0 || hits < 0 || hits > draws) {
-                throw new IllegalArgumentException("无效的抽样计数 " + hits + "/" + draws);
+                throw new IllegalArgumentException("Invalid sample counts: " + hits + "/" + draws);
             }
         }
 
@@ -117,7 +117,7 @@ public sealed interface Probability {
 
     private static void requireFraction(double value) {
         if (!Double.isFinite(value) || value < 0 || value > 1) {
-            throw new IllegalArgumentException("概率必须落在 [0, 1]: " + value);
+            throw new IllegalArgumentException("Probability must be within [0, 1]: " + value);
         }
     }
 }

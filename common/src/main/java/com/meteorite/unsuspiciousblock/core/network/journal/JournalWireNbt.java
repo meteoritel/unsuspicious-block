@@ -27,7 +27,7 @@ public final class JournalWireNbt {
             if (buffer.writerIndex() >= limit - 65536) return null;
             throw exception;
         } catch (IOException exception) {
-            throw new IllegalStateException("无法编码考古笔记 NBT", exception);
+            throw new IllegalStateException("Failed to encode archaeology journal NBT", exception);
         } finally {
             buffer.release();
         }
@@ -38,7 +38,7 @@ public final class JournalWireNbt {
         ByteBuf buffer = Unpooled.wrappedBuffer(bytes);
         try {
             CompoundTag tag = NbtIo.read(new ByteBufInputStream(buffer), NbtAccounter.create(budget));
-            if (buffer.isReadable()) throw new IOException("考古笔记 NBT 尾部存在额外字节");
+            if (buffer.isReadable()) throw new IOException("Unexpected trailing bytes in archaeology journal NBT");
             return tag;
         } finally {
             buffer.release();

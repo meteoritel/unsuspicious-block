@@ -46,14 +46,14 @@ public record LootConditionInfo(
      */
     public LootConditionInfo {
         if (conditionType == null || description == null || kind == null) {
-            throw new IllegalArgumentException("条件类型、描述与形态必须存在");
+            throw new IllegalArgumentException("Condition type, description and shape are required");
         }
         logicChildren = List.copyOf(logicChildren);
         displayRows = List.copyOf(displayRows);
         metadata = Map.copyOf(metadata);
         if (kind == ConditionTree.Kind.LEAF && !logicChildren.isEmpty()
                 || kind == ConditionTree.Kind.NOT && logicChildren.size() != 1) {
-            throw new IllegalArgumentException("非法条件形态: " + kind);
+            throw new IllegalArgumentException("Invalid condition shape: " + kind);
         }
     }
 

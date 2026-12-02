@@ -21,7 +21,7 @@ public final class JournalReadingStateCodec {
     private static final int CURRENT_VERSION = 1;
     private static final int MAX_OFFSETS = 512;
     private static final NbtMigration MIGRATION = new NbtMigration(
-            new MigrationVersions("笔记 UI 偏好", 0, CURRENT_VERSION), VERSION,
+            new MigrationVersions("Journal UI preferences", 0, CURRENT_VERSION), VERSION,
             Map.of(0, tag -> tag.put("reading", new CompoundTag())));
     private JournalReadingStateCodec() {}
     /** 在输入副本中执行连续迁移，失败时保持原输入。 */

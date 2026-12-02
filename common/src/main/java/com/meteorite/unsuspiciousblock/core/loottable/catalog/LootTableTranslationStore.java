@@ -178,13 +178,13 @@ public final class LootTableTranslationStore {
                     unreadableLanguages.remove(language);
                 } catch (IOException | RuntimeException exception) {
                     unreadableLanguages.add(language);
-                    Constants.LOG.warn("{}读取战利品表名称失败 {}", Constants.LOG_TAG, file, exception);
+                    Constants.LOG.warn("{}Failed to read loot table names from {}", Constants.LOG_TAG, file, exception);
                 }
             }
             translations.keySet().retainAll(found);
             unreadableLanguages.retainAll(found);
         } catch (IOException exception) {
-            Constants.LOG.warn("{}读取表名目录失败 {}", Constants.LOG_TAG, directory, exception);
+            Constants.LOG.warn("{}Failed to read loot table name directory {}", Constants.LOG_TAG, directory, exception);
         }
     }
 
@@ -246,7 +246,7 @@ public final class LootTableTranslationStore {
             }
             if (complete) markLegacyMigrationComplete(migrationMarker(sourceId, ""));
         } catch (IOException | NoSuchAlgorithmException | RuntimeException exception) {
-            Constants.LOG.warn("{}迁移旧战利品表名称失败 {}", Constants.LOG_TAG, legacyFile, exception);
+            Constants.LOG.warn("{}Failed to migrate legacy loot table names from {}", Constants.LOG_TAG, legacyFile, exception);
         }
     }
 
@@ -258,7 +258,7 @@ public final class LootTableTranslationStore {
         } catch (FileAlreadyExistsException exception) {
             return true;
         } catch (IOException exception) {
-            Constants.LOG.warn("Failed to mark legacy loot table translations as migrated: {}.", marker, exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to mark legacy loot table translations as migrated: {}.", marker, exception);
             return false;
         }
     }
@@ -282,7 +282,7 @@ public final class LootTableTranslationStore {
             LootTrackingConfigFile.writeObject(file, json);
             return true;
         } catch (IOException exception) {
-            Constants.LOG.warn("{}保存战利品表名称失败 {}", Constants.LOG_TAG, file, exception);
+            Constants.LOG.warn("{}Failed to save loot table names to {}", Constants.LOG_TAG, file, exception);
             return false;
         }
     }

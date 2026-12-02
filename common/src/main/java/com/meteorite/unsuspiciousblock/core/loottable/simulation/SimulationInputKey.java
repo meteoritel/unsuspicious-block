@@ -74,7 +74,7 @@ public final class SimulationInputKey {
                     .digest(source.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest, 0, 8);
         } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("JVM 缺少 SHA-256", exception);
+            throw new IllegalStateException("SHA-256 is unavailable in this JVM", exception);
         }
     }
 }

@@ -248,7 +248,7 @@ final class LootModifierCompiler {
 
     private static void report(ResourceLocation id, String diagnostic) {
         if (REPORTED_FALLBACKS.add(diagnostic)) {
-            Constants.LOG.warn("{}GLM 分析降级 {}：{}", Constants.LOG_TAG, id, diagnostic);
+            Constants.LOG.warn("{}GLM analysis is incomplete for {}: {}", Constants.LOG_TAG, id, diagnostic);
         }
     }
 

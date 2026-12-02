@@ -13,7 +13,7 @@ public enum MerchantCatTradePool {
             case "earning" -> EARNING;
             case "regular" -> REGULAR;
             case "rare" -> RARE;
-            default -> throw new IllegalArgumentException("未知猫猫商人交易池: " + value);
+            default -> throw new IllegalArgumentException("Unknown merchant cat trade pool: " + value);
         };
     }
 }

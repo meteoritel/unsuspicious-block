@@ -113,7 +113,7 @@ public final class ArchaeologyJournalState {
         Map<ResourceLocation, TableProgress> incoming = new LinkedHashMap<>();
         for (String key : tablesTag.getAllKeys()) {
             ResourceLocation tableId = ResourceLocation.parse(key);
-            if (!tablesTag.contains(key, Tag.TAG_COMPOUND)) throw new IllegalArgumentException("考古进度表无效");
+            if (!tablesTag.contains(key, Tag.TAG_COMPOUND)) throw new IllegalArgumentException("Invalid archaeology progress table");
             incoming.put(tableId, TableProgress.fromTag(tablesTag.getCompound(key)));
         }
         Map<ResourceLocation, TableProgress> previous = new LinkedHashMap<>();

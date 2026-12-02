@@ -143,7 +143,7 @@ python tools/probes/benchmark.py compare $baseline $candidate --report .local/pr
 | `loot-projection` | 已编译引用图上的根表投影，包含新投影器初始化。 |
 | `catalog-codec` | 已稳定目录的实际 Codec 编码。另报编码字节数。 |
 | `shimmer-ledger` | 固定自然条目、新 tick、无到期时的账本维护。 |
-| `journal-simulation` | 正式重建命令到观测到队列排空，附每表有效计算、可用的线程 CPU 与跨 tick 历时。 |
+| `journal-simulation` | 正式重建命令到观测到队列排空，附逐表的服务端线程计时、任务历时、捕获与发布用时。 |
 | `journal-visible` | 目录同步可见、选表后的概率可见及共享回填。输出 Python 轮询观测区间，并记录点击前已有概率的轮次。 |
 
 扩展负载时在 [基准注册](probelib/benchmarks.py) 声明所需端、夹具、主指标、缓存口径和固定输入。采样函数返回原始指标与负载身份，另核对正确的业务产物。同步 Java 计时使用线程内单调时钟，跨 tick 计时由 Python 发起和观察。各轮在正常 tick rate 下串行采集。冷缓存目录负载在预热后的同一 JVM 内按轮重建。

@@ -91,7 +91,7 @@ public final class RuntimeLootLinks {
             Objects.requireNonNull(enchantmentId, "enchantmentId");
             Objects.requireNonNull(chance, "chance");
             if (minLevel < ToolEnchantmentCondition.DEFAULT_MIN_LEVEL) {
-                throw new IllegalArgumentException("注入门槛的最低等级不可低于 "
+                throw new IllegalArgumentException("The minimum injection level must be at least "
                         + ToolEnchantmentCondition.DEFAULT_MIN_LEVEL);
             }
             chance = chance.map(Objects::requireNonNull);

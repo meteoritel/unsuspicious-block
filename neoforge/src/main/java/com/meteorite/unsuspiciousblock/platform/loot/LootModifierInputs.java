@@ -60,7 +60,7 @@ final class LootModifierInputs {
                 try {
                     current = field.getKey().get(receiver.getKey());
                 } catch (IllegalAccessException failure) {
-                    throw new IllegalStateException("无法重读 GLM 字段 " + field.getKey(), failure);
+                    throw new IllegalStateException("Failed to reread GLM field: " + field.getKey(), failure);
                 }
                 Object saved = receiver.getValue().value();
                 if (field.getKey().getType().isPrimitive() ? !Objects.equals(saved, current) : saved != current)

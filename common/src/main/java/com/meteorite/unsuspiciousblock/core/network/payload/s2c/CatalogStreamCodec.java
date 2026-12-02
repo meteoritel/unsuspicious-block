@@ -351,7 +351,7 @@ final class CatalogStreamCodec {
         int count = buf.readVarInt();
         // 每个元素至少消费一个字节。限制一次预分配，同时允许目录整体跨片。
         if (count < 0 || count > buf.readableBytes() || count > 262_144) {
-            throw new DecoderException("考古目录列表超出解码预算");
+            throw new DecoderException("Archaeology catalog list exceeds the decoding budget");
         }
         return count;
     }
@@ -429,7 +429,7 @@ final class CatalogStreamCodec {
                 yield new Probability.Baseline(lower, upper, reason, referenceReason, excludedRules);
             }
             case PROB_EXCLUDED -> new Probability.Excluded();
-            default -> throw new IllegalArgumentException("未知概率类型 " + kind);
+            default -> throw new IllegalArgumentException("Unknown probability kind: " + kind);
         };
     }
 
@@ -481,7 +481,7 @@ final class CatalogStreamCodec {
             } else if (kind == 3) {
                 hints.add(new PathHint.LuckThreshold(buf.readEnum(PathHint.LuckThreshold.Kind.class), buf.readDouble()));
             } else {
-                throw new IllegalArgumentException("未知路径提示类型: " + kind);
+                throw new IllegalArgumentException("Unknown path hint kind: " + kind);
             }
         }
         return List.copyOf(hints);

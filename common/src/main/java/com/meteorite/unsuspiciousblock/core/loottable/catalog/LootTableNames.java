@@ -91,16 +91,16 @@ public final class LootTableNames {
         }
         String languageLabel = serverContext ? "server(merged view)" : snapshot.currentLanguageCode();
         StringBuilder message = new StringBuilder()
-                .append("[loot-table-names] 本地化缺失汇总（当前语言: ").append(languageLabel)
-                .append("，待补全表名共 ").append(fallbackLines.size() + englishOnlyLines.size()).append(" 个）：");
+                .append("[loot-table-names] Missing loot table names for ").append(languageLabel)
+                .append(": ").append(fallbackLines.size() + englishOnlyLines.size()).append(" entries");
         if (!fallbackLines.isEmpty()) {
-            message.append("\n-- 当前语言与 en_us 均缺失，已使用 fallback 名称（")
-                    .append(fallbackLines.size()).append(" 个，可直接粘贴到语言 json 补全）:");
+            message.append("\n-- Missing from the current language and en_us; using fallback names (")
+                    .append(fallbackLines.size()).append(" entries, ready to copy to the language JSON):");
             fallbackLines.forEach(line -> message.append('\n').append(line));
         }
         if (!englishOnlyLines.isEmpty()) {
-            message.append("\n-- 当前语言缺失但 en_us 已有翻译，界面显示英文（")
-                    .append(englishOnlyLines.size()).append(" 个，可按 en_us 值翻译）:");
+            message.append("\n-- Missing from the current language; using en_us names (")
+                    .append(englishOnlyLines.size()).append(" entries to translate):");
             englishOnlyLines.forEach(line -> message.append('\n').append(line));
         }
         Constants.LOG.warn("{}", message);
