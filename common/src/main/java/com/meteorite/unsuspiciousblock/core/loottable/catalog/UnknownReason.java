@@ -23,10 +23,11 @@ public enum UnknownReason {
     /** 等级附魔的随机选择尚未解析到当前物品签名。 */
     ENCHANTMENT_LEVELS,
     /** 已知随机路径只提供触发率上界。 */
-    BOUNDED_TRIGGER;
+    BOUNDED_TRIGGER,
+    /** 当前签发的世界条件没有相容环境。 */
+    NO_REACHABLE_ENVIRONMENT;
 
-    /** 条件已确认有随机抽取、但欠缺完整分布时可展示推导出的上下界。 */
-    public boolean hasRandomDistribution() {
+    private boolean isRandomCause() {
         return this == ENCHANTMENT_LEVELS || this == BOUNDED_TRIGGER;
     }
 
@@ -34,6 +35,6 @@ public enum UnknownReason {
     public static @Nullable UnknownReason limitingCause(@Nullable UnknownReason first, @Nullable UnknownReason second) {
         if (first == null) return second;
         if (second == null) return first;
-        return first.hasRandomDistribution() ? second : first;
+        return first.isRandomCause() ? second : first;
     }
 }

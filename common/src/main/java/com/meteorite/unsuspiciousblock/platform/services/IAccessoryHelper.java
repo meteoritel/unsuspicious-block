@@ -12,6 +12,14 @@ import java.util.stream.Stream;
  * 当对应饰品模组未安装时，实现应让所有查询返回 false / 空流。
  */
 public interface IAccessoryHelper {
+    /** 装备必要条件依赖完整功能槽位查询。 */
+    enum Equipped { PRESENT, ABSENT, UNAVAILABLE }
+
+    /** 查询指定提供者的功能槽位，适配器缺失时保留未知。 */
+    default Equipped equipped(String provider, Player player, Item item) {
+        return Equipped.UNAVAILABLE;
+    }
+
 
     // 判断玩家是否在饰品栏中装备了考古笔记；未安装饰品模组时返回 false
     boolean isJournalEquipped(Player player);

@@ -20,7 +20,8 @@ public record SimulationOptions(long generation,
                                 List<ToolOption> tools,
                                 Map<ResourceLocation, Integer> enchantments,
                                 boolean budgetExhausted,
-                                boolean toolSelectionAllowed) {
+                                boolean toolSelectionAllowed,
+                                boolean naturalEnvironment) {
     public SimulationOptions {
         tools = List.copyOf(tools);
         enchantments = Map.copyOf(enchantments);
@@ -34,7 +35,7 @@ public record SimulationOptions(long generation,
                 catalog.tools(),
                 catalog.enchantmentMaxLevels(),
                 catalog.scenarioBudgetExhausted(),
-                catalog.toolSelectionAllowed());
+                catalog.toolSelectionAllowed(), catalog.contextPrior() != null);
     }
 
     /** 返回此表签发的条件。 */
@@ -44,9 +45,18 @@ public record SimulationOptions(long generation,
 
     /** 校验本地选择并裁剪停用条件，生成用于传输的有效输入。 */
     public Optional<SimulationInput> resolve(List<String> enabled, List<String> disabledMods, ScenarioParams params) {
+        return resolve(enabled, disabledMods, params, enabled.isEmpty()
+                ? SimulationInput.Environment.ALL : SimulationInput.Environment.SPECIFIC);
+    }
+
+    /** 保留本次选择的明示环境口径。 */
+    public Optional<SimulationInput> resolve(List<String> enabled, List<String> disabledMods, ScenarioParams params,
+                                             SimulationInput.Environment environment) {
+        if (environment == SimulationInput.Environment.NATURAL && !naturalEnvironment) return Optional.empty();
         if (tools.stream().noneMatch(tool -> tool.id().equals(params.toolId()))
                 || params.toolEnchantments().entrySet().stream()
                 .anyMatch(entry -> entry.getValue() > enchantments.getOrDefault(entry.getKey(), -1))) return Optional.empty();
-        return controls.resolve(enabled, disabledMods, params);
+        return controls.resolve(enabled, disabledMods, params)
+                .map(input -> new SimulationInput(input.enabledConditions(), input.disabledMods(), params, environment));
     }
 }

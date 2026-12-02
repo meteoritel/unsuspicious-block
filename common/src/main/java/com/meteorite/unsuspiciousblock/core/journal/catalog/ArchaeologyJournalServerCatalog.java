@@ -59,7 +59,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v51";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v52";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     private static volatile Applied applied;
@@ -168,7 +168,7 @@ public final class ArchaeologyJournalServerCatalog {
     private static ResourceAnalysis captureResources(MinecraftServer server, LootRuleCapture captures) {
         var registries = server.reloadableRegistries();
         ResourceManager manager = server.getResourceManager();
-        LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(manager, registries);
+        LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(server);
         var conditions = LootConditionDescriptions.load(manager);
         LootRuleSet rules = new LootRuleSet(captures.rules(), server.registryAccess(), conditions, sources);
         List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
@@ -368,7 +368,7 @@ public final class ArchaeologyJournalServerCatalog {
         semanticEnchantments.forEach(id -> enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, id))
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
         return SimulationConstraintCatalog.build(plan, baseProfile, tools, toolSelectionAllowed,
-                enchantmentLevels,
+                enchantmentLevels, resources.sources().contextPrior(tableId),
                 collectChildEntryLuckGates(expansion), Set.copyOf(expansion.entrances().stream()
                          .filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));
     }
@@ -424,7 +424,7 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static CachedStatus cachedStatus(ServerPlayer player, ResourceLocation tableId, String hash,
                                             List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
-                                            boolean fetchSelected) {
+                                            SimulationInput.Environment environment, boolean fetchSelected) {
         if (!canReadProbability(player, tableId)) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         CatalogGeneration generation = currentGeneration();
         if (generation == null || !generation.matchesResources(player.server)
@@ -433,7 +433,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
         SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
         Optional<SimulationInput> resolved = constraint == null
-                ? Optional.empty() : constraint.resolve(enabledConditions, disabledMods, params);
+                ? Optional.empty() : constraint.resolve(enabledConditions, disabledMods, params, environment);
         if (resolved.isEmpty()) {
             return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         }
@@ -453,7 +453,7 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static OnDemandResult requestSimulation(ServerPlayer player, ResourceLocation tableId,
                                                    String expectedTableHash, List<String> enabledConditions, List<String> disabledMods,
-                                                   ScenarioParams params, SimulationTicket ticket) {
+                                                   ScenarioParams params, SimulationInput.Environment environment, SimulationTicket ticket) {
         CatalogGeneration generation = currentGeneration();
         if (generation == null || !generation.isTracked(tableId) || !canReadProbability(player, tableId)) {
             return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
@@ -471,7 +471,7 @@ public final class ArchaeologyJournalServerCatalog {
         if (!hash.equals(expectedTableHash)) {
             return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
         }
-        Optional<SimulationInput> resolved = constraint.resolve(enabledConditions, disabledMods, params);
+        Optional<SimulationInput> resolved = constraint.resolve(enabledConditions, disabledMods, params, environment);
         if (resolved.isEmpty()) {
             return new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null);
         }
@@ -591,7 +591,8 @@ public final class ArchaeologyJournalServerCatalog {
                 || !result.tableId().equals(request.tableId()) || !result.input().equals(request.input()))
             return submissionResult(SubmissionOutcome.STALE, submission, null);
         SimulationConstraintCatalog constraint = generation.constraintCatalog(result.tableId());
-        if (constraint == null || constraint.resolve(result.input().enabledConditions(), result.input().params()).isEmpty())
+        if (constraint == null || constraint.resolve(result.input().enabledConditions(), result.input().disabledMods(),
+                result.input().params(), result.input().environment()).isEmpty())
             return submissionResult(SubmissionOutcome.STALE, submission, null);
         if (submission.publishesBaseline() && !request.input().equals(constraint.baselineInput()))
             return submissionResult(SubmissionOutcome.STALE, submission, null);
@@ -847,6 +848,7 @@ public final class ArchaeologyJournalServerCatalog {
             HolderLookup.Provider registries, List<String> signatureExclusions, Set<ResourceLocation> itemIdentities) {
         MessageDigest digest = LootTableSourceSnapshot.newDigest();
         LootTableSourceSnapshot.updateDigest(digest, SIMULATION_CACHE_VERSION);
+        LootTableSourceSnapshot.updateDigest(digest, resources.sources().environmentFingerprint());
         signatureExclusions.stream().sorted()
                 .forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id));
         itemIdentities.stream().sorted()
@@ -858,6 +860,8 @@ public final class ArchaeologyJournalServerCatalog {
         Map<ResourceLocation, String> hashes = new LinkedHashMap<>();
         for (ResourceLocation tableId : catalog.staticTables().keySet()) {
             digest.update(sharedDigest);
+            var preset = resources.sources().contextPrior(tableId);
+            if (preset != null) LootTableSourceSnapshot.updateDigest(digest, preset.toString());
             resources.rules().fingerprint(tableId).forEach(rule -> LootTableSourceSnapshot.updateDigest(digest, rule));
             LootTableSourceSnapshot.updateDigest(digest, catalog.defaultTools().get(tableId).toString());
             CatalogTopology.View view = catalog.topology().view(tableId);

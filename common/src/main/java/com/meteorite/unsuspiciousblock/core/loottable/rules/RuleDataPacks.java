@@ -10,6 +10,8 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
+import java.util.function.Function;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -25,23 +27,32 @@ public final class RuleDataPacks {
     public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, String targetField,
                                                     boolean usePriority, Set<Integer> versions,
                                                     BiFunction<ResourceLocation, JsonObject, T> parser) {
+        return load(manager, directory, usePriority, versions, json -> List.of(target(json, targetField)), parser);
+    }
+
+    /** 按表展开声明目标并以数据包优先级选取完整记录。 */
+    public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory,
+                                                    Set<Integer> versions, Function<JsonObject, List<ResourceLocation>> targets,
+                                                    BiFunction<ResourceLocation, JsonObject, T> parser) {
+        return load(manager, directory, false, versions, targets, parser);
+    }
+
+    private static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, boolean usePriority,
+                                                     Set<Integer> versions, Function<JsonObject, List<ResourceLocation>> targets,
+                                                     BiFunction<ResourceLocation, JsonObject, T> parser) {
         var packs = manager.listPacks().map(PackResources::packId).toList();
         Map<ResourceLocation, Selection<T>> selected = new HashMap<>();
         var resources = manager.listResources(Constants.MOD_ID + "/" + directory, id -> id.getPath().endsWith(".json"));
         for (var id : resources.keySet().stream().sorted().toList()) {
             var resource = resources.get(id);
-            ResourceLocation target = null;
+            List<ResourceLocation> targetIds = List.of();
             int priority = 0;
             T value = null;
             try (var input = resource.open()) {
                 byte[] bytes = input.readNBytes(MAX_BYTES + 1);
                 if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("声明过大");
                 var json = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
-                var key = json.get(targetField);
-                if (key == null || !key.isJsonPrimitive() || !key.getAsJsonPrimitive().isString()) {
-                    throw new IllegalArgumentException("缺少目标 " + targetField);
-                }
-                target = ResourceLocation.parse(key.getAsString());
+                targetIds = targets.apply(json);
                 if (usePriority && json.has("priority")) {
                     priority = json.get("priority").getAsBigDecimal().intValueExact();
                 }
@@ -54,22 +65,30 @@ public final class RuleDataPacks {
             } catch (IOException | RuntimeException failure) {
                 Constants.LOG.warn("{}无法读取声明 {}：{}", Constants.LOG_TAG, id, failure.getMessage());
             }
-            if (target == null) continue;
             var next = new Selection<>(packs.indexOf(resource.sourcePackId()), priority, value, id);
-            ResourceLocation targetId = target;
-            selected.merge(target, next, (previous, candidate) -> {
-                int comparison = Integer.compare(previous.pack(), candidate.pack());
-                if (comparison == 0) comparison = Integer.compare(previous.priority(), candidate.priority());
-                if (comparison != 0) return comparison > 0 ? previous : candidate;
-                Constants.LOG.warn("{}声明冲突 {}：{} / {}", Constants.LOG_TAG, targetId, previous.file(), id);
-                return new Selection<>(candidate.pack(), candidate.priority(), null, id);
-            });
+            for (var target : targetIds) {
+                selected.merge(target, next, (previous, candidate) -> {
+                    int comparison = Integer.compare(previous.pack(), candidate.pack());
+                    if (comparison == 0) comparison = Integer.compare(previous.priority(), candidate.priority());
+                    if (comparison != 0) return comparison > 0 ? previous : candidate;
+                    Constants.LOG.warn("{}声明冲突 {}：{} / {}", Constants.LOG_TAG, target, previous.file(), id);
+                    return new Selection<>(candidate.pack(), candidate.priority(), null, id);
+                });
+            }
         }
         Map<ResourceLocation, T> result = new LinkedHashMap<>();
         selected.forEach((id, entry) -> {
             if (entry.value() != null) result.put(id, entry.value());
         });
         return Map.copyOf(result);
+    }
+
+    private static ResourceLocation target(JsonObject json, String field) {
+        var key = json.get(field);
+        if (key == null || !key.isJsonPrimitive() || !key.getAsJsonPrimitive().isString()) {
+            throw new IllegalArgumentException("缺少目标 " + field);
+        }
+        return ResourceLocation.parse(key.getAsString());
     }
 
     private record Selection<T>(int pack, int priority, T value, ResourceLocation file) {}

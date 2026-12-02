@@ -50,6 +50,7 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -58,6 +59,7 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Stream;
 
 /** 同一资源代次的有序平台规则，目录来源和求值从同一份实例派生。 */
@@ -228,7 +230,21 @@ public final class LootRuleSet {
         var conditions = entry.conditions().stream().map(c -> ConditionIdentity.ofRaw(c, ops).key()).toList();
         List<String> config = new ArrayList<>();
         captureConditions(entry.conditions(), config);
-        return entry.id() + "|" + conditions + "|" + config;
+        var partition = entry.partition();
+        var digest = LootTableSourceSnapshot.newDigest();
+        Map<TableTarget, String> scopes = new IdentityHashMap<>();
+        partition.terminals().forEach(terminal -> LootTableSourceSnapshot.updateDigest(digest, List.of(
+                terminal.tests().stream().map(LootRuleSet::inputTestKey).toList(),
+                terminal.parameters().stream().map(LootRuleSet::parameterTestKey).toList(),
+                terminal.tables().stream().map(test -> test.matches() + ":" + scopes.computeIfAbsent(test.target(), target -> {
+                    if (!(target instanceof TableIds(var ids))) return target.toString();
+                    var scope = LootTableSourceSnapshot.newDigest();
+                    ids.stream().sorted().forEach(id -> LootTableSourceSnapshot.updateDigest(scope, id.toString()));
+                    return HexFormat.of().formatHex(scope.digest());
+                })).toList(),
+                terminal.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops).key()).toList(),
+                terminal.random(), terminal.unchanged(), terminal.incomplete()).toString()));
+        return entry.id() + "|" + conditions + "|" + config + "|" + partition.covered() + "|" + HexFormat.of().formatHex(digest.digest());
     }
 
     private String pathFingerprint(LootModifierRule.Path path) {
@@ -240,10 +256,18 @@ public final class LootRuleSet {
         var tests = path.tests().stream().map(LootRuleSet::inputTestKey).toList();
         var parameters = path.parameters().stream().map(LootRuleSet::parameterTestKey).toList();
         var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
-        var notes = path.notes().conditions().stream().map(info -> info.identity().key() + "|" + info.semantics()).toList();
+        var notes = path.notes().conditions().stream().map(info -> info.identity().key() + "|" + info.semantics()
+                + "|" + new TreeMap<>(info.metadata())).toList();
+        var weighted = path.weightedDraws().stream().map(draw -> List.of(draw.rankCount(),
+                draw.choices().stream().map(choice -> List.of(
+                Double.toHexString(choice.weight()), choice.identityItems(),
+                choice.items().stream().map(stack -> stack.isEmpty() ? "empty"
+                        : ItemStack.CODEC.encodeStart(ops, stack).getOrThrow().toString()).toList(),
+                choice.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops).key()).toList()
+        )).toList())).toList();
         return path.operation() + "|" + path.trigger() + "|" + path.chance() + "|" + path.draws() + "|"
                 + items + "|" + path.indexedDraws() + "|" + path.identityItems() + "|" + path.possibleItems() + "|" + gates + "|" + config + "|" + tests + "|" + parameters + "|" + removed
-                + "|" + path.notes().countsForCompletion() + "|" + notes;
+                + "|" + path.notes().countsForCompletion() + "|" + notes + "|" + weighted;
     }
 
     /** 自定义描述可标记世界依赖，绑定失败保留普通未知。 */
@@ -416,7 +440,7 @@ public final class LootRuleSet {
                 if (!applies(path, table)) continue;
                 boolean supplements = path.operation().openOutputs() && !rule.candidates().isEmpty();
                 if (path.items().isEmpty() && path.identityItems().isEmpty() && path.possibleItems().isEmpty()
-                        && path.indexedDraws().isEmpty() && !supplements) continue;
+                        && path.indexedDraws().isEmpty() && path.weightedDraws().isEmpty() && !supplements) continue;
                 List<LootConditionInfo> conditions = describe(table, rule, path);
                 float declaredChance = path.trigger() == LootModifierRule.Trigger.INDEPENDENT ? (float) path.chance() : 1;
                 for (var stack : path.items()) {
@@ -437,6 +461,22 @@ public final class LootRuleSet {
                 for (var item : path.possibleItems()) {
                     result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
                             mode(path), 1, conditions, path.notes().countsForCompletion()));
+                }
+                for (var draw : path.weightedDraws()) {
+                    for (var choice : draw.choices()) {
+                        if (choice.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE)) continue;
+                        var eligibility = new ArrayList<>(conditions);
+                        eligibility.addAll(LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions));
+                        for (var stack : choice.items()) {
+                            if (stack.isEmpty()) continue;
+                            result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                                    rule.id().getNamespace(), mode(path), 1, eligibility, path.notes().countsForCompletion()));
+                        }
+                        for (var item : choice.identityItems()) {
+                            result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
+                                    mode(path), 1, eligibility, path.notes().countsForCompletion()));
+                        }
+                    }
                 }
                 if (!supplements) continue;
                 for (var candidate : rule.candidates()) {

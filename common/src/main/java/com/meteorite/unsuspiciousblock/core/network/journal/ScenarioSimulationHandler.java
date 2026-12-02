@@ -51,7 +51,7 @@ public final class ScenarioSimulationHandler {
             return;
         }
         var status = ArchaeologyJournalServerCatalog.cachedStatus(player, request.tableId(),
-                request.tableHash(), request.enabledConditions(), request.disabledMods(), params, payload.fetchSelected());
+                request.tableHash(), request.enabledConditions(), request.disabledMods(), params, request.environment(), payload.fetchSelected());
         if (status.selected() != null) {
             CatalogSimulationDelivery.deliverCached(player, status.selected(), payload.requestId());
         }
@@ -87,7 +87,7 @@ public final class ScenarioSimulationHandler {
 
         ArchaeologyJournalServerCatalog.OnDemandResult result =
                 ArchaeologyJournalServerCatalog.requestSimulation(player, request.tableId(),
-                        request.tableHash(), request.enabledConditions(), request.disabledMods(), params,
+                        request.tableHash(), request.enabledConditions(), request.disabledMods(), params, request.environment(),
                         new SimulationTicket(payload.requestId(), request.generation(), request.tableHash()));
         String inputKey = result.input() == null ? "" : result.input().key();
         switch (result.outcome()) {

@@ -99,6 +99,13 @@ final class LootListProjection {
                 if (path.inlineSource() != null) affectedGroups.add(path.inlineSource());
                 affectedItems.addAll(path.possibleItems());
                 affectedItems.addAll(path.identityItems());
+                path.indexedDraws().forEach(draw -> affectedItems.addAll(draw.choices()));
+                for (var draw : path.weightedDraws()) {
+                    for (var choice : draw.choices()) {
+                        affectedItems.addAll(choice.identityItems());
+                        choice.items().forEach(stack -> affectedItems.add(stack.getItem()));
+                    }
+                }
                 for (ItemStack item : path.items()) {
                     if (!item.isEmpty()) affectedItems.add(item.getItem());
                 }
@@ -119,12 +126,21 @@ final class LootListProjection {
             for (var stack : path.items()) {
                 if (observed.contains(stack.getItem())) return true;
             }
+            for (var draw : path.indexedDraws()) {
+                if (!Collections.disjoint(observed, draw.choices())) return true;
+            }
+            for (var draw : path.weightedDraws()) {
+                for (var choice : draw.choices()) {
+                    if (!Collections.disjoint(observed, choice.identityItems())
+                            || choice.items().stream().anyMatch(stack -> observed.contains(stack.getItem()))) return true;
+                }
+            }
         }
         return false;
     }
 
     private static boolean skippableAppend(LootProgram.Modifier modifier) {
-        boolean unsupported = false;
+        boolean unsupported = !modifier.outer().known();
         for (var path : modifier.paths()) {
             if (!path.draws().isEmpty()) return false;
             switch (path.operation()) {
@@ -189,7 +205,8 @@ final class LootListProjection {
                             change = retained - selectedAndPresent + (selected - retained) * added;
                         }
                         if (change == 0) continue;
-                        result += effect.gate().known() ? effect.gate().chance() * change : Double.NaN;
+                        result += step.disjoint() && effect.gate().known() && step.outer().known()
+                                ? step.outer().chance() * effect.gate().chance() * change : Double.NaN;
                     }
                 }
                 next.put(query, LootProbabilityMath.clamp(result));
@@ -225,7 +242,7 @@ final class LootListProjection {
     }
 
     private static boolean overwrites(LootProgram.Modifier step) {
-        if (step.paths().size() != 1 || step.readsList()) return false;
+        if (step.paths().size() != 1 || step.readsList() || !step.outer().equals(LootProgram.Gate.ALWAYS)) return false;
         var path = step.paths().getFirst();
         return path.operation() == LootModifierRule.Operation.REPLACE && path.gate().equals(LootProgram.Gate.ALWAYS);
     }

@@ -35,6 +35,25 @@ final class LootNumberDistribution {
         throw unsupported(provider);
     }
 
+    static LootProgram.Gate uniformChance(float min, float max, NumberProvider provider) {
+        float range = max - min;
+        if (min >= max) return LootProgram.Gate.probability(LootProbabilityMath.floatChance(min));
+        double lower = LootProbabilityMath.floatChance(min);
+        double upper = LootProbabilityMath.floatChance(min + range);
+        try {
+            var thresholds = uniformFloat(min, range, value ->
+                    (int) (LootProbabilityMath.floatChance((float) value) * LootProbabilityMath.FLOAT_RANDOM_STEPS),
+                    MAX_VALUES, provider);
+            double chance = 0;
+            for (var threshold : thresholds.entrySet()) {
+                chance += threshold.getKey() * threshold.getValue();
+            }
+            return LootProgram.Gate.probability(chance / LootProbabilityMath.FLOAT_RANDOM_STEPS);
+        } catch (LootProgramCompiler.UnsupportedRule exceeded) {
+            return LootProgram.Gate.randomCondition(lower, upper);
+        }
+    }
+
     static Map<Integer, Double> bonusRolls(NumberProvider provider, float luck) {
         if (provider instanceof ConstantValue(var value)) return Map.of(LootLuck.bonusRolls(value, luck), 1.0);
         if (provider instanceof UniformGenerator(ConstantValue(var min), ConstantValue(var max))) {

@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.plugin.curio;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
 import com.meteorite.unsuspiciousblock.platform.services.IAccessoryHelper;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
@@ -25,6 +27,23 @@ public final class CuriosAccessoryHelper implements IAccessoryHelper {
     @Override
     public boolean isPresent(Player player, Item item) {
         return item != null && streamEquippedStacks(player).anyMatch(stack -> stack.getItem() == item);
+    }
+
+    @Override
+    public Equipped equipped(String provider, Player player, Item item) {
+        if (!EquipmentRequirement.CURIOS.equals(provider)) return Equipped.UNAVAILABLE;
+        try {
+            var inventory = CuriosApi.getCuriosInventory(player);
+            if (inventory.isEmpty()) return Equipped.UNAVAILABLE;
+            var equipped = inventory.get().getEquippedCurios();
+            for (int index = 0; index < equipped.getSlots(); index++) {
+                if (equipped.getStackInSlot(index).is(item)) return Equipped.PRESENT;
+            }
+            return Equipped.ABSENT;
+        } catch (RuntimeException | LinkageError failure) {
+            Constants.LOG.debug(Constants.LOG_TAG + "无法完整查询 Curios 装备槽", failure);
+            return Equipped.UNAVAILABLE;
+        }
     }
 
     @Override

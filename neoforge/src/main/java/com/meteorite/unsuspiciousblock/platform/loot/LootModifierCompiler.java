@@ -9,6 +9,12 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation;
 import com.mojang.serialization.JsonOps;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Arm;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Partition;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.RandomSpan;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Terminal;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.WeightedChoice;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.WeightedDraw;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.IndexedDraw;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Draw;
@@ -115,6 +121,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -145,6 +152,7 @@ final class LootModifierCompiler {
     private static final int MAX_INSTRUCTIONS = 512;
     private static final int MAX_CALL_DEPTH = 8;
     private static final int MAX_PATHS = 32;
+    private static final int MAX_WEIGHTED_CHOICES = 512;
     private static final int MAX_PATH_WORK = MAX_INSTRUCTIONS * MAX_PATHS;
     private static final int MAX_ANALYSIS_WORK = MAX_PATH_WORK * MAX_PATHS;
     private static final int MAX_PENDING = 2 * MAX_PATHS;
@@ -223,11 +231,13 @@ final class LootModifierCompiler {
             Analysis analysis = analyze(compiler);
             var residual = analysis.diagnostic == null || entry.instructions.size() > MAX_PATH_WORK
                     ? LootModifierOutputUsage.Effect.UNKNOWN : LootModifierOutputUsage.analyze(owner, entry);
-            List<Path> paths = analysis.paths(residual);
+            List<Path> paths = analysis.paths(residual, compiler.work.wheels);
             if (paths.isEmpty()) return Optional.empty();
             String diagnostic = analysis.diagnostic;
             if (diagnostic != null) report(id, diagnostic);
-            return Optional.of(new LootModifierRule(id, conditions, paths, diagnostic == null ? "bytecode" : "bytecode: " + diagnostic));
+            return Optional.of(new LootModifierRule(id, conditions, paths,
+                    diagnostic != null ? "bytecode: " + diagnostic : analysis.converged ? "bytecode: loop fixed point" : "bytecode",
+                    List.of(), analysis.partition()));
         } catch (ReflectiveOperationException | LinkageError | Unsupported | LootModifierCode.Unavailable exception) {
             String diagnostic = reason(exception);
             report(id, diagnostic);
@@ -280,7 +290,14 @@ final class LootModifierCompiler {
                 }
                 // 在块入口去重，避免循环反复传播同一符号状态。
                 if ((instruction instanceof LabelNode || instruction == frame.method.instructions.getFirst())
-                        && !visited.add(current.key())) break;
+                        && !visited.add(current.key())) {
+                    if (frame.opaqueLoops.stream().anyMatch(loop -> loop.contains(frame.method, instruction))) {
+                        analysis.converged = true;
+                    } else {
+                        analysis.incomplete(current, "revisited control flow");
+                    }
+                    break;
+                }
                 List<Object> operands = instruction instanceof MethodInsnNode || instruction instanceof JumpInsnNode
                         || instruction.getOpcode() == Opcodes.INSTANCEOF ? new ArrayList<>(frame.stack) : null;
                 try {
@@ -348,7 +365,7 @@ final class LootModifierCompiler {
         List<FrameKey> points = new ArrayList<>(frames.size());
         for (Frame frame : frames) {
             points.add(new FrameKey(frame.next, Arrays.stream(frame.locals).map(LootModifierCompiler::valueKey).toList(),
-                    frame.stack.stream().map(LootModifierCompiler::valueKey).toList()));
+                    frame.stack.stream().map(LootModifierCompiler::valueKey).toList(), Set.copyOf(frame.opaqueLoops)));
         }
         var escaped = escapedInputs.stream().map(IdentityValue::new).collect(Collectors.toUnmodifiableSet());
         return new StateKey(points, decisions, randomDraws, List.copyOf(executedDraws), escaped,
@@ -553,9 +570,11 @@ final class LootModifierCompiler {
                     });
                 } else if (opcode == Opcodes.DMUL && left instanceof RandomDraw draw && right instanceof Double scale
                         && Double.isFinite(scale) && scale > 0) {
+                    work.wheels.add(draw);
                     stack.add(new ScaledDraw(draw, scale, List.of()));
                 } else if (opcode == Opcodes.DSUB && right instanceof Double weight && Double.isFinite(weight)
-                        && left instanceof ScaledDraw(var draw, var scale, var prior) && prior.size() < MAX_PATHS) {
+                        && weight > 0 && left instanceof ScaledDraw(var draw, var scale, var prior)
+                        && prior.size() < MAX_WEIGHTED_CHOICES) {
                     var weights = new ArrayList<>(prior);
                     weights.add(weight);
                     stack.add(new ScaledDraw(draw, scale, List.copyOf(weights)));
@@ -818,6 +837,30 @@ final class LootModifierCompiler {
         return new Returned(stack.removeLast());
     }
 
+    private boolean insideOpaqueLoop() {
+        return frames.stream().anyMatch(frame -> frame.opaqueLoops.stream()
+                .anyMatch(loop -> loop.contains(frame.method, frame.next)));
+    }
+
+    private static List<Loop> backEdges(MethodNode method) {
+        var loops = new ArrayList<Loop>();
+        for (var instruction : method.instructions) {
+            if (instruction instanceof JumpInsnNode jump
+                    && method.instructions.indexOf(jump.label) < method.instructions.indexOf(instruction)) {
+                loops.add(new Loop(jump.label, instruction));
+            }
+        }
+        return List.copyOf(loops);
+    }
+
+    private record Loop(LabelNode head, AbstractInsnNode backEdge) {
+        boolean contains(MethodNode method, @Nullable AbstractInsnNode instruction) {
+            if (instruction == null) return false;
+            int index = method.instructions.indexOf(instruction);
+            return index >= method.instructions.indexOf(head) && index <= method.instructions.indexOf(backEdge);
+        }
+    }
+
     private static boolean opaque(@Nullable Object value) {
         return value instanceof UnknownValue;
     }
@@ -859,6 +902,12 @@ final class LootModifierCompiler {
         forgetMutations(receiver);
         for (Object argument : arguments) forgetMutations(argument);
         opaqueRandom |= accessesRandom(receiver) || Arrays.stream(arguments).anyMatch(LootModifierCompiler::accessesRandom);
+        if (opaque(receiver) && call.name.equals("hasNext") && call.desc.equals("()Z")) {
+            var frame = frames.getLast();
+            for (var loop : work.loops.computeIfAbsent(frame.method, LootModifierCompiler::backEdges)) {
+                if (loop.contains(frame.method, call)) frame.opaqueLoops.add(loop);
+            }
+        }
         return unknown(Type.getReturnType(call.desc));
     }
 
@@ -1228,7 +1277,7 @@ final class LootModifierCompiler {
         Object contextual = contextCall(owner, call, signature, receiver, args);
         if (contextual != null) return contextual;
         if (call.owner.equals(RANDOM) && receiver == Symbol.RANDOM) {
-            if (opaqueRandom) return unknown(Type.getReturnType(call.desc));
+            if (opaqueRandom || insideOpaqueLoop()) return unknown(Type.getReturnType(call.desc));
             switch (signature) {
                 case "nextFloat()F" -> { return new RandomDraw(randomDraws++, FLOAT_RANDOM_STEPS); }
                 case "nextDouble()D" -> { return new RandomDraw(randomDraws++, DOUBLE_RANDOM_STEPS); }
@@ -1709,35 +1758,53 @@ final class LootModifierCompiler {
         var matches = work.worldText.computeIfAbsent(new TextMatch(new ReadId(read, pathOnly), matcher), ignored -> {
             var ids = new LinkedHashSet<ResourceLocation>();
             for (var id : worldDomain(read)) {
-                if (work.matchBudgetExhausted()) throw Unsupported.INSTANCE;
-                if (predicate.test(pathOnly ? id.getPath() : id.toString())) ids.add(id);
+                work.spendWorld(1);
+                String text = pathOnly ? id.getPath() : id.toString();
+                if (mayMatchText(matcher, text) && predicate.test(text)) ids.add(id);
             }
             return Set.copyOf(ids);
         });
         return observesWorldIds(read, matches);
     }
 
+    private Map<ConditionIdentity, Boolean> relevantWorldDecisions(WorldRead read) {
+        var relevant = new LinkedHashMap<ConditionIdentity, Boolean>();
+        for (var tested : work.worldMatches.entrySet()) {
+            if (!tested.getKey().read().equals(read)) continue;
+            var required = decisions.locations().get(tested.getValue());
+            if (required != null) relevant.put(tested.getValue(), required);
+        }
+        return Map.copyOf(relevant);
+    }
+
     private boolean observesWorldIds(WorldRead read, Set<ResourceLocation> matches) {
-        boolean inside = false;
-        boolean outside = false;
-        for (var id : worldDomain(read)) {
-            boolean reachable = true;
+        var key = new WorldSet(read, matches);
+        var compatible = work.worldRegions.computeIfAbsent(new WorldRegion(read, relevantWorldDecisions(read)), region -> {
+            var remaining = new LinkedHashSet<>(worldDomain(read));
             for (var tested : work.worldMatches.entrySet()) {
                 if (!tested.getKey().read().equals(read)) continue;
-                Boolean required = decisions.locations().get(tested.getValue());
-                if (required != null && required != tested.getKey().ids().contains(id)) {
-                    reachable = false;
-                    break;
+                Boolean required = region.locations().get(tested.getValue());
+                if (required != null) {
+                    if (required) remaining.retainAll(tested.getKey().ids());
+                    else remaining.removeAll(tested.getKey().ids());
                 }
             }
-            if (!reachable) continue;
-            if (matches.contains(id)) inside = true;
-            else outside = true;
-            if (inside && outside) break;
-        }
-        if (!inside || !outside) return inside;
-        var identity = work.worldMatches.computeIfAbsent(new WorldSet(read, matches), ignored ->
-                conditionIdentity(worldIdCondition(read, matches)));
+            work.spendWorld(remaining.size());
+            return Set.copyOf(remaining);
+        });
+        var sides = work.worldPartitions.computeIfAbsent(new WorldPartition(compatible, matches), partition -> {
+            work.spendWorld(partition.domain().size());
+            boolean positive = false;
+            boolean negative = false;
+            for (var id : partition.domain()) {
+                if (partition.matched().contains(id)) positive = true;
+                else negative = true;
+                if (positive && negative) break;
+            }
+            return new WorldSides(positive, negative);
+        });
+        if (!sides.inside() || !sides.outside()) return sides.inside();
+        var identity = work.worldMatches.computeIfAbsent(key, ignored -> conditionIdentity(worldIdCondition(read, matches)));
         throw new ObserveLocation(identity);
     }
 
@@ -2157,10 +2224,15 @@ final class LootModifierCompiler {
         return observesTable(key, id -> {
             String value = subject == Symbol.QUERIED_ID ? id.toString() : id.getPath();
             return results.computeIfAbsent(value, text -> {
-                if (work.matchBudgetExhausted()) throw Unsupported.INSTANCE;
+                if (!mayMatchText(matcher, text)) return false;
+                work.spendTable(1);
                 return predicate.test(text);
             });
         });
+    }
+
+    private static boolean mayMatchText(Object matcher, String text) {
+        return !(matcher instanceof PatternKey pattern) || text.startsWith(pattern.prefix());
     }
 
     private boolean observesTable(TableTarget target) {
@@ -2174,6 +2246,7 @@ final class LootModifierCompiler {
         var partition = work.tablePartitions.computeIfAbsent(new TableSplit(scope, matcher), key -> {
             Set<ResourceLocation> inside = new LinkedHashSet<>();
             Set<ResourceLocation> outside = new LinkedHashSet<>();
+            work.spendTable(key.scope().ids().size());
             for (var id : key.scope().ids()) (test.test(id) ? inside : outside).add(id);
             if (inside.isEmpty()) return new TablePartition(Work.EMPTY_TABLES, scope);
             if (outside.isEmpty()) return new TablePartition(scope, Work.EMPTY_TABLES);
@@ -2217,6 +2290,12 @@ final class LootModifierCompiler {
             return new Decisions(inputs, parameters, scope, random, locations, rawEmpty);
         }
 
+        Decisions without(RandomDraw draw) {
+            var next = new LinkedHashMap<>(random);
+            next.remove(draw);
+            return new Decisions(inputs, parameters, tableScope, next, locations, rawEmpty);
+        }
+
         Decisions with(RandomDraw draw, RandomRange range) {
             var next = new LinkedHashMap<>(random);
             next.put(draw, range);
@@ -2257,6 +2336,9 @@ final class LootModifierCompiler {
     }
     private record ReadId(WorldRead read, boolean pathOnly) {}
     private record WorldSet(WorldRead read, Set<ResourceLocation> ids) {}
+    private record WorldRegion(WorldRead read, Map<ConditionIdentity, Boolean> locations) {}
+    private record WorldPartition(Set<ResourceLocation> domain, Set<ResourceLocation> matched) {}
+    private record WorldSides(boolean inside, boolean outside) {}
     private record WorldTime(WorldValue world, long period) {}
     private record ActorType(EntityTarget actor) {}
     private record ActorItem(EntityTarget actor, EquipmentSlot slot) {}
@@ -2288,7 +2370,24 @@ final class LootModifierCompiler {
     private record TableReference(ResourceLocation id) {}
     private record Callback(Handle target, Object[] captures) {}
     private record PatternInput(Pattern pattern, @Nullable Object subject) {}
-    private record PatternKey(String pattern, int flags) {}
+    private record PatternKey(String pattern, int flags, String prefix) {
+        PatternKey(String pattern, int flags) {
+            this(pattern, flags, literalPrefix(pattern, flags));
+        }
+
+        private static String literalPrefix(String pattern, int flags) {
+            if (flags != 0 || pattern.indexOf('|') >= 0 || pattern.contains("(?")) return "";
+            int start = pattern.startsWith("^") ? 1 : 0;
+            int end = start;
+            while (end < pattern.length()) {
+                char c = pattern.charAt(end);
+                if (!(Character.isLetterOrDigit(c) || c == '/' || c == ':' || c == '_' || c == '-')) break;
+                end++;
+            }
+            if (end > start && end < pattern.length() && "?*{".indexOf(pattern.charAt(end)) >= 0) end--;
+            return pattern.substring(start, end);
+        }
+    }
     private record TextPrefix(String prefix) {}
     private record TextMatch(Object subject, Object matcher) {}
     private record TableSplit(TableIds scope, Object matcher) {}
@@ -2318,11 +2417,11 @@ final class LootModifierCompiler {
     }
     private record ListKey(Object identity, boolean keepsInput, List<Object> items, List<Integer> draws,
                            @Nullable Item removedItem, boolean unknownItems, boolean observed) {}
-    private record FrameKey(@Nullable AbstractInsnNode instruction, List<Object> locals, List<Object> stack) {}
+    private record FrameKey(@Nullable AbstractInsnNode instruction, List<Object> locals, List<Object> stack, Set<Loop> loops) {}
     private record StateKey(List<FrameKey> frames, Decisions decisions, int randomDraws, List<Draw> draws, Set<IdentityValue> escaped,
                             List<LootItemCondition> conditions, boolean opaqueTrigger, boolean opaqueRandom) {}
     private record Region(Decisions decisions, List<LootItemCondition> gates) {}
-    private record RegionPath(Region region, @Nullable Path path, boolean incomplete) {}
+    private record RegionPath(Region region, @Nullable Path path, boolean incomplete, boolean opaque) {}
 
     private enum Symbol { CONTEXT, STRUCTURE_MANAGER, REGISTRY_ACCESS, STRUCTURE_REGISTRY,
         QUERIED_TABLE, QUERIED_PATH, QUERIED_ID, RESOLVER, LOOKUP, RANDOM, INPUT_STACK, REMOVED_ITEMS }
@@ -2330,14 +2429,19 @@ final class LootModifierCompiler {
 
     private static final class Work {
         private static final TableIds EMPTY_TABLES = new TableIds(Set.of());
+        private final Map<MethodNode, List<Loop>> loops = new IdentityHashMap<>();
+        private final Set<RandomDraw> wheels = new HashSet<>();
         private int instructions = MAX_ANALYSIS_WORK;
-        private int matches = MAX_PATH_WORK;
+        private int tableWork = MAX_ANALYSIS_WORK;
+        private int worldWork = MAX_ANALYSIS_WORK;
         private @Nullable TableIds tableDomain;
         private final Map<TextMatch, Map<String, Boolean>> tableMatches = new LinkedHashMap<>();
         private final Map<TableSplit, TablePartition> tablePartitions = new LinkedHashMap<>();
         private final Map<TextMatch, Set<ResourceLocation>> worldText = new LinkedHashMap<>();
         private final Map<WorldRead, Set<ResourceLocation>> worldDomains = new LinkedHashMap<>();
         private final Map<WorldSet, ConditionIdentity> worldMatches = new LinkedHashMap<>();
+        private final Map<WorldRegion, Set<ResourceLocation>> worldRegions = new LinkedHashMap<>();
+        private final Map<WorldPartition, WorldSides> worldPartitions = new LinkedHashMap<>();
         private final Map<LootItemCondition, ConditionIdentity> identities = new LinkedHashMap<>();
         private final Map<ConditionIdentity, LootItemCondition> conditions = new LinkedHashMap<>();
 
@@ -2345,19 +2449,49 @@ final class LootModifierCompiler {
             return instructions-- > 0;
         }
 
-        boolean matchBudgetExhausted() {
-            return matches-- <= 0;
+        void spendTable(int amount) {
+            tableWork -= amount;
+            if (tableWork < 0) throw Unsupported.INSTANCE;
+        }
+
+        void spendWorld(int amount) {
+            worldWork -= amount;
+            if (worldWork < 0) throw Unsupported.INSTANCE;
         }
     }
 
     private static final class Analysis {
         private final List<RegionPath> finished = new ArrayList<>();
+        private final List<Arm> arms = new ArrayList<>();
+
+        Partition partition() {
+            var terminals = finished.stream().map(terminal -> {
+                var region = terminal.region();
+                var decisions = region.decisions();
+                return new Terminal(decisions.inputs(), decisions.parameters(), decisions.tables(), region.gates(),
+                        spans(region), terminal.path() == null, terminal.incomplete() || terminal.opaque());
+            }).toList();
+            return new Partition(terminals, arms,
+                    !terminals.isEmpty() && terminals.stream().noneMatch(Terminal::incomplete));
+        }
+
+        private static List<RandomSpan> spans(Region region) {
+            return region.decisions().random().entrySet().stream()
+                    .map(entry -> new RandomSpan(entry.getKey().index(), entry.getKey().steps(),
+                            entry.getValue().start(), entry.getValue().end())).toList();
+        }
+
+        private void add(List<Path> result, Path path, Region region) {
+            result.add(path);
+            arms.add(new Arm(path, spans(region)));
+        }
         private @Nullable String diagnostic;
         private double conditionChance;
+        private boolean converged;
 
         void incomplete(LootModifierCompiler compiler, String cause) {
             if (diagnostic == null) diagnostic = cause;
-            if (compiler.mode == AnalysisMode.MODIFIER) finished.add(new RegionPath(compiler.region(), compiler.residual(), true));
+            if (compiler.mode == AnalysisMode.MODIFIER) finished.add(new RegionPath(compiler.region(), compiler.residual(), true, compiler.opaqueTrigger));
         }
 
         void complete(LootModifierCompiler compiler, @Nullable Object value) {
@@ -2366,14 +2500,64 @@ final class LootModifierCompiler {
                 else if (truth(value)) conditionChance += compiler.decisions.chance();
                 return;
             }
-            finished.add(new RegionPath(compiler.region(), compiler.result(value), false));
+            finished.add(new RegionPath(compiler.region(), compiler.result(value), false, compiler.opaqueTrigger));
         }
 
-        List<Path> paths(LootModifierOutputUsage.Effect residual) {
+        private record Wheel(Region fixed, RandomDraw draw) {}
+
+        private Set<RegionPath> weighted(List<Path> result, Set<RandomDraw> wheels) {
+            var grouped = new LinkedHashMap<Wheel, List<RegionPath>>();
+            if (wheels.isEmpty()) return Set.of();
+            for (var terminal : finished) {
+                var region = terminal.region();
+                if (region.decisions().rawEmpty() != null) continue;
+                var draw = region.decisions().random().keySet().stream().filter(wheels::contains)
+                        .max(Comparator.comparingInt(RandomDraw::index));
+                if (draw.isEmpty()) continue;
+                var fixed = new Region(region.decisions().without(draw.get()), region.gates());
+                grouped.computeIfAbsent(new Wheel(fixed, draw.get()), ignored -> new ArrayList<>()).add(terminal);
+            }
+            Set<RegionPath> consumed = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (var entry : grouped.entrySet()) {
+                var wheel = entry.getKey();
+                var draw = wheel.draw();
+                var terminals = entry.getValue();
+                if (terminals.size() < 2 || terminals.size() > MAX_WEIGHTED_CHOICES) continue;
+                terminals.sort(Comparator.comparingLong(terminal -> terminal.region().decisions().random().get(draw).start()));
+                var choices = new ArrayList<WeightedChoice>();
+                long end = 0;
+                boolean produces = false;
+                for (var terminal : terminals) {
+                    var range = terminal.region().decisions().random().get(draw);
+                    var path = terminal.path();
+                    if (range.start() != end || terminal.incomplete() || terminal.opaque()) break;
+                    if (path != null && (path.operation() != Operation.APPEND || !path.draws().isEmpty()
+                            || !path.indexedDraws().isEmpty())) break;
+                    choices.add(new WeightedChoice(range.end() - range.start(),
+                            path == null ? List.of() : path.items(),
+                            path == null ? List.of() : path.identityItems(), List.of()));
+                    produces |= path != null;
+                    end = range.end();
+                }
+                if (choices.size() != terminals.size() || end != draw.steps() || !produces) continue;
+                var region = wheel.fixed();
+                var decisions = region.decisions();
+                add(result, new Path(decisions.inputs(), region.gates(), Operation.APPEND, decisions.chance(),
+                        List.of(), null, decisions.parameters(), decisions.tables(), Trigger.INDEPENDENT,
+                        PathNotes.DEFAULT, List.of(), List.of(), List.of(), List.of(),
+                        List.of(new WeightedDraw(choices, draw.steps()))), region);
+                consumed.addAll(terminals);
+            }
+            return consumed;
+        }
+
+        List<Path> paths(LootModifierOutputUsage.Effect residual, Set<RandomDraw> wheels) {
             var raw = new LinkedHashMap<Region, List<RegionPath>>();
             List<Path> result = new ArrayList<>();
             Set<RegionEffect> seen = new HashSet<>();
+            var compressed = weighted(result, wheels);
             for (var terminal : finished) {
+                if (compressed.contains(terminal)) continue;
                 var region = terminal.region();
                 if (region.decisions().rawEmpty() != null) {
                     var key = new Region(region.decisions().raw(null), region.gates());
@@ -2394,7 +2578,7 @@ final class LootModifierCompiler {
                     }
                     if (seen.add(new RegionEffect(region, path.operation(), path.chance(), path.trigger(),
                             path.items().stream().map(StackValue::new).toList(), path.draws(), path.removedItem(),
-                            path.possibleItems(), path.identityItems(), path.indexedDraws()))) result.add(path);
+                            path.possibleItems(), path.identityItems(), path.indexedDraws()))) add(result, path, region);
                 }
             }
             for (var entry : raw.entrySet()) {
@@ -2409,14 +2593,14 @@ final class LootModifierCompiler {
                             && Boolean.FALSE.equals(drawn.region().decisions().rawEmpty())
                             && !empty.incomplete() && empty.path() == null && path != null && path.operation() == Operation.REPLACE
                             && path.draws().size() == 1 && path.items().isEmpty() && path.trigger() == Trigger.INDEPENDENT) {
-                        result.add(new Path(path.tests(), path.conditions(), Operation.REPLACE_NONEMPTY_RAW_TABLE, path.chance(),
-                                List.of(), null, path.parameters(), path.tables(), path.trigger(), path.notes(), path.draws()));
+                        add(result, new Path(path.tests(), path.conditions(), Operation.REPLACE_NONEMPTY_RAW_TABLE, path.chance(),
+                                List.of(), null, path.parameters(), path.tables(), path.trigger(), path.notes(), path.draws()), region);
                         continue;
                     }
                 }
                 var decisions = region.decisions();
-                result.add(new Path(decisions.inputs(), region.gates(), Operation.UNKNOWN, decisions.chance(),
-                        List.of(), null, null, decisions.parameters(), decisions.tables(), Trigger.WORLD_FACT, PathNotes.DEFAULT));
+                add(result, new Path(decisions.inputs(), region.gates(), Operation.UNKNOWN, decisions.chance(),
+                        List.of(), null, null, decisions.parameters(), decisions.tables(), Trigger.WORLD_FACT, PathNotes.DEFAULT), region);
             }
             return List.copyOf(result);
         }
@@ -2448,6 +2632,7 @@ final class LootModifierCompiler {
         private final Object[] locals;
         private final ArrayList<Object> stack;
         private @Nullable AbstractInsnNode next;
+        private final Set<Loop> opaqueLoops = new HashSet<>();
 
         Frame(Class<?> owner, MethodNode method, Object[] arguments) {
             this(owner, method, new Object[method.maxLocals], new ArrayList<>(method.maxStack), method.instructions.getFirst());
@@ -2471,7 +2656,9 @@ final class LootModifierCompiler {
         Frame copy(IdentityHashMap<Object, Object> copies) {
             ArrayList<Object> copied = new ArrayList<>(stack.size());
             for (var value : stack) copied.add(copyValue(value, copies));
-            return new Frame(owner, method, Arrays.stream(locals).map(value -> copyValue(value, copies)).toArray(), copied, next);
+            var frame = new Frame(owner, method, Arrays.stream(locals).map(value -> copyValue(value, copies)).toArray(), copied, next);
+            frame.opaqueLoops.addAll(opaqueLoops);
+            return frame;
         }
     }
 

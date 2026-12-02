@@ -53,6 +53,8 @@ final class LootProgramSampler {
         List<Drop> items = new ArrayList<>();
         table(this.program.root(), drop -> append(items, drop, true), Route.ROOT);
         for (var modifier : this.program.modifiers()) {
+            charge();
+            if (fails(modifier.outer())) continue;
             double draw = -1;
             for (var path : modifier.paths()) {
                 charge();
@@ -111,6 +113,24 @@ final class LootProgramSampler {
                 charge();
                 int index = indices.computeIfAbsent(draw.randomIndex(), ignored -> random.nextInt(draw.choices().size()));
                 items.add(new Drop(ItemStack.EMPTY, draw.choices().get(index), route));
+            }
+        }
+        for (var selection : path.weightedDraws()) {
+            double rank = selection.rankCount() > 0 ? random.nextLong(selection.rankCount())
+                    : random.nextDouble() * selection.weight();
+            var winner = selection.choices().getLast();
+            for (var choice : selection.choices()) {
+                charge();
+                if (rank < choice.weight()) {
+                    winner = choice;
+                    break;
+                }
+                rank -= choice.weight();
+            }
+            for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), route), false);
+            for (Item item : winner.identityItems()) {
+                charge();
+                items.add(new Drop(ItemStack.EMPTY, item, route));
             }
         }
         for (var child : path.draws()) call(child, drop -> append(items, drop, child.split()), route);

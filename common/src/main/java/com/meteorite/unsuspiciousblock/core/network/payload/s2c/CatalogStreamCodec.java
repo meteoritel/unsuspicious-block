@@ -4,55 +4,54 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionSemantics;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
-
-import java.util.Comparator;
-
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionDisplayRow;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionEffectKind;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionDisplayRow;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo.StaticCount;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
-import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ChildTableEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ItemEntry;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
+import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
 import io.netty.handler.codec.DecoderException;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.OptionalDouble;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.Set;
 
 /**
@@ -273,6 +272,7 @@ final class CatalogStreamCodec {
                 });
         buf.writeBoolean(options.budgetExhausted());
         buf.writeBoolean(options.toolSelectionAllowed());
+        buf.writeBoolean(options.naturalEnvironment());
     }
 
     private static @Nullable SimulationOptions readOptions(RegistryFriendlyByteBuf buf) {
@@ -306,7 +306,7 @@ final class CatalogStreamCodec {
         Map<ResourceLocation, Integer> enchantments = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) enchantments.put(buf.readResourceLocation(), buf.readVarInt());
         return new SimulationOptions(generation, new ScenarioControls(conditions, mods), tools, enchantments,
-                buf.readBoolean(), buf.readBoolean());
+                buf.readBoolean(), buf.readBoolean(), buf.readBoolean());
     }
 
     private static void writePath(RegistryFriendlyByteBuf buf, LootAcquisitionPath path) {
@@ -324,9 +324,9 @@ final class CatalogStreamCodec {
         buf.writeBoolean(path.luckAffected());
         writeLuckGate(buf, path.luckGate());
         writeFunctionList(buf, path.functions());
-        buf.writeNullable(path.inlineSource(), (out, source) -> out.writeUtf(source));
+        writeNullableUtf(buf, path.inlineSource());
         buf.writeBoolean(path.countsForCompletion());
-        buf.writeNullable(path.modifierSource(), (out, source) -> out.writeUtf(source));
+        writeNullableUtf(buf, path.modifierSource());
     }
 
     private static LootAcquisitionPath readPath(RegistryFriendlyByteBuf buf) {
@@ -336,8 +336,15 @@ final class CatalogStreamCodec {
         List<LootConditionInfo> inheritedConditions = readConditionList(buf);
         return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions,
                 inheritedConditions, buf.readEnum(UncertaintyLevel.class), buf.readBoolean(),
-                readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(input -> input.readUtf()),
-                buf.readBoolean(), buf.readNullable(input -> input.readUtf()));
+                readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(FriendlyByteBuf::readUtf),
+                buf.readBoolean(), buf.readNullable(FriendlyByteBuf::readUtf));
+    }
+
+    private static void writeNullableUtf(RegistryFriendlyByteBuf buf, @Nullable String value) {
+        buf.writeBoolean(value != null);
+        if (value != null) {
+            buf.writeUtf(value);
+        }
     }
 
     static int readCount(RegistryFriendlyByteBuf buf) {
@@ -386,7 +393,11 @@ final class CatalogStreamCodec {
                 buf.writeDouble(baseline.lower());
                 buf.writeDouble(baseline.upper());
                 buf.writeEnum(baseline.reason());
-                buf.writeNullable(baseline.referenceReason(), (out, reason) -> out.writeEnum(reason));
+                UnknownReason referenceReason = baseline.referenceReason();
+                buf.writeBoolean(referenceReason != null);
+                if (referenceReason != null) {
+                    buf.writeEnum(referenceReason);
+                }
                 buf.writeVarInt(baseline.excludedRules().size());
                 baseline.excludedRules().forEach(buf::writeResourceLocation);
             }
@@ -405,7 +416,8 @@ final class CatalogStreamCodec {
             case PROB_EXACT -> new Probability.Exact(buf.readDouble());
             case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
             case PROB_NEEDS_CONDITION -> Probability.needsCondition(readPathHints(buf));
-            case PROB_INTERVAL -> new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
+            case PROB_INTERVAL ->
+                    new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
             case PROB_BASELINE -> {
                 double lower = buf.readDouble();
                 double upper = buf.readDouble();
@@ -587,11 +599,13 @@ final class CatalogStreamCodec {
             writeFunction(buf, child, depth + 1);
         }
         writeFunctionMetadata(buf, metadata);
-        buf.writeNullable(info.staticCount(), (out, count) -> {
-            out.writeDouble(count.min());
-            out.writeDouble(count.max());
-            out.writeBoolean(count.add());
-        });
+        StaticCount count = info.staticCount();
+        buf.writeBoolean(count != null);
+        if (count != null) {
+            buf.writeDouble(count.min());
+            buf.writeDouble(count.max());
+            buf.writeBoolean(count.add());
+        }
     }
 
     private static LootFunctionInfo readFunction(RegistryFriendlyByteBuf buf, int depth) {
@@ -721,7 +735,8 @@ final class CatalogStreamCodec {
     private static ConditionSemantics readSemantics(RegistryFriendlyByteBuf buf) {
         return switch (buf.readEnum(SemanticKind.class)) {
             case UNKNOWN -> new ConditionSemantics.Unknown(buf.readUtf());
-            case CONTROLLED -> new ConditionSemantics.Controlled(buf.readEnum(ConditionSemantics.Controlled.Control.class));
+            case CONTROLLED ->
+                    new ConditionSemantics.Controlled(buf.readEnum(ConditionSemantics.Controlled.Control.class));
             case CHANCE -> new ConditionSemantics.Chance(buf.readFloat());
             case ENCHANTED -> {
                 ResourceLocation id = buf.readResourceLocation();

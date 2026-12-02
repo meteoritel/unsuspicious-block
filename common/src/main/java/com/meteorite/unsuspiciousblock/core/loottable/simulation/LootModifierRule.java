@@ -14,11 +14,62 @@ import java.util.Set;
 
 /** 平台已验证的修改器语义，未知实现也占据实际执行顺序中的位置。 */
 public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
-                               String analysis, List<Candidate> candidates) {
+                               String analysis, List<Candidate> candidates, Partition partition) {
     public LootModifierRule {
         conditions = List.copyOf(conditions);
         paths = List.copyOf(paths);
         candidates = List.copyOf(candidates);
+    }
+
+    /** 构造没有控制流证明的规则。 */
+    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
+                            String analysis, List<Candidate> candidates) {
+        this(id, conditions, paths, analysis, candidates, Partition.UNPROVED);
+    }
+
+    /** 终点中的无动作质量与未覆盖输入保留各自的守卫。 */
+    public record Terminal(List<InputTest> tests, List<ParameterTest> parameters, List<TableTest> tables,
+                           List<LootItemCondition> conditions, List<RandomSpan> random, boolean unchanged,
+                           boolean incomplete) {
+        public Terminal {
+            tests = List.copyOf(tests);
+            parameters = List.copyOf(parameters);
+            tables = List.copyOf(tables);
+            conditions = List.copyOf(conditions);
+            random = List.copyOf(random);
+        }
+    }
+
+    /** 同一修改器内一次随机读取的半开秩区间。 */
+    public record RandomSpan(int draw, long size, long start, long end) {
+        boolean disjoint(RandomSpan other) {
+            return draw == other.draw && size == other.size && (end <= other.start || other.end <= start);
+        }
+    }
+
+    /** 冻结控制流覆盖及其与目录路径的对应关系。 */
+    public record Partition(List<Terminal> terminals, List<Arm> arms, boolean covered) {
+        static final Partition UNPROVED = new Partition(List.of(), List.of(), false);
+
+        public Partition {
+            terminals = List.copyOf(terminals);
+            arms = List.copyOf(arms);
+        }
+
+        /** 检查发布路径在同一次抽取中的秩是否互斥。 */
+        public boolean disjoint(Path first, Path second) {
+            var a = arms.stream().filter(arm -> arm.path() == first).findFirst();
+            var b = arms.stream().filter(arm -> arm.path() == second).findFirst();
+            return a.isPresent() && b.isPresent() && a.get().random().stream()
+                    .anyMatch(span -> b.get().random().stream().anyMatch(span::disjoint));
+        }
+    }
+
+    /** 投影后的操作及已证互斥所需的随机约束。 */
+    public record Arm(Path path, List<RandomSpan> random) {
+        public Arm {
+            random = List.copyOf(random);
+        }
     }
 
     /** 构造仅含执行证据的修改器。 */
@@ -41,7 +92,7 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
                        double chance, List<ItemStack> items, @Nullable Item removedItem,
                        List<ParameterTest> parameters, List<TableTest> tables, Trigger trigger, PathNotes notes,
                        List<Draw> draws, List<ResourceLocation> possibleItems, List<ResourceLocation> identityItems,
-                       List<IndexedDraw> indexedDraws) {
+                       List<IndexedDraw> indexedDraws, List<WeightedDraw> weightedDraws) {
         public Path {
             tests = List.copyOf(tests);
             conditions = List.copyOf(conditions);
@@ -52,6 +103,16 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
             possibleItems = List.copyOf(possibleItems);
             identityItems = List.copyOf(identityItems);
             indexedDraws = List.copyOf(indexedDraws);
+            weightedDraws = List.copyOf(weightedDraws);
+        }
+
+        /** 构造携带均匀索引、具名调用和固定产物的路径。 */
+        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation, double chance,
+                    List<ItemStack> items, @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables,
+                    Trigger trigger, PathNotes notes, List<Draw> draws, List<ResourceLocation> possibleItems,
+                    List<ResourceLocation> identityItems, List<IndexedDraw> indexedDraws) {
+            this(tests, conditions, operation, chance, items, removedItem, parameters, tables, trigger, notes,
+                    draws, possibleItems, identityItems, indexedDraws, List.of());
         }
 
         /** 保留已知身份和未量化候选。 */
@@ -96,6 +157,23 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
                                        List<ParameterTest> parameters, List<TableTest> tables) {
             return new Path(tests, conditions, operation, LootProbabilityMath.floatChance(threshold), items, child,
                     null, parameters, tables, Trigger.INDEPENDENT, PathNotes.DEFAULT);
+        }
+    }
+
+    /** 一次有序封闭单选，空产物分支也有权重。 */
+    public record WeightedDraw(List<WeightedChoice> choices, long rankCount) {
+        public WeightedDraw {
+            choices = List.copyOf(choices);
+        }
+    }
+
+    /** 单选分支的权重、产物和抽取前的资格条件。 */
+    public record WeightedChoice(double weight, List<ItemStack> items, List<ResourceLocation> identityItems,
+                                 List<LootItemCondition> conditions) {
+        public WeightedChoice {
+            items = items.stream().map(ItemStack::copy).toList();
+            identityItems = List.copyOf(identityItems);
+            conditions = List.copyOf(conditions);
         }
     }
 

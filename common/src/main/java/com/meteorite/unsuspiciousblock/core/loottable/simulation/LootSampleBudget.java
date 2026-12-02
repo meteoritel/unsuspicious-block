@@ -22,6 +22,9 @@ final class LootSampleBudget {
         long work = root.work();
         long stacks = root.stacks();
         for (var modifier : program.modifiers()) {
+            if (!modifier.disjoint()) throw new LootProgramSampler.Unavailable();
+            requireKnown(modifier.outer());
+            work = bounded(work + 1);
             long appliedWork = 0;
             long resultStacks = stacks;
             for (var path : modifier.paths()) {
@@ -35,6 +38,13 @@ final class LootSampleBudget {
                 }
                 long produced = bounded(path.items().size() + path.identityItems().size() + path.indexedDraws().size() + extra.stacks());
                 long effectWork = extra.work() + produced;
+                for (var draw : path.weightedDraws()) {
+                    if (!draw.fixed()) throw new LootProgramSampler.Unavailable();
+                    int largest = draw.choices().stream().mapToInt(choice ->
+                            choice.items().size() + choice.identityItems().size()).max().orElse(0);
+                    produced = bounded(produced + largest);
+                    effectWork = bounded(effectWork + largest + draw.choices().size());
+                }
                 if (path.removedItem() != null || path.operation() == Operation.REPLACE
                         || path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
                     effectWork += stacks;

@@ -28,6 +28,11 @@ public record ConditionOption(String id, LootConditionInfo condition, Set<String
         return id.endsWith(NEGATED_SUFFIX) ? id.substring(0, id.length() - NEGATED_SUFFIX.length()) : negativeId(id);
     }
 
+    /** 地点条件限定代表环境中的维度、群系或相关坐标事实。 */
+    public boolean location() {
+        return condition.semantics() instanceof Controlled(var control) && control == Controlled.Control.LOCATION;
+    }
+
     /** 当前选项是否显式选择条件为假。 */
     public boolean inverted() {
         return id.endsWith(NEGATED_SUFFIX);

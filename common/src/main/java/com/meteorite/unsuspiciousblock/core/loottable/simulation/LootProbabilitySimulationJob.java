@@ -140,21 +140,35 @@ final class LootProbabilitySimulationJob {
         var table = tables.table(this.tableId);
         var profile = this.input.params().applyTo(this.scenario.profile(), this.level.registryAccess());
         var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
-        var compiler = new LootProgramCompiler(this.level, profile, host, tables, rules);
-        LootProgram program = compiler.compile(this.tableId, this.input);
-        this.diagnostics = program.modifiers().stream().filter(rule -> rule.paths().stream()
+        var plan = LootEnvironment.plan(this.tableId, this.input, profile, host, tables, rules);
+        var programs = new ArrayList<LootProgram>();
+        boolean complete = plan.complete();
+        for (var region : plan.regions()) {
+            try {
+                programs.add(new LootProgramCompiler(this.level, profile, host, tables, rules, region)
+                        .compile(this.tableId, this.input));
+            } catch (LootProgramCompiler.UnsupportedRule failure) {
+                complete = false;
+            }
+        }
+        boolean missingProgram = programs.size() != plan.regions().size();
+        boolean samplingAllowed = complete && programs.size() == 1;
+        this.diagnostics = programs.stream().flatMap(program -> program.modifiers().stream()).filter(rule -> !rule.outer().known() || rule.paths().stream()
                         .anyMatch(path -> !path.gate().known() || path.operation().opaque()))
-                .map(rule -> rule.id().toString()).collect(Collectors.joining("|"));
+                .map(rule -> rule.id().toString()).distinct().collect(Collectors.joining("|"));
         if (this.diagnostics.isEmpty()) this.diagnostics = "compiled";
         else this.diagnostics = "unsupported=" + this.diagnostics;
         LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
         FeatureFlagSet features = this.level.enabledFeatures();
         TableDefinition definition = this.rawTable;
-        this.computation = new FutureTask<>(() -> measure(program, definition, exclusions, features));
+        var frozen = List.copyOf(programs);
+        var gap = plan.regions().isEmpty() ? UnknownReason.NO_REACHABLE_ENVIRONMENT
+                : missingProgram ? UnknownReason.BUDGET_EXHAUSTED : null;
+        this.computation = new FutureTask<>(() -> measure(frozen, gap, samplingAllowed, definition, exclusions, features));
     }
 
-    private Evaluation measure(LootProgram program, TableDefinition rawTable,
-                                                 LootSignaturePolicy exclusions, FeatureFlagSet features) {
+    private Evaluation measure(List<LootProgram> programs, @Nullable UnknownReason gap, boolean samplingAllowed,
+                               TableDefinition rawTable, LootSignaturePolicy exclusions, FeatureFlagSet features) {
         Predicate<ItemStack> enabled = stack -> stack.isItemEnabled(features);
         Map<String, LootResultSignature> signatures = new LinkedHashMap<>();
         Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
@@ -178,17 +192,24 @@ final class LootProbabilitySimulationJob {
             if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);
             return signature;
         };
-        var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()),
-                enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds());
-        var result = evaluator.evaluate(program);
+        LootProgramEvaluator.Result combined = gap == null ? null : LootProgramEvaluator.Result.unsupported(gap);
+        for (var program : programs) {
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()),
+                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds());
+            var region = evaluator.evaluate(program);
+            combined = combined == null ? region : combined.across(region);
+        }
+        var result = Objects.requireNonNull(combined);
+        boolean all = this.input.environment() == SimulationInput.Environment.ALL;
         Map<String, Evidence> items = new LinkedHashMap<>();
-        signatures.keySet().forEach(key -> items.put(key, result.item(key)));
+        signatures.keySet().forEach(key -> items.put(key, result.item(key, all)));
         discovered.entrySet().removeIf(entry -> !result.possibleItem(entry.getKey()));
-        discovered.keySet().forEach(key -> items.put(key, result.item(key)));
+        discovered.keySet().forEach(key -> items.put(key, result.item(key, all)));
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
-        rawTable.childTables().forEach(child -> children.put(child, result.child(child)));
+        rawTable.childTables().forEach(child -> children.put(child, result.child(child, all)));
         Map<String, Evidence> groups = new LinkedHashMap<>();
-        rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, result.group(source)));
+        rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, result.group(source, all)));
         Set<String> direct = new HashSet<>();
         Map<String, List<ResourceLocation>> sources = new LinkedHashMap<>();
         Map<String, List<String>> inlineSources = new LinkedHashMap<>();
@@ -204,8 +225,8 @@ final class LootProbabilitySimulationJob {
             if (!inline.isEmpty()) inlineSources.put(key, inline);
         });
         var exact = new SimulationMeasurement(items, children, groups, discovered, direct, sources, inlineSources, result.unlisted());
-        if (exact.isExact()) return new Evaluation(exact, null);
-        var projection = LootListProjection.sampling(program);
+        if (exact.isExact() || !samplingAllowed) return new Evaluation(exact, null);
+        var projection = LootListProjection.sampling(programs.getFirst());
         var itemTargets = new HashSet<String>();
         items.forEach((key, evidence) -> {
             var signature = discovered.containsKey(key) ? discovered.get(key) : signatures.get(key);

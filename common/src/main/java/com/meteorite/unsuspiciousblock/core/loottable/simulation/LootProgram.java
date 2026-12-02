@@ -28,31 +28,47 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         static final Table EMPTY = new Table(List.of(), List.of());
     }
 
-    record Gate(double chance, UnknownReason reason) {
-        static final Gate NEVER = new Gate(0, null);
-        static final Gate ALWAYS = new Gate(1, null);
+    record Gate(double lower, double chance, UnknownReason reason, boolean conditionRange) {
+        static final Gate NEVER = probability(0);
+        static final Gate ALWAYS = probability(1);
         static final Gate OPAQUE = new Gate(1, UnknownReason.UNSUPPORTED_EXECUTION);
 
+        Gate(double upper, UnknownReason reason) {
+            this(reason == null ? upper : 0, upper, reason, false);
+        }
+
         static Gate probability(double chance) {
-            return new Gate(chance, null);
+            return new Gate(chance, chance, null, false);
+        }
+
+        static Gate randomCondition(double lower, double upper) {
+            return lower == upper ? probability(lower) : new Gate(lower, upper, UnknownReason.BOUNDED_TRIGGER, true);
         }
 
         boolean known() { return reason == null; }
+        private boolean independent() { return known() || conditionRange; }
 
         Gate and(Gate other) {
             if (chance == 0 || other.chance == 0) return NEVER;
-            double upper = known() && other.known() ? chance * other.chance : Math.min(chance, other.chance);
-            return new Gate(upper, UnknownReason.limitingCause(reason, other.reason));
+            if (known() && other.known()) return probability(chance * other.chance);
+            if (independent() && other.independent()) return randomCondition(lower * other.lower, chance * other.chance);
+            return new Gate(Math.min(chance, other.chance), UnknownReason.limitingCause(reason, other.reason));
         }
 
         Gate or(Gate other) {
             if (equals(ALWAYS) || other.equals(ALWAYS)) return ALWAYS;
-            if (!known() || !other.known()) return new Gate(1, UnknownReason.limitingCause(reason, other.reason));
-            return probability(LootProbabilityMath.union(chance, other.chance));
+            if (known() && other.known()) return probability(LootProbabilityMath.union(chance, other.chance));
+            if (independent() && other.independent()) {
+                return randomCondition(LootProbabilityMath.union(lower, other.lower),
+                        LootProbabilityMath.union(chance, other.chance));
+            }
+            return new Gate(1, UnknownReason.limitingCause(reason, other.reason));
         }
 
         Gate not() {
-            return known() ? probability(1 - chance) : new Gate(1, reason);
+            if (known()) return probability(1 - chance);
+            if (conditionRange) return randomCondition(1 - chance, 1 - lower);
+            return new Gate(1, reason);
         }
     }
 
@@ -120,7 +136,7 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         }
     }
 
-    record Modifier(ResourceLocation id, List<Effect> paths) {
+    record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer) {
         boolean readsList() {
             return paths.size() > 1 || !paths.getFirst().tests().isEmpty();
         }
@@ -128,7 +144,10 @@ record LootProgram(Table root, List<Modifier> modifiers) {
 
     record Effect(Gate gate, Operation operation, List<ItemStack> items, List<Call> draws,
                   double itemChance, List<LootModifierRule.InputTest> tests, @Nullable Item removedItem,
-                  @Nullable String inlineSource, List<Item> possibleItems, List<Item> identityItems, List<IndexedDraw> indexedDraws) {}
+                  @Nullable String inlineSource, List<Item> possibleItems, List<Item> identityItems, List<IndexedDraw> indexedDraws,
+                  List<WeightedDraw> weightedDraws) {}
 
     record IndexedDraw(int randomIndex, List<Item> choices) {}
+    record WeightedDraw(List<WeightedChoice> choices, double weight, boolean fixed, long rankCount) {}
+    record WeightedChoice(double weight, List<ItemStack> items, List<Item> identityItems) {}
 }

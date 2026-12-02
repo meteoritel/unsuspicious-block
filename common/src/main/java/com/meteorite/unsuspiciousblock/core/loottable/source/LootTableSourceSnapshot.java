@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootTableContextPrior;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -13,6 +14,7 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.ReloadableServerRegistries;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.storage.loot.LootPool;
@@ -33,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.Nullable;
 
 /** 已注册的生效战利品表及其目录语义，在同一资源代次内共享。 */
@@ -43,18 +46,29 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> ids;
     private final ReloadableServerRegistries.Holder registries;
     private final Map<ResourceLocation, Source> sources = new HashMap<>();
+    private final Map<ResourceLocation, LootTableContextPrior> contextPriors;
+    private final Set<ResourceLocation> dimensions;
+    private final Set<ResourceLocation> biomes;
+    private final String environmentFingerprint;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
 
     private LootTableSourceSnapshot(Map<ResourceLocation, Resource> resources, Set<ResourceLocation> ids,
-                                    ReloadableServerRegistries.Holder registries) {
+                                    ReloadableServerRegistries.Holder registries,
+                                    Map<ResourceLocation, LootTableContextPrior> contextPriors,
+                                    Set<ResourceLocation> dimensions, Set<ResourceLocation> biomes) {
         this.resources = resources;
         this.ids = ids;
         this.registries = registries;
+        this.contextPriors = contextPriors;
+        this.dimensions = dimensions;
+        this.biomes = biomes;
+        this.environmentFingerprint = dimensions.stream().sorted().toList() + "|" + biomes.stream().sorted().toList();
     }
 
     /** 使用已注册的生效表，包括由 Loader 或扩展模组生成的表。 */
-    public static LootTableSourceSnapshot capture(ResourceManager resourceManager,
-                                                  ReloadableServerRegistries.Holder registries) {
+    public static LootTableSourceSnapshot capture(MinecraftServer server) {
+        ResourceManager resourceManager = server.getResourceManager();
+        var registries = server.reloadableRegistries();
         Set<ResourceLocation> registeredIds = Set.copyOf(registries.getKeys(Registries.LOOT_TABLE));
         Map<ResourceLocation, Resource> resources = new LinkedHashMap<>();
         LOOT_TABLES.listMatchingResources(resourceManager).forEach((file, resource) -> {
@@ -63,17 +77,35 @@ public final class LootTableSourceSnapshot {
                 resources.put(id, resource);
             }
         });
-        return new LootTableSourceSnapshot(Collections.unmodifiableMap(resources), registeredIds, registries);
+        return new LootTableSourceSnapshot(Collections.unmodifiableMap(resources), registeredIds, registries,
+                LootTableContextPrior.load(server, registeredIds),
+                server.levelKeys().stream().map(ResourceKey::location).collect(Collectors.toUnmodifiableSet()),
+                Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet()));
     }
 
     /** 空目录使用的生效规则快照。 */
     public static LootTableSourceSnapshot empty() {
-        return new LootTableSourceSnapshot(Map.of(), Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY));
+        return new LootTableSourceSnapshot(Map.of(), Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY), Map.of(), Set.of(), Set.of());
     }
 
     /** 返回可供静态分析的表 ID，包含合法空表。 */
     public Set<ResourceLocation> tableIds() {
         return this.ids;
+    }
+
+    /** 当前代次世界 ID 与群系 ID 的冻结域。 */
+    public Set<ResourceLocation> environmentDomain(boolean biome) {
+        return biome ? biomes : dimensions;
+    }
+
+    /** 有限域变化会使已存端点重新计算。 */
+    public String environmentFingerprint() {
+        return environmentFingerprint;
+    }
+
+    /** 返回本表自己签发的自然环境，具名调用继续沿用调用方环境。 */
+    public @Nullable LootTableContextPrior contextPrior(ResourceLocation table) {
+        return contextPriors.get(table);
     }
 
     /** 解析与求值共用的生效表。缺失引用按原版返回空表。 */

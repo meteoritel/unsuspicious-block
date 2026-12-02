@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "target_modifier": "relics:greed_loot",
   "target_modifier_type": "relics:greed_loot",
   "condition_bindings": [
@@ -7,7 +7,12 @@
       "id": "greed",
       "effect": "clear",
       "assumption": "unsuspiciousblock.loot_rule.relics.greed",
-      "completes_trigger": false
+      "completes_trigger": false,
+      "necessary_equipped_item": {
+        "provider": "curios",
+        "item": "relics:ring_of_the_seven_deadly_sins",
+        "player": "this_then_attacking"
+      }
     }
   ]
 }

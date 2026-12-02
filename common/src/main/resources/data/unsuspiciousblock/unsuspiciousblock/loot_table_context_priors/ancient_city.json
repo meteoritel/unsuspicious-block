@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": ["minecraft:chests/ancient_city", "minecraft:chests/ancient_city_ice_box"]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": ["minecraft:deep_dark"],
+    "origin_rounding": "truncate"
+  }
+}

@@ -27,6 +27,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
@@ -132,6 +133,7 @@ final class ScenarioPageBuilder {
                                         Runnable clearConditions,
                                         Consumer<String> toggleCondition,
                                         Consumer<String> toggleMod,
+                                        Consumer<Environment> selectEnvironment,
                                         BiConsumer<String, String> locate) {
         CatalogTableDto structure = snapshot.structure();
         var choice = snapshot.choice();
@@ -155,6 +157,22 @@ final class ScenarioPageBuilder {
             }
             content.add(new UiNode.Gap(6));
         }
+
+        for (var environment : Environment.values()) {
+            if (environment == Environment.NATURAL && !options.naturalEnvironment()) continue;
+            boolean selected = choice.environment() == environment;
+            var label = text(switch (environment) {
+                case ALL -> "environment.all";
+                case SPECIFIC -> "environment.specific";
+                case NATURAL -> "environment.natural";
+            });
+            var tip = environment == Environment.NATURAL ? List.<Component>of(text("environment.natural_hint")) : List.<Component>of();
+            UiAction action = selected ? null : () -> selectEnvironment.accept(environment);
+            content.add(new UiNode.Row(6, UiNode.NO_PARENT,
+                    new UiNode.InlineIcon(UiAtlas.icon(selected ? UiAtlas.Icon.ENABLED : UiAtlas.Icon.DISABLED), tip, null, action),
+                    label, UiTextScheme.PARCHMENT.body(), List.of(), tip, null, action));
+        }
+        content.add(new UiNode.Gap(6));
 
         var rows = ScenarioControlsView.rows(options);
         boolean hasMods = !options.controls().mods().isEmpty();

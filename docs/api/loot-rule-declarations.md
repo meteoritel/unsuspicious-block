@@ -26,7 +26,7 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ## NeoForge 修改器声明
 
-将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 支持有序的 `branches`，版本 2 加入 `candidates`，版本 3 加入 `condition_bindings`。各字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
+将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 支持有序的 `branches`，版本 2 加入 `candidates`，版本 3 加入 `condition_bindings`，版本 4 支持量化兜底及装备必要条件。各字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
 
 | 字段 | 语义 |
 |---|---|
@@ -42,6 +42,50 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 分支按 JSON 顺序判定表范围和地点条件。前序分支取得执行资格后占用对应范围。封闭候选须覆盖该路径的全部新增产物，替换和清空须符合实际列表操作。
 
 完整的通用证据优先。全未知和部分未知路径都按表、上下文参数和地点拆分，声明补充交集内仍缺失的证据，余集保留通用结果。分支绑定失败时诊断包含分支 ID 和字段原因。已取得的前序范围继续约束后续分支，能证明独立的后续分支仍可绑定。表范围无法绑定时，通用结果覆盖剩余分支。
+
+### 量化分支
+
+版本 4 的 `probability.mode` 支持 `exact` 和 `weighted_pool`。两者指定 `chance` 或 `chance_from_codec`，取值为 0 到 1。表范围使用显式 ID 或路径前缀。通用分析先确定已证的效果、随机质量和产物，声明只在可归属的未知范围内补齐。零值保留该声明范围的无动作结果。
+
+- `exact` 支持 `append`、`replace` 和 `clear`。追加与替换用 `items.ids` 提供封闭产物，清空使用空列表。
+- `weighted_pool` 使用 `append` 和有序的 `probability.entries`。每项填写一个 `item` 或 `tag`、有限正 `weight`，以及可选的 `conditions`。标签成员按 ID 排序展开，每个成员继承该项的权重。重复项各自保留权重。筛选当前场景适用的项后抽取一次，空池沿用原列表。
+
+```json
+{
+  "schema_version": 4,
+  "target_modifier": "example:treasure",
+  "target_modifier_type": "example:treasure",
+  "branches": [
+    {
+      "id": "chest_treasures",
+      "tables": {
+        "ids": [
+          "minecraft:chests/ancient_city"
+        ]
+      },
+      "operation": "append",
+      "probability": {
+        "mode": "weighted_pool",
+        "chance": 0.2,
+        "entries": [
+          {
+            "item": "minecraft:amethyst_shard",
+            "weight": 2
+          },
+          {
+            "item": "minecraft:echo_shard",
+            "weight": 1
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+### 装备必要条件
+
+版本 4 的内联 `condition_bindings` 可为场景假设附上 `necessary_equipped_item` 对象。对象填写 `provider: "curios"`、注册物品 `item` 及 `player`。玩家角色使用 `this_entity`、`attacking_entity` 或 `this_then_attacking`。绑定需要捕获路径证实作用角色。主动读取当前状态时，完整功能槽查询确认缺少物品才把假设赋为假。装备存在或查询无法完成时保留手动值。
 
 ### 整合包示例
 
@@ -108,3 +152,9 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 ## 合并物品签名
 
 将物品 ID 或物品标签添加到原版物品标签 `#unsuspiciousblock:journal_item_identity`，资源路径为 `data/unsuspiciousblock/tags/item/journal_item_identity.json`。考古笔记把选中物品的随机品质、附魔等签名合并为同一收集条目，保留获取路径及真实产物组件。该条目的概率是本次掉落中任一变体至少出现一次的机会。内置标签可选引用 `#relics:relic`。标签用于选择收集身份，表的候选来源仍由生效规则及候选声明确定。 [物品标签](../../common/src/main/resources/data/unsuspiciousblock/tags/item/journal_item_identity.json)
+
+## 表的自然生成环境
+
+Fabric 和 NeoForge 读取 `data/<namespace>/unsuspiciousblock/loot_table_context_priors/<path>.json`。版本 1 使用 `tables.ids` 绑定生效表，`default_context` 使用 `world` 与 `dimension`。世界来源为 `loot_context`、`this_entity` 或 `attacking_entity`。可选的 `biomes` 为非空注册 ID 集合，同时用 `origin_rounding` 指定 `floor` 或 `truncate`。群系从 LootContext 的 `ORIGIN` 查询。
+
+生效预设提供具体的代表环境，并仅裁剪匹配角色和原点语义的地点读取。具名子表执行继续使用宿主上下文。玩家可以切换全部环境，查看该口径下的目录候选和概率。内置远古城市预设采用主世界深暗之域作为代表环境，结构边缘可通过「读取当前状态」使用实际地点。 [内置远古城市预设](../../common/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_table_context_priors/ancient_city.json)

@@ -28,7 +28,8 @@ public record SimulationConstraintCatalog(
         Map<ResourceLocation, Integer> enchantmentMaxLevels,
         Map<ResourceLocation, LuckGate> childEntryLuckGates,
         Set<ResourceLocation> luckAffectedChildren,
-        SimulationProfile baseProfile) {
+        SimulationProfile baseProfile,
+        @Nullable LootTableContextPrior contextPrior) {
 
     public SimulationConstraintCatalog {
         childEntryLuckGates = childEntryLuckGates == null ? Map.of() : Map.copyOf(childEntryLuckGates);
@@ -46,6 +47,7 @@ public record SimulationConstraintCatalog(
                                                     Map<ResourceLocation, String> subtreeTools,
                                                     boolean toolSelectionAllowed,
                                                     Map<ResourceLocation, Integer> enchantmentMaxLevels,
+                                                    @Nullable LootTableContextPrior contextPrior,
                                                     Map<ResourceLocation, LuckGate> childEntryLuckGates,
                                                     Set<ResourceLocation> luckAffectedChildren) {
         List<ToolOption> tools = new ArrayList<>(subtreeTools.size() + 1);
@@ -66,7 +68,7 @@ public record SimulationConstraintCatalog(
         }
         return new SimulationConstraintCatalog(plan.controls(), plan.budgetExhausted(),
                 tools, toolSelectionAllowed, enchantmentMaxLevels,
-                childEntryLuckGates, luckAffectedChildren, baseProfile);
+                childEntryLuckGates, luckAffectedChildren, baseProfile, contextPrior);
     }
 
     /**
@@ -145,6 +147,14 @@ public record SimulationConstraintCatalog(
 
     /** 校验签发的所有输入维度并返回有效选择。 */
     public Optional<SimulationInput> resolve(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params) {
+        return resolve(enabledConditions, disabledMods, params, enabledConditions.isEmpty()
+                ? SimulationInput.Environment.ALL : SimulationInput.Environment.SPECIFIC);
+    }
+
+    /** 校验场景口径和世界事实与当前表签发的预设。 */
+    public Optional<SimulationInput> resolve(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
+                                             SimulationInput.Environment environment) {
+        if (environment == SimulationInput.Environment.NATURAL && contextPrior == null) return Optional.empty();
         if (tool(params.toolId()) == null) {
             return Optional.empty();
         }
@@ -154,7 +164,10 @@ public record SimulationConstraintCatalog(
                 return Optional.empty();
             }
         }
-        return controls.resolve(enabledConditions, disabledMods, params);
+        return controls.resolve(enabledConditions, disabledMods, params)
+                .filter(input -> !LootEnvironment.conflicts(conditions(), input.enabledConditions(),
+                        environment == SimulationInput.Environment.NATURAL ? contextPrior : null))
+                .map(input -> new SimulationInput(input.enabledConditions(), input.disabledMods(), params, environment));
     }
 
     /** 返回本表签发的条件。 */

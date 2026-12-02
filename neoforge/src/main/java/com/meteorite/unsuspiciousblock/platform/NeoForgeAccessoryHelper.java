@@ -33,6 +33,11 @@ public final class NeoForgeAccessoryHelper implements IAccessoryHelper {
     }
 
     @Override
+    public Equipped equipped(String provider, Player player, Item item) {
+        return delegate == null ? Equipped.UNAVAILABLE : delegate.equipped(provider, player, item);
+    }
+
+    @Override
     public Stream<ItemStack> streamEquippedStacks(Player player) {
         return delegate == null ? Stream.empty() : delegate.streamEquippedStacks(player);
     }

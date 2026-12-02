@@ -14,6 +14,7 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.Comparator;
+import java.util.stream.Collectors;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
 public final class JournalProbability {
@@ -98,16 +99,21 @@ public final class JournalProbability {
             case Probability.Exact ignored -> {
             }
             case Probability.Interval interval -> {
-                spec.line(text("probability_interval_cause", playerReason(interval.reason())),
+                spec.line(intervalDescription(interval.reason()),
                         TooltipBuilder.CONDITION_PROBABILISTIC);
                 if (advanced) spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
             }
             case Probability.Baseline baseline -> {
                 if (baseline.referenceReason() != null) {
-                    spec.line(text("probability_interval_cause", playerReason(baseline.referenceReason())),
+                    spec.line(intervalDescription(baseline.referenceReason()),
                             TooltipBuilder.CONDITION_PROBABILISTIC);
                 }
                 spec.line(text("probability_baseline_hint"), TooltipBuilder.HINT);
+                spec.line(playerReason(baseline.reason()), TooltipBuilder.HINT);
+                if (advanced && !baseline.excludedRules().isEmpty()) {
+                    spec.line(text("probability_baseline_rules", baseline.excludedRules().stream()
+                            .map(Object::toString).collect(Collectors.joining(", "))), TooltipBuilder.HINT);
+                }
             }
             case Probability.Sampled sampled -> {
                 if (sampled.hits() == 0) {
@@ -132,6 +138,11 @@ public final class JournalProbability {
                 : range(baseline.lower(), baseline.upper());
     }
 
+    private static Component intervalDescription(UnknownReason reason) {
+        return reason == UnknownReason.WORLD_FACT ? text("probability_environment_range")
+                : text("probability_interval_cause", playerReason(reason));
+    }
+
     private static Component playerReason(UnknownReason reason) {
         return text(switch (reason) {
             case NOT_SIMULATED -> "unknown_reason.not_simulated";
@@ -140,6 +151,7 @@ public final class JournalProbability {
             case ENCHANTMENT_LEVELS -> "unknown_reason.enchantment_levels";
             case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";
             case UNCOVERED -> "unknown_reason.uncovered";
+            case NO_REACHABLE_ENVIRONMENT -> "unknown_reason.no_reachable_environment";
             case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED ->
                     "unknown_reason.unavailable";
         });
@@ -148,6 +160,7 @@ public final class JournalProbability {
     private static Component advancedReason(UnknownReason reason) {
         return text(switch (reason) {
             case UNCOVERED -> "unknown_reason.uncovered";
+            case NO_REACHABLE_ENVIRONMENT -> "unknown_reason.no_reachable_environment";
             case UNPARSED -> "unknown_reason.unparsed";
             case NOT_SIMULATED -> "unknown_reason.not_simulated";
             case SIMULATION_FAILED -> "unknown_reason.simulation_failed";

@@ -13,6 +13,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import com.meteorite.unsuspiciousblock.platform.services.IAccessoryHelper.Equipped;
 import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
 import org.jetbrains.annotations.Nullable;
 
@@ -39,7 +42,8 @@ public final class PlayerStateProbe {
     }
 
     /** 读取玩家当前环境与装备，填入目录允许范围内的合法输入。 */
-    public static Result probe(ServerPlayer player, SimulationConstraintCatalog catalog, SimulationInput previous) {
+    public static Result probe(ServerPlayer player, SimulationConstraintCatalog catalog, SimulationInput previous,
+                               ResourceLocation table, String tableType, LootContextParamSet parameters) {
         List<Component> notes = new ArrayList<>();
         var held = player.getMainHandItem();
         ResourceLocation tool = BuiltInRegistries.ITEM.getKey(held.getItem());
@@ -73,12 +77,28 @@ public final class PlayerStateProbe {
 
         Set<String> previousEnabled = Set.copyOf(previous.enabledConditions());
         Set<String> desired = new LinkedHashSet<>();
+        var host = LootHost.representative(table, tableType, parameters);
+        boolean opening = host.actor() == LootHost.Actor.PLAYER
+                && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
+        Map<EquipmentRequirement, Equipped> equipment = new LinkedHashMap<>();
         for (ConditionOption option : catalog.conditions()) {
             if (!option.active(previous.disabledMods())) continue;
             LootConditionInfo info = option.condition();
             if (info.semantics() instanceof Controlled(var mode)
                     && (mode == Controlled.Control.HYPOTHETICAL || mode == Controlled.Control.PLAYER_CONTEXT)) {
-                if (previousEnabled.contains(option.id())) desired.add(option.id());
+                var requirement = EquipmentRequirement.from(info);
+                Equipped result = requirement == null ? Equipped.UNAVAILABLE
+                        : equipment.computeIfAbsent(requirement, needed -> opening
+                                && needed.role() != EquipmentRequirement.Role.ATTACKING_ENTITY
+                                ? Services.ACCESSORY.equipped(needed.provider(), player, BuiltInRegistries.ITEM.get(needed.item()))
+                                : Equipped.UNAVAILABLE);
+                if (result == Equipped.ABSENT ? option.inverted() : previousEnabled.contains(option.id())) {
+                    desired.add(option.id());
+                }
+                if (requirement != null && !option.inverted() && result != Equipped.ABSENT) {
+                    notes.add(note(result == Equipped.PRESENT ? "probe_equipped_needed" : "probe_equipment_unavailable",
+                            info.description()));
+                }
                 continue;
             }
             var source = info.source();
@@ -98,7 +118,10 @@ public final class PlayerStateProbe {
             }
         }
         var params = new ScenarioParams(luck, tool, levels);
-        return new Result(catalog.resolve(List.copyOf(desired), previous.disabledMods(), params).orElse(previous), List.copyOf(notes));
+        var resolved = catalog.resolve(List.copyOf(desired), previous.disabledMods(), params,
+                SimulationInput.Environment.SPECIFIC);
+        if (resolved.isEmpty()) notes.add(note("assist_invalid"));
+        return new Result(resolved.orElse(previous), List.copyOf(notes));
     }
 
     private static @Nullable Boolean readCondition(LootConditionInfo info, String type, LootContext context) {

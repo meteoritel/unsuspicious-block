@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalUiPreferencesStore;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -21,14 +22,16 @@ public final class SimulationPreferenceStore {
     }
 
     /** 同一张表的当前条件勾选集合与参数。 */
-    public record Selection(List<String> conditions, List<String> disabledMods, ScenarioParams params) {
+    public record Selection(List<String> conditions, List<String> disabledMods, ScenarioParams params,
+                            Environment environment) {
         public Selection {
             conditions = SimulationInput.canonicalize(conditions);
             disabledMods = SimulationInput.canonicalize(disabledMods);
         }
 
-        public Selection(List<String> conditions, ScenarioParams params) {
-            this(conditions, List.of(), params);
+        /** 从当前草稿保留完整的环境及控件选择。 */
+        public Selection(SimulationInput input) {
+            this(input.enabledConditions(), input.disabledMods(), input.params(), input.environment());
         }
     }
 
@@ -50,7 +53,8 @@ public final class SimulationPreferenceStore {
             return new Selection(conditions, disabledMods, new ScenarioParams(
                     object.get("luck").getAsFloat(),
                     ResourceLocation.parse(object.get("tool").getAsString()),
-                    levels));
+                    levels), object.has("environment") ? Environment.valueOf(object.get("environment").getAsString())
+                    : conditions.isEmpty() ? Environment.ALL : Environment.SPECIFIC);
         } catch (RuntimeException ignored) {
             return null;
         }
@@ -61,6 +65,7 @@ public final class SimulationPreferenceStore {
         JsonObject object = new JsonObject();
         object.add("conditions", writeStrings(selection.conditions()));
         object.add("disabled_mods", writeStrings(selection.disabledMods()));
+        object.addProperty("environment", selection.environment().name());
         object.addProperty("luck", selection.params().luck());
         object.addProperty("tool", selection.params().toolId().toString());
         JsonObject levels = new JsonObject();

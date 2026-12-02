@@ -29,6 +29,7 @@ import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -180,7 +181,11 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     }
 
     private ScenarioSession.Draft draft() {
-        return baseDraft.withInput(new SimulationInput(List.copyOf(draftConditions), List.copyOf(disabledMods), params));
+        var environment = baseDraft.input().environment();
+        if (environment == Environment.ALL && options.conditions().stream().anyMatch(option ->
+                option.location() && draftConditions.contains(option.id())
+                        != baseDraft.input().enabledConditions().contains(option.id()))) environment = Environment.SPECIFIC;
+        return baseDraft.withInput(new SimulationInput(List.copyOf(draftConditions), List.copyOf(disabledMods), params, environment));
     }
 
     private void submitDraft(Function<ScenarioSession.Draft, ScenarioSession.CommitResult> submit) {
@@ -197,7 +202,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         boolean hasMods = !options.controls().mods().isEmpty();
         graphics.drawString(font, ScenarioSession.text(hasMods ? "scope.overlay_title" : "conditions.overlay_title"),
                 bounds.x() + 8, bounds.y() + 9, UiTextScheme.PARCHMENT.title(), false);
-        var selection = new SimulationPreferenceStore.Selection(List.copyOf(draftConditions), List.copyOf(disabledMods), params);
+        var selection = new SimulationPreferenceStore.Selection(draft().input());
         ScenarioTableSnapshot presentation = session.snapshot(table, selection);
         Status status = presentation == null ? Status.UNCOMPUTED : presentation.status();
         Component statusLabel = ScenarioSession.text("results.status." + status.key());

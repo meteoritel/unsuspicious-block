@@ -8,10 +8,21 @@ import java.util.Objects;
 /**
  * 单次模拟输入：已勾选的环境条件 ID 列表（空表代表基准场景）与工具/幸运/附魔参数。
  */
-public record SimulationInput(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params) {
+public record SimulationInput(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
+                              Environment environment) {
+    /** 区分汇总、手工场景及表签发的生成环境。 */
+    public enum Environment { ALL, SPECIFIC, NATURAL }
+
+    /** 兼容现有基准和手工场景入口。 */
+    public SimulationInput(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params) {
+        this(enabledConditions, disabledMods, params,
+                enabledConditions.isEmpty() ? Environment.ALL : Environment.SPECIFIC);
+    }
+
     public SimulationInput {
         Objects.requireNonNull(enabledConditions, "enabledConditions");
         Objects.requireNonNull(params, "params");
+        Objects.requireNonNull(environment, "environment");
         enabledConditions = canonicalize(enabledConditions);
         disabledMods = canonicalize(disabledMods);
     }
@@ -23,12 +34,17 @@ public record SimulationInput(List<String> enabledConditions, List<String> disab
 
     /** 是否为无条件覆盖且全开模组的场景。 */
     public boolean isBaseline() {
-        return enabledConditions.isEmpty() && disabledMods.isEmpty();
+        return environment == Environment.ALL && enabledConditions.isEmpty() && disabledMods.isEmpty();
     }
 
     /** 该输入对应的稳定场景段落（{@code baseline} 或 {@code cond:<16位hex>}）。 */
     public String scenarioKey() {
-        return SimulationInputKey.scenarioSegment(enabledConditions, disabledMods);
+        String segment = SimulationInputKey.scenarioSegment(enabledConditions, disabledMods);
+        return switch (environment) {
+            case ALL -> segment;
+            case SPECIFIC -> segment + "+specific";
+            case NATURAL -> segment + "+natural";
+        };
     }
 
     /** 缓存与网络共用的完整规范输入键。 */

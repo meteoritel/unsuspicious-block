@@ -134,13 +134,15 @@ flowchart TD
 
 固定权重池直接汇总产出观测。组合条目先按原版控制流计算候选分支的权重与产出质量。随机候选池对前缀总权重传播概率，再反向求各状态的期望权重倒数，得到各分支的选择质量并合入物品、入口及分组事件。同一候选的所有观测共用选择质量。状态转移和合并仍受单池预算约束。无法解释或超预算的规则保留可证区间或原因，可纯执行时以完整有界批次补充抽样证据。
 
+服务端按代表宿主、已签发事实和有限注册域细分环境。维度读取保留世界角色，群系读取还保留原点偏移和取整方式。同一区域内的原版表、具名调用、有序修改器和列表投影使用同一组世界事实，最终按物品签名、来源组、子表入口分别取包络。无可达环境使用原因状态。抽样消费可完整重放的单一区域程序。
+
 NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追加、替换、移除及有序具名抽取。同一子表的重复抽取有不同位点，概率按独立抽取合成。调度和引用区分 raw、分栈和新建上下文的调用。钓鱼的泥地打捞使用新建上下文，其子表条件读取 NeoForge 初始查询 ID。 [平台接线](../subsystems/loottable.md#6-战利品注入与自定义条件)
 
-每次上下文随机读取有自己的离散取值域。同一值的多个比较逐步缩小同一个域，独立读取分别计算。已知种子创建的局部 `java.util.Random` 按代码顺序执行，门槛后的有界索引继续使用同一实例。精确求值合计互斥路径，抽样在同一修改器的可达路径间按概率选择一次。未知追加保留已有掉落的下界。可能破坏列表的路径按触发上界扣除保守概率质量，独立随机路径按已证质量合成。封闭替换候选可收紧原有产物的上界。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
+每次上下文随机读取有自己的离散取值域。同一值的多个比较逐步缩小同一个域，独立读取分别计算。已知种子创建的局部 `java.util.Random` 按代码顺序执行，门槛后的有界索引继续使用同一实例。捕获终点携带无动作、未解析出口及半开随机秩范围。精确求值合计已证互斥路径，并保留其余不动作的质量。外层随机条件对一次修改器调用判定一次。冻结轮盘在已证完整的有序秩范围内执行封闭单选。未知追加保留已有掉落的下界。可能破坏列表的路径按触发上界扣除保守概率质量，独立随机路径按已证质量合成。封闭替换候选可收紧原有产物的上界。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 触发上界为 1 的路径中，开放产物路径以及触发条件未确定的清空、替换和移除路径可以从参考求值中略过。保留的路径按原顺序计算，后续规则继续读取前序列表。当参考值为实际结果补充了有用的数值时，证据记录实际结果的不确定原因和略过的规则 ID。 [考古笔记概率呈现](loottable-functions-and-display.md)
 
-来源已核验的辅助方法在分派目标确定时共用指令和调用深度预算。列表复制保留元素引用，`ItemStack.copy` 开始跟踪独立栈。路径分叉隔离可变状态，返回时读取列表和元素的最终状态。空栈可参与后续列表长度判断，目录只收录非空产物。字面比较、前缀、正则与集合成员测试逐步拆分同一个已注册表域，分支复用已计算的分区。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
+来源已核验的辅助方法在分派目标确定时共用指令和调用深度预算。不透明迭代中的随机读取按运行时未知处理，回边用同一符号状态收敛，保留循环外的已证门槛和各个列表出口。世界域与表域分别缓存非空匹配分区和管理匹配预算。列表复制保留元素引用，`ItemStack.copy` 开始跟踪独立栈。路径分叉隔离可变状态，返回时读取列表和元素的最终状态。空栈可参与后续列表长度判断，目录只收录非空产物。字面比较、前缀、正则与集合成员测试逐步拆分同一个已注册表域，分支复用已计算的分区。 [通用编译器](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 解释中断后，保留已定位的表范围、参数、随机约束和其他已完成路径。入口的数据流能证明原列表只被读取、追加或返回时，残余路径保留相应的输入保留性。无法证明输入保留时，残余路径按可能改变列表传播。 [列表用途分析](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierOutputUsage.java)
 
@@ -179,7 +181,7 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追
 
 ## 6. 约束目录与按需请求链路
 
-[`SimulationConstraintCatalog`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java) 签发场景控件、基座工具和被引用附魔的等级范围，按完整输入校验模拟、缓存和辅助请求。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。
+[`SimulationConstraintCatalog`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java) 签发场景控件、基座工具和被引用附魔的等级范围，按完整输入校验模拟、缓存和辅助请求。「全部环境」「具体场景」与表签发的「自然生成环境」进入输入键。自然环境按声明约束同身份读取，并随注册域和每表内容失效。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。
 
 ```mermaid
 sequenceDiagram

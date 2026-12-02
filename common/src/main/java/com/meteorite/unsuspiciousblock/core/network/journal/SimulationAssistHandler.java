@@ -54,7 +54,7 @@ public final class SimulationAssistHandler {
                 try {
                     var params = new ScenarioParams(selected.luck(), selected.toolId(),
                             selected.toolEnchantments());
-                    var previous = catalog.resolve(selected.enabledConditions(), selected.disabledMods(), params);
+                    var previous = catalog.resolve(selected.enabledConditions(), selected.disabledMods(), params, selected.environment());
                     boolean validTarget = switch (request.target().kind()) {
                         case PLAYER_STATE -> request.target().value().isEmpty();
                         case ITEM ->
@@ -95,7 +95,9 @@ public final class SimulationAssistHandler {
                                             "screen.unsuspiciousblock.archaeology_journal.simulation.recommend.reason", reason));
                             }
                         } else {
-                            var probe = PlayerStateProbe.probe(player, catalog, previous.get());
+                            var live = ArchaeologyJournalServerCatalog.effectiveTables(player.server).table(table.id());
+                            var probe = PlayerStateProbe.probe(player, catalog, previous.get(), table.id(), table.type(),
+                                    live.getParamSet());
                             result = probe.input();
                             notes.addAll(probe.notes());
                         }
@@ -104,7 +106,7 @@ public final class SimulationAssistHandler {
                             var p = result.params();
                             response = new ScenarioSelection(generation.generation(), table.id(),
                                     selected.tableHash(), result.enabledConditions(), result.disabledMods(), p.luck(), p.toolId(),
-                                    p.toolEnchantments());
+                                    p.toolEnchantments(), result.environment());
                         }
                     } else {
                         Constants.LOG.warn("{} 辅助请求校验失败: table={}, resolved={}, validTarget={}",

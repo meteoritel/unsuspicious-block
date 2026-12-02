@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.network.payload;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.ResourceLocation;
@@ -21,7 +22,7 @@ public record ScenarioSelection(long generation,
                                 List<String> disabledMods,
                                 float luck,
                                 ResourceLocation toolId,
-                                Map<ResourceLocation, Integer> toolEnchantments) {
+                                Map<ResourceLocation, Integer> toolEnchantments, Environment environment) {
 
     public ScenarioSelection {
         enabledConditions = List.copyOf(enabledConditions);
@@ -42,6 +43,7 @@ public record ScenarioSelection(long generation,
         }
         buf.writeVarInt(payload.disabledMods().size());
         payload.disabledMods().forEach(buf::writeUtf);
+        buf.writeEnum(payload.environment());
         buf.writeFloat(payload.luck());
         buf.writeResourceLocation(payload.toolId());
         buf.writeVarInt(payload.toolEnchantments().size());
@@ -63,6 +65,7 @@ public record ScenarioSelection(long generation,
         int modCount = SimulationInputCodec.count(buf, ScenarioControls.MAX_MODS);
         List<String> disabledMods = new ArrayList<>(modCount);
         for (int i = 0; i < modCount; i++) disabledMods.add(buf.readUtf());
+        var environment = buf.readEnum(Environment.class);
         float luck = buf.readFloat();
         ResourceLocation toolId = buf.readResourceLocation();
         int enchantmentCount = SimulationInputCodec.count(buf, 256);
@@ -71,6 +74,6 @@ public record ScenarioSelection(long generation,
             toolEnchantments.put(buf.readResourceLocation(), buf.readVarInt());
         }
         return new ScenarioSelection(generation, tableId, tableHash, enabledConditions, disabledMods,
-                luck, toolId, toolEnchantments);
+                luck, toolId, toolEnchantments, environment);
     }
 }
