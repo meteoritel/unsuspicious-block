@@ -28,7 +28,7 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, long
                                         CatalogTableDto table) implements CustomPacketPayload {
 
     public static final Type<SyncScenarioResultPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v7"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v8"));
 
     @Override
     public @NotNull Type<SyncScenarioResultPayload> type() {

@@ -39,7 +39,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
     private static final int MAX_REGIONS = 128;
     private static final int MAX_SHAPES = 4096;
     record Read(Optional<EntityTarget> entity, boolean biome, boolean truncate, BlockPos offset) {}
-    private record Test(Read read, Set<ResourceLocation> matches) {}
+    record Test(Read read, Set<ResourceLocation> matches) {}
     private record GuardGroup(List<LootItemCondition> guards, List<Test> tests) {}
 
     record Plan(List<LootEnvironment> regions, Set<ResourceLocation> sensitiveTables, boolean complete) {}
@@ -281,7 +281,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         return Set.copyOf(sensitive);
     }
 
-    private static void applyPrior(LootTableContextPrior prior, Map<Read, Set<ResourceLocation>> target) {
+    static void applyPrior(LootTableContextPrior prior, Map<Read, Set<ResourceLocation>> target) {
         // 自然生成位置对箱子上下文和开启玩家在同一维度且零偏移原点一致，避免 API 读键差异把同一位置拆成自由域。
         List<Optional<EntityTarget>> entities = prior.entity().equals(Optional.of(EntityTarget.ATTACKER))
                 ? List.of(prior.entity())
@@ -308,26 +308,6 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         merged.addAll(first);
         merged.addAll(second);
         return List.copyOf(merged);
-    }
-
-    static boolean conflicts(List<ConditionOption> options, List<String> enabled, @Nullable LootTableContextPrior prior) {
-        var selected = Set.copyOf(enabled);
-        Map<Read, Set<ResourceLocation>> allowed = new LinkedHashMap<>();
-        if (prior != null) {
-            applyPrior(prior, allowed);
-        }
-        Map<Read, Set<ResourceLocation>> denied = new LinkedHashMap<>();
-        for (var option : options) {
-            if (!selected.contains(option.id()) || option.condition().source() == null) continue;
-            var constraints = facts(option.condition().source());
-            if (option.inverted() && constraints.size() != 1) continue;
-            for (var test : constraints) {
-                if (option.inverted()) denied.computeIfAbsent(test.read(), ignored -> new LinkedHashSet<>()).addAll(test.matches());
-                else allowed.merge(test.read(), test.matches(), (left, right) -> subset(left, right, true));
-            }
-        }
-        return allowed.entrySet().stream().anyMatch(entry ->
-                denied.getOrDefault(entry.getKey(), Set.of()).containsAll(entry.getValue()));
     }
 
     private LootEnvironment with(Read read, Set<ResourceLocation> domain) {
@@ -408,7 +388,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         }
     }
 
-    private static List<Test> facts(LootItemCondition condition) {
+    static List<Test> facts(LootItemCondition condition) {
         if (condition instanceof AnyOfCondition any) {
             Test first = null;
             var ids = new LinkedHashSet<ResourceLocation>();

@@ -15,7 +15,7 @@ public record JournalTransferPayload(Kind kind, long revision, long ticket,
     public static final int HEADER_BYTES = 96;
     public static final int PIECE_BYTES = MAX_PAYLOAD_BYTES - HEADER_BYTES;
     public static final Type<JournalTransferPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "journal_transfer_v8"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "journal_transfer_v9"));
     public static final StreamCodec<RegistryFriendlyByteBuf, JournalTransferPayload> STREAM_CODEC = StreamCodec.of(
             (buffer, payload) -> {
                 buffer.writeEnum(payload.kind());

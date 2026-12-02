@@ -1474,6 +1474,8 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.computation_only": "模组开关仅切换计算视角，不影响游戏内掉落",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.retained": "重新计入该模组即可恢复保留的选择",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.cycle": "点击切换假设状态（满足 / 不满足 / 未指定）",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.scope.location_conflict_short": "互斥",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.scope.location_conflict": "与当前地点条件互斥。取消冲突的勾选后可选择。",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.reset_default": "恢复默认",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.reset_default_hint": "恢复默认场景条件并重新计入全部模组",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.excluded_card": "已排除",

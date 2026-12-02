@@ -252,6 +252,9 @@ public final class ScenarioSession {
         if (dto.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
                 draft.input().params(), draft.input().environment()).isEmpty())
             return new CommitResult(false, text("failure.rejected_input"));
+        if (dto.options().locationConflict(Set.copyOf(draft.input().enabledConditions()), draft.input().disabledMods(),
+                draft.input().environment()))
+            return new CommitResult(false, text("scope.location_conflict"));
         var choice = new SimulationPreferenceStore.Selection(draft.input());
         if (!choice.equals(state.SELECTIONS.get(draft.table()))) {
             state.SELECTIONS.put(draft.table(), choice);
@@ -425,12 +428,12 @@ public final class ScenarioSession {
         if (current == null) {
             return;
         }
-        for (ConditionOption option : signedOptions(table).conditions()) {
+        var options = signedOptions(table);
+        for (ConditionOption option : options.conditions()) {
             if (!option.inverted() && option.id().equals(conditionId) && option.active(current.disabledMods())) {
-                Set<String> next = new LinkedHashSet<>(current.conditions());
-                option.cycle(next);
-                var environment = current.environment();
-                if (environment == Environment.ALL && option.location()) environment = Environment.SPECIFIC;
+                var next = options.cycleCondition(option, current.conditions(), current.disabledMods());
+                if (next == null) return;
+                var environment = option.location() ? Environment.SPECIFIC : current.environment();
                 applyDraft(draft(table, new SimulationInput(List.copyOf(next), current.disabledMods(), current.params(), environment)));
                 return;
             }

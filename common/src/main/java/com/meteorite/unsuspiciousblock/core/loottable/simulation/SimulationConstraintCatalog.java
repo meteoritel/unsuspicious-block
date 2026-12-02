@@ -29,7 +29,8 @@ public record SimulationConstraintCatalog(
         Map<ResourceLocation, LuckGate> childEntryLuckGates,
         Set<ResourceLocation> luckAffectedChildren,
         SimulationProfile baseProfile,
-        @Nullable LootTableContextPrior contextPrior) {
+        @Nullable LootTableContextPrior contextPrior,
+        ScenarioLocationConstraints locations) {
 
     public SimulationConstraintCatalog {
         childEntryLuckGates = childEntryLuckGates == null ? Map.of() : Map.copyOf(childEntryLuckGates);
@@ -68,7 +69,8 @@ public record SimulationConstraintCatalog(
         }
         return new SimulationConstraintCatalog(plan.controls(), plan.budgetExhausted(),
                 tools, toolSelectionAllowed, enchantmentMaxLevels,
-                childEntryLuckGates, luckAffectedChildren, baseProfile, contextPrior);
+                childEntryLuckGates, luckAffectedChildren, baseProfile, contextPrior,
+                ScenarioLocationConstraints.capture(plan.controls(), contextPrior));
     }
 
     /**
@@ -165,8 +167,7 @@ public record SimulationConstraintCatalog(
             }
         }
         return controls.resolve(enabledConditions, disabledMods, params)
-                .filter(input -> !LootEnvironment.conflicts(conditions(), input.enabledConditions(),
-                        environment == SimulationInput.Environment.NATURAL ? contextPrior : null))
+                .filter(input -> !locations.conflicts(controls, Set.copyOf(input.enabledConditions()), input.disabledMods(), environment))
                 .map(input -> new SimulationInput(input.enabledConditions(), input.disabledMods(), params, environment));
     }
 

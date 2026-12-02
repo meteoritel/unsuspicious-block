@@ -46,8 +46,19 @@ public final class ScenarioControlsView {
             return condition != null && ((Controlled) condition.condition().semantics()).explicit();
         }
 
+        /** 判断这行的下一步操作是否与当前地点选择互斥。 */
+        public boolean conflicts(SimulationOptions options, Collection<String> enabled, Collection<String> disabled,
+                                 Environment environment) {
+            if (condition == null) return options.modConflict(source, enabled, disabled, environment);
+            return active(disabled) && condition.location() && options.cycleCondition(condition, enabled, disabled) == null;
+        }
+
+        /** 返回分组的启用状态或条件真值，未指定的条件保留 {@code null}。 */
         public @Nullable Boolean outcome(Collection<String> enabled, Collection<String> disabled) {
-            return condition == null ? active(disabled) : condition.outcome(enabled);
+            if (condition == null) {
+                return active(disabled);
+            }
+            return condition.outcome(enabled);
         }
 
         /** 返回该行的状态图标；原表标题行无图标返回 {@code null}。 */
@@ -89,20 +100,26 @@ public final class ScenarioControlsView {
         }
 
         /** 场景文档行使用的分段着色标签（名称主色 + 语义状态短词）。 */
-        public Component styledLabel(Collection<String> enabled, Collection<String> disabled) {
-            MutableComponent result = title.copy().withStyle(style -> style.withColor(nameColor(enabled, disabled)));
-            Component badge = statusBadge(enabled, disabled);
+        public Component styledLabel(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
+            int nameColor = conflict ? UiTextScheme.PARCHMENT.hint() : nameColor(enabled, disabled);
+            MutableComponent result = title.copy().withStyle(style -> style.withColor(nameColor));
+            Component badge = conflict ? ScenarioSession.text("scope.location_conflict_short") : statusBadge(enabled, disabled);
             if (badge != null) {
+                int statusColor = conflict ? UiTextScheme.PARCHMENT.hint() : statusColor(enabled, disabled);
                 result.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
-                        .append(badge.copy().withStyle(style -> style.withColor(statusColor(enabled, disabled))));
+                        .append(badge.copy().withStyle(style -> style.withColor(statusColor)));
             }
             return result;
         }
 
-        public List<Component> tooltip(Collection<String> enabled, Collection<String> disabled) {
+        public List<Component> tooltip(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
             if (condition == null) {
                 if (base()) return List.of();
                 boolean included = active(disabled);
+                if (conflict) {
+                    return List.of(title.copy().withStyle(TooltipBuilder.TITLE),
+                            ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.HINT));
+                }
                 return List.of(
                         title.copy().withStyle(TooltipBuilder.TITLE),
                         ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
@@ -113,7 +130,9 @@ public final class ScenarioControlsView {
             boolean isActive = active(disabled);
             Boolean value = outcome(enabled, disabled);
             List<Component> lines = new ArrayList<>(ScenarioLabel.conditionTooltipLines(condition, value, explicit()));
-            if (!isActive) {
+            if (conflict) {
+                lines.add(ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.HINT));
+            } else if (!isActive) {
                 lines.add(ScenarioSession.text("scope.retained").copy().withStyle(TooltipBuilder.HINT));
             } else if (explicit()) {
                 lines.add(ScenarioSession.text("scope.cycle").copy().withStyle(TooltipBuilder.HINT));

@@ -166,11 +166,14 @@ final class ScenarioPageBuilder {
                 case SPECIFIC -> "environment.specific";
                 case NATURAL -> "environment.natural";
             });
-            var tip = environment == Environment.NATURAL ? List.<Component>of(text("environment.natural_hint")) : List.<Component>of();
-            UiAction action = selected ? null : () -> selectEnvironment.accept(environment);
+            boolean conflict = environment == Environment.NATURAL
+                    && options.locationConflict(enabledSet, disabled, environment);
+            var tip = environment == Environment.NATURAL
+                    ? List.<Component>of(text(conflict ? "scope.location_conflict" : "environment.natural_hint")) : List.<Component>of();
+            UiAction action = selected || conflict ? null : () -> selectEnvironment.accept(environment);
             content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(UiAtlas.icon(selected ? UiAtlas.Icon.ENABLED : UiAtlas.Icon.DISABLED), tip, null, action),
-                    label, UiTextScheme.PARCHMENT.body(), List.of(), tip, null, action));
+                    label, conflict ? UiTextScheme.PARCHMENT.hint() : UiTextScheme.PARCHMENT.body(), List.of(), tip, null, action));
         }
         content.add(new UiNode.Gap(6));
 
@@ -198,14 +201,16 @@ final class ScenarioPageBuilder {
                 firstMod = false;
             }
             boolean active = row.active(disabled);
-            UiAtlas.Icon rowIcon = row.icon(choice.conditions(), disabled);
-            var tip = row.tooltip(choice.conditions(), disabled);
-            UiAction action = row.condition() == null ? () -> toggleMod.accept(row.source())
+            boolean conflict = row.conflicts(options, choice.conditions(), disabled, choice.environment());
+            UiAtlas.Icon rowIcon = conflict ? UiAtlas.Icon.DISABLED : row.icon(choice.conditions(), disabled);
+            var tip = row.tooltip(choice.conditions(), disabled, conflict);
+            UiAction action = conflict ? null : row.condition() == null ? () -> toggleMod.accept(row.source())
                     : active ? () -> toggleCondition.accept(row.condition().id()) : null;
             content.add(new UiNode.Row(row.condition() == null ? 6 : 12, UiNode.NO_PARENT,
                     rowIcon == null ? null : new UiNode.InlineIcon(UiAtlas.icon(rowIcon), tip, null, action),
-                    row.styledLabel(choice.conditions(), disabled),
-                    row.nameColor(choice.conditions(), disabled), List.of(), tip, null, action));
+                    row.styledLabel(choice.conditions(), disabled, conflict),
+                    conflict ? UiTextScheme.PARCHMENT.hint() : row.nameColor(choice.conditions(), disabled),
+                    List.of(), tip, null, action));
         }
         if (!rows.isEmpty()) content.add(new UiNode.Gap(6));
 

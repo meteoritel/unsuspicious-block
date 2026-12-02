@@ -1,16 +1,22 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioLocationConstraints;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 每表一次下发的模拟约束：可勾选原子条件清单、工具基座、附魔上限与抽样档位。
@@ -21,7 +27,7 @@ public record SimulationOptions(long generation,
                                 Map<ResourceLocation, Integer> enchantments,
                                 boolean budgetExhausted,
                                 boolean toolSelectionAllowed,
-                                boolean naturalEnvironment) {
+                                ScenarioLocationConstraints locations) {
     public SimulationOptions {
         tools = List.copyOf(tools);
         enchantments = Map.copyOf(enchantments);
@@ -35,7 +41,44 @@ public record SimulationOptions(long generation,
                 catalog.tools(),
                 catalog.enchantmentMaxLevels(),
                 catalog.scenarioBudgetExhausted(),
-                catalog.toolSelectionAllowed(), catalog.contextPrior() != null);
+                catalog.toolSelectionAllowed(), catalog.locations());
+    }
+
+    /** 返回该表是否签发了自然生成环境。 */
+    public boolean naturalEnvironment() {
+        return locations.naturalEnvironment();
+    }
+
+    /** 检查当前参与计算的地点选择是否互斥。 */
+    public boolean locationConflict(Collection<String> enabled, Collection<String> disabled, Environment environment) {
+        return locations.conflicts(controls, enabled, disabled, environment);
+    }
+
+    /**
+     * 返回地点条件进入具体场景后的下一组勾选。未选条件发生冲突时返回 {@code null}，
+     * 已选条件的下一状态冲突时可直接撤销该条件。
+     */
+    public @Nullable Set<String> cycleCondition(ConditionOption option, Collection<String> enabled,
+                                                 Collection<String> disabled) {
+        Set<String> next = new LinkedHashSet<>(enabled);
+        option.cycle(next);
+        if (!option.location() || enabled.containsAll(next)
+                || !locationConflict(next, disabled, Environment.SPECIFIC)) return next;
+
+        String negative = ConditionOption.negativeId(option.id());
+        if (!enabled.contains(option.id()) && !enabled.contains(negative)) return null;
+        next.remove(option.id());
+        next.remove(negative);
+        return next;
+    }
+
+    /** 判断重新计入模组后，保留的勾选是否会造成地点冲突。 */
+    public boolean modConflict(String mod, Collection<String> enabled, Collection<String> disabled,
+                               Environment environment) {
+        if (!disabled.contains(mod)) return false;
+        var included = new LinkedHashSet<>(disabled);
+        included.remove(mod);
+        return locationConflict(enabled, included, environment);
     }
 
     /** 返回此表签发的条件。 */
@@ -46,13 +89,13 @@ public record SimulationOptions(long generation,
     /** 校验本地选择并裁剪停用条件，生成用于传输的有效输入。 */
     public Optional<SimulationInput> resolve(List<String> enabled, List<String> disabledMods, ScenarioParams params) {
         return resolve(enabled, disabledMods, params, enabled.isEmpty()
-                ? SimulationInput.Environment.ALL : SimulationInput.Environment.SPECIFIC);
+                ? Environment.ALL : Environment.SPECIFIC);
     }
 
     /** 保留本次选择的明示环境口径。 */
     public Optional<SimulationInput> resolve(List<String> enabled, List<String> disabledMods, ScenarioParams params,
-                                             SimulationInput.Environment environment) {
-        if (environment == SimulationInput.Environment.NATURAL && !naturalEnvironment) return Optional.empty();
+                                             Environment environment) {
+        if (environment == Environment.NATURAL && !naturalEnvironment()) return Optional.empty();
         if (tools.stream().noneMatch(tool -> tool.id().equals(params.toolId()))
                 || params.toolEnchantments().entrySet().stream()
                 .anyMatch(entry -> entry.getValue() > enchantments.getOrDefault(entry.getKey(), -1))) return Optional.empty();
