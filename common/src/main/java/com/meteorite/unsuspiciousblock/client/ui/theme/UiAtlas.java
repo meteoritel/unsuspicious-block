@@ -175,6 +175,41 @@ public final class UiAtlas {
     public static final UiIcon LUCK_ICON = sprite(20, 96, ICON_SIZE, ICON_SIZE);
 
     /**
+     * 三态场景条件「不限」状态 10×10 图标（羊皮纸方框 + 暖褐横杠）。
+     */
+    public static final UiIcon TRISTATE_UNSET = sprite(0, 112, ICON_SIZE, ICON_SIZE);
+
+    /**
+     * 三态场景条件「不满足」状态 10×10 图标（羊皮纸方框 + 朱红叉），与互斥锁定区分。
+     */
+    public static final UiIcon TRISTATE_FALSE = sprite(10, 112, ICON_SIZE, ICON_SIZE);
+
+    /**
+     * 模组联动开关「已计入」状态 10×10 拨动图标。
+     */
+    public static final UiIcon TOGGLE_ON = sprite(20, 112, ICON_SIZE, ICON_SIZE);
+
+    /**
+     * 模组联动开关「已排除」状态 10×10 拨动图标。
+     */
+    public static final UiIcon TOGGLE_OFF = sprite(30, 112, ICON_SIZE, ICON_SIZE);
+
+    /**
+     * 环境范围单选「已选中」10×10 圆点图标。
+     */
+    public static final UiIcon RADIO_SELECTED = sprite(40, 112, ICON_SIZE, ICON_SIZE);
+
+    /**
+     * 环境范围单选「未选中」10×10 圆环图标。
+     */
+    public static final UiIcon RADIO_UNSELECTED = sprite(50, 112, ICON_SIZE, ICON_SIZE);
+
+    /**
+     * 场景分支「随机触发」状态 10×10 骰子图标。
+     */
+    public static final UiIcon CHANCE_DICE = sprite(60, 112, ICON_SIZE, ICON_SIZE);
+
+    /**
      * 猫之恩惠 HUD 专用可染色中性猫爪图标（16×16）。
      */
     public static final UiIcon CAT_FAVOR_HUD = sprite(196, 0, 16, 16);

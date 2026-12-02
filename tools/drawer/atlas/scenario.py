@@ -274,5 +274,90 @@ def apply(atlas: AtlasBuilder) -> None:
         'SECTION_PILL_BLOCKED', 44, 96, 12, 12,
         lambda c: _paint_pill_card(c, border='#C68C73', fill='#F7E7DE', highlight='#FFF8F4', shadow='#E5C8B9'),
     )
+    # —— 场景交互状态统一 10x10 图标家族（置于空闲底行 y = 112） ——
+    atlas.place_ascii('TRISTATE_UNSET', 0, 112, (
+        '..........',
+        '.IIIIIIII.',
+        '.ITTTTTTI.',
+        '.ITTTTTTI.',
+        '.ITLLLLTI.',
+        '.ITLLLLTI.',
+        '.ITTTTTTI.',
+        '.ITTTTTTI.',
+        '.IIIIIIII.',
+        '..........',
+    ), UI_PALETTE, expected_size=(10, 10))
+    atlas.place_ascii('TRISTATE_FALSE', 10, 112, (
+        '..........',
+        '.IIIIIIII.',
+        '.ITTTTTTI.',
+        '.ITrTTrTI.',
+        '.ITTRRTTI.',
+        '.ITTRRTTI.',
+        '.ITrTTrTI.',
+        '.ITTTTTTI.',
+        '.IIIIIIII.',
+        '..........',
+    ), UI_PALETTE, expected_size=(10, 10))
+    atlas.place_ascii('TOGGLE_ON', 20, 112, (
+        '..........',
+        '..........',
+        '.eeeeeeee.',
+        'ehEEEeKKKe',
+        'eEEEEeKTTe',
+        'eEEEEeKTTe',
+        'eEEEEeTTCe',
+        '.eeeeeeee.',
+        '..........',
+        '..........',
+    ), UI_PALETTE, expected_size=(10, 10))
+    atlas.place_ascii('TOGGLE_OFF', 30, 112, (
+        '..........',
+        '..........',
+        '.IIIIIIII.',
+        'ITTTILLLLI',
+        'ITTCILLLLI',
+        'ITTCILLLLI',
+        'ICCCILLLLI',
+        '.IIIIIIII.',
+        '..........',
+        '..........',
+    ), UI_PALETTE, expected_size=(10, 10))
+    atlas.place_ascii('RADIO_SELECTED', 40, 112, (
+        '..........',
+        '...IIII...',
+        '..ITTTTI..',
+        '.ITTeeTTI.',
+        '.ITeEEeTI.',
+        '.ITeEEeTI.',
+        '.ITTeeTTI.',
+        '..ITTTTI..',
+        '...IIII...',
+        '..........',
+    ), UI_PALETTE, expected_size=(10, 10))
+    atlas.place_ascii('RADIO_UNSELECTED', 50, 112, (
+        '..........',
+        '...IIII...',
+        '..ITTTTI..',
+        '.ITTTTTTI.',
+        '.ITTTTTTI.',
+        '.ITTTTTTI.',
+        '.ITTTTTTI.',
+        '..ITTTTI..',
+        '...IIII...',
+        '..........',
+    ), UI_PALETTE, expected_size=(10, 10))
+    atlas.place_ascii('CHANCE_DICE', 60, 112, (
+        '..........',
+        '..gggggg..',
+        '.gKYYYYGg.',
+        '.gYIGGIYg.',
+        '.gYGGGGYg.',
+        '.gYGGGGYg.',
+        '.gYIGGIYg.',
+        '.gGGGGGGg.',
+        '..gggggg..',
+        '..........',
+    ), UI_PALETTE, expected_size=(10, 10))
 if __name__ == '__main__':
     raise SystemExit(run_source_preview('scenario', apply, bg='#F3E7C8'))

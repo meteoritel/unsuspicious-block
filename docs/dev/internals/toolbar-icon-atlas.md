@@ -96,7 +96,9 @@
   - `UNKNOWN_ITEM`：`16 x 16` 位于 `(180, 0)`，供未发现物品卡片与场景未解锁分支共用。
   - `CAT_FAVOR_HUD`：`16 x 16` 中性白灰可染色猫爪位于 `(196, 0)`，供 [`CatFavorHud`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/hud/CatFavorHud.java) 按阶段色调制绘制（状态效果图标仍保留独立 `textures/mob_effect/cat_favor.png`）。
   - `EXTERNAL_GITHUB` / `EXTERNAL_CURSEFORGE` / `EXTERNAL_MODRINTH`：`16 x 16` 依次位于 `(128, 18)`、`(144, 18)`、`(160, 18)`。
-  - 场景页专用扩展图标（`10 x 10`，置于空闲底行 `y = 96`）：`SYNC_PLAYER` `(0, 96)`（同步玩家自身状态）、`STATUS_BLOCKED` `(10, 96)`（只读条件/门槛未满足标记）、`LUCK_ICON` `(20, 96)`（顶栏幸运读数图标）。
+  - 场景页专用扩展图标（`10 x 10`）：
+    - `y = 96`：`SYNC_PLAYER` `(0, 96)`（同步玩家自身状态）、`STATUS_BLOCKED` `(10, 96)`（只读条件/门槛/分支未满足标记）、`LUCK_ICON` `(20, 96)`（顶栏幸运读数图标）；
+    - `y = 112`：`TRISTATE_UNSET` `(0, 112)`（三态条件「不限」）、`TRISTATE_FALSE` `(10, 112)`（三态条件「不满足」）、`TOGGLE_ON` `(20, 112)` / `TOGGLE_OFF` `(30, 112)`（模组联动拨动开关）、`RADIO_SELECTED` `(40, 112)` / `RADIO_UNSELECTED` `(50, 112)`（环境范围单选圆点）、`CHANCE_DICE` `(60, 112)`（随机触发分支骰子）。
   - Toast 铭牌皮肤与展台槽（置于底行 `y = 96`）：`TOAST_FRAME_BRONZE` / `TOAST_FRAME_GOLD` / `TOAST_FRAME_CRIMSON`（`16 x 16`, `corner = 5`，依次位于 `(64 / 80 / 96, 96)`）、`TOAST_ICON_SOCKET` / `TOAST_ICON_SOCKET_GOLD`（`16 x 16`, `corner = 4`，位于 `(112 / 128, 96)`）、`TOAST_COUNT_PILL`（`12 x 12`, `corner = 3`，位于 `(144, 96)`）。
 - **Zone 3（控件组合精灵）**：
   - `pageArrow`：上一页 `(0, 52 / 65 / 78)`、下一页 `(23, 52 / 65 / 78)`，规格 `23 x 13`。
