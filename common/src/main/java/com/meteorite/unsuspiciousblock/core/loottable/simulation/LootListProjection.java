@@ -86,6 +86,7 @@ final class LootListProjection {
             for (var path : modifier.paths()) {
                 openItems |= path.operation() == LootModifierRule.Operation.UNKNOWN_APPEND;
                 if (path.inlineSource() != null) affectedGroups.add(path.inlineSource());
+                affectedItems.addAll(path.possibleItems());
                 for (ItemStack item : path.items()) {
                     if (!item.isEmpty()) affectedItems.add(item.getItem());
                 }

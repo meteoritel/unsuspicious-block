@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
@@ -10,6 +11,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Candidate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Path;
@@ -35,6 +37,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
@@ -49,6 +52,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -67,11 +71,12 @@ final class NeoForgeLootRuleDeclarations {
     private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
     private final MinecraftServer server;
     private final Map<ResourceLocation, Patch> patches;
+    private final Map<ResourceLocation, List<Candidate>> candidateBindings = new HashMap<>();
 
     NeoForgeLootRuleDeclarations(MinecraftServer server) {
         this.server = server;
         this.patches = RuleDataPacks.load(server.getResourceManager(), "loot_modifier_rules",
-                "target_modifier", true, NeoForgeLootRuleDeclarations::parse);
+                "target_modifier", true, Set.of(1, 2), NeoForgeLootRuleDeclarations::parse);
     }
 
     LootModifierRule complete(LootModifierRule compiled, IGlobalLootModifier modifier) {
@@ -88,13 +93,23 @@ final class NeoForgeLootRuleDeclarations {
             if (!patch.type().equals(ResourceLocation.parse(string(encoded, "type")))) {
                 throw new IllegalArgumentException("Codec 类型与声明不符");
             }
-            if (!(modifier instanceof LootModifier)
-                    || modifier.getClass().getMethod("apply", ObjectArrayList.class, LootContext.class)
-                            .getDeclaringClass() != LootModifier.class) {
-                throw new IllegalArgumentException("需要沿用 LootModifier 的外层条件");
+            var completed = compiled;
+            if (!patch.branches().isEmpty()) {
+                if (modifier instanceof LootModifier && modifier.getClass()
+                        .getMethod("apply", ObjectArrayList.class, LootContext.class).getDeclaringClass() == LootModifier.class) {
+                    var declared = bindPaths(id, patch, encoded);
+                    completed = completeRegions(compiled, declared, patch.descriptionsOnly(), ops);
+                } else {
+                    reportBinding(patch.file(), "branches", "执行分支需要沿用 LootModifier 的外层条件");
+                }
             }
-            var declared = bindPaths(id, patch, encoded);
-            return completeRegions(compiled, declared, patch.descriptionsOnly(), ops);
+            var entries = patch.candidates();
+            if (entries == null) return completed;
+            var bound = candidateBindings.computeIfAbsent(id, key -> readCandidates(patch.file(), entries, ops));
+            if (bound.isEmpty()) return completed;
+            var candidates = new ArrayList<>(completed.candidates());
+            candidates.addAll(bound);
+            return new LootModifierRule(id, completed.conditions(), completed.paths(), completed.analysis(), candidates);
         } catch (ReflectiveOperationException | RuntimeException failure) {
             String reason = id + "|" + failure.getClass().getSimpleName() + "|" + failure.getMessage();
             if (REPORTED.add(reason)) {
@@ -128,7 +143,8 @@ final class NeoForgeLootRuleDeclarations {
             }
             result.addAll(remaining);
         }
-        return amended ? new LootModifierRule(compiled.id(), compiled.conditions(), result, "bytecode + declarative") : compiled;
+        return amended ? new LootModifierRule(compiled.id(), compiled.conditions(), result, "bytecode + declarative",
+                compiled.candidates()) : compiled;
     }
 
     private static @Nullable Path intersect(Path region, Path declared, Collection<ResourceLocation> tables,
@@ -184,7 +200,7 @@ final class NeoForgeLootRuleDeclarations {
     }
 
     private static LootItemCondition invert(LootItemCondition guard) {
-        return guard instanceof InvertedLootItemCondition inverted ? inverted.term() : new InvertedLootItemCondition(guard);
+        return guard instanceof InvertedLootItemCondition(var term) ? term : new InvertedLootItemCondition(guard);
     }
 
     private static boolean inScope(Path path, ResourceLocation table) {
@@ -194,7 +210,7 @@ final class NeoForgeLootRuleDeclarations {
     private static Path restrict(Path path, List<TableTest> tables, List<LootItemCondition> conditions,
                                  List<ParameterTest> parameters) {
         return new Path(path.tests(), conditions, path.operation(), path.chance(), path.items(), path.removedItem(),
-                parameters, tables, path.trigger(), path.notes(), path.draws());
+                parameters, tables, path.trigger(), path.notes(), path.draws(), path.possibleItems());
     }
 
     private static Path completePath(Path proved, Path declared, boolean descriptionsOnly) {
@@ -203,7 +219,7 @@ final class NeoForgeLootRuleDeclarations {
             case UNKNOWN_APPEND -> declared.operation() == Operation.APPEND_CANDIDATES || declared.operation() == Operation.UNKNOWN_APPEND;
             case UNKNOWN_REPLACE -> declared.operation() == Operation.REPLACE_CANDIDATES || declared.operation() == Operation.UNKNOWN_REPLACE;
             default -> false;
-        } && proved.items().isEmpty() && !declared.items().isEmpty();
+        } && proved.items().isEmpty() && proved.possibleItems().isEmpty() && !declared.items().isEmpty();
         if (!descriptionsOnly && (canSupplyEffect || canSupplyItems)) {
             double chance = Math.min(proved.chance(), declared.chance());
             Trigger trigger = chance < 1 ? Trigger.UPPER_BOUND : Trigger.WORLD_FACT;
@@ -224,7 +240,7 @@ final class NeoForgeLootRuleDeclarations {
         if (conditions.size() == proved.notes().conditions().size()) return proved;
         return new Path(proved.tests(), proved.conditions(), proved.operation(), proved.chance(), proved.items(),
                 proved.removedItem(), proved.parameters(), proved.tables(), proved.trigger(),
-                new PathNotes(proved.notes().countsForCompletion(), conditions), proved.draws());
+                new PathNotes(proved.notes().countsForCompletion(), conditions), proved.draws(), proved.possibleItems());
     }
 
     private List<Path> bindPaths(ResourceLocation id, Patch patch, JsonObject encoded) {
@@ -241,7 +257,7 @@ final class NeoForgeLootRuleDeclarations {
             try {
                 target = bindTable(branch, encoded);
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                reportBinding(id, branch, failure);
+                reportBinding(patch.file(), branch.id(), failure.getMessage());
                 break;
             }
 
@@ -249,7 +265,7 @@ final class NeoForgeLootRuleDeclarations {
             try {
                 location = branch.structures() == null ? null : location(branch.structures().resolve(encoded));
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                reportBinding(id, branch, failure);
+                reportBinding(patch.file(), branch.id(), failure.getMessage());
                 claims.add(new Claim(target, null));
                 continue;
             }
@@ -265,7 +281,7 @@ final class NeoForgeLootRuleDeclarations {
             try {
                 effect = bindEffect(id, branch, encoded);
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                reportBinding(id, branch, failure);
+                reportBinding(patch.file(), branch.id(), failure.getMessage());
                 continue;
             }
             if (effect.chance() == 0 || branch.items() instanceof CodecItems && effect.items().isEmpty()) continue;
@@ -350,13 +366,6 @@ final class NeoForgeLootRuleDeclarations {
         }
     }
 
-    private static void reportBinding(ResourceLocation id, Branch branch, RuntimeException failure) {
-        String diagnostic = id + "|" + branch.id() + "|" + failure.getMessage();
-        if (REPORTED.add(diagnostic)) {
-            Constants.LOG.warn("{}GLM 声明绑定失败 {} / {}：{}", Constants.LOG_TAG, id, branch.id(), failure.getMessage());
-        }
-    }
-
     private static Path path(Scope scope, Operation operation, BoundEffect effect, List<ParameterTest> parameters) {
         return new Path(List.of(), scope.conditions(), operation, effect.chance(), effect.items(), null, null,
                 parameters, scope.tables(), effect.trigger(), effect.notes());
@@ -382,17 +391,24 @@ final class NeoForgeLootRuleDeclarations {
         return LoadedLootLocation.structurePieceCondition(HolderSet.direct(List.copyOf(structures)));
     }
 
-    private static Patch parse(JsonObject json) {
+    private static Patch parse(ResourceLocation file, JsonObject json) {
         var type = ResourceLocation.parse(string(json, "target_modifier_type"));
         String version = json.has("mod_version") ? string(json, "mod_version") : null;
         boolean descriptionsOnly = flag(json, "descriptions_only", false);
         var entries = json.getAsJsonArray("branches");
-        if (entries == null || entries.isEmpty() || entries.size() > MAX_BRANCHES) {
+        var candidates = json.getAsJsonArray("candidates");
+        int schema = json.get("schema_version").getAsInt();
+        if (schema == 1 && candidates != null) throw new IllegalArgumentException("候选记录需要 schema_version 2");
+        if (entries == null && candidates == null || entries != null && entries.size() > MAX_BRANCHES
+                || entries != null && entries.isEmpty() && candidates == null) {
             throw new IllegalArgumentException("分支数量越界");
+        }
+        if (candidates != null && (candidates.isEmpty() || candidates.size() > MAX_PATHS)) {
+            throw new IllegalArgumentException("候选记录数量越界");
         }
         List<Branch> branches = new ArrayList<>();
         Set<String> branchIds = new LinkedHashSet<>();
-        for (var entry : entries) {
+        for (var entry : entries == null ? List.<JsonElement>of() : entries.asList()) {
             var branch = entry.getAsJsonObject();
             String id = string(branch, "id");
             if (!KEY.matcher(id).matches() || !branchIds.add(id)) throw new IllegalArgumentException("无效或重复分支 ID");
@@ -431,8 +447,89 @@ final class NeoForgeLootRuleDeclarations {
                     flag(branch, "counts_for_completion", true),
                     List.copyOf(world)));
         }
-        return new Patch(type, version, descriptionsOnly, flag(json, "requires_origin", false),
-                flag(json, "requires_player", false), List.copyOf(branches));
+        return new Patch(file, type, version, descriptionsOnly, flag(json, "requires_origin", false),
+                flag(json, "requires_player", false), List.copyOf(branches), candidates);
+    }
+
+    private List<Candidate> readCandidates(ResourceLocation file, JsonArray entries, DynamicOps<JsonElement> ops) {
+        var tables = Set.copyOf(server.reloadableRegistries().getKeys(Registries.LOOT_TABLE));
+        var result = new ArrayList<Candidate>();
+        Set<String> usedIds = new LinkedHashSet<>();
+        for (int index = 0; index < entries.size(); index++) {
+            String name = "[" + index + "]";
+            try {
+                var entry = entries.get(index).getAsJsonObject();
+                name = string(entry, "id");
+                if (!KEY.matcher(name).matches() || !usedIds.add(name)) throw new IllegalArgumentException("无效或重复候选 ID");
+                result.add(bindCandidate(entry, tables, ops));
+            } catch (IllegalArgumentException | IllegalStateException failure) {
+                reportBinding(file, name, failure.getMessage());
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static Candidate bindCandidate(JsonObject entry, Set<ResourceLocation> liveTables, DynamicOps<JsonElement> ops) {
+        if (!(entry.get("tables") instanceof JsonObject scope) || scope.size() != 1) {
+            throw new IllegalArgumentException("需要一种候选表范围");
+        }
+        Set<ResourceLocation> tables = new LinkedHashSet<>();
+        if (scope.has("ids")) {
+            var ids = ids(entries(scope, "ids"));
+            for (var id : ids) {
+                if (!liveTables.contains(id)) throw new IllegalArgumentException("未知战利品表 " + id);
+                tables.add(id);
+            }
+        } else {
+            String rawPrefix = string(scope, "prefix");
+            if (!rawPrefix.contains(":")) throw new IllegalArgumentException("表前缀需要命名空间");
+            var prefix = resourceId(rawPrefix);
+            liveTables.stream().filter(id -> id.getNamespace().equals(prefix.getNamespace())
+                    && id.getPath().startsWith(prefix.getPath())).forEach(tables::add);
+        }
+        if (tables.isEmpty()) throw new IllegalArgumentException("范围未命中战利品表");
+
+        Set<ResourceLocation> items = new LinkedHashSet<>();
+        for (var value : entries(entry, "items")) {
+            if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+                throw new IllegalArgumentException("候选物品应为注册 ID 或物品标签");
+            }
+            String raw = value.getAsString();
+            if (raw.startsWith("#")) {
+                var tag = TagKey.create(Registries.ITEM, resourceId(raw.substring(1)));
+                var members = BuiltInRegistries.ITEM.getTag(tag)
+                        .orElseThrow(() -> new IllegalArgumentException("未知物品标签 " + raw));
+                for (var holder : members) {
+                    if (holder.value() == Items.AIR) continue;
+                    items.add(BuiltInRegistries.ITEM.getKey(holder.value()));
+                    if (items.size() > MAX_IDS) throw new IllegalArgumentException("候选物品展开超限");
+                }
+            } else {
+                var id = resourceId(raw);
+                if (BuiltInRegistries.ITEM.get(id) == Items.AIR) {
+                    throw new IllegalArgumentException("无效候选物品 " + id);
+                }
+                items.add(id);
+            }
+            if (items.size() > MAX_IDS) throw new IllegalArgumentException("候选物品展开超限");
+        }
+        if (items.isEmpty()) throw new IllegalArgumentException("候选物品为空");
+        List<LootItemCondition> conditions = new ArrayList<>();
+        if (entry.has("conditions")) {
+            for (var condition : entries(entry, "conditions")) {
+                var parsed = LootItemCondition.DIRECT_CODEC.parse(ops, condition).getOrThrow(IllegalArgumentException::new);
+                if (!(parsed instanceof LocationCheck)) throw new IllegalArgumentException("候选条件需要 location_check");
+                conditions.add(parsed);
+            }
+        }
+        return new Candidate(tables, items.stream().sorted().toList(), conditions, flag(entry, "counts_for_completion", false));
+    }
+
+    private static List<JsonElement> entries(JsonObject object, String key) {
+        if (!(object.get(key) instanceof JsonArray values) || values.isEmpty() || values.size() > MAX_IDS) {
+            throw new IllegalArgumentException("缺少列表或列表超限 " + key);
+        }
+        return values.asList();
     }
 
     private static TableBinding tables(@Nullable JsonObject tables, boolean descriptionsOnly) {
@@ -490,9 +587,21 @@ final class NeoForgeLootRuleDeclarations {
             if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
                 throw new IllegalArgumentException("Codec 列表元素应为注册 ID");
             }
-            ids.add(ResourceLocation.parse(value.getAsString()));
+            ids.add(resourceId(value.getAsString()));
         }
         return ids;
+    }
+
+    private static ResourceLocation resourceId(String value) {
+        var id = ResourceLocation.tryParse(value);
+        if (id == null) throw new IllegalArgumentException("无效的资源 ID " + value);
+        return id;
+    }
+
+    private static void reportBinding(ResourceLocation file, String record, String reason) {
+        if (REPORTED.add(file + "|" + record + "|" + reason)) {
+            Constants.LOG.warn("{}GLM 声明绑定失败 {} / {}：{}", Constants.LOG_TAG, file, record, reason);
+        }
     }
 
     private static double fraction(JsonElement value) {
@@ -504,8 +613,8 @@ final class NeoForgeLootRuleDeclarations {
         return fraction;
     }
 
-    private record Patch(ResourceLocation type, @Nullable String version, boolean descriptionsOnly,
-                         boolean requiresOrigin, boolean requiresPlayer, List<Branch> branches) {}
+    private record Patch(ResourceLocation file, ResourceLocation type, @Nullable String version, boolean descriptionsOnly,
+                         boolean requiresOrigin, boolean requiresPlayer, List<Branch> branches, @Nullable JsonArray candidates) {}
     private record Branch(String id, TableBinding tables, BranchOperation operation, @Nullable ItemBinding items, @Nullable StructureBinding structures,
                           @Nullable CodecPath upperBound, @Nullable CodecPath seedThreshold, boolean counts, List<Text> world) {}
     private record StructureBinding(CodecPath path, @Nullable List<JsonElement> fallback) {

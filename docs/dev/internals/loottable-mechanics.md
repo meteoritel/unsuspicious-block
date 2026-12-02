@@ -45,17 +45,17 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 
 | `SignatureType` | 语义 | 构造场景 |
 |---|---|---|
-| `PLAIN` | 纯物品身份，忽略组件差异 | 无特殊组件的普通物品，或含实例态排除组件的物品 |
+| `PLAIN` | 纯物品身份，忽略组件差异 | 普通物品、命中物品级身份标签的物品，或含实例态排除组件的物品 |
 | `COMPONENT_EXACT` | 严格组件匹配 | 含非排除 `DataComponentPatch` 的物品（`data` 存组件 JSON） |
 | `ENCHANTED_APPROX` | 附魔近似归类 | 带附魔的物品与附魔书（避免海量附魔组合引起条目爆炸） |
 | `ENCHANTED_RANDOM` / `ENCHANTED_LEVEL` | 历史附魔签名兼容值 | 读取旧数据时自动折叠为 `ENCHANTED_APPROX` |
 | `APPROX_ITEM_ONLY` | 异常回退签名 | 组件编码失败等边界情况 |
 
-### 2.1 实例态组件排除
+### 2.1 物品级身份与实例态组件
 
-配置 `LootTrackingSettings.signatureExclusions()`（默认包含 `relics:data`）声明的组件会在每次实例生成或读取时随机物化（例如 Relics 在 `verifyComponentsAfterLoad` 中随机写回品质），不属于战利品表静态定义。命中此类组件的物品在签名派生时统一退化为 `PLAIN`：
+[`LootSignaturePolicy`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/signature/LootSignaturePolicy.java) 冻结当前资源代的物品级身份名单与排除组件。命中物品身份标签的所有签名归并到 `PLAIN`。目录、概率观测和进度共用这一规则，客户端从目录事务读取有效名单，历史进度在读取时汇总。 [物品身份标签的写法](../../api/loot-rule-declarations.md#合并物品签名)
 
-- **退化为 `PLAIN` 而非“剔除后编码 `COMPONENT_EXACT`”**：精确匹配哈希与组件比对读取未剔除的原始 `ItemStack`，双侧不对称会导致永远匹配失败。退化为 `PLAIN` 后仅比对物品 ID，并与静态路径保持同键合并，代价是不区分随机实例品质。
+`signature_excluded_components` 对组件补丁生效。命中排除项时沿用物品级签名，例如 Relics 为新栈生成品质时写入的 `relics:data`。匹配器按物品 ID 识别 `PLAIN`，使有实例组件的实际栈与目录候选一致。
 
 ### 2.2 稳定存储键与附魔判定
 

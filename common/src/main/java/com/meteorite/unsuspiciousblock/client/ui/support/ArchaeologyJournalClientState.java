@@ -14,7 +14,7 @@ import java.io.IOException;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -63,7 +63,7 @@ public final class ArchaeologyJournalClientState {
         private Map<ResourceLocation, TableDefinition> serverCatalog = Collections.emptyMap();
         private CatalogStructure catalogStructure = CatalogStructure.empty();
         private Map<ResourceLocation, Set<ResourceLocation>> foldedItems = Map.of();
-        private SignatureExcludedComponents exclusions = SignatureExcludedComponents.EMPTY;
+        private LootSignaturePolicy exclusions = LootSignaturePolicy.EMPTY;
         private final ArchaeologyJournalState journalState = new ArchaeologyJournalState();
         private Map<ResourceLocation, TableDefinition> catalogProjection = Collections.emptyMap();
         private long catalogProjectionRevision = -1L;
@@ -126,7 +126,7 @@ public final class ArchaeologyJournalClientState {
         connectionState.serverCatalog = Collections.unmodifiableMap(tables);
         connectionState.catalogStructure = payload.structure();
         connectionState.foldedItems = payload.foldedItems();
-        connectionState.exclusions = SignatureExcludedComponents.resolve(payload.signatureExclusions());
+        connectionState.exclusions = LootSignaturePolicy.resolve(payload.signatureExclusions(), payload.itemIdentities());
         connectionState.catalogInitialized = true;
         catalogRevision.incrementAndGet();
         flushUnlocks(connectionState);
@@ -136,11 +136,11 @@ public final class ArchaeologyJournalClientState {
     /** 按服务端目录同代的签名候选读取玩家进度。 */
     @Contract("_, null -> null; _, !null -> !null")
     public static @Nullable TableProgress projectProgress(ResourceLocation tableId, @Nullable TableProgress progress) {
-        if (progress == null || connectionState.foldedItems.isEmpty()) return progress;
+        if (progress == null) return null;
         var tables = connectionState.serverCatalog;
         var folded = CatalogQueryIndex.foldedItems(tables, connectionState.foldedItems, tableId);
-        if (folded.isEmpty()) return progress;
-        return progress.viewFor(CatalogQueryIndex.completionItems(tables, tableId), folded, connectionState.exclusions);
+        return progress.viewFor(folded.isEmpty() ? List.of() : CatalogQueryIndex.completionItems(tables, tableId),
+                folded, connectionState.exclusions);
     }
 
     /** 公告与场景查询共用同一在途请求。 */

@@ -12,6 +12,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProject
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -170,14 +171,10 @@ final class LootProgramEvaluator {
 
     private void considerForReference(LootProgram.Effect path, Gate selected) {
         if (selected.chance() < 1) return;
-        if (hasOpenItems(path.operation()) || !path.gate().known() && switch (path.operation()) {
+        if (path.operation().openOutputs() || !path.gate().known() && switch (path.operation()) {
             case REPLACE, REPLACE_CANDIDATES, REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM -> true;
             default -> false;
         }) referenceExclusions.add(path);
-    }
-
-    private static boolean hasOpenItems(Operation operation) {
-        return operation == Operation.UNKNOWN || operation == Operation.UNKNOWN_APPEND || operation == Operation.UNKNOWN_REPLACE;
     }
 
     private Vector apply(Vector old, LootProgram.Effect rule, Gate gate) {
@@ -241,10 +238,21 @@ final class LootProgramEvaluator {
                                 ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT)));
             } else extra = extra.union(observed);
         }
+        for (Item item : rule.possibleItems()) {
+            Set<LootResultSignature> signatures = new LinkedHashSet<>(known.apply(item));
+            signatures.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(item)));
+            Vector output = Vector.ZERO;
+            for (var signature : signatures) {
+                charge(1);
+                output = output.union(observeOutput(item, signature.toStoredKey(), null, rule.inlineSource()));
+            }
+            extra = extra.unionConservative(output.map(bound -> bound.upper() == 0
+                    ? Bounds.ZERO : Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION)));
+        }
         for (var call : rule.draws()) {
             extra = extra.union(call(call, use));
         }
-        if (hasOpenItems(rule.operation())) {
+        if (rule.operation().openOutputs()) {
             Gate trigger = rule.gate();
             UnknownReason reason = !trigger.known() ? trigger.reason() : trigger.chance() < 1
                     ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.UNSUPPORTED_EXECUTION;
@@ -558,12 +566,7 @@ final class LootProgramEvaluator {
             if (stack.isEmpty()) return observe(Map.of(RAW, Bounds.ONE), stack.getItem(), null, source, null);
             var signature = classify.apply(stack);
             String key = signature.toStoredKey();
-            if (collectSignatureItems) signatureItems.putIfAbsent(key, stack.getItem());
-            String group = use.route().inlineSource();
-            var events = Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE, new Event(key, null, false), Bounds.ONE,
-                    Event.projection(Query.signature(key, new Origin(source, group))), Bounds.ONE);
-            var result = observe(events, stack.getItem(), key, source, group);
-            return group != null && groups.contains(group) ? result.with(Event.projection(Query.group(group)), Bounds.ONE) : result;
+            return observeOutput(stack.getItem(), key, source, use.route().inlineSource());
         }
         var function = functions.get(index);
         Gate gate = function.gate();
@@ -696,6 +699,14 @@ final class LootProgramEvaluator {
         addObservations(observed, matchingGroups, item, signature, source, group);
         addObservations(observed, rawObservations, item, signature, source, group);
         return new Vector(observed, Bounds.ZERO, Bounds.ZERO);
+    }
+
+    private Vector observeOutput(Item item, String key, @Nullable LootCallSite source, @Nullable String group) {
+        if (collectSignatureItems) signatureItems.putIfAbsent(key, item);
+        var events = Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE, new Event(key, null, false), Bounds.ONE,
+                Event.projection(Query.signature(key, new Origin(source, group))), Bounds.ONE);
+        var result = observe(events, item, key, source, group);
+        return group != null && groups.contains(group) ? result.with(Event.projection(Query.group(group)), Bounds.ONE) : result;
     }
 
     private void addObservations(Map<Event, Bounds> values, @Nullable Set<Event> observations,

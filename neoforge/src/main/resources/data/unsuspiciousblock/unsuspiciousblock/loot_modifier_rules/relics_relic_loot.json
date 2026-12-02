@@ -1,8 +1,23 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "target_modifier": "relics:relic_loot",
   "target_modifier_type": "relics:relic_loot",
   "descriptions_only": true,
+  "candidates": [
+    {
+      "id": "chest",
+      "tables": {"prefix": "minecraft:chests/"},
+      "items": ["relics:experience_disperser"]
+    },
+    {
+      "id": "overworld_chest",
+      "tables": {"prefix": "minecraft:chests/"},
+      "items": ["relics:roller_skate"],
+      "conditions": [
+        {"condition": "minecraft:location_check", "predicate": {"dimension": "minecraft:overworld"}}
+      ]
+    }
+  ],
   "branches": [
     {
       "id": "matched_template",

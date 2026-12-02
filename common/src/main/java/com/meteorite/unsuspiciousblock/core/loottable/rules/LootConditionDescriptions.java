@@ -42,7 +42,8 @@ public final class LootConditionDescriptions {
 
     /** 按数据包优先级捕获整代条件补丁。 */
     public static LootConditionDescriptions load(ResourceManager manager) {
-        return new LootConditionDescriptions(RuleDataPacks.load(manager, DIRECTORY, "condition_type", false, LootConditionDescriptions::parse));
+        return new LootConditionDescriptions(RuleDataPacks.load(manager, DIRECTORY, "condition_type", false, Set.of(1),
+                (file, json) -> parse(json)));
     }
 
     private static Description parse(JsonObject json) {

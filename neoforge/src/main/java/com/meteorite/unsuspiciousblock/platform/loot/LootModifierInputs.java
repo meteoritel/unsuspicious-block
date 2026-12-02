@@ -12,14 +12,15 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /** 解释器实际读取的活跃值。分支共享本次捕获，刷新仅读取这些输入。 */
 final class LootModifierInputs {
     private final Map<Field, Map<Object, Read>> fields = new HashMap<>();
-    private final Map<Collection<?>, List<?>> collections = new IdentityHashMap<>();
+    private final Map<Collection<?>, CollectionRead> collections = new IdentityHashMap<>();
     private final Map<ItemStack, ItemStack> stacks = new IdentityHashMap<>();
 
-    @Nullable Object read(Field field, Object receiver) throws IllegalAccessException {
+    @Nullable Object read(Field field, @Nullable Object receiver) throws IllegalAccessException {
         if (Modifier.isFinal(field.getModifiers())) return field.get(receiver);
         var receivers = fields.computeIfAbsent(field, ignored -> new IdentityHashMap<>());
         Read saved = receivers.get(receiver);
@@ -29,8 +30,12 @@ final class LootModifierInputs {
         return value;
     }
 
-    List<?> collection(Collection<?> values) {
-        return collections.computeIfAbsent(values, ArrayList::new);
+    Optional<List<?>> collection(Collection<?> values, int limit) {
+        var read = collections.computeIfAbsent(values, live -> {
+            int size = live.size();
+            return new CollectionRead(size, size > limit ? null : new ArrayList<>(live));
+        });
+        return Optional.ofNullable(read.elements());
     }
 
     ItemStack stack(ItemStack value) {
@@ -55,8 +60,9 @@ final class LootModifierInputs {
             var live = collection.getKey();
             var saved = collection.getValue();
             if (live.size() != saved.size()) return true;
+            if (saved.elements() == null) continue;
             var current = live.iterator();
-            for (Object element : saved) {
+            for (Object element : saved.elements()) {
                 if (element != current.next()) return true;
             }
         }
@@ -67,4 +73,5 @@ final class LootModifierInputs {
     }
 
     private record Read(@Nullable Object value) {}
+    private record CollectionRead(int size, @Nullable List<?> elements) {}
 }

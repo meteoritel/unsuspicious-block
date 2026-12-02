@@ -29,6 +29,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.RegistryOps;
@@ -92,6 +93,9 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
+import java.util.stream.DoubleStream;
 import java.util.stream.Stream;
 import java.util.stream.Collectors;
 
@@ -135,6 +139,9 @@ final class LootModifierCompiler {
     private final @Nullable MinecraftServer server;
     private final boolean conditionMode;
     private final LootModifierInputs inputs;
+    private final @Nullable Class<?> initializedType;
+    private final Work work;
+    private final boolean readOnlyCallback;
     private final ArrayDeque<Frame> frames = new ArrayDeque<>();
     private final List<LootItemCondition> repeatedConditions = new ArrayList<>();
     private final Set<ConditionIdentity> observedLocations = new LinkedHashSet<>();
@@ -146,9 +153,17 @@ final class LootModifierCompiler {
     private boolean opaqueRandom;
 
     private LootModifierCompiler(@Nullable MinecraftServer server, boolean conditionMode, LootModifierInputs inputs) {
+        this(server, conditionMode, inputs, null, new Work(), false);
+    }
+
+    private LootModifierCompiler(@Nullable MinecraftServer server, boolean conditionMode, LootModifierInputs inputs,
+                                 @Nullable Class<?> initializedType, Work work, boolean readOnlyCallback) {
         this.server = server;
         this.conditionMode = conditionMode;
         this.inputs = inputs;
+        this.initializedType = initializedType;
+        this.work = work;
+        this.readOnlyCallback = readOnlyCallback;
     }
 
     /** 仅当完整入口已证明对列表无影响时返回 {@link Optional#empty()}。 */
@@ -162,7 +177,7 @@ final class LootModifierCompiler {
             String name = base ? "doApply" : "apply";
             Class<?> owner = implementation(modifier.getClass(), name);
             var entry = method(owner, name, ENTRY, false);
-            var compiler = new LootModifierCompiler(server, false, inputs);
+            var compiler = new LootModifierCompiler(server, false, inputs, modifier.getClass(), new Work(), false);
             compiler.enter(owner, entry,
                     new Object[]{modifier, new DropList(LIST, true), Symbol.CONTEXT});
             Analysis analysis = analyze(compiler);
@@ -215,7 +230,7 @@ final class LootModifierCompiler {
             while (!current.frames.isEmpty()) {
                 Frame frame = current.frames.getLast();
                 var instruction = frame.next;
-                if (analysis.remaining-- <= 0) {
+                if (!current.work.spend()) {
                     analysis.incomplete(current, "work budget");
                     break;
                 }
@@ -271,7 +286,7 @@ final class LootModifierCompiler {
     }
 
     private LootModifierCompiler fork(Decisions choice) {
-        var next = new LootModifierCompiler(server, conditionMode, inputs);
+        var next = new LootModifierCompiler(server, conditionMode, inputs, initializedType, work, readOnlyCallback);
         next.decisions = choice;
         next.randomDraws = randomDraws;
         next.executedDraws.addAll(executedDraws);
@@ -316,7 +331,9 @@ final class LootModifierCompiler {
             case Double ignored -> value;
             case Boolean ignored -> value;
             case RandomDraw ignored -> value;
+            case ScaledDraw ignored -> value;
             case RandomComparison ignored -> value;
+            case DefaultStack ignored -> value;
             case ParameterValue ignored -> value;
             case TableReference ignored -> value;
             case ResourceLocation ignored -> value;
@@ -333,7 +350,7 @@ final class LootModifierCompiler {
             case DropStream stream -> new DropStream((DropList) copyValue(stream.list(), copies));
             case StackObject item -> new StackObject(item.identity, item.state);
             case SeededRandom random -> new SeededRandom(random);
-            case ItemIterator iterator -> new ItemIterator(iterator.identity, iterator.values, iterator.index);
+            case ItemIterator iterator -> new ItemIterator(iterator.identity, iterator.liveSource, iterator.values, iterator.index);
             case Callback callback -> new Callback(callback.target(),
                     Arrays.stream(callback.captures()).map(capture -> copyValue(capture, copies)).toArray());
             case Optional<?> option -> option.map(element -> copyValue(element, copies));
@@ -344,10 +361,15 @@ final class LootModifierCompiler {
     }
 
     private Path path(Operation operation, List<ItemStack> items, List<Draw> draws, @Nullable Item removed) {
+        return path(operation, items, draws, removed, List.of());
+    }
+
+    private Path path(Operation operation, List<ItemStack> items, List<Draw> draws, @Nullable Item removed,
+                      List<ResourceLocation> possibleItems) {
         double chance = decisions.chance();
         Trigger trigger = opaqueTrigger ? (chance == 1 ? Trigger.WORLD_FACT : Trigger.UPPER_BOUND) : Trigger.INDEPENDENT;
         return new Path(decisions.inputs(), repeatedConditions, operation, chance, items, removed,
-                decisions.parameters(), decisions.tables(), trigger, PathNotes.DEFAULT, draws);
+                decisions.parameters(), decisions.tables(), trigger, PathNotes.DEFAULT, draws, possibleItems);
     }
 
     private Path residual() {
@@ -367,19 +389,30 @@ final class LootModifierCompiler {
         }
         if (drops.unchanged()) return null;
         List<ItemStack> items = new ArrayList<>();
+        Set<ResourceLocation> possibleItems = new LinkedHashSet<>();
         boolean unknownItems = drops.unknownItems;
         for (Object element : drops.items) {
+            if (element instanceof DefaultStack(var item)) {
+                if (escapedInputs.contains(item)) unknownItems = true;
+                else possibleItems.add(BuiltInRegistries.ITEM.getKey(item));
+                continue;
+            }
             ItemStack stack = snapshot(element);
             if (stack == null) unknownItems = true;
             else items.add(stack);
         }
         if (drops.removedItem != null) {
-            if (!drops.keepsInput || !draws.isEmpty() || !items.isEmpty() || unknownItems) throw Unsupported.INSTANCE;
+            if (!drops.keepsInput || !draws.isEmpty() || !items.isEmpty() || !possibleItems.isEmpty() || unknownItems) {
+                throw Unsupported.INSTANCE;
+            }
             return path(Operation.REMOVE_ITEM, List.of(), List.of(), drops.removedItem);
         }
-        if (unknownItems) {
+        if (unknownItems || !possibleItems.isEmpty()) {
             if (!draws.isEmpty()) throw Unsupported.INSTANCE;
-            return path(drops.keepsInput ? Operation.UNKNOWN_APPEND : Operation.UNKNOWN_REPLACE, items, List.of(), null);
+            Operation operation = drops.keepsInput
+                    ? (unknownItems ? Operation.UNKNOWN_APPEND : Operation.APPEND_CANDIDATES)
+                    : (unknownItems ? Operation.UNKNOWN_REPLACE : Operation.REPLACE_CANDIDATES);
+            return path(operation, items, List.of(), null, List.copyOf(possibleItems));
         }
         if (drops.keepsInput && draws.isEmpty() && items.isEmpty()) return null;
         Operation operation = drops.keepsInput ? (draws.isEmpty() ? Operation.APPEND : Operation.APPEND_RAW_TABLE) : Operation.REPLACE;
@@ -461,6 +494,14 @@ final class LootModifierCompiler {
                         case Opcodes.DMUL -> a * b;
                         default -> a / b;
                     });
+                } else if (opcode == Opcodes.DMUL && left instanceof RandomDraw draw && right instanceof Double scale
+                        && Double.isFinite(scale) && scale > 0) {
+                    stack.add(new ScaledDraw(draw, scale, List.of()));
+                } else if (opcode == Opcodes.DSUB && right instanceof Double weight && Double.isFinite(weight)
+                        && left instanceof ScaledDraw(var draw, var scale, var prior) && prior.size() < MAX_PATHS) {
+                    var weights = new ArrayList<>(prior);
+                    weights.add(weight);
+                    stack.add(new ScaledDraw(draw, scale, List.copyOf(weights)));
                 } else stack.add(UnknownValue.WIDE);
             }
             case Opcodes.LXOR, Opcodes.LMUL -> {
@@ -475,12 +516,14 @@ final class LootModifierCompiler {
             case Opcodes.POP2 -> {
                 Object value = stack.removeLast();
                 if (!(value instanceof Long || value instanceof Double || value == UnknownValue.WIDE
-                        || value instanceof RandomDraw draw && draw.steps() == DOUBLE_RANDOM_STEPS)) stack.removeLast();
+                        || value instanceof RandomDraw draw && draw.steps() == DOUBLE_RANDOM_STEPS
+                        || value instanceof ScaledDraw)) stack.removeLast();
             }
             case Opcodes.BIPUSH, Opcodes.SIPUSH -> stack.add(((IntInsnNode) instruction).operand);
             case Opcodes.ICONST_M1, Opcodes.ICONST_0, Opcodes.ICONST_1, Opcodes.ICONST_2,
                  Opcodes.ICONST_3, Opcodes.ICONST_4, Opcodes.ICONST_5 -> stack.add(opcode - Opcodes.ICONST_0);
             case Opcodes.NEW -> {
+                if (readOnlyCallback) throw Unsupported.INSTANCE;
                 String type = ((TypeInsnNode) instruction).desc;
                 if (type.equals(LIST) || type.equals(ARRAY_LIST)) stack.add(new DropList(type, false));
                 else if (type.equals(ITEM_STACK)) stack.add(new StackObject());
@@ -513,7 +556,7 @@ final class LootModifierCompiler {
                 try {
                     stack.add(readField(field, receiver));
                 } catch (Unsupported failure) {
-                    if (conditionMode || protectedValue(receiver)) throw failure;
+                    if (conditionMode || readOnlyCallback || protectedValue(receiver)) throw failure;
                     stack.add(unknown(Type.getType(field.desc)));
                 }
             }
@@ -532,7 +575,7 @@ final class LootModifierCompiler {
                 try {
                     value = invoke(owner, call, receiver, values);
                 } catch (Unsupported | ReflectiveOperationException | LinkageError | LootModifierCode.Unavailable failure) {
-                    if (conditionMode) throw failure;
+                    if (conditionMode || readOnlyCallback) throw failure;
                     value = opaqueCall(call, receiver, values);
                 }
                 Type returnType = Type.getReturnType(call.desc);
@@ -606,8 +649,10 @@ final class LootModifierCompiler {
                 var target = ((JumpInsnNode) instruction).label;
                 boolean jump;
                 if (value instanceof StructureLookup(var location)) {
+                    if (readOnlyCallback) throw Unsupported.INSTANCE;
                     jump = branchMatches(observesLocation(location) ? 1 : 0, opcode);
                 } else if (value instanceof LootItemCondition condition && (opcode == Opcodes.IFEQ || opcode == Opcodes.IFNE)) {
+                    if (readOnlyCallback) throw Unsupported.INSTANCE;
                     jump = opcode == Opcodes.IFNE;
                     verifyGuard(jump ? instruction.getNext() : target, locals);
                     repeatedConditions.add(condition);
@@ -650,6 +695,9 @@ final class LootModifierCompiler {
             case SeededRandom ignored -> true;
             case ItemIterator ignored -> true;
             case StackObject ignored -> true;
+            case DefaultStack ignored -> true;
+            case ValueStream ignored -> true;
+            case DoubleValues ignored -> true;
             case ItemStack ignored -> true;
             case Callback callback -> Arrays.stream(callback.captures()).anyMatch(LootModifierCompiler::protectedValue);
             case Optional<?> option -> option.isPresent() && protectedValue(option.get());
@@ -744,6 +792,7 @@ final class LootModifierCompiler {
             default -> switch (value) {
                 case TableReference ignored -> name.equals(TABLE);
                 case StackObject ignored -> name.equals(ITEM_STACK);
+                case DefaultStack ignored -> name.equals(ITEM_STACK);
                 case Symbol symbol -> name.equals(ITEM_STACK) && symbol == Symbol.INPUT_STACK;
                 default -> resolveType(owner, name).isInstance(value);
             };
@@ -771,10 +820,14 @@ final class LootModifierCompiler {
 
     private static Object compareNumbers(Object left, Object right, int opcode) {
         int nanOrder = opcode == Opcodes.FCMPG || opcode == Opcodes.DCMPG ? 1 : -1;
-        if (left instanceof RandomDraw draw && right instanceof Number threshold)
-            return Double.isNaN(threshold.doubleValue()) ? nanOrder : new RandomComparison(draw, threshold.doubleValue(), false);
-        if (right instanceof RandomDraw draw && left instanceof Number threshold)
-            return Double.isNaN(threshold.doubleValue()) ? nanOrder : new RandomComparison(draw, threshold.doubleValue(), true);
+        if (right instanceof Number threshold && (left instanceof RandomDraw || left instanceof ScaledDraw)) {
+            double value = threshold.doubleValue();
+            return Double.isNaN(value) ? nanOrder : randomComparison(left, value, false);
+        }
+        if (left instanceof Number threshold && (right instanceof RandomDraw || right instanceof ScaledDraw)) {
+            double value = threshold.doubleValue();
+            return Double.isNaN(value) ? nanOrder : randomComparison(right, value, true);
+        }
         if (left instanceof Number first && right instanceof Number second) {
             double a = first.doubleValue();
             double b = second.doubleValue();
@@ -785,12 +838,21 @@ final class LootModifierCompiler {
         throw Unsupported.INSTANCE;
     }
 
+    private static RandomComparison randomComparison(Object sample, double threshold, boolean reversed) {
+        if (sample instanceof ScaledDraw draw) {
+            return new RandomComparison(draw.draw(), draw.firstRank(threshold, false), draw.firstRank(threshold, true), reversed);
+        }
+        var draw = (RandomDraw) sample;
+        double scaled = threshold * draw.steps();
+        long below = (long) Math.clamp(Math.ceil(scaled), 0, draw.steps());
+        long atMost = threshold >= 1 ? draw.steps() : (long) Math.clamp(Math.floor(scaled) + 1, 0, draw.steps());
+        return new RandomComparison(draw, below, atMost, reversed);
+    }
+
     private boolean randomBranch(RandomComparison comparison, int opcode) {
         var draw = comparison.draw();
-        double scaled = comparison.threshold() * draw.steps();
-        long below = (long) Math.clamp(Math.ceil(scaled), 0, draw.steps());
-        long atMost = (long) Math.clamp(Math.floor(scaled) + 1, 0, draw.steps());
-        if (comparison.threshold() >= 1) atMost = draw.steps();
+        long below = comparison.below();
+        long atMost = comparison.atMost();
         var current = decisions.random().getOrDefault(draw, new RandomRange(0, draw.steps()));
         boolean jump = randomBranchAt(current.start(), below, atMost, comparison.reversed(), opcode);
         List<RandomRange> partitions = new ArrayList<>(3);
@@ -884,6 +946,18 @@ final class LootModifierCompiler {
                 if (value != null) return value;
             }
         }
+        if (initializedType != null && !readOnlyCallback) {
+            for (Class<?> declaring = initializedType; declaring != null; declaring = declaring.getSuperclass()) {
+                if (!Type.getInternalName(declaring).equals(field.owner)) continue;
+                var member = declaring.getDeclaredField(field.name);
+                if (Modifier.isStatic(member.getModifiers()) && Collection.class.isAssignableFrom(member.getType())
+                        && field.desc.equals(Type.getDescriptor(member.getType())) && member.trySetAccessible()) {
+                    var value = inputs.read(member, null);
+                    if (value instanceof Collection<?> collection && knownCollection(collection)) return collection;
+                }
+                break;
+            }
+        }
         if (!conditionMode) return unknown(Type.getType(field.desc));
         throw Unsupported.INSTANCE;
     }
@@ -898,6 +972,10 @@ final class LootModifierCompiler {
             throws ReflectiveOperationException {
         String signature = call.name + call.desc;
         if (conditionMode) return conditionCall(call, receiver, args);
+        if (readOnlyCallback && (protectedValue(receiver) || accessesRandom(receiver)
+                || Arrays.stream(args).anyMatch(value -> protectedValue(value) || accessesRandom(value)))) {
+            throw Unsupported.INSTANCE;
+        }
         if (call.owner.equals(ITEM_STACK) && receiver == Symbol.INPUT_STACK
                 && signature.equals("is(" + Type.getDescriptor(Item.class) + ")Z") && args[0] instanceof Item item) {
             return new InputTest(item, true);
@@ -917,6 +995,28 @@ final class LootModifierCompiler {
             if (!found && unresolved) return UnknownValue.SCALAR;
             return found == call.name.equals("anyMatch");
         }
+        if (receiver instanceof ValueStream(var source, var values)) {
+            if (escapedInputs.contains(source)) throw Unsupported.INSTANCE;
+            if (call.owner.equals(Type.getInternalName(Stream.class))
+                    && signature.equals("anyMatch(" + Type.getDescriptor(Predicate.class) + ")Z") && args[0] instanceof Callback callback) {
+                for (Object element : values) {
+                    if (truth(readCallback(owner, callback, element))) return true;
+                }
+                return false;
+            }
+            if (call.owner.equals(Type.getInternalName(Stream.class))
+                    && signature.equals("mapToDouble(" + Type.getDescriptor(ToDoubleFunction.class) + ")" + Type.getDescriptor(DoubleStream.class))
+                    && args[0] instanceof Callback callback) {
+                double[] mapped = new double[values.size()];
+                for (int index = 0; index < mapped.length; index++) {
+                    if (!(readCallback(owner, callback, values.get(index)) instanceof Number number)) throw Unsupported.INSTANCE;
+                    mapped[index] = number.doubleValue();
+                }
+                return new DoubleValues(mapped);
+            }
+        }
+        if (receiver instanceof DoubleValues(var values) && call.owner.equals(Type.getInternalName(DoubleStream.class))
+                && signature.equals("sum()D")) return Arrays.stream(values).sum();
         if (call.owner.equals(CONTEXT) && receiver == Symbol.CONTEXT
                 && signature.equals("getRandom()" + Type.getDescriptor(RandomSource.class))) return Symbol.RANDOM;
         if (call.owner.equals(CONTEXT) && receiver == Symbol.CONTEXT
@@ -952,10 +1052,23 @@ final class LootModifierCompiler {
         if (call.owner.equals(Type.getInternalName(String.class)) && signature.equals("equals(Ljava/lang/Object;)Z")) {
             if (receiver == Symbol.QUERIED_ID && args[0] instanceof String literal) return observesTableId(literal);
             if (args[0] == Symbol.QUERIED_ID && receiver instanceof String literal) return observesTableId(literal);
+            if (receiver instanceof String string && args[0] instanceof String other) return string.equals(other);
         }
         if (call.owner.equals(Type.getInternalName(String.class)) && receiver == Symbol.QUERIED_PATH
                 && signature.equals("startsWith(Ljava/lang/String;)Z") && args[0] instanceof String prefix)
             return observesTable(new TablePrefix(prefix));
+        if (call.owner.equals(Type.getInternalName(String.class)) && signature.equals("startsWith(Ljava/lang/String;)Z")
+                && args[0] instanceof String prefix) {
+            if (receiver instanceof String string) return string.startsWith(prefix);
+            if (receiver == Symbol.QUERIED_ID && server != null) {
+                Set<ResourceLocation> matches = new LinkedHashSet<>();
+                for (var id : server.reloadableRegistries().getKeys(Registries.LOOT_TABLE)) {
+                    if (!work.spend()) throw Unsupported.INSTANCE;
+                    if (id.toString().startsWith(prefix)) matches.add(id);
+                }
+                return observesTable(new TableIds(matches));
+            }
+        }
         if (call.owner.equals(CONTEXT) && receiver == Symbol.CONTEXT
                 && args.length == 1 && args[0] instanceof ParameterKey parameter) {
             if (signature.equals("hasParam(" + PARAMETER + ")Z")) return observesParameter(parameter.id(), null);
@@ -1025,33 +1138,34 @@ final class LootModifierCompiler {
                 default -> throw Unsupported.INSTANCE;
             };
         }
-        if (receiver instanceof Collection<?> values && !escapedInputs.contains(values) && knownCollection(values)
-                && signature.equals("contains(Ljava/lang/Object;)Z") && args[0] == Symbol.QUERIED_TABLE) {
-            if (values.size() > MAX_INSTRUCTIONS) throw Unsupported.INSTANCE;
-            Set<ResourceLocation> ids = new LinkedHashSet<>();
-            for (Object item : inputs.collection(values)) {
-                if (!(item instanceof ResourceLocation id)) throw Unsupported.INSTANCE;
-                ids.add(id);
-            }
-            return !ids.isEmpty() && observesTable(new TableIds(ids));
-        }
-        if (receiver instanceof List<?> items && !escapedInputs.contains(items) && knownCollection(items)) {
-            if (items.size() > MAX_INSTRUCTIONS) throw Unsupported.INSTANCE;
-            var contents = inputs.collection(items);
+        if (receiver instanceof Collection<?> values && !escapedInputs.contains(values) && knownCollection(values)) {
             switch (signature) {
-                case "size()I" -> { return contents.size(); }
-                case "isEmpty()Z" -> { return contents.isEmpty(); }
+                case "size()I" -> { return inspectCollection(values).size(); }
+                case "isEmpty()Z" -> { return inspectCollection(values).isEmpty(); }
+                case "contains(Ljava/lang/Object;)Z" -> {
+                    if (args[0] != Symbol.QUERIED_TABLE) break;
+                    Set<ResourceLocation> ids = new LinkedHashSet<>();
+                    for (Object element : inspectCollection(values)) {
+                        if (!(element instanceof ResourceLocation id)) throw Unsupported.INSTANCE;
+                        ids.add(id);
+                    }
+                    return observesTable(new TableIds(ids));
+                }
                 case "get(I)Ljava/lang/Object;" -> {
+                    if (!(values instanceof List<?>)) break;
+                    var contents = inspectCollection(values);
                     int index = integer(args[0]);
                     if (index < 0 || index >= contents.size()) throw Unsupported.INSTANCE;
                     return contents.get(index);
                 }
                 case "iterator()Ljava/util/Iterator;" -> {
-                    return new ItemIterator(new Object(), contents, 0);
+                    return new ItemIterator(new Object(), values, inspectCollection(values), 0);
                 }
+                case "stream()Ljava/util/stream/Stream;" -> { return new ValueStream(values, inspectCollection(values)); }
             }
         }
         if (call.owner.equals("java/util/Iterator") && receiver instanceof ItemIterator iterator) {
+            if (escapedInputs.contains(iterator.liveSource)) throw Unsupported.INSTANCE;
             if (signature.equals("hasNext()Z")) return iterator.index < iterator.values.size();
             if (signature.equals("next()Ljava/lang/Object;") && iterator.index < iterator.values.size()) return iterator.values.get(iterator.index++);
         }
@@ -1059,6 +1173,12 @@ final class LootModifierCompiler {
                 && args[0] == Symbol.CONTEXT && signature.equals("test(Ljava/lang/Object;)Z")) return receiver;
         if (call.owner.equals(ITEM_STACK) && (receiver instanceof StackObject || receiver instanceof ItemStack))
             return stackCall(signature, receiver, args);
+        if (receiver instanceof Item item && signature.equals("getDefaultInstance()" + Type.getDescriptor(ItemStack.class))
+                && Item.class.isAssignableFrom(resolveType(owner, call.owner))
+                && item != Items.AIR && item.getClass().getMethod("getDefaultInstance").getDeclaringClass() == Item.class
+                && item.getClass().getMethod("asItem").getDeclaringClass() == Item.class) {
+            return new DefaultStack(item);
+        }
         if (call.owner.equals(CONTEXT) && receiver == Symbol.CONTEXT
                 && signature.equals("getResolver()" + Type.getDescriptor(HolderGetter.Provider.class)))
             return Symbol.RESOLVER;
@@ -1109,8 +1229,12 @@ final class LootModifierCompiler {
                     yield null;
                 }
                 case "add(Ljava/lang/Object;)Z" -> {
+                    if (drops.observed) throw Unsupported.INSTANCE;
                     Object element = args[0];
-                    if (!(element instanceof StackObject || element instanceof ItemStack || opaque(element)))
+                    boolean stack = element instanceof StackObject || element instanceof ItemStack || element instanceof DefaultStack;
+                    if (!drops.type.equals(ARRAY_LIST) && !stack && !opaque(element))
+                        throw Unsupported.INSTANCE;
+                    if (drops.type.equals(ARRAY_LIST) && !stack && protectedValue(element))
                         throw Unsupported.INSTANCE;
                     drops.items.add(element);
                     yield true;
@@ -1139,11 +1263,64 @@ final class LootModifierCompiler {
                     yield Symbol.REMOVED_ITEMS;
                 }
                 case "isEmpty()Z" -> drops.unknownItems ? UnknownValue.SCALAR : isEmpty(drops);
-                case "stream()Ljava/util/stream/Stream;" -> new DropStream(drops);
+                case "iterator()Ljava/util/Iterator;" -> new ItemIterator(new Object(), null, localValues(drops), 0);
+                case "stream()Ljava/util/stream/Stream;" -> drops.type.equals(ARRAY_LIST)
+                        && drops.items.stream().noneMatch(LootModifierCompiler::protectedValue)
+                        ? new ValueStream(null, localValues(drops)) : new DropStream(drops);
                 default -> throw Unsupported.INSTANCE;
             };
         }
         return helperCall(owner, call, receiver, args);
+    }
+
+    private static List<?> localValues(DropList list) {
+        if (list.keepsInput || list.unknownItems || !list.draws.isEmpty() || list.removedItem != null
+                || list.items.size() > MAX_INSTRUCTIONS || list.items.stream().anyMatch(LootModifierCompiler::protectedValue)) {
+            throw Unsupported.INSTANCE;
+        }
+        list.observed = true;
+        return new ArrayList<>(list.items);
+    }
+
+    private @Nullable Object readCallback(Class<?> owner, Callback callback, @Nullable Object element)
+            throws ReflectiveOperationException {
+        var sandbox = new LootModifierCompiler(server, false, inputs, null, work, true);
+        sandbox.decisions = decisions;
+        sandbox.escapedInputs.addAll(escapedInputs);
+        var target = callback.target();
+        int opcode = switch (target.getTag()) {
+            case Opcodes.H_INVOKESTATIC -> Opcodes.INVOKESTATIC;
+            case Opcodes.H_INVOKEVIRTUAL -> Opcodes.INVOKEVIRTUAL;
+            case Opcodes.H_INVOKEINTERFACE -> Opcodes.INVOKEINTERFACE;
+            case Opcodes.H_INVOKESPECIAL -> Opcodes.INVOKESPECIAL;
+            default -> throw Unsupported.INSTANCE;
+        };
+        Object[] captured = Arrays.copyOf(callback.captures(), callback.captures().length + 1);
+        captured[captured.length - 1] = element;
+        boolean isStatic = opcode == Opcodes.INVOKESTATIC;
+        Object receiver = isStatic ? null : captured[0];
+        Object[] arguments = isStatic ? captured : Arrays.copyOfRange(captured, 1, captured.length);
+        if (Type.getArgumentTypes(target.getDesc()).length != arguments.length) throw Unsupported.INSTANCE;
+        var invocation = new MethodInsnNode(opcode, target.getOwner(), target.getName(), target.getDesc(), target.isInterface());
+        Object result = sandbox.invoke(owner, invocation, receiver, arguments);
+        if (!(result instanceof Call(var targetOwner, var targetMethod, var targetArguments))) return result;
+        sandbox.enter(targetOwner, targetMethod, targetArguments);
+        while (work.spend()) {
+            Frame frame = sandbox.frames.getLast();
+            var instruction = frame.next;
+            if (instruction == null) break;
+            frame.next = instruction.getNext();
+            try {
+                if (sandbox.transfer(frame, instruction) instanceof Returned(var value)) {
+                    sandbox.frames.removeLast();
+                    if (sandbox.frames.isEmpty()) return value;
+                    if (Type.getReturnType(frame.method.desc).getSort() != Type.VOID) sandbox.frames.getLast().stack.add(value);
+                }
+            } catch (OpaqueBranch branch) {
+                throw Unsupported.INSTANCE;
+            }
+        }
+        throw Unsupported.INSTANCE;
     }
 
     private static Call helperCall(Class<?> caller, MethodInsnNode call, @Nullable Object receiver, Object[] args)
@@ -1176,6 +1353,7 @@ final class LootModifierCompiler {
     }
 
     private Object addAll(DropList target, Object source) {
+        if (target.observed) throw Unsupported.INSTANCE;
         if (source instanceof DropList list) {
             if (list.removedItem != null || target.removedItem != null || list.keepsInput && target.keepsInput)
                 throw Unsupported.INSTANCE;
@@ -1188,8 +1366,7 @@ final class LootModifierCompiler {
             return changed;
         }
         if (source instanceof Collection<?> values && !escapedInputs.contains(values) && knownCollection(values)) {
-            if (values.size() > MAX_INSTRUCTIONS) throw Unsupported.INSTANCE;
-            var contents = inputs.collection(values);
+            var contents = inspectCollection(values);
             if (contents.stream().anyMatch(value -> !(value instanceof ItemStack))) throw Unsupported.INSTANCE;
             target.items.addAll(contents);
             return !contents.isEmpty();
@@ -1283,6 +1460,10 @@ final class LootModifierCompiler {
                 || type == Set.of(1).getClass() || type == ObjectArrayList.class
                 || values instanceof ImmutableList<?> && type.getModule() == ImmutableList.class.getModule()
                 || values instanceof ImmutableSet<?> && type.getModule() == ImmutableSet.class.getModule();
+    }
+
+    private List<?> inspectCollection(Collection<?> values) {
+        return inputs.collection(values, MAX_INSTRUCTIONS).orElseThrow(() -> Unsupported.INSTANCE);
     }
 
     private Object conditionCall(MethodInsnNode call, Object receiver, Object[] args)
@@ -1529,7 +1710,21 @@ final class LootModifierCompiler {
     private record StructureLookup(LocationCheck condition) {}
     private record RandomDraw(int index, long steps) {}
     private record RandomRange(long start, long end) {}
-    private record RandomComparison(RandomDraw draw, double threshold, boolean reversed) {}
+    private record ScaledDraw(RandomDraw draw, double scale, List<Double> weights) {
+        long firstRank(double threshold, boolean includeEqual) {
+            long first = 0;
+            long end = draw.steps();
+            while (first < end) {
+                long rank = first + (end - first) / 2;
+                double sample = rank / (double) draw.steps() * scale;
+                for (double weight : weights) sample -= weight;
+                if (sample < threshold || includeEqual && sample == threshold) first = rank + 1;
+                else end = rank;
+            }
+            return first;
+        }
+    }
+    private record RandomComparison(RandomDraw draw, long below, long atMost, boolean reversed) {}
     private record ParameterKey(LootContextParam<?> id, Class<?> type) {}
     private record ParameterValue(ParameterKey key) {
         LootContextParam<?> id() {
@@ -1540,6 +1735,9 @@ final class LootModifierCompiler {
     private record Callback(Handle target, Object[] captures) {}
     private record CallbackKey(Handle target, List<Object> captures) {}
     private record DropStream(DropList list) {}
+    private record ValueStream(@Nullable Collection<?> source, List<?> values) {}
+    private record DoubleValues(double[] values) {}
+    private record DefaultStack(Item item) {}
     private record StreamKey(ListKey list) {}
     private record Call(Class<?> owner, MethodNode method, Object[] arguments) {}
     private record Returned(@Nullable Object value) {}
@@ -1556,7 +1754,7 @@ final class LootModifierCompiler {
         }
     }
     private record ListKey(Object identity, boolean keepsInput, List<Object> items, List<Integer> draws,
-                           @Nullable Item removedItem, boolean unknownItems) {}
+                           @Nullable Item removedItem, boolean unknownItems, boolean observed) {}
     private record FrameKey(@Nullable AbstractInsnNode instruction, List<Object> locals, List<Object> stack) {}
     private record StateKey(List<FrameKey> frames, Decisions decisions, int randomDraws, List<Draw> draws, Set<IdentityValue> escaped,
                             List<LootItemCondition> conditions, boolean opaqueTrigger, boolean opaqueRandom) {}
@@ -1567,10 +1765,17 @@ final class LootModifierCompiler {
         QUERIED_TABLE, QUERIED_PATH, QUERIED_ID, RESOLVER, LOOKUP, RANDOM, INPUT_STACK, REMOVED_ITEMS }
     private enum UnknownValue { REFERENCE, FRESH, SCALAR, WIDE }
 
+    private static final class Work {
+        private int remaining = MAX_WORK;
+
+        boolean spend() {
+            return remaining-- > 0;
+        }
+    }
+
     private static final class Analysis {
         private final List<RegionPath> finished = new ArrayList<>();
         private @Nullable String diagnostic;
-        private int remaining = MAX_WORK;
         private double conditionChance;
 
         void incomplete(LootModifierCompiler compiler, String cause) {
@@ -1589,7 +1794,7 @@ final class LootModifierCompiler {
 
         List<Path> paths(LootModifierOutputUsage.Effect residual) {
             var raw = new LinkedHashMap<Region, List<RegionPath>>();
-            var result = new ArrayList<Path>();
+            List<Path> result = new ArrayList<>();
             Set<RegionEffect> seen = new HashSet<>();
             for (var terminal : finished) {
                 var region = terminal.region();
@@ -1604,11 +1809,12 @@ final class LootModifierCompiler {
                         if (residual == LootModifierOutputUsage.Effect.APPENDS) {
                             path = new Path(path.tests(), path.conditions(), Operation.UNKNOWN_APPEND, path.chance(),
                                     path.items(), path.removedItem(), path.parameters(), path.tables(), path.trigger(),
-                                    path.notes(), path.draws());
+                                    path.notes(), path.draws(), path.possibleItems());
                         }
                     }
                     if (seen.add(new RegionEffect(region, path.operation(), path.chance(), path.trigger(),
-                            path.items().stream().map(StackValue::new).toList(), path.draws(), path.removedItem()))) result.add(path);
+                            path.items().stream().map(StackValue::new).toList(), path.draws(), path.removedItem(),
+                            path.possibleItems()))) result.add(path);
                 }
             }
             for (var entry : raw.entrySet()) {
@@ -1641,7 +1847,7 @@ final class LootModifierCompiler {
     }
 
     private record RegionEffect(Region region, Operation operation, double chance, Trigger trigger, List<StackValue> items,
-                                List<Draw> draws, @Nullable Item removed) {}
+                                List<Draw> draws, @Nullable Item removed, List<ResourceLocation> possibleItems) {}
 
     private record StackValue(ItemStack value) {
         @Override
@@ -1818,11 +2024,13 @@ final class LootModifierCompiler {
 
     private static final class ItemIterator {
         private final Object identity;
+        private final @Nullable Collection<?> liveSource;
         private final List<?> values;
         private int index;
 
-        ItemIterator(Object identity, List<?> values, int index) {
+        ItemIterator(Object identity, @Nullable Collection<?> liveSource, List<?> values, int index) {
             this.identity = identity;
+            this.liveSource = liveSource;
             this.values = values;
             this.index = index;
         }
@@ -1864,6 +2072,7 @@ final class LootModifierCompiler {
         private final List<Integer> draws = new ArrayList<>();
         private @Nullable Item removedItem;
         private boolean unknownItems;
+        private boolean observed;
 
         private DropList(String type, boolean keepsInput) {
             this(new Object(), type, keepsInput);
@@ -1881,12 +2090,13 @@ final class LootModifierCompiler {
             copy.draws.addAll(draws);
             copy.removedItem = removedItem;
             copy.unknownItems = unknownItems;
+            copy.observed = observed;
             return copy;
         }
 
         private ListKey key() {
             return new ListKey(identity, keepsInput, items.stream().map(LootModifierCompiler::valueKey).toList(),
-                    List.copyOf(draws), removedItem, unknownItems);
+                    List.copyOf(draws), removedItem, unknownItems, observed);
         }
 
         private boolean unchanged() {
@@ -1894,6 +2104,7 @@ final class LootModifierCompiler {
         }
 
         private void clear() {
+            if (observed) throw Unsupported.INSTANCE;
             keepsInput = false;
             items.clear();
             draws.clear();

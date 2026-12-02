@@ -147,7 +147,8 @@ final class LootProgramCompiler {
                 }
                 paths.add(new LootProgram.Effect(gate, operation, path.items(), List.copyOf(draws),
                         independent ? path.chance() : 1, path.tests(), path.removedItem(),
-                        CatalogTopology.modifierSource(rule.id().getNamespace())));
+                        CatalogTopology.modifierSource(rule.id().getNamespace()),
+                        path.possibleItems().stream().map(BuiltInRegistries.ITEM::get).toList()));
             }
             if (!paths.isEmpty()) modifiers.add(new LootProgram.Modifier(rule.id(), List.copyOf(paths)));
         }

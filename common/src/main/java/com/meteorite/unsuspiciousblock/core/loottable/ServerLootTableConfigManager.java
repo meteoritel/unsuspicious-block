@@ -6,7 +6,7 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableTranslationStore;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.network.journal.LootTableManagementHandler;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.server.MinecraftServer;
@@ -107,7 +107,7 @@ public final class ServerLootTableConfigManager {
     private static List<ResourceLocation> mergedVariants(LootTrackingSettings settings,
             Map<ResourceLocation, TableDefinition> current, Map<ResourceLocation, TableDefinition> next,
             Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
-        SignatureExcludedComponents exclusions = SignatureExcludedComponents.resolve(settings.signatureExclusions());
+        LootSignaturePolicy exclusions = LootSignaturePolicy.resolve(settings.signatureExclusions());
         return next.keySet().stream()
                 .filter(foldedItems::containsKey)
                 .filter(id -> ArchaeologyJournalServerCatalog.hasMergedVariants(

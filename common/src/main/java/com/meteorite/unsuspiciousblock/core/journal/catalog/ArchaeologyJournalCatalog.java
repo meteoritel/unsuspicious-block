@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
@@ -18,7 +17,7 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
@@ -46,7 +45,7 @@ public final class ArchaeologyJournalCatalog {
     /** 沿收录根表投影生效表，保留收录根表的独立分类入口。 */
     static LoadResult load(long generation, ResourceAnalysis resources, HolderLookup.Provider registries,
                            LootFunctionPreviewContext previewContext, LootTrackingRules rules,
-                           SignatureExcludedComponents signatureExclusions) {
+                           LootSignaturePolicy signatureExclusions) {
         LootTableReferenceGraph referenceGraph = resources.graph();
         LootTableSourceSnapshot sourceSnapshot = resources.sources();
         Set<ResourceLocation> trackedRoots = new LinkedHashSet<>();
@@ -86,10 +85,10 @@ public final class ArchaeologyJournalCatalog {
         Map<ResourceLocation, Set<ResourceLocation>> foldedItems = new LinkedHashMap<>();
         Map<ResourceLocation, List<StaticTableProjection.ChildEntrance>> entrances = new LinkedHashMap<>();
         for (ResourceLocation tableId : orderedTables) {
-            if (!compiledTables.containsKey(tableId)) continue;
+            StaticTableProjection projection = projector.project(tableId);
+            if (projection == null) continue;
             Component displayName = Component.translatableWithFallback(
                     LootTableNames.translationKey(tableId), LootTableNames.fallbackName(tableId));
-            StaticTableProjection projection = projector.project(tableId);
             entrances.put(tableId, projection.entrances());
             if (!projection.foldedItems().isEmpty()) foldedItems.put(tableId, projection.foldedItems());
             var children = topology.view(tableId).children();

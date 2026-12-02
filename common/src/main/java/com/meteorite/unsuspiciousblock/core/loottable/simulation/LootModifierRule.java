@@ -14,17 +14,33 @@ import java.util.Set;
 
 /** 平台已验证的修改器语义，未知实现也占据实际执行顺序中的位置。 */
 public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
-                               String analysis) {
+                               String analysis, List<Candidate> candidates) {
     public LootModifierRule {
         conditions = List.copyOf(conditions);
         paths = List.copyOf(paths);
+        candidates = List.copyOf(candidates);
+    }
+
+    /** 构造仅含执行证据的修改器。 */
+    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths, String analysis) {
+        this(id, conditions, paths, analysis, List.of());
+    }
+
+    /** 为修改器补充范围内的可能产物，执行分支仍由 paths 决定。 */
+    public record Candidate(Set<ResourceLocation> tables, List<ResourceLocation> items,
+                            List<LootItemCondition> conditions, boolean countsForCompletion) {
+        public Candidate {
+            tables = Set.copyOf(tables);
+            items = List.copyOf(items);
+            conditions = List.copyOf(conditions);
+        }
     }
 
     /** 一条执行路径。未知触发可覆盖其他路径的上界，列表条件统一读取修改器收到的列表。 */
     public record Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation,
                        double chance, List<ItemStack> items, @Nullable Item removedItem,
                        List<ParameterTest> parameters, List<TableTest> tables, Trigger trigger, PathNotes notes,
-                       List<Draw> draws) {
+                       List<Draw> draws, List<ResourceLocation> possibleItems) {
         public Path {
             tests = List.copyOf(tests);
             conditions = List.copyOf(conditions);
@@ -32,6 +48,14 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
             parameters = List.copyOf(parameters);
             tables = List.copyOf(tables);
             draws = List.copyOf(draws);
+            possibleItems = List.copyOf(possibleItems);
+        }
+
+        /** 构造不含未量化物品身份的路径。 */
+        public Path(List<InputTest> tests, List<LootItemCondition> conditions, Operation operation, double chance,
+                    List<ItemStack> items, @Nullable Item removedItem, List<ParameterTest> parameters, List<TableTest> tables,
+                    Trigger trigger, PathNotes notes, List<Draw> draws) {
+            this(tests, conditions, operation, chance, items, removedItem, parameters, tables, trigger, notes, draws, List.of());
         }
 
         /** 构造至多调用一个子表的路径。 */
@@ -122,10 +146,6 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
             return item == null || stack.is(item);
         }
 
-        /** 在修改前的列表上判定分支。 */
-        public boolean passes(List<ItemStack> items) {
-            return items.stream().anyMatch(this::observes) == present;
-        }
     }
 
     /** 路径的独立随机质量、随机触发上界或未量化的世界依赖。 */
@@ -142,6 +162,11 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
                 case UNKNOWN_APPEND, UNKNOWN_REPLACE, UNKNOWN, APPEND_CANDIDATES, REPLACE_CANDIDATES -> true;
                 default -> false;
             };
+        }
+
+        /** 该操作仍可能产生路径中未枚举的物品。 */
+        public boolean openOutputs() {
+            return this == UNKNOWN || this == UNKNOWN_APPEND || this == UNKNOWN_REPLACE;
         }
     }
 }

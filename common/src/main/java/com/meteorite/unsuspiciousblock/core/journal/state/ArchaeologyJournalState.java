@@ -4,7 +4,7 @@ import com.meteorite.unsuspiciousblock.core.journal.migration.JournalDataVersion
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalNbtMigrator;
 
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -383,24 +383,28 @@ public final class ArchaeologyJournalState {
 
         /** 读取当前候选口径的进度。原始记录可在恢复精确签名后重新匹配。 */
         public TableProgress viewFor(List<ItemDefinition> candidates, Set<ResourceLocation> foldedItems,
-                                     SignatureExcludedComponents exclusions) {
-            if (foldedItems.isEmpty()) return this;
+                                     LootSignaturePolicy exclusions) {
+            if (foldedItems.isEmpty() && exclusions.itemIds().isEmpty()) return this;
             Set<LootResultSignature> current = new HashSet<>();
             candidates.forEach(candidate -> current.add(candidate.signature()));
             TableProgress projected = null;
             for (String key : this.items.keySet()) {
                 LootResultSignature stored = LootResultSignature.fromStoredKey(key);
-                if (stored == null || stored.type() != LootResultSignature.SignatureType.COMPONENT_EXACT
-                        || current.contains(stored) || !foldedItems.contains(stored.itemId())) continue;
+                if (stored == null || stored.type() == LootResultSignature.SignatureType.PLAIN) continue;
                 LootResultSignature plain = LootResultSignature.plain(stored.itemId());
-                if (!current.contains(plain)) continue;
-                var patch = LootResultSignature.decodeComponentPatch(stored.data());
-                if (patch != null && exclusions.containsExcluded(patch)) {
+                if (exclusions.itemIds().contains(stored.itemId()) || stored.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
+                        && foldedItems.contains(stored.itemId()) && current.contains(plain) && !current.contains(stored)
+                        && hasExcludedComponents(stored, exclusions)) {
                     if (projected == null) projected = copy();
                     projected.remapItemSignature(stored, plain);
                 }
             }
             return projected == null ? this : projected;
+        }
+
+        private static boolean hasExcludedComponents(LootResultSignature signature, LootSignaturePolicy exclusions) {
+            var patch = LootResultSignature.decodeComponentPatch(signature.data());
+            return patch != null && exclusions.containsExcluded(patch);
         }
 
         /** 检查历史中是否有该物品的收集证据，用于物品级成就。 */

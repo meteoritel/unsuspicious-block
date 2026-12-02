@@ -10,7 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Eviden
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -145,14 +145,14 @@ final class LootProbabilitySimulationJob {
                 .map(rule -> rule.id().toString()).collect(Collectors.joining("|"));
         if (this.diagnostics.isEmpty()) this.diagnostics = "compiled";
         else this.diagnostics = "unsupported=" + this.diagnostics;
-        SignatureExcludedComponents exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
+        LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
         FeatureFlagSet features = this.level.enabledFeatures();
         TableDefinition definition = this.rawTable;
         this.computation = new FutureTask<>(() -> measure(program, definition, exclusions, features));
     }
 
     private Evaluation measure(LootProgram program, TableDefinition rawTable,
-                                                 SignatureExcludedComponents exclusions, FeatureFlagSet features) {
+                                                 LootSignaturePolicy exclusions, FeatureFlagSet features) {
         Predicate<ItemStack> enabled = stack -> stack.isItemEnabled(features);
         Map<String, LootResultSignature> signatures = new LinkedHashMap<>();
         Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
@@ -170,7 +170,7 @@ final class LootProbabilitySimulationJob {
                     signature -> previews.computeIfAbsent(signature, LootResultSignature::createPreviewStack));
             if (known != null) return known;
             var signature = LootResultSignature.isActuallyEnchanted(stack)
-                    ? LootResultSignature.enchantedApprox(BuiltInRegistries.ITEM.getKey(stack.getItem()))
+                    ? exclusions.normalize(LootResultSignature.enchantedApprox(BuiltInRegistries.ITEM.getKey(stack.getItem())))
                     : LootResultSignature.componentExact(stack, exclusions);
             String key = signature.toStoredKey();
             if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);

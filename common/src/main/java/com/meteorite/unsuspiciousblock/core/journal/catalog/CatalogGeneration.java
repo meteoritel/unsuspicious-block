@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConst
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
+import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
@@ -44,6 +45,7 @@ public final class CatalogGeneration {
     private final CatalogStructure structure;
     private final Map<ResourceLocation, List<ResourceLocation>> parents;
     private final List<String> signatureExclusions;
+    private final Set<ResourceLocation> itemIdentities;
     private final Map<ResourceLocation, Set<ResourceLocation>> foldedItems;
     /**
      * 解析态视图（概率为 "?" 占位符），由本代静态投影转换而来，供模拟与无需概率的查询使用。
@@ -78,7 +80,8 @@ public final class CatalogGeneration {
                              Map<String, String> sourceNames, RegistryAccess registries,
                              @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
-                             List<String> signatureExclusions, Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
+                             List<String> signatureExclusions, Set<ResourceLocation> itemIdentities,
+                             Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
         this.runtimeRegistries = runtimeRegistries;
         this.registries = registries;
         this.expansions = Map.copyOf(expansions);
@@ -88,6 +91,7 @@ public final class CatalogGeneration {
         this.structure = structure;
         this.parents = Map.copyOf(parents);
         this.signatureExclusions = List.copyOf(signatureExclusions);
+        this.itemIdentities = Set.copyOf(itemIdentities);
         this.foldedItems = Map.copyOf(foldedItems);
         this.staticTables = Map.copyOf(staticTables);
         this.tableHashes = Map.copyOf(tableHashes);
@@ -104,7 +108,7 @@ public final class CatalogGeneration {
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
                 CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
-                RegistryAccess.EMPTY, null, Map.of(), List.of(), Map.of());
+                RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), Map.of());
     }
 
     boolean matchesResources(MinecraftServer server) {
@@ -210,9 +214,7 @@ public final class CatalogGeneration {
     /** 汇总当前基准输入的计算状态。 */
     public synchronized Map<EvaluationStatus, Integer> baselineCounts() {
         Map<EvaluationStatus, Integer> counts = new EnumMap<>(EvaluationStatus.class);
-        for (ResourceLocation table : this.staticTables.keySet()) {
-            counts.merge(displayTable(table).evaluationStatus(), 1, Integer::sum);
-        }
+        this.staticTables.forEach((id, table) -> counts.merge(displayTable(id, table).evaluationStatus(), 1, Integer::sum));
         return Map.copyOf(counts);
     }
 
@@ -220,8 +222,13 @@ public final class CatalogGeneration {
      * 同代内的展示读取，集中 overlay 优先和静态回退。
      */
     public @Nullable TableDefinition displayTable(ResourceLocation id) {
+        return displayTable(id, this.staticTables.get(id));
+    }
+
+    @Contract("_, !null -> !null")
+    private @Nullable TableDefinition displayTable(ResourceLocation id, @Nullable TableDefinition fallback) {
         TableDefinition simulated = this.simulatedTables.get(id);
-        return simulated == null ? this.failedBaselines.getOrDefault(id, this.staticTables.get(id)) : simulated;
+        return simulated == null ? this.failedBaselines.getOrDefault(id, fallback) : simulated;
     }
 
     /**
@@ -260,7 +267,7 @@ public final class CatalogGeneration {
                     .map(this::displayTable)
                     .map(this::project).toList();
             this.readSnapshot = CatalogReadSnapshot.freeze(generation(), this.overlayRevision,
-                    tables, this.structure, this.registries, this.signatureExclusions, this.foldedItems);
+                    tables, this.structure, this.registries, this.signatureExclusions, this.itemIdentities, this.foldedItems);
         }
         return this.readSnapshot;
     }

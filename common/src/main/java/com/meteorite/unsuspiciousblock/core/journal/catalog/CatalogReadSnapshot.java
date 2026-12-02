@@ -32,10 +32,11 @@ public final class CatalogReadSnapshot {
 
     static CatalogReadSnapshot freeze(long generation, long revision, List<CatalogTableDto> tables,
                                        CatalogStructure structure, RegistryAccess registries, List<String> exclusions,
+                                       Set<ResourceLocation> itemIdentities,
                                        Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(8192, Kind.CATALOG.maxBytes()), registries);
         try {
-            JournalCatalogData.STREAM_CODEC.encode(buffer, new JournalCatalogData(tables, structure, exclusions, foldedItems));
+            JournalCatalogData.STREAM_CODEC.encode(buffer, new JournalCatalogData(tables, structure, exclusions, itemIdentities, foldedItems));
             byte[] body = new byte[buffer.readableBytes()];
             buffer.readBytes(body);
             CatalogIdentity identity = new CatalogIdentity(generation, revision, CatalogIdentity.digest(body, 0));

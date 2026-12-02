@@ -21,7 +21,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectio
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.*;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
@@ -59,7 +59,7 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     private static final Logger LOGGER = LogUtils.getLogger();
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v49";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v50";
     private static final int CONFIGURATION_POLL_TICKS = 100;
 
     private static volatile Applied applied;
@@ -104,7 +104,7 @@ public final class ArchaeologyJournalServerCatalog {
         loadAttempted = true;
         CatalogGeneration generation;
         ResourceAnalysis previousResources = resourceAnalysis;
-        SignatureExcludedComponents signatureExclusions = SignatureExcludedComponents.resolve(
+        LootSignaturePolicy signatureExclusions = LootSignaturePolicy.resolve(
                 settings.settings().signatureExclusions());
         try {
             if (captures != null) resourceAnalysis = captureResources(server, captures);
@@ -203,7 +203,7 @@ public final class ArchaeologyJournalServerCatalog {
                             JournalCategoryLoader.CategorySet categories, LootConditionDescriptions conditionDescriptions) {
     }
 
-    private record Applied(Snapshot config, SignatureExcludedComponents signatureExclusions,
+    private record Applied(Snapshot config, LootSignaturePolicy signatureExclusions,
                            CatalogGeneration catalog) {
     }
 
@@ -220,9 +220,9 @@ public final class ArchaeologyJournalServerCatalog {
         return current == null ? null : current.config();
     }
 
-    public static SignatureExcludedComponents signatureExclusions() {
+    public static LootSignaturePolicy signatureExclusions() {
         Applied current = applied;
-        return current == null ? SignatureExcludedComponents.EMPTY : current.signatureExclusions();
+        return current == null ? LootSignaturePolicy.EMPTY : current.signatureExclusions();
     }
 
     /**
@@ -239,17 +239,17 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static ArchaeologyJournalCatalog.LoadResult preview(MinecraftServer server, Snapshot config) {
         return loadStaticCatalog(server, 0, resources(server), config,
-                SignatureExcludedComponents.resolve(config.settings().signatureExclusions()));
+                LootSignaturePolicy.resolve(config.settings().signatureExclusions()));
     }
 
     private static ArchaeologyJournalCatalog.LoadResult loadStaticCatalog(MinecraftServer server, long generation,
-                                                                          ResourceAnalysis resources, Snapshot config, SignatureExcludedComponents signatureExclusions) {
+                                                                          ResourceAnalysis resources, Snapshot config, LootSignaturePolicy signatureExclusions) {
         return ArchaeologyJournalCatalog.load(generation, resources, server.registryAccess(),
                 new LootFunctionPreviewContext(server.overworld()), config.rules(), signatureExclusions);
     }
 
     private static CatalogGeneration buildGeneration(MinecraftServer server, Snapshot config,
-                                               SignatureExcludedComponents signatureExclusions, CachePolicy policy) {
+                                               LootSignaturePolicy signatureExclusions, CachePolicy policy) {
         long generation = ++generationCounter;
         ResourceAnalysis resources = resources(server);
         ArchaeologyJournalCatalog.LoadResult loadResult = loadStaticCatalog(
@@ -299,11 +299,12 @@ public final class ArchaeologyJournalServerCatalog {
             constraintCatalogs.put(entry.getKey(), constraint);
         }
         Map<ResourceLocation, String> tableHashes = computeTableHashes(
-                resources, loadResult, server.registryAccess(), config.settings().signatureExclusions());
+                resources, loadResult, server.registryAccess(), config.settings().signatureExclusions(),
+                signatureExclusions.itemIds());
         CatalogGeneration catalogGeneration = new CatalogGeneration(
                 loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables, tableHashes, constraintCatalogs,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
-                config.settings().signatureExclusions(), loadResult.foldedItems());
+                config.settings().signatureExclusions(), signatureExclusions.itemIds(), loadResult.foldedItems());
 
         LootProbabilityData probabilityData = LootProbabilityData.get(level);
         int restored = 0;
@@ -699,8 +700,10 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static TableProgress projectProgress(ResourceLocation tableId, TableProgress progress) {
         Applied current = applied;
-        return current == null ? progress : progress.viewFor(current.catalog().completionItems(tableId),
-                current.catalog().foldedItems(tableId), current.signatureExclusions());
+        if (current == null) return progress;
+        var folded = current.catalog().foldedItems(tableId);
+        return progress.viewFor(folded.isEmpty() ? List.of() : current.catalog().completionItems(tableId),
+                folded, current.signatureExclusions());
     }
 
     /**
@@ -721,7 +724,7 @@ public final class ArchaeologyJournalServerCatalog {
 
     /** 检测签名折叠是否将精确候选合并为物品级候选。 */
     public static boolean hasMergedVariants(@Nullable TableDefinition previous, TableDefinition next,
-                                            Set<ResourceLocation> foldedItems, SignatureExcludedComponents exclusions) {
+                                            Set<ResourceLocation> foldedItems, LootSignaturePolicy exclusions) {
         if (previous == null) return false;
         Set<ResourceLocation> plainItems = new HashSet<>();
         Set<LootResultSignature> remaining = new HashSet<>();
@@ -841,11 +844,13 @@ public final class ArchaeologyJournalServerCatalog {
 
     private static Map<ResourceLocation, String> computeTableHashes(
             ResourceAnalysis resources, ArchaeologyJournalCatalog.LoadResult catalog,
-            HolderLookup.Provider registries, List<String> signatureExclusions) {
+            HolderLookup.Provider registries, List<String> signatureExclusions, Set<ResourceLocation> itemIdentities) {
         MessageDigest digest = LootTableSourceSnapshot.newDigest();
         LootTableSourceSnapshot.updateDigest(digest, SIMULATION_CACHE_VERSION);
         signatureExclusions.stream().sorted()
                 .forEach(id -> LootTableSourceSnapshot.updateDigest(digest, id));
+        itemIdentities.stream().sorted()
+                .forEach(id -> LootTableSourceSnapshot.updateDigest(digest, "item_identity:" + id));
         updateLootFunctionRegistryDigest(digest, registries);
         byte[] sharedDigest = digest.digest();
 

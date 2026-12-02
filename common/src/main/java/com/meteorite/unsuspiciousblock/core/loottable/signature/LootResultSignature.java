@@ -37,8 +37,11 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
     }
 
     // 构造严格组件签名；含实例态组件的物品按物品级签名收录
-    public static LootResultSignature componentExact(ItemStack stack, SignatureExcludedComponents exclusions) {
+    public static LootResultSignature componentExact(ItemStack stack, LootSignaturePolicy exclusions) {
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (exclusions.itemIds().contains(itemId)) {
+            return plain(itemId);
+        }
         DataComponentPatch patch = stableStack(stack).getComponentsPatch();
         if (patch.isEmpty()) {
             return plain(itemId);

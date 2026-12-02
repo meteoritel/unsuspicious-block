@@ -11,7 +11,7 @@
 | 引用图 | `core/loottable/graph/`：`LootTableReferenceGraph`（直接子表、可达集、子树与强连通环）、`LootCallSite`（调用位置和类型）、`RuntimeLootLinks`（平台注入门槛和钓鱼上下文） |
 | 编译 | `core/loottable/analysis/`：`LootTableCompiler`、`CompiledLootTable`、`LuckSpec`、`LuckGateAnalysis`、`LuckGate`、`LootConditionHandler(s)`、`LootConditionInfo`、`ConditionSemantics`、`LootFunctionHandler(s)`、`LootFunctionInfo`、`LootFunctionDescriptions`、`LootFunctionDescribeSupport`、`LootParseUtil` |
 | 读模型与查询 | `core/loottable/catalog/`：`LootTableCatalog`（跨模块共享记录类型）、`LootOriginKind`、`Probability`、`DeclaredChance`、`LootTableProjector`、`StaticTableProjection`、`ItemDefinitionAccumulator`、`CatalogQueryIndex`、`CatalogTableDto`、`LootTablePattern`、`LootTableNames`、`LootTableTranslationStore`、`MissingTranslationKeyExporter` |
-| 签名 | `core/loottable/signature/`：`LootResultSignature`、`LootResultMatcher`、`LootResultPreviewCache`、`LootCounts`、`SignatureExcludedComponents` |
+| 签名 | `core/loottable/signature/`：`LootResultSignature`、`LootResultMatcher`、`LootResultPreviewCache`、`LootCounts`、`LootSignaturePolicy` |
 | 概率 | `LootRuleSet` 收集有序平台规则与配置，`LootProgramCompiler` 绑定场景，`LootProgramEvaluator` 计算多目标边际，`LootProgramSampler` 执行受限抽样，`LootProbabilitySimulationWorker` 排队及发布。 |
 | 注入 | `core/loottable/injection/`：`ArchaeologyLootInjector`、`ArchaeologyLootInjectors` |
 | 自定义条件 | `core/loottable/condition/`：`ModLootConditions`、`ToolEnchantmentCondition` |
@@ -171,7 +171,7 @@ classDiagram
 
 真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录按目标表导航，场景页保留各路径的条件。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
 
-NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。同一随机值的重复比较使用同一个离散区间。预算耗尽时保留已完成的路径，将未完成的状态按其已知守卫发布为未知效果。已核验的调用可继续传播列表形状，第三方 Java 逻辑由真实掉落调用链执行。代码来源无法确认时，已知的外层条件仍限定未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
+NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。受支持的集合读取、纯回调与浮点加权比较共用解释预算。对可证明物品身份的默认栈创建，记录物品 ID 并将组件物化留给真实掉落调用链。预算耗尽时保留已完成的路径，将未完成的状态按已知守卫发布为未知效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 平台捕获模块向 `LootRuleSet` 提供有序规则。NeoForge 用生效实例的守卫、列表效果与具名子表调用生成路径，数据包声明在路径覆盖范围内补充候选、效果或条件说明。`LootHost` 绑定代表宿主的参数和角色。目录候选、调用位点和概率共享路径匹配，求值按活跃顺序读取每条修改器收到的列表。 [数据包格式](../../api/loot-rule-declarations.md) · [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
@@ -191,7 +191,7 @@ NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换�
 
 ## 8. 扩展点
 
-- **调整收录范围或实例态排除组件**：修改内置规则、世界规则覆盖或 `signature_excluded_components`（默认 `relics:data`）。排除组件变化触发概率重算。当前候选可按组件排除证据读取历史精确记录，原始签名仍用于恢复变体。
+- **调整收录范围或签名归并**。使用内置规则、世界规则覆盖、`signature_excluded_components` 或笔记物品身份标签。相关变化触发概率重算。 [签名策略](../internals/loottable-mechanics.md#21-物品级身份与实例态组件)
 - **新增签名类型**：扩展 `LootResultSignature.SignatureType` 与 `fromStoredKey` 解析，并在 `JournalNbtMigrator` 补充连续迁移步骤。
 - **新增战利品条件 / 场景控制类型**：在 `ModLootConditions` 注册类型，并在 `LootConditionHandlers` 统一登记描述器、能力标识与所需上下文参数；需受代表场景控制的叶子条件须登记 `SCENARIO` 能力并在生效规则的编译中读取场景赋值。
 - **新增函数描述或预览**：在 `LootFunctionHandlers` 注册 `LootFunctionDescription` 与可选 `LootFunctionPreview`，通过 `withSemantics` 提供类型化策略，并在 `en_us.json` / `zh_cn.json` 同步 `function.*` 键（详见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md)）。

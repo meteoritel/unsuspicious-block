@@ -26,11 +26,11 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ## NeoForge 修改器声明
 
-在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json` 中设置 `schema_version: 1`、`target_modifier`、`target_modifier_type` 和有序的 `branches`。目标 ID 匹配实际启用的 GLM，类型匹配分发 Codec 输出。可用 `mod_version` 精确匹配目标 ID 命名空间对应的模组版本。内置 Lantea 声明展示了怎样从生效 Codec 绑定表范围、候选和概率上界。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
+将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 使用有序的 `branches`。版本 2 还可使用 `candidates`，两个字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
 
 | 字段 | 语义 |
 |---|---|
-| `requires_origin`、`requires_player` | 整条规则的上下文要求。玩家要求为真实服务端玩家。 |
+| `requires_origin`、`requires_player` | 声明执行分支的上下文要求。玩家要求为真实服务端玩家。 |
 | `branches[].tables` | 选择 `prefix`、`ids` 或 `from_codec_id_list`。前缀匹配表路径，名单使用完整资源 ID。仅提供说明时省略此字段即沿用分析范围。 |
 | `branches[].operation` | `append` 保留前序掉落，`replace` 以候选替换，`clear` 返回空列表。`replace_archaeology` 在 `archaeology/` 表替换，在其他适用表追加。 |
 | `branches[].items` | `from_codec_item_list` 绑定封闭候选名单。`ids` 声明开放候选，分析继续保留名单外产物的可能。两种名单都使用注册物品 ID。清空和纯说明分支省略此字段。 |
@@ -66,3 +66,37 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 ```
 
 使用 `descriptions_only: true` 可沿用通用分析的范围和数值，并为具备世界依赖且操作匹配的路径补充条件文案。纯说明分支的 `world_conditions` 使用普通文案。内置 Relics 说明按目标 ID、Codec 类型和已识别的列表操作匹配。 [Relics 清空说明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json)
+
+### 补充开放候选
+
+候选记录补充修改器仍可能产生未知物品的路径。它们沿用活跃规则的作用范围和概率证据。重叠记录可汇入同一目录条目，各自的获取条件可查。已证明无效果或拥有封闭产物名单的路径沿用已知结果。 [内置 Relics 声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_relic_loot.json)
+
+```json
+{
+  "schema_version": 2,
+  "target_modifier": "example:chest_rewards",
+  "target_modifier_type": "example:weighted_rewards",
+  "candidates": [
+    {
+      "id": "overworld_rewards",
+      "tables": {"ids": ["minecraft:chests/buried_treasure"]},
+      "items": ["example:charm", "#example:buried_treasure_rewards"],
+      "conditions": [
+        {"condition": "minecraft:location_check", "predicate": {"dimension": "minecraft:overworld"}}
+      ]
+    }
+  ]
+}
+```
+
+| 字段 | 语义 |
+|---|---|
+| `id` | 同一资源内唯一。绑定失败时日志列出资源和记录 ID，其余有效记录继续绑定。 |
+| `tables` | 使用完整战利品表 ID 列表 `ids`，或带命名空间的路径前缀 `prefix`，如 `minecraft:chests/`。 |
+| `items` | 物品 ID 或以 `#` 开头的物品标签。使用与该表范围对应的候选名单。 |
+| `conditions` | 可选的原版 `minecraft:location_check` 列表。记录的条件随获取路径显示。 |
+| `counts_for_completion` | 默认 `false`。已知候选仍可显示、搜索和追踪。为经确认的常规产物显式启用时，该路径计入完成度。 |
+
+## 合并物品签名
+
+将物品 ID 或物品标签添加到原版物品标签 `#unsuspiciousblock:journal_item_identity`，资源路径为 `data/unsuspiciousblock/tags/item/journal_item_identity.json`。考古笔记把选中物品的随机品质、附魔等签名合并为同一收集条目，保留获取路径及真实产物组件。该条目的概率是本次掉落中任一变体至少出现一次的机会。内置标签可选引用 `#relics:relic`。标签用于选择收集身份，表的候选来源仍由生效规则及候选声明确定。 [物品标签](../../common/src/main/resources/data/unsuspiciousblock/tags/item/journal_item_identity.json)

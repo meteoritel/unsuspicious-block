@@ -365,7 +365,10 @@ public final class LootTableCatalog {
     public static ItemDefinition buildDiscoveredDefinition(LootResultSignature signature, Probability probability,
                                                             Set<LootOriginKind> origins) {
         ResourceLocation itemId = signature.itemId();
-        return new ItemDefinition(itemId, resolveMergedDisplayName(itemId, signature),
+        var item = BuiltInRegistries.ITEM.getOptional(itemId);
+        Component name = signature.type() == LootResultSignature.SignatureType.PLAIN && item.isPresent()
+                ? item.get().getDescription() : resolveMergedDisplayName(itemId, signature);
+        return new ItemDefinition(itemId, name,
                 resolveMergedTooltipHint(signature), probability, signature, List.of(), origins);
     }
 

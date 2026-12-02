@@ -22,7 +22,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.mojang.logging.LogUtils;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
@@ -80,7 +80,7 @@ public final class LootTableProjector {
     private final CatalogTopology topology;
     private final DynamicOps<JsonElement> lootOps;
     private final LootConditionDescriptions conditionDescriptions;
-    private final SignatureExcludedComponents signatureExclusions;
+    private final LootSignaturePolicy signatureExclusions;
     @Nullable
     private final LootFunctionPreviewContext previewContext;
 
@@ -91,7 +91,7 @@ public final class LootTableProjector {
                               CatalogTopology topology,
                               HolderLookup.Provider registries,
                               @Nullable LootFunctionPreviewContext previewContext,
-                              SignatureExcludedComponents signatureExclusions, LootConditionDescriptions conditionDescriptions) {
+                              LootSignaturePolicy signatureExclusions, LootConditionDescriptions conditionDescriptions) {
         this.compiledTables = Map.copyOf(compiledTables);
         this.excludedReferences = Set.copyOf(excludedReferences);
         this.failedReferences = Set.copyOf(failedReferences);
@@ -341,13 +341,15 @@ public final class LootTableProjector {
         } else if (signatureUncertain && signature.type() == LootResultSignature.SignatureType.PLAIN) {
             signature = LootResultSignature.approximateItemOnly(currentItemId(previewStack), "function");
         }
+        signature = this.signatureExclusions.normalize(signature);
 
         // 未知处理器的回退仍保持运行时不确定性。
         if (signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY
                 && !"function".equals(signature.data())) {
             functionUncertainty = UncertaintyLevel.RUNTIME;
         }
-        Component displayName = resolveItemDisplayName(previewStack);
+        Component displayName = this.signatureExclusions.itemIds().contains(signature.itemId())
+                ? previewStack.getItem().getDescription() : resolveItemDisplayName(previewStack);
         // 提示由结构化描述派生：附魔通用摘要保留为前置摘要，但**不再覆盖**参数描述（F02/D15）
         Component tooltipHint;
         if (signature.isEnchantedVariant() || !functionHints.isEmpty()) {

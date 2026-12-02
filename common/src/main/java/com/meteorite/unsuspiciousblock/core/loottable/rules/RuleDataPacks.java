@@ -12,7 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.function.Function;
+import java.util.Set;
+import java.util.function.BiFunction;
 
 /** 从同一资源代次选取每个声明目标的完整配置。 */
 public final class RuleDataPacks {
@@ -22,7 +23,8 @@ public final class RuleDataPacks {
 
     /** 按数据包顺序处理覆盖，同包可用显式优先级区分竞争声明。 */
     public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, String targetField,
-                                                    boolean usePriority, Function<JsonObject, T> parser) {
+                                                    boolean usePriority, Set<Integer> versions,
+                                                    BiFunction<ResourceLocation, JsonObject, T> parser) {
         var packs = manager.listPacks().map(PackResources::packId).toList();
         Map<ResourceLocation, Selection<T>> selected = new HashMap<>();
         var resources = manager.listResources(Constants.MOD_ID + "/" + directory, id -> id.getPath().endsWith(".json"));
@@ -45,10 +47,10 @@ public final class RuleDataPacks {
                 }
                 var version = json.get("schema_version");
                 if (version == null || !version.isJsonPrimitive() || !version.getAsJsonPrimitive().isNumber()
-                        || version.getAsBigDecimal().intValueExact() != 1) {
+                        || !versions.contains(version.getAsBigDecimal().intValueExact())) {
                     throw new IllegalArgumentException("不支持的 schema_version");
                 }
-                value = parser.apply(json);
+                value = parser.apply(id, json);
             } catch (IOException | RuntimeException failure) {
                 Constants.LOG.warn("{}无法读取声明 {}：{}", Constants.LOG_TAG, id, failure.getMessage());
             }

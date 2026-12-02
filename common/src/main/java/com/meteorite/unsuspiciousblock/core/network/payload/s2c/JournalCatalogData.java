@@ -17,11 +17,13 @@ import java.util.LinkedHashMap;
 /** 共享目录完整事务的内容，复用场景线路的表定义 codec。 */
 public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure structure,
                                  List<String> signatureExclusions,
+                                 Set<ResourceLocation> itemIdentities,
                                  Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
 
     public JournalCatalogData {
         catalog = List.copyOf(catalog);
         signatureExclusions = List.copyOf(signatureExclusions);
+        itemIdentities = Set.copyOf(itemIdentities);
         foldedItems = Map.copyOf(foldedItems);
     }
 
@@ -35,6 +37,7 @@ public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure
         }
         CatalogStreamCodec.writeStructure(buf, payload.structure());
         buf.writeCollection(payload.signatureExclusions, FriendlyByteBuf::writeUtf);
+        buf.writeCollection(payload.itemIdentities.stream().sorted().toList(), FriendlyByteBuf::writeResourceLocation);
         buf.writeVarInt(payload.foldedItems.size());
         for (ResourceLocation tableId : payload.foldedItems.keySet().stream().sorted().toList()) {
             buf.writeResourceLocation(tableId);
@@ -53,6 +56,9 @@ public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure
         int exclusionCount = CatalogStreamCodec.readCount(buf);
         List<String> exclusions = new ArrayList<>(exclusionCount);
         for (int index = 0; index < exclusionCount; index++) exclusions.add(buf.readUtf());
+        int identityCount = CatalogStreamCodec.readCount(buf);
+        Set<ResourceLocation> itemIdentities = new HashSet<>();
+        for (int index = 0; index < identityCount; index++) itemIdentities.add(buf.readResourceLocation());
         int foldedCount = CatalogStreamCodec.readCount(buf);
         Map<ResourceLocation, Set<ResourceLocation>> folded = new LinkedHashMap<>();
         for (int index = 0; index < foldedCount; index++) {
@@ -62,6 +68,6 @@ public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure
             for (int item = 0; item < count; item++) items.add(buf.readResourceLocation());
             folded.put(table, Set.copyOf(items));
         }
-        return new JournalCatalogData(catalog, structure, exclusions, folded);
+        return new JournalCatalogData(catalog, structure, exclusions, itemIdentities, folded);
     }
 }

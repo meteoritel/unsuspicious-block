@@ -19,7 +19,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRul
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TablePrefix;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.SignatureExcludedComponents;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.google.gson.JsonElement;
@@ -214,7 +214,11 @@ public final class LootRuleSet {
             String scope = ruleFingerprints.computeIfAbsent(rule, this::ruleFingerprint);
             var paths = matchingPaths(rule, table).stream()
                     .map(path -> pathFingerprints.computeIfAbsent(path, this::pathFingerprint)).toList();
-            result.add(scope + "|" + paths);
+            var candidates = rule.candidates().stream().filter(candidate -> candidate.tables().contains(table))
+                    .map(candidate -> candidate.items() + "|" + candidate.countsForCompletion() + "|"
+                            + candidate.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops).key()).toList())
+                    .toList();
+            result.add(scope + "|" + paths + "|" + candidates);
         }
         return result;
     }
@@ -237,7 +241,7 @@ public final class LootRuleSet {
         var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
         var notes = path.notes().conditions().stream().map(info -> info.identity().key() + "|" + info.semantics()).toList();
         return path.operation() + "|" + path.trigger() + "|" + path.chance() + "|" + path.draws() + "|"
-                + items + "|" + gates + "|" + config + "|" + tests + "|" + parameters + "|" + removed
+                + items + "|" + path.possibleItems() + "|" + gates + "|" + config + "|" + tests + "|" + parameters + "|" + removed
                 + "|" + path.notes().countsForCompletion() + "|" + notes;
     }
 
@@ -404,11 +408,13 @@ public final class LootRuleSet {
     }
 
     /** 生效平台规则中的直接物品路径。 */
-    public List<DeclaredLootInjection> items(ResourceLocation table, SignatureExcludedComponents exclusions) {
+    public List<DeclaredLootInjection> items(ResourceLocation table, LootSignaturePolicy exclusions) {
         List<DeclaredLootInjection> result = new ArrayList<>();
         for (LootModifierRule rule : forTable(table)) {
             for (var path : rule.paths()) {
-                if (!applies(path, table) || path.items().isEmpty()) continue;
+                if (!applies(path, table)) continue;
+                boolean supplements = path.operation().openOutputs() && !rule.candidates().isEmpty();
+                if (path.items().isEmpty() && path.possibleItems().isEmpty() && !supplements) continue;
                 List<LootConditionInfo> conditions = describe(table, rule, path);
                 float declaredChance = path.trigger() == LootModifierRule.Trigger.INDEPENDENT ? (float) path.chance() : 1;
                 for (var stack : path.items()) {
@@ -416,9 +422,24 @@ public final class LootRuleSet {
                     result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
                             rule.id().getNamespace(), mode(path), declaredChance, conditions, path.notes().countsForCompletion()));
                 }
+                for (var item : path.possibleItems()) {
+                    result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
+                            mode(path), 1, conditions, path.notes().countsForCompletion()));
+                }
+                if (!supplements) continue;
+                for (var candidate : rule.candidates()) {
+                    if (!candidate.tables().contains(table)
+                            || candidate.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE)) continue;
+                    var candidateConditions = new ArrayList<>(conditions);
+                    candidateConditions.addAll(LootConditionHandlers.analyzeAll(candidate.conditions(), ops, descriptions));
+                    for (var item : candidate.items()) {
+                        result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
+                                mode(path), 1, candidateConditions, candidate.countsForCompletion()));
+                    }
+                }
             }
         }
-        return List.copyOf(result);
+        return result.stream().distinct().toList();
     }
 
     /** 由每个实际调用位点产生具名子表边。 */
