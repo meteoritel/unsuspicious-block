@@ -37,6 +37,11 @@ public final class SimulationPreferenceStore {
 
     /** 读取已保存的单表选择；不存在或格式损坏时返回 {@code null}。 */
     public static @Nullable Selection get(ResourceLocation table) {
+        return get(table, false);
+    }
+
+    /** 读取已保存的单表选择；旧版缺失环境口径且未勾选条件时按表默认口径迁移。 */
+    public static @Nullable Selection get(ResourceLocation table, boolean hasNaturalEnvironment) {
         String json = JournalUiPreferencesStore.getSimulationPreference(table.toString());
         if (json == null) {
             return null;
@@ -50,11 +55,18 @@ public final class SimulationPreferenceStore {
                 object.getAsJsonObject("enchantments").entrySet().forEach(entry ->
                         levels.put(ResourceLocation.parse(entry.getKey()), entry.getValue().getAsInt()));
             }
+            Environment environment;
+            if (object.has("environment")) {
+                environment = Environment.valueOf(object.get("environment").getAsString());
+            } else if (conditions.isEmpty()) {
+                environment = hasNaturalEnvironment ? Environment.NATURAL : Environment.ALL;
+            } else {
+                environment = Environment.SPECIFIC;
+            }
             return new Selection(conditions, disabledMods, new ScenarioParams(
                     object.get("luck").getAsFloat(),
                     ResourceLocation.parse(object.get("tool").getAsString()),
-                    levels), object.has("environment") ? Environment.valueOf(object.get("environment").getAsString())
-                    : conditions.isEmpty() ? Environment.ALL : Environment.SPECIFIC);
+                    levels), environment);
         } catch (RuntimeException ignored) {
             return null;
         }

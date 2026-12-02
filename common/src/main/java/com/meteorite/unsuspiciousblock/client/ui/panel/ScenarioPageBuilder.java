@@ -176,7 +176,7 @@ final class ScenarioPageBuilder {
 
         var rows = ScenarioControlsView.rows(options);
         boolean hasMods = !options.controls().mods().isEmpty();
-        boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.conditions(), disabled);
+        boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.conditions(), disabled, choice.environment());
         List<UiNode.InlineIcon> resetIcons = hasCustom ? List.of(
                 new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.RESET),
                         List.of(text(hasMods ? "scope.reset_default" : "conditions.clear").withStyle(TooltipBuilder.BODY)),

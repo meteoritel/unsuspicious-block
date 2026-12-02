@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -66,9 +67,9 @@ public record SimulationProfile(
                 fishing, Map.of(), Map.of(), RegistryOps.create(JsonOps.INSTANCE, level.registryAccess()));
     }
 
-    // 精确条件结果优先；类型默认值只用于解析期看不到的运行时注入条件
-    public Boolean conditionOutcome(LootItemCondition condition) {
-        Boolean exact = this.conditionOutcomes.get(ConditionIdentity.ofRaw(condition, identityOps));
+    /** 使用当前资源代次缓存的条件身份读取场景绑定，避免重复序列化条件。 */
+    public @Nullable Boolean conditionOutcome(LootItemCondition condition, LootTableSourceSnapshot sources) {
+        Boolean exact = this.conditionOutcomes.get(sources.conditionIdentity(condition));
         if (exact != null) {
             return exact;
         }

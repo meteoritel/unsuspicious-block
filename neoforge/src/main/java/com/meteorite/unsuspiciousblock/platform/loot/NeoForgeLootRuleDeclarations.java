@@ -28,7 +28,6 @@ import com.mojang.serialization.DynamicOps;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -256,11 +255,11 @@ final class NeoForgeLootRuleDeclarations {
 
     private static boolean selectsPlayer(Path path, EquipmentRequirement.Role role) {
         boolean self = path.parameters().stream().anyMatch(test -> test.parameter() == LootContextParams.THIS_ENTITY
-                && test.matches() && test.type() != null && Player.class.isAssignableFrom(test.type()));
+                && test.matches() && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class)));
         boolean attacker = path.parameters().stream().anyMatch(test -> test.parameter() == LootContextParams.ATTACKING_ENTITY
-                && test.matches() && test.type() != null && Player.class.isAssignableFrom(test.type()));
+                && test.matches() && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class)));
         boolean selfUnavailable = path.parameters().stream().anyMatch(test -> test.parameter() == LootContextParams.THIS_ENTITY
-                && !test.matches() && (test.type() == null || test.type().isAssignableFrom(Player.class)));
+                && !test.matches() && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class)));
         return switch (role) {
             case THIS_ENTITY -> self;
             case ATTACKING_ENTITY -> attacker;

@@ -2,7 +2,9 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 
@@ -79,6 +81,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import org.jetbrains.annotations.Nullable;
 
 /** 从正在生效的表中提取可有界计算的规则，保留引用和条件短路。 */
 final class LootProgramCompiler {
@@ -94,6 +97,8 @@ final class LootProgramCompiler {
     private final ItemStack tool;
     private final LootHost host;
     private final LootEnvironment environment;
+    private final @Nullable Map<TableCall, LootProgram.Table> sharedTables;
+    private final Set<ResourceLocation> sensitiveTables;
     private final Map<TableCall, LootProgram.Table> tables = new LinkedHashMap<>();
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private int nodes;
@@ -101,11 +106,20 @@ final class LootProgramCompiler {
 
     LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
                         LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment) {
+        this(level, profile, host, sources, rules, environment, null, Set.of());
+    }
+
+    LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
+                        LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment,
+                        @Nullable Map<TableCall, LootProgram.Table> sharedTables,
+                        Set<ResourceLocation> sensitiveTables) {
         this.level = level;
         this.profile = profile;
         this.tool = host.tool() ? profile.tool() : ItemStack.EMPTY;
         this.host = host;
         this.environment = environment;
+        this.sharedTables = sharedTables;
+        this.sensitiveTables = sensitiveTables;
         this.sources = sources;
         this.rules = rules;
     }
@@ -222,22 +236,24 @@ final class LootProgramCompiler {
         if (!SimulationScenarioPlanner.isScenarioControlled(BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(a.getType()))) {
             return false;
         }
-        var identity = ConditionIdentity.ofRaw(a, profile.identityOps());
-        return identity.semantic() && identity.equals(ConditionIdentity.ofRaw(b, profile.identityOps()));
+        var identity = sources.conditionIdentity(a);
+        return identity.semantic() && identity.equals(sources.conditionIdentity(b));
     }
 
     private LootProgram.Table namedTable(ResourceLocation id, int depth) {
         var key = new TableCall(id, this.queriedTable);
-        LootProgram.Table cached = this.tables.get(key);
+        boolean shareable = this.sharedTables != null && !this.sensitiveTables.contains(id);
+        LootProgram.Table cached = shareable ? this.sharedTables.get(key) : this.tables.get(key);
         if (cached != null) return cached;
         if (!this.visiting.add(id)) return LootProgram.Table.EMPTY;
         LootProgram.Table compiled = table(sources.shape(id), depth);
         this.visiting.remove(id);
-        this.tables.put(key, compiled);
+        if (shareable) this.sharedTables.put(key, compiled);
+        else this.tables.put(key, compiled);
         return compiled;
     }
 
-    private record TableCall(ResourceLocation table, ResourceLocation queriedTable) {}
+    record TableCall(ResourceLocation table, ResourceLocation queriedTable) {}
 
     private LootProgram.Table table(TableShape shape, int depth) {
         checkBudget(depth);
@@ -361,8 +377,11 @@ final class LootProgramCompiler {
             boolean canLocate = this.host.origin() && this.level.registryAccess().registryOrThrow(Registries.STRUCTURE)
                     .getTag(map.destination).stream().anyMatch(tag -> tag.size() > 0);
             if (!canLocate) return transform(gate, UnaryOperator.identity());
-            var encoded = ExplorationMapFunction.CODEC.codec().encodeStart(profile.identityOps(), map).getOrThrow().getAsJsonObject();
-            Boolean located = profile.conditionOutcome(ExplorationMapAssumption.identity(map, encoded));
+            var meta = this.sources.computeFunctionMeta(map, ExplorationMapMeta.class, ops -> {
+                var encoded = ExplorationMapFunction.CODEC.codec().encodeStart(ops, map).getOrThrow().getAsJsonObject();
+                return new ExplorationMapMeta(ExplorationMapAssumption.identity(map, encoded));
+            });
+            Boolean located = profile.conditionOutcome(meta.identity());
             if (Boolean.FALSE.equals(located)) return transform(gate, UnaryOperator.identity());
             var outcomes = List.of(new LootProgram.Outcome(1, stack -> stack.is(Items.MAP)
                     ? new ItemStack(Items.FILLED_MAP) : stack));
@@ -375,13 +394,23 @@ final class LootProgramCompiler {
         return LootProgram.Function.uncertain(gate, null);
     }
 
+    private record ExplorationMapMeta(ConditionIdentity identity) {}
+    private record EnchantRandomlyMeta(List<Holder<Enchantment>> candidates, boolean onlyCompatible, int maxOutcomes) {}
+    private record EnchantWithLevelsMeta(List<Holder<Enchantment>> candidates, Map<Integer, Double> levels, UnknownReason reason) {}
+    private record StewMeta(@Nullable List<LootProgram.Outcome> outcomes) {}
+
     private LootProgram.Function enchantRandomly(Gate gate, EnchantRandomlyFunction enchant) {
-        var source = EnchantRandomlyFunction.CODEC.codec().encodeStart(profile.identityOps(), enchant).getOrThrow().getAsJsonObject();
-        List<Holder<Enchantment>> candidates = enchantmentOptions(source);
+        var meta = this.sources.computeFunctionMeta(enchant, EnchantRandomlyMeta.class, ops -> {
+            var source = EnchantRandomlyFunction.CODEC.codec().encodeStart(ops, enchant).getOrThrow().getAsJsonObject();
+            List<Holder<Enchantment>> candidates = enchantmentOptions(source, ops);
+            boolean onlyCompatible = !source.has("only_compatible") || source.get("only_compatible").getAsBoolean();
+            int maxOutcomes = candidates.stream().mapToInt(holder -> holder.value().getMaxLevel() - holder.value().getMinLevel() + 1).sum();
+            return new EnchantRandomlyMeta(List.copyOf(candidates), onlyCompatible, maxOutcomes);
+        });
+        List<Holder<Enchantment>> candidates = meta.candidates();
         if (candidates.isEmpty()) return new LootProgram.Function(gate, UNCHANGED);
-        boolean onlyCompatible = !source.has("only_compatible") || source.get("only_compatible").getAsBoolean();
-        int maxOutcomes = candidates.stream().mapToInt(holder -> holder.value().getMaxLevel() - holder.value().getMinLevel() + 1).sum();
-        return LootProgram.Function.dynamic(gate, maxOutcomes, stack -> {
+        boolean onlyCompatible = meta.onlyCompatible();
+        return LootProgram.Function.dynamic(gate, meta.maxOutcomes(), stack -> {
             var eligible = onlyCompatible && !stack.is(Items.BOOK)
                     ? candidates.stream().filter(holder -> holder.value().canEnchant(stack)).toList() : candidates;
             if (eligible.isEmpty()) return UNCHANGED;
@@ -403,31 +432,33 @@ final class LootProgramCompiler {
         });
     }
 
-    private List<Holder<Enchantment>> enchantmentOptions(JsonObject source) {
+    private List<Holder<Enchantment>> enchantmentOptions(JsonObject source, DynamicOps<JsonElement> ops) {
         if (source.has("options")) {
-            return RegistryCodecs.homogeneousList(Registries.ENCHANTMENT).parse(profile.identityOps(), source.get("options"))
+            return RegistryCodecs.homogeneousList(Registries.ENCHANTMENT).parse(ops, source.get("options"))
                     .getOrThrow().stream().toList();
         }
         return level.registryAccess().registryOrThrow(Registries.ENCHANTMENT).holders().<Holder<Enchantment>>map(holder -> holder).toList();
     }
 
     private LootProgram.Function enchantWithLevels(Gate gate, EnchantWithLevelsFunction enchant) {
-        var source = EnchantWithLevelsFunction.CODEC.codec().encodeStart(profile.identityOps(), enchant).getOrThrow()
-                .getAsJsonObject();
-        List<Holder<Enchantment>> candidates = enchantmentOptions(source);
-        var provider = NumberProviders.CODEC.parse(profile.identityOps(), source.get("levels")).getOrThrow();
-        Map<Integer, Double> levels;
-        UnknownReason reason;
-        try {
-            levels = LootNumberDistribution.integers(provider);
-            reason = UnknownReason.ENCHANTMENT_LEVELS;
-        } catch (UnsupportedRule unsupported) {
-            levels = Map.of();
-            reason = UnknownReason.UNSUPPORTED_EXECUTION;
-        }
-        var distribution = levels;
+        var meta = this.sources.computeFunctionMeta(enchant, EnchantWithLevelsMeta.class, ops -> {
+            var source = EnchantWithLevelsFunction.CODEC.codec().encodeStart(ops, enchant).getOrThrow()
+                    .getAsJsonObject();
+            List<Holder<Enchantment>> candidates = List.copyOf(enchantmentOptions(source, ops));
+            var provider = NumberProviders.CODEC.parse(ops, source.get("levels")).getOrThrow();
+            Map<Integer, Double> levels;
+            UnknownReason reason;
+            try {
+                levels = LootNumberDistribution.integers(provider);
+                reason = UnknownReason.ENCHANTMENT_LEVELS;
+            } catch (UnsupportedRule unsupported) {
+                levels = Map.of();
+                reason = UnknownReason.UNSUPPORTED_EXECUTION;
+            }
+            return new EnchantWithLevelsMeta(candidates, Map.copyOf(levels), reason);
+        });
         return LootProgram.Function.levelEnchantments(gate,
-                stack -> LootEnchantmentDistribution.levels(stack, candidates, distribution), reason);
+                stack -> LootEnchantmentDistribution.levels(stack, meta.candidates(), meta.levels()), meta.reason());
     }
 
     private static LootProgram.Function damage(Gate gate, SetItemDamageFunction function) {
@@ -445,31 +476,36 @@ final class LootProgramCompiler {
     }
 
     private LootProgram.Function stew(Gate gate, SetStewEffectFunction function) {
-        var ops = profile.identityOps();
-        var source = SetStewEffectFunction.CODEC.codec().encodeStart(ops, function).getOrThrow().getAsJsonObject();
-        if (!source.has("effects") || source.getAsJsonArray("effects").isEmpty()) return new LootProgram.Function(gate, UNCHANGED);
-        var effects = source.getAsJsonArray("effects");
-        List<LootProgram.Outcome> outcomes = new ArrayList<>();
-        for (var element : effects) {
-            var effect = element.getAsJsonObject();
-            var type = MobEffect.CODEC.parse(ops, effect.get("type")).getOrThrow();
-            var duration = NumberProviders.CODEC.parse(ops, effect.get("duration")).getOrThrow();
-            Map<Integer, Double> durations;
-            try {
-                durations = LootNumberDistribution.integers(duration);
-            } catch (UnsupportedRule unsupported) {
-                return LootProgram.Function.uncertain(gate, null);
+        var meta = this.sources.computeFunctionMeta(function, StewMeta.class, ops -> {
+            var source = SetStewEffectFunction.CODEC.codec().encodeStart(ops, function).getOrThrow().getAsJsonObject();
+            if (!source.has("effects") || source.getAsJsonArray("effects").isEmpty()) return new StewMeta(List.of());
+            var effects = source.getAsJsonArray("effects");
+            List<LootProgram.Outcome> outcomes = new ArrayList<>();
+            for (var element : effects) {
+                var effect = element.getAsJsonObject();
+                var type = MobEffect.CODEC.parse(ops, effect.get("type")).getOrThrow();
+                var duration = NumberProviders.CODEC.parse(ops, effect.get("duration")).getOrThrow();
+                Map<Integer, Double> durations;
+                try {
+                    durations = LootNumberDistribution.integers(duration);
+                } catch (UnsupportedRule unsupported) {
+                    return new StewMeta(null);
+                }
+                for (var entry : durations.entrySet()) {
+                    int ticks = type.value().isInstantenous() ? entry.getKey() : entry.getKey() * 20;
+                    var applied = new SuspiciousStewEffects.Entry(type, ticks);
+                    outcomes.add(new LootProgram.Outcome(entry.getValue() / effects.size(), stack -> {
+                        stack.update(DataComponents.SUSPICIOUS_STEW_EFFECTS, SuspiciousStewEffects.EMPTY, applied,
+                                SuspiciousStewEffects::withEffectAdded);
+                        return stack;
+                    }));
+                }
             }
-            for (var entry : durations.entrySet()) {
-                int ticks = type.value().isInstantenous() ? entry.getKey() : entry.getKey() * 20;
-                var applied = new SuspiciousStewEffects.Entry(type, ticks);
-                outcomes.add(new LootProgram.Outcome(entry.getValue() / effects.size(), stack -> {
-                    stack.update(DataComponents.SUSPICIOUS_STEW_EFFECTS, SuspiciousStewEffects.EMPTY, applied,
-                            SuspiciousStewEffects::withEffectAdded);
-                    return stack;
-                }));
-            }
-        }
+            return new StewMeta(List.copyOf(outcomes));
+        });
+        if (meta.outcomes() == null) return LootProgram.Function.uncertain(gate, null);
+        if (meta.outcomes().isEmpty()) return new LootProgram.Function(gate, UNCHANGED);
+        var outcomes = meta.outcomes();
         return LootProgram.Function.dynamic(gate, outcomes.size(), stack -> stack.is(Items.SUSPICIOUS_STEW) ? outcomes : UNCHANGED);
     }
 
@@ -533,9 +569,9 @@ final class LootProgramCompiler {
         }
         var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         if (SimulationScenarioPlanner.isScenarioControlled(id) || this.rules.worldFact(condition)) {
-            Boolean result = this.profile.conditionOutcome(condition);
+            Boolean result = this.profile.conditionOutcome(condition, this.sources);
             if (result != null) return result ? Gate.ALWAYS : Gate.NEVER;
-            return new Gate(1, environment.deferred(condition) ? UnknownReason.BUDGET_EXHAUSTED : UnknownReason.WORLD_FACT);
+            return new Gate(1, UnknownReason.WORLD_FACT);
         }
         return Gate.OPAQUE;
     }

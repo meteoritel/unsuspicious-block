@@ -55,19 +55,45 @@ final class LootProgramEvaluator {
     private final Map<ResourceLocation, Set<Event>> entranceObservations = new HashMap<>();
     private final Set<Event> additionalObservations = new LinkedHashSet<>();
     private final Set<LootProgram.Effect> referenceExclusions = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final @Nullable RootCache rootCache;
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
 
     LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify,
                          Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
                          CatalogTopology.View catalogView, Set<String> groups, Set<ResourceLocation> identityItems) {
+        this(classify, known, enabled, catalogView, groups, identityItems, null);
+    }
+
+    LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify,
+                         Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
+                         CatalogTopology.View catalogView, Set<String> groups, Set<ResourceLocation> identityItems,
+                         @Nullable RootCache rootCache) {
         this.classify = classify;
         this.known = known;
         this.enabled = enabled;
         this.catalogView = catalogView;
         this.groups = groups;
         this.identityItems = identityItems;
+        this.rootCache = rootCache;
     }
+
+    /** 单次多区域求值内共享环境无关根表的边际向量，避免重复递推同一原版表。 */
+    static final class RootCache {
+        private final Map<LootProgram.Table, Map<RootKey, CachedRoot>> entries = new IdentityHashMap<>();
+
+        private @Nullable CachedRoot get(LootProgram.Table root, RootKey key) {
+            var variants = entries.get(root);
+            return variants == null ? null : variants.get(key);
+        }
+
+        private void put(LootProgram.Table root, RootKey key, CachedRoot value) {
+            entries.computeIfAbsent(root, ignored -> new HashMap<>()).put(key, value);
+        }
+    }
+
+    private record RootKey(boolean collectSignatureItems, Set<Event> additionalObservations) {}
+    private record CachedRoot(Vector result, Map<String, Item> signatureItems) {}
 
     Result evaluate(LootProgram program) {
         Vector actual;
@@ -122,7 +148,7 @@ final class LootProgramEvaluator {
             }
         }
         if (addedObservations) evaluated.clear();
-        Vector result = table(program.root(), new TableUse(List.of(), true, Route.ROOT, null));
+        Vector result = evaluateRoot(program.root());
         for (var modifier : program.modifiers()) {
             var changed = modify(result, modifier);
             Gate outer = modifier.outer();
@@ -338,7 +364,7 @@ final class LootProgramEvaluator {
             boolean added = false;
             for (Query query : projection.observations()) added |= observeQuery(query);
             if (added) evaluated.clear();
-            Vector root = table(program.root(), new TableUse(List.of(), true, Route.ROOT, null));
+            Vector root = evaluateRoot(program.root());
             var exact = projection.evaluate(query -> hits(root, query), effect -> {
                 Vector extra = generated(effect);
                 return query -> hits(extra, query);
@@ -371,6 +397,28 @@ final class LootProgramEvaluator {
     private static Bounds hits(Vector result, Query query) {
         if (query.equals(Query.NONE)) return Bounds.ZERO;
         return result.get(Event.forQuery(query));
+    }
+
+    private Vector evaluateRoot(LootProgram.Table root) {
+        if (rootCache == null) return table(root, new TableUse(List.of(), true, Route.ROOT, null));
+        var key = new RootKey(collectSignatureItems, Set.copyOf(additionalObservations));
+        var cached = rootCache.get(root, key);
+        if (cached != null) {
+            if (collectSignatureItems) signatureItems.putAll(cached.signatureItems());
+            return cached.result();
+        }
+        Map<String, Item> beforeSignatures = collectSignatureItems ? new HashMap<>(signatureItems) : Map.of();
+        Vector computed = table(root, new TableUse(List.of(), true, Route.ROOT, null));
+        Map<String, Item> captured = Map.of();
+        if (collectSignatureItems) {
+            Map<String, Item> delta = new HashMap<>();
+            signatureItems.forEach((signature, item) -> {
+                if (!beforeSignatures.containsKey(signature)) delta.put(signature, item);
+            });
+            captured = Map.copyOf(delta);
+        }
+        rootCache.put(root, key, new CachedRoot(computed, captured));
+        return computed;
     }
 
     private Vector table(LootProgram.Table table, TableUse use) {
@@ -765,7 +813,9 @@ final class LootProgramEvaluator {
             var actual = values.get(event);
             double lower = LootProbabilityMath.clamp(actual.lower());
             double upper = LootProbabilityMath.clamp(Math.max(lower, actual.upper()));
-            if (lower == upper) return new Probability.Exact(lower);
+            if (lower == upper || lower > 0 && LootProbabilityMath.nearlyEqual(lower, upper)) {
+                return new Probability.Exact(LootProbabilityMath.clamp((lower + upper) * 0.5));
+            }
             if (actual.numericInterval(all) && actual.proof() != IntervalProof.REMOVAL) {
                 return new Probability.Interval(lower, upper, actual.intervalReason());
             }
@@ -773,6 +823,11 @@ final class LootProgramEvaluator {
                 Bounds reference = baseline.get(event);
                 double low = LootProbabilityMath.clamp(reference.lower());
                 double high = LootProbabilityMath.clamp(Math.max(low, reference.upper()));
+                if (low > 0 && LootProbabilityMath.nearlyEqual(low, high)) {
+                    double exact = LootProbabilityMath.clamp((low + high) * 0.5);
+                    low = exact;
+                    high = exact;
+                }
                 if (high > 0 && (high < upper || low > lower) && (low == high || reference.numericInterval(all))) {
                     var excluded = restored.entrySet().stream().filter(entry -> {
                         var counterfactual = entry.getValue().get(event);
@@ -886,7 +941,10 @@ final class LootProgramEvaluator {
         static Bounds unknown(UnknownReason reason) { return new Bounds(0, 1, reason); }
 
         Bounds {
-            if (lower == upper) {
+            if (lower == upper || lower > 0 && LootProbabilityMath.nearlyEqual(lower, upper)) {
+                double exact = lower == upper ? lower : LootProbabilityMath.clamp((lower + upper) * 0.5);
+                lower = exact;
+                upper = exact;
                 reason = null;
                 proof = IntervalProof.NONE;
             }
@@ -906,7 +964,9 @@ final class LootProgramEvaluator {
 
         boolean numericInterval(boolean all) {
             return upper > lower && (lower > 0 || upper < 1)
-                    && (proof == IntervalProof.CONDITION || all && proof != IntervalProof.NONE);
+                    && (proof == IntervalProof.CONDITION
+                    || proof == IntervalProof.ENVIRONMENT
+                    || all && proof != IntervalProof.NONE);
         }
 
         UnknownReason intervalReason() {

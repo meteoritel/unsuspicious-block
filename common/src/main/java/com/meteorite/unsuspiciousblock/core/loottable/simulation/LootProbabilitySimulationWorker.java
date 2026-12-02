@@ -272,7 +272,7 @@ public final class LootProbabilitySimulationWorker {
             if (this.current == null) {
                 break;
             }
-            if (advanceCurrent(server, level)) {
+            if (advanceCurrent(server, level, deadlineNanos)) {
                 drainedGeneration = this.current.request.generation();
                 this.current = null;
             } else {
@@ -322,7 +322,7 @@ public final class LootProbabilitySimulationWorker {
     }
 
     // 返回 true 表示当前任务已经完成或失败，可继续消费预算内的下一任务。
-    private boolean advanceCurrent(MinecraftServer server, ServerLevel level) {
+    private boolean advanceCurrent(MinecraftServer server, ServerLevel level, long deadlineNanos) {
         WorkItem item = this.current;
         if (item.startedNanos == 0L) {
             item.startedNanos = System.nanoTime();
@@ -335,7 +335,7 @@ public final class LootProbabilitySimulationWorker {
                 item.job = new LootProbabilitySimulationJob(item.request.tableId(),
                         item.request.rawTable(), item.request.catalogView(), level, item.request.scenario(), item.request.input());
             }
-            if (!item.job.advance(this.computation)) {
+            if (!item.job.advance(this.computation, deadlineNanos)) {
                 var preview = item.job.takePreview();
                 if (preview != null) {
                     if (!item.requesters.isEmpty()) {

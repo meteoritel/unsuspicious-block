@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 public final class JournalProbability {
     private static final String KEY = "screen.unsuspiciousblock.archaeology_journal.";
     private static final int SIGNIFICANT_DIGITS = 3;
+    private static final MathContext DENOISE = new MathContext(10, RoundingMode.HALF_UP);
 
     /** 区间按上界、下界比较，同为零时抽样零命中排在可证零之前。 */
     public static final Comparator<Probability> ORDER = Comparator
@@ -178,7 +179,7 @@ public final class JournalProbability {
     }
 
     private static String percent(double value, RoundingMode rounding) {
-        return BigDecimal.valueOf(value).movePointRight(2)
+        return BigDecimal.valueOf(value).movePointRight(2).round(DENOISE)
                 .round(new MathContext(SIGNIFICANT_DIGITS, rounding)).stripTrailingZeros().toPlainString() + "%";
     }
 

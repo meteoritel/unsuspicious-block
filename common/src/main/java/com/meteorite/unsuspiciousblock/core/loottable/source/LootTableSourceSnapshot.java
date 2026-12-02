@@ -4,8 +4,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootTableContextPrior;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
@@ -22,8 +24,10 @@ import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
 import net.minecraft.world.level.storage.loot.entries.LootPoolEntryContainer;
 import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
+import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -31,10 +35,12 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.Nullable;
 
@@ -45,12 +51,17 @@ public final class LootTableSourceSnapshot {
     private final Map<ResourceLocation, Resource> resources;
     private final Set<ResourceLocation> ids;
     private final ReloadableServerRegistries.Holder registries;
+    private final DynamicOps<JsonElement> ops;
     private final Map<ResourceLocation, Source> sources = new HashMap<>();
     private final Map<ResourceLocation, LootTableContextPrior> contextPriors;
     private final Set<ResourceLocation> dimensions;
     private final Set<ResourceLocation> biomes;
     private final String environmentFingerprint;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
+    private final Map<LootItemCondition, ConditionIdentity> conditionIdentities =
+            Collections.synchronizedMap(new IdentityHashMap<>());
+    private final Map<LootItemFunction, Object> functionMetadata =
+            Collections.synchronizedMap(new IdentityHashMap<>());
 
     private LootTableSourceSnapshot(Map<ResourceLocation, Resource> resources, Set<ResourceLocation> ids,
                                     ReloadableServerRegistries.Holder registries,
@@ -59,6 +70,7 @@ public final class LootTableSourceSnapshot {
         this.resources = resources;
         this.ids = ids;
         this.registries = registries;
+        this.ops = RegistryOps.create(JsonOps.INSTANCE, registries.get());
         this.contextPriors = contextPriors;
         this.dimensions = dimensions;
         this.biomes = biomes;
@@ -121,6 +133,25 @@ public final class LootTableSourceSnapshot {
     /** 编译当前代的只读表结构。具名调用的目标表按自己的 ID 独立编译。 */
     public TableShape shape(ResourceLocation tableId) {
         return shapes.computeIfAbsent(tableId, id -> shape(id, table(id), ""));
+    }
+
+    /** 缓存同代次条件对象的语义身份，避免多区域编译重复执行 Codec 编码与摘要计算。 */
+    public ConditionIdentity conditionIdentity(LootItemCondition condition) {
+        synchronized (this.conditionIdentities) {
+            return this.conditionIdentities.computeIfAbsent(condition, key -> ConditionIdentity.ofRaw(key, this.ops));
+        }
+    }
+
+    /** 缓存同代次战利品函数的解码结果，供多区域与多场景复用。 */
+    public <T> T computeFunctionMeta(LootItemFunction function, Class<T> type,
+                                     Function<DynamicOps<JsonElement>, T> factory) {
+        synchronized (this.functionMetadata) {
+            Object existing = this.functionMetadata.get(function);
+            if (type.isInstance(existing)) return type.cast(existing);
+            T created = factory.apply(this.ops);
+            this.functionMetadata.put(function, created);
+            return created;
+        }
     }
 
     private static TableShape shape(ResourceLocation id, LootTable table, String position) {

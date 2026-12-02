@@ -365,10 +365,17 @@ public final class LootRuleSet {
                     var chance = LootItemRandomChanceCondition.randomChance((float) path.chance()).build();
                     conditions = Stream.concat(conditions.stream(), LootConditionHandlers.analyzeAll(List.of(chance), ops, descriptions).stream()).toList();
                 }
-                var key = new NoticeKey(rule.id(), impact, world, conditions.stream().map(LootConditionInfo::identity).toList());
+                // 已完整建模的纯环境分区路径明细已在场景分支树中完整呈现，此处按 (规则, 影响) 合并为单条摘要避免刷爆权重上限。
+                boolean pureModeledEnvironment = !path.operation().opaque()
+                        && path.trigger() == LootModifierRule.Trigger.INDEPENDENT
+                        && path.notes().conditions().isEmpty()
+                        && conditions.stream().allMatch(LootRuleSet::isPureEnvironmentOrChance);
+                List<LootConditionInfo> noticeConditions = pureModeledEnvironment ? List.of() : conditions;
+                var key = new NoticeKey(rule.id(), impact, world,
+                        noticeConditions.stream().map(LootConditionInfo::identity).toList());
                 if (!matches.containsKey(key)) {
                     var source = ruleSourceLabel(rule.id());
-                    matches.put(key, new ModifierNotice(rule.id(), source, impact, world, conditions, rule.analysis()));
+                    matches.put(key, new ModifierNotice(rule.id(), source, impact, world, noticeConditions, rule.analysis()));
                 }
             }
         }
@@ -418,6 +425,16 @@ public final class LootRuleSet {
         return info.semantics() instanceof ConditionSemantics.Controlled
                 || info.semantics() instanceof ConditionSemantics.Unknown(String reason) && reason.equals("world_fact")
                 || info.logicChildren().stream().anyMatch(LootRuleSet::requiresWorld);
+    }
+
+    private static boolean isPureEnvironmentOrChance(LootConditionInfo info) {
+        if (info.semantics() instanceof ConditionSemantics.Chance) return true;
+        if (info.semantics() instanceof ConditionSemantics.Controlled(var control)) {
+            return control != ConditionSemantics.Controlled.Control.HYPOTHETICAL;
+        }
+        return info.kind() != ConditionTree.Kind.LEAF
+                && !info.logicChildren().isEmpty()
+                && info.logicChildren().stream().allMatch(LootRuleSet::isPureEnvironmentOrChance);
     }
 
     private static int conditionWeight(ConditionPresentation condition, int depth) {

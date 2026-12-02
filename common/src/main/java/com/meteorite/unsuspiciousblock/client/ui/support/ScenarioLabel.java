@@ -11,6 +11,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
@@ -60,14 +61,20 @@ public final class ScenarioLabel {
     }
 
     /**
-     * 网格顶栏或页头的简洁状态摘要（按唯一逻辑条件与偏离默认项计数，并纳入已排除模组数）。
+     * 网格顶栏或页头的简洁状态摘要（按唯一逻辑条件与偏离默认项计数，并纳入环境口径与已排除模组数）。
      */
     public static Component selectionSummary(SimulationOptions options, List<String> enabledConditions,
-                                             Collection<String> disabledMods) {
+                                             Collection<String> disabledMods, Environment environment) {
         int modified = ScenarioControlsView.modifiedConditionCount(options, enabledConditions, disabledMods);
         int excludedMods = disabledMods.size();
         if (modified == 0 && excludedMods == 0) {
-            return ScenarioSession.text("default_setup");
+            return switch (environment) {
+                case NATURAL -> ScenarioSession.text("environment.natural_short");
+                case ALL -> options.naturalEnvironment()
+                        ? ScenarioSession.text("environment.all")
+                        : ScenarioSession.text("default_setup");
+                case SPECIFIC -> ScenarioSession.text("environment.specific");
+            };
         }
         if (modified == 0) {
             return ScenarioSession.text("scope.excluded_count", excludedMods);
@@ -85,11 +92,25 @@ public final class ScenarioLabel {
     }
 
     /**
-     * 网格顶栏场景选择按钮的 Tooltip（分段列出已调整条件、模组视角与当前模拟装备）。
+     * 网格顶栏场景选择按钮的 Tooltip（分段列出当前环境口径、已调整条件、模组视角与当前模拟装备）。
      */
     public static List<Component> selectionTooltipLines(SimulationOptions options, List<String> enabledConditions,
-                                                        Collection<String> disabledMods, ScenarioParams params) {
+                                                        Collection<String> disabledMods, ScenarioParams params,
+                                                        Environment environment) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
+        boolean hasLocationControls = options.naturalEnvironment()
+                || options.conditions().stream().anyMatch(ConditionOption::location);
+        if (hasLocationControls) {
+            Component envLabel = ScenarioSession.text(switch (environment) {
+                case ALL -> "environment.all";
+                case SPECIFIC -> "environment.specific";
+                case NATURAL -> "environment.natural";
+            });
+            spec.line(ScenarioSession.text("environment.current",
+                    envLabel.copy().withStyle(environment == Environment.NATURAL ? TooltipBuilder.POSITIVE : TooltipBuilder.ACCENT))
+                    .copy().withStyle(TooltipBuilder.LABEL));
+            spec.blank();
+        }
         int total = ScenarioControlsView.uniqueConditionCount(options);
         int modified = ScenarioControlsView.modifiedConditionCount(options, enabledConditions, disabledMods);
         boolean hasMods = !options.controls().mods().isEmpty();

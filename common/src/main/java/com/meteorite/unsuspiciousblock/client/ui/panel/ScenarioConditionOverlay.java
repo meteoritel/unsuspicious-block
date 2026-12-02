@@ -27,6 +27,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
@@ -40,10 +41,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 网格页顶栏打开的紧凑条件勾选浮层：允许玩家直接勾选想要组合测试的环境条件，
@@ -59,6 +63,10 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private @Nullable Component error;
     private final Set<String> draftConditions = new LinkedHashSet<>();
     private final Set<String> disabledMods = new LinkedHashSet<>();
+    private Environment draftEnvironment;
+    private final boolean showEnvironmentSelector;
+    private final Map<Environment, UiControl> environmentButtons = new EnumMap<>(Environment.class);
+    private final UiWidgetRow environmentRow = new UiWidgetRow(4, UiWidgetRow.Alignment.START);
     private final List<Row> rows;
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private final UiListView<Row> list;
@@ -81,6 +89,9 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         baseDraft = session.draft(table, currentConditions, params);
         this.draftConditions.addAll(currentConditions);
         disabledMods.addAll(baseDraft.input().disabledMods());
+        draftEnvironment = baseDraft.input().environment();
+        showEnvironmentSelector = options.naturalEnvironment()
+                || options.conditions().stream().anyMatch(ConditionOption::location);
         rows = ScenarioControlsView.rows(options);
 
         boolean hasMods = !options.controls().mods().isEmpty();
@@ -142,7 +153,27 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         clear = button(font, ScenarioSession.text(hasMods ? "scope.reset_default" : "conditions.clear"), null, () -> {
             draftConditions.clear();
             disabledMods.clear();
+            draftEnvironment = options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL;
+            error = null;
+            syncEnvironmentButtons();
         });
+        if (showEnvironmentSelector) {
+            List<Environment> order = options.naturalEnvironment()
+                    ? List.of(Environment.NATURAL, Environment.ALL, Environment.SPECIFIC)
+                    : List.of(Environment.ALL, Environment.SPECIFIC);
+            for (Environment environment : order) {
+                Component label = ScenarioSession.text(switch (environment) {
+                    case NATURAL -> "environment.natural_short";
+                    case ALL -> "environment.all";
+                    case SPECIFIC -> "environment.specific";
+                });
+                UiControl envButton = button(font, label, null, () -> selectDraftEnvironment(environment));
+                actions.remove(envButton);
+                environmentButtons.put(environment, envButton);
+                environmentRow.add(envButton, UiLinearLayout.Child.remain());
+            }
+            syncEnvironmentButtons();
+        }
         var calculateButton = button(font, ScenarioSession.text("params.apply_calculate"), null,
                 () -> submitDraft(session::applyDraftAndSimulate));
         calculateButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
@@ -157,6 +188,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
 
         children.add(list);
         children.add(actions);
+        if (showEnvironmentSelector) children.add(environmentRow);
         children.add(confirmationRow);
         layer = new UiOverlay(this).layer(() -> new UiRect(0, 0, owner.width(), owner.height()), 0x88000000,
                 (graphics, rowFont, pointer, depth) -> render(graphics, rowFont, pointer));
@@ -172,20 +204,40 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         return button;
     }
 
+    private void selectDraftEnvironment(Environment environment) {
+        if (draftEnvironment == environment) return;
+        draftEnvironment = environment;
+        if (environment == Environment.ALL) {
+            Set<String> locationIds = options.conditions().stream().filter(ConditionOption::location)
+                    .map(ConditionOption::id).collect(Collectors.toSet());
+            draftConditions.removeAll(locationIds);
+        }
+        error = null;
+        syncEnvironmentButtons();
+    }
+
+    private void syncEnvironmentButtons() {
+        environmentButtons.forEach((environment, control) -> control.setTheme(
+                () -> UnsuspiciousUiTheme.PARCHMENT,
+                environment == draftEnvironment ? UiControlRole.PRIMARY : UiControlRole.SECONDARY));
+    }
+
     private void toggle(Row row) {
         if (row.condition() != null) {
-            if (row.active(disabledMods)) row.condition().cycle(draftConditions);
+            if (row.active(disabledMods)) {
+                row.condition().cycle(draftConditions);
+                if (draftEnvironment == Environment.ALL && row.condition().location()) {
+                    draftEnvironment = Environment.SPECIFIC;
+                    syncEnvironmentButtons();
+                }
+            }
         } else if (!row.base() && !disabledMods.add(row.source())) {
             disabledMods.remove(row.source());
         }
     }
 
     private ScenarioSession.Draft draft() {
-        var environment = baseDraft.input().environment();
-        if (environment == Environment.ALL && options.conditions().stream().anyMatch(option ->
-                option.location() && draftConditions.contains(option.id())
-                        != baseDraft.input().enabledConditions().contains(option.id()))) environment = Environment.SPECIFIC;
-        return baseDraft.withInput(new SimulationInput(List.copyOf(draftConditions), List.copyOf(disabledMods), params, environment));
+        return baseDraft.withInput(new SimulationInput(List.copyOf(draftConditions), List.copyOf(disabledMods), params, draftEnvironment));
     }
 
     private void submitDraft(Function<ScenarioSession.Draft, ScenarioSession.CommitResult> submit) {
@@ -213,10 +265,11 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         graphics.drawString(font, statusLabel, bounds.right() - 26 - statusWidth,
                 bounds.y() + 9, UiTextScheme.PARCHMENT.label(), false);
         graphics.fill(bounds.x() + 8, bounds.y() + 23, bounds.right() - 8, bounds.y() + 24, JournalPalette.SEPARATOR);
+        int envOffset = showEnvironmentSelector ? 20 : 0;
         if (hasMods && !rows.isEmpty()) {
             Component note = ScenarioSession.text("scope.computation_only");
             String clippedNote = font.plainSubstrByWidth(note.getString(), Math.max(0, bounds.width() - 16));
-            graphics.drawString(font, clippedNote, bounds.x() + 8, bounds.y() + 49, UiTextScheme.PARCHMENT.hint(), false);
+            graphics.drawString(font, clippedNote, bounds.x() + 8, bounds.y() + 49 + envOffset, UiTextScheme.PARCHMENT.hint(), false);
         }
         list.render(graphics, font, pointer);
         if (rows.isEmpty()) {
@@ -227,6 +280,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (error != null) graphics.drawString(font, font.plainSubstrByWidth(error.getString(),
                 Math.max(0, bounds.width() - 16)), bounds.x() + 8, bounds.bottom() - 40, UiTextScheme.PARCHMENT.negative(), false);
         for (UiControl action : actions) action.render(graphics, font, pointer);
+        if (showEnvironmentSelector) environmentRow.render(graphics, font, pointer);
         confirmationRow.render(graphics, font, pointer);
         if (pointer.allowsTooltip() && pointer.hit() != null) {
             UiTooltipPresenter.render(graphics, font, pointer.hit(), UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(),
@@ -264,6 +318,26 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             hit = hit.withTextTooltip(List.of(
                     ScenarioSession.text("params.confirm_help").copy().withStyle(TooltipBuilder.LABEL)
             ), applyOnlyButton.bounds());
+        } else if (showEnvironmentSelector) {
+            for (var entry : environmentButtons.entrySet()) {
+                if (!hit.owns(entry.getValue())) continue;
+                var env = entry.getKey();
+                Component title = ScenarioSession.text(switch (env) {
+                    case NATURAL -> "environment.natural";
+                    case ALL -> "environment.all";
+                    case SPECIFIC -> "environment.specific";
+                });
+                Component hint = ScenarioSession.text(switch (env) {
+                    case NATURAL -> "environment.natural_hint";
+                    case ALL -> "environment.all_hint";
+                    case SPECIFIC -> "environment.specific_hint";
+                });
+                hit = hit.withTextTooltip(List.of(
+                        title.copy().withStyle(TooltipBuilder.TITLE),
+                        hint.copy().withStyle(TooltipBuilder.LABEL)
+                ), entry.getValue().bounds());
+                break;
+            }
         }
         return JournalRichTooltip.attachText(hit).within(this);
     }
@@ -282,21 +356,22 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     public void prepare(Font font) {
         boolean empty = rows.isEmpty();
         boolean hasMods = !options.controls().mods().isEmpty();
+        int envOffset = showEnvironmentSelector ? 20 : 0;
         int width = Math.clamp(owner.width() - 20, 0, 316);
-        int baseHeight = hasMods ? 108 : 96;
+        int baseHeight = (hasMods ? 108 : 96) + envOffset;
         int desiredHeight = empty
-                ? 156
+                ? 156 + envOffset
                 : Math.clamp(baseHeight + rows.size() * 22L + 10, 152, 270);
         int height = Math.clamp(owner.height() - 20, 0, desiredHeight);
         bounds = new UiRect((owner.width() - width) / 2, (owner.height() - height) / 2, width, height);
         int innerWidth = Math.max(0, width - 16);
         int left = bounds.x() + 8;
 
-        clear.setVisible(!empty);
-        clear.setEnabled(!empty && ScenarioControlsView.hasCustomSelection(options, draftConditions, disabledMods));
+        clear.setVisible(!empty || showEnvironmentSelector);
+        clear.setEnabled(ScenarioControlsView.hasCustomSelection(options, draftConditions, disabledMods, draftEnvironment));
 
         int utilY = bounds.y() + 27;
-        if (empty) {
+        if (empty && !showEnvironmentSelector) {
             int twoWidth = Math.max(0, (innerWidth - 4) / 2);
             probe.setBounds(left, utilY, twoWidth, 18);
             paramsButton.setBounds(left + twoWidth + 4, utilY, innerWidth - twoWidth - 4, 18);
@@ -307,7 +382,11 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             clear.setBounds(left + (utilWidth + 4) * 2, utilY, innerWidth - (utilWidth + 4) * 2, 18);
         }
 
-        int listTop = bounds.y() + (hasMods && !empty ? 61 : 49);
+        if (showEnvironmentSelector) {
+            environmentRow.setBounds(left, utilY + 22, innerWidth, 16);
+        }
+
+        int listTop = bounds.y() + (hasMods && !empty ? 61 : 49) + envOffset;
         list.setBounds(left, listTop, innerWidth, Math.max(0, bounds.bottom() - 39 - listTop));
 
         confirmationRow.setBounds(left, bounds.bottom() - 28, innerWidth, 20);

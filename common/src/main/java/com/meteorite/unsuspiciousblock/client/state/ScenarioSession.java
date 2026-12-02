@@ -373,7 +373,8 @@ public final class ScenarioSession {
     }
 
     private static @Nullable SimulationPreferenceStore.Selection restoreSelection(CatalogTableDto table) {
-        var saved = SimulationPreferenceStore.get(table.id());
+        boolean natural = table.options() != null && table.options().naturalEnvironment();
+        var saved = SimulationPreferenceStore.get(table.id(), natural);
         if (saved == null || saved.params().luck() == ScenarioParams.DEFAULT_LUCK || !isLuckAffected(table)) {
             return saved;
         }

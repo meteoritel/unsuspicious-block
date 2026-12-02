@@ -12,6 +12,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatche
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -49,6 +50,7 @@ final class LootProbabilitySimulationJob {
     private final SimulationInput input;
     private SimResult result;
     private SimResult preview;
+    private @Nullable Preparation preparation;
     private FutureTask<Evaluation> computation;
     private FutureTask<SimulationMeasurement> sampling;
     private long captureNanos;
@@ -66,21 +68,24 @@ final class LootProbabilitySimulationJob {
         this.input = input;
     }
 
-    boolean advance(Executor executor) {
+    boolean advance(Executor executor, long deadlineNanos) {
         if (this.result != null) return true;
         try {
             if (this.computation == null) {
-                long start = System.nanoTime();
+                long sliceStart = System.nanoTime();
+                boolean ready;
                 try {
-                    prepare();
+                    ready = prepareStep(deadlineNanos);
                 } finally {
-                    this.captureNanos = System.nanoTime() - start;
-                    if (this.captureNanos >= LootProbabilitySimulationWorker.TICK_BUDGET_NANOS) {
+                    long sliceNanos = System.nanoTime() - sliceStart;
+                    this.captureNanos += sliceNanos;
+                    if (sliceNanos >= LootProbabilitySimulationWorker.TICK_BUDGET_NANOS) {
                         Constants.LOG.warn(Constants.LOG_TAG + "Loot rule capture reached the server tick budget: table={} environment={} capture_us={} budget_us={}",
-                                this.tableId, this.input.environment(), captureMicros(),
+                                this.tableId, this.input.environment(), sliceNanos / 1_000,
                                 LootProbabilitySimulationWorker.TICK_BUDGET_NANOS / 1_000);
                     }
                 }
+                if (!ready) return false;
                 executor.execute(this.computation);
             }
             if (this.sampling != null) {
@@ -133,33 +138,66 @@ final class LootProbabilitySimulationJob {
         return new SimResult(this.tableId, this.input, measurement, true, true);
     }
 
-    private void prepare() {
-        var server = this.level.getServer();
-        var tables = ArchaeologyJournalServerCatalog.effectiveTables(server);
-        var rules = ArchaeologyJournalServerCatalog.effectiveRules(server);
-        var table = tables.table(this.tableId);
-        var profile = this.input.params().applyTo(this.scenario.profile(), this.level.registryAccess());
-        var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
-        var plan = LootEnvironment.plan(this.tableId, this.input, profile, host, tables, rules);
-        var programs = new ArrayList<LootProgram>();
-        boolean complete = plan.complete();
-        for (var region : plan.regions()) {
+    private boolean prepareStep(long deadlineNanos) {
+        if (this.preparation == null) {
+            var server = this.level.getServer();
+            var tables = ArchaeologyJournalServerCatalog.effectiveTables(server);
+            var rules = ArchaeologyJournalServerCatalog.effectiveRules(server);
+            var table = tables.table(this.tableId);
+            var profile = this.input.params().applyTo(this.scenario.profile(), this.level.registryAccess());
+            var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
+            var plan = LootEnvironment.plan(this.tableId, this.input, profile, host, tables, rules);
+            this.preparation = new Preparation(tables, rules, profile, host, plan);
+        }
+        var state = this.preparation;
+        var regions = state.plan.regions();
+        // 每个 tick 至少推进一个区域避免饿死；剩余区域逼近单 tick 预算时暂存并留给下一 tick 续跑。
+        boolean compiledAny = false;
+        while (state.nextRegion < regions.size()) {
+            if (compiledAny && System.nanoTime() >= deadlineNanos) return false;
+            var region = regions.get(state.nextRegion++);
+            compiledAny = true;
             try {
-                programs.add(new LootProgramCompiler(this.level, profile, host, tables, rules, region)
+                state.programs.add(new LootProgramCompiler(this.level, state.profile, state.host,
+                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables())
                         .compile(this.tableId, this.input));
             } catch (LootProgramCompiler.UnsupportedRule failure) {
-                complete = false;
+                state.complete = false;
             }
         }
-        boolean missingProgram = programs.size() != plan.regions().size();
-        boolean samplingAllowed = complete && programs.size() == 1;
+        boolean missingProgram = state.programs.size() != regions.size();
+        boolean samplingAllowed = state.complete && state.programs.size() == 1;
         LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
         FeatureFlagSet features = this.level.enabledFeatures();
         TableDefinition definition = this.rawTable;
-        var frozen = List.copyOf(programs);
-        var gap = plan.regions().isEmpty() ? UnknownReason.NO_REACHABLE_ENVIRONMENT
+        var frozen = List.copyOf(state.programs);
+        var gap = regions.isEmpty() ? UnknownReason.NO_REACHABLE_ENVIRONMENT
                 : missingProgram ? UnknownReason.BUDGET_EXHAUSTED : null;
+        this.preparation = null;
         this.computation = new FutureTask<>(() -> measure(frozen, gap, samplingAllowed, definition, exclusions, features));
+        return true;
+    }
+
+    private static final class Preparation {
+        private final LootTableSourceSnapshot tables;
+        private final LootRuleSet rules;
+        private final SimulationProfile profile;
+        private final LootHost host;
+        private final LootEnvironment.Plan plan;
+        private final Map<LootProgramCompiler.TableCall, LootProgram.Table> sharedTables = new LinkedHashMap<>();
+        private final List<LootProgram> programs = new ArrayList<>();
+        private int nextRegion;
+        private boolean complete;
+
+        private Preparation(LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
+                            LootHost host, LootEnvironment.Plan plan) {
+            this.tables = tables;
+            this.rules = rules;
+            this.profile = profile;
+            this.host = host;
+            this.plan = plan;
+            this.complete = plan.complete();
+        }
     }
 
     private Evaluation measure(List<LootProgram> programs, @Nullable UnknownReason gap, boolean samplingAllowed,
@@ -188,10 +226,11 @@ final class LootProbabilitySimulationJob {
             return signature;
         };
         LootProgramEvaluator.Result combined = gap == null ? null : LootProgramEvaluator.Result.unsupported(gap);
+        var rootCache = new LootProgramEvaluator.RootCache();
         for (var program : programs) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()),
-                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds());
+                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds(), rootCache);
             var region = evaluator.evaluate(program);
             combined = combined == null ? region : combined.across(region);
         }
@@ -335,6 +374,7 @@ final class LootProbabilitySimulationJob {
     }
 
     void cancel() {
+        this.preparation = null;
         if (this.computation != null) this.computation.cancel(true);
         if (this.sampling != null) this.sampling.cancel(true);
     }

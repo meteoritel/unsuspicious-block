@@ -288,6 +288,10 @@ final class LootModifierCompiler {
                     analysis.incomplete(current, "missing return");
                     break;
                 }
+                if (instruction instanceof LabelNode label && !frame.opaqueLoops.isEmpty()
+                        && frame.opaqueLoops.stream().anyMatch(loop -> loop.head() == label)) {
+                    widenOpaqueLoopCounters(frame, label);
+                }
                 // 在块入口去重，避免循环反复传播同一符号状态。
                 if ((instruction instanceof LabelNode || instruction == frame.method.instructions.getFirst())
                         && !visited.add(current.key())) {
@@ -325,6 +329,7 @@ final class LootModifierCompiler {
                     current.opaqueTrigger = true;
                     var alternative = current.fork(current.decisions);
                     alternative.frames.getLast().next = branch.target;
+                    recordOpaqueLoops(current.work, frame, alternative.frames.getLast(), instruction, frame.next, branch.target);
                     if (pending.size() < MAX_PENDING) pending.addFirst(alternative);
                     else analysis.incomplete(alternative, "state budget");
                 } catch (ReflectiveOperationException | LinkageError | Unsupported | LootModifierCode.Unavailable failure) {
@@ -335,6 +340,40 @@ final class LootModifierCompiler {
             }
         }
         return analysis;
+    }
+
+    private static void recordOpaqueLoops(Work work, Frame fallThroughFrame, Frame jumpFrame,
+                                          AbstractInsnNode branchInstruction,
+                                          @Nullable AbstractInsnNode fallThroughTarget,
+                                          LabelNode jumpTarget) {
+        // 不透明条件一边留在循环体内、一边离开循环体时，该循环的迭代次数在静态下不可定界。
+        for (var loop : work.loops.computeIfAbsent(fallThroughFrame.method, LootModifierCompiler::backEdges)) {
+            if (!loop.contains(fallThroughFrame.method, branchInstruction)) continue;
+            boolean fallInLoop = loop.contains(fallThroughFrame.method, fallThroughTarget);
+            boolean targetInLoop = loop.contains(fallThroughFrame.method, jumpTarget);
+            if (fallInLoop == targetInLoop) continue;
+            if (fallInLoop) fallThroughFrame.opaqueLoops.add(loop);
+            else jumpFrame.opaqueLoops.add(loop);
+        }
+    }
+
+    private static void widenOpaqueLoopCounters(Frame frame, LabelNode head) {
+        Object[] previous = frame.loopHeadLocals.get(head);
+        if (previous == null) {
+            frame.loopHeadLocals.put(head, Arrays.copyOf(frame.locals, frame.locals.length));
+            return;
+        }
+        int slots = Math.min(previous.length, frame.locals.length);
+        for (int index = 0; index < slots; index++) {
+            Object current = frame.locals[index];
+            if (Objects.equals(previous[index], current)) continue;
+            if (current instanceof Integer || current instanceof Float) {
+                frame.locals[index] = UnknownValue.SCALAR;
+            } else if (current instanceof Long || current instanceof Double) {
+                frame.locals[index] = UnknownValue.WIDE;
+            }
+        }
+        frame.loopHeadLocals.put(head, Arrays.copyOf(frame.locals, frame.locals.length));
     }
 
     private void enter(Class<?> owner, MethodNode method, Object[] arguments) {
@@ -736,6 +775,14 @@ final class LootModifierCompiler {
         }
         Object index = stack.removeLast();
         Object array = stack.removeLast();
+        if (opaque(array) && mode == AnalysisMode.MODIFIER) {
+            stack.add(switch (instruction.getOpcode()) {
+                case Opcodes.AALOAD -> UnknownValue.REFERENCE;
+                case Opcodes.LALOAD, Opcodes.DALOAD -> UnknownValue.WIDE;
+                default -> UnknownValue.SCALAR;
+            });
+            return;
+        }
         if (array == null || !array.getClass().isArray() || escapedInputs.contains(array)
                 || Array.getLength(array) > MAX_INSTRUCTIONS) throw Unsupported.INSTANCE;
         Object frozen = inputs.array(array);
@@ -2633,6 +2680,7 @@ final class LootModifierCompiler {
         private final ArrayList<Object> stack;
         private @Nullable AbstractInsnNode next;
         private final Set<Loop> opaqueLoops = new HashSet<>();
+        private final Map<LabelNode, Object[]> loopHeadLocals = new IdentityHashMap<>();
 
         Frame(Class<?> owner, MethodNode method, Object[] arguments) {
             this(owner, method, new Object[method.maxLocals], new ArrayList<>(method.maxStack), method.instructions.getFirst());
@@ -2658,6 +2706,8 @@ final class LootModifierCompiler {
             for (var value : stack) copied.add(copyValue(value, copies));
             var frame = new Frame(owner, method, Arrays.stream(locals).map(value -> copyValue(value, copies)).toArray(), copied, next);
             frame.opaqueLoops.addAll(opaqueLoops);
+            loopHeadLocals.forEach((head, saved) -> frame.loopHeadLocals.put(head,
+                    Arrays.stream(saved).map(value -> copyValue(value, copies)).toArray()));
             return frame;
         }
     }

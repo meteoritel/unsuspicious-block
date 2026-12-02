@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -148,6 +149,13 @@ public final class ScenarioControlsView {
     public static boolean hasCustomSelection(SimulationOptions options, Collection<String> enabled,
                                              Collection<String> disabled) {
         return !disabled.isEmpty() || modifiedConditionCount(options, enabled, disabled) > 0;
+    }
+
+    /** 判断当前是否偏离表默认环境口径、条件勾选或模组范围。 */
+    public static boolean hasCustomSelection(SimulationOptions options, Collection<String> enabled,
+                                             Collection<String> disabled, Environment environment) {
+        Environment defaultEnvironment = options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL;
+        return environment != defaultEnvironment || hasCustomSelection(options, enabled, disabled);
     }
 
     /** 判断单条正向逻辑条件是否活跃且偏离默认真值。 */
