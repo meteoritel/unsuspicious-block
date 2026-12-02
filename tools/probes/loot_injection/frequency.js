@@ -14,11 +14,11 @@ Probe.lootEvidenceKind = function (probability) {
 };
 
 Probe.lootFrequencyChest = function (x, y, z) {
-    var player = frequencyPlayer(), world = player.serverLevel();
+    var player = frequencyPlayer(), world = Probe.server().overworld();
     var pos = new (Probe.type('net.minecraft.core.BlockPos'))(x, y, z);
     var chest = world.getBlockEntity(pos), items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
-    if (chest === null) return null;
     var id = chest.getLootTable();
+    if (id === null) throw new Error('原生箱子缺少未展开的战利品表 ' + pos);
     chest.unpackLootTable(player);
     var result = [];
     for (var slot = 0; slot < chest.getContainerSize(); slot++) {
@@ -58,7 +58,7 @@ Probe.lootFrequencyPosition = function () {
 };
 
 Probe.lootFrequencyBoundary = function (x, y, z, floorBiome, truncatedBiome) {
-    var world = frequencyPlayer().serverLevel(), BlockPos = Probe.type('net.minecraft.core.BlockPos');
+    var world = Probe.server().overworld(), BlockPos = Probe.type('net.minecraft.core.BlockPos');
     for (var dy = -3; dy <= 3; dy++) {
         for (var dz = -3; dz <= 3; dz++) {
             var floor = world.getBiome(new BlockPos(x, y + dy, z + dz));

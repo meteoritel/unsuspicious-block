@@ -110,7 +110,7 @@ def rebuild_tables(runtime, control, command, tables, previous):
     return observe(control, tables)
 
 
-def observe_client(runtime, expected, result, control, frequency_specs):
+def observe_client(runtime, expected, result, frequency_specs):
     client = runtime.start('client')
     client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
     client.install((SOURCE / 'observe-client.js').read_text(encoding='utf-8'))
@@ -127,6 +127,17 @@ def observe_client(runtime, expected, result, control, frequency_specs):
     result['screenshots'] = []
     record = dict(name='loot-injection-ui', phase='assert', actions=[], assertions=[], screenshots=result['screenshots'])
     case = Case(runtime, record)
+    result['clientCase'] = record
+    try:
+        observe_client_tables(case, expected, result, frequency_specs)
+    finally:
+        case.cleanup()
+    if record['cleanupErrors']:
+        raise ProbeError(f'客户端场景清理失败 {record["cleanupErrors"]}')
+
+
+def observe_client_tables(case, expected, result, frequency_specs):
+    client = case.client
     case.action('client', 'Probe.openJournal()')
     wait_for(lambda: client.evaluate('Probe.ready()'),
              lambda state: (state['screen'] or '').endswith('ArchaeologyJournalScreen'))
@@ -149,7 +160,7 @@ def observe_client(runtime, expected, result, control, frequency_specs):
 
             frequency = result.setdefault('frequency', {})
             frequency[table] = {}
-            conditions = observe_frequency(runtime, control, table, frequency_specs[table], frequency[table])
+            conditions = observe_frequency(case, table, frequency_specs[table], frequency[table])
             case.action('client', expression('lootSelectScenario', table, conditions))
             view['scenario'] = wait_for(lambda: client.evaluate(expression('lootScenarioCards', table)), bool, timeout=100)
             for item, kind in frequency_specs[table].get('cards', {}).items():
@@ -176,7 +187,7 @@ def observe_client(runtime, expected, result, control, frequency_specs):
         if table in frequency_specs and frequency_specs[table].get('reload'):
             from loot_injection.frequency import verify_reload
 
-            verify_reload(runtime, control, table, frequency_specs[table], result['frequency'][table])
+            verify_reload(case, table, frequency_specs[table], result['frequency'][table])
 
 
 def profile(runtime, control, tables, seconds):
@@ -337,7 +348,8 @@ def main(argv=None):
     tables = expected['tables']
     if not tables:
         raise ProbeError('至少声明一个待观察的表')
-    needs = LaunchNeeds(WITH_CLIENT, language=args.language) if 'client' in expected else LaunchNeeds()
+    frequency_fixtures = ('data/usb_probe/function/loot_frequency/relics.mcfunction',) if frequency_specs else ()
+    needs = LaunchNeeds(WITH_CLIENT, frequency_fixtures, language=args.language) if 'client' in expected else LaunchNeeds()
     artifact = read_artifact(args.artifact)
     runtime = session(args, needs, 'loot-injection', loot_profile='true')
     runtime.config['heapGib'] = args.heap_gib
@@ -354,7 +366,10 @@ def main(argv=None):
                 build.append('--offline')
             gradle(ROOT, build, runtime.directory / 'fixture-build.log')
             mods.append(fixture / 'build/libs/loot-injection-fixture.jar')
-        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(mods), offline=args.offline)
+        if (args.native_map or args.structure_facts) and args.world:
+            raise ProbeError('结构夹具使用全新普通世界')
+        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(mods),
+                        offline=args.offline, world=args.world)
         runtime.manifest['scenarioInputs'] = dict(
             world=str(args.world.resolve()) if args.world else None,
             serverConfig=str(args.server_config.resolve()) if args.server_config else None,
@@ -363,17 +378,12 @@ def main(argv=None):
             assertions=str(args.expect.resolve()))
         server = runtime.directory / 'server'
         if args.native_map or args.structure_facts:
-            if args.world:
-                raise ProbeError('结构夹具使用全新普通世界')
             properties = server / 'server.properties'
             settings = properties.read_text(encoding='utf-8').replace('level-type=minecraft:flat', 'level-type=minecraft:normal')
             properties.write_text(settings, encoding='utf-8')
         if args.server_config:
             shutil.copytree(args.server_config, server / 'config', dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('autojs.json'))
-        if args.world:
-            shutil.copytree(args.world, server / 'world', ignore=shutil.ignore_patterns('session.lock',
-                            'unsuspiciousblock_loot_probability.dat'))
         if args.include_table:
             config = server / 'world/serverconfig/unsuspiciousblock-loot-tracking.json'
             config.parent.mkdir(parents=True, exist_ok=True)
@@ -440,7 +450,7 @@ def main(argv=None):
                                      description=f'真实抽取 {table}')
                 result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
         if 'client' in expected:
-            observe_client(runtime, expected['client'], result, control, frequency_specs)
+            observe_client(runtime, expected['client'], result, frequency_specs)
         verdict = {key: value for key, value in expected.items() if key != 'configuration'}
         if 'client' in verdict:
             verdict['client'] = {table: {key: value for key, value in wanted.items()

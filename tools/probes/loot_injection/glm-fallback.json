@@ -7,8 +7,6 @@
       "chest": [-1, 100, 0],
       "biome": "minecraft:plains",
       "setup": [
-        "fillbiome -4 96 -4 3 103 3 minecraft:plains",
-        "fillbiome -4 96 0 -1 103 3 minecraft:desert",
         "function usb_loot_probe:loot_injection/fallback"
       ],
       "seed": 11639007,
