@@ -25,7 +25,7 @@ def cat_bond_command(case):
     log = dict(relative=console.log.name, runId=run_id, player=player, lines=[])
     case.record['commandLog'] = log
     storage = f'storage {CAT_BOND_STORAGE} observation'
-    console.command(
+    action = case.commands(
         f'data modify {storage} set value {{run:"{run_id}",case:"{name}",phase:"begin"}}',
         f'data get {storage}',
         f'execute as {player} run function usb_probe:cat_bond_command',
@@ -59,4 +59,4 @@ def cat_bond_command(case):
         return None
 
     actual = console.wait(observe, timeout=15, description='等待羁绊命令返回值')
-    case.check('bond-command-result', actual, 22)
+    case.check('bond-command-result', actual, 22, actions=(action,), observation=log)

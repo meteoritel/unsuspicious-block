@@ -50,7 +50,7 @@ def member_tree(case, taken, table):
     entry_key = 'log/' + taken['logs'][-1]['id']
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
     case.click(entry_key)
-    case.check('member-log-detail', active_log_detail(case), detail_key)
+    case.check('member-log-detail', active_log_detail(case), detail_key, actions=(case.last_action,))
     case.screenshot('detail-member')
     case.click('journal/log-back')
     case.equal('详情退出后活动布局恢复列表', bool(_nodes(case, key=entry_key)), True)
@@ -117,7 +117,7 @@ def form_bodies(case, table):
     limit_query = ('Probe.type("com.meteorite.unsuspiciousblock.core.world.JournalLogStorage")'
                    '.getPlayerState(Probe.server(),Probe.player().getUUID())'
                    f'.getTable(Probe.id({json.dumps(table)})).getRetentionLimit()')
-    case.await_check('retention-limit', lambda: case.server.evaluate(limit_query), 2)
+    case.await_check('retention-limit', lambda: case.server.evaluate(limit_query), 2, actions=(case.last_action,))
     case.click(_control(case, retention+'open_tooltip'))
     case.click(first)
     case.action('client', 'Probe.replaceText("0")')

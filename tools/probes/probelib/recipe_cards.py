@@ -68,6 +68,7 @@ def export_recipe_cards(case):
     case.record['recipeCardManifest'] = path.relative_to(case.runtime.directory).as_posix()
     case.record['recipeCards'] = cards
 
+    submissions = []
     for card in cards:
         image = output / card['file']
         request = dict(id=card['requestId'], path=str(image), scale=scale, variant=variant, overwrite=False)
@@ -78,6 +79,7 @@ def export_recipe_cards(case):
                 case.action('client', f'RecipeCards.submit({selection},{card["index"]},{json.dumps(request)})')
             except ProbeError as error:
                 card['submitDiagnostic'] = str(error)
+            submissions.append(case.last_action)
             status = f'RecipeCards.status({json.dumps(card["requestId"])})'
             result = wait_for(lambda: client.evaluate(status),
                               lambda value: value['state'] in ('done', 'failed', 'unknown'), timeout=60)
@@ -100,4 +102,4 @@ def export_recipe_cards(case):
             write_manifest(path, manifest)
 
     case.check('exported-files', sorted(image.name for image in output.glob('*.png')),
-               sorted(card['file'] for card in cards))
+               sorted(card['file'] for card in cards), actions=submissions)
