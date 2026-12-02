@@ -4,62 +4,69 @@
 
 ### 新增
 
-#### 咕噜荆芥花枝与灵猫药水
-- 新增**咕噜荆芥花枝**：对**耕地上**的成熟咕噜荆芥使用剪刀（兼容其他模组的剪刀类工具与装有剪刀的发射器）可剪下 `1–3` 个花枝，同时植株退化回**生长阶段 1** 的幼苗（暂解除保护光环，重新成熟后恢复）；1 个咕噜荆芥花枝可无序合成为 1 个**紫色染料**。
-- 新增**灵猫药水**与**喵步**状态效果：
-  - 在酿造台中以**粗制药水 + 成熟咕噜荆芥**酿造**灵猫药水**（3:00 的**喵步 I**），支持**红石粉**延长（8:00）、**萤石粉**强化（1:30 的**喵步 II**），以及原版**喷溅型**、**滞留型**形态和**喵步之箭**。
-  - **喵步 I**：安全下落高度 `+3` 格（超过 6 格才受摔落伤害），摔落伤害减免 `50%`；非疾跑移动（行走、潜行）、跳跃落地与涉水保持完全静音，不触发幽匿感测体与监守者的移动振动。
-  - **喵步 II**：安全下落高度 `+3` 格，摔落伤害减免 `80%`；即使处于**疾跑**与疾跑跳跃状态也完全静音，绝不触发幽匿与监守者。
+#### 咕噜荆芥与灵猫药水
+
+- 用剪刀修剪耕地上的成熟咕噜荆芥，可收获 1–3 枝**咕噜荆芥花枝**。植株会重新生长，成熟后恢复保护光环。发射器也能用剪刀采收，花枝可制成紫色染料。
+- 用**成熟咕噜荆芥**和**粗制药水**酿造**灵猫药水**，获得 3 分钟的**喵步 I**。红石粉可延长到 8 分钟，萤石粉可强化为 1 分 30 秒的**喵步 II**。也可以制作喷溅型、滞留型和喵步之箭。
+- 两级**喵步**都能让你多安全下落 3 格。喵步 I 减免 50% 摔落伤害，消除非疾跑移动时的脚步声、落地声、涉水声和相应振动。喵步 II 将减伤提高到 80%，疾跑时也能保持静默。
 
 #### 雨天胡萝卜彩蛋
-- 雨天或雷雨天时，非创造模式玩家在露天淋雨状态下破坏成熟胡萝卜，有概率触发“天降红砖”彩蛋（空手或其他工具 `3%`，使用锄头 `10%`）：
-  - 本次掉落减少 1 根普通胡萝卜，替换为**半截胡萝卜（带缨）**、**半截胡萝卜（尖尖）**与 1 个**红砖**；
-  - 对玩家造成 `3` 点（1.5 颗心）无视护甲、抗性、附魔与盾牌的专属伤害，并解锁隐藏挑战进度**「它应是这片地里最大的那根……」**。
-- 两半半截胡萝卜可直接食用（各恢复 2 点饥饿值）；与 1 个**蜂蜜瓶**无序合成可制成**勉强粘好的胡萝卜**（恢复 6 点饥饿值、满饱食度可食用，附带 1:00 **幸运 I**、0:15 **急迫 I** 与 0:15 **生命恢复 I**）。
 
-#### 数据包战利品规则与外观
-- **自定义战利品条件说明**（Fabric / NeoForge）：支持通过数据包 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/*.json` 为第三方战利品条件绑定玩家可读文案、Codec 字段参数与世界事实归类。
-- **NeoForge 修改器规则声明**：支持通过数据包 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/*.json` 为 Global Loot Modifier（GLM）补充适用表范围、新增/替换/清空分支、开放或封闭候选、结构部件条件、可开关的世界假设及可选完成度标记（`counts_for_completion: false`）。
-- **内置规则补充**：内置对 **Relics**的声明支持。
-- **模组图标**：新增 64×64 像素模组图标并接入 Fabric 与 NeoForge 模组元数据，可在模组列表中直接显示。
+- 在生存模式下冒雨收获露天的成熟胡萝卜时，有机会被红砖砸中、掉落两截胡萝卜并解锁隐藏进度。用锄头时触发率为 10%，空手或用其他工具时为 3%。
+- 两截胡萝卜可以直接吃，也可以和蜂蜜瓶合成**勉强粘好的胡萝卜**。饱腹时也能吃，食用后获得短暂的幸运 I、急迫 I 和生命恢复 I。
+
+#### 外观与数据包
+
+- 更新了咕噜荆芥种子的纹理，为 Fabric 和 NeoForge 的模组列表新增图标。
+- 整合包可以用数据包为考古笔记补充第三方掉落的条件说明。在 NeoForge 上，还可以指定受影响的战利品表、补充候选物品和计算条件，以及指定额外掉落是否计入收集进度。 [数据包格式](https://github.com/meteoritel/unsuspicious-block/blob/v1.6.1/docs/api/loot-rule-declarations.md)
 
 ### 变化
 
-#### 考古笔记：精确概率求值与来源控制
-- **以精确求值替代固定 10,000 次抽样**：
-  - 概率引擎重构为直接针对生效战利品表、条件与平台修改器计算单次完整抽取中至少出现一次的**精确概率**（可证零显示 `0%`）；已知随机机制仅能界定上下界时展示**保守区间**（Tooltip 直接说明区间成因）；仅在复杂池超出计算预算且规则可纯执行时**按需执行有界抽样**（以 `≈` 标记，零命中显示「未命中」）。
-  - **参考概率与模组来源开关**：当外部模组规则包含世界进度或无法静态推导的路径时，系统自动略过不可量化分支并给出带 `*` 星标的**参考概率**，并在顶栏与「场景」页列出被略过的规则；玩家可在「场景」页按模组开关独立计入或排除外部来源（仅改变笔记计算视角，不影响实际掉落），也可为探险地图等世界前提切换**满足 / 不满足 / 未指定**三态。
-- **通用 GLM 分析与跨平台统一规则（NeoForge / Fabric）**：
-  - NeoForge 端从仅识别本模组自带修改器扩展为**通用 GLM 字节码控制流分析**并结合数据包声明，可自动解析活跃的第三方 Global Loot Modifier（支持前序掉落列表读取与移除、分支条件、上下文参数判定及模组配置概率识别）；Fabric 与 NeoForge 统一使用有序规则集合驱动目录候选与概率求值。
-- **物品展示与信息分层**：
-  - **来源分组与注入子表折叠**：第三方模组注入或展开的掉落按来源模组分组并置顶展示（卡片显示该来源至少产出一件物品的聚合概率，点击可进入查看明细）；支持将注入子表折叠内联到宿主表中展示，并在「战利品表管理」中显示「已内联至 / 在宿主表中展示」。
-  - **玩家层与 `F3+H` 高级提示分流**：物品卡片与 Tooltip 前置静态数量摘要，新增**幸运影响趋势**（提高/降低/双向影响）、扁平化逻辑条件及更自然的 1.21.1 原版条件与函数本地化（覆盖 `match_tool`、`location_check`、`time_check`、`entity_properties`、`damage_source_properties`、药水/属性/烟花/不祥之瓶/山羊角/探索地图及常见群系/结构/物品标签）；抽样计数细节、表与标签 ID、求值原因、未建模 GLM 清单、推荐路径见证及底层技术函数统一收敛至 `F3+H` 高级提示。
-- **「场景」栏与条件页交互重做**：
-  - 考古页顶栏精简为左右两栏，摘要改按实际偏离默认的逻辑条件数与排除模组数显示（默认态显示「默认场景」），右侧按钮区分「含黑盒规则」「含模组注入」与「排除 N 模组」并支持直达「场景」页模组区。
-  - 「场景」页将控件拆为「原表条件」与「模组注入」分区并在首节行尾提供「恢复默认」按钮；分支按「当前可获得 / 需调整条件 / 特殊规则与已观测 / 已排除来源」分组，顶部工具、附魔与幸运读数支持点击直接打开参数调整。
-
-#### 行为调整、指令与许可
-- **咕噜荆芥光环限定**：将保护光环的驱避 AI 严格限定为原版苦力怕（`minecraft:creeper`）与幻翼（`minecraft:phantom`），减少对第三方模组实体的不必要干预。
-- **指令改进**：
-  - `/usb journal unlock items` 不再因后台概率计算未完成而拒绝执行；
-  - `/usb journal catalog status` 新增输出静态编译失败的战利品表清单及原因。
-- **战利品表管理**：补充规则与名称编辑请求超时、断连及切换连接时的状态提示与草稿保护。
-- **资源许可**：为模组原创纹理与纹理源稿补充 **CC BY 4.0** 许可协议声明（源代码维持 MIT 许可）。
+- **掉落概率更好读。** 考古笔记显示一次完整抽取中至少获得一件该物品的机会。可直接算出的结果显示精确值，只能确定上下界时显示区间。抽样估算用 ≈ 标记。带星号的参考概率只计入可计算的规则，省略的规则可在「场景」页查看。
+- **其他模组的掉落更好找。** 注入掉落按来源模组分组，置于原表掉落之前。点击分组可查看明细。NeoForge 支持更多受维度、群系、天气、时段和方块状态影响的掉落规则。**Relics** 部分宝箱掉落可在笔记中搜索，随机属性不同的同一件饰品合并为一个收集条目。
+- **场景设置更好调。** 在「场景」页可以调整原表条件、切换模组来源和恢复默认设置。例如，可以设置探险地图能否找到目标，或比较计入某个模组前后的概率。这里的选择仅影响考古笔记中的展示与计算。物品提示优先显示掉落数量、获取条件和幸运影响，按 F3+H 可查看抽样次数等细节。
+- **原创纹理**及源稿采用 CC BY 4.0 许可。
 
 ### 修复
 
-- **咕噜荆芥驱避实体停滞**：修复成熟咕噜荆芥与盆栽光环驱避苦力怕和幻翼时导致的实体原地卡顿停滞——改用脚部位置校验地面路径、在苦力怕蓄爆失效时正确释放移动控制并保留合法旧目标，并修复幻翼受阻后的盘旋与俯冲恢复调度。
-- **考古笔记解锁 Toast 排版**：统一解锁通知为固定宽度的单槽布局，消除多个通知堆叠时的间隙以及文本轮换时的裁切与跳动问题。
-- **战利品分析与场景界面修复**：
-  - 拓宽第三方模组配置条件的字节码识别范围（支持浮点运算、装箱常量与带调试节点的 getter），修复部分可解析配置条件被误判为黑盒的问题；
-  - 修复外部未知追加导致的概率上界错误膨胀至 100% 的问题；
-  - 修复反向地点条件 Tooltip 描述与暗底 Tooltip 介质色泄漏，修复排除模组来源后物品网格定位索引错乱的问题；
-  - 修复规则缓存并发读写竞态，以及在存在无法量化修改器时参考基线概率丢失的问题。
+- 修复苦力怕和幻翼被成熟咕噜荆芥或盆栽驱避时卡在原地的问题。驱避效果现在仅针对原版苦力怕和幻翼。
+- 修复考古笔记解锁通知切换时文字被裁切、通知跳动的问题。
+- 编辑战利品表规则或名称时，界面会提示连接中断或请求超时，并保留草稿。
 
+### Added
+
+#### Purrmint and the Potion of the Spirit Cat
+
+- Shear mature Purrmint growing on farmland to collect 1–3 **Purrmint Sprigs**. The plant regrows and restores its protective aura when mature. Dispensers with shears can harvest sprigs too, and sprigs can be crafted into purple dye.
+- Brew an **Awkward Potion** with **mature Purrmint** to make a **Potion of the Spirit Cat**, which grants **Catfooted I** for 3 minutes. Redstone Dust extends it to 8 minutes, and Glowstone Dust makes a stronger version that grants **Catfooted II** for 1 minute 30 seconds. Splash and lingering potions and Arrows of Catfooted are also available.
+- Both levels of **Catfooted** let you fall 3 blocks farther safely. Catfooted I cuts fall damage by 50% and silences footsteps, landings, splashing, and the vibrations they produce when you aren't sprinting. Catfooted II cuts fall damage by 80% and keeps you quiet even while sprinting.
+
+#### Rainy-Day Carrot Surprise
+
+- Harvest a ripe carrot out in the rain in Survival mode and a stray brick might hit you, drop two carrot halves, and unlock a hidden advancement. The chance is 10% with a hoe and 3% by hand or with another tool.
+- Eat the two carrot halves or craft them with a Honey Bottle into a **Barely Glued Carrot**. You can eat it even when full for a short burst of Luck I, Haste I, and Regeneration I.
+
+#### Visuals and Data Packs
+
+- Refreshed the Purrmint Seeds texture and added a mod list icon for Fabric and NeoForge.
+- Modpacks can use data packs to explain third-party loot conditions in the journal. On NeoForge, they can also specify which loot tables are affected, supply possible drops and conditions for calculating odds, and choose whether extra drops count toward completion. [Data pack format](https://github.com/meteoritel/unsuspicious-block/blob/v1.6.1/docs/api/loot-rule-declarations.md)
+
+### Changed
+
+- **Clearer drop odds.** The Archaeology Journal shows the chance of getting at least one of an item in a full loot roll. It shows an exact percentage when possible, a range when only the bounds can be calculated, and ≈ for estimates from samples. A star marks reference odds based on the rules the journal can calculate. Open **Scenarios** to see which rules were left out.
+- **Easier to find modded drops.** Drops added by mods are grouped by source above the original loot. Click a group to see its contents. NeoForge supports more loot rules involving dimensions, biomes, weather, time of day, and block states. You can search for some **Relics** chest drops in the journal, which groups random variants of the same relic into a single collectible entry.
+- **Easier scenario controls.** Adjust the original table's conditions, toggle individual mod sources, or reset your choices on the **Scenarios** page. For example, you can set whether an explorer map can find its destination or compare the odds with a mod's loot rules toggled off. These choices only affect what the journal calculates and shows. Item tooltips lead with drop quantities, requirements, and the effect of luck. Press F3+H for details such as sample counts.
+- Original **textures** and their source files are licensed under CC BY 4.0.
+
+### Fixed
+
+- Fixed Creepers and Phantoms getting stuck when repelled by mature or potted Purrmint. The aura's repulsion now applies only to vanilla Creepers and Phantoms.
+- Fixed clipped text and shifting layouts in Archaeology Journal unlock notifications.
+- Loot table rule and name editors now report disconnects and timeouts and keep your draft.
 
 [完整改动 / Full diff][1.6.1-diff]
 
-[1.6.1-diff]: https://github.com/meteoritel/unsuspicious-block/compare/v1.6.0...HEAD
+[1.6.1-diff]: https://github.com/meteoritel/unsuspicious-block/compare/v1.6.0...v1.6.1
 
 ## [1.6.0]
 

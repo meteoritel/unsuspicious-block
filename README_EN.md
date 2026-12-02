@@ -2,7 +2,7 @@
 
 [![Minecraft 1.21.1](https://img.shields.io/badge/Minecraft-1.21.1-62B47A?style=flat-square)](https://www.minecraft.net/)
 [![Loaders](https://img.shields.io/badge/Loaders-Fabric%20%7C%20NeoForge-3B82F6?style=flat-square)](#requirements--dependencies)
-[![Version 1.6.0](https://img.shields.io/badge/Baseline-1.6.0-F59E0B?style=flat-square)](CHANGELOG.md)
+[![Version 1.6.1](https://img.shields.io/badge/Baseline-1.6.1-F59E0B?style=flat-square)](CHANGELOG.md)
 [![Java 21](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)](#requirements--dependencies)
 [![Code License: MIT](https://img.shields.io/badge/Code-MIT-0EA5E9?style=flat-square)](LICENSE.txt)
 [![Textures: CC BY 4.0](https://img.shields.io/badge/Textures-CC%20BY%204.0-8B5CF6?style=flat-square)](common/src/main/resources/assets/unsuspiciousblock/textures/LICENSE-CC-BY-4.0.txt)
@@ -36,7 +36,7 @@
 | Item | Requirement |
 |---|---|
 | Minecraft | `1.21.1` |
-| Current Baseline | `1.6.0` |
+| Current Baseline | `1.6.1` |
 | Mod Loader | Fabric Loader `0.17.0+` / NeoForge `21.1.221+` |
 | Java | `21` |
 | Multiplayer | Required on both client and server (matching versions) |
