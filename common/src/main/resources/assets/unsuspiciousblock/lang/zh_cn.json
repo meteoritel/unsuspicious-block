@@ -1419,7 +1419,7 @@
   "item.unsuspiciousblock.half_carrot.tooltip.hint": "凑齐两半加%s，或许能勉强粘回去",
   "item.unsuspiciousblock.barely_glued_carrot": "勉强粘好的胡萝卜",
   "item.unsuspiciousblock.barely_glued_carrot.tooltip.desc": "用蜂蜜硬粘回原样，略歪但甜滋滋的",
-  "item.unsuspiciousblock.barely_glued_carrot.tooltip.cure": "清除中毒，满饱食度也可食用",
+  "item.unsuspiciousblock.barely_glued_carrot.tooltip.always_edible": "满饱食度也可食用",
   "advancement.unsuspiciousblock.biggest_in_the_patch": "它应是这片地里最大的那根……",
   "advancement.unsuspiciousblock.biggest_in_the_patch.desc": "雨天在露天地里收胡萝卜时，被一块来路不明的红砖砸断了全村的希望。",
   "death.attack.unsuspiciousblock.carrot_brick": "%1$s 在雨天收胡萝卜时被天降红砖精准爆头了",
