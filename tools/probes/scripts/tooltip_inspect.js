@@ -101,16 +101,8 @@ Probe.buildTooltipSamples = function() {
     ];
 };
 
-Probe.prepareTooltipChest = function() {
+Probe.openTooltipChest = function() {
     var player = this.player();
-    this.command('gamemode survival UsbProbe');
-    this.command('gamerule doDaylightCycle false');
-    this.command('time set day');
-    this.command('fill -3 99 -3 3 99 3 minecraft:stone');
-    this.command('fill -3 100 -3 3 103 3 minecraft:air');
-    this.command('tp UsbProbe 0.5 100 -0.5 0 35');
-    this.command('setblock 0 100 1 minecraft:chest[facing=north]');
-    this.command('setblock 1 100 1 minecraft:chest[facing=north,type=right]');
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
     var level = player.serverLevel(), state = level.getBlockState(pos);
     var ChestBlock = this.type('net.minecraft.world.level.block.ChestBlock');

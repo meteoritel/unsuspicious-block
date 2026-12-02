@@ -82,10 +82,6 @@ Probe.bindingState = function() {
 Probe.prepareCatJourney = function() {
     this.resetCat();
     var player = this.player(), level = player.serverLevel();
-    this.command('gamemode survival UsbProbe');
-    this.command('fill -4 99 -4 4 99 4 minecraft:stone');
-    this.command('fill -4 100 -4 4 104 4 minecraft:air');
-    this.command('tp UsbProbe 0.5 100 -1.5 0 22');
     this.feedCat = this.type('net.minecraft.world.entity.EntityType').CAT.create(level);
     this.feedCat.setTame(true, false);
     this.feedCat.setOwnerUUID(player.getUUID());
@@ -93,11 +89,15 @@ Probe.prepareCatJourney = function() {
     this.feedCat.setNoGravity(true);
     this.feedCat.setPos(0.5, 100, 1.5);
     this.feedCat.setHealth(5);
-    level.addFreshEntity(this.feedCat);
+    if (!level.addFreshEntity(this.feedCat)) throw new Error('喂食目标未加入世界');
     player.getInventory().selected = 0;
     player.getInventory().setItem(0, new (this.type('net.minecraft.world.item.ItemStack'))(this.type('net.minecraft.world.item.Items').COD, 3));
     player.inventoryMenu.broadcastChanges();
     return this.catJourneyState();
+};
+Probe.cleanCatJourney = function() {
+    if (this.feedCat && !this.feedCat.isRemoved()) this.feedCat.discard();
+    return this.resetCat();
 };
 Probe.carryCatToken = function() {
     this.player().getInventory().setItem(2, new (this.type('net.minecraft.world.item.ItemStack'))(

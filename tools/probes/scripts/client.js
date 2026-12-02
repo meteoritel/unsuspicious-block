@@ -9,6 +9,13 @@ Probe.ready = function() {
 'client installed';
 
 Probe.id = function(value) { return this.type('net.minecraft.resources.ResourceLocation').parse(value); };
+Probe.clientSceneState = function() {
+    var client = this.client();
+    if (client.player === null || client.level === null) return null;
+    var state = this.playerPose(client.player);
+    state.loading = client.getOverlay() !== null;
+    return state;
+};
 Probe.closeScreen = function() {
     this.client().setScreen(null);
     this.client().options.keyUse.setDown(false);
@@ -24,7 +31,12 @@ Probe.use = function() {
 };
 Probe.scanInputReady = function() {
     var client = this.client(), hit = client.hitResult;
-    return client.getOverlay() === null && hit instanceof this.type('net.minecraft.world.phys.BlockHitResult')
+    var items = this.type('com.meteorite.unsuspiciousblock.core.item.ModItems');
+    return client.screen === null && client.getOverlay() === null
+            && client.player.getMainHandItem().is(items.SUSPICIOUS_READER)
+            && client.player.getOffhandItem().is(items.ARCHAEOLOGICAL_SHOVEL)
+            && hit instanceof this.type('net.minecraft.world.phys.BlockHitResult')
+            && String(hit.getType()) === 'BLOCK'
             && hit.getBlockPos().equals(new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1))
             && client.level.getBlockState(hit.getBlockPos()).is(this.type('net.minecraft.world.level.block.Blocks').SUSPICIOUS_SAND);
 };

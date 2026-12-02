@@ -15,6 +15,13 @@ var Probe = {
 };
 'installed';
 
+Probe.playerPose = function(player) {
+    return {dimension: String(player.level().dimension().location()),
+        position: [Number(player.getX()), Number(player.getY()), Number(player.getZ())],
+        rotation: [Number(player.getYRot()), Number(player.getXRot())],
+        health: Number(player.getHealth())};
+};
+
 Probe.map = function(map) {
     var result = {};
     var iterator = map.entrySet().iterator();

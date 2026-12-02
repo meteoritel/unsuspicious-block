@@ -1,11 +1,13 @@
 """普通函数表达核心链路，准备场景与断言保持同一层控制流。"""
 from pathlib import Path
 import json
+import math
 import shutil
 import time
 
 from .autojs import ProbeError
 from .runtime import digest, write_json
+from .scenes import ARENA_POSITION, move_player, stage_arena
 from .screenshots import capture_frame
 from .verdicts import Verdict, wait_for
 
@@ -19,6 +21,7 @@ class Case:
         self.tables = set()
         self.scene_owned = False
         self.original_op = None
+        self.player_baseline = None
 
     @property
     def server(self):
@@ -27,10 +30,12 @@ class Case:
     @property
     def client(self):
         if 'client' not in self.runtime.controls:
+            entry = self._record_action('client', 'start client')
             self.runtime.start('client')
             server = wait_for(lambda: self.server.evaluate('Probe.ready()'), lambda value: value['player'])
             client = wait_for(lambda: self.runtime.controls['client'].evaluate('Probe.ready()'), lambda value: value['player'])
             self.equal('两端玩家身份', client['uuid'], server['uuid'])
+            entry['result'] = client
             self.runtime.manifest.setdefault('clientEnvironments', []).append(self.runtime.controls['client'].evaluate('Probe.environment()'))
             write_json(self.runtime.directory / 'manifest.json', self.runtime.manifest)
         control = self.runtime.controls['client']
@@ -45,11 +50,13 @@ class Case:
 
     def own_scene(self):
         if not self.scene_owned:
+            self.player_baseline = self.server.evaluate('Probe.capturePlayerState()')
+            self.record['playerBefore'] = self.player_baseline
+            self.defer('server', f'Probe.restorePlayerState({json.dumps(self.player_baseline)})')
             was_op = self.server.evaluate('Probe.server().getPlayerList().isOp(Probe.player().getGameProfile())')
             self.original_op = was_op
             self.record['opBefore'] = was_op
             self.defer('server', 'Probe.command("' + ('op' if was_op else 'deop') + ' UsbProbe")')
-            self.defer('server', 'Probe.cleanScene()')
             self.scene_owned = True
 
     def own_table(self, table):
@@ -84,6 +91,14 @@ class Case:
                     lambda value: value == self.client_baseline, timeout=10)
             except Exception as error:
                 errors.append(f'恢复窗口: {error}')
+        if self.player_baseline is not None:
+            try:
+                actual = self.server.evaluate('Probe.capturePlayerState()')
+                self.record['playerAfter'] = actual
+                if not self._player_states_match(actual, self.player_baseline):
+                    errors.append(f'恢复玩家状态: expected={self.player_baseline}, actual={actual}')
+            except Exception as error:
+                errors.append(f'恢复玩家状态: {error}')
         if self.original_op is not None:
             try:
                 actual = self.server.evaluate('Probe.server().getPlayerList().isOp(Probe.player().getGameProfile())')
@@ -100,13 +115,13 @@ class Case:
         if actual != expected:
             raise AssertionError(f'{label}: expected={expected!r}, actual={actual!r}')
 
-    def check(self, check_id, actual, expected):
+    def check(self, check_id, actual, expected, *, actions=(), observation=None):
         self.record['phase'] = 'assert'
-        self.verdict.check(check_id, actual, expected)
+        self.verdict.check(check_id, actual, expected, actions=actions, observation=observation)
 
-    def await_check(self, check_id, observe, expected, *, timeout=45):
+    def await_check(self, check_id, observe, expected, *, timeout=45, actions=()):
         self.record['phase'] = 'assert'
-        self.verdict.wait(check_id, observe, expected, timeout)
+        self.verdict.wait(check_id, observe, expected, timeout, actions=actions)
 
     def expect(self, label, query, accept, *, expected, timeout=45):
         self.record['phase'] = 'assert'
@@ -124,13 +139,51 @@ class Case:
 
     def action(self, side, expression):
         self.record['phase'] = side + '-action'
-        actions = self.record.setdefault('actions', [])
-        key = f'{self.record["name"]}/{len(actions)}'
-        actions.append(dict(id=key, side=side, expression=expression))
         control = self.client if side == 'client' else self.server
+        entry = self._record_action(side, expression)
+        key = entry['id']
         value = control.action(key, expression)
-        actions[-1]['result'] = value
+        entry['result'] = value
         return value
+
+    def commands(self, *commands):
+        self.record['phase'] = 'server-command'
+        entry = self._record_action('server', list(commands))
+        self.runtime.console.command(*commands)
+        return entry['id']
+
+    @property
+    def last_action(self):
+        return self.record['actions'][-1]['id']
+
+    def _record_action(self, side, expression):
+        actions = self.record.setdefault('actions', [])
+        entry = dict(id=f'{self.record["name"]}/{len(actions)}', side=side, expression=expression)
+        actions.append(entry)
+        return entry
+
+    def restart_server(self, *, fresh_client=False):
+        self.record['phase'] = 'server-restart'
+        entry = self._record_action('server', 'restart server')
+        if 'client' in self.runtime.processes:
+            self.runtime.stop('client')
+        before = self.runtime.processes['server'].pid
+        self.runtime.stop('server')
+        if fresh_client:
+            self.runtime.fresh_client()
+        self.runtime.start('server')
+        entry['result'] = dict(before=before, after=self.runtime.processes['server'].pid, freshClient=fresh_client)
+        return entry['id']
+
+    @staticmethod
+    def _player_states_match(actual, expected):
+        return (actual['dimension'] == expected['dimension']
+                and actual['gameMode'] == expected['gameMode']
+                and actual['health'] == expected['health']
+                and all(abs(current - original) < 0.01
+                        for current, original in zip(actual['position'], expected['position']))
+                and all(abs(math.remainder(current - original, 360)) < 0.1
+                        for current, original in zip(actual['rotation'], expected['rotation'])))
 
     def stable_layout(self):
         previous = None
@@ -185,8 +238,8 @@ class Case:
 
 def creative_tab(case):
     case.client
+    case.own_scene()
     case.action('server', 'Probe.command("gamemode creative UsbProbe")')
-    case.defer('server', 'Probe.command("gamemode survival UsbProbe")')
     case.expect('玩家进入创造模式', lambda: case.client.evaluate(
         'Probe.client().gameMode.hasInfiniteItems()'), bool, expected=True)
     expression = """(function() {
@@ -263,17 +316,16 @@ def runtime_artifact(case):
     path = Path(artifact['path']).resolve(strict=True)
     expected = runtime.manifest['dependencies'][0]
     case.equal('发布 JAR 来源', str(path.parent), str(runtime.directory / 'server/mods'))
-    case.check('artifact-digest', digest(path), expected['sha256'])
+    case.check('artifact-digest', digest(path), expected['sha256'], observation=artifact)
     case.equal('Minecraft 版本', artifact['minecraft'], runtime.launch['minecraft'])
 
 
 def core_architecture_inventory(case):
     _ = case.client
-    case.own_scene()
+    stage_arena(case)
     case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
+    move_player(case, ARENA_POSITION)
     case.action('server', 'Probe.command("gamemode survival UsbProbe")')
-    case.action('server', 'Probe.command("fill -4 99 -4 4 99 4 minecraft:stone")')
-    case.action('server', 'Probe.command("tp UsbProbe 0.5 100 -1.5")')
     case.defer('server', '(Probe.player().closeContainer(), true)')
     wait_for(lambda: case.server.evaluate('Number(Probe.player().tickCount)'), lambda ticks: ticks > 60)
 
@@ -288,7 +340,7 @@ def core_architecture_inventory(case):
                    dict(enchanted=True, emptyInputs=True, pending=False))
     case.equal('满背包仍可预览配方', case.action('server', 'Probe.archOpenSmithing(true)'), True)
     case.check('full-inventory-smithing', case.action('server', 'Probe.archTakeSmithing("QUICK_MOVE")'),
-               dict(enchanted=False, emptyInputs=False, pending=True))
+               dict(enchanted=False, emptyInputs=False, pending=True), actions=(case.last_action,))
     case.action('server', '(Probe.player().closeContainer(), true)')
 
     for enchanted in ('false', 'true'):
@@ -372,7 +424,8 @@ def core_architecture_catalog(case):
     case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
     result = case.action('server', 'Probe.archCatalogTable("usb_probe:archaeology/architecture_ordered")')
     case.check('ordered-loot', result['drops'],
-               ['minecraft:apple', 'minecraft:book', 'minecraft:coal', 'minecraft:diamond'])
+               ['minecraft:apple', 'minecraft:book', 'minecraft:coal', 'minecraft:diamond'],
+               actions=(case.last_action,))
     case.equal('内联表中的具名引用成为目录子表', result['child'], True)
     case.equal('零权重组内物品不可产出', result['staticItems']['minecraft:feather']['blockedByWeight'], True)
     case.equal('回退分支继承前项失败条件',
@@ -396,10 +449,11 @@ def core_architecture_catalog(case):
 def merchant_trade_pool(case):
     script = case.runtime.root / 'tools/probes/scripts/core_architecture.js'
     case.server.install(script.read_text(encoding='utf-8'))
-    offers = set(case.server.evaluate('Probe.archTradeOffers()'))
+    offers = set(case.action('server', 'Probe.archTradeOffers()'))
     fixture_items = {'minecraft:end_stone', 'minecraft:amethyst_shard', 'minecraft:air', 'minecraft:barrier'}
     case.check('merchant-valid-offers', sorted(offers.intersection(fixture_items)),
-               ['minecraft:amethyst_shard', 'minecraft:end_stone'])
+               ['minecraft:amethyst_shard', 'minecraft:end_stone'],
+               actions=(case.last_action,), observation=sorted(offers))
 
 
 def _verify_catalog_rebuild_failure(case, generation_expression):
@@ -445,9 +499,9 @@ def core_architecture_storage(case):
     migrated = case.action('server', 'Probe.archReadLegacyState()')
     case.equal('旧档商人和淘洗点恢复有效截止时间',
                migrated['occupied'] and min(migrated['merchantDeadline'], migrated['shimmerDeadline']) > migrated['time'], True)
-    case.runtime.stop('server')
-    case.runtime.start('server')
+    restarted = case.restart_server()
     case.server.install(script)
     restored = case.action('server', 'Probe.archReadLegacyState()')
     deadlines = ('merchantDeadline', 'shimmerDeadline')
-    case.check('restored-deadlines', {key: restored[key] for key in deadlines}, {key: migrated[key] for key in deadlines})
+    case.check('restored-deadlines', {key: restored[key] for key in deadlines}, {key: migrated[key] for key in deadlines},
+               actions=(restarted, case.last_action))

@@ -8,14 +8,6 @@ Intro.position = function(pos) {
     return [Number(pos.getX()), Number(pos.getY()), Number(pos.getZ())];
 };
 
-Intro.lookFrom = function(origin, target) {
-    var dx = target[0] - origin[0], dy = target[1] - origin[1] - 1.62, dz = target[2] - origin[2];
-    var yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
-    var pitch = -Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)) * 180 / Math.PI;
-    Probe.command('tp UsbProbe ' + origin.map(function(value) { return value.toFixed(3); }).join(' ') + ' ' + yaw + ' ' + pitch);
-    return {origin: origin, yaw: yaw, pitch: pitch};
-};
-
 Intro.dune = function(x, z, rx, rz, height) {
     var command = Probe.command.bind(Probe);
     for (var dx = -rx; dx <= rx; dx++) {
@@ -40,18 +32,9 @@ Intro.equipReader = function() {
     return true;
 };
 
-Intro.desertDetails = function() {
-    [[-10,5,3],[-14,12,3],[9,12,2],[15,5,3],[1,18,2],[8,-7,2]].forEach(function(cactus) {
-        Probe.command('fill ' + cactus[0] + ' 100 ' + cactus[1] + ' ' + cactus[0] + ' ' + (99 + cactus[2]) + ' ' + cactus[1] + ' minecraft:cactus');
-    });
-    [[-6,8],[7,6],[10,1],[-4,10],[11,9],[-9,-2],[3,14]].forEach(function(bush) {
-        Probe.command('setblock ' + bush[0] + ' 100 ' + bush[1] + ' minecraft:dead_bush');
-    });
-    return true;
-};
-
 Intro.hit = function() {
     var mc = Probe.client(), hit = mc.hitResult;
+    if (mc.screen !== null || mc.getOverlay() !== null) return null;
     if (!(hit instanceof Probe.type('net.minecraft.world.phys.BlockHitResult')) || String(hit.getType()) !== 'BLOCK') return null;
     var pos = hit.getBlockPos();
     return {pos: Intro.position(pos), face: String(hit.getDirection()), item: Intro.itemId(mc.player.getMainHandItem())};

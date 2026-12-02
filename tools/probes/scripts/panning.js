@@ -3,14 +3,10 @@ Probe.preparePanning = function(variant) {
     if (this.panSecond && !this.panSecond.isRemoved()) this.panSecond.discard();
     this.panSecond = null;
     var player = this.player(), level = player.serverLevel();
-    this.command('fill -4 99 -4 4 99 4 minecraft:stone');
-    this.command('fill -4 100 -4 4 104 4 minecraft:air');
-    this.command('tp UsbProbe 0.5 100 -1.5 0 22');
-    this.command('setblock 0 100 1 minecraft:' + (variant === 'water' ? 'water' : 'lava'));
     var entities = this.type('com.meteorite.unsuspiciousblock.core.entity.ModEntities');
     this.panTarget = (variant === 'water' ? entities.SHIMMER : entities.GLIMMER).get().create(level);
     this.panTarget.initializeAt(new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1), false, 1000000);
-    level.addFreshEntity(this.panTarget);
+    if (!level.addFreshEntity(this.panTarget)) throw new Error('淘洗点未加入世界');
     player.releaseUsingItem();
     player.getInventory().clearContent();
     player.getInventory().selected = 0;
@@ -20,7 +16,6 @@ Probe.preparePanning = function(variant) {
     return this.panningState();
 };
 Probe.prepareSecondPanningTarget = function() {
-    this.command('setblock 1 100 1 minecraft:water');
     var level = this.player().serverLevel();
     var target = this.type('com.meteorite.unsuspiciousblock.core.entity.ModEntities').SHIMMER.get().create(level);
     target.initializeAt(new (this.type('net.minecraft.core.BlockPos'))(1, 100, 1), false, 1000000);
@@ -82,7 +77,6 @@ Probe.cleanPanning = function() {
     this.player().releaseUsingItem();
     if (this.panTarget && !this.panTarget.isRemoved()) this.panTarget.discard();
     if (this.panSecond && !this.panSecond.isRemoved()) this.panSecond.discard();
-    this.command('fill -4 100 -4 4 104 4 minecraft:air');
     this.player().clearFire();
     return true;
 };
@@ -104,9 +98,6 @@ Probe.panningGeneration = function() {
     var blocked = new Pos(4, 100, 8);
     var nearest = new Pos(5, 100, 8);
     var far = new Pos(8, 100, 8);
-    this.command('fill 0 99 0 17 99 15 minecraft:stone');
-    this.command('fillbiome 0 96 0 31 112 15 minecraft:river');
-    this.command('fill 15 100 3 16 100 12 minecraft:water');
     var seam = null;
     var Predicate = Java.loadClass('java.util.function.Predicate');
     var accept = new JavaAdapter(Predicate, {test: function(pos) { return pos.getX() === 15; }});

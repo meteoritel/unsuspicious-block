@@ -29,10 +29,23 @@ def render(directory: Path):
             paths.append(case['commandLog']['relative'])
         links = ''.join(f'<li><a href="{quote((Path(case.get("session", "")) / path).as_posix())}">'
                         f'{html.escape(path)}</a></li>' for path in paths)
+        actions = case.get('actions', [])
+        anchors = {action['id']: f'action-{len(sections)}-{index}' for index, action in enumerate(actions)}
+        action_rows = ''.join(f'<details id="{anchors[action["id"]]}"><summary>{html.escape(action["id"])}</summary>'
+                              f'<pre>{html.escape(json.dumps(action, ensure_ascii=False, indent=2))}</pre></details>'
+                              for action in actions)
+        checks = case.get('checks', [])
+        check_links = []
+        for check in checks:
+            related = [f'<a href="#{anchors[action]}">{html.escape(action)}</a>'
+                       for action in check.get('actionIds', [])]
+            if related:
+                check_links.append(f'<li>{html.escape(check["id"])} · {", ".join(related)}</li>')
         sections.append(f'<section><h2>{html.escape(name)}: {case["status"]}</h2>'
                         f'<p>阶段: {html.escape(case.get("phase", record["phase"]))}</p>'
                         f'<p>{html.escape(case.get("message", ""))}</p><ul>{links}</ul>'
-                        f'<pre>{html.escape(json.dumps(case.get("checks", []) + case["assertions"], ensure_ascii=False, indent=2))}</pre></section>')
+                        f'<ul>{"".join(check_links)}</ul>{action_rows}'
+                        f'<pre>{html.escape(json.dumps(checks + case["assertions"], ensure_ascii=False, indent=2))}</pre></section>')
     ET.indent(suite)
     ET.ElementTree(suite).write(directory / 'junit.xml', encoding='utf-8', xml_declaration=True)
     files = [path.name for path in sorted(directory.glob('*.log'))]

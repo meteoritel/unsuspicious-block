@@ -19,6 +19,62 @@ Probe.command = function(command) {
     server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
     return true;
 };
+Probe.sceneChunks = function(chunks) {
+    var level = this.server().overworld(), ChunkPos = this.type('net.minecraft.world.level.ChunkPos');
+    var forced = Object.create(null), iterator = level.getForcedChunks().iterator();
+    while (iterator.hasNext()) forced[String(iterator.nextLong())] = true;
+    return chunks.map(function(chunk) {
+        var x = chunk[0], z = chunk[1];
+        return {x: x, z: z, forced: forced[String(ChunkPos.asLong(x, z))] === true, loaded: level.hasChunk(x, z)};
+    });
+};
+Probe.releaseSceneChunks = function(chunks) {
+    var level = this.server().overworld();
+    chunks.forEach(function(chunk) { level.setChunkForced(chunk[0], chunk[1], false); });
+    return true;
+};
+Probe.sceneBlocks = function(positions) {
+    var level = this.server().overworld(), Pos = this.type('net.minecraft.core.BlockPos');
+    var registry = this.type('net.minecraft.core.registries.BuiltInRegistries').BLOCK;
+    return positions.map(function(xyz) {
+        return String(registry.getKey(level.getBlockState(new Pos(xyz[0], xyz[1], xyz[2])).getBlock()));
+    });
+};
+Probe.sceneLanding = function(xyz) {
+    var level = this.server().overworld(), Pos = this.type('net.minecraft.core.BlockPos');
+    var pos = Pos.containing(xyz[0], xyz[1], xyz[2]);
+    if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return {loaded: false, supported: false, clear: false};
+    var below = pos.below(), head = pos.above();
+    return {loaded: true,
+        supported: level.getBlockState(below).isFaceSturdy(level, below,
+            this.type('net.minecraft.core.Direction').UP),
+        clear: level.getBlockState(pos).isAir() && level.getBlockState(head).isAir()};
+};
+Probe.scenePlayerState = function() {
+    var player = this.player();
+    var state = this.playerPose(player);
+    state.onGround = player.onGround();
+    state.alive = player.isAlive();
+    state.tick = Number(this.server().getTickCount());
+    return state;
+};
+Probe.capturePlayerState = function() {
+    var player = this.player();
+    var state = this.playerPose(player);
+    state.gameMode = String(player.gameMode.getGameModeForPlayer().getName());
+    return state;
+};
+Probe.restorePlayerState = function(state) {
+    var player = this.player(), before = this.capturePlayerState();
+    if (before.dimension !== state.dimension || before.position.join() !== state.position.join()
+            || before.rotation.join() !== state.rotation.join()) {
+        this.command('execute in ' + state.dimension + ' run tp UsbProbe ' +
+            state.position.concat(state.rotation).map(function(value) { return value.toFixed(6); }).join(' '));
+    }
+    if (before.gameMode !== state.gameMode) this.command('gamemode ' + state.gameMode + ' UsbProbe');
+    if (before.health !== state.health && player.isAlive()) player.setHealth(state.health);
+    return true;
+};
 Probe.catalogReady = function(table) {
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var id = this.id(table);
@@ -26,16 +82,8 @@ Probe.catalogReady = function(table) {
     return {tracked: catalog.tracked(id), exists: definition !== null,
             generation: Number(catalog.currentGenerationId())};
 };
-Probe.prepareScan = function(table) {
+Probe.equipScan = function(table) {
     var player = this.player();
-    this.command('gamemode survival UsbProbe');
-    this.command('gamerule doDaylightCycle false');
-    this.command('gamerule doWeatherCycle false');
-    this.command('time set day');
-    this.command('weather clear');
-    this.command('fill -4 99 -4 4 99 4 minecraft:stone');
-    this.command('fill -4 100 -4 4 104 4 minecraft:air');
-    this.command('tp UsbProbe 0.5 100 -1.5 0 22');
     player.getInventory().clearContent();
     player.getInventory().selected = 0;
     var items = this.type('com.meteorite.unsuspiciousblock.core.item.ModItems');
@@ -44,7 +92,6 @@ Probe.prepareScan = function(table) {
     player.setItemInHand(hand.MAIN_HAND, new stack(items.SUSPICIOUS_READER));
     player.setItemInHand(hand.OFF_HAND, new stack(items.ARCHAEOLOGICAL_SHOVEL));
     player.getInventory().setItem(1, new stack(items.ARCHAEOLOGY_JOURNAL));
-    this.command('setblock 0 100 1 minecraft:suspicious_sand{LootTable:"' + table + '",LootTableSeed:1L}');
     player.inventoryMenu.broadcastChanges();
     return this.scanState(table);
 };
@@ -81,16 +128,15 @@ Probe.resetCat = function() {
     this.command('execute as UsbProbe run usb cat reset');
     return true;
 };
-Probe.cleanScene = function() {
+Probe.cleanArena = function() {
     var player = this.player();
     player.releaseUsingItem();
-    this.resetCat();
-    if (this.panTarget && !this.panTarget.isRemoved()) this.panTarget.discard();
-    if (this.feedCat && !this.feedCat.isRemoved()) this.feedCat.discard();
-    var drops = player.serverLevel().getEntitiesOfClass(this.type('net.minecraft.world.entity.item.ItemEntity'),
+    player.getInventory().clearContent();
+    player.inventoryMenu.broadcastChanges();
+    var drops = this.server().overworld().getEntitiesOfClass(this.type('net.minecraft.world.entity.item.ItemEntity'),
         new (this.type('net.minecraft.world.phys.AABB'))(-6,98,-6,6,107,6)).iterator();
     while (drops.hasNext()) drops.next().discard();
-    this.command('fill -4 100 -4 4 104 4 minecraft:air');
+    this.command('execute in minecraft:overworld run function usb_probe:arena/clear');
     player.clearFire();
     return true;
 };

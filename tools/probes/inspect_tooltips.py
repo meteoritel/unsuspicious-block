@@ -9,6 +9,7 @@ from toolslib.cli import configure_console
 from toolslib.repo import repo_root
 from probelib.cases import Case, wait_for
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, read_config, write_json
+from probelib.scenes import ARENA_FIXTURES, build_scene, move_player, require_blocks, stage_arena
 from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 from probelib.screenshots import capture_frame
 
@@ -39,8 +40,10 @@ def run_locale(root: Path, config: dict, artifact: Path, base_dir: Path, lang: s
     """在独立全新目录运行单一语种的 Tooltip 全量检查。"""
     run_dir = (base_dir / lang).resolve()
     run_dir.mkdir(parents=True)
-    runtime = Runtime(root, run_dir, config, LaunchNeeds(WITH_CLIENT, language=lang))
+    fixtures = (*ARENA_FIXTURES, 'data/usb_probe/function/arena/tooltip.mcfunction')
+    runtime = Runtime(root, run_dir, config, LaunchNeeds(WITH_CLIENT, fixtures, own_world=True, language=lang))
     record = dict(name=f'tooltip-{lang}', phase='prepare', actions=[], assertions=[], screenshots=[])
+    case = Case(runtime, record)
     results = []
     warnings = []
     try:
@@ -50,11 +53,16 @@ def run_locale(root: Path, config: dict, artifact: Path, base_dir: Path, lang: s
         script = script_path.read_text(encoding='utf-8')
         runtime.controls['server'].install(script)
 
-        case = Case(runtime, record)
         case.client
         runtime.controls['client'].install(script)
 
-        chest_info = case.server.evaluate('Probe.prepareTooltipChest()')
+        stage_arena(case)
+        build_scene(case, 'function usb_probe:arena/tooltip')
+        require_blocks(case, ((0, 100, 1), 'minecraft:chest'), ((1, 100, 1), 'minecraft:chest'))
+        move_player(case, (0.5, 100, -0.5), (0, 35))
+        case.action('server', 'Probe.command("gamemode survival UsbProbe")')
+        chest_info = case.action('server', 'Probe.openTooltipChest()')
+        case.defer('server', '(Probe.player().closeContainer(), true)')
         slots = chest_info['slots']
         wait_for(lambda: case.client.evaluate(f'Probe.containerReady({len(slots)})'), bool)
 
@@ -97,7 +105,10 @@ def run_locale(root: Path, config: dict, artifact: Path, base_dir: Path, lang: s
                     ))
         return dict(lang=lang, count=len(results), warnings=warnings, samples=results)
     finally:
-        cleanup_errors = runtime.close()
+        try:
+            case.cleanup()
+        finally:
+            cleanup_errors = runtime.close() + record.get('cleanupErrors', [])
         if cleanup_errors:
             warnings.extend([f'[{lang} cleanup] {err}' for err in cleanup_errors])
 

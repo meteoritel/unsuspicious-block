@@ -3,6 +3,7 @@ import json
 import math
 
 from .cases import wait_for
+from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, require_blocks, stage_arena
 
 
 SCAN_TABLE = 'usb_probe:archaeology/scan'
@@ -38,13 +39,15 @@ def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
     case.action('client', 'Probe.closeScreen()')
     wait_for(lambda: case.server.evaluate(f'Probe.catalogReady({json.dumps(table)})'),
              lambda value: value['exists'] and value['tracked'])
-    before = case.action('server', f'Probe.prepareScan({json.dumps(table)})')
+    stage_arena(case)
+    build_scene(case, f'function usb_probe:arena/scan {{table:{json.dumps(table)}}}')
+    require_blocks(case, ((0, 100, 1), 'minecraft:suspicious_sand'))
+    move_player(case, ARENA_POSITION, ARENA_ROTATION)
+    case.action('server', 'Probe.command("gamemode survival UsbProbe")')
+    before = case.action('server', f'Probe.equipScan({json.dumps(table)})')
     wait_for(lambda: client.evaluate('Probe.ready()'), lambda value: value['screen'] is None)
     # 等待正常网络同步、加载层退出与实际准星命中，再向原版输入队列投递右键。
-    wait_for(lambda: client.evaluate('({x:Probe.client().player.getX(),z:Probe.client().player.getZ(),'
-                                    'off:String(Probe.client().player.getOffhandItem().getItem()),ready:Probe.scanInputReady()})'),
-             lambda value: abs(value['x'] - .5) < .01 and abs(value['z'] + 1.5) < .01
-             and 'archaeological_shovel' in value['off'] and value['ready'])
+    wait_for(lambda: client.evaluate('Probe.scanInputReady()'), bool)
     dispatched = case.action('client', 'Probe.use()')
     scanned = case.expect('扫描完成', lambda: case.server.evaluate(f'Probe.scanState({json.dumps(table)})'), lambda value: value['scanned'], expected='scanned=true')
     case.equal('扫描解锁表', scanned['unlocked'], True)
@@ -56,6 +59,7 @@ def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
     # 原版 startUseItem 的右键间隔为四个客户端 tick；观察 tick 后再投递下一次独立点击。
     wait_for(lambda: client.evaluate('Probe.ready()'), lambda value: value['tick'] >= dispatched['tick'] + 4)
     case.action('client', 'Probe.use()')
+    take_action = case.last_action
     taken = case.expect('取物完成', lambda: case.server.evaluate(f'Probe.scanState({json.dumps(table)})'), lambda value: value['loot'] == 0 and not value['pending'], expected='loot=0, pending=false')
     case.equal('取物只累计一次', taken['items'][signature]['count'], scanned['items'][signature]['count'] + 1)
     entries = new_logs(case, before, taken)
@@ -76,7 +80,7 @@ def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
     case.expect('客户端按需同步', lambda: client.evaluate(f'Probe.journal({json.dumps(table)})'),
                 lambda value: value == snapshot, expected=snapshot)
     case.click('journal/tab/archaeology')
-    return taken
+    return taken, take_action
 
 
 def prepare_table_selection(case, table=SCAN_TABLE):
@@ -115,14 +119,15 @@ def active_log_detail(case):
 
 
 def scan_take_journal(case):
-    taken = scan_and_take(case)
-    case.check('scan-loot', taken['logs'][-1]['actual'], {'usb_sig|PLAIN|minecraft:iron_ingot|': 1})
+    taken, take_action = scan_and_take(case)
+    case.check('scan-loot', taken['logs'][-1]['actual'], {'usb_sig|PLAIN|minecraft:iron_ingot|': 1},
+               actions=(take_action,), observation=taken['logs'][-1])
     case.equal('保留未发现项不发完成奖励', taken['claimed'], False)
     select_probe_table(case)
     open_log_list(case)
     case.click('log/' + taken['logs'][-1]['id'])
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
-    case.check('scan-active-detail', active_log_detail(case), detail_key)
+    case.check('scan-active-detail', active_log_detail(case), detail_key, actions=(case.last_action,))
     case.screenshot('log-detail')
     case.resize(853, 481)
     layout = case.stable_layout()
@@ -142,7 +147,7 @@ def scan_take_journal(case):
 
 
 def journal_viewport(case):
-    taken = scan_and_take(case)
+    taken, _ = scan_and_take(case)
     select_probe_table(case)
     open_log_list(case)
     entry_key = 'log/' + taken['logs'][-1]['id']
@@ -192,6 +197,7 @@ def journal_viewport(case):
     case.click('journal/tab/archaeology')
     case.click('journal/tab/log')
     case.click('journal/log-clear-table')
+    opened = case.last_action
     modal = case.stable_layout()
     case.equal('确认框接管布局输入树', any(node['key'] == 'journal/tab/log' for node in modal['nodes']), False)
     case.resize(1000, 700)
@@ -199,17 +205,17 @@ def journal_viewport(case):
     case.check('viewport-modal-resize',
                dict(modal=any(node['kind'] == 'MODAL' for node in restored['nodes']),
                     root=any(node['key'] == 'journal/tab/log' for node in restored['nodes'])),
-               dict(modal=True, root=False))
+               dict(modal=True, root=False), actions=(opened, case.last_action))
     case.action('client', 'Probe.key(256,0)')
     case.equal('取消确认后恢复根输入树', any(node['key'] == 'journal/tab/log' for node in case.stable_layout()['nodes']), True)
     case.equal('关闭确认框不删除日志', case.server.evaluate(f'Probe.journal({json.dumps(SCAN_TABLE)}).logs'), taken['logs'])
     case.click(entry_key)
-    case.check('viewport-active-detail', active_log_detail(case), detail_key)
+    case.check('viewport-active-detail', active_log_detail(case), detail_key, actions=(case.last_action,))
     case.screenshot('modal-dismissed')
 
 
 def journal_restart(case):
-    taken = scan_and_take(case, COMPLETE_TABLE, 'minecraft:emerald')
+    taken, _ = scan_and_take(case, COMPLETE_TABLE, 'minecraft:emerald')
     case.equal('完整表领取奖励', taken['claimed'], True)
     case.equal('完成奖励一枚', taken['coins'], 1)
     expected = case.action('server', f'Probe.prepareRestartMetadata({json.dumps(COMPLETE_TABLE)},{json.dumps(taken["logs"][-1]["id"])})')
@@ -225,15 +231,14 @@ def journal_restart(case):
     case.expect('重启前元数据同步', lambda: case.client.evaluate(f'Probe.journal({table})'),
                 lambda value: value == mirror, expected=mirror)
     case.record['savedBeforeRestart'] = expected
-    case.runtime.stop('client')
-    case.runtime.stop('server')
-    case.runtime.fresh_client()
-    case.runtime.start('server')
+    restarted = case.restart_server(fresh_client=True)
     client = case.client
+    rejoined = case.last_action
     restored = case.server.evaluate(f'Probe.journal({json.dumps(COMPLETE_TABLE)})')
-    case.check('restored-server', restored, expected)
+    case.check('restored-server', restored, expected, actions=(restarted, rejoined))
     open_journal_history(case, COMPLETE_TABLE)
-    case.await_check('restored-client', lambda: client.evaluate(f'Probe.journal({table})'), mirror)
+    case.await_check('restored-client', lambda: client.evaluate(f'Probe.journal({table})'), mirror,
+                     actions=(restarted, rejoined, case.last_action))
     case.equal('重启登录不重复奖励', case.server.evaluate('Probe.inventoryCount("unsuspiciousblock:ancient_coin")'), 1)
     case.runtime.stop('client')
     client = case.client
@@ -269,7 +274,8 @@ def simulation_reload(case):
     case.action('client', f'Probe.requestUnissuedTool({table})')
     rejected = case.expect('未签发输入被拒绝', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
                            lambda value: value and value['status'] == 'failed', expected='status=failed')
-    case.check('simulation-rejection', rejected['failure'], 'rejected_input')
+    case.check('simulation-rejection', rejected['failure'], 'rejected_input',
+               actions=(case.last_action,), observation=rejected)
     case.screenshot('rejected-input')
     case.action('server', 'Probe.command("reload")')
     # reload 可重建 AutoJS 全局；代次查询不依赖 Probe。
@@ -286,14 +292,16 @@ def simulation_reload(case):
     result = calculate_scenario(case, '0.61')
     case.equal('模拟结果属于重载代次', result['generation'], current['generation'])
     replayed = case.action('client', f'Probe.simulationReplies({table},{normal["generation"]})')
-    case.check('stale-reply', replayed['stale'], replayed['pending'])
-    case.check('unsolicited-current-reply', replayed['unsolicited'], replayed['baseline'])
-    case.check('current-reply', replayed['accepted'], dict(status='cached', result='Current reply', view='Current reply'))
+    replay = case.last_action
+    case.check('stale-reply', replayed['stale'], replayed['pending'], actions=(replay,))
+    case.check('unsolicited-current-reply', replayed['unsolicited'], replayed['baseline'], actions=(replay,))
+    case.check('current-reply', replayed['accepted'], dict(status='cached', result='Current reply', view='Current reply'),
+               actions=(replay,))
     case.screenshot('after-reload')
 
 
 def journal_catalog_loading(case):
-    taken = scan_and_take(case)
+    taken, _ = scan_and_take(case)
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
     script = (case.runtime.root / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8')
     case.server.install(script)
@@ -304,16 +312,17 @@ def journal_catalog_loading(case):
     case.defer('server', 'Probe.command("tick rate 20")')
     case.action('server', 'Probe.command("tick rate 2")')
     cold = case.action('server', f'(Probe.rebuildColdCatalog(),Probe.catalogSnapshot({table}))')
+    rebuilt = case.last_action
     generation = cold['generation']
     case.record['coldSnapshot'] = cold
-    case.check('static-server', cold['fixtures'], CATALOG_FIXTURE)
+    case.check('static-server', cold['fixtures'], CATALOG_FIXTURE, actions=(rebuilt,))
     case.equal('重建完成后基准尚未模拟', (cold['generation'], cold['busy'], cold['measured']), (generation, True, 'PENDING'))
 
     query = lambda: case.client.evaluate(f'Probe.catalogView({table})')
     pending = case.expect('客户端自然收到新代完整静态目录', query,
                           lambda value: value and value['generation'] == generation and value['ready'],
                           expected={'generation': generation, 'ready': True})
-    case.check('static-client', pending['fixtures'], CATALOG_FIXTURE)
+    case.check('static-client', pending['fixtures'], CATALOG_FIXTURE, actions=(rebuilt,))
     case.equal('历史日志独立保留', pending['logs'], initial['logs'])
     locked = case.client.evaluate(f'Probe.catalogView({json.dumps(CATALOG_CHILD)})')
     case.equal('未解锁子表同步静态候选与待计算状态',
@@ -336,17 +345,18 @@ def journal_catalog_loading(case):
     wait_for(lambda: case.client.evaluate('Probe.layout()'),
              lambda layout: any(node['key'] == log_key and node['visible'] for node in layout['nodes']))
     case.click(log_key)
+    selected = case.last_action
 
     ready = case.expect('求值后当前表概率单独回填', query,
                         lambda value: value and value['measured'] == 'COMPLETE',
                         expected='evaluation=COMPLETE')
     progress = case.server.evaluate(f'Probe.catalogProgress({table})')
     case.check('measured-current', (ready['generation'], progress['generation'], progress['measured']),
-               (generation, generation, True))
+               (generation, generation, True), actions=(rebuilt, selected))
     case.equal('下一次更新保留目录成员', ready['fixtures'], CATALOG_FIXTURE)
     case.equal('冷缓存重新求值所得物品概率',
                {item['id']: item['state'] for item in ready['items']}.get('minecraft:iron_ingot'), 'EXACT')
-    case.check('individual-reading', active_log_detail(case), detail_key)
+    case.check('individual-reading', active_log_detail(case), detail_key, actions=(rebuilt, selected))
     case.screenshot('catalog-after-measurement')
 
     case.action('server', 'Probe.command("tick rate 20")')
@@ -355,13 +365,13 @@ def journal_catalog_loading(case):
                             and value['shared'] == ready['measured'],
                             expected={'shared': ready['measured']})
     case.equal('共享更新保留已显示的概率状态', committed['items'], ready['items'])
-    case.check('shared-reading', active_log_detail(case), detail_key)
+    case.check('shared-reading', active_log_detail(case), detail_key, actions=(rebuilt, selected, case.last_action))
     case.record['readySnapshot'] = case.server.evaluate(f'Probe.catalogSnapshot({table})')
 
 
 def ui_member_tree(case):
     from .ui_cases import member_tree
-    taken = scan_and_take(case)
+    taken, _ = scan_and_take(case)
     select_probe_table(case)
     member_tree(case, taken, SCAN_TABLE)
 

@@ -5,6 +5,7 @@ from itertools import groupby
 
 from . import cases, command_cases, journal_cases, recipe_cards, wiki_scenes, world_cases
 from .runtime import LaunchNeeds, WITH_CLIENT
+from .scenes import ARENA_FIXTURES
 from .verdicts import Check
 
 
@@ -14,7 +15,9 @@ COMPLETE = 'data/usb_probe/loot_table/archaeology/complete.json'
 FORMS = 'data/usb_probe/loot_table/archaeology/ui_forms.json'
 RIVER = 'data/unsuspiciousblock/loot_table/gameplay/panning/river.json'
 TRADES = 'data/usb_probe/merchant_cat_trades/architecture.json'
+SCAN_FIXTURES = (*ARENA_FIXTURES, 'data/usb_probe/function/arena/scan.mcfunction')
 CATALOG_FIXTURES = (
+    *SCAN_FIXTURES,
     SCAN,
     'data/usb_probe/loot_table/archaeology/loading_parent.json',
     'data/usb_probe/loot_table/loading_child.json',
@@ -39,11 +42,11 @@ CASES = {
     'scan-take-journal': ProbeSpec(journal_cases.scan_take_journal, 'gui', '扫描、取物、日志与镜像',
                                    (Check('scan-loot', '扫描夹具的固定种子与掉落', '服务端结算日志'),
                                     Check('scan-active-detail', '本次取物新增日志身份', '客户端活动详情')),
-                                   LaunchNeeds(WITH_CLIENT, (SCAN,))),
+                                   LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
     'journal-viewport': ProbeSpec(journal_cases.journal_viewport, 'gui', '窗口倍率、详情保持与输入命中',
                                   (Check('viewport-modal-resize', '缩放重新摆放当前确认框', '客户端活动输入布局'),
                                    Check('viewport-active-detail', '调整窗口前选定的日志身份', '客户端活动详情')),
-                                  LaunchNeeds(WITH_CLIENT, (SCAN,))),
+                                  LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
     'cat-ledger': ProbeSpec(world_cases.cat_ledger, 'model', '猫族关系、冷却与命数',
                             (Check('cat-ledger-states', '固定输入对应的猫族规则', 'Java 账本模型'),)),
     'cat-carried-binding': ProbeSpec(world_cases.cat_carried_binding, 'server', '携带扫描的绑定与写回',
@@ -51,29 +54,32 @@ CASES = {
                                       LaunchNeeds(WITH_CLIENT)),
     'cat-player-journey': ProbeSpec(world_cases.cat_player_journey, 'server', '真实喂食、羁绊及同步',
                                      (Check('feed-cooldown', '冷却内只累计首次喂食', '真实交互后的服务端羁绊'),),
-                                     LaunchNeeds(WITH_CLIENT)),
+                                     LaunchNeeds(WITH_CLIENT, ARENA_FIXTURES)),
     'panning-settlement': ProbeSpec(world_cases.panning_settlement, 'server', '长按淘洗及中断结算',
                                      (Check('panning-loot', '固定河流夹具掉落两个金粒', '服务端结算日志'),
                                       Check('panning-clock', '服务端接受的手、介质和时钟', '客户端淘洗快照'),
                                       Check('panning-target-lock', '切换命中目标并保持两点和工具状态', '服务端会话与结算'),
                                       Check('panning-tap', '短促右键触发起手后结束，不扣次数或耐久', '服务端会话与结算')),
-                                     LaunchNeeds(WITH_CLIENT, (RIVER,), own_world=True)),
+                                     LaunchNeeds(WITH_CLIENT, (*ARENA_FIXTURES, RIVER,
+                                                               'data/usb_probe/function/arena/panning.mcfunction'),
+                                                 own_world=True)),
     'panning-generation': ProbeSpec(world_cases.panning_generation, 'server', '跨区块采样和特殊淘洗点奖励',
                                      (Check('panning-chunk-seam', '接缝夹具的有效河流水面 X=15', '真实落点采样'),
                                       Check('panning-special-reward', '冷却中只在最近未占用水面生成一次特殊点',
                                             '真实生成与维度账本'),
                                       Check('panning-ledger-expiry', '卸载登记项到期释放锚点并保留标记', '维度账本')),
-                                     LaunchNeeds(own_world=True)),
+                                     LaunchNeeds(fixtures=('data/usb_probe/function/arena/panning_generation.mcfunction',),
+                                                 own_world=True)),
     'journal-restart': ProbeSpec(journal_cases.journal_restart, 'gui', '重启与空客户端缓存恢复',
                                   (Check('restored-server', '重启前核对过的权威快照', '重启后的服务端存档'),
                                    Check('restored-client', '重启前核对过的权威快照', '空缓存客户端的同步状态')),
-                                  LaunchNeeds(WITH_CLIENT, (COMPLETE,), own_world=True)),
+                                  LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, COMPLETE), own_world=True)),
     'simulation-reload': ProbeSpec(journal_cases.simulation_reload, 'gui', '模拟回执与代次过滤',
                                     (Check('simulation-rejection', '客户端使用未签发工具', '服务端拒绝回执'),
                                      Check('stale-reply', '旧代回执保留在途票据和当前展示', '场景会话'),
                                      Check('unsolicited-current-reply', '缺少在途票据的同代回执保留当前展示', '场景会话'),
                                      Check('current-reply', '同代回执完成在途票据并更新展示', '场景会话')),
-                                    LaunchNeeds(WITH_CLIENT, (SCAN,))),
+                                    LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
     'journal-catalog-loading': ProbeSpec(journal_cases.journal_catalog_loading, 'gui', '静态目录、概率与阅读位置',
                                          (Check('static-server', '固定根表、子表及分类夹具', '服务端发布目录'),
                                           Check('static-client', '固定根表、子表及分类夹具', '客户端同步目录'),
@@ -83,7 +89,7 @@ CASES = {
                                          LaunchNeeds(WITH_CLIENT, CATALOG_FIXTURES)),
     'core-architecture-inventory': ProbeSpec(cases.core_architecture_inventory, 'server', '交付、采掘及到期规则',
                                               (Check('full-inventory-smithing', '满背包时保留锻造输入', '锻造菜单结算后的库存'),),
-                                              LaunchNeeds(WITH_CLIENT, own_world=True)),
+                                              LaunchNeeds(WITH_CLIENT, ARENA_FIXTURES, own_world=True)),
     'core-architecture-catalog': ProbeSpec(cases.core_architecture_catalog, 'server', '目录、组合条目与引用投影',
                                             (Check('ordered-loot', '组合条目、零权重、内联引用夹具', '实际掉落与目录投影'),),
                                             LaunchNeeds(fixtures=(PACK,), own_world=True)),
@@ -95,10 +101,10 @@ CASES = {
                                             LaunchNeeds(own_world=True)),
     'ui-member-tree': ProbeSpec(journal_cases.ui_member_tree, 'gui', '焦点、模态和活动输入树',
                                 (Check('member-log-detail', '本次真实点击的日志身份', '客户端活动详情'),),
-                                LaunchNeeds(WITH_CLIENT, (SCAN,))),
+                                LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
     'ui-form-bodies': ProbeSpec(journal_cases.ui_form_bodies, 'gui', '正文输入与保存',
                                 (Check('retention-limit', '提交到界面的固定保留上限', '服务端保留配置'),),
-                                LaunchNeeds(WITH_CLIENT, (FORMS,))),
+                                LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, FORMS))),
     'creative-tab': ProbeSpec(cases.creative_tab, 'gui', '创造模式物品栏标签与物品',
                               (Check('creative-tab-items', '模组标签名称、图标与物品清单', 'NeoForge 创造模式注册表'),),
                               LaunchNeeds(WITH_CLIENT)),
