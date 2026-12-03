@@ -1199,7 +1199,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.zoom_hint": "Click to cycle zoom. Use the wheel to zoom around the pointer.",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.reset": "Reset zoom and pan",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.expand": "Widescreen Workbench",
-  "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_hint": "Drag to pan · Scroll to zoom · Click to interact",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_hint": "Scroll · Ctrl + scroll to zoom · Drag to pan",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_lock": "Lock drag panning",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_unlock": "Unlock drag panning",
   "screen.unsuspiciousblock.archaeology_journal.simulation.conditions.title": "%s · Conditions",

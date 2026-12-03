@@ -16,6 +16,8 @@ import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -35,6 +37,7 @@ import java.util.Objects;
  */
 abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTarget, UiLayoutSource {
     private static final double DRAG_THRESHOLD_PX = 4.0;
+    private static final int WHEEL_SCROLL_STEP = 24;
     private static final int SCROLLBAR_WIDTH = 3;
     private static final int SCROLLBAR_MARGIN = 2;
     private static final int SCROLLBAR_TRACK = 0x358B6914;
@@ -109,7 +112,6 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             layoutDirty = false;
             hotspots.clear();
             rebuildBoard(font, viewport);
-            clampPan();
         }
     }
 
@@ -131,7 +133,6 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         shell.setBounds(viewport.x(), viewport.y(), viewport.width(), viewport.height());
         transform.setViewport(viewport.x(), viewport.y(), viewport.width(), viewport.height());
         layoutDirty = true;
-        clampPan();
     }
 
     @Override
@@ -210,21 +211,34 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
         double visibleRatio = Math.clamp(viewport.height() / scaledHeight, 0.08, 1.0);
         int thumbH = Math.max(14, (int) Math.round(trackH * visibleRatio));
-        double maxScroll = Math.max(1.0, boardHeight - viewport.height() / scale);
-        double progress = Math.clamp(-transform.panY() / maxScroll, 0.0, 1.0);
+        double progress = Math.clamp(transform.panY() / minPanY(), 0.0, 1.0);
         int thumbY = trackY + (int) Math.round((trackH - thumbH) * progress);
         graphics.fill(trackX, thumbY, trackX + SCROLLBAR_WIDTH, thumbY + thumbH, SCROLLBAR_THUMB);
     }
 
+    /** 灯箱的滚轮入口，Ctrl 缩放，Alt 横移，普通滚轮纵向滚动。 */
     @Override
     public boolean zoom(double amount, double anchorX, double anchorY) {
         if (!canFocus() || amount == 0) {
             return false;
         }
-        int previous = transform.zoomIndex();
-        transform.zoomBy((int) Math.signum(amount), anchorX, anchorY);
-        clampPan();
-        return previous != transform.zoomIndex();
+        long window = Minecraft.getInstance().getWindow().getWindow();
+        boolean ctrlDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_CONTROL)
+                || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL);
+        if (ctrlDown) {
+            int previous = transform.zoomIndex();
+            transform.zoomBy((int) Math.signum(amount), anchorX, anchorY);
+            return previous != transform.zoomIndex();
+        }
+        boolean altDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_ALT)
+                || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_ALT);
+        double step = amount * WHEEL_SCROLL_STEP;
+        if (altDown) {
+            double previousPanX = transform.panX();
+            transform.panBy(step, 0);
+            return previousPanX != transform.panX();
+        }
+        return scrollVertically(step);
     }
 
     @Override
@@ -236,7 +250,6 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         double centerY = bounds().y() + bounds().height() / 2.0;
         int previous = transform.zoomIndex();
         transform.zoomBy(direction, centerX, centerY);
-        clampPan();
         return previous != transform.zoomIndex();
     }
 
@@ -244,7 +257,6 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     @Override
     public void fit() {
         transform.reset();
-        clampPan();
     }
 
     @Override
@@ -293,7 +305,6 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             return panLocked;
         }
         transform.panBy(screenDx, screenDy);
-        clampPan();
         return true;
     }
 
@@ -376,19 +387,18 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         double stepY = Math.max(24.0, bounds().height() / 5.0);
         double stepX = Math.max(24.0, bounds().width() / 6.0);
         switch (key) {
-            case GLFW.GLFW_KEY_UP -> transform.panBy(0, stepY);
-            case GLFW.GLFW_KEY_DOWN -> transform.panBy(0, -stepY);
+            case GLFW.GLFW_KEY_UP -> scrollVertically(stepY);
+            case GLFW.GLFW_KEY_DOWN -> scrollVertically(-stepY);
             case GLFW.GLFW_KEY_LEFT -> transform.panBy(stepX, 0);
             case GLFW.GLFW_KEY_RIGHT -> transform.panBy(-stepX, 0);
-            case GLFW.GLFW_KEY_PAGE_UP -> transform.panBy(0, bounds().height() * 0.85);
-            case GLFW.GLFW_KEY_PAGE_DOWN -> transform.panBy(0, -bounds().height() * 0.85);
+            case GLFW.GLFW_KEY_PAGE_UP -> scrollVertically(bounds().height() * 0.85);
+            case GLFW.GLFW_KEY_PAGE_DOWN -> scrollVertically(-bounds().height() * 0.85);
             case GLFW.GLFW_KEY_HOME -> transform.restore(transform.zoomIndex(), 0, 0);
-            case GLFW.GLFW_KEY_END -> transform.restore(transform.zoomIndex(), transform.panX(), -boardHeight);
+            case GLFW.GLFW_KEY_END -> transform.restore(transform.zoomIndex(), transform.panX(), minPanY());
             default -> {
                 return false;
             }
         }
-        clampPan();
         return true;
     }
 
@@ -446,21 +456,16 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         return null;
     }
 
-    private void clampPan() {
-        UiRect visible = bounds();
-        double vw = Math.max(1, visible.width());
-        double vh = Math.max(1, visible.height());
-        double scale = transform.scale();
-        double panX = clampAxis(transform.panX(), boardWidth, vw, scale);
-        double panY = clampAxis(transform.panY(), boardHeight, vh, scale);
-        transform.restore(transform.zoomIndex(), panX, panY);
+    private boolean scrollVertically(double screenDelta) {
+        double previousPanY = transform.panY();
+        transform.panBy(0, screenDelta);
+        // 自由拖动越过正文边缘后，可逐步滚回正文，避免首格滚轮使画布跳变。
+        double panY = Math.clamp(transform.panY(), Math.min(minPanY(), previousPanY), Math.max(0, previousPanY));
+        transform.restore(transform.zoomIndex(), transform.panX(), panY);
+        return previousPanY != panY;
     }
 
-    private static double clampAxis(double pan, double content, double viewportSize, double scale) {
-        double visible = viewportSize / scale;
-        if (content * scale <= viewportSize) {
-            return 0.0;
-        }
-        return Math.clamp(pan, visible - content, 0.0);
+    private double minPanY() {
+        return Math.min(0, bounds().height() / transform.scale() - boardHeight);
     }
 }

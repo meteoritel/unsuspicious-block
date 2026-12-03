@@ -1199,7 +1199,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.zoom_hint": "点击切换缩放档位；滚轮以鼠标位置为中心缩放。",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.reset": "复位缩放与平移",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.expand": "宽屏条件工作台",
-  "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_hint": "拖拽平移 · 滚轮缩放 · 点击交互",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_hint": "滚轮滚动 · Ctrl + 滚轮缩放 · 拖拽平移",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_lock": "锁定拖拽平移",
   "screen.unsuspiciousblock.archaeology_journal.simulation.frame.pan_unlock": "解锁拖拽平移",
   "screen.unsuspiciousblock.archaeology_journal.simulation.conditions.title": "%s · 条件",
