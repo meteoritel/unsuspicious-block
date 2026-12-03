@@ -110,8 +110,6 @@ public final class JournalLayout {
     public static final int LOG_TOOLBAR_GAP = 2;
 
     // —— 日志详情页 ——
-    public static final int LOG_DETAIL_CARD_BG = JournalPalette.CARD_SUBTLE;
-    public static final int LOG_DETAIL_CARD_BORDER = JournalPalette.BORDER_SOFT;
     public static final int LOG_DETAIL_BACK_BTN_SIZE = 14;        // 返回按钮（kit 控件）尺寸
     public static final int LOG_DETAIL_CARD_PAD = 4;              // 卡片内边距
     public static final int LOG_DETAIL_CARD_GAP = 4;              // 卡片之间间距

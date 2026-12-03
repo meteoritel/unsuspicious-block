@@ -10,7 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 public final class ScenarioAtlas {
     private static final ResourceLocation TEXTURE = ResourceLocation.fromNamespaceAndPath(
             Constants.MOD_ID, "textures/gui/scenario_panels.png");
-    private static final int WIDTH = 80;
+    private static final int WIDTH = 128;
     private static final int HEIGHT = 16;
 
     /**
@@ -22,17 +22,29 @@ public final class ScenarioAtlas {
      */
     public static final UiNineSlice SECTION = slice(16);
     /**
-     * 子表/标签合集卡片常态底板。
+     * 亮象牙羊皮纸圆角阅读卡片常态底板（途径卡、分支卡等主内容区）。
      */
     public static final UiNineSlice CARD = slice(32);
     /**
-     * 子表/标签合集卡片悬停底板。
+     * 亮象牙羊皮纸圆角卡片悬停底板。
      */
     public static final UiNineSlice CARD_HOVER = slice(48);
     /**
-     * 条目定位和焦点高亮底板。
+     * 条目定位和焦点高亮底板（暖金不透明预烘焙，保证文字可读）。
      */
     public static final UiNineSlice SELECTED = slice(64);
+    /**
+     * 物品获取详情顶部主档案卡底板（暖金镶边）。
+     */
+    public static final UiNineSlice CARD_HERO = slice(80);
+    /**
+     * 书本物品网格的合集卡片常态底板（模组来源、物品标签、子表入口）。
+     */
+    public static final UiNineSlice COLLECTION = slice(96);
+    /**
+     * 书本物品网格的合集卡片悬停底板。
+     */
+    public static final UiNineSlice COLLECTION_HOVER = slice(112);
 
     private ScenarioAtlas() {
     }

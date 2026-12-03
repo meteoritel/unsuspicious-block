@@ -524,13 +524,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private void renderLocation(GuiGraphics graphics, int cellX, int cellY, String kind, String target) {
         if (!locatedKind.equals(kind) || !locatedTarget.equals(target)) return;
-        int right = cellX + JournalLayout.GRID_CELL_WIDTH;
-        int bottom = cellY + JournalLayout.GRID_CELL_HEIGHT;
-        int color = UiTextScheme.PARCHMENT.accent();
-        graphics.fill(cellX, cellY, right, cellY + 1, color);
-        graphics.fill(cellX, bottom - 1, right, bottom, color);
-        graphics.fill(cellX, cellY, cellX + 1, bottom, color);
-        graphics.fill(right - 1, cellY, right, bottom, color);
+        JournalPalette.drawRoundedOutline(graphics,
+                new UiRect(cellX + 1, cellY + 1, JournalLayout.GRID_CELL_WIDTH - 2, JournalLayout.GRID_CELL_HEIGHT - 3),
+                UiTextScheme.PARCHMENT.accent());
     }
 
     private void updateHoverState(int visualIndex, boolean hovered) {
@@ -547,19 +543,20 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                     GridGroup group, boolean hovered, int scrollTicks) {
         int cellW = JournalLayout.GRID_CELL_WIDTH;
         int cellH = JournalLayout.GRID_CELL_HEIGHT;
-        (hovered ? ScenarioAtlas.CARD_HOVER : ScenarioAtlas.CARD).render(guiGraphics,
-                new UiRect(cellX, cellY, cellW, cellH));
+        UiRect cardRect = new UiRect(cellX + 1, cellY + 1, cellW - 2, cellH - 3);
+        (hovered ? ScenarioAtlas.COLLECTION_HOVER : ScenarioAtlas.COLLECTION).render(guiGraphics, cardRect);
 
         if (!group.unlocked()) {
             renderLockedCollectionCell(guiGraphics, font, cellX, cellY);
             return;
         }
 
+        UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
         renderTagPreview(guiGraphics, group, cellX + cellW / 2, cellY + ICON_TOP);
         PanelTextMetrics.Measured groupName = this.metrics.measure(
                 groupTitle(group.id()).getString(), font);
         TextScroll.draw(guiGraphics, font, groupName.text(), groupName.width(),
-                cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
+                cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
 
         Probability probability = group.probability();
@@ -575,12 +572,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     : probabilityText(group, probability);
             PanelTextMetrics.Measured evidence = this.metrics.measure(label, font);
             TextScroll.draw(guiGraphics, font, evidence.text(), evidence.width(),
-                    cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6, JournalProbability.color(probability),
+                    cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8, JournalProbability.color(probability),
                     hovered, scrollTicks, true);
         }
 
         if (!group.hasHighlightedMember() || probability instanceof Probability.Excluded) {
-            guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, JournalPalette.DIM_MASK);
+            guiGraphics.fill(cardRect.x() + 1, cardRect.y() + 1, cardRect.right() - 1, cardRect.bottom() - 1,
+                    JournalPalette.DIM_MASK);
         }
     }
 
@@ -592,30 +590,32 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                       ChildTableEntry child, boolean hovered, int scrollTicks) {
         int cellW = JournalLayout.GRID_CELL_WIDTH;
         int cellH = JournalLayout.GRID_CELL_HEIGHT;
-        (hovered ? ScenarioAtlas.CARD_HOVER : ScenarioAtlas.CARD).render(guiGraphics,
-                new UiRect(cellX, cellY, cellW, cellH));
+        UiRect cardRect = new UiRect(cellX + 1, cellY + 1, cellW - 2, cellH - 3);
+        (hovered ? ScenarioAtlas.COLLECTION_HOVER : ScenarioAtlas.COLLECTION).render(guiGraphics, cardRect);
         if (!child.unlocked()) {
             renderLockedCollectionCell(guiGraphics, font, cellX, cellY);
             return;
         }
+        UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
         renderPreviewStacks(guiGraphics, child.previewItems(), cellX + cellW / 2, cellY + ICON_TOP);
         if (child.luckAffected()) {
-            UiAtlas.LUCK_ICON.render(guiGraphics, luckBadgeX(cellX, cellW, true), cellY + CORNER_BADGE_INSET);
+            UiAtlas.LUCK_ICON.render(guiGraphics, luckBadgeX(cellX, cellW, true), cellY + CORNER_BADGE_INSET + 1);
         }
         UiAtlas.icon(UiAtlas.Icon.RECOMMEND)
-                .render(guiGraphics, cellX + cellW - 12, cellY + 2);
+                .render(guiGraphics, cellX + cellW - 13, cellY + 3);
         PanelTextMetrics.Measured childName = this.metrics.measure(
                 displayNameText(child, child.displayName()), font);
         TextScroll.draw(guiGraphics, font, childName.text(), childName.width(),
-                cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
+                cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
         PanelTextMetrics.Measured probability = this.metrics.measure(
                 probabilityText(child, child.probability()), font);
         TextScroll.draw(guiGraphics, font, probability.text(), probability.width(),
-                cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
+                cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8,
                 JournalProbability.color(child.probability()), hovered, scrollTicks, true);
         if (child.probability() instanceof Probability.Excluded) {
-            guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, JournalPalette.DIM_MASK);
+            guiGraphics.fill(cardRect.x() + 1, cardRect.y() + 1, cardRect.right() - 1, cardRect.bottom() - 1,
+                    JournalPalette.DIM_MASK);
         }
     }
 
@@ -659,17 +659,14 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                    boolean hovered, GroupKey id, int scrollTicks) {
         int cellW = JournalLayout.GRID_CELL_WIDTH;
         int cellH = JournalLayout.GRID_CELL_HEIGHT;
-        ScenarioAtlas.PANEL.render(guiGraphics, new UiRect(cellX, cellY, cellW, cellH));
-        if (hovered) {
-            guiGraphics.fill(cellX + 1, cellY + 1, cellX + cellW - 1, cellY + cellH - 1,
-                    JournalPalette.CARD_SUBTLE_HOVER);
-        }
+        UiRect cardRect = new UiRect(cellX + 1, cellY + 1, cellW - 2, cellH - 3);
+        (hovered ? ScenarioAtlas.CARD_HOVER : UiAtlas.STAT_PILL_SUBTLE).render(guiGraphics, cardRect);
         UiAtlas.icon(UiAtlas.Icon.BACK).render(guiGraphics,
                 cellX + (cellW - UiAtlas.ICON_SIZE) / 2, cellY + ICON_TOP + 4);
         PanelTextMetrics.Measured groupText = this.metrics.measure(
                 groupTitle(id).getString(), font);
         TextScroll.draw(guiGraphics, font, groupText.text(), groupText.width(),
-                cellX + 3, cellY + NAME_Y_OFFSET, cellW - 6,
+                cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 NAME_COLOR, hovered, scrollTicks, true);
         Component back = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.tag_group_back");
@@ -687,12 +684,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         int iconX = cellX + (cellW - ICON_SIZE) / 2;
         int iconY = cellY + ICON_TOP;
 
-        // 单元格背景
+        // 单元格背景（留出底部分隔线呼吸边距）
         int bgColor = unlocked
                 ? (hovered ? JournalPalette.CARD_SUBTLE_HOVER : 0x00000000)
                 : (hovered ? JournalPalette.CARD_MUTED_HOVER : 0x00000000);
         if (bgColor != 0) {
-            guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, bgColor);
+            guiGraphics.fill(cellX + 1, cellY + 1, cellX + cellW - 1, cellY + cellH - 2, bgColor);
         }
 
         if (!unlocked) {

@@ -66,10 +66,10 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
     private static final int PAD = 8;
     private static final int SECTION_GAP = 8;
     private static final int CARD_GAP = 8;
-    private static final int CARD_PAD = 7;
-    private static final int ACCENT_STRIPE_W = 3;
-    private static final int TAG_BG = 0x26A87E42;
-    private static final int TAG_BORDER = 0x558B6914;
+    private static final int CARD_PAD = 8;
+    private static final int ROW_GAP = 4;
+    private static final int CHILD_INDENT = 10;
+    private static final int ACCENT_STRIPE_W = 2;
     private static final int STRIPE_MET = 0xFF4F8E42;
     private static final int STRIPE_UNMET = 0xFFB8523B;
     private static final int STRIPE_NEUTRAL = 0xFFA67C42;
@@ -105,11 +105,12 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
     private record HeaderCard(UiRect rect, ItemStack stack, Component title,
                               List<FormattedCharSequence> variants,
                               List<StatPill> pills,
+                              @Nullable UiRect noteBoxRect,
                               List<FormattedCharSequence> notes) {
     }
 
-    private record ConditionRow(int x, int y, int height, UiIcon statusIcon,
-                                List<FormattedCharSequence> lines, int textColor,
+    private record ConditionRow(int x, int y, int height, int guideX, boolean hasGuide, boolean lastChild,
+                                UiIcon statusIcon, List<FormattedCharSequence> lines, int textColor,
                                 List<TagChip> tags) {
     }
 
@@ -120,13 +121,15 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                              List<FormattedCharSequence> lines, int color) {
     }
 
-    private record CommonCard(UiRect rect, Component heading,
+    private record CommonCard(UiRect rect, Component heading, int dividerY,
                               List<ConditionRow> conditions,
                               List<TextBlock> extras,
                               @Nullable List<FormattedCharSequence> advancedIds) {
     }
 
-    private record PathCard(UiRect rect, int index, int stripeColor, Component statusLabel, int statusColor,
+    private record PathCard(UiRect rect, int index, int stripeColor, int dividerY,
+                            UiRect statusBadgeRect, int badgeBg, int badgeBorder,
+                            Component statusLabel, int statusColor,
                             UiIcon statusIcon, List<ConditionRow> conditions,
                             List<TextBlock> extras,
                             @Nullable List<FormattedCharSequence> advancedIds) {
@@ -282,42 +285,48 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             curY += 2;
         }
 
-        // 顶部统计指标药丸（羊皮纸配色）
+        // 顶部统计指标药丸（亮象牙徽章浮于暖金头卡之上）
         List<StatPill> pills = new ArrayList<>();
         int pillX = textX;
-        int pillY = Math.max(curY, innerY + 14);
+        int pillY = Math.max(curY, innerY + 13);
         int maxPillRight = x + width - CARD_PAD;
-        int pillH = 14;
+        int pillH = 15;
 
         List<StatEntry> statEntries = collectHeaderStats(data);
         for (StatEntry stat : statEntries) {
             int iconW = stat.icon() == null ? 0 : stat.icon().width() + 3;
-            int pillW = 8 + iconW + font.width(stat.text());
+            int pillW = 10 + iconW + font.width(stat.text());
             if (pillX > textX && pillX + pillW > maxPillRight) {
                 pillX = textX;
-                pillY += pillH + 3;
+                pillY += pillH + 4;
             }
             pills.add(new StatPill(new UiRect(pillX, pillY, pillW, pillH), stat.icon(), stat.text(), stat.color()));
-            pillX += pillW + 4;
+            pillX += pillW + 5;
         }
-        int afterPillsY = pills.isEmpty() ? curY : pillY + pillH + 4;
-        int bottomY = Math.max(innerY + slotSize + 2, afterPillsY);
+        int afterPillsY = pills.isEmpty() ? curY : pillY + pillH + 2;
+        int bottomY = Math.max(innerY + slotSize, afterPillsY);
 
-        // 概率/来源附注
+        // 概率/来源附注（放入柔和内衬提示条，避免紧贴底边或与上方信息混成一团）
         List<FormattedCharSequence> notes = new ArrayList<>();
         JournalTooltipSpec.Builder probNotes = JournalTooltipSpec.builder();
         if (data.probability() != null) {
             JournalProbability.appendDetails(probNotes, data.probability());
         }
+        int noteBoxW = width - CARD_PAD * 2;
+        int noteTextW = Math.max(60, noteBoxW - 24);
         for (Component noteLine : probNotes.build().lines()) {
-            notes.addAll(font.split(Component.literal(noteLine.getString()), width - CARD_PAD * 2));
+            notes.addAll(font.split(Component.literal(noteLine.getString()), noteTextW));
         }
+        UiRect noteBoxRect = null;
         if (!notes.isEmpty()) {
-            bottomY += 2 + notes.size() * (font.lineHeight + 1);
+            int noteY = bottomY + 6;
+            int noteH = Math.max(16, notes.size() * (font.lineHeight + 2) + 6);
+            noteBoxRect = new UiRect(innerX, noteY, noteBoxW, noteH);
+            bottomY = noteBoxRect.bottom();
         }
 
         UiRect rect = new UiRect(x, y, width, bottomY - y + CARD_PAD);
-        return new HeaderCard(rect, data.stack(), title, variantLines, pills, notes);
+        return new HeaderCard(rect, data.stack(), title, variantLines, pills, noteBoxRect, notes);
     }
 
     private record StatEntry(@Nullable UiIcon icon, Component text, int color) {
@@ -382,13 +391,12 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         int innerW = width - CARD_PAD * 2;
         int curY = y + CARD_PAD;
         Component heading = Component.translatable(KEY_PREFIX + "common_conditions_header");
-        curY += font.lineHeight + 5;
+        int dividerY = curY + font.lineHeight + 3;
+        curY = dividerY + 5;
 
         List<ConditionRow> rows = new ArrayList<>();
         for (DisplayCondition cond : simplified.commonConditions()) {
-            ConditionRow row = layoutConditionRow(font, cond, eval, innerX, curY, innerW);
-            rows.add(row);
-            curY += row.height() + 3;
+            curY = appendConditionRows(font, cond, eval, innerX, curY, innerW, 0, 0, false, rows);
         }
         List<TextBlock> extras = new ArrayList<>();
         curY = layoutExtras(font, simplified.commonLuck(), simplified.commonSources(),
@@ -399,10 +407,10 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             String joined = String.join(", ", simplified.commonAdvancedIds().stream()
                     .map(ResourceLocation::toString).toList());
             adv = font.split(Component.literal(joined), innerW);
-            curY += adv.size() * (font.lineHeight + 1) + 2;
+            curY += adv.size() * (font.lineHeight + 1) + 3;
         }
-        UiRect rect = new UiRect(x, y, width, Math.max(24, curY - y + CARD_PAD - 2));
-        return new CommonCard(rect, heading, rows, extras, adv);
+        UiRect rect = new UiRect(x, y, width, Math.max(28, curY - y + CARD_PAD - 2));
+        return new CommonCard(rect, heading, dividerY, rows, extras, adv);
     }
 
     private PathCard layoutPathCard(Font font, DisplayPath path, EvaluationContext eval,
@@ -422,6 +430,16 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             case FALSE -> JournalTextColors.SEVERE;
             case UNKNOWN -> UiTextScheme.PARCHMENT.label();
         };
+        int badgeBg = switch (pathTruth) {
+            case TRUE -> JournalPalette.BADGE_MET_BG;
+            case FALSE -> JournalPalette.BADGE_UNMET_BG;
+            case UNKNOWN -> JournalPalette.BADGE_NEUTRAL_BG;
+        };
+        int badgeBorder = switch (pathTruth) {
+            case TRUE -> JournalPalette.BADGE_MET_BORDER;
+            case FALSE -> JournalPalette.BADGE_UNMET_BORDER;
+            case UNKNOWN -> JournalPalette.BADGE_NEUTRAL_BORDER;
+        };
         UiIcon statusIcon = truthIcon(pathTruth);
         Component statusLabel = ScenarioSession.text(switch (pathTruth) {
             case TRUE -> "branch.met";
@@ -429,20 +447,24 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             case UNKNOWN -> "branch.uncertain";
         });
 
-        curY += font.lineHeight + 6;
+        int badgeH = Math.max(13, font.lineHeight + 4);
+        int badgeW = Math.min(innerW, 4 + 10 + 3 + font.width(statusLabel) + 5);
+        UiRect statusBadgeRect = new UiRect(x + width - CARD_PAD - badgeW, curY - 1, badgeW, badgeH);
+        int dividerY = statusBadgeRect.bottom() + 3;
+        curY = dividerY + 5;
+
         List<ConditionRow> rows = new ArrayList<>();
         if (path.conditions().isEmpty() && path.luckLines().isEmpty()
                 && path.sources().isEmpty() && path.functions().isEmpty()) {
             List<FormattedCharSequence> lines = font.split(
                     Component.translatable(KEY_PREFIX + "acquisition_path_unconditional"), innerW - 14);
-            rows.add(new ConditionRow(innerX, curY, Math.max(font.lineHeight, 10),
+            int h = Math.max(font.lineHeight, 10);
+            rows.add(new ConditionRow(innerX, curY, h, 0, false, false,
                     UiAtlas.icon(UiAtlas.Icon.ENABLED), lines, JournalTextColors.COMPLETED, List.of()));
-            curY += Math.max(font.lineHeight, 10) + 3;
+            curY += h + ROW_GAP;
         } else {
             for (DisplayCondition cond : path.conditions()) {
-                ConditionRow row = layoutConditionRow(font, cond, eval, innerX, curY, innerW);
-                rows.add(row);
-                curY += row.height() + 3;
+                curY = appendConditionRows(font, cond, eval, innerX, curY, innerW, 0, 0, false, rows);
             }
         }
 
@@ -455,57 +477,79 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             String joined = String.join(", ", path.advancedIds().stream()
                     .map(ResourceLocation::toString).toList());
             adv = font.split(Component.literal(joined), innerW);
-            curY += adv.size() * (font.lineHeight + 1) + 2;
+            curY += adv.size() * (font.lineHeight + 1) + 3;
         }
 
-        UiRect rect = new UiRect(x, y, width, Math.max(32, curY - y + CARD_PAD - 2));
-        return new PathCard(rect, path.index(), stripeColor, statusLabel, statusColor, statusIcon,
-                rows, extras, adv);
+        UiRect rect = new UiRect(x, y, width, Math.max(36, curY - y + CARD_PAD - 2));
+        return new PathCard(rect, path.index(), stripeColor, dividerY, statusBadgeRect, badgeBg, badgeBorder,
+                statusLabel, statusColor, statusIcon, rows, extras, adv);
     }
 
-    private ConditionRow layoutConditionRow(Font font, DisplayCondition cond, EvaluationContext eval,
-                                            int x, int y, int width) {
-        ConditionTree.Truth truth = evaluateCondition(cond, eval);
-        UiIcon icon = truthIcon(truth);
-        int textColor = switch (truth) {
-            case TRUE -> JournalTextColors.COMPLETED;
-            case FALSE -> JournalTextColors.SEVERE;
-            case UNKNOWN -> UiTextScheme.PARCHMENT.body();
-        };
+    private int appendConditionRows(Font font, DisplayCondition cond, EvaluationContext eval,
+                                    int x, int y, int width, int depth, int guideX, boolean lastChild,
+                                    List<ConditionRow> out) {
+        UiIcon icon;
+        int textColor;
+        if (depth == 0) {
+            ConditionTree.Truth truth = evaluateCondition(cond, eval);
+            icon = truthIcon(truth);
+            textColor = switch (truth) {
+                case TRUE -> JournalTextColors.COMPLETED;
+                case FALSE -> JournalTextColors.SEVERE;
+                case UNKNOWN -> UiTextScheme.PARCHMENT.body();
+            };
+        } else {
+            icon = UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW);
+            textColor = UiTextScheme.PARCHMENT.label();
+        }
 
         int textX = x + 13;
         int textW = Math.max(30, width - 13);
+        ConditionRow row;
 
-        // 多生物群系 / 多维度 / 多结构在灯箱中完整展开为清爽的流式小标签，不截断、不省略
+        // 多生物群系 / 多维度 / 多结构在灯箱中完整展开为清爽的圆角流式标签，不截断、不省略
         if (cond.listItems().size() >= 2 && cond.kind().mergeableList()) {
             Component kindHeading = kindHeadingLabel(cond.kind(), cond.listItems().size());
             List<FormattedCharSequence> headLines = font.split(kindHeading, textW);
-            int curY = y + Math.max(10, headLines.size() * (font.lineHeight + 1)) + 3;
+            int tagY = y + Math.max(10, headLines.size() * (font.lineHeight + 1)) + 3;
             List<TagChip> tags = new ArrayList<>(cond.listItems().size());
             int tagX = textX;
             int tagH = font.lineHeight + 4;
             int maxRight = x + width;
             for (Component item : cond.listItems()) {
                 String text = item.getString();
-                int tagW = Math.min(textW, font.width(text) + 8);
+                int tagW = Math.min(textW, font.width(text) + 10);
                 if (tagX > textX && tagX + tagW > maxRight) {
                     tagX = textX;
-                    curY += tagH + 2;
+                    tagY += tagH + 3;
                 }
-                tags.add(new TagChip(new UiRect(tagX, curY, tagW, tagH),
-                        ScenarioLabel.clipWithEllipsis(font, text, tagW - 6)));
-                tagX += tagW + 3;
+                tags.add(new TagChip(new UiRect(tagX, tagY, tagW, tagH),
+                        ScenarioLabel.clipWithEllipsis(font, text, tagW - 8)));
+                tagX += tagW + 4;
             }
-            int totalH = (curY + tagH) - y;
-            return new ConditionRow(x, y, totalH, icon, headLines, textColor, tags);
+            int totalH = (tagY + tagH) - y;
+            row = new ConditionRow(x, y, totalH, guideX, depth > 0, lastChild, icon, headLines, textColor, tags);
+        } else {
+            Component label = cond.kind().mergeableList() && cond.listItems().size() == 1
+                    ? Component.translatable(kindSingleKey(cond.kind()), cond.listItems().getFirst().getString())
+                    : Component.literal(cond.fullText().getString());
+            List<FormattedCharSequence> lines = font.split(label, textW);
+            int h = Math.max(10, lines.size() * (font.lineHeight + 1));
+            row = new ConditionRow(x, y, h, guideX, depth > 0, lastChild, icon, lines, textColor, List.of());
         }
 
-        Component label = cond.kind().mergeableList() && cond.listItems().size() == 1
-                ? Component.translatable(kindSingleKey(cond.kind()), cond.listItems().getFirst().getString())
-                : Component.literal(cond.fullText().getString());
-        List<FormattedCharSequence> lines = font.split(label, textW);
-        int h = Math.max(10, lines.size() * (font.lineHeight + 1));
-        return new ConditionRow(x, y, h, icon, lines, textColor, List.of());
+        out.add(row);
+        int curY = y + row.height() + ROW_GAP;
+        if (!cond.children().isEmpty() && depth < 4) {
+            int childX = x + CHILD_INDENT;
+            int childW = Math.max(40, width - CHILD_INDENT);
+            int childGuideX = x + 4;
+            for (int i = 0; i < cond.children().size(); i++) {
+                curY = appendConditionRows(font, cond.children().get(i), eval, childX, curY, childW,
+                        depth + 1, childGuideX, i == cond.children().size() - 1, out);
+            }
+        }
+        return curY;
     }
 
     private int layoutExtras(Font font, List<Component> luckLines, List<Component> sources,
@@ -573,7 +617,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
     private void renderHeaderCard(GuiGraphics graphics, Font font, HeaderCard card,
                                   @Nullable String hoveredId, @Nullable String pressedId) {
-        ScenarioAtlas.CARD.render(graphics, card.rect());
+        ScenarioAtlas.CARD_HERO.render(graphics, card.rect());
         int slotX = card.rect().x() + CARD_PAD;
         int slotY = card.rect().y() + CARD_PAD;
         JournalPalette.drawSlot(graphics, slotX, slotY, 28, false);
@@ -599,22 +643,25 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         }
 
         for (StatPill pill : card.pills()) {
-            JournalPalette.drawStatPill(graphics, pill.rect().x(), pill.rect().y(),
-                    pill.rect().width(), pill.rect().height(), true);
-            int cx = pill.rect().x() + 4;
+            ScenarioAtlas.CARD.render(graphics, pill.rect());
+            int cx = pill.rect().x() + 5;
             if (pill.icon() != null) {
                 pill.icon().render(graphics, cx, pill.rect().y() + (pill.rect().height() - pill.icon().height()) / 2);
                 cx += pill.icon().width() + 3;
             }
-            graphics.drawString(font, pill.text(), cx, pill.rect().y() + (pill.rect().height() - font.lineHeight) / 2,
+            graphics.drawString(font, pill.text(), cx,
+                    pill.rect().y() + (pill.rect().height() - font.lineHeight + 1) / 2,
                     pill.color(), false);
         }
 
-        if (!card.notes().isEmpty()) {
-            int noteY = card.rect().bottom() - CARD_PAD - card.notes().size() * (font.lineHeight + 1);
+        if (card.noteBoxRect() != null && !card.notes().isEmpty()) {
+            UiRect nb = card.noteBoxRect();
+            JournalPalette.drawTagChip(graphics, nb, JournalPalette.NOTE_BANNER_BG, JournalPalette.NOTE_BANNER_BORDER);
+            UiAtlas.icon(UiAtlas.Icon.HELP).render(graphics, nb.x() + 5, nb.y() + 4);
+            int noteY = nb.y() + 4;
             for (FormattedCharSequence line : card.notes()) {
-                graphics.drawString(font, line, card.rect().x() + CARD_PAD, noteY, UiTextScheme.PARCHMENT.label(), false);
-                noteY += font.lineHeight + 1;
+                graphics.drawString(font, line, nb.x() + 18, noteY, UiTextScheme.PARCHMENT.label(), false);
+                noteY += font.lineHeight + 2;
             }
         }
 
@@ -623,10 +670,10 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             boolean pressed = btn.id().equals(pressedId);
             UiNineSlice slice = btn.primary()
                     ? (hovered ? UiAtlas.SECTION_PILL_AVAILABLE : UiAtlas.STAT_PILL)
-                    : (hovered ? UiAtlas.STAT_PILL : UiAtlas.STAT_PILL_SUBTLE);
+                    : (hovered ? ScenarioAtlas.CARD_HOVER : ScenarioAtlas.CARD);
             slice.render(graphics, btn.rect());
             if (pressed) {
-                graphics.fill(btn.rect().x() + 1, btn.rect().y() + 1, btn.rect().right() - 1, btn.rect().bottom() - 1,
+                graphics.fill(btn.rect().x() + 2, btn.rect().y() + 2, btn.rect().right() - 2, btn.rect().bottom() - 2,
                         JournalPalette.CARD_HOVER);
             }
             int cx = btn.rect().x() + 5;
@@ -635,7 +682,8 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                 cx += btn.icon().width() + 3;
             }
             int color = btn.primary() ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.title();
-            graphics.drawString(font, btn.label(), cx, btn.rect().y() + (btn.rect().height() - font.lineHeight) / 2,
+            graphics.drawString(font, btn.label(), cx,
+                    btn.rect().y() + (btn.rect().height() - font.lineHeight + 1) / 2,
                     color, false);
         }
     }
@@ -645,8 +693,8 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         int innerX = card.rect().x() + CARD_PAD;
         int headY = card.rect().y() + CARD_PAD;
         graphics.drawString(font, card.heading(), innerX, headY, UiTextScheme.PARCHMENT.title(), false);
-        graphics.fill(innerX, headY + font.lineHeight + 2, card.rect().right() - CARD_PAD,
-                headY + font.lineHeight + 3, JournalPalette.SEPARATOR);
+        graphics.fill(innerX, card.dividerY(), card.rect().right() - CARD_PAD,
+                card.dividerY() + 1, JournalPalette.SEPARATOR);
         for (ConditionRow row : card.conditions()) {
             renderConditionRow(graphics, font, row);
         }
@@ -658,20 +706,21 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
     private void renderPathCard(GuiGraphics graphics, Font font, PathCard card) {
         ScenarioAtlas.CARD.render(graphics, card.rect());
-        graphics.fill(card.rect().x() + 1, card.rect().y() + 2,
-                card.rect().x() + 1 + ACCENT_STRIPE_W, card.rect().bottom() - 2, card.stripeColor());
+        JournalPalette.drawCardAccentStripe(graphics, card.rect(), ACCENT_STRIPE_W, card.stripeColor());
 
         int innerX = card.rect().x() + ACCENT_STRIPE_W + CARD_PAD;
-        int headY = card.rect().y() + CARD_PAD;
+        int titleY = card.statusBadgeRect().y() + (card.statusBadgeRect().height() - font.lineHeight + 1) / 2;
         Component title = Component.translatable(KEY_PREFIX + "acquisition_path", card.index());
-        graphics.drawString(font, title, innerX, headY, UiTextScheme.PARCHMENT.title(), false);
+        graphics.drawString(font, title, innerX, titleY, UiTextScheme.PARCHMENT.title(), false);
 
-        int statusW = font.width(card.statusLabel());
-        int statusX = card.rect().right() - CARD_PAD - statusW;
-        card.statusIcon().render(graphics, statusX - 13, headY + (font.lineHeight - 10) / 2);
-        graphics.drawString(font, card.statusLabel(), statusX, headY, card.statusColor(), false);
-        graphics.fill(innerX, headY + font.lineHeight + 2, card.rect().right() - CARD_PAD,
-                headY + font.lineHeight + 3, JournalPalette.SEPARATOR);
+        UiRect badge = card.statusBadgeRect();
+        JournalPalette.drawTagChip(graphics, badge, card.badgeBg(), card.badgeBorder());
+        card.statusIcon().render(graphics, badge.x() + 4, badge.y() + (badge.height() - 10) / 2);
+        graphics.drawString(font, card.statusLabel(), badge.x() + 17,
+                badge.y() + (badge.height() - font.lineHeight + 1) / 2, card.statusColor(), false);
+
+        graphics.fill(innerX, card.dividerY(), card.rect().right() - CARD_PAD,
+                card.dividerY() + 1, JournalPalette.SEPARATOR);
 
         for (ConditionRow row : card.conditions()) {
             renderConditionRow(graphics, font, row);
@@ -683,7 +732,13 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
     }
 
     private static void renderConditionRow(GuiGraphics graphics, Font font, ConditionRow row) {
-        row.statusIcon().render(graphics, row.x(), row.y());
+        if (row.hasGuide()) {
+            int midY = row.y() + font.lineHeight / 2;
+            int endY = row.lastChild() ? midY + 1 : row.y() + row.height() + ROW_GAP;
+            graphics.fill(row.guideX(), row.y() - ROW_GAP, row.guideX() + 1, endY, JournalPalette.TREE_GUIDE);
+            graphics.fill(row.guideX(), midY, row.x() - 2, midY + 1, JournalPalette.TREE_GUIDE);
+        }
+        row.statusIcon().render(graphics, row.x(), row.y() + (font.lineHeight - 10) / 2);
         int ty = row.y();
         for (FormattedCharSequence line : row.lines()) {
             graphics.drawString(font, line, row.x() + 13, ty, row.textColor(), false);
@@ -691,18 +746,16 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         }
         for (TagChip tag : row.tags()) {
             UiRect r = tag.rect();
-            graphics.fill(r.x(), r.y(), r.right(), r.bottom(), TAG_BG);
-            graphics.fill(r.x(), r.y(), r.right(), r.y() + 1, TAG_BORDER);
-            graphics.fill(r.x(), r.bottom() - 1, r.right(), r.bottom(), TAG_BORDER);
-            graphics.fill(r.x(), r.y(), r.x() + 1, r.bottom(), TAG_BORDER);
-            graphics.fill(r.right() - 1, r.y(), r.right(), r.bottom(), TAG_BORDER);
-            graphics.drawString(font, tag.text(), r.x() + 4, r.y() + 2, UiTextScheme.PARCHMENT.body(), false);
+            JournalPalette.drawTagChip(graphics, r, JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
+            graphics.drawString(font, tag.text(), r.x() + 5,
+                    r.y() + (r.height() - font.lineHeight + 1) / 2,
+                    UiTextScheme.PARCHMENT.body(), false);
         }
     }
 
     private static void renderTextBlock(GuiGraphics graphics, Font font, TextBlock block) {
         if (block.icon() != null) {
-            block.icon().render(graphics, block.x(), block.y());
+            block.icon().render(graphics, block.x(), block.y() + (font.lineHeight - 10) / 2);
         }
         int ty = block.y();
         int tx = block.x() + (block.icon() != null ? 13 : 0);

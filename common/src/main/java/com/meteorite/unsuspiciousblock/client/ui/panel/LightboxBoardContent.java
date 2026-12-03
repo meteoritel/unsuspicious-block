@@ -33,15 +33,21 @@ import java.util.Objects;
  *
  * <p>默认以 100% 清晰字号打开并采用五档缩放（50% / 75% / 100% / 150% / 200%）；
  * 通过 4px 拖拽位移阈值在同一画布内无缝兼顾「拖拽平移」与「短按配对交互」，
- * 并在内容超出视口高度时绘制羊皮纸风格纵向滚动位置指示条。</p>
+ * 并在内容超出视口高度时提供可拖动的纵向滚动条。</p>
  */
 abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTarget, UiLayoutSource {
     private static final double DRAG_THRESHOLD_PX = 4.0;
     private static final int WHEEL_SCROLL_STEP = 24;
     private static final int SCROLLBAR_WIDTH = 3;
     private static final int SCROLLBAR_MARGIN = 2;
+    private static final int SCROLLBAR_MIN_THUMB_HEIGHT = 14;
+    private static final int SCROLLBAR_MIN_VIEWPORT_HEIGHT = 20;
+    private static final double SCROLLBAR_MIN_OVERFLOW = 2.0;
+    private static final double SCROLLBAR_MIN_THUMB_RATIO = 0.08;
     private static final int SCROLLBAR_TRACK = 0x358B6914;
     private static final int SCROLLBAR_THUMB = 0xB89E7232;
+    private static final int SCROLL_EDGE_LINE = 0x458B6914;
+    private static final int SCROLL_EDGE_SHADOW = 0x1A6B4E24;
 
     protected record Hotspot(
             String id,
@@ -52,6 +58,16 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         protected Hotspot {
             Objects.requireNonNull(id);
             Objects.requireNonNull(rect);
+        }
+    }
+
+    private record VerticalScrollbar(UiRect track, int thumbHeight, double thumbTop) {
+        int travel() {
+            return track.height() - thumbHeight;
+        }
+
+        int renderedThumbTop() {
+            return (int) Math.round(thumbTop);
         }
     }
 
@@ -67,6 +83,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     private boolean pointerDown;
     private boolean dragged;
     private double dragDistance;
+    private boolean draggingScrollbar;
+    private double scrollbarGrabOffset;
     @Nullable
     private String pressedHotspotId;
     @Nullable
@@ -179,7 +197,9 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         }
         ensureLayout(font);
         UiRect viewport = bounds();
-        boolean inside = viewport.contains(pointer.x(), pointer.y());
+        VerticalScrollbar scrollbar = verticalScrollbar(viewport);
+        boolean inside = viewport.contains(pointer.x(), pointer.y())
+                && (scrollbar == null || !scrollbar.track().contains(pointer.x(), pointer.y()));
         double localX = transform.toLocalX(pointer.x());
         double localY = transform.toLocalY(pointer.y());
         Hotspot hovered = inside ? findHotspot(localX, localY) : null;
@@ -195,25 +215,54 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             UiRenderLayers.disableScissor(graphics);
         }
 
-        renderVerticalScrollIndicator(graphics, viewport);
+        renderScrollEdgeCues(graphics, viewport);
+        if (scrollbar != null) {
+            UiRect track = scrollbar.track();
+            int thumbTop = scrollbar.renderedThumbTop();
+            graphics.fill(track.x(), track.y(), track.right(), track.bottom(), SCROLLBAR_TRACK);
+            graphics.fill(track.x(), thumbTop, track.right(), thumbTop + scrollbar.thumbHeight(), SCROLLBAR_THUMB);
+        }
     }
 
-    private void renderVerticalScrollIndicator(GuiGraphics graphics, UiRect viewport) {
-        double scale = transform.scale();
-        double scaledHeight = boardHeight * scale;
-        if (scaledHeight <= viewport.height() + 2 || viewport.height() < 20) {
+    /** 上下仍有未显示内容时，在视口边缘绘出柔和纸面裁切细线提示可滚动方向。 */
+    private void renderScrollEdgeCues(GuiGraphics graphics, UiRect viewport) {
+        if (viewport.width() < 24 || viewport.height() < 20) {
             return;
         }
-        int trackX = viewport.right() - SCROLLBAR_WIDTH - SCROLLBAR_MARGIN;
-        int trackY = viewport.y() + SCROLLBAR_MARGIN;
-        int trackH = viewport.height() - SCROLLBAR_MARGIN * 2;
-        graphics.fill(trackX, trackY, trackX + SCROLLBAR_WIDTH, trackY + trackH, SCROLLBAR_TRACK);
+        int left = viewport.x() + 2;
+        int right = viewport.right() - SCROLLBAR_WIDTH - SCROLLBAR_MARGIN - 4;
+        if (right <= left) {
+            return;
+        }
+        if (transform.panY() < -1.0) {
+            graphics.fill(left, viewport.y(), right, viewport.y() + 1, SCROLL_EDGE_LINE);
+            graphics.fill(left, viewport.y() + 1, right, viewport.y() + 3, SCROLL_EDGE_SHADOW);
+        }
+        if (transform.panY() > minPanY() + 1.0) {
+            graphics.fill(left, viewport.bottom() - 3, right, viewport.bottom() - 1, SCROLL_EDGE_SHADOW);
+            graphics.fill(left, viewport.bottom() - 1, right, viewport.bottom(), SCROLL_EDGE_LINE);
+        }
+    }
 
-        double visibleRatio = Math.clamp(viewport.height() / scaledHeight, 0.08, 1.0);
-        int thumbH = Math.max(14, (int) Math.round(trackH * visibleRatio));
+    private @Nullable VerticalScrollbar verticalScrollbar(UiRect viewport) {
+        double scaledHeight = boardHeight * transform.scale();
+        if (scaledHeight <= viewport.height() + SCROLLBAR_MIN_OVERFLOW
+                || viewport.height() < SCROLLBAR_MIN_VIEWPORT_HEIGHT
+                || viewport.width() < SCROLLBAR_WIDTH + SCROLLBAR_MARGIN) {
+            return null;
+        }
+        UiRect track = new UiRect(viewport.right() - SCROLLBAR_WIDTH - SCROLLBAR_MARGIN,
+                viewport.y() + SCROLLBAR_MARGIN, SCROLLBAR_WIDTH, viewport.height() - SCROLLBAR_MARGIN * 2);
+        double visibleRatio = Math.max(SCROLLBAR_MIN_THUMB_RATIO, viewport.height() / scaledHeight);
+        int thumbHeight = Math.clamp((int) Math.round(track.height() * visibleRatio),
+                SCROLLBAR_MIN_THUMB_HEIGHT, track.height() - 1);
         double progress = Math.clamp(transform.panY() / minPanY(), 0.0, 1.0);
-        int thumbY = trackY + (int) Math.round((trackH - thumbH) * progress);
-        graphics.fill(trackX, thumbY, trackX + SCROLLBAR_WIDTH, thumbY + thumbH, SCROLLBAR_THUMB);
+        return new VerticalScrollbar(track, thumbHeight, track.y() + (track.height() - thumbHeight) * progress);
+    }
+
+    private void dragScrollbar(VerticalScrollbar scrollbar, double pointerY) {
+        double progress = (pointerY - scrollbarGrabOffset - scrollbar.track().y()) / scrollbar.travel();
+        transform.restore(transform.zoomIndex(), transform.panX(), minPanY() * Math.clamp(progress, 0.0, 1.0));
     }
 
     /** 灯箱的滚轮入口，Ctrl 缩放，Alt 横移，普通滚轮纵向滚动。 */
@@ -266,7 +315,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     @Override
     public boolean panBy(double screenDx, double screenDy) {
-        return handleDrag(screenDx, screenDy);
+        return draggingScrollbar || handleDrag(screenDx, screenDy);
     }
 
     @Override
@@ -275,10 +324,24 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
                 || !bounds().contains(context.pointerX(), context.pointerY())) {
             return false;
         }
-        double localX = transform.toLocalX(context.pointerX());
-        double localY = transform.toLocalY(context.pointerY());
-        Hotspot hit = findActionHotspot(localX, localY);
-        pressedHotspotId = hit != null ? hit.id() : null;
+        VerticalScrollbar scrollbar = verticalScrollbar(bounds());
+        double y = context.pointerY();
+        if (scrollbar != null && scrollbar.track().contains(context.pointerX(), y)) {
+            draggingScrollbar = true;
+            int thumbTop = scrollbar.renderedThumbTop();
+            if (y >= thumbTop && y < thumbTop + scrollbar.thumbHeight()) {
+                // 保留未取整的抓取偏移，避免第一次拖动时正文跳动。
+                scrollbarGrabOffset = y - scrollbar.thumbTop();
+            } else {
+                scrollbarGrabOffset = scrollbar.thumbHeight() / 2.0;
+                dragScrollbar(scrollbar, y);
+            }
+        } else {
+            double localX = transform.toLocalX(context.pointerX());
+            double localY = transform.toLocalY(y);
+            Hotspot hit = findActionHotspot(localX, localY);
+            pressedHotspotId = hit != null ? hit.id() : null;
+        }
         pointerDown = true;
         dragged = false;
         dragDistance = 0.0;
@@ -289,6 +352,13 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     @Override
     public boolean mouseDragged(UiInputContext context, double dx, double dy) {
+        if (draggingScrollbar) {
+            VerticalScrollbar scrollbar = verticalScrollbar(bounds());
+            if (scrollbar != null) {
+                dragScrollbar(scrollbar, context.pointerY());
+            }
+            return true;
+        }
         return handleDrag(dx, dy);
     }
 
@@ -313,9 +383,13 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         if (!canFocus() || context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             return false;
         }
+        boolean wasDraggingScrollbar = draggingScrollbar;
         boolean wasDragged = dragged;
         String pendingId = pressedHotspotId;
         clearPointerState();
+        if (wasDraggingScrollbar) {
+            return true;
+        }
         if (wasDragged || pendingId == null || !bounds().contains(context.pointerX(), context.pointerY())) {
             return false;
         }
@@ -346,6 +420,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         pointerDown = false;
         dragged = false;
         dragDistance = 0.0;
+        draggingScrollbar = false;
+        scrollbarGrabOffset = 0.0;
         pressedHotspotId = null;
     }
 
@@ -408,6 +484,10 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             return null;
         }
         UiPointerHit base = UiPointerHit.leaf(this, x, y);
+        VerticalScrollbar scrollbar = verticalScrollbar(bounds());
+        if (scrollbar != null && scrollbar.track().contains(x, y)) {
+            return base;
+        }
         double localX = transform.toLocalX(x);
         double localY = transform.toLocalY(y);
         Hotspot hit = findHotspot(localX, localY);

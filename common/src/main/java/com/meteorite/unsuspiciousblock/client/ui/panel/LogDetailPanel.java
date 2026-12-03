@@ -431,7 +431,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         boolean allCompleted = hasLoot && obtainedLootCount == totalLoot;
         int titleY = y + pad;
 
-        int cardH = grid.y() - y + (hasLoot ? grid.availableHeight() + LOOT_PROGRESS_RESERVE : 0);
+        int cardH = grid.y() - y + (hasLoot ? grid.availableHeight() + LOOT_PROGRESS_RESERVE : font.lineHeight + pad);
         drawCardBackground(g, x, y, w, cardH);
 
         // 绘制标题与完成标记，统一限制在卡片内边距范围内避免溢出书页右侧
@@ -592,11 +592,9 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
                 + JournalLayout.LOG_DETAIL_META_LINE_GAP * (JournalLayout.LOG_DETAIL_META_ROWS - 1);
     }
 
-    // —— 卡片背景 ——
+    // —— 卡片背景（统一消费羊皮纸柔和圆角底板） ——
     private static void drawCardBackground(GuiGraphics g, int x, int y, int w, int h) {
-        g.fill(x, y, x + w, y + h, JournalLayout.LOG_DETAIL_CARD_BG);
-        // 顶部 1px 暖色边框
-        g.fill(x, y, x + w, y + 1, JournalLayout.LOG_DETAIL_CARD_BORDER);
+        UiAtlas.STAT_PILL_SUBTLE.render(g, new UiRect(x, y, w, h));
     }
 
     private record LootDisplayEntry(String signatureKey, int expectedCount, int actualCount, ItemStack stack) {

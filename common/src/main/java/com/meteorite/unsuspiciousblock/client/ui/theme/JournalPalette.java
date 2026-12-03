@@ -42,8 +42,21 @@ public final class JournalPalette {
     public static final int PROGRESS_BORDER = 0xFF7A5722;
     public static final int PROGRESS_TRACK = 0xFFD8C0A0;
     public static final int PROGRESS_FILL_ACTIVE = 0xFFC89B48;
-    public static final int PROGRESS_FILL_DONE = 0xFF7D9C4A;
+    public static final int PROGRESS_FILL_DONE = 0xFF98B964;
     public static final int PROGRESS_TEXT = UiTextScheme.PARCHMENT.title();
+
+    // —— 卡片内流式标签、状态微胶囊与附注底纹（不透明预烘焙，适配亮象牙羊皮纸卡） ——
+    public static final int CHIP_BG = 0xFFEFE3C8;
+    public static final int CHIP_BORDER = 0xFFC5AB78;
+    public static final int BADGE_MET_BG = 0xFFE5F0D6;
+    public static final int BADGE_MET_BORDER = 0xFF8AA868;
+    public static final int BADGE_UNMET_BG = 0xFFF7E4DC;
+    public static final int BADGE_UNMET_BORDER = 0xFFC98B74;
+    public static final int BADGE_NEUTRAL_BG = 0xFFEDE2CA;
+    public static final int BADGE_NEUTRAL_BORDER = 0xFFC0A97E;
+    public static final int NOTE_BANNER_BG = 0xFFEDE1C4;
+    public static final int NOTE_BANNER_BORDER = 0xFFCBB486;
+    public static final int TREE_GUIDE = 0x709A7A48;
 
     // —— 物品图标前景角标（带原版阴影渲染在物品图标上） ——
     public static final int ITEM_COUNT_NORMAL = 0xFFFFFFFF;
@@ -68,6 +81,56 @@ public final class JournalPalette {
     public static void drawStatPill(GuiGraphics graphics, int x, int y, int width, int height, boolean subtle) {
         UiNineSlice slice = subtle ? UiAtlas.STAT_PILL_SUBTLE : UiAtlas.STAT_PILL;
         slice.render(graphics, new UiRect(x, y, width, height));
+    }
+
+    /**
+     * 绘制与 {@code radius=3} 圆角胶囊九宫格严丝合缝的 1px 圆角外描边（用于筛选胶囊选中态，避免直角套圆角）。
+     */
+    public static void drawRoundedOutline(GuiGraphics graphics, UiRect rect, int color) {
+        if (rect.width() < 6 || rect.height() < 6) {
+            return;
+        }
+        int x = rect.x();
+        int y = rect.y();
+        int r = rect.right();
+        int b = rect.bottom();
+        graphics.fill(x + 2, y, r - 2, y + 1, color);
+        graphics.fill(x + 2, b - 1, r - 2, b, color);
+        graphics.fill(x, y + 2, x + 1, b - 2, color);
+        graphics.fill(r - 1, y + 2, r, b - 2, color);
+        graphics.fill(x + 1, y + 1, x + 2, y + 2, color);
+        graphics.fill(r - 2, y + 1, r - 1, y + 2, color);
+        graphics.fill(x + 1, b - 2, x + 2, b - 1, color);
+        graphics.fill(r - 2, b - 2, r - 1, b - 1, color);
+    }
+
+    /**
+     * 绘制 1px 切角圆润像素风标签芯片或状态微胶囊（跳过四角像素，视觉柔和且边缘利落）。
+     */
+    public static void drawTagChip(GuiGraphics graphics, UiRect rect, int fill, int border) {
+        if (rect.width() < 4 || rect.height() < 4) {
+            return;
+        }
+        int x = rect.x();
+        int y = rect.y();
+        int r = rect.right();
+        int b = rect.bottom();
+        graphics.fill(x + 1, y + 1, r - 1, b - 1, fill);
+        graphics.fill(x + 1, y, r - 1, y + 1, border);
+        graphics.fill(x + 1, b - 1, r - 1, b, border);
+        graphics.fill(x, y + 1, x + 1, b - 1, border);
+        graphics.fill(r - 1, y + 1, r, b - 1, border);
+    }
+
+    /**
+     * 在 {@code radius=3} 圆角卡片内侧绘制左侧状态竖带，上下自动避开圆角避免穿出外框。
+     */
+    public static void drawCardAccentStripe(GuiGraphics graphics, UiRect cardRect, int stripeWidth, int color) {
+        if (stripeWidth <= 0 || cardRect.height() <= 6) {
+            return;
+        }
+        graphics.fill(cardRect.x() + 1, cardRect.y() + 3,
+                cardRect.x() + 1 + stripeWidth, cardRect.bottom() - 3, color);
     }
 
     /**
