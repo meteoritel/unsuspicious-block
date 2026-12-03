@@ -231,7 +231,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     @Override
     protected void rebuildBoard(Font font, UiRect viewport) {
         ScenarioSession session = JournalClientConnection.scenario();
-        session.ensureCacheQuery(tableId);
         cachedSnapshot = session.snapshot(tableId);
         cachedFont = font;
         cachedViewportWidth = viewport.width();

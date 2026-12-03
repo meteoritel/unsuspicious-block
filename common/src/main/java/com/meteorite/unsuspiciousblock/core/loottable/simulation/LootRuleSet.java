@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import java.util.function.Consumer;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
@@ -77,8 +78,8 @@ public final class LootRuleSet {
     private final Map<ResourceLocation, BitSet> exact = new HashMap<>();
     private final Map<String, BitSet> prefixes = new HashMap<>();
     private final Map<ResourceLocation, List<LootModifierRule>> relevant = new HashMap<>();
-    private final Map<LootModifierRule, String> ruleFingerprints = new IdentityHashMap<>();
-    private final Map<LootModifierRule.Path, String> pathFingerprints = new IdentityHashMap<>();
+    private final Map<LootModifierRule, Fingerprint> ruleFingerprints = new IdentityHashMap<>();
+    private final Map<LootModifierRule.Path, Fingerprint> pathFingerprints = new IdentityHashMap<>();
     private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, Optional<Double>> configuration = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootTable, List<String>> tableConfiguration = new IdentityHashMap<>();
@@ -216,30 +217,44 @@ public final class LootRuleSet {
         };
     }
 
-    /** 量化规则变更，并把与本表无关的规则排除在缓存身份之外。 */
-    public List<String> fingerprint(ResourceLocation table) {
+    private record Fingerprint(String value, List<LootItemCondition> dependencies) {
+    }
+
+    /** 按执行顺序读取当前表的规则指纹，并提供这些规则引用的原始条件。 */
+    public List<String> fingerprint(ResourceLocation table, Consumer<LootItemCondition> dependencies) {
         var result = new ArrayList<String>();
         for (var rule : forTable(table)) {
-            String scope = ruleFingerprints.computeIfAbsent(rule, this::ruleFingerprint);
-            var paths = matchingPaths(rule, table).stream()
-                    .map(path -> pathFingerprints.computeIfAbsent(path, this::pathFingerprint)).toList();
-            var candidates = rule.candidates().stream().filter(candidate -> candidate.tables().contains(table))
-                    .map(candidate -> candidate.items() + "|" + candidate.countsForCompletion() + "|"
-                            + candidate.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops).key()).toList())
-                    .toList();
-            result.add(scope + "|" + paths + "|" + candidates);
+            var scope = ruleFingerprints.computeIfAbsent(rule, this::ruleFingerprint);
+            scope.dependencies().forEach(dependencies);
+            var paths = new ArrayList<String>();
+            for (var path : matchingPaths(rule, table)) {
+                var fingerprint = pathFingerprints.computeIfAbsent(path, this::pathFingerprint);
+                fingerprint.dependencies().forEach(dependencies);
+                paths.add(fingerprint.value());
+            }
+            var candidates = new ArrayList<String>();
+            for (var candidate : rule.candidates()) {
+                if (!candidate.tables().contains(table)) continue;
+                candidate.conditions().forEach(dependencies);
+                candidates.add(candidate.items() + "|" + candidate.countsForCompletion() + "|"
+                        + conditionKeys(candidate.conditions()));
+            }
+            result.add(scope.value() + "|" + paths + "|" + candidates);
         }
         return result;
     }
 
-    private String ruleFingerprint(LootModifierRule entry) {
-        var conditions = entry.conditions().stream().map(c -> ConditionIdentity.ofRaw(c, ops).key()).toList();
+    private Fingerprint ruleFingerprint(LootModifierRule entry) {
+        var conditions = conditionKeys(entry.conditions());
+        var dependencies = new ArrayList<>(entry.conditions());
         List<String> config = new ArrayList<>();
         captureConditions(entry.conditions(), config);
         var partition = entry.partition();
         var digest = LootTableSourceSnapshot.newDigest();
         Map<TableTarget, String> scopes = new IdentityHashMap<>();
-        partition.terminals().forEach(terminal -> LootTableSourceSnapshot.updateDigest(digest, List.of(
+        for (var terminal : partition.terminals()) {
+            dependencies.addAll(terminal.conditions());
+            LootTableSourceSnapshot.updateDigest(digest, List.of(
                 terminal.tests().stream().map(LootRuleSet::inputTestKey).toList(),
                 terminal.parameters().stream().map(LootRuleSet::parameterTestKey).toList(),
                 terminal.tables().stream().map(test -> test.matches() + ":" + scopes.computeIfAbsent(test.target(), target -> {
@@ -248,32 +263,51 @@ public final class LootRuleSet {
                     ids.stream().sorted().forEach(id -> LootTableSourceSnapshot.updateDigest(scope, id.toString()));
                     return HexFormat.of().formatHex(scope.digest());
                 })).toList(),
-                terminal.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops).key()).toList(),
-                terminal.random(), terminal.unchanged(), terminal.incomplete()).toString()));
-        return entry.id() + "|" + conditions + "|" + config + "|" + partition.covered() + "|" + HexFormat.of().formatHex(digest.digest());
+                conditionKeys(terminal.conditions()),
+                terminal.random(), terminal.unchanged(), terminal.incomplete()).toString());
+        }
+        return new Fingerprint(entry.id() + "|" + conditions + "|" + config + "|" + partition.covered()
+                + "|" + HexFormat.of().formatHex(digest.digest()), List.copyOf(dependencies));
     }
 
-    private String pathFingerprint(LootModifierRule.Path path) {
-        var items = path.items().stream().map(stack -> stack.isEmpty() ? "empty"
-                : ItemStack.CODEC.encodeStart(ops, stack).getOrThrow().toString()).toList();
-        var gates = path.conditions().stream().map(c -> ConditionIdentity.ofRaw(c, ops).key()).toList();
+    private Fingerprint pathFingerprint(LootModifierRule.Path path) {
+        var dependencies = new ArrayList<>(path.conditions());
+        var items = path.items().stream().map(this::itemFingerprint).toList();
+        var gates = conditionKeys(path.conditions());
         List<String> config = new ArrayList<>();
         captureConditions(path.conditions(), config);
         var tests = path.tests().stream().map(LootRuleSet::inputTestKey).toList();
         var parameters = path.parameters().stream().map(LootRuleSet::parameterTestKey).toList();
         var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
-        var notes = path.notes().conditions().stream().map(info -> info.identity().key() + "|" + info.semantics()
+        var notes = path.notes().conditions().stream().map(info -> ConditionIdentity.fingerprint(info)
                 + "|" + new TreeMap<>(info.metadata())).toList();
-        var weighted = path.weightedDraws().stream().map(draw -> List.of(draw.rankCount(),
-                draw.choices().stream().map(choice -> List.of(
-                Double.toHexString(choice.weight()), choice.identityItems(),
-                choice.items().stream().map(stack -> stack.isEmpty() ? "empty"
-                        : ItemStack.CODEC.encodeStart(ops, stack).getOrThrow().toString()).toList(),
-                choice.conditions().stream().map(condition -> ConditionIdentity.ofRaw(condition, ops).key()).toList()
-        )).toList())).toList();
-        return path.operation() + "|" + path.trigger() + "|" + path.chance() + "|" + path.draws() + "|"
-                + items + "|" + path.indexedDraws() + "|" + path.identityItems() + "|" + path.possibleItems() + "|" + gates + "|" + config + "|" + tests + "|" + parameters + "|" + removed
-                + "|" + path.notes().countsForCompletion() + "|" + notes + "|" + weighted;
+        var weighted = new ArrayList<List<Object>>();
+        for (var draw : path.weightedDraws()) {
+            var choices = new ArrayList<List<Object>>();
+            for (var choice : draw.choices()) {
+                dependencies.addAll(choice.conditions());
+                choices.add(List.of(Double.toHexString(choice.weight()), choice.identityItems().stream().sorted().toList(),
+                        choice.items().stream().map(this::itemFingerprint).toList(), conditionKeys(choice.conditions())));
+            }
+            weighted.add(List.of(draw.rankCount(), choices));
+        }
+        String value = path.operation() + "|" + path.trigger() + "|" + path.chance() + "|" + path.draws() + "|"
+                + items + "|" + path.indexedDraws() + "|" + path.identityItems().stream().sorted().toList() + "|"
+                + path.possibleItems().stream().sorted().toList() + "|" + gates + "|" + config + "|" + tests
+                + "|" + parameters + "|" + removed + "|" + path.notes().countsForCompletion() + "|" + notes + "|" + weighted;
+        return new Fingerprint(value, List.copyOf(dependencies));
+    }
+
+    private List<String> conditionKeys(List<LootItemCondition> conditions) {
+        return conditions.stream().map(condition -> {
+            var identity = sources.conditionIdentity(condition);
+            return identity.semantic() ? identity.key() : "opaque:" + BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        }).toList();
+    }
+
+    private String itemFingerprint(ItemStack stack) {
+        return stack.isEmpty() ? "empty"
+                : ConditionIdentity.canonicalJson(ItemStack.CODEC.encodeStart(ops, stack).getOrThrow()).toString();
     }
 
     /** 自定义描述可标记世界依赖，绑定失败保留普通未知。 */

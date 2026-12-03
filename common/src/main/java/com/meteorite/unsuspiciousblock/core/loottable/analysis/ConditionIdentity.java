@@ -29,7 +29,7 @@ public record ConditionIdentity(String key, boolean semantic) implements Compara
     public static ConditionIdentity ofRaw(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         try {
             JsonElement encoded = LootItemCondition.DIRECT_CODEC.encodeStart(ops, condition).result().orElse(null);
-            if (encoded != null) return new ConditionIdentity(hash(canonical(encoded).toString()), true);
+            if (encoded != null) return new ConditionIdentity(hash(canonicalJson(encoded).toString()), true);
         } catch (RuntimeException exception) {
             // 第三方 Codec 可以要求未提供的上下文；这种条件仍展示，但不伪造可覆盖身份。
         }
@@ -52,16 +52,24 @@ public record ConditionIdentity(String key, boolean semantic) implements Compara
         return compared != 0 ? compared : Boolean.compare(semantic, other.semantic);
     }
 
-    private static JsonElement canonical(JsonElement value) {
+    /** 合成条件由逻辑形态及子条件决定，语义键与展示出处的生命周期独立。 */
+    public static String fingerprint(LootConditionInfo condition) {
+        if (isStable(condition)) return of(condition).key();
+        return condition.conditionType() + "|" + condition.kind() + "|" + condition.probability()
+                + "|" + condition.logicChildren().stream().map(ConditionIdentity::fingerprint).toList();
+    }
+
+    /** 按键规范化对象，保留数组中有语义的执行顺序。 */
+    public static JsonElement canonicalJson(JsonElement value) {
         if (value.isJsonObject()) {
             JsonObject sorted = new JsonObject();
             value.getAsJsonObject().entrySet().stream().sorted(Map.Entry.comparingByKey())
-                    .forEach(entry -> sorted.add(entry.getKey(), canonical(entry.getValue())));
+                    .forEach(entry -> sorted.add(entry.getKey(), canonicalJson(entry.getValue())));
             return sorted;
         }
         if (value.isJsonArray()) {
             JsonArray array = new JsonArray();
-            value.getAsJsonArray().forEach(child -> array.add(canonical(child)));
+            value.getAsJsonArray().forEach(child -> array.add(canonicalJson(child)));
             return array;
         }
         return value;

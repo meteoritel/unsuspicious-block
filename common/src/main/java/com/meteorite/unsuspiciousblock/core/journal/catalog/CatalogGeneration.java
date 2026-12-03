@@ -4,6 +4,7 @@ import net.minecraft.core.RegistryAccess;
 
 import java.util.HashMap;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootProbabilityData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
@@ -54,7 +55,7 @@ public final class CatalogGeneration {
     /**
      * 每表的内容哈希，用于判断缓存是否失效。
      */
-    private final Map<ResourceLocation, String> tableHashes;
+    private final Map<ResourceLocation, LootProbabilityData.Table> cacheTables;
     /**
      * 已填充概率的模拟结果，随模拟完成渐进增长。
      */
@@ -74,7 +75,7 @@ public final class CatalogGeneration {
 
     public CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
-                             Map<ResourceLocation, String> tableHashes,
+                             Map<ResourceLocation, LootProbabilityData.Table> cacheTables,
                              Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs,
                              Map<ResourceLocation, ExpandedTable> expansions,
                              Map<String, String> sourceNames, RegistryAccess registries,
@@ -94,7 +95,7 @@ public final class CatalogGeneration {
         this.itemIdentities = Set.copyOf(itemIdentities);
         this.foldedItems = Map.copyOf(foldedItems);
         this.staticTables = Map.copyOf(staticTables);
-        this.tableHashes = Map.copyOf(tableHashes);
+        this.cacheTables = Map.copyOf(cacheTables);
         this.constraintCatalogs = Map.copyOf(constraintCatalogs);
         this.staticTables.forEach((id, table) -> {
             if (this.constraintCatalogs.containsKey(id)) this.branches.put(id,
@@ -201,7 +202,12 @@ public final class CatalogGeneration {
      * 该表在本代的哈希；未收录时返回空串（等价于"哈希不可用 → 触发重新模拟"）。
      */
     public String tableHash(ResourceLocation tableId) {
-        return this.tableHashes.getOrDefault(tableId, "");
+        var table = cacheTables.get(tableId);
+        return table == null ? "" : table.hash();
+    }
+
+    LootProbabilityData.Table cacheTable(ResourceLocation tableId) {
+        return cacheTables.get(tableId);
     }
 
     /** 冻结当代展示定义，供使用运行时发现的管理查询。 */

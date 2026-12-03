@@ -83,9 +83,6 @@ public final class ScenarioPanel implements UiInputContainer {
         }
         table = value;
         headerKey = "";
-        if (value != null) {
-            JournalClientConnection.scenario().queryCache(value, false);
-        }
     }
 
     public void setOpenScenes(@Nullable Runnable value) {
@@ -99,9 +96,6 @@ public final class ScenarioPanel implements UiInputContainer {
     }
 
     private void sync(Font font) {
-        if (table != null) {
-            JournalClientConnection.scenario().ensureCacheQuery(table);
-        }
         ScenarioTableSnapshot presentation = JournalClientConnection.scenario().snapshot(table);
         if (presentation == null || presentation.structure().options() == null) {
             controls.beginUpdate();

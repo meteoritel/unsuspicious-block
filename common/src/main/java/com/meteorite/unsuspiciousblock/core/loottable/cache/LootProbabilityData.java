@@ -1,9 +1,12 @@
-package com.meteorite.unsuspiciousblock.core.world;
+package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -65,11 +68,17 @@ public final class LootProbabilityData extends SavedData {
             DataFixTypes.LEVEL
     );
 
-    // 表内容哈希与逐输入测量。
     private final Map<ResourceLocation, TableProbabilityEntry> entries = new LinkedHashMap<>();
+    private final Map<ResourceLocation, TableProbabilityEntry> resourceEntries = new LinkedHashMap<>();
+    private String resourceScope;
 
+    /** 目录对当前战利品表签发的缓存身份以及需保护的共享基准。 */
+    public record Table(ResourceLocation id, String hash, String baselineKey, boolean persistent) {
+    }
+
+    /** 取得当前世界所有维度共用的概率缓存。 */
     public static LootProbabilityData get(ServerLevel level) {
-        return level.getDataStorage().computeIfAbsent(FACTORY, FILE_NAME);
+        return level.getServer().overworld().getDataStorage().computeIfAbsent(FACTORY, FILE_NAME);
     }
 
     private LootProbabilityData() {
@@ -94,13 +103,12 @@ public final class LootProbabilityData extends SavedData {
         for (int i = 0; i < entriesTag.size(); i++) {
             CompoundTag entryTag = entriesTag.getCompound(i);
             ResourceLocation tableId = ResourceLocation.tryParse(entryTag.getString(TAG_TABLE_ID));
-            if (tableId == null) {
+            if (tableId == null || entryTag.getString(TAG_HASH).isEmpty()) {
                 skipped++;
                 continue;
             }
             Map<String, InputMeasurement> inputs = readInputs(entryTag);
-            if (inputs == null) {
-                // 单表条目不完整：整表按缓存未命中跳过，其它表照常恢复
+            if (inputs.isEmpty()) {
                 skipped++;
                 continue;
             }
@@ -119,12 +127,13 @@ public final class LootProbabilityData extends SavedData {
         if (!entryTag.contains(TAG_DISCOVERY, Tag.TAG_COMPOUND)) {
             return null;
         }
-        ListTag itemsTag = entryTag.getCompound(TAG_DISCOVERY).getList(TAG_DISCOVERY_ITEMS, Tag.TAG_COMPOUND);
+        if (!(entryTag.getCompound(TAG_DISCOVERY).get(TAG_DISCOVERY_ITEMS) instanceof ListTag itemsTag)
+                || !itemsTag.isEmpty() && itemsTag.getElementType() != Tag.TAG_COMPOUND) return null;
         Map<String, DiscoveryRecord> discovery = new LinkedHashMap<>();
         for (int i = 0; i < itemsTag.size(); i++) {
             CompoundTag itemTag = itemsTag.getCompound(i);
             String key = itemTag.getString(TAG_KEY);
-            if (key.isEmpty()) {
+            if (LootResultSignature.fromStoredKey(key) == null) {
                 return null;
             }
             ListTag sourceTags = itemTag.getList(TAG_SOURCE_CHILD_TABLES, Tag.TAG_STRING);
@@ -145,38 +154,43 @@ public final class LootProbabilityData extends SavedData {
         return discovery;
     }
 
-    @Nullable
     private static Map<String, InputMeasurement> readInputs(CompoundTag entryTag) {
         ListTag inputsTag = entryTag.getList(TAG_INPUTS, Tag.TAG_COMPOUND);
         Map<String, InputMeasurement> inputs = new LinkedHashMap<>();
         for (int i = 0; i < inputsTag.size(); i++) {
             CompoundTag inputTag = inputsTag.getCompound(i);
             String inputKey = inputTag.getString(TAG_INPUT_KEY);
-            if (inputKey.isEmpty()) {
-                return null;
+            InputMeasurement measurement = inputKey.isEmpty() ? null : readMeasurement(inputTag);
+            if (measurement == null) {
+                Constants.LOG.debug(Constants.LOG_TAG + "Skipping invalid loot probability input: table={} input={}",
+                        entryTag.getString(TAG_TABLE_ID), inputKey);
+            } else {
+                inputs.put(inputKey, measurement);
             }
-            Map<String, Evidence> items = readValueMap(inputTag.getList(TAG_ITEMS, Tag.TAG_COMPOUND));
-            if (items == null) {
-                return null;
-            }
-            Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
-            ListTag childrenTag = inputTag.getList(TAG_CHILDREN, Tag.TAG_COMPOUND);
-            for (int k = 0; k < childrenTag.size(); k++) {
-                CompoundTag childTag = childrenTag.getCompound(k);
-                ResourceLocation childId = ResourceLocation.tryParse(childTag.getString(TAG_TABLE_ID));
-                Evidence value = readEvidence(childTag);
-                if (childId == null || value == null) {
-                    return null;
-                }
-                children.put(childId, value);
-            }
-            Map<String, DiscoveryRecord> discovery = readDiscovery(inputTag);
-            Map<String, Evidence> groups = readValueMap(inputTag.getList(TAG_GROUPS, Tag.TAG_COMPOUND));
-            if (discovery == null || groups == null) return null;
-            inputs.put(inputKey, new InputMeasurement(items, children, groups,
-                    inputTag.getBoolean(TAG_POSSIBLE_UNLISTED), discovery));
         }
         return inputs;
+    }
+
+    private static @Nullable InputMeasurement readMeasurement(CompoundTag inputTag) {
+        for (String key : List.of(TAG_ITEMS, TAG_CHILDREN, TAG_GROUPS)) {
+            if (!(inputTag.get(key) instanceof ListTag list)
+                    || !list.isEmpty() && list.getElementType() != Tag.TAG_COMPOUND) return null;
+        }
+        Map<String, Evidence> items = readValueMap(inputTag.getList(TAG_ITEMS, Tag.TAG_COMPOUND));
+        Map<String, Evidence> groups = readValueMap(inputTag.getList(TAG_GROUPS, Tag.TAG_COMPOUND));
+        Map<String, DiscoveryRecord> discovery = readDiscovery(inputTag);
+        if (items == null || groups == null || discovery == null) return null;
+
+        Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
+        ListTag childrenTag = inputTag.getList(TAG_CHILDREN, Tag.TAG_COMPOUND);
+        for (int i = 0; i < childrenTag.size(); i++) {
+            CompoundTag childTag = childrenTag.getCompound(i);
+            ResourceLocation id = ResourceLocation.tryParse(childTag.getString(TAG_TABLE_ID));
+            Evidence evidence = readEvidence(childTag);
+            if (id == null || evidence == null) return null;
+            children.put(id, evidence);
+        }
+        return new InputMeasurement(items, children, groups, inputTag.getBoolean(TAG_POSSIBLE_UNLISTED), discovery);
     }
 
     // 条目列表里每项形如 { "key": String, "value": valueTag }
@@ -352,73 +366,73 @@ public final class LootProbabilityData extends SavedData {
         return tag;
     }
 
-    // ==================== 访问接口 ====================
-
-    // 判断某个表的 hash 是否变化，需要重新模拟
-    public synchronized boolean needsResimulation(ResourceLocation tableId, String currentHash) {
-        TableProbabilityEntry entry = entries.get(tableId);
-        if (entry == null) return true;
-        return !entry.hash().equals(currentHash);
+    /** 在成功发布目录时切换资源作用域，释放上一代不可持久化的结果。 */
+    public synchronized void useResources(String scope) {
+        if (!scope.equals(resourceScope)) {
+            resourceEntries.clear();
+            resourceScope = scope;
+        }
     }
 
-    /**
-     * 取某个输入的测量值；未缓存时返回 {@code null}。
-     * <p>
-     * 命中会把该条目移动到 LRU 的最近端（{@link LinkedHashMap} 的访问顺序），
-     * 从而在下次淘汰时保护刚被用过的参数组合。
-     */
-    @Nullable
-    public synchronized InputMeasurement getMeasurement(ResourceLocation tableId, String inputKey) {
-        TableProbabilityEntry entry = entries.get(tableId);
-        if (entry == null) {
+    /** 读取已签发输入的最终证据，并更新对应缓存的最近访问顺序。 */
+    public synchronized @Nullable InputMeasurement lookup(Table table, SimulationInput input) {
+        String key = input.key();
+        TableProbabilityEntry entry = entriesFor(table).get(table.id());
+        if (entry == null || !entry.hash().equals(table.hash()) || !entry.inputs().containsKey(key)) {
+            Constants.LOG.debug(Constants.LOG_TAG + "Loot probability cache miss: table={} hash={} input={} reason={}",
+                    table.id(), table.hash(), key, entry == null ? "table_absent"
+                            : !entry.hash().equals(table.hash()) ? "content_changed" : "input_absent");
             return null;
         }
-        return entry.inputs().get(inputKey);
+        return access(table, entry, key);
     }
 
-    public synchronized boolean hasMeasurement(ResourceLocation tableId, String inputKey) {
-        TableProbabilityEntry entry = entries.get(tableId);
-        return entry != null && entry.inputs().containsKey(inputKey);
-    }
-
-    /** 返回该表当前全部已缓存输入的只读快照（供同参数跨条件集合派生区间）。 */
-    public synchronized Map<String, InputMeasurement> getMeasurements(ResourceLocation tableId) {
-        TableProbabilityEntry entry = entries.get(tableId);
-        return entry == null ? Map.of() : Map.copyOf(entry.inputs());
-    }
-
-    /** 写入测量并保护当前内容下的基准键，其他输入按访问顺序淘汰。 */
-    public synchronized void putMeasurement(ResourceLocation tableId, String hash, String inputKey,
-                                            String baselineKey, InputMeasurement measurement) {
-        TableProbabilityEntry entry = entries.get(tableId);
-        if (entry == null || !entry.hash().equals(hash)) {
-            entry = new TableProbabilityEntry(hash, Map.of());
-            entries.put(tableId, entry);
+    /** 提交已验证的最终测量。重复提交直接返回已缓存证据。 */
+    public synchronized InputMeasurement commit(Table table, SimulationInput input, SimulationMeasurement measurement) {
+        String key = input.key();
+        var cache = entriesFor(table);
+        TableProbabilityEntry entry = cache.get(table.id());
+        if (entry == null || !entry.hash().equals(table.hash())) {
+            entry = new TableProbabilityEntry(table.hash(), Map.of());
+            cache.put(table.id(), entry);
         }
-        Map<String, InputMeasurement> inputs = entry.inputs();
-        inputs.put(inputKey, measurement);
+        var inputs = entry.inputs();
+        if (inputs.containsKey(key)) return access(table, entry, key);
+
+        InputMeasurement reading = InputMeasurement.from(measurement);
+        inputs.put(key, reading);
         while (inputs.size() > MAX_PARAMETER_COMBINATIONS) {
             var keys = inputs.keySet().iterator();
-            if (keys.next().equals(baselineKey)) keys.next();
+            if (keys.next().equals(table.baselineKey())) keys.next();
             keys.remove();
         }
-
-        setDirty();
+        if (table.persistent()) setDirty();
+        Constants.LOG.debug(Constants.LOG_TAG + "Stored loot probability: table={} hash={} input={} persistent={}",
+                table.id(), table.hash(), key, table.persistent());
+        return reading;
     }
 
-    // 清空派生结果，由后续解锁需求重新求值。
+    private Map<ResourceLocation, TableProbabilityEntry> entriesFor(Table table) {
+        return table.persistent() ? entries : resourceEntries;
+    }
+
+    private InputMeasurement access(Table table, TableProbabilityEntry entry, String key) {
+        var inputs = entry.inputs();
+        if (table.persistent() && !key.equals(inputs.lastEntry().getKey())) setDirty();
+        return inputs.get(key);
+    }
+
+    /** 清空当前世界的概率结果，使显式重建后的查询重新求值。 */
     public synchronized void clear() {
         entries.clear();
+        resourceEntries.clear();
         setDirty();
     }
 
-    /** 单个战利品表的内容哈希和按输入索引的测量值。 */
-    private record TableProbabilityEntry(String hash, Map<String, InputMeasurement> inputs) {
-        private TableProbabilityEntry {
-            // 访问顺序 = LRU 顺序（最旧在前）：getMeasurement 的命中会把条目移到最近端
-            Map<String, InputMeasurement> ordered = new LinkedHashMap<>(16, 0.75F, true);
-            ordered.putAll(inputs);
-            inputs = ordered;
+    private record TableProbabilityEntry(String hash, LinkedHashMap<String, InputMeasurement> inputs) {
+        private TableProbabilityEntry(String hash, Map<String, InputMeasurement> inputs) {
+            this(hash, new LinkedHashMap<>(16, 0.75F, true));
+            this.inputs.putAll(inputs);
         }
     }
 
@@ -434,6 +448,18 @@ public final class LootProbabilityData extends SavedData {
     public record InputMeasurement(Map<String, Evidence> items, Map<ResourceLocation, Evidence> children,
                                    Map<String, Evidence> groups,
                                    boolean possibleUnlisted, Map<String, DiscoveryRecord> discovery) {
+        /** 从 Worker 最终测量或预览中冻结供展示派生读取的证据。 */
+        public static InputMeasurement from(SimulationMeasurement measurement) {
+            Map<String, DiscoveryRecord> discoveries = new LinkedHashMap<>();
+            for (String key : measurement.discoveredSignatures().keySet()) {
+                discoveries.put(key, new DiscoveryRecord(measurement.discoveredDirectly().contains(key),
+                        measurement.discoveredChildSources().getOrDefault(key, List.of()),
+                        measurement.discoveredInlineSources().getOrDefault(key, List.of())));
+            }
+            return new InputMeasurement(measurement.itemProbabilities(), measurement.childProbabilities(),
+                    measurement.groupProbabilities(), measurement.possibleUnlisted(), discoveries);
+        }
+
         public InputMeasurement {
             items = Collections.unmodifiableMap(new LinkedHashMap<>(items));
             children = Collections.unmodifiableMap(new LinkedHashMap<>(children));

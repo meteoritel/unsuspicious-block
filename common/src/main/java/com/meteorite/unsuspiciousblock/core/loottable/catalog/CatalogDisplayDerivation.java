@@ -12,7 +12,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenario;
-import com.meteorite.unsuspiciousblock.core.world.LootProbabilityData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootProbabilityData;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;

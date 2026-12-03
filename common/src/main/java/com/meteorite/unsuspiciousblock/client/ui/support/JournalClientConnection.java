@@ -214,11 +214,13 @@ public final class JournalClientConnection {
             current = session;
         }
         if (!session.loaded) {
+            // 偏好路径需要玩家身份，目录发布也要等到同一份偏好已应用。
+            if (Minecraft.getInstance().player == null) return;
             Path preferencesPath = JournalLocalPersistence.resolveCurrentPath(JournalUiPreferencesStore.STORAGE_FILE);
             if (preferencesPath != null) {
                 JournalUiPreferencesStore.loadCurrentPath(preferencesPath);
-                session.loaded = true;
             }
+            session.loaded = true;
         }
         Inbound message;
         while ((message = incoming.poll()) != null) {

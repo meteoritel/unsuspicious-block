@@ -228,9 +228,6 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
     private void sync(Font font) {
         ScenarioSession session = JournalClientConnection.scenario();
-        if (table != null) {
-            session.ensureCacheQuery(table);
-        }
         UiDocumentView conditionView = ensureConditionView(font);
         ScenarioTableSnapshot snapshot = session.snapshot(table);
         Language nextLanguage = Language.getInstance();

@@ -238,7 +238,7 @@ public final class LootTableSourceSnapshot {
             projection.add("pools", pools);
             effective = projection;
         }
-        updateDigest(digest, effective.toString());
+        updateDigest(digest, ConditionIdentity.canonicalJson(effective).toString());
         return new Source(effective, digest.digest(), partial);
     }
 

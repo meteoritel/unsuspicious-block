@@ -240,6 +240,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     @Override
     public void removed() {
+        JournalClientConnection.scenario().viewTable(null);
         resumeState = captureUiState();
         resumeStateEpoch = JournalClientConnection.epoch();
         JournalUiPreferencesStore.rememberReadingState(pendingReading != null ? pendingReading
@@ -964,6 +965,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         if (result == displayedGrid) return;
         displayedGrid = result;
         if (result == null) {
+            JournalClientConnection.scenario().viewTable(null);
             this.rightPage.setTable(null, List.of(), List.of(), Map.of(), List.of(), 0, 0);
         } else {
             this.rightPage.setTable(result.tableId(), result.gridItems(), result.childTables(), result.sourceGroups(), result.introItems(),
@@ -977,9 +979,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
                     }
                 }
             }
-            if (this.viewModel.isNavigationTargetValid(result.tableId())) {
-                JournalClientConnection.scenario().requestVisibleDefault(result.tableId());
-            }
+            JournalClientConnection.scenario().viewTable(this.viewModel.isNavigationTargetValid(result.tableId())
+                    ? result.tableId() : null);
         }
     }
 

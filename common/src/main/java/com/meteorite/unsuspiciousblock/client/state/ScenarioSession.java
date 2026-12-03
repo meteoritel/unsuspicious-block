@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -54,6 +55,7 @@ public final class ScenarioSession {
     private static final long CACHE_QUERY_TIMEOUT_MS = 15_000;
     private static final long ASSIST_TIMEOUT_MS = 15_000;
     private static final long CACHE_BUSY_RETRY_MS = 250;
+    private static final int MAX_CACHE_ATTEMPTS = 3;
     private static final int INPUT_CACHE_CAPACITY = 64;
     private static final String TIMEOUT = "timeout";
 
@@ -87,7 +89,7 @@ public final class ScenarioSession {
     /**
      * 一次只读缓存查询的版本凭据与当前参数。
      */
-    private record CacheQuery(long id, String input, long started, @Nullable CacheOutcome outcome) {
+    private record CacheQuery(long id, String input, long started, int attempt, @Nullable CacheOutcome outcome) {
     }
 
     private record Pending(long id, ScenarioSelection selection, long started) {
@@ -97,6 +99,7 @@ public final class ScenarioSession {
     }
 
     private State state = new State();
+    private @Nullable ResourceLocation visibleTable;
 
     private static final class State {
         private final Map<ResourceLocation, CatalogTableDto> TABLES = new LinkedHashMap<>();
@@ -271,7 +274,7 @@ public final class ScenarioSession {
      */
     public CommitResult applyDraft(Draft draft) {
         CommitResult result = commit(draft);
-        if (result.applied()) queryCache(draft.table(), false);
+        if (result.applied()) ensureCacheQuery(draft.table());
         return result;
     }
 
@@ -353,7 +356,7 @@ public final class ScenarioSession {
             }
             var choice = state.SELECTIONS.get(table.id());
             if (choice == null) {
-                choice = restoreSelection(table);
+                choice = SimulationPreferenceStore.get(table.id(), options.naturalEnvironment());
             }
             if (choice == null) {
                 choice = new SimulationPreferenceStore.Selection(List.of(), List.of(),
@@ -375,19 +378,11 @@ public final class ScenarioSession {
         targets.keySet().retainAll(ids);
     }
 
-    private static @Nullable SimulationPreferenceStore.Selection restoreSelection(CatalogTableDto table) {
-        boolean natural = table.options() != null && table.options().naturalEnvironment();
-        var saved = SimulationPreferenceStore.get(table.id(), natural);
-        if (saved == null || saved.params().luck() == ScenarioParams.DEFAULT_LUCK || !isLuckAffected(table)) {
-            return saved;
-        }
-        ScenarioParams params = saved.params();
-        return new SimulationPreferenceStore.Selection(saved.conditions(), saved.disabledMods(),
-                new ScenarioParams(ScenarioParams.DEFAULT_LUCK, params.toolId(), params.toolEnchantments()), saved.environment());
-    }
-
     private static SimulationPreferenceStore.Selection restoreAvailable(SimulationOptions options,
                                                                         SimulationPreferenceStore.Selection saved) {
+        if (options.resolve(saved.conditions(), saved.disabledMods(), saved.params(), saved.environment()).isPresent()) {
+            return saved;
+        }
         var mods = saved.disabledMods().stream().filter(options.controls().mods()::containsKey).toList();
         var environment = saved.environment() == Environment.NATURAL && !options.naturalEnvironment()
                 ? Environment.ALL : saved.environment();
@@ -474,43 +469,36 @@ public final class ScenarioSession {
                 signedOptions(table).naturalEnvironment() ? Environment.NATURAL : Environment.ALL)));
     }
 
-    /**
-     * 向服务端查询当前选择的缓存状态。
-     */
-    public void queryCache(ResourceLocation table, boolean force) {
-        if (!active) return;
-        var request = requestOf(table);
+    private void ensureCacheQuery(ResourceLocation table) {
         var selected = selection(table);
-        if (request == null || selected == null) {
-            return;
-        }
+        if (!active || selected == null) return;
         String input = inputKey(table, selected);
+        var reading = result(table, input);
+        if (state.PENDING.containsKey(keyOf(table, input))
+                || reading != null && reading.evaluationStatus() == EvaluationStatus.COMPLETE) return;
+
         CacheQuery old = state.CACHE_QUERIES.get(table);
         long now = clock.getAsLong();
-        if (!force && old != null && old.input().equals(input) && now - old.started() < CACHE_QUERY_TIMEOUT_MS) {
-            return;
+        int attempt = 1;
+        if (old != null && old.input().equals(input)) {
+            if (old.attempt() >= MAX_CACHE_ATTEMPTS) return;
+            long elapsed = now - old.started();
+            boolean retry = switch (old.outcome()) {
+                case null -> elapsed >= CACHE_QUERY_TIMEOUT_MS;
+                case HIT -> elapsed >= CACHE_QUERY_TIMEOUT_MS;
+                case BUSY -> elapsed >= CACHE_BUSY_RETRY_MS * old.attempt();
+                case MISS, STALE_HASH, REJECTED_INPUT -> false;
+            };
+            if (!retry) return;
+            attempt = old.attempt() + 1;
         }
-        state.CACHE_QUERIES.put(table, new CacheQuery(++sequence, input, now, null));
+        long id = ++sequence;
+        state.CACHE_QUERIES.put(table, new CacheQuery(id, input, now, attempt, null));
         while (state.CACHE_QUERIES.size() > INPUT_CACHE_CAPACITY) {
             state.CACHE_QUERIES.remove(state.CACHE_QUERIES.keySet().iterator().next());
         }
-        send.accept(new RequestScenarioCachePayload(sequence,
-                force || result(table, input) == null, request));
+        send.accept(new RequestScenarioCachePayload(id, true, Objects.requireNonNull(requestOf(table))));
         presentationChanged(table);
-    }
-
-    /**
-     * 若当前选择尚未查询缓存（或上次因忙退避），补发只读缓存查询。
-     */
-    public void ensureCacheQuery(ResourceLocation table) {
-        var choice = selection(table);
-        var query = state.CACHE_QUERIES.get(table);
-        if (choice != null && (query == null || !query.input().equals(inputKey(table, choice)))) {
-            queryCache(table, false);
-        } else if (query != null && query.outcome() == CacheOutcome.BUSY
-                && clock.getAsLong() - query.started() >= CACHE_BUSY_RETRY_MS) {
-            queryCache(table, true);
-        }
     }
 
     /**
@@ -531,7 +519,10 @@ public final class ScenarioSession {
                     case BUSY, REJECTED_INPUT, STALE_HASH -> true;
                     case HIT, MISS -> false;
                 })) return;
-        state.CACHE_QUERIES.put(table.id(), new CacheQuery(query.id(), query.input(), query.started(), payload.outcome()));
+        state.CACHE_QUERIES.put(table.id(), new CacheQuery(
+                query.id(), query.input(), query.started(), query.attempt(), payload.outcome()));
+        Constants.LOG.debug(Constants.LOG_TAG + "Loot probability cache reply: table={} hash={} input={} request={} outcome={}",
+                table.id(), payload.tableHash(), query.input(), query.id(), payload.outcome());
         if (payload.outcome() == CacheOutcome.STALE_HASH) {
             refreshCatalog.run();
         }
@@ -554,27 +545,35 @@ public final class ScenarioSession {
                 input.enabledConditions(), input.disabledMods(), p.luck(), p.toolId(), p.toolEnchantments(), input.environment());
     }
 
-    /**
-     * 为正在查看的表取回基准结果，或自动计算首次恢复的受幸运影响的输入。
-     */
-    public void requestVisibleDefault(ResourceLocation table) {
+    /** 跟踪可见的已解锁表，优先取回已完成输入。 */
+    public void viewTable(@Nullable ResourceLocation table) {
+        if (!Objects.equals(visibleTable, table) && table != null) {
+            CacheQuery previous = state.CACHE_QUERIES.get(table);
+            if (previous != null && (previous.outcome() == CacheOutcome.MISS
+                    || previous.attempt() >= MAX_CACHE_ATTEMPTS && (previous.outcome() == null
+                    || previous.outcome() == CacheOutcome.BUSY || previous.outcome() == CacheOutcome.HIT))) {
+                state.CACHE_QUERIES.remove(table);
+            }
+        }
+        visibleTable = table;
+        updateVisibleTable();
+    }
+
+    private void updateVisibleTable() {
+        ResourceLocation table = visibleTable;
+        if (table == null) return;
         var base = state.TABLES.get(table);
         var choice = selection(table);
-        if (base == null || !base.isSimulatable() || choice == null) {
-            return;
-        }
+        if (base == null || !base.isSimulatable() || choice == null) return;
 
-        if (!isBaselineInput(base, inputKey(table, choice))) {
-            if (choice.environment() == Environment.NATURAL || !selectionRevisions.containsKey(table)
-                    && choice.params().luck() == ScenarioParams.DEFAULT_LUCK && isLuckAffected(base)) {
-                request(table, false);
-            }
-            return;
-        }
-
-        if (base.evaluationStatus() == EvaluationStatus.PENDING) {
-            request(table, false);
-        }
+        ensureCacheQuery(table);
+        CacheQuery query = state.CACHE_QUERIES.get(table);
+        String input = inputKey(table, choice);
+        if (query == null || !query.input().equals(input) || query.outcome() != CacheOutcome.MISS) return;
+        boolean automatic = isBaselineInput(base, input) ? base.evaluationStatus() == EvaluationStatus.PENDING
+                : choice.environment() == Environment.NATURAL || !selectionRevisions.containsKey(table)
+                && choice.params().luck() == ScenarioParams.DEFAULT_LUCK && isLuckAffected(base);
+        if (automatic) request(table, false);
     }
 
     /**
@@ -622,7 +621,8 @@ public final class ScenarioSession {
             case null -> expired ? Status.QUERY_FAILED : Status.QUERYING;
             case HIT -> expired ? Status.QUERY_FAILED : Status.RETRIEVING;
             case MISS -> Status.UNCOMPUTED;
-            case BUSY, STALE_HASH, REJECTED_INPUT -> Status.QUERY_FAILED;
+            case BUSY -> query.attempt() < MAX_CACHE_ATTEMPTS ? Status.QUERYING : Status.QUERY_FAILED;
+            case STALE_HASH, REJECTED_INPUT -> Status.QUERY_FAILED;
         };
     }
 
@@ -891,6 +891,7 @@ public final class ScenarioSession {
             state.notesTable = table;
             presentationChanged(table);
         }
+        updateVisibleTable();
     }
 
     /**
@@ -984,6 +985,7 @@ public final class ScenarioSession {
 
     public void clear() {
         state = new State();
+        visibleTable = null;
         state.assistId = ++sequence;
         projections.clear();
         snapshots.clear();

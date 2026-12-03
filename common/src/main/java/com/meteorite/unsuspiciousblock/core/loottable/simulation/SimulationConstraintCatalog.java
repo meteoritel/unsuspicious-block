@@ -1,8 +1,12 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -12,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -41,6 +46,23 @@ public record SimulationConstraintCatalog(
         if (tools.isEmpty()) {
             throw new IllegalArgumentException("The base tool list must include the default tool");
         }
+    }
+
+    /** 供场景签发和测量身份共用的附魔依赖，包括实际注入条件引用的附魔。 */
+    public static Set<ResourceLocation> referencedEnchantments(@Nullable CompiledLootTable compiled,
+                                                               List<InjectionEdge> injections) {
+        Set<ResourceLocation> enchantments = new LinkedHashSet<>();
+        if (compiled != null) enchantments.addAll(compiled.referencedEnchantments());
+        for (InjectionEdge edge : injections) {
+            for (var condition : edge.conditions()) {
+                ConditionTree.walkLogic(condition, leaf -> {
+                    if (leaf.semantics() instanceof ConditionSemantics.EnchantedChance chance) {
+                        enchantments.add(chance.enchantment());
+                    }
+                });
+            }
+        }
+        return enchantments;
     }
 
     /** 根据编译分析与展开结果构建完整的模拟约束目录，包含子表入口幸运门槛与幸运敏感集合。 */
