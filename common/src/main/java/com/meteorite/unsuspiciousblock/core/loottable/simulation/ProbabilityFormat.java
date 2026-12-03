@@ -222,7 +222,10 @@ public final class ProbabilityFormat {
                 || (LootConditionHandlers.I18N_PREFIX + "weather_check").equals(key)
                 || (LootConditionHandlers.I18N_PREFIX + "entity_properties_fishing").equals(key)
                 || (LootConditionHandlers.I18N_PREFIX + "entity_properties_target").equals(key)
-                || (LootConditionHandlers.I18N_PREFIX + "damage_source_properties").equals(key);
+                || (LootConditionHandlers.I18N_PREFIX + "damage_source_properties").equals(key)
+                || (LootConditionHandlers.I18N_PREFIX + "world_source.context").equals(key)
+                || (LootConditionHandlers.I18N_PREFIX + "world_source.this").equals(key)
+                || (LootConditionHandlers.I18N_PREFIX + "world_source.truncate").equals(key);
     }
 
     private static Component joinDescriptions(List<LootConditionInfo> conditions) {

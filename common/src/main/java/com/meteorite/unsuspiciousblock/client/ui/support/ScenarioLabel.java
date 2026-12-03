@@ -1,9 +1,12 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
+import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -115,11 +118,11 @@ public final class ScenarioLabel {
     }
 
     /**
-     * 网格顶栏场景选择按钮的 Tooltip（简洁列出当前环境、已调整条件、模组联动与模拟装备，默认值紧凑折叠）。
+     * 网格顶栏场景选择按钮的图标化富文本 Tooltip 规格。
      */
-    public static List<Component> selectionTooltipLines(SimulationOptions options, List<String> enabledConditions,
-                                                        Collection<String> disabledMods, ScenarioParams params,
-                                                        Environment environment) {
+    public static JournalTooltipSpec selectionTooltipSpec(SimulationOptions options, List<String> enabledConditions,
+                                                          Collection<String> disabledMods, ScenarioParams params,
+                                                          Environment environment) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
         boolean hasLocationControls = ScenarioControlsView.hasEnvironmentSelector(options);
         if (hasLocationControls) {
@@ -130,15 +133,12 @@ public final class ScenarioLabel {
             });
             ChatFormatting envColor = environment == Environment.NATURAL ? TooltipBuilder.POSITIVE : TooltipBuilder.ACCENT;
             Component naturalPlace = environment == Environment.NATURAL ? naturalLocationLabel(options, true) : null;
+            MutableComponent line = envLabel.copy().withStyle(envColor);
             if (naturalPlace != null) {
-                spec.line(ScenarioSession.text("environment.current_with_detail",
-                        envLabel.copy().withStyle(envColor),
-                        naturalPlace.copy().withStyle(TooltipBuilder.BODY))
-                        .copy().withStyle(TooltipBuilder.LABEL));
-            } else {
-                spec.line(ScenarioSession.text("environment.current", envLabel.copy().withStyle(envColor))
-                        .copy().withStyle(TooltipBuilder.LABEL));
+                line.append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                        .append(naturalPlace.copy().withStyle(TooltipBuilder.BODY));
             }
+            spec.iconLine(UiAtlas.TT_LOCATION, line);
         }
 
         int total = ScenarioControlsView.uniqueConditionCount(options);
@@ -153,79 +153,107 @@ public final class ScenarioLabel {
                         : ScenarioSession.text("conditions.none_checked", total), TooltipBuilder.LABEL);
             }
         } else {
-            spec.blank();
+            spec.divider();
             spec.section(ScenarioSession.text("scene.tooltip.assumptions"));
             for (ConditionOption option : options.conditions()) {
                 if (!ScenarioControlsView.isModified(option, enabledConditions, disabledMods)) {
                     continue;
                 }
                 Boolean outcome = option.outcome(enabledConditions);
-                Component name = plainOptionLabel(option);
+                UiIcon icon = iconForOption(option);
+                Component name = conciseOptionLabel(option);
                 if (Boolean.FALSE.equals(outcome)) {
-                    spec.line(Component.literal("• ").withStyle(TooltipBuilder.NEGATIVE)
-                            .append(name.copy().withStyle(TooltipBuilder.BODY))
+                    spec.iconLine(icon, name.copy().withStyle(TooltipBuilder.BODY)
                             .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
                             .append(ScenarioControlsView.state(false).copy().withStyle(TooltipBuilder.NEGATIVE)));
                 } else if (outcome == null) {
-                    spec.line(Component.literal("• ").withStyle(TooltipBuilder.LABEL)
-                            .append(name.copy().withStyle(TooltipBuilder.BODY))
+                    spec.iconLine(icon, name.copy().withStyle(TooltipBuilder.BODY)
                             .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
                             .append(ScenarioControlsView.state(null).copy().withStyle(TooltipBuilder.LABEL)));
                 } else {
-                    spec.line(Component.literal("• ").withStyle(TooltipBuilder.POSITIVE)
-                            .append(name.copy().withStyle(TooltipBuilder.BODY)));
+                    spec.iconLine(icon, name.copy().withStyle(TooltipBuilder.POSITIVE));
                 }
             }
         }
 
-        if (hasMods) {
-            if (disabledMods.isEmpty()) {
-                spec.line(ScenarioSession.text("scope.summary_all_included",
-                        ScenarioSession.text("scope.all_included_value").copy().withStyle(TooltipBuilder.POSITIVE))
-                        .copy().withStyle(TooltipBuilder.LABEL));
-            } else {
-                spec.blank();
-                spec.section(ScenarioSession.text("scope.heading"));
-                Set<String> disabledSet = new LinkedHashSet<>(disabledMods);
-                options.controls().mods().forEach((modId, modName) -> {
-                    boolean excluded = disabledSet.contains(modId);
-                    spec.line(Component.literal("• ").withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.POSITIVE)
-                            .append(modName.copy().withStyle(excluded ? TooltipBuilder.LABEL : TooltipBuilder.BODY))
-                            .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                            .append(ScenarioSession.text(excluded ? "scope.state_excluded" : "scope.state_included")
-                                    .copy().withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.POSITIVE)));
-                });
-            }
-        }
-
+        // 模组联动与模拟装备状态合并为紧凑芯片条，避免默认状态下多行铺开
         boolean showTool = options.toolSelectionAllowed() || !params.toolId().getPath().equals("air");
         boolean hasEnchants = !params.toolEnchantments().isEmpty();
-        if (!showTool && !hasEnchants && Float.compare(params.luck(), ScenarioParams.DEFAULT_LUCK) == 0) {
-            spec.line(ScenarioSession.text("params.summary_default_luck",
-                    Component.literal(ProbabilityFormat.formatLuck(params.luck())).withStyle(TooltipBuilder.BODY))
-                    .copy().withStyle(TooltipBuilder.LABEL));
-        } else {
-            spec.blank();
-            spec.section(ScenarioSession.text("params.title"));
+        List<Chip> summaryChips = new ArrayList<>();
+        if (hasMods && disabledMods.isEmpty()) {
+            summaryChips.add(new Chip(UiAtlas.TT_MOD,
+                    ScenarioSession.text("scope.all_included_value").copy().withStyle(TooltipBuilder.POSITIVE), true));
+        }
+        if (!showTool && !hasEnchants) {
+            ChatFormatting luckColor = Float.compare(params.luck(), ScenarioParams.DEFAULT_LUCK) == 0
+                    ? TooltipBuilder.BODY : TooltipBuilder.ACCENT;
+            summaryChips.add(new Chip(UiAtlas.TT_LUCK_UP,
+                    ScenarioSession.text("params.luck_short", ProbabilityFormat.formatLuck(params.luck()))
+                            .copy().withStyle(luckColor), true));
+        }
+        if (!summaryChips.isEmpty()) {
+            spec.divider();
+            spec.statStrip(summaryChips);
+        }
+
+        if (hasMods && !disabledMods.isEmpty()) {
+            spec.divider();
+            spec.section(ScenarioSession.text("scope.heading"));
+            Set<String> disabledSet = new LinkedHashSet<>(disabledMods);
+            options.controls().mods().forEach((modId, modName) -> {
+                boolean excluded = disabledSet.contains(modId);
+                spec.iconLine(UiAtlas.TT_MOD, modName.copy().withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.BODY)
+                        .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                        .append(ScenarioSession.text(excluded ? "scope.state_excluded" : "scope.state_included")
+                                .copy().withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.POSITIVE)));
+            });
+        }
+
+        if (showTool || hasEnchants) {
+            spec.divider();
+            List<Chip> gearChips = new ArrayList<>();
             if (showTool) {
-                Component toolName = toolDisplayName(options, params);
-                spec.line(Component.translatable(KEY_PREFIX + "simulation.tool",
-                        toolName.copy().withStyle(TooltipBuilder.BODY)).withStyle(TooltipBuilder.LABEL));
+                gearChips.add(new Chip(UiAtlas.TT_TOOL, toolDisplayName(options, params).copy().withStyle(TooltipBuilder.BODY), true));
             }
-            spec.line(Component.translatable(KEY_PREFIX + "simulation.conditions.current_luck",
-                    Component.literal(ProbabilityFormat.formatLuck(params.luck())).withStyle(TooltipBuilder.ACCENT))
-                    .withStyle(TooltipBuilder.LABEL));
+            gearChips.add(new Chip(UiAtlas.TT_LUCK_UP,
+                    ScenarioSession.text("params.luck_short", ProbabilityFormat.formatLuck(params.luck()))
+                            .copy().withStyle(TooltipBuilder.ACCENT), true));
+            spec.statStrip(gearChips);
             if (hasEnchants) {
-                params.toolEnchantments().forEach((id, level) -> spec.line(
-                        Component.literal("• ").withStyle(TooltipBuilder.HINT)
-                                .append(ScenarioSession.text("params.enchant_level",
-                                        ScenarioParamsOverlay.enchantmentName(id), level).copy().withStyle(TooltipBuilder.ACCENT))));
+                params.toolEnchantments().forEach((id, level) -> spec.iconLine(UiAtlas.TT_ENCHANT,
+                        ScenarioSession.text("params.enchant_level",
+                                ScenarioParamsOverlay.enchantmentName(id), level).copy().withStyle(TooltipBuilder.ACCENT)));
             }
         }
 
-        spec.blank();
+        spec.divider();
         spec.line(ScenarioSession.text(hasMods ? "scope.tooltip_open" : "conditions.tooltip_open"), TooltipBuilder.HINT);
-        return spec.build().lines();
+        return spec.build();
+    }
+
+    private static UiIcon iconForOption(ConditionOption option) {
+        ConditionPresentation target = option.condition().displayChildren().size() == 1
+                ? option.condition().displayChildren().getFirst() : option.condition();
+        return AcquisitionPathSimplifier.classifyCondition(target).icon();
+    }
+
+    private static Component conciseOptionLabel(ConditionOption option) {
+        ConditionPresentation target = option.condition().displayChildren().size() == 1
+                ? option.condition().displayChildren().getFirst() : option.condition();
+        Component label = plainShortLabel(option.condition());
+        if (target.description().getContents() instanceof TranslatableContents contents
+                && contents.getArgs().length == 1
+                && contents.getKey().startsWith(CONDITION_PREFIX)) {
+            String sub = contents.getKey().substring(CONDITION_PREFIX.length());
+            if ("location_check_dimension".equals(sub)
+                    || "location_check_biomes".equals(sub)
+                    || "location_check_structures".equals(sub)) {
+                Component arg = contents.getArgs()[0] instanceof Component c
+                        ? c.copy() : Component.literal(String.valueOf(contents.getArgs()[0]));
+                label = compactListArgument(arg);
+            }
+        }
+        return option.inverted() ? Component.translatable(CONDITION_PREFIX + "op.not").append(label) : label;
     }
 
     /**

@@ -209,6 +209,43 @@ public final class UiAtlas {
      */
     public static final UiIcon CHANCE_DICE = sprite(60, 112, ICON_SIZE, ICON_SIZE);
 
+    /** 暗底 Tooltip：产出概率 / 随机触发（琥珀金骰子，10×10）。 */
+    public static final UiIcon TT_CHANCE = sprite(70, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：累计获得数量（暖金宝囊，10×10）。 */
+    public static final UiIcon TT_COUNT = sprite(80, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：单次掉落数量（双层叠块，10×10）。 */
+    public static final UiIcon TT_STACK = sprite(90, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：维度条件（紫色传送门框，10×10）。 */
+    public static final UiIcon TT_DIMENSION = sprite(100, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：生物群系条件（嫩绿小树，10×10）。 */
+    public static final UiIcon TT_BIOME = sprite(110, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：结构条件（砂石遗迹拱门，10×10）。 */
+    public static final UiIcon TT_STRUCTURE = sprite(120, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：玩家触发 / 击杀条件（冰青玩家剪影，10×10）。 */
+    public static final UiIcon TT_PLAYER = sprite(130, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：工具要求（银蓝像素镐，10×10）。 */
+    public static final UiIcon TT_TOOL = sprite(140, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：附魔要求 / 附魔效果（亮紫附魔书，10×10）。 */
+    public static final UiIcon TT_ENCHANT = sprite(150, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：天气要求（晴雨云滴，10×10）。 */
+    public static final UiIcon TT_WEATHER = sprite(160, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：时间段要求（暖阳时钟，10×10）。 */
+    public static final UiIcon TT_TIME = sprite(170, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：幸运增率 / 幸运门槛（四叶草上升，10×10）。 */
+    public static final UiIcon TT_LUCK_UP = sprite(180, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：幸运降率（四叶草下降，10×10）。 */
+    public static final UiIcon TT_LUCK_DOWN = sprite(190, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：模组联动来源（湖青拼图块，10×10）。 */
+    public static final UiIcon TT_MOD = sprite(200, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：模组特殊 / 未知规则（亮金星辉，10×10）。 */
+    public static final UiIcon TT_SPECIAL = sprite(210, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：生成效果（亮紫药瓶，10×10）。 */
+    public static final UiIcon TT_EFFECT = sprite(220, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：通用位置 / 坐标 / 光照条件（浅金指南针，10×10）。 */
+    public static final UiIcon TT_LOCATION = sprite(230, 112, ICON_SIZE, ICON_SIZE);
+    /** 暗底 Tooltip：宽屏灯箱引导（琥珀展开框，10×10）。 */
+    public static final UiIcon TT_LIGHTBOX = sprite(240, 112, ICON_SIZE, ICON_SIZE);
+
     /**
      * 猫之恩惠 HUD 专用可染色中性猫爪图标（16×16）。
      */

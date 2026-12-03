@@ -7,6 +7,7 @@ import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
@@ -19,6 +20,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.Mo
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -57,6 +59,12 @@ public final class ScenarioPanel implements UiInputContainer {
     @Nullable
     private Font measuredFont;
     private String headerKey = "";
+    @Nullable
+    private UiControl sceneControl;
+    @Nullable
+    private UiControl actionControl;
+    private JournalTooltipSpec sceneTooltip = JournalTooltipSpec.EMPTY;
+    private JournalTooltipSpec actionTooltip = JournalTooltipSpec.EMPTY;
 
     public ScenarioPanel(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
@@ -98,6 +106,10 @@ public final class ScenarioPanel implements UiInputContainer {
         if (presentation == null || presentation.structure().options() == null) {
             controls.beginUpdate();
             controls.endUpdate();
+            sceneControl = null;
+            actionControl = null;
+            sceneTooltip = JournalTooltipSpec.EMPTY;
+            actionTooltip = JournalTooltipSpec.EMPTY;
             headerKey = "";
             return;
         }
@@ -126,15 +138,17 @@ public final class ScenarioPanel implements UiInputContainer {
         var effective = structure.options().resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).orElseThrow();
         Component summary = ScenarioLabel.selectionSummary(structure.options(), effective.enabledConditions(),
                 choice.disabledMods(), choice.environment());
+        sceneTooltip = ScenarioLabel.selectionTooltipSpec(structure.options(), effective.enabledConditions(),
+                choice.disabledMods(), choice.params(), choice.environment());
         scene.configure(font, summary, UiTextScheme.PARCHMENT.title(),
                 UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
-                ScenarioLabel.selectionTooltipLines(structure.options(), effective.enabledConditions(),
-                        choice.disabledMods(), choice.params(), choice.environment()),
+                sceneTooltip.lines(),
                 () -> {
                     if (openConditions != null) {
                         openConditions.run();
                     }
                 });
+        sceneControl = scene;
 
         Status status = presentation.status();
         boolean canCalculate = status.canCalculate();
@@ -158,10 +172,9 @@ public final class ScenarioPanel implements UiInputContainer {
             } else {
                 scope = text("modifiers.affected_button");
             }
-            calculate.configure(font, scope, null,
-                    buildModifierTooltipLines(modifiers, structure.options().controls().mods(),
-                            choice.disabledMods(), hasBaseline, conditionalOnly, excludedRules, advanced),
-                    openModifiers);
+            actionTooltip = buildModifierTooltipSpec(modifiers, structure.options().controls().mods(),
+                    choice.disabledMods(), hasBaseline, conditionalOnly, excludedRules, advanced);
+            calculate.configure(font, scope, null, actionTooltip.lines(), openModifiers);
             calculate.setAccessibleName(scope);
             calculate.setEnabled(true);
         } else {
@@ -174,12 +187,14 @@ public final class ScenarioPanel implements UiInputContainer {
             }
             Component displayStatus = coverage.isEmpty() || "full".equals(coverage)
                     ? text(labelKey) : text("results.coverage." + coverage);
+            actionTooltip = JournalTooltipSpec.of(tooltip);
             calculate.configure(font, displayStatus,
                     null, List.copyOf(tooltip),
                     () -> JournalClientConnection.scenario().request(table, true));
             calculate.setAccessibleName(displayStatus);
             calculate.setEnabled(canCalculate);
         }
+        actionControl = calculate;
 
         controls.endUpdate();
     }
@@ -218,20 +233,21 @@ public final class ScenarioPanel implements UiInputContainer {
         return false;
     }
 
-    private static List<Component> buildModifierTooltipLines(ModifierNotice.Summary modifiers,
-                                                             Map<String, Component> controlMods,
-                                                             List<String> disabledMods,
-                                                             boolean hasBaseline,
-                                                             boolean conditionalOnly,
-                                                             Set<ResourceLocation> excludedRules,
-                                                             boolean advanced) {
-        List<Component> tip = new ArrayList<>();
-        tip.add(text("scope.heading").copy().withStyle(TooltipBuilder.TITLE));
+    private static JournalTooltipSpec buildModifierTooltipSpec(ModifierNotice.Summary modifiers,
+                                                               Map<String, Component> controlMods,
+                                                               List<String> disabledMods,
+                                                               boolean hasBaseline,
+                                                               boolean conditionalOnly,
+                                                               Set<ResourceLocation> excludedRules,
+                                                               boolean advanced) {
+        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
+        spec.section(text("scope.heading"));
         if (hasBaseline) {
-            tip.add(text(conditionalOnly ? "modifiers.conditional_baseline_hint" : "modifiers.baseline_hint")
-                    .copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
+            spec.iconLine(UiAtlas.TT_SPECIAL,
+                    text(conditionalOnly ? "modifiers.conditional_baseline_hint" : "modifiers.baseline_hint"),
+                    TooltipBuilder.CONDITION_PROBABILISTIC);
         } else if (!disabledMods.isEmpty()) {
-            tip.add(text("modifiers.excluded_hint").copy().withStyle(TooltipBuilder.LABEL));
+            spec.line(text("modifiers.excluded_hint"), TooltipBuilder.LABEL);
         }
 
         Map<String, ModSummary> summaries = ScenarioControlsView.summarizeModifiers(modifiers, excludedRules, controlMods);
@@ -242,41 +258,46 @@ public final class ScenarioPanel implements UiInputContainer {
             shownMods.add(modId);
             boolean excluded = disabledSet.contains(modId);
             ModSummary summary = summaries.get(modId);
-            Component detail = excluded
-                    ? text("modifiers.named_impact", entry.getValue(), text("scope.state_excluded"))
-                    : summary != null
-                    ? summary.namedImpact()
-                    : text("modifiers.named_impact", entry.getValue(), text("modifiers.impact_short.add"));
-            tip.add(Component.literal("• ").withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.ACCENT)
-                    .append(detail.copy().withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.LABEL)));
+            Component impact = excluded
+                    ? text("scope.state_excluded").copy().withStyle(TooltipBuilder.HINT)
+                    : (summary != null ? summary.impactText() : text("modifiers.impact_short.add"))
+                            .copy().withStyle(TooltipBuilder.LABEL);
+            spec.iconLine(UiAtlas.TT_MOD, entry.getValue().copy()
+                    .withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.ACCENT)
+                    .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                    .append(impact));
         }
         for (ModSummary summary : summaries.values()) {
             if (!shownMods.add(summary.modId())) continue;
-            tip.add(Component.literal("• ").withStyle(TooltipBuilder.HINT)
-                    .append(summary.namedImpact().copy().withStyle(TooltipBuilder.LABEL)));
+            spec.iconLine(UiAtlas.TT_MOD, summary.displayName().copy().withStyle(TooltipBuilder.BODY)
+                    .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
+                    .append(summary.impactText().copy().withStyle(TooltipBuilder.LABEL)));
         }
 
         if (advanced) {
             if (!excludedRules.isEmpty()) {
-                tip.add(text(conditionalOnly ? "modifiers.excluded_assumptions_header" : "modifiers.unmodeled_header")
-                        .copy().withStyle(TooltipBuilder.HINT));
-                for (ResourceLocation ruleId : excludedRules) {
-                    tip.add(Component.literal("  • " + ruleId).withStyle(TooltipBuilder.HINT));
-                }
+                spec.divider();
+                spec.line(text(conditionalOnly ? "modifiers.excluded_assumptions_header" : "modifiers.unmodeled_header"),
+                        TooltipBuilder.HINT);
+                spec.line(Component.literal(String.join(", ", excludedRules.stream()
+                        .map(ResourceLocation::toString).toList())), TooltipBuilder.HINT);
             }
             Set<ResourceLocation> modeledIds = new LinkedHashSet<>();
             for (ModSummary summary : summaries.values()) {
                 modeledIds.addAll(summary.modeledRuleIds());
             }
             if (!modeledIds.isEmpty()) {
-                tip.add(text("modifiers.modeled_header").copy().withStyle(TooltipBuilder.HINT));
-                for (ResourceLocation ruleId : modeledIds) {
-                    tip.add(Component.literal("  • " + ruleId).withStyle(TooltipBuilder.HINT));
+                if (excludedRules.isEmpty()) {
+                    spec.divider();
                 }
+                spec.line(text("modifiers.modeled_header"), TooltipBuilder.HINT);
+                spec.line(Component.literal(String.join(", ", modeledIds.stream()
+                        .map(ResourceLocation::toString).toList())), TooltipBuilder.HINT);
             }
         }
-        tip.add(text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
-        return List.copyOf(tip);
+        spec.divider();
+        spec.line(text("modifiers.open_hint"), TooltipBuilder.HINT);
+        return spec.build();
     }
 
     private static List<Component> buildCalculateTooltipLines(ScenarioSession.CalculationState state,
@@ -297,6 +318,21 @@ public final class ScenarioPanel implements UiInputContainer {
         UiControl control = controls.obtain(key);
         control.setBounds(left, top, controlWidth, 16);
         return control;
+    }
+
+    @Override
+    public @Nullable UiPointerHit hitTest(double x, double y) {
+        UiPointerHit hit = UiInputContainer.super.hitTest(x, y);
+        if (hit == null) {
+            return null;
+        }
+        if (sceneControl != null && hit.owns(sceneControl)) {
+            return JournalRichTooltip.attach(hit, sceneTooltip);
+        }
+        if (actionControl != null && hit.owns(actionControl)) {
+            return JournalRichTooltip.attach(hit, actionTooltip);
+        }
+        return JournalRichTooltip.attachText(hit);
     }
 
     @Override

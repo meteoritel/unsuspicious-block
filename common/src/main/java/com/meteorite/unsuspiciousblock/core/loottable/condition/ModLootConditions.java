@@ -22,7 +22,9 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemConditionType;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -89,16 +91,27 @@ public final class ModLootConditions {
     }
 
     private static final class WorldConditionDescription implements LootConditionHandler {
+        private static final String METADATA_TRUNCATE_ORIGIN = "world_origin_truncated";
+
         @Override
         public LootConditionInfo analyze(LootItemCondition condition) {
             var world = (LootWorldCondition) condition;
             var delegate = LootConditionHandlers.analyzeAll(List.of(world.predicate())).getFirst();
-            var source = world.entity().map(EntityTarget::getSerializedName).orElse("context");
-            String key = LootConditionHandlers.I18N_PREFIX + "world_source.";
-            var text = Component.translatable(key + source, delegate.description());
-            if (world.truncateOrigin()) text = Component.translatable(key + "truncate", text);
+            // 默认上下文与战利品自身实体对玩家无额外区分价值，直接透传内部谓词文案；仅非默认主体保留简短主语。
+            Component text = world.entity()
+                    .filter(entity -> entity != EntityTarget.THIS)
+                    .<Component>map(entity -> Component.translatable(
+                            LootConditionHandlers.I18N_PREFIX + "world_source." + entity.getSerializedName(),
+                            delegate.description()))
+                    .orElseGet(delegate::description);
+            var metadata = delegate.metadata();
+            if (world.truncateOrigin()) {
+                var enriched = new LinkedHashMap<>(metadata);
+                enriched.put(METADATA_TRUNCATE_ORIGIN, "true");
+                metadata = Map.copyOf(enriched);
+            }
             return new LootConditionInfo(LOOT_WORLD, text, null, ConditionTree.Kind.LEAF, List.of(),
-                    delegate.displayRows(), delegate.metadata(), null);
+                    delegate.displayRows(), metadata, null);
         }
 
         @Override
