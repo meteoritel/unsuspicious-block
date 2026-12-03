@@ -909,7 +909,7 @@ public final class ArchaeologyJournalServerCatalog {
     private static void updateInjectionDigest(MessageDigest digest, List<DeclaredLootInjection> declarations) {
         for (var rule : declarations) {
             LootTableSourceSnapshot.updateDigest(digest, rule.signature().toStoredKey() + "|" + rule.source()
-                    + "|" + rule.mode() + "|" + rule.chance());
+                    + "|" + rule.mode() + "|" + rule.chance() + "|" + rule.unresolved());
             for (var condition : rule.conditions()) {
                 LootTableSourceSnapshot.updateDigest(digest, ConditionIdentity.of(condition).key());
             }

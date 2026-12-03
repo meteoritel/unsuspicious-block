@@ -175,6 +175,8 @@ NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换�
 
 平台捕获模块向 `LootRuleSet` 提供有序规则。NeoForge 用生效实例的守卫、列表效果与具名子表调用生成路径，数据包声明在路径覆盖范围内补充候选、效果或条件说明。`LootHost` 绑定代表宿主的参数和角色。目录候选、调用位点和概率共享路径匹配，求值按活跃顺序读取每条修改器收到的列表。 [数据包格式](../../api/loot-rule-declarations.md) · [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
+目录为生效规则直接给出的固定物品栈保留已量化的触发率与条件。只有物品身份、候选信息或触发仍待运行时确定的路径保留相应的未知状态。 [目录展开](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/injection/DeclaredInjectionExpansion.java)
+
 精确求值从目标签名、来源及入口逆向推导列表观测，通过同一加权池计算所需的并集概率。子表入口观察子表回调送入父表函数前的非空产物。替换与过滤更新存活物品的来源，保留已发生的入口事件。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
 笔记读取玩家当前状态时，地点条件使用玩家服务端坐标和条件偏移。结构部件查询读取已加载的区块引用和起始区块。缺少所需的区块或条件涉及方块实体 NBT 时，未取得的结果保留原勾选状态。 [地点读取](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LoadedLootLocation.java)

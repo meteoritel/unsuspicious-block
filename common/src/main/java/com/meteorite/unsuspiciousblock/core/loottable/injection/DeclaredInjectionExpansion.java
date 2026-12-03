@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -89,7 +90,9 @@ public final class DeclaredInjectionExpansion {
                         LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
                 ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
                         Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
-                item = withPaths(item, List.of(new LootAcquisitionPath(null, conditions, List.of())
+                var uncertainty = rule.unresolved() ? UncertaintyLevel.RUNTIME : UncertaintyLevel.NONE;
+                item = withPaths(item, List.of(new LootAcquisitionPath(null, null, conditions, List.of(),
+                        uncertainty, false)
                         .withInlineSource(source)
                         .withModifierSource(source)
                         .withCompletion(rule.countsForCompletion())));
