@@ -68,10 +68,24 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     };
     private Consumer<SimulationAssistTarget> onRecommend = target -> {
     };
+    private Consumer<TooltipData> onInspectItem = data -> {
+    };
 
-    public void setActions(Runnable navigate, Consumer<SimulationAssistTarget> recommend) {
+    public void setActions(Runnable navigate, Consumer<SimulationAssistTarget> recommend,
+                           Consumer<TooltipData> inspectItem) {
         onNavigate = navigate;
         onRecommend = recommend;
+        onInspectItem = inspectItem;
+    }
+
+    /** 按已存储签名键查找当前表中已解锁物品的完整展示数据（未解锁时返回 {@code null}，遵守防剧透契约）。 */
+    public @Nullable TooltipData findItemTooltipData(String storedSignatureKey) {
+        for (GridItem item : items) {
+            if (item.unlocked() && item.signature().toStoredKey().equals(storedSignatureKey)) {
+                return tooltipData(item, item.stack(), null);
+            }
+        }
+        return null;
     }
 
     @Override
@@ -104,6 +118,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     }
                 }
                 case GridItem item -> {
+                    if (item.unlocked()) {
+                        TooltipData data = tooltipData(item, item.stack(), activeSourceGroup());
+                        if (JournalTooltipBuilder.hasLightboxDetail(data)) {
+                            Component label = item.displayName() != null ? item.displayName() : item.stack().getHoverName();
+                            configureHotspot(cell.key(), cell.bounds(), label, () -> onInspectItem.accept(data));
+                        }
+                    }
                     if (recommendable(item)) {
                         String storedKey = item.signature().toStoredKey();
                         configureRecommendation(cell, "recommend:item:" + storedKey,

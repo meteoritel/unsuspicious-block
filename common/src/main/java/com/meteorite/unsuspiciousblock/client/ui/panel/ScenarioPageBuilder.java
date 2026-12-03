@@ -695,6 +695,15 @@ final class ScenarioPageBuilder {
                                                 int parent,
                                                 boolean secondary,
                                                 @Nullable Object payload) {
+        if (ProbabilityFormat.isGenericWrapper(condition)) {
+            List<? extends ConditionPresentation> children = condition.displayChildren();
+            ConditionTree.Truth childTruth = children.size() == 1 ? truth : ConditionTree.Truth.UNKNOWN;
+            for (int index = 0; index < children.size(); index++) {
+                addGenericConditionNode(nodes, children.get(index), childTruth,
+                        indent, parent, secondary, index == 0 ? payload : null);
+            }
+            return;
+        }
         int self = nodes.size();
         boolean uncertain = condition.metadata().containsKey(LootConditionHandlers.FIDELITY_METADATA_KEY);
         MutableComponent styled = Component.empty();
@@ -759,32 +768,6 @@ final class ScenarioPageBuilder {
                 null,
                 Component.empty(), UiTextScheme.PARCHMENT.accent(), icons,
                 List.of(), null, null);
-    }
-
-    /**
-     * 灯箱只负责阅读与拖动，移除节点动作以免按住可点击图标时阻断平移。
-     */
-    static List<UiNode> copyForLightbox(List<UiNode> nodes) {
-        return nodes.stream().map(ScenarioPageBuilder::copyWithoutActions).toList();
-    }
-
-    private static UiNode copyWithoutActions(UiNode node) {
-        if (node instanceof UiNode.Row row) {
-            UiNode.InlineIcon leading = row.leading() == null ? null : copyWithoutAction(row.leading());
-            List<UiNode.InlineIcon> icons = row.icons().stream()
-                    .map(ScenarioPageBuilder::copyWithoutAction).toList();
-            return new UiNode.Row(row.indent(), row.parentRow(), leading, row.text(), row.color(), icons,
-                    row.tooltip(), row.payload(), null);
-        }
-        if (node instanceof UiNode.Frame(var spec, var content)) {
-            return new UiNode.Frame(spec, content.stream()
-                    .map(ScenarioPageBuilder::copyWithoutActions).toList());
-        }
-        return node;
-    }
-
-    private static UiNode.InlineIcon copyWithoutAction(UiNode.InlineIcon icon) {
-        return new UiNode.InlineIcon(icon.icon(), icon.tooltip(), icon.payload(), null);
     }
 
     private static UiNode.Row sectionHeading(Heading kind,

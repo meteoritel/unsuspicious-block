@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiDocumentView;
-import com.meteorite.meteosuikit.api.control.UiLightbox;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.*;
 import com.meteorite.meteosuikit.api.layout.UiDocumentTarget;
@@ -19,14 +18,15 @@ import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground.BookLayou
 import com.meteorite.unsuspiciousblock.client.ui.layout.LayoutAware;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.ui.theme.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -40,6 +40,8 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * 场景详情页：顶部总览与快捷控制栏 + 原子环境条件勾选与实时分支/物品状态清单。
@@ -79,6 +81,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     };
     private Runnable viewDrops = () -> {
     };
+    private Function<String, @Nullable TooltipData> itemLookup = key -> null;
+    private Consumer<SimulationAssistTarget> recommendTarget = target -> {
+    };
 
     public ScenarioDetailPanel(BookLayout layout, JournalOverlays overlays) {
         this.layout = layout;
@@ -90,7 +95,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     public void setTargetNavigation(BiConsumer<String, String> locate,
-                                    Runnable viewDrops) {
+                                    Runnable viewDrops,
+                                    Function<String, @Nullable TooltipData> itemLookup,
+                                    Consumer<SimulationAssistTarget> recommendTarget) {
         this.locateTarget = (kind, target) -> {
             if (overlays.isOpen()) {
                 overlays.close();
@@ -98,6 +105,8 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
             locate.accept(kind, target);
         };
         this.viewDrops = viewDrops;
+        this.itemLookup = itemLookup;
+        this.recommendTarget = recommendTarget;
     }
 
     @Override
@@ -421,14 +430,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         );
         expandButton.configure(font, Component.empty(), UiAtlas.icon(UiAtlas.Icon.EXPAND),
                 expandTooltip,
-                () -> {
-                    var content = ScenarioExpandedOverlay.create(this, font);
-                    UiLightbox lightbox = new UiLightbox(ScenarioExpandedOverlay.LABELS, content, overlays::close);
-                    ScenarioUi.styleLightbox(lightbox);
-                    lightbox.setText(ScenarioSession.text("conditions.title", structure.displayName()), null);
-                    lightbox.setMaskClickCloses(false);
-                    overlays.open(lightbox);
-                });
+                () -> ScenarioExpandedOverlay.openScenario(
+                        overlays, currentTable, structure.displayName(),
+                        locateTarget, viewDrops, itemLookup, recommendTarget));
         expandButton.setAccessibleName(ScenarioSession.text("frame.expand"));
     }
 
@@ -485,10 +489,6 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         if (selected && !(payload instanceof ScenarioBranch)) {
             ScenarioAtlas.SELECTED.render(graphics, rect);
         }
-    }
-
-    List<UiNode> tree() {
-        return conditionTree;
     }
 
     private void saveCurrentPosition() {

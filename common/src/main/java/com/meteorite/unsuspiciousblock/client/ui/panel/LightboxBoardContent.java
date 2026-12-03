@@ -1,0 +1,466 @@
+package com.meteorite.unsuspiciousblock.client.ui.panel;
+
+import com.meteorite.meteosuikit.api.control.UiLightbox;
+import com.meteorite.meteosuikit.api.control.UiStatefulTarget;
+import com.meteorite.meteosuikit.api.control.UiWidgetShell;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
+import com.meteorite.meteosuikit.api.geometry.UiTransform;
+import com.meteorite.meteosuikit.api.input.UiAction;
+import com.meteorite.meteosuikit.api.input.UiFocusState;
+import com.meteorite.meteosuikit.api.input.UiInputContext;
+import com.meteorite.meteosuikit.api.input.UiInteractionSession;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
+import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
+import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
+import com.meteorite.meteosuikit.api.render.UiRenderLayers;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * 考古笔记宽屏交互灯箱画布基座。
+ *
+ * <p>默认以 100% 清晰字号打开并采用五档缩放（50% / 75% / 100% / 150% / 200%）；
+ * 通过 4px 拖拽位移阈值在同一画布内无缝兼顾「拖拽平移」与「短按配对交互」，
+ * 并在内容超出视口高度时绘制羊皮纸风格纵向滚动位置指示条。</p>
+ */
+abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTarget, UiLayoutSource {
+    private static final double DRAG_THRESHOLD_PX = 4.0;
+    private static final int SCROLLBAR_WIDTH = 3;
+    private static final int SCROLLBAR_MARGIN = 2;
+    private static final int SCROLLBAR_TRACK = 0x358B6914;
+    private static final int SCROLLBAR_THUMB = 0xB89E7232;
+
+    protected record Hotspot(
+            String id,
+            UiRect rect,
+            @Nullable JournalTooltipSpec tooltip,
+            @Nullable UiAction action
+    ) {
+        protected Hotspot {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(rect);
+        }
+    }
+
+    private final UiWidgetShell shell = new UiWidgetShell(this, this::endInteraction);
+    private final UiTransform transform = UiTransform.ofScales(0.5, 0.75, 1.0, 1.5, 2.0);
+    private final Component accessibleTitle;
+    private final List<Hotspot> hotspots = new ArrayList<>();
+
+    private int boardWidth = 1;
+    private int boardHeight = 1;
+    private boolean layoutDirty = true;
+    private boolean panLocked;
+    private boolean pointerDown;
+    private boolean dragged;
+    private double dragDistance;
+    @Nullable
+    private String pressedHotspotId;
+    @Nullable
+    private UiInteractionSession session;
+
+    protected LightboxBoardContent(Component accessibleTitle) {
+        this.accessibleTitle = Objects.requireNonNull(accessibleTitle);
+    }
+
+    /** 标记业务布局失效，下一帧重新排布卡片与热点。 */
+    protected final void invalidateBoard() {
+        layoutDirty = true;
+    }
+
+    /** 检查是否需要因快照、语言、视口宽度或字体变化而重建布局。 */
+    protected abstract boolean needsRebuild(Font font, UiRect viewport);
+
+    /** 在逻辑内容坐标系中完成所有卡片与热点的排版，并通过 {@link #finishLayout} 提交总尺寸。 */
+    protected abstract void rebuildBoard(Font font, UiRect viewport);
+
+    /** 在已推入缩放/平移矩阵的内容坐标系中绘制看板元素。 */
+    protected abstract void renderBoard(GuiGraphics graphics, Font font, double localMouseX, double localMouseY,
+                                        boolean pointerInside, @Nullable String hoveredId, @Nullable String pressedId);
+
+    /** 子类在 {@link #rebuildBoard} 内登记可悬停或可点击热点（后登记者命中优先级更高）。 */
+    protected final void registerHotspot(String id, UiRect rect,
+                                         @Nullable JournalTooltipSpec tooltip, @Nullable UiAction action) {
+        hotspots.add(new Hotspot(id, rect, tooltip, action));
+    }
+
+    /** 子类在 {@link #rebuildBoard} 结尾提交画布逻辑总宽高。 */
+    protected final void finishLayout(int width, int height) {
+        boardWidth = Math.max(1, width);
+        boardHeight = Math.max(1, height);
+    }
+
+    private void ensureLayout(Font font) {
+        UiRect viewport = bounds();
+        if (viewport.width() <= 0 || viewport.height() <= 0) {
+            return;
+        }
+        if (layoutDirty || needsRebuild(font, viewport)) {
+            layoutDirty = false;
+            hotspots.clear();
+            rebuildBoard(font, viewport);
+            clampPan();
+        }
+    }
+
+    @Override
+    public int contentWidth() {
+        return boardWidth;
+    }
+
+    @Override
+    public int contentHeight() {
+        return boardHeight;
+    }
+
+    @Override
+    public void setViewport(UiRect viewport) {
+        if (bounds().equals(viewport)) {
+            return;
+        }
+        shell.setBounds(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+        transform.setViewport(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+        layoutDirty = true;
+        clampPan();
+    }
+
+    @Override
+    public void setBounds(int x, int y, int width, int height) {
+        setViewport(new UiRect(x, y, Math.max(0, width), Math.max(0, height)));
+    }
+
+    @Override
+    public UiRect bounds() {
+        return shell.bounds();
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return shell.isEnabled();
+    }
+
+    @Override
+    public boolean isVisible() {
+        return shell.isVisible();
+    }
+
+    @Override
+    public UiStatefulTarget setEnabled(boolean value) {
+        shell.setEnabled(value);
+        return this;
+    }
+
+    @Override
+    public UiStatefulTarget setVisible(boolean value) {
+        shell.setVisible(value);
+        return this;
+    }
+
+    @Override
+    public void setLayoutKey(String key) {
+        shell.setLayoutKey(key);
+    }
+
+    @Override
+    public void render(GuiGraphics graphics, Font font, UiPointer pointer) {
+        if (!isVisible()) {
+            return;
+        }
+        ensureLayout(font);
+        UiRect viewport = bounds();
+        boolean inside = viewport.contains(pointer.x(), pointer.y());
+        double localX = transform.toLocalX(pointer.x());
+        double localY = transform.toLocalY(pointer.y());
+        Hotspot hovered = inside ? findHotspot(localX, localY) : null;
+        String hoveredId = hovered != null ? hovered.id() : null;
+        String activePressed = !dragged ? pressedHotspotId : null;
+
+        UiRenderLayers.enableScissor(graphics, viewport);
+        transform.push(graphics);
+        try {
+            renderBoard(graphics, font, localX, localY, inside, hoveredId, activePressed);
+        } finally {
+            graphics.pose().popPose();
+            UiRenderLayers.disableScissor(graphics);
+        }
+
+        renderVerticalScrollIndicator(graphics, viewport);
+    }
+
+    private void renderVerticalScrollIndicator(GuiGraphics graphics, UiRect viewport) {
+        double scale = transform.scale();
+        double scaledHeight = boardHeight * scale;
+        if (scaledHeight <= viewport.height() + 2 || viewport.height() < 20) {
+            return;
+        }
+        int trackX = viewport.right() - SCROLLBAR_WIDTH - SCROLLBAR_MARGIN;
+        int trackY = viewport.y() + SCROLLBAR_MARGIN;
+        int trackH = viewport.height() - SCROLLBAR_MARGIN * 2;
+        graphics.fill(trackX, trackY, trackX + SCROLLBAR_WIDTH, trackY + trackH, SCROLLBAR_TRACK);
+
+        double visibleRatio = Math.clamp(viewport.height() / scaledHeight, 0.08, 1.0);
+        int thumbH = Math.max(14, (int) Math.round(trackH * visibleRatio));
+        double maxScroll = Math.max(1.0, boardHeight - viewport.height() / scale);
+        double progress = Math.clamp(-transform.panY() / maxScroll, 0.0, 1.0);
+        int thumbY = trackY + (int) Math.round((trackH - thumbH) * progress);
+        graphics.fill(trackX, thumbY, trackX + SCROLLBAR_WIDTH, thumbY + thumbH, SCROLLBAR_THUMB);
+    }
+
+    @Override
+    public boolean zoom(double amount, double anchorX, double anchorY) {
+        if (!canFocus() || amount == 0) {
+            return false;
+        }
+        int previous = transform.zoomIndex();
+        transform.zoomBy((int) Math.signum(amount), anchorX, anchorY);
+        clampPan();
+        return previous != transform.zoomIndex();
+    }
+
+    @Override
+    public boolean zoomBy(int direction) {
+        if (!canFocus() || direction == 0) {
+            return false;
+        }
+        double centerX = bounds().x() + bounds().width() / 2.0;
+        double centerY = bounds().y() + bounds().height() / 2.0;
+        int previous = transform.zoomIndex();
+        transform.zoomBy(direction, centerX, centerY);
+        clampPan();
+        return previous != transform.zoomIndex();
+    }
+
+    /** 默认恢复 100% 清晰字号并将视口复位到顶部起点，绝不压成 50% 蚂蚁字。 */
+    @Override
+    public void fit() {
+        transform.reset();
+        clampPan();
+    }
+
+    @Override
+    public void setPanLocked(boolean panLocked) {
+        this.panLocked = panLocked;
+    }
+
+    @Override
+    public boolean panBy(double screenDx, double screenDy) {
+        return handleDrag(screenDx, screenDy);
+    }
+
+    @Override
+    public boolean mousePressed(UiInputContext context) {
+        if (!canFocus() || context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT
+                || !bounds().contains(context.pointerX(), context.pointerY())) {
+            return false;
+        }
+        double localX = transform.toLocalX(context.pointerX());
+        double localY = transform.toLocalY(context.pointerY());
+        Hotspot hit = findActionHotspot(localX, localY);
+        pressedHotspotId = hit != null ? hit.id() : null;
+        pointerDown = true;
+        dragged = false;
+        dragDistance = 0.0;
+        session = context.scope().interaction();
+        session.begin(this, UiInteractionSession.Source.POINTER, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        return true;
+    }
+
+    @Override
+    public boolean mouseDragged(UiInputContext context, double dx, double dy) {
+        return handleDrag(dx, dy);
+    }
+
+    private boolean handleDrag(double screenDx, double screenDy) {
+        if (!canFocus() || !pointerDown) {
+            return false;
+        }
+        dragDistance += Math.hypot(screenDx, screenDy);
+        if (dragDistance > DRAG_THRESHOLD_PX) {
+            dragged = true;
+            pressedHotspotId = null;
+        }
+        if (panLocked || !dragged) {
+            return panLocked;
+        }
+        transform.panBy(screenDx, screenDy);
+        clampPan();
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(UiInputContext context) {
+        if (!canFocus() || context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            return false;
+        }
+        boolean wasDragged = dragged;
+        String pendingId = pressedHotspotId;
+        clearPointerState();
+        if (wasDragged || pendingId == null || !bounds().contains(context.pointerX(), context.pointerY())) {
+            return false;
+        }
+        double localX = transform.toLocalX(context.pointerX());
+        double localY = transform.toLocalY(context.pointerY());
+        Hotspot released = findActionHotspot(localX, localY);
+        if (released != null && released.id().equals(pendingId) && released.action() != null) {
+            released.action().run();
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    public void interactionEnded(UiInteractionSession.EndReason reason) {
+        clearPointerState();
+        session = null;
+    }
+
+    private void endInteraction(UiInteractionSession.EndReason reason) {
+        if (session != null) {
+            session.end(this, reason);
+        }
+        clearPointerState();
+    }
+
+    private void clearPointerState() {
+        pointerDown = false;
+        dragged = false;
+        dragDistance = 0.0;
+        pressedHotspotId = null;
+    }
+
+    @Override
+    public int zoomPercent() {
+        return transform.scalePercent();
+    }
+
+    @Override
+    public @Nullable Component placeholder() {
+        return null;
+    }
+
+    @Override
+    public void invalidateResources() {
+        layoutDirty = true;
+    }
+
+    @Override
+    public UiFocusState focusState() {
+        return shell.focusState();
+    }
+
+    @Override
+    public Component accessibleName() {
+        return accessibleTitle;
+    }
+
+    @Override
+    public boolean activate() {
+        return false;
+    }
+
+    @Override
+    public boolean keyPressed(int key, int scan, int modifiers) {
+        if (!canFocus()) {
+            return false;
+        }
+        double stepY = Math.max(24.0, bounds().height() / 5.0);
+        double stepX = Math.max(24.0, bounds().width() / 6.0);
+        switch (key) {
+            case GLFW.GLFW_KEY_UP -> transform.panBy(0, stepY);
+            case GLFW.GLFW_KEY_DOWN -> transform.panBy(0, -stepY);
+            case GLFW.GLFW_KEY_LEFT -> transform.panBy(stepX, 0);
+            case GLFW.GLFW_KEY_RIGHT -> transform.panBy(-stepX, 0);
+            case GLFW.GLFW_KEY_PAGE_UP -> transform.panBy(0, bounds().height() * 0.85);
+            case GLFW.GLFW_KEY_PAGE_DOWN -> transform.panBy(0, -bounds().height() * 0.85);
+            case GLFW.GLFW_KEY_HOME -> transform.restore(transform.zoomIndex(), 0, 0);
+            case GLFW.GLFW_KEY_END -> transform.restore(transform.zoomIndex(), transform.panX(), -boardHeight);
+            default -> {
+                return false;
+            }
+        }
+        clampPan();
+        return true;
+    }
+
+    @Override
+    public @Nullable UiPointerHit hitTest(double x, double y) {
+        if (!canFocus() || !bounds().contains(x, y)) {
+            return null;
+        }
+        UiPointerHit base = UiPointerHit.leaf(this, x, y);
+        double localX = transform.toLocalX(x);
+        double localY = transform.toLocalY(y);
+        Hotspot hit = findHotspot(localX, localY);
+        if (hit == null || hit.tooltip() == null || hit.tooltip().isEmpty()) {
+            return base;
+        }
+        return JournalRichTooltip.attach(base, hit.tooltip());
+    }
+
+    @Override
+    public List<UiLayoutNode> layoutNodes() {
+        List<UiLayoutNode> nodes = new ArrayList<>(hotspots.size());
+        UiRect clip = bounds();
+        for (Hotspot spot : hotspots) {
+            int sx = (int) Math.round(transform.toScreenX(spot.rect().x()));
+            int sy = (int) Math.round(transform.toScreenY(spot.rect().y()));
+            int sw = Math.max(1, (int) Math.round(spot.rect().width() * transform.scale()));
+            int sh = Math.max(1, (int) Math.round(spot.rect().height() * transform.scale()));
+            UiRect screenRect = new UiRect(sx, sy, sw, sh);
+            nodes.add(new UiLayoutNode(
+                    spot.action() != null ? UiLayoutNode.Kind.CONTROL : UiLayoutNode.Kind.ROW,
+                    screenRect, Component.empty(), sw, sw, true, true, List.of())
+                    .identified("lightbox/" + spot.id(), this).clippedTo(clip));
+        }
+        return List.of(new UiLayoutNode(UiLayoutNode.Kind.FRAME, clip, accessibleTitle, 0, clip.width(),
+                isEnabled(), isVisible(), nodes).identified(shell.layoutKey(), this).clippedTo(clip));
+    }
+
+    private @Nullable Hotspot findHotspot(double localX, double localY) {
+        for (int i = hotspots.size() - 1; i >= 0; i--) {
+            Hotspot spot = hotspots.get(i);
+            if (spot.rect().contains(localX, localY)) {
+                return spot;
+            }
+        }
+        return null;
+    }
+
+    private @Nullable Hotspot findActionHotspot(double localX, double localY) {
+        for (int i = hotspots.size() - 1; i >= 0; i--) {
+            Hotspot spot = hotspots.get(i);
+            if (spot.action() != null && spot.rect().contains(localX, localY)) {
+                return spot;
+            }
+        }
+        return null;
+    }
+
+    private void clampPan() {
+        UiRect visible = bounds();
+        double vw = Math.max(1, visible.width());
+        double vh = Math.max(1, visible.height());
+        double scale = transform.scale();
+        double panX = clampAxis(transform.panX(), boardWidth, vw, scale);
+        double panY = clampAxis(transform.panY(), boardHeight, vh, scale);
+        transform.restore(transform.zoomIndex(), panX, panY);
+    }
+
+    private static double clampAxis(double pan, double content, double viewportSize, double scale) {
+        double visible = viewportSize / scale;
+        if (content * scale <= viewportSize) {
+            return 0.0;
+        }
+        return Math.clamp(pan, visible - content, 0.0);
+    }
+}

@@ -108,7 +108,14 @@ public final class RightPageContainer implements UiInputContainer {
             setActiveTab(Tab.SCENARIO);
             scenarioDetailPanel.openModifiers();
         });
-        this.scenarioDetailPanel.setTargetNavigation(this::locateGridTarget, () -> setActiveTab(Tab.ARCHAEOLOGY));
+        this.scenarioDetailPanel.setTargetNavigation(
+                this::locateGridTarget,
+                () -> setActiveTab(Tab.ARCHAEOLOGY),
+                gridPanel::findItemTooltipData,
+                target -> {
+                    if (currentTableId != null) ScenarioRecommendationOverlay.open(
+                            overlays, currentTableId, target);
+                });
         this.pageIndicator = new PageIndicator(layout);
         int pageCenterX = layout.rightPageX() + layout.rightPageWidth() / 2;
         int pageButtonY = layout.rightPageY() + JournalLayout.GRID_PAGE_INDICATOR_Y;
@@ -137,10 +144,20 @@ public final class RightPageContainer implements UiInputContainer {
                         ScenarioSession.text("tab"), leaveLog, noAction));
         this.bookmarks = this.pages.stream().map(PageDescriptor::bookmark).toList();
         syncBookmarks();
-        gridPanel.setActions(this::syncPageChrome, target -> {
-            if (currentTableId != null) ScenarioRecommendationOverlay.open(
-                    overlays, currentTableId, target);
-        });
+        gridPanel.setActions(this::syncPageChrome,
+                target -> {
+                    if (currentTableId != null) ScenarioRecommendationOverlay.open(
+                            overlays, currentTableId, target);
+                },
+                itemData -> {
+                    if (currentTableId == null) return;
+                    CatalogTableDto dto = JournalClientConnection.scenario().table(currentTableId);
+                    Component tableName = dto != null ? dto.displayName() : Component.literal(currentTableId.toString());
+                    ScenarioExpandedOverlay.openItemDetail(
+                            overlays, currentTableId, tableName, itemData,
+                            gridPanel::findItemTooltipData,
+                            target -> ScenarioRecommendationOverlay.open(overlays, currentTableId, target));
+                });
         logPanel.setOnOpenEntry(entry -> restoreLogSelection(entry.entryId(), true));
         syncActiveMember();
     }

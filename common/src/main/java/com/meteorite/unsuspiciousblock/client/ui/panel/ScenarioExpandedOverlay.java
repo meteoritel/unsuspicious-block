@@ -1,34 +1,28 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.meteosuikit.api.control.UiDocumentLightboxContent;
 import com.meteorite.meteosuikit.api.control.UiLightbox;
-import com.meteorite.meteosuikit.api.control.UiStatefulTarget;
-import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.input.UiFocusState;
-import com.meteorite.meteosuikit.api.input.UiInputContext;
-import com.meteorite.meteosuikit.api.input.UiInteractionSession;
-import com.meteorite.meteosuikit.api.input.UiPointer;
-import com.meteorite.meteosuikit.api.input.UiPointerHit;
-import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
-import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
-import com.meteorite.meteosuikit.api.text.TextMeasurer;
+import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
-import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
- * 场景灯箱的业务文案与内容装配，阅读交互由 kit 持有。
+ * 考古笔记灯箱统一装配器：提供宽屏交互条件工作台与物品完整获取详情视图，并支持在同灯箱内无缝切换。
  */
 final class ScenarioExpandedOverlay {
-    /**
-     * 灯箱通用文案：外壳的按钮与 tooltip 全部经由它取本地化文本；实例无状态，可复用。
-     */
+    private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
+
+    /** 灯箱通用文案：外壳的按钮与 tooltip 全部经由它取本地化文本；实例无状态，可复用。 */
     static final UiLightbox.Labels LABELS = new UiLightbox.Labels() {
         @Override
         public Component close() {
@@ -79,60 +73,94 @@ final class ScenarioExpandedOverlay {
     private ScenarioExpandedOverlay() {
     }
 
-    static UiLightbox.Content create(ScenarioDetailPanel owner, Font font) {
-        var content = new UiDocumentLightboxContent(TextMeasurer.of(font), () -> UnsuspiciousUiTheme.PARCHMENT,
-                ScenarioSession.text("conditions.heading"));
-        content.setContentSource(() -> ScenarioPageBuilder.copyForLightbox(owner.tree()));
-        content.setBackground(ScenarioDetailPanel::renderConditionBackground);
-        return new RichLightboxContent(content);
+    /**
+     * 打开宽屏交互式条件工作台灯箱；点击已发现的复杂候选物品可在同一灯箱内切换至物品详情并返回。
+     */
+    static void openScenario(JournalOverlays overlays,
+                             ResourceLocation tableId,
+                             Component tableDisplayName,
+                             BiConsumer<String, String> locateTarget,
+                             Runnable viewDrops,
+                             Function<String, @Nullable TooltipData> itemLookup,
+                             Consumer<SimulationAssistTarget> recommendTarget) {
+        UiLightbox[] boxRef = new UiLightbox[1];
+        ScenarioLightboxContent[] scenarioRef = new ScenarioLightboxContent[1];
+
+        Consumer<TooltipData> inspectFromScenario = itemData -> {
+            UiLightbox box = boxRef[0];
+            ScenarioLightboxContent board = scenarioRef[0];
+            if (box == null || board == null) {
+                return;
+            }
+            String storedKey = itemData.signature() != null ? itemData.signature().toStoredKey() : null;
+            Supplier<@Nullable TooltipData> supplier = storedKey != null
+                    ? () -> {
+                        TooltipData latest = itemLookup.apply(storedKey);
+                        return latest != null ? latest : itemData;
+                    }
+                    : () -> itemData;
+            UiAction recommendAction = storedKey != null
+                    ? () -> recommendTarget.accept(SimulationAssistTarget.item(storedKey))
+                    : null;
+            UiAction locateAction = storedKey != null
+                    ? () -> locateTarget.accept("item", storedKey)
+                    : null;
+            UiAction backAction = () -> {
+                box.setContent(board);
+                box.setText(ScenarioSession.text("conditions.title", tableDisplayName), null);
+            };
+            ItemDetailLightboxContent detail = new ItemDetailLightboxContent(
+                    tableId, supplier, recommendAction, backAction, locateAction);
+            box.setContent(detail);
+            box.setText(itemLightboxTitle(tableDisplayName, itemData), null);
+        };
+
+        ScenarioLightboxContent board = new ScenarioLightboxContent(
+                tableId, overlays, locateTarget, viewDrops, itemLookup, inspectFromScenario);
+        UiLightbox lightbox = new UiLightbox(LABELS, board, overlays::close);
+        ScenarioUi.styleLightbox(lightbox);
+        lightbox.setText(ScenarioSession.text("conditions.title", tableDisplayName), null);
+        lightbox.setMaskClickCloses(false);
+        boxRef[0] = lightbox;
+        scenarioRef[0] = board;
+        overlays.open(lightbox);
+    }
+
+    /**
+     * 从物品网格直接打开物品完整获取详情灯箱。
+     */
+    static void openItemDetail(JournalOverlays overlays,
+                               ResourceLocation tableId,
+                               Component tableDisplayName,
+                               TooltipData initialData,
+                               Function<String, @Nullable TooltipData> itemLookup,
+                               Consumer<SimulationAssistTarget> recommendTarget) {
+        String storedKey = initialData.signature() != null ? initialData.signature().toStoredKey() : null;
+        Supplier<@Nullable TooltipData> supplier = storedKey != null
+                ? () -> {
+                    TooltipData latest = itemLookup.apply(storedKey);
+                    return latest != null ? latest : initialData;
+                }
+                : () -> initialData;
+        UiAction recommendAction = storedKey != null
+                ? () -> recommendTarget.accept(SimulationAssistTarget.item(storedKey))
+                : null;
+
+        ItemDetailLightboxContent detail = new ItemDetailLightboxContent(
+                tableId, supplier, recommendAction, null, null);
+        UiLightbox lightbox = new UiLightbox(LABELS, detail, overlays::close);
+        ScenarioUi.styleLightbox(lightbox);
+        lightbox.setText(itemLightboxTitle(tableDisplayName, initialData), null);
+        lightbox.setMaskClickCloses(false);
+        overlays.open(lightbox);
+    }
+
+    private static Component itemLightboxTitle(Component tableDisplayName, TooltipData data) {
+        Component itemName = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
+        return Component.translatable(KEY_PREFIX + "lightbox.item_detail.title", itemName, tableDisplayName);
     }
 
     private static Component text(String key, Object... args) {
         return Component.translatable("screen.unsuspiciousblock.lightbox." + key, args);
-    }
-
-    /**
-     * 委托灯箱内容，在保留全部平移/缩放与焦点行为的前提下升级命中节点的 Tooltip 阴影渲染。
-     */
-    private record RichLightboxContent(UiDocumentLightboxContent delegate)
-            implements UiLightbox.Content, UiStatefulTarget, UiLayoutSource {
-
-        @Override
-        public @Nullable UiPointerHit hitTest(double x, double y) {
-            return JournalRichTooltip.attachText(delegate.hitTest(x, y));
-        }
-
-        @Override public int contentWidth() { return delegate.contentWidth(); }
-        @Override public int contentHeight() { return delegate.contentHeight(); }
-        @Override public void setViewport(UiRect viewport) { delegate.setViewport(viewport); }
-        @Override public void render(GuiGraphics graphics, Font font, UiPointer pointer) { delegate.render(graphics, font, pointer); }
-        @Override public boolean zoom(double amount, double anchorX, double anchorY) { return delegate.zoom(amount, anchorX, anchorY); }
-        @Override public boolean zoomBy(int direction) { return delegate.zoomBy(direction); }
-        @Override public void fit() { delegate.fit(); }
-        @Override public void setPanLocked(boolean panLocked) { delegate.setPanLocked(panLocked); }
-        @Override public boolean panBy(double screenDx, double screenDy) { return delegate.panBy(screenDx, screenDy); }
-        @Override public boolean mousePressed(UiInputContext context) { return delegate.mousePressed(context); }
-        @Override public boolean mouseReleased(UiInputContext context) { return delegate.mouseReleased(context); }
-        @Override public boolean mouseDragged(UiInputContext context, double dx, double dy) { return delegate.mouseDragged(context, dx, dy); }
-        @Override public boolean mouseScrolled(UiInputContext context, double x, double y) { return delegate.mouseScrolled(context, x, y); }
-        @Override public boolean keyPressed(int key, int scan, int modifiers) { return delegate.keyPressed(key, scan, modifiers); }
-        @Override public boolean keyReleased(int key, int scan, int modifiers) { return delegate.keyReleased(key, scan, modifiers); }
-        @Override public boolean charTyped(char codePoint, int modifiers) { return delegate.charTyped(codePoint, modifiers); }
-        @Override public void interactionEnded(UiInteractionSession.EndReason reason) { delegate.interactionEnded(reason); }
-        @Override public void scopeExited(UiInteractionSession.EndReason reason) { delegate.scopeExited(reason); }
-        @Override public int zoomPercent() { return delegate.zoomPercent(); }
-        @Override public @Nullable Component placeholder() { return delegate.placeholder(); }
-        @Override public void invalidateResources() { delegate.invalidateResources(); }
-        @Override public UiFocusState focusState() { return delegate.focusState(); }
-        @Override public Component accessibleName() { return delegate.accessibleName(); }
-        @Override public boolean activate() { return delegate.activate(); }
-        @Override public UiRect bounds() { return delegate.bounds(); }
-        @Override public boolean isEnabled() { return delegate.isEnabled(); }
-        @Override public boolean isVisible() { return delegate.isVisible(); }
-        @Override public UiStatefulTarget setEnabled(boolean value) { delegate.setEnabled(value); return this; }
-        @Override public UiStatefulTarget setVisible(boolean value) { delegate.setVisible(value); return this; }
-        @Override public void setBounds(int x, int y, int width, int height) { delegate.setBounds(x, y, width, height); }
-        @Override public void setLayoutKey(String key) { delegate.setLayoutKey(key); }
-        @Override public List<UiLayoutNode> layoutNodes() { return delegate.layoutNodes(); }
     }
 }
