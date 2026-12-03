@@ -70,6 +70,21 @@ def observe(control, tables):
     return observations
 
 
+def draw_samples(control, specs, output):
+    for table, spec in specs.items():
+        counts = {}
+        output[table] = counts
+        for start in range(0, spec['draws'], 64):
+            end = min(start + 64, spec['draws'])
+            batch = control.evaluate(expression('lootInjectionDrawSamples', table, start, end))
+            for drops, count in batch.items():
+                counts[drops] = counts.get(drops, 0) + count
+        intervals = spec['counts']
+        if counts.keys() != intervals.keys() or sum(counts.values()) != spec['draws'] or any(
+                not low <= counts[drops] <= high for drops, (low, high) in intervals.items()):
+            raise AssertionError(f'{table} 的原生抽取频数超出范围: {counts}')
+
+
 def update_configuration(runtime, control, changes, baseline):
     root = (runtime.directory / 'server/config').resolve()
     results = []
@@ -97,7 +112,11 @@ def update_configuration(runtime, control, changes, baseline):
         for table, changed in change.get('hashChanges', {}).items():
             if (current[table]['hash'] != baseline[table]['hash']) != changed:
                 raise AssertionError(f'{table} 的配置变更后缓存摘要不匹配')
-        results.append({'tables': current})
+        observed = {'tables': current}
+        results.append(observed)
+        if 'drawSamples' in change:
+            observed['drawSamples'] = {}
+            draw_samples(control, change['drawSamples'], observed['drawSamples'])
         previous = max(row['generation'] for row in current.values())
         baseline = baseline | current
     return results
@@ -145,10 +164,6 @@ def observe_client_tables(case, expected, result, frequency_specs):
              lambda state: (state['screen'] or '').endswith('ArchaeologyJournalScreen'))
     observations = result['client'] = {}
     for table, wanted in expected.items():
-        view = wait_for(lambda: client.evaluate(expression('catalogView', table)),
-                        lambda row: row and row['measured'] == 'COMPLETE')
-        view['items'] = {item['id']: item for item in view['items']}
-        observations[table] = view
         if 'search' in wanted:
             layout = case.stable_layout()
             if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
@@ -157,6 +172,10 @@ def observe_client_tables(case, expected, result, frequency_specs):
             case.action('client', expression('replaceText', wanted['search']))
             case.click(f'table/{table}')
             case.click('journal/tab/archaeology')
+        view = wait_for(lambda: client.evaluate(expression('catalogView', table)),
+                        lambda row: row and row['measured'] == 'COMPLETE')
+        view['items'] = {item['id']: item for item in view['items']}
+        observations[table] = view
         if table in frequency_specs:
             from loot_injection.frequency import observe as observe_frequency
 
@@ -190,6 +209,12 @@ def observe_client_tables(case, expected, result, frequency_specs):
             from loot_injection.frequency import verify_reload
 
             verify_reload(case, table, frequency_specs[table], result['frequency'][table])
+    for table in frequency_specs.keys() - expected.keys():
+        from loot_injection.frequency import observe as observe_frequency
+
+        frequency = result.setdefault('frequency', {})
+        frequency[table] = {}
+        observe_frequency(case, table, frequency_specs[table], frequency[table])
 
 
 def profile(runtime, control, tables, seconds):
@@ -438,6 +463,9 @@ def main(argv=None):
         draw_tables = expected.get('draws', tables if args.record_draws else {})
         if draw_tables:
             result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in draw_tables}
+        if 'drawSamples' in expected:
+            result['drawSamples'] = {}
+            draw_samples(control, expected['drawSamples'], result['drawSamples'])
         if 'worldDraws' in expected:
             runtime.console.command('forceload add -16 -16 15 15')
             wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
@@ -455,7 +483,7 @@ def main(argv=None):
                 result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
         if 'client' in expected:
             observe_client(runtime, expected['client'], result, frequency_specs)
-        verdict = {key: value for key, value in expected.items() if key != 'configuration'}
+        verdict = {key: value for key, value in expected.items() if key not in ('configuration', 'drawSamples')}
         if 'client' in verdict:
             verdict['client'] = {table: {key: value for key, value in wanted.items()
                                          if key != 'search'}

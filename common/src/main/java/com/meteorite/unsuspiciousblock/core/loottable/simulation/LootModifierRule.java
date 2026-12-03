@@ -14,11 +14,30 @@ import java.util.Set;
 
 /** 平台已验证的修改器语义，未知实现也占据实际执行顺序中的位置。 */
 public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
-                               String analysis, List<Candidate> candidates, Partition partition) {
+                               String analysis, List<Candidate> candidates, Partition partition, List<Diagnostic> diagnostics) {
     public LootModifierRule {
         conditions = List.copyOf(conditions);
         paths = List.copyOf(paths);
         candidates = List.copyOf(candidates);
+        diagnostics = List.copyOf(diagnostics);
+    }
+
+    /** 构造具备控制流证据且无需诊断的规则。 */
+    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
+                            String analysis, List<Candidate> candidates, Partition partition) {
+        this(id, conditions, paths, analysis, candidates, partition, List.of());
+    }
+
+    /** 记录修改器分析遇到缺口的位置及适用表范围。 */
+    public record Diagnostic(String stage, String reason, String location, List<TableTest> tables) {
+        public Diagnostic {
+            tables = List.copyOf(tables);
+        }
+
+        /** 供日志和现有目录摘要展示。 */
+        public String message() {
+            return stage + ": " + reason + (location.isEmpty() ? "" : " @" + location);
+        }
     }
 
     /** 构造没有控制流证明的规则。 */
@@ -49,7 +68,8 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
 
     /** 冻结控制流覆盖及其与目录路径的对应关系。 */
     public record Partition(List<Terminal> terminals, List<Arm> arms, boolean covered) {
-        static final Partition UNPROVED = new Partition(List.of(), List.of(), false);
+        /** 规则没有发布控制流覆盖证据。 */
+        public static final Partition UNPROVED = new Partition(List.of(), List.of(), false);
 
         public Partition {
             terminals = List.copyOf(terminals);
@@ -104,6 +124,11 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
             identityItems = List.copyOf(identityItems);
             indexedDraws = List.copyOf(indexedDraws);
             weightedDraws = List.copyOf(weightedDraws);
+        }
+
+        /** 标识产物名单仍可补充的执行路径。 */
+        public boolean outputsOpen() {
+            return operation.openOutputs() || !possibleItems.isEmpty();
         }
 
         /** 构造携带均匀索引、具名调用和固定产物的路径。 */

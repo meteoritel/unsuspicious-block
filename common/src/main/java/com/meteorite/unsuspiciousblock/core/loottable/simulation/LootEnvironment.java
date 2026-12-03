@@ -81,6 +81,13 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         for (var rule : rules.forTable(table)) {
             if (input.disabledMods().contains(rule.id().getNamespace())) continue;
             recordGroup.accept(rule.conditions());
+            for (var terminal : rule.partition().terminals()) {
+                if (terminal.unchanged() && !terminal.incomplete()
+                        && terminal.tables().stream().allMatch(test -> test.passes(table))
+                        && terminal.parameters().stream().allMatch(test -> host.test(test, profile).chance() > 0)) {
+                    recordGroup.accept(combine(rule.conditions(), terminal.conditions()));
+                }
+            }
             for (var path : rules.matchingPaths(rule, table)) {
                 if (path.parameters().stream().anyMatch(test -> host.test(test, profile).chance() == 0)) continue;
                 var combined = combine(rule.conditions(), path.conditions());

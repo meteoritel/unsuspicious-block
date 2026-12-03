@@ -20,7 +20,7 @@ def load_area(case, x1, z1, x2, z2):
     chunks = [(x, z) for x in range(x1 // 16, x2 // 16 + 1)
               for z in range(z1 // 16, z2 // 16 + 1)]
     query = f'Probe.sceneChunks({json.dumps(chunks)})'
-    added = [(row['x'], row['z']) for row in case.server.evaluate(query) if not row['forced']]
+    added = [(int(row['x']), int(row['z'])) for row in case.server.evaluate(query) if not row['forced']]
     if added:
         case.defer('server', f'Probe.releaseSceneChunks({json.dumps(added)})')
         case.commands(*(f'execute in {OVERWORLD} run forceload add {x * 16} {z * 16}' for x, z in added))

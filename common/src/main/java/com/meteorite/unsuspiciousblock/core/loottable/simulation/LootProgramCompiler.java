@@ -74,6 +74,7 @@ import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -187,10 +188,53 @@ final class LootProgramCompiler {
                                 selection.choices().stream().map(BuiltInRegistries.ITEM::get).toList())).toList(),
                         weightedDraws(path)));
             }
-            if (!paths.isEmpty()) modifiers.add(new LootProgram.Modifier(rule.id(), List.copyOf(paths),
-                    disjoint(rule.partition(), selected), independentOuter ? outer : Gate.ALWAYS));
+            if (!paths.isEmpty()) {
+                boolean disjoint = disjoint(rule.partition(), selected);
+                double unchanged = independentOuter ? unchangedMass(rule.partition(), id, selected, paths, disjoint) : 0;
+                modifiers.add(new LootProgram.Modifier(rule.id(), List.copyOf(paths), disjoint,
+                        independentOuter ? outer : Gate.ALWAYS, unchanged));
+            }
         }
         return new LootProgram(root, List.copyOf(modifiers));
+    }
+
+    private double unchangedMass(LootModifierRule.Partition partition, ResourceLocation table,
+                                 List<LootModifierRule.Path> selected, List<LootProgram.Effect> effects, boolean disjoint) {
+        Map<LootModifierRule.Path, List<LootModifierRule.RandomSpan>> ranks = new IdentityHashMap<>();
+        for (var arm : partition.arms()) ranks.put(arm.path(), arm.random());
+        var effectsRanks = new ArrayList<List<LootModifierRule.RandomSpan>>(selected.size());
+        for (var path : selected) {
+            var spans = ranks.get(path);
+            if (spans == null || spans.isEmpty()) return 0;
+            effectsRanks.add(spans);
+        }
+        var noOps = new ArrayList<LootModifierRule.Terminal>();
+        double unchanged = 0;
+        for (var terminal : partition.terminals()) {
+            if (!terminal.unchanged() || terminal.incomplete() || !terminal.tests().isEmpty()
+                    || terminal.tables().stream().anyMatch(test -> !test.passes(table))) continue;
+            this.queriedTable = table;
+            Gate gate = all(terminal.conditions());
+            for (var test : terminal.parameters()) gate = gate.and(host.test(test, profile));
+            if (!gate.known() || gate.chance() != 1) continue;
+
+            boolean independent = effectsRanks.stream().allMatch(spans -> randomDisjoint(terminal.random(), spans));
+            if (!independent || noOps.stream().anyMatch(other -> !randomDisjoint(terminal.random(), other.random()))) continue;
+            noOps.add(terminal);
+            double mass = 1;
+            for (var span : terminal.random()) mass *= (double) (span.end() - span.start()) / span.size();
+            unchanged += mass;
+        }
+        // 具名表的空结果与宿主输入都可能影响终点，完整覆盖时用编译后的质量交叉核对。
+        if (partition.covered() && disjoint && effects.stream().allMatch(effect -> effect.gate().known() && effect.tests().isEmpty())) {
+            double changes = effects.stream().mapToDouble(effect -> effect.gate().chance()).sum();
+            return LootProbabilityMath.nearlyEqual(unchanged + changes, 1) ? Math.max(0, 1 - changes) : 0;
+        }
+        return LootProbabilityMath.clamp(unchanged);
+    }
+
+    private static boolean randomDisjoint(List<LootModifierRule.RandomSpan> first, List<LootModifierRule.RandomSpan> second) {
+        return first.stream().anyMatch(span -> second.stream().anyMatch(span::disjoint));
     }
 
     private List<LootProgram.WeightedDraw> weightedDraws(LootModifierRule.Path path) {

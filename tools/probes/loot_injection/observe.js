@@ -257,7 +257,7 @@ Probe.lootLocationFacts = function (structureId, x, z) {
     return null;
 };
 
-Probe.lootInjectionDraw = function (tableId) {
+Probe.lootInjectionDraw = function (tableId, seed) {
     var id = Probe.id(tableId), loot = Probe.server().reloadableRegistries();
     var registries = Probe.type('net.minecraft.core.registries.Registries');
     var key = Probe.type('net.minecraft.resources.ResourceKey').create(registries.LOOT_TABLE, id);
@@ -268,10 +268,20 @@ Probe.lootInjectionDraw = function (tableId) {
         .withParameter(origin, position).create(chest);
     var items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
     var result = [];
-    loot.getLootTable(key).getRandomItems(params, 1).forEach(function (stack) {
+    loot.getLootTable(key).getRandomItems(params, seed === undefined ? 1 : seed).forEach(function (stack) {
         if (!stack.isEmpty()) result.push(String(items.getKey(stack.getItem())) + ':' + stack.getCount());
     });
     return result;
+};
+
+Probe.lootInjectionDrawSamples = function (tableId, start, end) {
+    var counts = {};
+    for (var index = start; index < end; index++) {
+        var drops = Probe.lootInjectionDraw(tableId, (index + 1) * 2654435761);
+        var result = drops.sort().join(' ');
+        counts[result] = (counts[result] || 0) + 1;
+    }
+    return counts;
 };
 
 Probe.readGeneratedMaps = function (x, y, z) {

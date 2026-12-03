@@ -76,7 +76,10 @@ Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
     var constraints = context.constraints(), previous = constraints.baselineInput();
     var probe = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe');
     var optionType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption');
-    var captured = probe.probe(player, constraints, previous).input();
+    var keys = Probe.type('net.minecraft.core.registries.Registries');
+    var key = Probe.type('net.minecraft.resources.ResourceKey').create(keys.LOOT_TABLE, id);
+    var params = Probe.server().reloadableRegistries().getLootTable(key).getParamSet();
+    var captured = probe.probe(player, constraints, previous, id, 'minecraft:chest', params).input();
     var conditions = new (Probe.type('java.util.ArrayList'))(captured.enabledConditions());
     var disabledMods = new (Probe.type('java.util.ArrayList'))();
     excluded.forEach(function (source) { disabledMods.add(source); });
@@ -84,15 +87,19 @@ Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
         var key = String(option.id());
         for (var name in assumptions) {
             if (option.inverted() || key.indexOf('|assumption|' + name + '|') < 0) continue;
+            conditions.remove(key);
+            conditions.remove(optionType.negativeId(key));
             conditions.add(assumptions[name] ? key : optionType.negativeId(key));
         }
     });
-    var selected = catalog.cachedStatus(player, id, context.tableHash(), conditions, disabledMods, captured.params(), true);
+    var selected = catalog.cachedStatus(player, id, context.tableHash(), conditions, disabledMods, captured.params(),
+        captured.environment(), true);
     if (selected.selected() === null) {
         if (!prepare) return null;
         var Ticket = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker$SimulationTicket');
         return {outcome: String(catalog.requestSimulation(player, id, context.tableHash(), conditions,
-            disabledMods, captured.params(), new Ticket(1, context.generation(), context.tableHash())).outcome())};
+            disabledMods, captured.params(), captured.environment(),
+            new Ticket(1, context.generation(), context.tableHash())).outcome())};
     }
     var result = {hash: String(context.tableHash()), input: [], items: {}, groups: {}};
     conditions.forEach(function (condition) { result.input.push(String(condition)); });

@@ -1,0 +1,4 @@
+{
+  "type": "usb_loot_probe:jvm_branches",
+  "conditions": [{"condition": "neoforge:loot_table_id", "loot_table_id": "usb_loot_probe:archaeology/jvm_branches"}]
+}

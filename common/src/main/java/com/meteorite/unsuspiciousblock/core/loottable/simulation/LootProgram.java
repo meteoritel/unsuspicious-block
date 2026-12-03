@@ -136,7 +136,7 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         }
     }
 
-    record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer) {
+    record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double unchangedMass) {
         boolean readsList() {
             return paths.size() > 1 || !paths.getFirst().tests().isEmpty();
         }

@@ -2,8 +2,9 @@ Probe.scenarioInput = function(state, id) {
     var dto = state.table(id), selection = state.selection(id);
     if (dto === null || dto.options() === null || selection === null) return null;
     // @java method SimulationOptions#controls() -> ScenarioControls
-    // @java method ScenarioControls#resolve(List,List,ScenarioParams) -> Optional
-    return dto.options().controls().resolve(selection.conditions(), selection.disabledMods(), selection.params()).orElseThrow();
+    // @java method SimulationOptions#resolve(List,List,ScenarioParams,Environment) -> Optional
+    return dto.options().resolve(selection.conditions(), selection.disabledMods(), selection.params(),
+            selection.environment()).orElseThrow();
 };
 
 Probe.simulationState = function(table) {
@@ -25,10 +26,10 @@ Probe.requestUnissuedTool = function(table) {
     var component = this.type('net.minecraft.network.chat.Component');
     tools.add(new (this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption'))(
             this.id('minecraft:stick'), component.literal('Probe unissued tool'), component.empty()));
-    // @java new SimulationOptions(long,ScenarioControls,List,Map,boolean,boolean)
+    // @java new SimulationOptions(long,ScenarioControls,List,Map,boolean,boolean,ScenarioWorldConstraints)
     var altered = new (this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions'))(
             options.generation(), options.controls(), tools, options.enchantments(),
-            options.budgetExhausted(), options.toolSelectionAllowed());
+            options.budgetExhausted(), options.toolSelectionAllowed(), options.worldConstraints());
     var Catalog = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto');
     var input = new Catalog(dto.id(), dto.hash(), dto.displayName(), dto.type(), dto.evaluationStatus(), dto.childTables(),
             dto.items(), dto.childProbabilities(), altered, dto.branches(), dto.possibleUnlisted(), dto.sourceGroups(), dto.modifierNotices());

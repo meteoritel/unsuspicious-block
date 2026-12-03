@@ -67,6 +67,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** 同一资源代次的有序平台规则，目录来源和求值从同一份实例派生。 */
@@ -85,7 +86,6 @@ public final class LootRuleSet {
     private final Map<ResourceLocation, BitSet> exact = new HashMap<>();
     private final Map<String, BitSet> prefixes = new HashMap<>();
     private final Map<ResourceLocation, List<LootModifierRule>> relevant = new HashMap<>();
-    private final Map<LootModifierRule, Fingerprint> ruleFingerprints = new IdentityHashMap<>();
     private final Map<LootModifierRule.Path, Fingerprint> pathFingerprints = new IdentityHashMap<>();
     private final Map<Path, Fingerprint> weightedPathFingerprints = new IdentityHashMap<>();
     private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = Collections.synchronizedMap(new IdentityHashMap<>());
@@ -236,7 +236,7 @@ public final class LootRuleSet {
             boolean weighted = matches.stream().anyMatch(LootRuleSet::independentWeightedPath)
                     && matches.stream().allMatch(path -> path.draws().isEmpty());
             var scope = weighted ? new Fingerprint(ruleHeader(rule), rule.conditions())
-                    : ruleFingerprints.computeIfAbsent(rule, this::ruleFingerprint);
+                    : ruleFingerprint(rule, table);
             scope.dependencies().forEach(dependencies);
             String paths = fingerprintPaths(rule, matches, dependencies, weighted);
             var candidates = new ArrayList<String>();
@@ -325,22 +325,16 @@ public final class LootRuleSet {
         return entry.id() + "|" + conditionKeys(entry.conditions()) + "|" + config + "|" + entry.partition().covered();
     }
 
-    private Fingerprint ruleFingerprint(LootModifierRule entry) {
+    private Fingerprint ruleFingerprint(LootModifierRule entry, ResourceLocation table) {
         var dependencies = new ArrayList<>(entry.conditions());
         var partition = entry.partition();
         var digest = LootTableSourceSnapshot.newDigest();
-        Map<TableTarget, String> scopes = new IdentityHashMap<>();
         for (var terminal : partition.terminals()) {
+            if (terminal.tables().stream().anyMatch(test -> !test.passes(table))) continue;
             dependencies.addAll(terminal.conditions());
             LootTableSourceSnapshot.updateDigest(digest, List.of(
                 terminal.tests().stream().map(LootRuleSet::inputTestKey).toList(),
                 terminal.parameters().stream().map(LootRuleSet::parameterTestKey).toList(),
-                terminal.tables().stream().map(test -> test.matches() + ":" + scopes.computeIfAbsent(test.target(), target -> {
-                    if (!(target instanceof TableIds(var ids))) return target.toString();
-                    var scope = LootTableSourceSnapshot.newDigest();
-                    ids.stream().sorted().forEach(id -> LootTableSourceSnapshot.updateDigest(scope, id.toString()));
-                    return HexFormat.of().formatHex(scope.digest());
-                })).toList(),
                 conditionKeys(terminal.conditions()),
                 terminal.random(), terminal.unchanged(), terminal.incomplete()).toString());
         }
@@ -470,12 +464,19 @@ public final class LootRuleSet {
     public ModifierNotice.Summary notices(ResourceLocation table) {
         Map<NoticeKey, ModifierNotice> matches = new LinkedHashMap<>();
         for (LootModifierRule rule : forTable(table)) {
+            String diagnostic = rule.diagnostics().stream()
+                    .filter(problem -> problem.tables().stream().allMatch(test -> test.passes(table)))
+                    .map(LootModifierRule.Diagnostic::message)
+                    .distinct()
+                    .collect(Collectors.joining(" / "));
+            String summary = diagnostic.isEmpty() ? rule.analysis() : diagnostic;
+            String visibleSummary = summary.substring(0, Math.min(summary.length(), ModifierNotice.MAX_DIAGNOSTIC_LENGTH));
             for (var path : rule.paths()) {
                 if (!applies(path, table)) continue;
                 var conditions = describe(table, rule, path);
                 boolean world = path.trigger() != LootModifierRule.Trigger.INDEPENDENT
                         || conditions.stream().anyMatch(LootRuleSet::requiresWorld);
-                if (!path.operation().opaque() && !world && path.notes().conditions().isEmpty()) continue;
+                if (!path.operation().opaque() && !world && path.notes().conditions().isEmpty() && diagnostic.isEmpty()) continue;
                 Impact impact = switch (path.operation()) {
                     case REMOVE_ITEM -> Impact.REMOVE;
                     case UNKNOWN -> Impact.MAY_CHANGE;
@@ -498,7 +499,7 @@ public final class LootRuleSet {
                         noticeConditions.stream().map(LootConditionInfo::identity).toList());
                 if (!matches.containsKey(key)) {
                     var source = ruleSourceLabel(rule.id());
-                    matches.put(key, new ModifierNotice(rule.id(), source, impact, world, noticeConditions, rule.analysis()));
+                    matches.put(key, new ModifierNotice(rule.id(), source, impact, world, noticeConditions, visibleSummary));
                 }
             }
         }
@@ -578,7 +579,7 @@ public final class LootRuleSet {
         for (LootModifierRule rule : forTable(table)) {
             for (var path : rule.paths()) {
                 if (!applies(path, table)) continue;
-                boolean supplements = path.operation().openOutputs() && !rule.candidates().isEmpty();
+                boolean supplements = path.outputsOpen() && !rule.candidates().isEmpty();
                 if (path.items().isEmpty() && path.identityItems().isEmpty() && path.possibleItems().isEmpty()
                         && path.indexedDraws().isEmpty() && path.weightedDraws().isEmpty() && !supplements) continue;
                 List<LootConditionInfo> conditions = describe(table, rule, path);

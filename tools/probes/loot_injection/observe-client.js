@@ -6,6 +6,8 @@ Probe.lootSelectScenario = function (table, conditions) {
     var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
     var id = this.id(table), issued = new (this.type('java.util.ArrayList'))();
     conditions.forEach(function (value) { issued.add(value); });
+    var environment = this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput$Environment');
+    session.selectEnvironment(id, environment.SPECIFIC);
     session.select(id, issued, session.selection(id).params());
     session.request(id, true);
 };

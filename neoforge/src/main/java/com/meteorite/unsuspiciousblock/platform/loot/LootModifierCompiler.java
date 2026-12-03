@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.platform.loot;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Diagnostic;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
@@ -108,14 +109,17 @@ import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
+import org.objectweb.asm.tree.LookupSwitchInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TableSwitchInsnNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Array;
+import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -152,9 +156,9 @@ final class LootModifierCompiler {
     private static final int MAX_INSTRUCTIONS = 512;
     private static final int MAX_CALL_DEPTH = 8;
     private static final int MAX_PATHS = 32;
-    private static final int MAX_WEIGHTED_CHOICES = 512;
     private static final int MAX_PATH_WORK = MAX_INSTRUCTIONS * MAX_PATHS;
     private static final int MAX_ANALYSIS_WORK = MAX_PATH_WORK * MAX_PATHS;
+    private static final long MAX_WEIGHT_RANK_WORK = 64L * MAX_ANALYSIS_WORK;
     private static final int MAX_PENDING = 2 * MAX_PATHS;
     private static final List<Class<?>> CONSTANT_OWNERS = List.of(StructureTags.class, BiomeTags.class,
             BlockTags.class, ItemTags.class, Blocks.class, BlockStateProperties.class, EquipmentSlot.class,
@@ -194,12 +198,13 @@ final class LootModifierCompiler {
     private final ArrayDeque<Frame> frames = new ArrayDeque<>();
     private final List<LootItemCondition> repeatedConditions = new ArrayList<>();
     private final Set<Object> escapedInputs = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<FieldAddress, Object> fieldValues = new LinkedHashMap<>();
+    private final Set<Field> unknownFields = new HashSet<>();
     private Decisions decisions = Decisions.EMPTY;
     private int randomDraws;
     private final List<Draw> executedDraws = new ArrayList<>();
     private boolean opaqueTrigger;
     private boolean opaqueRandom;
-    private int pathWork;
 
     private LootModifierCompiler(@Nullable MinecraftServer server, AnalysisMode mode, LootModifierInputs inputs) {
         this(server, mode, inputs, null, new Work());
@@ -229,25 +234,26 @@ final class LootModifierCompiler {
             compiler.enter(owner, entry,
                     new Object[]{modifier, new DropList(LIST, true), Symbol.CONTEXT});
             Analysis analysis = analyze(compiler);
-            var residual = analysis.diagnostic == null || entry.instructions.size() > MAX_PATH_WORK
+            var residual = analysis.diagnostics.isEmpty() || entry.instructions.size() > MAX_PATH_WORK
                     ? LootModifierOutputUsage.Effect.UNKNOWN : LootModifierOutputUsage.analyze(owner, entry);
             List<Path> paths = analysis.paths(residual, compiler.work.wheels);
             if (paths.isEmpty()) return Optional.empty();
-            String diagnostic = analysis.diagnostic;
-            if (diagnostic != null) report(id, diagnostic);
+            analysis.diagnostics.forEach(diagnostic -> report(id, diagnostic.message()));
             return Optional.of(new LootModifierRule(id, conditions, paths,
-                    diagnostic != null ? "bytecode: " + diagnostic : analysis.converged ? "bytecode: loop fixed point" : "bytecode",
-                    List.of(), analysis.partition()));
+                    analysis.converged ? "bytecode: loop fixed point" : "bytecode",
+                    List.of(), analysis.partition(), List.copyOf(analysis.diagnostics)));
         } catch (ReflectiveOperationException | LinkageError | Unsupported | LootModifierCode.Unavailable exception) {
             String diagnostic = reason(exception);
             report(id, diagnostic);
             return Optional.of(new LootModifierRule(id, conditions, List.of(
-                    new LootModifierCompiler(server, AnalysisMode.MODIFIER, inputs).residual()), diagnostic));
+                    new LootModifierCompiler(server, AnalysisMode.MODIFIER, inputs).residual()), "bytecode",
+                    List.of(), LootModifierRule.Partition.UNPROVED,
+                    List.of(new Diagnostic("bytecode", diagnostic, "", List.of()))));
         }
     }
 
     private static void report(ResourceLocation id, String diagnostic) {
-        if (REPORTED_FALLBACKS.add(diagnostic)) {
+        if (REPORTED_FALLBACKS.add(id + "|" + diagnostic)) {
             Constants.LOG.warn("{}GLM analysis is incomplete for {}: {}", Constants.LOG_TAG, id, diagnostic);
         }
     }
@@ -264,7 +270,7 @@ final class LootModifierCompiler {
             var compiler = new LootModifierCompiler(null, AnalysisMode.CONDITION, new LootModifierInputs());
             compiler.enter(owner, method(owner, "test", CONDITION_ENTRY, false), new Object[]{condition, Symbol.CONTEXT});
             Analysis analysis = analyze(compiler);
-            return analysis.diagnostic == null ? Math.clamp(analysis.conditionChance, 0, 1) : null;
+            return analysis.diagnostics.isEmpty() ? Math.clamp(analysis.conditionChance, 0, 1) : null;
         } catch (ReflectiveOperationException | LinkageError | Unsupported | LootModifierCode.Unavailable exception) {
             return null;
         }
@@ -276,16 +282,21 @@ final class LootModifierCompiler {
         var visited = new HashSet<StateKey>();
         pending.add(initial);
         while (!pending.isEmpty()) {
-            var current = pending.removeLast();
+            var current = pending.removeFirst();
+            int quantum = MAX_PATH_WORK;
             while (!current.frames.isEmpty()) {
+                if (quantum-- == 0) {
+                    pending.addLast(current);
+                    break;
+                }
                 Frame frame = current.frames.getLast();
                 var instruction = frame.next;
                 if (!current.spendInstruction()) {
-                    analysis.incomplete(current, "instruction budget @" + frame.owner.getName() + "." + frame.method.name);
+                    analysis.incomplete(current, "instruction budget", instruction);
                     break;
                 }
                 if (instruction == null) {
-                    analysis.incomplete(current, "missing return");
+                    analysis.incomplete(current, "missing return", null);
                     break;
                 }
                 if (instruction instanceof LabelNode label && !frame.opaqueLoops.isEmpty()
@@ -298,11 +309,12 @@ final class LootModifierCompiler {
                     if (frame.opaqueLoops.stream().anyMatch(loop -> loop.contains(frame.method, instruction))) {
                         analysis.converged = true;
                     } else {
-                        analysis.incomplete(current, "revisited control flow");
+                        analysis.incomplete(current, "revisited control flow", instruction);
                     }
                     break;
                 }
                 List<Object> operands = instruction instanceof MethodInsnNode || instruction instanceof JumpInsnNode
+                        || instruction instanceof TableSwitchInsnNode || instruction instanceof LookupSwitchInsnNode
                         || instruction.getOpcode() == Opcodes.INSTANCEOF ? new ArrayList<>(frame.stack) : null;
                 try {
                     frame.next = instruction.getNext();
@@ -319,10 +331,21 @@ final class LootModifierCompiler {
                     frame.next = instruction;
                     frame.stack.clear();
                     frame.stack.addAll(Objects.requireNonNull(operands));
-                    for (var choice : observation.choices(current.decisions).reversed()) {
-                        var successor = current.fork(choice);
-                        if (pending.size() < MAX_PENDING) pending.addLast(successor);
-                        else analysis.incomplete(successor, "state budget");
+                    var choices = observation.choices(current.decisions);
+                    if (observation instanceof ObserveRandom random && instruction instanceof JumpInsnNode
+                            && current.mode == AnalysisMode.MODIFIER && !current.opaqueTrigger
+                            && current.frames.size() == 1 && current.work.wheels.contains(random.draw)
+                            && choices.size() == 2) {
+                        var selected = current.fork(choices.getFirst());
+                        if (selected.finishWheelArm(analysis)) {
+                            current.decisions = choices.getLast();
+                            continue;
+                        }
+                    }
+                    for (var choice : choices.reversed()) {
+                        var branch = current.fork(choice);
+                        if (pending.size() < MAX_PENDING) pending.addFirst(branch);
+                        else analysis.incomplete(branch, "state budget", instruction);
                     }
                     break;
                 } catch (OpaqueBranch branch) {
@@ -330,16 +353,75 @@ final class LootModifierCompiler {
                     var alternative = current.fork(current.decisions);
                     alternative.frames.getLast().next = branch.target;
                     recordOpaqueLoops(current.work, frame, alternative.frames.getLast(), instruction, frame.next, branch.target);
-                    if (pending.size() < MAX_PENDING) pending.addFirst(alternative);
-                    else analysis.incomplete(alternative, "state budget");
+                    enqueue(pending, analysis, alternative, instruction);
+                } catch (SwitchBranches branch) {
+                    current.opaqueTrigger = true;
+                    frame.next = branch.targets.getFirst();
+                    for (var target : branch.targets.subList(1, branch.targets.size())) {
+                        var alternative = current.fork(current.decisions);
+                        alternative.frames.getLast().next = target;
+                        recordOpaqueLoops(current.work, frame, alternative.frames.getLast(), instruction, frame.next, target);
+                        enqueue(pending, analysis, alternative, instruction);
+                    }
+                } catch (InstructionExit exit) {
+                    LabelNode handler = exit.arithmetic ? arithmeticHandler(frame, instruction) : null;
+                    if (exit.mayContinue) current.opaqueTrigger = true;
+                    if (handler == null) {
+                        analysis.incomplete(current, exit.getMessage(), instruction);
+                        if (!exit.mayContinue) break;
+                    } else if (exit.mayContinue) {
+                        var alternative = current.fork(current.decisions);
+                        alternative.frames.getLast().catchException(handler);
+                        enqueue(pending, analysis, alternative, instruction);
+                    } else {
+                        frame.catchException(handler);
+                    }
                 } catch (ReflectiveOperationException | LinkageError | Unsupported | LootModifierCode.Unavailable failure) {
-                    analysis.incomplete(current, reason(failure) + " @" + frame.owner.getName() + "." + frame.method.name
-                            + "#" + frame.method.instructions.indexOf(instruction));
+                    analysis.incomplete(current, reason(failure), instruction);
                     break;
                 }
             }
         }
         return analysis;
+    }
+
+    private boolean finishWheelArm(Analysis analysis) {
+        var region = region();
+        var frame = frames.getLast();
+        var comparison = frame.next;
+        int draws = randomDraws;
+        boolean unknownRandom = opaqueRandom;
+        try {
+            frame.next = Objects.requireNonNull(comparison).getNext();
+            transfer(frame, comparison);
+            while (spendInstruction() && frame.next != null) {
+                var instruction = frame.next;
+                if (instruction instanceof JumpInsnNode jump && (jump.getOpcode() != Opcodes.GOTO
+                        || frame.method.instructions.indexOf(jump.label) <= frame.method.instructions.indexOf(jump))) return false;
+                if (instruction instanceof TableSwitchInsnNode || instruction instanceof LookupSwitchInsnNode) return false;
+                frame.next = instruction.getNext();
+                if (transfer(frame, instruction) instanceof Returned(var value)) {
+                    if (frames.size() != 1 || randomDraws != draws || opaqueRandom != unknownRandom || !region.equals(region()))
+                        return false;
+                    Path path = result(value);
+                    if (path != null && (path.operation() != Operation.APPEND || !path.draws().isEmpty()
+                            || !path.indexedDraws().isEmpty())) return false;
+                    analysis.finished.add(new RegionPath(region, path, false, false));
+                    return true;
+                }
+                if (frames.size() != 1) return false;
+            }
+        } catch (ReflectiveOperationException | LinkageError | Unsupported | LootModifierCode.Unavailable
+                 | Observe | OpaqueBranch | SwitchBranches | InstructionExit failure) {
+            // 不能证明为直接退出时，交回普通控制流解释。
+        }
+        return false;
+    }
+
+    private static void enqueue(ArrayDeque<LootModifierCompiler> pending, Analysis analysis,
+                                LootModifierCompiler branch, AbstractInsnNode instruction) {
+        if (pending.size() < MAX_PENDING) pending.addLast(branch);
+        else analysis.incomplete(branch, "state budget", instruction);
     }
 
     private static void recordOpaqueLoops(Work work, Frame fallThroughFrame, Frame jumpFrame,
@@ -385,7 +467,6 @@ final class LootModifierCompiler {
         var next = new LootModifierCompiler(server, mode, inputs, initializedType, work);
         next.decisions = choice;
         next.randomDraws = randomDraws;
-        next.pathWork = pathWork;
         next.executedDraws.addAll(executedDraws);
         next.opaqueTrigger = opaqueTrigger;
         next.opaqueRandom = opaqueRandom;
@@ -393,22 +474,34 @@ final class LootModifierCompiler {
         next.escapedInputs.addAll(escapedInputs);
         IdentityHashMap<Object, Object> copies = new IdentityHashMap<>();
         for (Frame frame : frames) next.frames.addLast(frame.copy(copies));
+        fieldValues.forEach((address, value) -> next.fieldValues.put(address, copyValue(value, copies)));
+        next.unknownFields.addAll(unknownFields);
         return next;
     }
 
     private boolean spendInstruction() {
-        return ++pathWork <= MAX_PATH_WORK && work.spendInstruction();
+        return work.spendInstruction();
     }
 
     private StateKey key() {
         List<FrameKey> points = new ArrayList<>(frames.size());
         for (Frame frame : frames) {
+            Map<LabelNode, List<Object>> loopInputs = new LinkedHashMap<>();
+            frame.loopHeadLocals.forEach((head, values) -> loopInputs.put(head, stateValues(values)));
             points.add(new FrameKey(frame.next, Arrays.stream(frame.locals).map(LootModifierCompiler::valueKey).toList(),
-                    frame.stack.stream().map(LootModifierCompiler::valueKey).toList(), Set.copyOf(frame.opaqueLoops)));
+                    frame.stack.stream().map(LootModifierCompiler::valueKey).toList(), Set.copyOf(frame.opaqueLoops),
+                    Map.copyOf(loopInputs)));
         }
         var escaped = escapedInputs.stream().map(IdentityValue::new).collect(Collectors.toUnmodifiableSet());
+        Map<FieldAddress, Object> fields = new LinkedHashMap<>();
+        fieldValues.forEach((address, value) -> fields.put(address, valueKey(value)));
         return new StateKey(points, decisions, randomDraws, List.copyOf(executedDraws), escaped,
+                Collections.unmodifiableMap(fields), Set.copyOf(unknownFields),
                 List.copyOf(repeatedConditions), opaqueTrigger, opaqueRandom);
+    }
+
+    private static List<Object> stateValues(Object[] values) {
+        return Arrays.stream(values).map(LootModifierCompiler::valueKey).toList();
     }
 
     private static @Nullable Object valueKey(@Nullable Object value) {
@@ -552,8 +645,7 @@ final class LootModifierCompiler {
         for (MethodNode candidate : code.methods) {
             if (candidate.name.equals(name) && candidate.desc.equals(descriptor)
                     && ((candidate.access & Opcodes.ACC_STATIC) != 0) == isStatic
-                    && (candidate.access & (Opcodes.ACC_SYNCHRONIZED | Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT)) == 0
-                    && candidate.tryCatchBlocks.isEmpty()) {
+                    && (candidate.access & (Opcodes.ACC_SYNCHRONIZED | Opcodes.ACC_NATIVE | Opcodes.ACC_ABSTRACT)) == 0) {
                 return candidate;
             }
         }
@@ -565,6 +657,8 @@ final class LootModifierCompiler {
         Object[] locals = frame.locals;
         ArrayList<Object> stack = frame.stack;
         int opcode = instruction.getOpcode();
+        if (frame.protectedInstructions.contains(instruction) && !modeledInExceptionRegion(opcode))
+            throw Unsupported.INSTANCE;
         switch (opcode) {
             case -1, Opcodes.NOP -> { }
             case Opcodes.ACONST_NULL -> stack.add(null);
@@ -585,6 +679,7 @@ final class LootModifierCompiler {
                     case null, default -> opcode == Opcodes.I2D ? UnknownValue.WIDE : UnknownValue.SCALAR;
                 });
             }
+            case Opcodes.IADD, Opcodes.ISUB, Opcodes.IMUL, Opcodes.IDIV, Opcodes.IREM -> transferInteger(stack, opcode);
             case Opcodes.FADD, Opcodes.FSUB, Opcodes.FMUL, Opcodes.FDIV -> {
                 Object right = stack.removeLast();
                 Object left = stack.removeLast();
@@ -612,8 +707,8 @@ final class LootModifierCompiler {
                     work.wheels.add(draw);
                     stack.add(new ScaledDraw(draw, scale, List.of()));
                 } else if (opcode == Opcodes.DSUB && right instanceof Double weight && Double.isFinite(weight)
-                        && weight > 0 && left instanceof ScaledDraw(var draw, var scale, var prior)
-                        && prior.size() < MAX_WEIGHTED_CHOICES) {
+                        && weight > 0 && left instanceof ScaledDraw(var draw, var scale, var prior)) {
+                    work.spendWeight(prior.size() + 1L);
                     var weights = new ArrayList<>(prior);
                     weights.add(weight);
                     stack.add(new ScaledDraw(draw, scale, List.copyOf(weights)));
@@ -668,10 +763,25 @@ final class LootModifierCompiler {
                 else if (opaque(value)) stack.add(UnknownValue.SCALAR);
                 else throw Unsupported.INSTANCE;
             }
-            case Opcodes.GETSTATIC -> stack.add(platformConstant(owner, (FieldInsnNode) instruction));
-            case Opcodes.GETFIELD -> {
+            case Opcodes.GETSTATIC, Opcodes.GETFIELD -> {
                 var field = (FieldInsnNode) instruction;
-                Object receiver = stack.removeLast();
+                Object receiver = opcode == Opcodes.GETSTATIC ? null : stack.removeLast();
+                if (!fieldValues.isEmpty() || !unknownFields.isEmpty()) {
+                    Field member = resolveField(owner, field);
+                    var address = new FieldAddress(member, new IdentityValue(receiver));
+                    if (fieldValues.containsKey(address) && !escapedInputs.contains(receiver)) {
+                        stack.add(fieldValues.get(address));
+                        break;
+                    }
+                    if (unknownFields.contains(member)) {
+                        stack.add(unknown(Type.getType(field.desc)));
+                        break;
+                    }
+                }
+                if (opcode == Opcodes.GETSTATIC) {
+                    stack.add(platformConstant(owner, field));
+                    break;
+                }
                 if (receiver instanceof ParameterValue parameter && parameter.id() == LootContextParams.ORIGIN
                         && field.owner.equals(Type.getInternalName(Vec3.class)) && field.desc.equals("D")) {
                     stack.add(new OriginAxis(axis(field.name)));
@@ -683,6 +793,12 @@ final class LootModifierCompiler {
                     if (mode != AnalysisMode.MODIFIER || protectedValue(receiver)) throw failure;
                     stack.add(unknown(Type.getType(field.desc)));
                 }
+            }
+            case Opcodes.PUTSTATIC, Opcodes.PUTFIELD -> {
+                var field = (FieldInsnNode) instruction;
+                Object value = stack.removeLast();
+                Object receiver = opcode == Opcodes.PUTSTATIC ? null : stack.removeLast();
+                writeField(owner, field, receiver, value);
             }
             case Opcodes.INVOKEDYNAMIC -> transferDynamic(frame, (InvokeDynamicInsnNode) instruction);
             case Opcodes.INVOKEINTERFACE, Opcodes.INVOKEVIRTUAL, Opcodes.INVOKESPECIAL, Opcodes.INVOKESTATIC ->
@@ -717,6 +833,7 @@ final class LootModifierCompiler {
                 Object value = locals[increment.var];
                 locals[increment.var] = value instanceof Integer integer ? integer + increment.incr : UnknownValue.SCALAR;
             }
+            case Opcodes.TABLESWITCH, Opcodes.LOOKUPSWITCH -> transferSwitch(frame, instruction);
             case Opcodes.IF_ICMPEQ, Opcodes.IF_ICMPNE, Opcodes.IF_ICMPGE, Opcodes.IF_ICMPLT,
                  Opcodes.IF_ICMPGT, Opcodes.IF_ICMPLE, Opcodes.IFNULL, Opcodes.IFNONNULL,
                  Opcodes.IF_ACMPEQ, Opcodes.IF_ACMPNE, Opcodes.IFEQ, Opcodes.IFNE, Opcodes.IFGE,
@@ -726,6 +843,146 @@ final class LootModifierCompiler {
             default -> throw Unsupported.INSTANCE;
         }
         return null;
+    }
+
+    private static void transferInteger(ArrayList<Object> stack, int opcode) {
+        Object right = stack.removeLast();
+        Object left = stack.removeLast();
+        Integer divisor = integerConstant(right);
+        if (opcode == Opcodes.IDIV || opcode == Opcodes.IREM) {
+            if (divisor == null) {
+                stack.add(UnknownValue.SCALAR);
+                throw new InstructionExit("possible integer division by zero", true, true);
+            }
+            if (divisor == 0) throw new InstructionExit("integer division by zero", false, true);
+        }
+        Integer operand = integerConstant(left);
+        if (operand == null || divisor == null) {
+            stack.add(opcode == Opcodes.IMUL && (Integer.valueOf(0).equals(operand) || Integer.valueOf(0).equals(divisor))
+                    ? 0 : UnknownValue.SCALAR);
+            return;
+        }
+        stack.add(switch (opcode) {
+            case Opcodes.IADD -> operand + divisor;
+            case Opcodes.ISUB -> operand - divisor;
+            case Opcodes.IMUL -> operand * divisor;
+            case Opcodes.IDIV -> operand / divisor;
+            default -> operand % divisor;
+        });
+    }
+
+    private static @Nullable Integer integerConstant(@Nullable Object value) {
+        return switch (value) {
+            case Integer number -> number;
+            case Byte number -> number.intValue();
+            case Short number -> number.intValue();
+            case Character character -> (int) character;
+            case Boolean flag -> flag ? 1 : 0;
+            case null, default -> null;
+        };
+    }
+
+    private static boolean modeledInExceptionRegion(int opcode) {
+        return switch (opcode) {
+            case -1, Opcodes.NOP, Opcodes.ACONST_NULL,
+                 Opcodes.ICONST_M1, Opcodes.ICONST_0, Opcodes.ICONST_1, Opcodes.ICONST_2,
+                 Opcodes.ICONST_3, Opcodes.ICONST_4, Opcodes.ICONST_5, Opcodes.BIPUSH, Opcodes.SIPUSH,
+                 Opcodes.ILOAD, Opcodes.ISTORE, Opcodes.ALOAD, Opcodes.ASTORE, Opcodes.IINC,
+                 Opcodes.IADD, Opcodes.ISUB, Opcodes.IMUL, Opcodes.IDIV, Opcodes.IREM,
+                 Opcodes.GOTO, Opcodes.TABLESWITCH, Opcodes.LOOKUPSWITCH,
+                 Opcodes.IFEQ, Opcodes.IFNE, Opcodes.IFGE, Opcodes.IFLT, Opcodes.IFLE, Opcodes.IFGT,
+                 Opcodes.IF_ICMPEQ, Opcodes.IF_ICMPNE, Opcodes.IF_ICMPGE, Opcodes.IF_ICMPLT,
+                 Opcodes.IF_ICMPGT, Opcodes.IF_ICMPLE, Opcodes.IFNULL, Opcodes.IFNONNULL,
+                 Opcodes.IF_ACMPEQ, Opcodes.IF_ACMPNE, Opcodes.ARETURN, Opcodes.IRETURN, Opcodes.RETURN -> true;
+            default -> false;
+        };
+    }
+
+    private static @Nullable LabelNode arithmeticHandler(Frame frame, AbstractInsnNode instruction) {
+        int position = frame.method.instructions.indexOf(instruction);
+        for (var handler : frame.method.tryCatchBlocks) {
+            if (position < frame.method.instructions.indexOf(handler.start)
+                    || position >= frame.method.instructions.indexOf(handler.end)) continue;
+            for (Class<?> type = ArithmeticException.class; type != Object.class; type = type.getSuperclass()) {
+                if (handler.type == null || handler.type.equals(Type.getInternalName(type))) return handler.handler;
+            }
+        }
+        return null;
+    }
+
+    private void transferSwitch(Frame frame, AbstractInsnNode instruction) {
+        Object selector = frame.stack.removeLast();
+        if (selector instanceof DeferredIndex index) {
+            frame.next = randomSwitch(index, instruction);
+            return;
+        }
+        Integer exact = integerConstant(selector);
+        var targets = new LinkedHashSet<LabelNode>();
+        LabelNode fallback;
+        if (instruction instanceof TableSwitchInsnNode table) {
+            if (exact != null) {
+                frame.next = exact >= table.min && exact <= table.max ? table.labels.get(exact - table.min) : table.dflt;
+                return;
+            }
+            fallback = table.dflt;
+            targets.addAll(table.labels);
+            targets.add(fallback);
+        } else {
+            var lookup = (LookupSwitchInsnNode) instruction;
+            fallback = lookup.dflt;
+            if (exact != null) {
+                int index = Collections.binarySearch(lookup.keys, exact);
+                frame.next = index >= 0 ? lookup.labels.get(index) : fallback;
+                return;
+            }
+            targets.addAll(lookup.labels);
+            targets.add(fallback);
+        }
+        if (targets.size() > 1) throw new SwitchBranches(List.copyOf(targets));
+        frame.next = targets.getFirst();
+    }
+
+    private LabelNode randomSwitch(DeferredIndex index, AbstractInsnNode instruction) {
+        var draw = index.draw();
+        var ranks = indexRange(index);
+        var regions = new ArrayList<SwitchRegion>();
+        if (instruction instanceof TableSwitchInsnNode table) {
+            long start = Math.clamp(table.min, ranks.start(), ranks.end());
+            long end = Math.clamp(table.max + 1L, start, ranks.end());
+            appendSwitchRegion(regions, table.dflt, ranks.start(), start);
+            for (long rank = start; rank < end; rank++)
+                appendSwitchRegion(regions, table.labels.get((int) (rank - table.min)), rank, rank + 1);
+            appendSwitchRegion(regions, table.dflt, end, ranks.end());
+        } else {
+            var lookup = (LookupSwitchInsnNode) instruction;
+            int slot = Collections.binarySearch(lookup.keys, (int) ranks.start());
+            if (slot < 0) slot = -slot - 1;
+            long start = ranks.start();
+            for (; slot < lookup.keys.size(); slot++) {
+                long rank = lookup.keys.get(slot);
+                if (rank >= ranks.end()) break;
+                appendSwitchRegion(regions, lookup.dflt, start, rank);
+                appendSwitchRegion(regions, lookup.labels.get(slot), rank, rank + 1);
+                start = rank + 1;
+            }
+            appendSwitchRegion(regions, lookup.dflt, start, ranks.end());
+        }
+        if (regions.size() == 1) return regions.getFirst().target();
+        work.wheels.add(draw);
+        throw new ObserveRandom(draw, regions.stream().map(SwitchRegion::ranks).toList());
+    }
+
+    private static void appendSwitchRegion(List<SwitchRegion> regions, LabelNode target, long start, long end) {
+        if (start == end) return;
+        if (!regions.isEmpty() && regions.getLast().target() == target) {
+            var previous = regions.removeLast();
+            start = previous.ranks().start();
+        }
+        regions.add(new SwitchRegion(target, new RandomRange(start, end)));
+    }
+
+    private RandomRange indexRange(DeferredIndex index) {
+        return decisions.random().getOrDefault(index.draw(), new RandomRange(0, index.bound()));
     }
 
     private void transferDynamic(Frame frame, InvokeDynamicInsnNode dynamic) {
@@ -946,6 +1203,13 @@ final class LootModifierCompiler {
     }
 
     private @Nullable Object opaqueCall(MethodInsnNode call, @Nullable Object receiver, Object[] arguments) {
+        for (var entry : fieldValues.entrySet()) {
+            Object value = entry.getValue();
+            if (protectedValue(value)) throw Unsupported.INSTANCE;
+            opaqueRandom |= accessesRandom(value);
+            unknownFields.add(entry.getKey().member());
+        }
+        fieldValues.clear();
         forgetMutations(receiver);
         for (Object argument : arguments) forgetMutations(argument);
         opaqueRandom |= accessesRandom(receiver) || Arrays.stream(arguments).anyMatch(LootModifierCompiler::accessesRandom);
@@ -1075,7 +1339,7 @@ final class LootModifierCompiler {
                 || failure.getNext() == null || failure.getNext().getOpcode() != Opcodes.ARETURN) throw Unsupported.INSTANCE;
     }
 
-    private static Object compareNumbers(Object left, Object right, int opcode) {
+    private Object compareNumbers(Object left, Object right, int opcode) {
         int nanOrder = opcode == Opcodes.FCMPG || opcode == Opcodes.DCMPG ? 1 : -1;
         if (right instanceof Number threshold && (left instanceof RandomDraw || left instanceof ScaledDraw)) {
             double value = threshold.doubleValue();
@@ -1095,8 +1359,10 @@ final class LootModifierCompiler {
         throw Unsupported.INSTANCE;
     }
 
-    private static RandomComparison randomComparison(Object sample, double threshold, boolean reversed) {
+    private RandomComparison randomComparison(Object sample, double threshold, boolean reversed) {
         if (sample instanceof ScaledDraw draw) {
+            long rankSteps = 1L + Long.numberOfTrailingZeros(draw.draw().steps());
+            work.spendWeight(2 * rankSteps * (draw.weights().size() + 1L));
             return new RandomComparison(draw.draw(), draw.firstRank(threshold, false), draw.firstRank(threshold, true), reversed);
         }
         var draw = (RandomDraw) sample;
@@ -1162,6 +1428,56 @@ final class LootModifierCompiler {
             }
         }
         throw Unsupported.INSTANCE;
+    }
+
+    private void writeField(Class<?> owner, FieldInsnNode field, @Nullable Object receiver, @Nullable Object value)
+            throws ClassNotFoundException, NoSuchFieldException {
+        if (mode != AnalysisMode.MODIFIER) throw Unsupported.INSTANCE;
+        Field member = resolveField(owner, field);
+        if (field.getOpcode() == Opcodes.PUTSTATIC) {
+            Class<?> declaring = member.getDeclaringClass();
+            if (initializedType == null || !(declaring.isAssignableFrom(initializedType)
+                    || LootStaticReads.readable(owner, declaring))) throw Unsupported.INSTANCE;
+        } else {
+            if (receiver == null) throw new InstructionExit("field write on a null receiver", false, false);
+            if (protectedValue(receiver)) throw Unsupported.INSTANCE;
+            if (opaque(receiver) || receiver instanceof ParameterValue || receiver instanceof Symbol) {
+                if (protectedValue(value) || accessesRandom(value)) throw Unsupported.INSTANCE;
+                fieldValues.keySet().removeIf(address -> address.member().equals(member));
+                unknownFields.add(member);
+                if (receiver == UnknownValue.REFERENCE || receiver instanceof ParameterValue)
+                    throw new InstructionExit("field write on a possibly null receiver", true, false);
+                return;
+            }
+        }
+        Integer integer = integerConstant(value);
+        Object stored = integer == null ? value : switch (Type.getType(field.desc).getSort()) {
+            case Type.BOOLEAN -> integer & 1;
+            case Type.BYTE -> (int) (byte) integer.intValue();
+            case Type.SHORT -> (int) (short) integer.intValue();
+            case Type.CHAR -> (int) (char) integer.intValue();
+            default -> value;
+        };
+        fieldValues.put(new FieldAddress(member, new IdentityValue(receiver)), stored);
+    }
+
+    private static Field resolveField(Class<?> owner, FieldInsnNode field)
+            throws ClassNotFoundException, NoSuchFieldException {
+        var member = findField(resolveType(owner, field.owner), field);
+        if (member == null) throw new NoSuchFieldException(field.owner + "." + field.name);
+        return member;
+    }
+
+    private static @Nullable Field findField(@Nullable Class<?> owner, FieldInsnNode field) {
+        if (owner == null) return null;
+        for (var member : owner.getDeclaredFields()) {
+            if (member.getName().equals(field.name) && Type.getDescriptor(member.getType()).equals(field.desc)) return member;
+        }
+        for (var parent : owner.getInterfaces()) {
+            Field member = findField(parent, field);
+            if (member != null) return member;
+        }
+        return findField(owner.getSuperclass(), field);
     }
 
     private Object platformConstant(Class<?> owner, FieldInsnNode field) throws ReflectiveOperationException {
@@ -1871,9 +2187,10 @@ final class LootModifierCompiler {
     }
 
     private IndexedItem indexedItem(DeferredIndex index, List<?> choices) throws NoSuchMethodException {
-        if (index.bound() > choices.size()) throw Unsupported.INSTANCE;
-        var ids = new ArrayList<ResourceLocation>(index.bound());
-        for (int slot = 0; slot < index.bound(); slot++) {
+        var range = indexRange(index);
+        if (range.end() > choices.size()) throw Unsupported.INSTANCE;
+        var ids = new ArrayList<ResourceLocation>((int) (range.end() - range.start()));
+        for (int slot = (int) range.start(); slot < range.end(); slot++) {
             if (!(choices.get(slot) instanceof Item item) || escapedInputs.contains(item) || !defaultItem(item))
                 throw Unsupported.INSTANCE;
             ids.add(BuiltInRegistries.ITEM.getKey(item));
@@ -1886,11 +2203,12 @@ final class LootModifierCompiler {
                 && item.getClass().getMethod("asItem").getDeclaringClass() == Item.class;
     }
 
-    private static List<?> localValues(DropList list) {
+    private List<?> localValues(DropList list) {
         if (list.keepsInput || list.unknownItems || !list.draws.isEmpty() || list.removedItem != null
-                || list.items.size() > MAX_INSTRUCTIONS || list.items.stream().anyMatch(LootModifierCompiler::protectedValue)) {
+                || list.items.stream().anyMatch(LootModifierCompiler::protectedValue)) {
             throw Unsupported.INSTANCE;
         }
+        work.spendCollection(list.items.size());
         list.observed = true;
         return new ArrayList<>(list.items);
     }
@@ -1900,6 +2218,8 @@ final class LootModifierCompiler {
         var sandbox = new LootModifierCompiler(server, AnalysisMode.READ_ONLY_CALLBACK, inputs, null, work);
         sandbox.decisions = decisions;
         sandbox.escapedInputs.addAll(escapedInputs);
+        sandbox.fieldValues.putAll(fieldValues);
+        sandbox.unknownFields.addAll(unknownFields);
         var target = callback.target();
         int opcode = switch (target.getTag()) {
             case Opcodes.H_INVOKESTATIC -> Opcodes.INVOKESTATIC;
@@ -1929,7 +2249,7 @@ final class LootModifierCompiler {
                     if (sandbox.frames.isEmpty()) return value;
                     if (Type.getReturnType(frame.method.desc).getSort() != Type.VOID) sandbox.frames.getLast().stack.add(value);
                 }
-            } catch (OpaqueBranch branch) {
+            } catch (OpaqueBranch | SwitchBranches | InstructionExit branch) {
                 throw Unsupported.INSTANCE;
             }
         }
@@ -2076,7 +2396,8 @@ final class LootModifierCompiler {
     }
 
     private List<?> inspectCollection(Collection<?> values) {
-        return inputs.collection(values, MAX_INSTRUCTIONS).orElseThrow(() -> Unsupported.INSTANCE);
+        work.spendCollection(values.size());
+        return inputs.collection(values, MAX_ANALYSIS_WORK).orElseThrow(() -> Unsupported.INSTANCE);
     }
 
     private Object conditionCall(MethodInsnNode call, Object receiver, Object[] args)
@@ -2196,7 +2517,11 @@ final class LootModifierCompiler {
         Frame frame = predicate.frames.getLast();
         int remaining = MAX_INSTRUCTIONS;
         for (var instruction = frame.next; instruction != null && remaining-- > 0; instruction = instruction.getNext()) {
-            if (instruction instanceof JumpInsnNode || instruction instanceof InvokeDynamicInsnNode) throw Unsupported.INSTANCE;
+            if (instruction instanceof JumpInsnNode || instruction instanceof InvokeDynamicInsnNode
+                    || instruction instanceof TableSwitchInsnNode || instruction instanceof LookupSwitchInsnNode
+                    || instruction.getOpcode() == Opcodes.IDIV || instruction.getOpcode() == Opcodes.IREM
+                    || instruction.getOpcode() == Opcodes.PUTFIELD || instruction.getOpcode() == Opcodes.PUTSTATIC)
+                throw Unsupported.INSTANCE;
             if (instruction instanceof MethodInsnNode call && !(call.owner.equals(ITEM_STACK)
                     && call.name.equals("is") && call.desc.equals("(" + Type.getDescriptor(Item.class) + ")Z"))) {
                 throw Unsupported.INSTANCE;
@@ -2393,6 +2718,7 @@ final class LootModifierCompiler {
     private record BlockValue(WorldBlock block, Property<?> property) {}
     private record RandomDraw(int index, long steps) {}
     private record RandomRange(long start, long end) {}
+    private record SwitchRegion(LabelNode target, RandomRange ranks) {}
     private record ScaledDraw(RandomDraw draw, double scale, List<Double> weights) {
         long firstRank(double threshold, boolean includeEqual) {
             long first = 0;
@@ -2444,7 +2770,9 @@ final class LootModifierCompiler {
     private record ValueStream(@Nullable Collection<?> source, List<?> values) {}
     private record DoubleValues(double[] values) {}
     private record DefaultStack(Item item) {}
-    private record DeferredIndex(int randomIndex, int bound) {}
+    private record DeferredIndex(int randomIndex, int bound) {
+        RandomDraw draw() { return new RandomDraw(randomIndex, bound); }
+    }
     private record IndexedItem(IndexedDraw draw) {}
     private record IndexedStack(IndexedDraw draw) {}
     private record StreamKey(ListKey list) {}
@@ -2464,8 +2792,11 @@ final class LootModifierCompiler {
     }
     private record ListKey(Object identity, boolean keepsInput, List<Object> items, List<Integer> draws,
                            @Nullable Item removedItem, boolean unknownItems, boolean observed) {}
-    private record FrameKey(@Nullable AbstractInsnNode instruction, List<Object> locals, List<Object> stack, Set<Loop> loops) {}
+    private record FieldAddress(Field member, IdentityValue receiver) {}
+    private record FrameKey(@Nullable AbstractInsnNode instruction, List<Object> locals, List<Object> stack, Set<Loop> loops,
+                            Map<LabelNode, List<Object>> loopInputs) {}
     private record StateKey(List<FrameKey> frames, Decisions decisions, int randomDraws, List<Draw> draws, Set<IdentityValue> escaped,
+                            Map<FieldAddress, Object> fields, Set<Field> unknownFields,
                             List<LootItemCondition> conditions, boolean opaqueTrigger, boolean opaqueRandom) {}
     private record Region(Decisions decisions, List<LootItemCondition> gates) {}
     private record RegionPath(Region region, @Nullable Path path, boolean incomplete, boolean opaque) {}
@@ -2481,6 +2812,7 @@ final class LootModifierCompiler {
         private int instructions = MAX_ANALYSIS_WORK;
         private int tableWork = MAX_ANALYSIS_WORK;
         private int worldWork = MAX_ANALYSIS_WORK;
+        private long weightWork = MAX_WEIGHT_RANK_WORK;
         private @Nullable TableIds tableDomain;
         private final Map<TextMatch, Map<String, Boolean>> tableMatches = new LinkedHashMap<>();
         private final Map<TableSplit, TablePartition> tablePartitions = new LinkedHashMap<>();
@@ -2505,10 +2837,20 @@ final class LootModifierCompiler {
             worldWork -= amount;
             if (worldWork < 0) throw Unsupported.INSTANCE;
         }
+
+        void spendWeight(long amount) {
+            weightWork -= amount;
+            if (weightWork < 0) throw new InstructionExit("weighted rank budget", false, false);
+        }
+
+        void spendCollection(int size) {
+            instructions -= size;
+            if (instructions < 0) throw new InstructionExit("collection work budget", false, false);
+        }
     }
 
     private static final class Analysis {
-        private final List<RegionPath> finished = new ArrayList<>();
+        private final Set<RegionPath> finished = new LinkedHashSet<>();
         private final List<Arm> arms = new ArrayList<>();
 
         Partition partition() {
@@ -2516,7 +2858,8 @@ final class LootModifierCompiler {
                 var region = terminal.region();
                 var decisions = region.decisions();
                 return new Terminal(decisions.inputs(), decisions.parameters(), decisions.tables(), region.gates(),
-                        spans(region), terminal.path() == null, terminal.incomplete() || terminal.opaque());
+                        spans(region), terminal.path() == null,
+                        terminal.incomplete() || terminal.opaque() || decisions.rawEmpty() != null);
             }).toList();
             return new Partition(terminals, arms,
                     !terminals.isEmpty() && terminals.stream().noneMatch(Terminal::incomplete));
@@ -2532,18 +2875,21 @@ final class LootModifierCompiler {
             result.add(path);
             arms.add(new Arm(path, spans(region)));
         }
-        private @Nullable String diagnostic;
+        private final Set<Diagnostic> diagnostics = new LinkedHashSet<>();
         private double conditionChance;
         private boolean converged;
 
-        void incomplete(LootModifierCompiler compiler, String cause) {
-            if (diagnostic == null) diagnostic = cause;
+        void incomplete(LootModifierCompiler compiler, String cause, @Nullable AbstractInsnNode instruction) {
+            Frame frame = compiler.frames.getLast();
+            var location = frame.owner.getName() + "." + frame.method.name
+                    + (instruction == null ? "" : "#" + frame.method.instructions.indexOf(instruction));
+            diagnostics.add(new Diagnostic("bytecode", cause, location, compiler.decisions.tables()));
             if (compiler.mode == AnalysisMode.MODIFIER) finished.add(new RegionPath(compiler.region(), compiler.residual(), true, compiler.opaqueTrigger));
         }
 
         void complete(LootModifierCompiler compiler, @Nullable Object value) {
             if (compiler.mode == AnalysisMode.CONDITION) {
-                if (compiler.opaqueTrigger) incomplete(compiler, "opaque condition");
+                if (compiler.opaqueTrigger) incomplete(compiler, "opaque condition", null);
                 else if (truth(value)) conditionChance += compiler.decisions.chance();
                 return;
             }
@@ -2569,7 +2915,7 @@ final class LootModifierCompiler {
                 var wheel = entry.getKey();
                 var draw = wheel.draw();
                 var terminals = entry.getValue();
-                if (terminals.size() < 2 || terminals.size() > MAX_WEIGHTED_CHOICES) continue;
+                if (terminals.size() < 2) continue;
                 terminals.sort(Comparator.comparingLong(terminal -> terminal.region().decisions().random().get(draw).start()));
                 var choices = new ArrayList<WeightedChoice>();
                 long end = 0;
@@ -2678,12 +3024,14 @@ final class LootModifierCompiler {
         private final MethodNode method;
         private final Object[] locals;
         private final ArrayList<Object> stack;
+        private final Set<AbstractInsnNode> protectedInstructions;
         private @Nullable AbstractInsnNode next;
         private final Set<Loop> opaqueLoops = new HashSet<>();
         private final Map<LabelNode, Object[]> loopHeadLocals = new IdentityHashMap<>();
 
         Frame(Class<?> owner, MethodNode method, Object[] arguments) {
-            this(owner, method, new Object[method.maxLocals], new ArrayList<>(method.maxStack), method.instructions.getFirst());
+            this(owner, method, new Object[method.maxLocals], new ArrayList<>(method.maxStack),
+                    method.instructions.getFirst(), exceptionRegion(method));
             int slot = 0;
             int argument = 0;
             if ((method.access & Opcodes.ACC_STATIC) == 0) locals[slot++] = arguments[argument++];
@@ -2693,18 +3041,37 @@ final class LootModifierCompiler {
             }
         }
 
-        private Frame(Class<?> owner, MethodNode method, Object[] locals, ArrayList<Object> stack, @Nullable AbstractInsnNode next) {
+        private Frame(Class<?> owner, MethodNode method, Object[] locals, ArrayList<Object> stack,
+                      @Nullable AbstractInsnNode next, Set<AbstractInsnNode> protectedInstructions) {
             this.owner = owner;
             this.method = method;
             this.locals = locals;
             this.stack = stack;
             this.next = next;
+            this.protectedInstructions = protectedInstructions;
+        }
+
+        private static Set<AbstractInsnNode> exceptionRegion(MethodNode method) {
+            if (method.tryCatchBlocks.isEmpty()) return Set.of();
+            var protectedInstructions = new HashSet<AbstractInsnNode>();
+            for (var handler : method.tryCatchBlocks) {
+                for (var instruction = handler.start.getNext(); instruction != handler.end; instruction = instruction.getNext())
+                    protectedInstructions.add(instruction);
+            }
+            return protectedInstructions;
+        }
+
+        void catchException(LabelNode handler) {
+            next = handler;
+            stack.clear();
+            stack.add(UnknownValue.FRESH);
         }
 
         Frame copy(IdentityHashMap<Object, Object> copies) {
             ArrayList<Object> copied = new ArrayList<>(stack.size());
             for (var value : stack) copied.add(copyValue(value, copies));
-            var frame = new Frame(owner, method, Arrays.stream(locals).map(value -> copyValue(value, copies)).toArray(), copied, next);
+            var frame = new Frame(owner, method, Arrays.stream(locals).map(value -> copyValue(value, copies)).toArray(),
+                    copied, next, protectedInstructions);
             frame.opaqueLoops.addAll(opaqueLoops);
             loopHeadLocals.forEach((head, saved) -> frame.loopHeadLocals.put(head,
                     Arrays.stream(saved).map(value -> copyValue(value, copies)).toArray()));
@@ -2805,6 +3172,26 @@ final class LootModifierCompiler {
         OpaqueBranch(LabelNode target) {
             super(null, null, false, false);
             this.target = target;
+        }
+    }
+
+    private static final class SwitchBranches extends RuntimeException {
+        private final List<LabelNode> targets;
+
+        SwitchBranches(List<LabelNode> targets) {
+            super(null, null, false, false);
+            this.targets = targets;
+        }
+    }
+
+    private static final class InstructionExit extends RuntimeException {
+        private final boolean mayContinue;
+        private final boolean arithmetic;
+
+        InstructionExit(String reason, boolean mayContinue, boolean arithmetic) {
+            super(reason, null, false, false);
+            this.mayContinue = mayContinue;
+            this.arithmetic = arithmetic;
         }
     }
 

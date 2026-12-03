@@ -20,17 +20,23 @@ final class WeightedChoices extends LootModifier {
     static final MapCodec<WeightedChoices> CODEC = RecordCodecBuilder.mapCodec(instance -> codecStart(instance)
             .and(Codec.BOOL.fieldOf("stream").forGetter(rule -> rule.stream))
             .and(ResourceLocation.CODEC.listOf().fieldOf("tables").forGetter(rule -> rule.tables))
+            .and(Codec.INT.optionalFieldOf("copies", 1).forGetter(rule -> rule.copies))
             .apply(instance, WeightedChoices::new));
 
     private final boolean stream;
     private final List<ResourceLocation> tables;
-    private final List<Reward> rewards = List.of(
-            new Reward(Items.APPLE, 1), new Reward(Items.APPLE, 1), new Reward(Items.EMERALD, 2));
+    private final int copies;
+    private final List<Reward> rewards;
 
-    private WeightedChoices(LootItemCondition[] conditions, boolean stream, List<ResourceLocation> tables) {
+    private WeightedChoices(LootItemCondition[] conditions, boolean stream, List<ResourceLocation> tables, int copies) {
         super(conditions);
         this.stream = stream;
         this.tables = List.copyOf(tables);
+        this.copies = copies;
+        var entries = new ArrayList<Reward>();
+        for (int index = 0; index < copies * 2; index++) entries.add(new Reward(Items.APPLE, 1));
+        entries.add(new Reward(Items.EMERALD, copies * 2));
+        this.rewards = entries;
     }
 
     @Override

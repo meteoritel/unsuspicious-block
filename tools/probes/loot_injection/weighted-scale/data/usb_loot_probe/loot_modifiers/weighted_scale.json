@@ -1,0 +1,7 @@
+{
+  "type": "usb_loot_probe:weighted_choices",
+  "conditions": [],
+  "stream": true,
+  "tables": ["usb_loot_probe:archaeology/weighted_scale"],
+  "copies": 271
+}

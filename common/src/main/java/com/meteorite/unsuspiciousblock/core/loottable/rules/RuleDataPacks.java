@@ -9,6 +9,7 @@ import net.minecraft.server.packs.resources.ResourceManager;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.function.Function;
@@ -16,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.BiConsumer;
 
 /** 从同一资源代次选取每个声明目标的完整配置。 */
 public final class RuleDataPacks {
@@ -27,19 +29,28 @@ public final class RuleDataPacks {
     public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, String targetField,
                                                     boolean usePriority, Set<Integer> versions,
                                                     BiFunction<ResourceLocation, JsonObject, T> parser) {
-        return load(manager, directory, usePriority, versions, json -> List.of(target(json, targetField)), parser);
+        return load(manager, directory, targetField, usePriority, versions, parser, (target, reason) -> {});
+    }
+
+    /** 将最终生效的声明冲突交给指定的诊断接收方。 */
+    public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, String targetField,
+                                                    boolean usePriority, Set<Integer> versions,
+                                                    BiFunction<ResourceLocation, JsonObject, T> parser,
+                                                    BiConsumer<ResourceLocation, String> diagnostics) {
+        return load(manager, directory, usePriority, versions, json -> List.of(target(json, targetField)), parser, diagnostics);
     }
 
     /** 按表展开声明目标并以数据包优先级选取完整记录。 */
     public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory,
                                                     Set<Integer> versions, Function<JsonObject, List<ResourceLocation>> targets,
                                                     BiFunction<ResourceLocation, JsonObject, T> parser) {
-        return load(manager, directory, false, versions, targets, parser);
+        return load(manager, directory, false, versions, targets, parser, (target, reason) -> {});
     }
 
     private static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, boolean usePriority,
                                                      Set<Integer> versions, Function<JsonObject, List<ResourceLocation>> targets,
-                                                     BiFunction<ResourceLocation, JsonObject, T> parser) {
+                                                     BiFunction<ResourceLocation, JsonObject, T> parser,
+                                                     BiConsumer<ResourceLocation, String> diagnostics) {
         var packs = manager.listPacks().map(PackResources::packId).toList();
         Map<ResourceLocation, Selection<T>> selected = new HashMap<>();
         var resources = manager.listResources(Constants.MOD_ID + "/" + directory, id -> id.getPath().endsWith(".json"));
@@ -65,20 +76,26 @@ public final class RuleDataPacks {
             } catch (IOException | RuntimeException failure) {
                 Constants.LOG.warn("{}Failed to read declaration {}: {}", Constants.LOG_TAG, id, failure.getMessage());
             }
-            var next = new Selection<>(packs.indexOf(resource.sourcePackId()), priority, value, id);
+            var next = new Selection<>(packs.indexOf(resource.sourcePackId()), priority, value, List.of(id));
             for (var target : targetIds) {
                 selected.merge(target, next, (previous, candidate) -> {
                     int comparison = Integer.compare(previous.pack(), candidate.pack());
                     if (comparison == 0) comparison = Integer.compare(previous.priority(), candidate.priority());
                     if (comparison != 0) return comparison > 0 ? previous : candidate;
-                    Constants.LOG.warn("{}Conflicting declarations for {}: {} and {}", Constants.LOG_TAG, target, previous.file(), id);
-                    return new Selection<>(candidate.pack(), candidate.priority(), null, id);
+                    var files = new ArrayList<>(previous.files());
+                    files.add(id);
+                    return new Selection<>(candidate.pack(), candidate.priority(), null, List.copyOf(files));
                 });
             }
         }
         Map<ResourceLocation, T> result = new LinkedHashMap<>();
         selected.forEach((id, entry) -> {
             if (entry.value() != null) result.put(id, entry.value());
+            if (entry.files().size() > 1) {
+                String reason = "conflicting declarations " + entry.files();
+                Constants.LOG.warn("{}{} for {}", Constants.LOG_TAG, reason, id);
+                diagnostics.accept(id, reason);
+            }
         });
         return Map.copyOf(result);
     }
@@ -91,5 +108,5 @@ public final class RuleDataPacks {
         return ResourceLocation.parse(key.getAsString());
     }
 
-    private record Selection<T>(int pack, int priority, T value, ResourceLocation file) {}
+    private record Selection<T>(int pack, int priority, T value, List<ResourceLocation> files) {}
 }

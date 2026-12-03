@@ -50,6 +50,9 @@ def compare(name, expected, actual_hits):
 def measure(case, table, assumptions, record, excluded=()):
     record['request'] = case.action('server', expression('lootFrequencyInput', table, assumptions, excluded, True))
     record['requestAction'] = case.last_action
+    outcome = record['request'].get('outcome')
+    if outcome not in (None, 'QUEUED', 'CACHE_HIT'):
+        raise AssertionError(f'{table} 场景请求失败: {outcome}')
     record['measured'] = wait_for(
         lambda: case.server.evaluate(expression('lootFrequencyInput', table, assumptions, excluded, False)), bool, timeout=100)
     return record['measured']
@@ -107,9 +110,11 @@ def observe(case, table, spec, record):
         scope = record['excluded'] = {}
         filtered = measure(case, table, assumptions, scope, excluded)
         for source in excluded:
-            group = filtered['groups'][source]
-            if group['kind'] != 'Exact' or group['value'] != 0:
-                raise AssertionError(f'停用 {source} 后该组应从计算中排除，实际 {group}')
+            members = [item for item in targets if item.startswith(source + ':')]
+            checks = [filtered['groups'][source]] if source in filtered['groups'] else [
+                filtered['items'][item] for item in members if item in filtered['items']]
+            if not checks or any(value['kind'] not in ('Exact', 'Excluded') or value['value'] > 0 for value in checks):
+                raise AssertionError(f'停用 {source} 后该来源应从计算中排除，实际 {checks}')
         scope['actualHits'] = draw_counts(control, table, position['origin'], True, targets, spec['seed'])
         if scope['actualHits'] != hits:
             raise AssertionError(f'{table} 切换笔记计算口径后改变了实际掉落')

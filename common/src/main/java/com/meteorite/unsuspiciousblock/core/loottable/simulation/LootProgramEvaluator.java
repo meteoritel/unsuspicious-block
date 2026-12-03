@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Ro
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.Bounds.IntervalProof;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Origin;
@@ -131,7 +132,8 @@ final class LootProgramEvaluator {
                 continue;
             }
             var paths = modifier.paths().stream().filter(path -> !omitted.contains(path)).toList();
-            if (!paths.isEmpty()) retained.add(new LootProgram.Modifier(modifier.id(), paths, modifier.disjoint(), modifier.outer()));
+            if (!paths.isEmpty()) retained.add(new LootProgram.Modifier(modifier.id(), paths, modifier.disjoint(),
+                    modifier.outer(), modifier.unchangedMass()));
         }
         return new LootProgram(program.root(), retained);
     }
@@ -162,15 +164,15 @@ final class LootProgramEvaluator {
 
     private Vector modify(Vector before, LootProgram.Modifier modifier) {
         var paths = modifier.paths();
-        if (paths.size() == 1) {
+        if (paths.size() == 1 && modifier.unchangedMass() == 0) {
             var path = paths.getFirst();
             Gate gate = selectedGate(before, path);
             if (gate.chance() == 0) return before;
             considerForReference(path, gate.and(modifier.outer()));
             return apply(before, path, gate);
         }
-        Vector proved = Vector.ZERO;
-        double residualMass = 1;
+        Vector proved = before.scale(modifier.unchangedMass());
+        double residualMass = 1 - modifier.unchangedMass();
         var unresolved = new ArrayList<LootProgram.Effect>();
         for (var path : paths) {
             if (!modifier.disjoint() || !path.tests().isEmpty() || !path.gate().known()) {
@@ -816,7 +818,8 @@ final class LootProgramEvaluator {
             if (lower == upper || lower > 0 && LootProbabilityMath.nearlyEqual(lower, upper)) {
                 return new Probability.Exact(LootProbabilityMath.clamp((lower + upper) * 0.5));
             }
-            if (actual.numericInterval(all) && actual.proof() != IntervalProof.REMOVAL) {
+            if (actual.numericInterval(all)
+                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT)) {
                 return new Probability.Interval(lower, upper, actual.intervalReason());
             }
             if (!restored.isEmpty() && !event.persistent()) {
@@ -926,140 +929,6 @@ final class LootProgramEvaluator {
 
         Mass() { this(0, new Sum()); }
         Mass(double chance, Sum hits) { this.chance = chance; this.hits = hits; }
-    }
-
-    private enum IntervalProof { NONE, CONDITION, ENVIRONMENT, REMOVAL }
-
-    record Bounds(double lower, double upper, UnknownReason reason, IntervalProof proof) {
-        static final Bounds ZERO = new Bounds(0, 0, null);
-        static final Bounds ONE = new Bounds(1, 1, null);
-
-        Bounds(double lower, double upper, UnknownReason reason) {
-            this(lower, upper, reason, IntervalProof.NONE);
-        }
-
-        static Bounds unknown(UnknownReason reason) { return new Bounds(0, 1, reason); }
-
-        Bounds {
-            if (lower == upper || lower > 0 && LootProbabilityMath.nearlyEqual(lower, upper)) {
-                double exact = lower == upper ? lower : LootProbabilityMath.clamp((lower + upper) * 0.5);
-                lower = exact;
-                upper = exact;
-                reason = null;
-                proof = IntervalProof.NONE;
-            }
-        }
-
-        private UnknownReason cause(Bounds other) {
-            return UnknownReason.limitingCause(reason, other.reason);
-        }
-
-        private IntervalProof mergeProof(Bounds other) {
-            if (lower == upper) return other.proof;
-            if (other.lower == other.upper) return proof;
-            if (proof == IntervalProof.NONE || other.proof == IntervalProof.NONE) return IntervalProof.NONE;
-            if (proof == IntervalProof.REMOVAL || other.proof == IntervalProof.REMOVAL) return IntervalProof.REMOVAL;
-            return proof == other.proof ? proof : IntervalProof.ENVIRONMENT;
-        }
-
-        boolean numericInterval(boolean all) {
-            return upper > lower && (lower > 0 || upper < 1)
-                    && (proof == IntervalProof.CONDITION
-                    || proof == IntervalProof.ENVIRONMENT
-                    || all && proof != IntervalProof.NONE);
-        }
-
-        UnknownReason intervalReason() {
-            return proof == IntervalProof.ENVIRONMENT ? UnknownReason.ENVIRONMENT_RANGE : reason;
-        }
-
-        boolean needsReference() { return lower < upper && proof != IntervalProof.CONDITION; }
-
-        Bounds scale(double value) {
-            return value == 0 ? ZERO : new Bounds(lower * value, upper * value, reason, proof);
-        }
-
-        Bounds divide(double value) {
-            return new Bounds(lower / value, upper / value, reason, proof);
-        }
-
-        Bounds plus(Bounds other) {
-            return new Bounds(lower + other.lower, upper + other.upper, cause(other), mergeProof(other));
-        }
-
-        Bounds union(Bounds other) {
-            return new Bounds(LootProbabilityMath.union(lower, other.lower), LootProbabilityMath.union(upper, other.upper),
-                    cause(other), mergeProof(other));
-        }
-
-        Bounds conservativeUnion(Bounds other) {
-            if (upper == 0) return other;
-            if (other.upper == 0) return this;
-            return new Bounds(Math.max(lower, other.lower), Math.min(1, upper + other.upper), cause(other));
-        }
-
-        Bounds repeat(Map<Integer, Double> rolls) {
-            double low = 0;
-            double high = 0;
-            for (var count : rolls.entrySet()) {
-                low += count.getValue() * LootProbabilityMath.repeat(LootProbabilityMath.clamp(lower), count.getKey());
-                high += count.getValue() * LootProbabilityMath.repeat(LootProbabilityMath.clamp(upper), count.getKey());
-            }
-            return new Bounds(low, high, reason, proof);
-        }
-
-        Bounds envelope(Bounds other, UnknownReason cause) {
-            return new Bounds(Math.min(lower, other.lower), Math.max(upper, other.upper),
-                    UnknownReason.limitingCause(cause, cause(other)));
-        }
-
-        Bounds acrossCondition(Bounds other) {
-            if (equals(other)) return this;
-            var coverage = lower == upper && other.lower == other.upper ? IntervalProof.CONDITION : mergeProof(other);
-            return new Bounds(Math.min(lower, other.lower), Math.max(upper, other.upper),
-                    UnknownReason.limitingCause(cause(other), UnknownReason.BOUNDED_TRIGGER), coverage);
-        }
-
-        Bounds across(Bounds other) {
-            if (equals(other)) return this;
-            double low = Math.min(lower, other.lower);
-            double high = Math.max(upper, other.upper);
-            var proof = mergeProof(other);
-            boolean differentBounds = lower != other.lower || upper != other.upper;
-            boolean bothExact = lower == upper && other.lower == other.upper;
-            if (differentBounds && proof != IntervalProof.REMOVAL && (bothExact || proof != IntervalProof.NONE)) {
-                proof = IntervalProof.ENVIRONMENT;
-            }
-            return new Bounds(low, high, UnknownReason.limitingCause(cause(other), UnknownReason.ENVIRONMENT_RANGE), proof);
-        }
-
-        Bounds multiply(Gate gate) {
-            if (gate.known()) return scale(gate.chance());
-            return new Bounds(lower * gate.lower(), upper * gate.chance(), cause(new Bounds(
-                    gate.lower(), gate.chance(), gate.reason())), withCondition());
-        }
-
-        Bounds mix(Bounds after, Gate gate) {
-            double low = Math.min(mix(lower, after.lower, gate.lower()), mix(lower, after.lower, gate.chance()));
-            double high = Math.max(mix(upper, after.upper, gate.lower()), mix(upper, after.upper, gate.chance()));
-            var proof = mergeProof(after);
-            if (lower == upper && after.lower == after.upper) proof = IntervalProof.CONDITION;
-            return new Bounds(low, high, UnknownReason.limitingCause(cause(after), gate.reason()), proof);
-        }
-
-        private IntervalProof withCondition() {
-            return lower == upper ? IntervalProof.CONDITION : proof;
-        }
-
-        private static double mix(double before, double after, double chance) {
-            return before == after ? before : before + (after - before) * chance;
-        }
-
-        Bounds possible(UnknownReason cause) { return upper == 0 ? ZERO : unknown(cause); }
-        Bounds gateUnknown(double chance, UnknownReason cause) {
-            return upper == 0 ? ZERO : new Bounds(0, Math.min(upper, chance),
-                    UnknownReason.limitingCause(cause, reason));
-        }
     }
 
     private record Vector(Map<Event, Bounds> events, Bounds items, Bounds children) {

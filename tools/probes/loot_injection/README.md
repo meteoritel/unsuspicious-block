@@ -24,6 +24,7 @@ python tools/probes/run.py loot-injection --background --fixture `
 | `random-paths.json` | `--fixture` | 共享与独立随机门槛、局部未知及后置追加、参数缺席与角色、表范围、辅助方法内固定种子选择、真实 `/loot` 与概率卡片 |
 | `deepening.json` | `--fixture --rebuild-tables` | 栈别名与复制、继承辅助方法、重复子表调用、声明余集、字段漂移和生效集合原地更新 |
 | `collection-weights.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/collection-weights` | 循环与 Stream 表筛选、同物品权重合计、原地权重变更与缓存失效、开放候选的生效范围及真实掉落 |
+| `weighted-scale.json` | `--fixture --datapack tools/probes/loot_injection/weighted-scale` | 大规模权重累计、字段写后读、两种多路分支和无动作概率。比对原生开奖频数、独立手算值及配置刷新 |
 | `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知追加、触发上界、世界条件替换的参考值及真实掉落、未知来源组的首格与下钻 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 世界条件后的表范围与可空参数、未知列表变换、固定种子真实掉落 |
 | `glm-fallback.json` | `--fixture --datapack tools/probes/loot_injection/glm-fallback --include-table usb_loot_probe:chests/glm_fallback` | 同一张表的通用解析、数据包条件、抽样和未知。对照真实开箱、批量开奖及笔记首屏 |
@@ -40,7 +41,9 @@ python tools/probes/run.py loot-injection --background --fixture `
 
 断言 JSON 用 `tables` 声明待观察的表及预期字段。每个表会校验调用位点身份唯一且带有位置。`audit` 声明规则 ID 和实现类型供探针定位。`orderedTables` 可按 Loader 活跃顺序选用事先编写的对照结果。`draws` 通过 loot API 按固定种子获取返回列表，`worldDraws` 经 mcfunction 执行服务端 `/loot` 并读取真实掉落实体。`configuration` 可替换隔离配置或更新夹具实例的集合，对照下一代次的规则、概率和缓存摘要。`client` 启用客户端观察。`search` 定位考古页并截图，`gridSources` 核对活动网格上以 0 为起点的实际格位，以及点击来源组能否进入成员页。
 
-`frequency` 在服务端布置箱子并通过原生箱子展开核对宿主接线。玩家在安全位置等待布景和群系定位，再进入已确认的采样落点。用独立种子调用游戏抽取接口，按每轮最终列表统计物品和来源组是否出现。比较发布值与实测频率，并在同一场景核对客户端卡片的概率类型和物品签名。可以重载隔离数据包，对照变化后的表摘要和实际掉落。
+`drawSamples` 用固定种子序列调用原生抽取，并按完整最终掉落列表计数。断言输入给出每种列表的允许频数，配置变更条目也可带这项检查。
+
+`frequency` 在服务端布置箱子并通过原生箱子展开核对宿主接线。玩家在安全位置等待布景和群系定位，再进入已确认的采样落点。用独立种子调用游戏抽取接口，按每轮最终列表统计物品和来源组是否出现。比较发布值与实测频率。同一张表写入 `client` 时还会检查客户端卡片。仅核对宿主和服务端概率时填写空的 `client` 对象以启动开箱玩家。可以重载隔离数据包，对照变化后的表摘要和实际掉落。
 
 同输入对照时，`--record-draws` 采集观察表的固定种子掉落，`--probability-cache` 将旧缓存复制到隔离世界，`--rebuild-tables` 分别检查数据包重载和手动目录重建后的表断言。结果包含各表的目录哈希及代次。
 

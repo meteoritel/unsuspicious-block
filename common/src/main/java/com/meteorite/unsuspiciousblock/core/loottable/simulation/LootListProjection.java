@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramEvaluator.Bounds;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;

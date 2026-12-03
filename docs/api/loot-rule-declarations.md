@@ -121,7 +121,7 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ### 补充开放候选
 
-候选记录补充修改器仍可能产生未知物品的路径。它们沿用活跃规则的作用范围和概率证据。重叠记录可汇入同一目录条目，各自的获取条件可查。已证明无效果或拥有封闭产物名单的路径沿用已知结果。 [内置 Relics 声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_relic_loot.json)
+候选记录补充产物名单仍开放的路径，包括列表操作已确定且仅识别到部分可能物品的路径。候选沿用活跃规则的作用范围和概率证据。重叠记录可汇入同一目录条目，各自的获取条件可查。已证明无效果或拥有封闭产物名单的路径沿用已知结果。 [内置 Relics 声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_relic_loot.json)
 
 ```json
 {

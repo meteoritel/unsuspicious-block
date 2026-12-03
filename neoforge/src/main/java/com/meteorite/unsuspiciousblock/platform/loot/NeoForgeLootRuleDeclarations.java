@@ -62,6 +62,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -83,36 +84,46 @@ final class NeoForgeLootRuleDeclarations {
     private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
     private final MinecraftServer server;
     private final Map<ResourceLocation, Patch> patches;
+    private final Set<ResourceLocation> lootTables;
     private final Map<ResourceLocation, List<Candidate>> candidateBindings = new HashMap<>();
+    private final Map<ResourceLocation, String> conflicts = new HashMap<>();
 
     NeoForgeLootRuleDeclarations(MinecraftServer server) {
         this.server = server;
+        this.lootTables = Set.copyOf(server.reloadableRegistries().getKeys(Registries.LOOT_TABLE));
         this.patches = RuleDataPacks.load(server.getResourceManager(), "loot_modifier_rules",
-                "target_modifier", true, Set.of(1, 2, 3, QUANTIFIED_SCHEMA), NeoForgeLootRuleDeclarations::parse);
+                "target_modifier", true, Set.of(1, 2, 3, QUANTIFIED_SCHEMA), NeoForgeLootRuleDeclarations::parse,
+                conflicts::put);
     }
 
     LootModifierRule complete(LootModifierRule compiled, IGlobalLootModifier modifier) {
         ResourceLocation id = compiled.id();
         Patch patch = patches.get(id);
-        if (patch == null) return compiled;
-        if (patch.version() != null && !ModList.get().getModContainerById(id.getNamespace())
-                .map(container -> patch.version().equals(container.getModInfo().getVersion().toString())).orElse(false)) {
-            return compiled;
+        if (patch == null) {
+            String conflict = conflicts.get(id);
+            return conflict == null ? compiled : diagnostic(compiled, id, conflict);
         }
+        if (patch.version() != null) {
+            String version = ModList.get().getModContainerById(id.getNamespace())
+                    .map(container -> container.getModInfo().getVersion().toString()).orElse("unavailable");
+            if (!patch.version().equals(version)) return diagnostic(compiled, patch.file(),
+                    "version " + version + " does not match " + patch.version());
+        }
+        LootModifierRule completed = compiled;
         try {
             var ops = RegistryOps.create(JsonOps.INSTANCE, server.registryAccess());
             var encoded = IGlobalLootModifier.DIRECT_CODEC.encodeStart(ops, modifier).getOrThrow().getAsJsonObject();
             if (!patch.type().equals(ResourceLocation.parse(string(encoded, "type")))) {
                 throw new IllegalArgumentException("Codec type does not match the declaration");
             }
-            var completed = bindOuterConditions(compiled, patch, encoded, ops);
+            completed = bindOuterConditions(compiled, patch, encoded, ops);
             if (!patch.branches().isEmpty()) {
                 if (modifier instanceof LootModifier && modifier.getClass()
                         .getMethod("apply", ObjectArrayList.class, LootContext.class).getDeclaringClass() == LootModifier.class) {
                     var declared = bindPaths(id, patch, encoded);
                     completed = completeRegions(completed, declared, patch.descriptionsOnly(), ops);
                 } else {
-                    reportBinding(patch.file(), "branches", "Execution branches must retain the loot modifier's outer conditions");
+                    completed = diagnostic(completed, patch.file(), "execution branches require the original outer conditions");
                 }
             }
             completed = bindInlineConditions(completed, patch, ops);
@@ -122,14 +133,20 @@ final class NeoForgeLootRuleDeclarations {
             if (bound.isEmpty()) return completed;
             var candidates = new ArrayList<>(completed.candidates());
             candidates.addAll(bound);
-            return new LootModifierRule(id, completed.conditions(), completed.paths(), completed.analysis(), candidates, completed.partition());
+            return new LootModifierRule(id, completed.conditions(), completed.paths(), completed.analysis(), candidates,
+                    completed.partition(), completed.diagnostics());
         } catch (ReflectiveOperationException | RuntimeException failure) {
-            String reason = id + "|" + failure.getClass().getSimpleName() + "|" + failure.getMessage();
-            if (REPORTED.add(reason)) {
-                Constants.LOG.warn("{}Failed to bind GLM declaration {}: {}", Constants.LOG_TAG, id, failure.getMessage());
-            }
-            return compiled;
+            return diagnostic(completed, patch.file(), failure.getMessage() != null
+                    ? failure.getMessage() : failure.getClass().getSimpleName());
         }
+    }
+
+    private static LootModifierRule diagnostic(LootModifierRule rule, ResourceLocation file, String reason) {
+        reportBinding(file, rule.id().toString(), reason);
+        var diagnostics = new ArrayList<>(rule.diagnostics());
+        diagnostics.add(new LootModifierRule.Diagnostic("declaration", reason, file.toString(), List.of()));
+        return new LootModifierRule(rule.id(), rule.conditions(), rule.paths(), rule.analysis(), rule.candidates(),
+                rule.partition(), diagnostics);
     }
 
     private LootModifierRule bindOuterConditions(LootModifierRule rule, Patch patch, JsonObject encoded,
@@ -163,14 +180,14 @@ final class NeoForgeLootRuleDeclarations {
             }
         }
         return conditions.equals(rule.conditions()) ? rule : new LootModifierRule(rule.id(), conditions, rule.paths(),
-                "bytecode + declarative condition", rule.candidates(), rule.partition());
+                "bytecode + declarative condition", rule.candidates(), rule.partition(), rule.diagnostics());
     }
 
     private LootModifierRule bindInlineConditions(LootModifierRule rule, Patch patch, DynamicOps<JsonElement> ops) {
         var paths = rule.paths();
         Map<Path, Path> originals = new IdentityHashMap<>();
         paths.forEach(path -> originals.put(path, path));
-        var tables = server.reloadableRegistries().getKeys(Registries.LOOT_TABLE);
+        var tables = lootTables;
         for (var binding : patch.bindings()) {
             if (binding.conditionType() != null) continue;
             try {
@@ -210,11 +227,11 @@ final class NeoForgeLootRuleDeclarations {
                     throw new IllegalArgumentException("Condition bindings exceed the path budget");
                 paths = List.copyOf(result);
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                reportBinding(patch.file(), binding.id(), failure.getMessage());
+                rule = diagnostic(rule, patch.file(), binding.id() + ": " + failure.getMessage());
             }
         }
         return paths.equals(rule.paths()) ? rule : new LootModifierRule(rule.id(), rule.conditions(), paths,
-                "bytecode + declarative condition", rule.candidates(), retainedPartition(rule, paths, originals));
+                "bytecode + declarative condition", rule.candidates(), retainedPartition(rule, paths, originals), rule.diagnostics());
     }
 
     private static LootModifierRule.Partition retainedPartition(LootModifierRule rule, List<Path> paths,
@@ -222,11 +239,18 @@ final class NeoForgeLootRuleDeclarations {
         Map<Path, List<LootModifierRule.RandomSpan>> spans = new IdentityHashMap<>();
         rule.partition().arms().forEach(arm -> spans.put(arm.path(), arm.random()));
         var arms = new ArrayList<LootModifierRule.Arm>();
+        var retained = Collections.newSetFromMap(new IdentityHashMap<Path, Boolean>());
+        boolean covered = rule.partition().covered() && paths.size() == rule.paths().size();
         for (var path : paths) {
-            var random = spans.get(originals.get(path));
+            Path original = originals.get(path);
+            var random = spans.get(original);
             if (random != null) arms.add(new LootModifierRule.Arm(path, random));
+            covered &= original != null && retained.add(original)
+                    && path.chance() == original.chance() && path.trigger() == original.trigger()
+                    && path.tests().equals(original.tests()) && path.conditions().equals(original.conditions())
+                    && path.tables().equals(original.tables()) && path.parameters().equals(original.parameters());
         }
-        return new LootModifierRule.Partition(rule.partition().terminals(), arms, false);
+        return new LootModifierRule.Partition(rule.partition().terminals(), arms, covered);
     }
 
     private static boolean ambiguous(List<Path> paths, Path selector, Collection<ResourceLocation> tables,
@@ -302,10 +326,11 @@ final class NeoForgeLootRuleDeclarations {
 
     private LootModifierRule completeRegions(LootModifierRule compiled, List<Declaration> declarations, boolean descriptionsOnly,
                                              DynamicOps<JsonElement> ops) {
-        var tables = server.reloadableRegistries().getKeys(Registries.LOOT_TABLE);
+        var tables = lootTables;
         var result = new ArrayList<Path>();
         Map<Path, Path> originals = new IdentityHashMap<>();
-        boolean amended = false;
+        boolean limited = false;
+        int availableSplits = MAX_PATHS;
         for (var proved : compiled.paths()) {
             List<Path> remaining = List.of(proved);
             for (var declared : declarations) {
@@ -326,20 +351,26 @@ final class NeoForgeLootRuleDeclarations {
                         residual.add(region);
                         continue;
                     }
+                    if (split.size() > availableSplits) {
+                        limited = true;
+                        residual.add(region);
+                        continue;
+                    }
+                    availableSplits -= split.size();
                     residual.addAll(split);
                     var replacement = completePath(matched, declared, descriptionsOnly);
                     originals.put(replacement, proved);
                     result.add(replacement);
-                    amended = true;
                 }
                 remaining = residual;
-                if (result.size() + remaining.size() > MAX_PATHS) return compiled;
             }
             remaining.forEach(path -> originals.put(path, proved));
             result.addAll(remaining);
         }
-        return amended ? new LootModifierRule(compiled.id(), compiled.conditions(), result, "bytecode + declarative",
-                compiled.candidates(), retainedPartition(compiled, result, originals)) : compiled;
+        var completed = result.equals(compiled.paths()) ? compiled : new LootModifierRule(compiled.id(), compiled.conditions(),
+                result, "bytecode + declarative", compiled.candidates(), retainedPartition(compiled, result, originals),
+                compiled.diagnostics());
+        return limited ? diagnostic(completed, patches.get(compiled.id()).file(), "execution branch split budget") : completed;
     }
 
     private static boolean overlapsOther(LootModifierRule compiled, Path original, Path region,
@@ -420,12 +451,16 @@ final class NeoForgeLootRuleDeclarations {
     private static Path completePath(Path proved, Declaration declaration, boolean descriptionsOnly) {
         Path declared = declaration.path();
         if (declaration.quantified()) return completeQuantified(proved, declared);
-        boolean canSupplyEffect = proved.operation() == Operation.UNKNOWN && declared.operation() != Operation.UNKNOWN;
+        boolean hasOutputs = !proved.items().isEmpty() || !proved.possibleItems().isEmpty()
+                || !proved.identityItems().isEmpty() || !proved.draws().isEmpty() || !proved.indexedDraws().isEmpty()
+                || !proved.weightedDraws().isEmpty() || proved.removedItem() != null;
+        boolean canSupplyEffect = !hasOutputs && proved.operation() == Operation.UNKNOWN
+                && declared.operation() != Operation.UNKNOWN;
         boolean canSupplyItems = switch (proved.operation()) {
             case UNKNOWN_APPEND -> declared.operation() == Operation.APPEND_CANDIDATES || declared.operation() == Operation.UNKNOWN_APPEND;
             case UNKNOWN_REPLACE -> declared.operation() == Operation.REPLACE_CANDIDATES || declared.operation() == Operation.UNKNOWN_REPLACE;
             default -> false;
-        } && proved.items().isEmpty() && proved.possibleItems().isEmpty() && !declared.items().isEmpty();
+        } && !hasOutputs && !declared.items().isEmpty();
         if (!descriptionsOnly && (canSupplyEffect || canSupplyItems)) {
             double chance = Math.min(proved.chance(), declared.chance());
             Trigger trigger = chance < 1 ? Trigger.UPPER_BOUND : Trigger.WORLD_FACT;
@@ -443,10 +478,16 @@ final class NeoForgeLootRuleDeclarations {
         for (var condition : declared.notes().conditions()) {
             if (condition.semantics() instanceof ConditionSemantics.Unknown) conditions.add(condition);
         }
-        if (conditions.size() == proved.notes().conditions().size()) return proved;
+        var possibleItems = new LinkedHashSet<>(proved.possibleItems());
+        if (!descriptionsOnly && hasOutputs && proved.outputsOpen() && proved.operation() == declared.operation()) {
+            for (var item : declared.items()) possibleItems.add(BuiltInRegistries.ITEM.getKey(item.getItem()));
+        }
+        if (conditions.size() == proved.notes().conditions().size() && possibleItems.size() == proved.possibleItems().size())
+            return proved;
         return new Path(proved.tests(), proved.conditions(), proved.operation(), proved.chance(), proved.items(),
                 proved.removedItem(), proved.parameters(), proved.tables(), proved.trigger(),
-                new PathNotes(proved.notes().countsForCompletion(), conditions), proved.draws(), proved.possibleItems(), proved.identityItems(), proved.indexedDraws(), proved.weightedDraws());
+                new PathNotes(proved.notes().countsForCompletion(), conditions), proved.draws(), List.copyOf(possibleItems),
+                proved.identityItems(), proved.indexedDraws(), proved.weightedDraws());
     }
 
     private static Path completeQuantified(Path proved, Path declared) {
@@ -631,7 +672,7 @@ final class NeoForgeLootRuleDeclarations {
         if (branch.tables() instanceof PrefixTables(var prefix) && prefix.isEmpty()
                 || branch.tables() instanceof CodecTables) throw new IllegalArgumentException("A quantified branch requires an explicit loot table scope");
         if (branch.tables() instanceof ExplicitIds(var ids)
-                && !server.reloadableRegistries().getKeys(Registries.LOOT_TABLE).containsAll(ids)) {
+                && !lootTables.containsAll(ids)) {
             throw new IllegalArgumentException("Quantified branch references an unknown loot table");
         }
         double chance = fraction(raw.has("chance") ? raw.get("chance")
@@ -853,7 +894,6 @@ final class NeoForgeLootRuleDeclarations {
     }
 
     private List<Candidate> readCandidates(ResourceLocation file, JsonArray entries, DynamicOps<JsonElement> ops) {
-        var tables = Set.copyOf(server.reloadableRegistries().getKeys(Registries.LOOT_TABLE));
         var result = new ArrayList<Candidate>();
         Set<String> usedIds = new LinkedHashSet<>();
         for (int index = 0; index < entries.size(); index++) {
@@ -862,7 +902,7 @@ final class NeoForgeLootRuleDeclarations {
                 var entry = entries.get(index).getAsJsonObject();
                 name = string(entry, "id");
                 if (!KEY.matcher(name).matches() || !usedIds.add(name)) throw new IllegalArgumentException("Invalid or duplicate candidate ID");
-                result.add(bindCandidate(entry, tables, ops));
+                result.add(bindCandidate(entry, lootTables, ops));
             } catch (IllegalArgumentException | IllegalStateException failure) {
                 reportBinding(file, name, failure.getMessage());
             }
