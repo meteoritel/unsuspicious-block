@@ -30,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import static com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.updateDigest;
 
@@ -82,8 +83,11 @@ public final class LootMeasurementIdentity {
         if (preset != null) updateDigest(digest, preset.toString());
 
         Set<String> unresolved = new LinkedHashSet<>();
-        rules.fingerprint(id, condition -> dependencies.addCondition(digest, condition, unresolved))
-                .forEach(rule -> updateDigest(digest, rule));
+        Set<String> conditionDigests = new TreeSet<>();
+        var ruleFingerprints = rules.fingerprint(id,
+                condition -> conditionDigests.add(dependencies.conditionFingerprint(condition, unresolved)));
+        conditionDigests.forEach(hash -> updateDigest(digest, hash));
+        ruleFingerprints.forEach(rule -> updateDigest(digest, rule));
         var baseline = constraint.baselineInput();
         updateDigest(digest, baseline.params().toolId().toString());
         topology.children().forEach(child -> updateDigest(digest, "child:" + child));
@@ -96,13 +100,10 @@ public final class LootMeasurementIdentity {
             digest.update(dependency.hash());
             unresolved.addAll(dependency.unresolved());
         }
-        for (var rule : declarations) {
-            updateDigest(digest, rule.signature().toStoredKey() + "|" + rule.source()
-                    + "|" + rule.mode() + "|" + rule.chance() + "|" + rule.unresolved());
-            for (var condition : rule.conditions()) {
-                updateDigest(digest, ConditionIdentity.fingerprint(condition));
-            }
-        }
+        declarations.stream().map(rule -> rule.signature().toStoredKey() + "|" + rule.source()
+                        + "|" + rule.mode() + "|" + rule.chance() + "|" + rule.unresolved() + "|"
+                        + rule.conditions().stream().map(ConditionIdentity::fingerprint).sorted().toList())
+                .distinct().sorted().forEach(rule -> updateDigest(digest, rule));
         if (!unresolved.isEmpty()) {
             updateDigest(digest, resourceScope);
             Constants.LOG.debug(Constants.LOG_TAG + "Loot probability cache scoped to current resources: table={} dependencies={}",

@@ -384,9 +384,10 @@ public final class LootProbabilitySimulationWorker {
             }
             case COMMITTED, NO_WAITERS -> {
                 this.completedJobs++;
-                Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={}"
+                Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
                                 + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",
                         item.request.tableId(), item.publication, item.request.input().environment(), item.request.generation(),
+                        item.request.input().key(),
                         item.job.samples(), (finishedNanos - item.startedNanos) / 1_000_000,
                         item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
                         item.job.captureMicros(), (finishedNanos - publishStart) / 1_000);

@@ -20,6 +20,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -64,8 +65,8 @@ final class LootMeasurementDependencies {
         scan(digest, table, unresolved);
     }
 
-    void addCondition(MessageDigest digest, LootItemCondition condition, Set<String> unresolved) {
-        conditions.computeIfAbsent(condition, key -> {
+    String conditionFingerprint(LootItemCondition condition, Set<String> unresolved) {
+        var reference = conditions.computeIfAbsent(condition, key -> {
             var content = LootTableSourceSnapshot.newDigest();
             Set<String> reasons = new LinkedHashSet<>();
             var json = encode(LootItemCondition.DIRECT_CODEC, key);
@@ -75,7 +76,9 @@ final class LootMeasurementDependencies {
                 scan(content, json, reasons);
             }
             return new Digest(content.digest(), reasons);
-        }).addTo(digest, unresolved);
+        });
+        unresolved.addAll(reference.unresolved());
+        return HexFormat.of().formatHex(reference.hash());
     }
 
     private void scan(MessageDigest digest, JsonElement json, Set<String> unresolved) {

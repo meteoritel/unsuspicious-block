@@ -14,7 +14,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.condition.ToolEnchantmentC
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
@@ -218,33 +217,10 @@ final class LootProgramCompiler {
             var left = paths.get(index);
             for (int other = index + 1; other < paths.size(); other++) {
                 var right = paths.get(other);
-                if (partition.disjoint(left, right)) continue;
-                if (left.tests().stream().anyMatch(test -> right.tests().contains(
-                        new InputTest(test.item(), !test.present())))) continue;
-                if (left.tests().stream().anyMatch(InputTest::present)
-                        && right.tests().contains(new InputTest(null, false))) continue;
-                if (right.tests().stream().anyMatch(InputTest::present)
-                        && left.tests().contains(new InputTest(null, false))) continue;
-                if (left.parameters().stream().anyMatch(test -> right.parameters().contains(
-                        new ParameterTest(test.parameter(), test.type(), !test.matches())))) continue;
-                if (left.conditions().stream().anyMatch(a -> right.conditions().stream()
-                        .anyMatch(b -> oppositeWorldConditions(a, b)))) continue;
-                return false;
+                if (!rules.disjoint(partition, left, right)) return false;
             }
         }
         return true;
-    }
-
-    private boolean oppositeWorldConditions(LootItemCondition left, LootItemCondition right) {
-        boolean inverted = left instanceof InvertedLootItemCondition;
-        if (inverted == (right instanceof InvertedLootItemCondition)) return false;
-        LootItemCondition a = inverted ? ((InvertedLootItemCondition) left).term() : left;
-        LootItemCondition b = right instanceof InvertedLootItemCondition(var term) ? term : right;
-        if (!SimulationScenarioPlanner.isScenarioControlled(BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(a.getType()))) {
-            return false;
-        }
-        var identity = sources.conditionIdentity(a);
-        return identity.semantic() && identity.equals(sources.conditionIdentity(b));
     }
 
     private LootProgram.Table namedTable(ResourceLocation id, int depth) {

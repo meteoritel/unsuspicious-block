@@ -393,6 +393,12 @@ public final class LootProbabilityData extends SavedData {
         var cache = entriesFor(table);
         TableProbabilityEntry entry = cache.get(table.id());
         if (entry == null || !entry.hash().equals(table.hash())) {
+            if (table.persistent() && entry != null && entry.inputs().keySet().stream()
+                    .anyMatch(previous -> !previous.equals(table.baselineKey()))) {
+                Constants.LOG.info(Constants.LOG_TAG
+                                + "Replacing saved loot probability inputs after content change: table={} saved_hash={} new_hash={}",
+                        table.id(), entry.hash(), table.hash());
+            }
             entry = new TableProbabilityEntry(table.hash(), Map.of());
             cache.put(table.id(), entry);
         }
