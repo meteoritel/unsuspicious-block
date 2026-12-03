@@ -34,6 +34,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -41,6 +42,7 @@ import java.util.function.Supplier;
 /** 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。 */
 final class LootProbabilitySimulationJob {
     private static final int MAX_SAMPLES = 10_000;
+    private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
     private final ResourceLocation tableId;
     private final TableDefinition rawTable;
@@ -79,10 +81,14 @@ final class LootProbabilitySimulationJob {
                 } finally {
                     long sliceNanos = System.nanoTime() - sliceStart;
                     this.captureNanos += sliceNanos;
-                    if (sliceNanos >= LootProbabilitySimulationWorker.TICK_BUDGET_NANOS) {
-                        Constants.LOG.warn(Constants.LOG_TAG + "Loot rule capture reached the server tick budget: table={} environment={} capture_us={} budget_us={}",
-                                this.tableId, this.input.environment(), sliceNanos / 1_000,
-                                LootProbabilitySimulationWorker.TICK_BUDGET_NANOS / 1_000);
+                    if (sliceNanos >= CAPTURE_WARN_NANOS) {
+                        Constants.LOG.warn(Constants.LOG_TAG + "Slow loot rule capture: table={} environment={} capture_us={} warn_threshold_us={}",
+                                this.tableId, this.input.environment(), TimeUnit.NANOSECONDS.toMicros(sliceNanos),
+                                TimeUnit.NANOSECONDS.toMicros(CAPTURE_WARN_NANOS));
+                    } else if (sliceNanos >= LootProbabilitySimulationWorker.TICK_BUDGET_NANOS) {
+                        Constants.LOG.debug(Constants.LOG_TAG + "Loot rule capture reached the server tick budget: table={} environment={} capture_us={} budget_us={}",
+                                this.tableId, this.input.environment(), TimeUnit.NANOSECONDS.toMicros(sliceNanos),
+                                TimeUnit.NANOSECONDS.toMicros(LootProbabilitySimulationWorker.TICK_BUDGET_NANOS));
                     }
                 }
                 if (!ready) return false;
