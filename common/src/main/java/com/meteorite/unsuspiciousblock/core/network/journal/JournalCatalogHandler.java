@@ -31,7 +31,8 @@ public final class JournalCatalogHandler {
     }
 
     public static void handleRequestCatalog(ServerPlayer player, RequestCatalogPayload request) {
-        if (!(player instanceof ArchaeologyJournalLogSyncSessionHolder holder)) return;
+        if (!Services.NETWORK.supportsJournal(player)
+                || !(player instanceof ArchaeologyJournalLogSyncSessionHolder holder)) return;
         var session = holder.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
         if (!session.catalogTickets().advance(request.ticket())) return;
         ArchaeologyJournalServerCatalog.ensureLoaded(player.server);

@@ -12,8 +12,9 @@ import org.jetbrains.annotations.Nullable;
 /** 建立摘要基线、查看单表或结束单表查询。 */
 public record RequestJournalLogPayload(Action action, long ticket, @Nullable ResourceLocation tableId)
         implements CustomPacketPayload {
+    /** Fabric 客户端使用此通道核验日志请求与共用分片协议的连接能力。 */
     public static final Type<RequestJournalLogPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_journal_log_v6"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_journal_log_v7"));
     public static final StreamCodec<RegistryFriendlyByteBuf, RequestJournalLogPayload> STREAM_CODEC = StreamCodec.of(
             (buffer, payload) -> {
                 buffer.writeEnum(payload.action());

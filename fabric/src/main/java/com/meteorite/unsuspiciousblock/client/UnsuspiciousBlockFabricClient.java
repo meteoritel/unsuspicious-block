@@ -15,6 +15,8 @@ import com.meteorite.unsuspiciousblock.client.renderer.ModWorldRenderers;
 import com.meteorite.unsuspiciousblock.client.state.ArchaeologyJournalKeyHandler;
 import com.meteorite.unsuspiciousblock.client.ui.screen.ModMenuScreens;
 import com.meteorite.unsuspiciousblock.client.network.ClientPayloadBindings;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalLogPayload;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
@@ -22,7 +24,6 @@ import net.fabricmc.fabric.api.client.model.loading.v1.ModelLoadingPlugin;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalLogPayload;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
@@ -46,7 +47,8 @@ public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
         PurrmintPotionModels.installLookup(ModelManager::getModel);
 
         ModClientLifecycle.install(ClientPlayNetworking::send,
-                () -> ClientPlayNetworking.canSend(RequestJournalLogPayload.TYPE));
+                () -> ClientPlayNetworking.canSend(RequestJournalLogPayload.TYPE)
+                        && ClientPlayNetworking.canSend(RequestCatalogPayload.TYPE));
         BlockRenderLayerMap.INSTANCE.putBlocks(RenderType.cutout(),
                 ModBlocks.PURRMINT.get(), ModBlocks.PURRMINT_CROP.get(), ModBlocks.POTTED_PURRMINT.get());
         // 注册按键绑定
