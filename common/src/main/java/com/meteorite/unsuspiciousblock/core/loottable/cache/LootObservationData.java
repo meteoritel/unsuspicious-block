@@ -29,7 +29,7 @@ public final class LootObservationData extends SavedData {
     private static final String READS = "reads";
     private static final String QUERY = "query";
     private static final String EVIDENCE = "evidence";
-    private static final int FORMAT = 14;
+    private static final int FORMAT = 15;
     private static final int MAX_RECORDS = 4096;
     private static final int MAX_RECORD_BYTES = 96 * 1024;
     private static final int MAX_CACHE_BYTES = 16 * 1024 * 1024;

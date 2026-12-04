@@ -71,6 +71,7 @@ final class LootProgramEvaluator {
     private final BiFunction<ItemStack, Boolean, LootResultSignature> classify;
     private final Consumer<LootResultSignature> discovered;
     private final Function<Item, List<LootResultSignature>> known;
+    private final Function<LootResultSignature, ItemStack> preview;
     private final Predicate<ItemStack> enabled;
     private final CatalogTopology.View catalogView;
     private final Set<String> groups;
@@ -98,12 +99,14 @@ final class LootProgramEvaluator {
     private boolean workLimitReached;
 
     LootProgramEvaluator(BiFunction<ItemStack, Boolean, LootResultSignature> classify, Consumer<LootResultSignature> discovered,
-                         Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
+                         Function<Item, List<LootResultSignature>> known, Function<LootResultSignature, ItemStack> preview,
+                         Predicate<ItemStack> enabled,
                          CatalogTopology.View catalogView, Set<String> groups, Set<ResourceLocation> identityItems,
                          ObservationCache observations) {
         this.classify = classify;
         this.discovered = discovered;
         this.known = known;
+        this.preview = preview;
         this.enabled = enabled;
         this.catalogView = catalogView;
         this.groups = groups;
@@ -1257,7 +1260,7 @@ final class LootProgramEvaluator {
         if (group != null && groups.contains(group)) values.put(Event.projection(Query.group(group)), Bounds.ONE);
         var unresolved = Bounds.unknown(uncertainty(unknown));
         for (var candidate : known.apply(stack.getItem())) {
-            if (!LootResultMatcher.couldMatch(stack, candidate, unknown.keySet())) continue;
+            if (!LootResultMatcher.couldMatch(stack, candidate, unknown.keySet(), preview)) continue;
             String key = candidate.toStoredKey();
             rememberItem(key, stack.getItem());
             values.put(new Event(key, null, false), unresolved);
@@ -1281,7 +1284,7 @@ final class LootProgramEvaluator {
         if (identityItems.contains(itemId)) return LootResultSignature.plain(itemId);
         boolean competingExact = known.apply(stack.getItem()).stream().anyMatch(candidate ->
                 candidate.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
-                        && LootResultMatcher.couldMatch(stack, candidate, unknown.keySet()));
+                        && LootResultMatcher.couldMatch(stack, candidate, unknown.keySet(), preview));
         if (competingExact || result.type() == LootResultSignature.SignatureType.COMPONENT_EXACT) return null;
         if (unknown.containsKey(DataComponents.ENCHANTMENTS) || unknown.containsKey(DataComponents.STORED_ENCHANTMENTS)) {
             boolean enchanted = LootResultSignature.isActuallyEnchanted(stack)

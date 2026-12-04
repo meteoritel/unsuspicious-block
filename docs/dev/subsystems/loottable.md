@@ -12,7 +12,7 @@
 | 编译 | `core/loottable/analysis/`：`LootTableCompiler`、`CompiledLootTable`、`LuckSpec`、`LuckGateAnalysis`、`LuckGate`、`LootConditionHandler(s)`、`LootConditionInfo`、`ConditionSemantics`、`LootFunctionHandler(s)`、`LootFunctionInfo`、`LootFunctionDescriptions`、`LootFunctionDescribeSupport`、`LootParseUtil` |
 | 读模型与查询 | `core/loottable/catalog/`：`LootTableCatalog`（跨模块共享记录类型）、`LootOriginKind`、`Probability`、`DeclaredChance`、`LootTableProjector`、`StaticTableProjection`、`ItemDefinitionAccumulator`、`CatalogQueryIndex`、`CatalogTableDto`、`LootTablePattern`、`LootTableNames`、`LootTableTranslationStore`、`MissingTranslationKeyExporter` |
 | 签名 | `core/loottable/signature/`：`LootResultSignature`、`LootResultMatcher`、`LootResultPreviewCache`、`LootCounts`、`LootSignaturePolicy` |
-| 概率 | `LootRuleSet` 收集有序平台规则与配置，`LootProgramCompiler` 绑定场景，`LootProgramEvaluator` 计算多目标边际，`LootProgramSampler` 执行受限抽样，`LootProbabilitySimulationWorker` 排队及发布。 |
+| 概率 | `LootRuleSet` 收集有序平台规则与配置，`LootProgramCompiler` 编译实际调用与场景，`LootProgramEvaluator` 计算经过原生函数与有序列表操作的联合观测，`LootProgramSampler` 执行受限抽样，`LootProbabilitySimulationWorker` 排队及发布。 |
 | 注入 | `core/loottable/injection/`：`ArchaeologyLootInjector`、`ArchaeologyLootInjectors` |
 | 自定义条件 | `core/loottable/condition/`：`ModLootConditions`、`ToolEnchantmentCondition` |
 | 诊断 | `LootDebugMode` 控制调试表收录，求值任务记录捕获、发布及适用规则诊断 |
@@ -66,7 +66,7 @@ flowchart TD
 
 | 类 | 职责 |
 |---|---|
-| `LootTableSourceSnapshot` | 从实际注册表读取生效表并提取目录语义，供建图、编译与缓存摘要共用 |
+| `LootTableSourceSnapshot` | 从实际注册表读取生效表并提取目录语义，供建图和冻结调用计划共用 |
 | `LootTableReferenceGraph` | 直接子表、可达集、子树与强连通环（SCC） |
 | `RuntimeLootLinks` | 声明钓鱼门槛和平台引用边的目录形态 |
 | `LootRuleSet` | 将同一有序修改器链投影为目录候选、引用边与求值输入 |
@@ -169,7 +169,7 @@ classDiagram
 | Fabric | 表加载事件与刷扫替换 | 生效表与已声明的替换操作 |
 | NeoForge | Global Loot Modifier | 生效表与实际顺序的已建模修改器 |
 
-真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录按目标表导航，场景页保留各路径的条件。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
+真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录进度按表 ID 共享，场景页使用当前签发调用的宿主、路径与作用域。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
 
 NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。表匹配在已注册 ID 集合上收紧可达范围，复用匹配结果。集合读取、纯回调与浮点加权比较受解释预算约束，文本匹配另有扫描预算。对可证明物品身份的默认栈创建，记录物品 ID 并将组件物化留给真实掉落调用链。预算耗尽时保留已完成的路径，按已知守卫记录其余效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
@@ -209,7 +209,7 @@ NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换�
 - **空 `type` 等价于 `generic`**：判断 `paramSet` 时遵循原版缺省语义，避免误伤未显式写 `type` 的第三方模组表。
 - **不可用 `stack.has(ENCHANTMENTS)` 判定附魔**：工具默认携带空组件，应使用 `isActuallyEnchanted`。
 - **概率与注入门槛由服务端派生**。客户端根据冻结事实即时阅读场景分支，显示路径中的声明触发率，并用未知占位表达尚未计算的选择。
-- **共享目录由基准任务更新**。按需结果按输入写入全服共享的测量缓存，并单播给对应等待者。[测量缓存](../internals/loottable-mechanics.md#5-结果缓存与失效机制)
+- **按调用交付测量**。服务端按调用和规范输入保存当代结果，核对玩家当前进度后单播。共享目录提供静态成员和启动引用。[测量缓存](../internals/loottable-mechanics.md#5-结果缓存与失效机制)
 - **函数条件不并入物品掉落条件**：函数自身条件只决定效果是否生效，不阻塞基础物品掉落（可能改变物品身份的变换除外）。
 
 ## 10. 相关文档

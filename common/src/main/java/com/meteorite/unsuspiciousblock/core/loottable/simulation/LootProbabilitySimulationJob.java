@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.google.gson.JsonElement;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
@@ -19,6 +22,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbability
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.item.Item;
@@ -187,7 +191,9 @@ final class LootProbabilitySimulationJob {
             }
             var reads = new LootObservationInputs(level.registryAccess(), features, exclusions, candidates);
             this.observations = new LootProgramEvaluator.ObservationCache(LootObservationData.get(level).snapshot(), reads);
-            this.preparation = new Preparation(tables, rules, profile, host, plan, reads, candidates, exclusions, features);
+            var signatureOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
+            this.preparation = new Preparation(tables, rules, profile, host, plan, reads, candidates, exclusions, features,
+                    signatureOps);
         }
         var state = this.preparation;
         var regions = state.plan.regions();
@@ -216,7 +222,8 @@ final class LootProbabilitySimulationJob {
         this.computation = new FutureTask<>(() -> {
             long started = System.nanoTime();
             try {
-                return measure(frozen, gap, samplingAllowed, state.candidates, state.exclusions, state.features);
+                return measure(frozen, gap, samplingAllowed, state.candidates, state.exclusions, state.features,
+                        state.signatureOps);
             } finally {
                 evaluationNanos = System.nanoTime() - started;
             }
@@ -234,6 +241,7 @@ final class LootProbabilitySimulationJob {
         private final Map<Item, List<LootResultSignature>> candidates;
         private final LootSignaturePolicy exclusions;
         private final FeatureFlagSet features;
+        private final DynamicOps<JsonElement> signatureOps;
         private final Map<LootProgramCompiler.TableCall, LootProgram.Table> sharedTables = new LinkedHashMap<>();
         private final List<LootProgram> programs = new ArrayList<>();
         private int nextRegion;
@@ -242,7 +250,7 @@ final class LootProbabilitySimulationJob {
         private Preparation(LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
                             LootHost host, LootEnvironment.Plan plan, LootObservationInputs reads,
                             Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
-                            FeatureFlagSet features) {
+                            FeatureFlagSet features, DynamicOps<JsonElement> signatureOps) {
             this.tables = tables;
             this.rules = rules;
             this.profile = profile;
@@ -252,16 +260,19 @@ final class LootProbabilitySimulationJob {
             this.candidates = candidates;
             this.exclusions = exclusions;
             this.features = features;
+            this.signatureOps = signatureOps;
             this.complete = plan.complete();
         }
     }
 
     private Evaluation measure(List<LootProgram> programs, @Nullable UnknownReason gap, boolean samplingAllowed,
                                Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
-                               FeatureFlagSet features) {
+                               FeatureFlagSet features, DynamicOps<JsonElement> signatureOps) {
         Predicate<ItemStack> enabled = stack -> stack.isItemEnabled(features);
         Map<String, LootResultSignature> signatures = new LinkedHashMap<>();
         Map<LootResultSignature, ItemStack> previews = new HashMap<>();
+        Function<LootResultSignature, ItemStack> preview = signature ->
+                previews.computeIfAbsent(signature, key -> key.createPreviewStack(signatureOps));
         for (ItemDefinition item : rawTable.items()) {
             LootResultSignature signature = item.signature();
             signatures.put(signature.toStoredKey(), signature);
@@ -274,9 +285,8 @@ final class LootProbabilitySimulationJob {
         };
         BiFunction<ItemStack, Boolean, LootResultSignature> classify = (stack, componentsKnown) -> {
             var options = candidates.getOrDefault(stack.getItem(), List.of());
-            LootResultSignature known = LootResultMatcher.resolve(stack, options,
-                    signature -> previews.computeIfAbsent(signature, LootResultSignature::createPreviewStack));
-            var exact = LootResultSignature.componentExact(stack, exclusions);
+            LootResultSignature known = LootResultMatcher.resolve(stack, options, preview);
+            var exact = LootResultSignature.componentExact(stack, exclusions, signatureOps);
             if (componentsKnown && exact.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
                     && (known == null || known.type() != LootResultSignature.SignatureType.COMPONENT_EXACT)) return exact;
             if (known != null) return known;
@@ -291,7 +301,7 @@ final class LootProbabilitySimulationJob {
         LootProgramEvaluator.Result combined = gap == null ? null : LootProgramEvaluator.Result.unsupported(gap);
         for (var program : programs) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
-            var evaluator = new LootProgramEvaluator(classify, rememberDiscovery, item -> candidates.getOrDefault(item, List.of()),
+            var evaluator = new LootProgramEvaluator(classify, rememberDiscovery, item -> candidates.getOrDefault(item, List.of()), preview,
                     enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds(), observations);
             var region = evaluator.evaluate(program, relativeGroups);
             weightLimits += evaluator.weightLimits();
