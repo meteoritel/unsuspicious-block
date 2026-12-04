@@ -20,6 +20,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
@@ -600,7 +601,7 @@ final class ScenarioPageBuilder {
         }
         if (luck.minLuck().isPresent()) {
             double threshold = luck.minLuck().getAsDouble();
-            boolean luckOk = params.luck() >= threshold;
+            boolean luckOk = LuckGrid.reaches(params.luck(), threshold);
             String formatted = ProbabilityFormat.formatLuck(threshold);
             Component shortText = text("conditions.luck_gate_short", formatted);
             List<Component> tooltip = luckThresholdTooltip(
@@ -620,7 +621,7 @@ final class ScenarioPageBuilder {
         }
         if (luck.bonusRollsGate().isPresent()) {
             double threshold = luck.bonusRollsGate().getAsDouble();
-            boolean bonusOk = params.luck() >= threshold;
+            boolean bonusOk = LuckGrid.reaches(params.luck(), threshold);
             String formatted = ProbabilityFormat.formatLuck(threshold);
             Component shortText = text("conditions.bonus_luck_short", formatted);
             List<Component> tooltip = luckThresholdTooltip(

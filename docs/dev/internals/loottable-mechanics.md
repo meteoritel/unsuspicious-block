@@ -123,8 +123,8 @@ flowchart TD
 [`LuckGateAnalysis`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/analysis/LuckGateAnalysis.java) 基于编译期采集的 [`LuckSpec`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/analysis/LuckSpec.java) 计算每条获取路径的最小幸运门槛（独立保存在 `LootAcquisitionPath.luckGate`，不跨不同获取路径合并，但沿单条引用链经 `analyzeMergedPath` / `analyzeChain` 向上传递父级池与 `ReferenceSite` 的解锁及 `rolls == 0` 门控门槛）：
 
 1. **原版真实公式**：同时校验权重竞争 `max(floor(weight + quality * luck), 0) >= 1` 与额外抽取 `floor(bonus_rolls * luck) >= 1`。
-2. **网格对齐与回验**：代数求得候选解后向上对齐至 `0.01` 步长，并带入原版两条公式回验，必要时按 `0.01` 递增直至通过。
-3. **安全降级**：遇到负 `quality` 导致的上限约束、超界、步进超时或动态 `bonus_rolls` 时，不输出误导数值，改标为“区间受限”或“未知”。
+2. **共用幸运网格**。场景输入、门槛比较与推荐候选共用 `0.01` 网格。分析以原版浮点公式二分搜索首个满足的网格点。物品路径和子表入口按步位判定门槛，原始公式继续使用浮点值。
+3. **启用门槛与奖励抽取**。基础抽取为零时，首次奖励抽取的门槛参与路径启用判定。基础抽取为正时，奖励抽取门槛用于提示额外抽取。负 `quality` 造成的上限标记为“区间受限”，动态 `bonus_rolls` 保留为未知。
 4. **编译期采集细节**：原版缺省 `bonus_rolls` 等于常量 `0`；`group` 与 `sequence` 的子节点不参与权重竞争，其 `weight` / `quality` 按缺省值处理。
 
 ### 3.4 嵌套子表

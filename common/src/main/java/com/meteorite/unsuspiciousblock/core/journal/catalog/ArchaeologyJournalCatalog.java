@@ -3,8 +3,13 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -23,8 +28,10 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,6 +53,13 @@ public final class ArchaeologyJournalCatalog {
     static LoadResult load(long generation, ResourceAnalysis resources, HolderLookup.Provider registries,
                            LootFunctionPreviewContext previewContext, LootTrackingRules rules,
                            LootSignaturePolicy signatureExclusions) {
+        return load(generation, resources, registries, previewContext, rules, signatureExclusions, ProjectionBudget.DEFAULT);
+    }
+
+    /** 允许调用方使用同一构建入口并指定确定性工作额度。 */
+    static LoadResult load(long generation, ResourceAnalysis resources, HolderLookup.Provider registries,
+                           LootFunctionPreviewContext previewContext, LootTrackingRules rules,
+                           LootSignaturePolicy signatureExclusions, ProjectionBudget.Limits limits) {
         LootTableReferenceGraph referenceGraph = resources.graph();
         LootTableSourceSnapshot sourceSnapshot = resources.sources();
         Set<ResourceLocation> trackedRoots = new LinkedHashSet<>();
@@ -60,9 +74,9 @@ public final class ArchaeologyJournalCatalog {
 
         Set<ResourceLocation> initialClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
         List<Set<ResourceLocation>> nativeCycleComponents = referenceGraph.nativeCyclesIn(initialClosure);
-        for (Set<ResourceLocation> component : nativeCycleComponents) {
-            excluded.addAll(component);
-        }
+        Set<ResourceLocation> cycleTables = new LinkedHashSet<>();
+        nativeCycleComponents.forEach(cycleTables::addAll);
+        excluded.addAll(cycleTables);
         Set<ResourceLocation> validClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
 
         // 编译每张表的上下文无关语义，再由投影器沿 JSON 引用把它们链接成静态投影；
@@ -72,7 +86,9 @@ public final class ArchaeologyJournalCatalog {
         var compiledTables = batch.tables();
         CatalogTopology topology = CatalogTopology.build(trackedRoots, compiledTables.keySet(),
                 referenceGraph, sourceSnapshot, resources.injectionEdges());
-        LootTableProjector projector = new LootTableProjector(compiledTables, excluded, batch.failures().keySet(),
+        Map<ResourceLocation, ProjectionCoverage> inputCoverage = nativeCoverage(
+                referenceGraph, sourceSnapshot, batch, excluded, cycleTables);
+        LootTableProjector projector = new LootTableProjector(compiledTables, excluded, inputCoverage,
                 topology, registries,
                 previewContext, signatureExclusions, resources.conditionDescriptions());
 
@@ -82,10 +98,14 @@ public final class ArchaeologyJournalCatalog {
 
         LinkedHashMap<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
         Map<ResourceLocation, Set<ResourceLocation>> foldedItems = new LinkedHashMap<>();
+        var generationBudget = new ProjectionBudget(limits);
+        Map<ResourceLocation, ProjectionBudget.Table> budgets = new LinkedHashMap<>();
         Map<ResourceLocation, List<StaticTableProjection.ChildEntrance>> entrances = new LinkedHashMap<>();
         for (ResourceLocation tableId : orderedTables) {
-            StaticTableProjection projection = projector.project(tableId);
+            var budget = generationBudget.startTable();
+            StaticTableProjection projection = projector.project(tableId, budget);
             if (projection == null) continue;
+            budgets.put(tableId, budget);
             Component displayName = Component.translatableWithFallback(
                     LootTableNames.translationKey(tableId), LootTableNames.fallbackName(tableId));
             entrances.put(tableId, projection.entrances());
@@ -93,13 +113,13 @@ public final class ArchaeologyJournalCatalog {
             var children = topology.view(tableId).children();
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
                     projection.items(), EvaluationStatus.PENDING, children,
-                    children.stream().map(ChildTableProbability::pending).toList(), false, Map.of(),
+                    children.stream().map(ChildTableProbability::pending).toList(), projection.coverage(), false, Map.of(),
                     resources.rules().notices(tableId)));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
         tables.keySet().forEach(id -> declarations.put(id, resources.rules().items(id, signatureExclusions)));
         Map<ResourceLocation, ExpandedTable> expansions = DeclaredInjectionExpansion.build(
-                tables, declarations, resources.injectionsBySource(), topology, entrances, registries);
+                tables, declarations, resources.injectionsBySource(), topology, entrances, budgets, inputCoverage, excluded, registries);
         Map<ResourceLocation, TableDefinition> collected = new LinkedHashMap<>();
         expansions.forEach((id, expansion) -> collected.put(id, expansion.display()));
 
@@ -123,6 +143,49 @@ public final class ArchaeologyJournalCatalog {
         return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(tables),
                 Map.copyOf(defaultTools), expansions,
                 Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents, Map.copyOf(foldedItems));
+    }
+
+    // 生效调用图保留部分编码省略的调用，可在有路径预算的投影开始前传播输入缺口。
+    private static Map<ResourceLocation, ProjectionCoverage> nativeCoverage(LootTableReferenceGraph graph,
+            LootTableSourceSnapshot sources, LootTableCompiler.Batch batch, Set<ResourceLocation> excluded,
+            Set<ResourceLocation> cycles) {
+        Map<ResourceLocation, EnumSet<Gap>> gaps = new LinkedHashMap<>();
+        Map<ResourceLocation, Set<ResourceLocation>> callers = new LinkedHashMap<>();
+        batch.failures().keySet().forEach(id -> gaps.put(id, EnumSet.of(Gap.COMPILATION_FAILED)));
+        cycles.forEach(id -> gaps.put(id, EnumSet.of(Gap.CYCLIC_REFERENCE)));
+        batch.tables().forEach((id, table) -> {
+            var local = gaps.computeIfAbsent(id, ignored -> EnumSet.noneOf(Gap.class));
+            if (sources.hasPartialEncoding(id)) local.add(Gap.PARTIAL_ENCODING);
+            if (table.opaqueEntries()) local.add(Gap.OPAQUE_ENTRY);
+            for (LootCallSite edge : graph.directEdges(id)) {
+                if (edge.kind() != LootCallSite.Kind.NATIVE_RAW) continue;
+                ResourceLocation target = edge.target();
+                if (cycles.contains(target)) {
+                    local.add(Gap.CYCLIC_REFERENCE);
+                } else if (!excluded.contains(target)) {
+                    if (!graph.contains(target)) {
+                        local.add(Gap.MISSING_REFERENCE);
+                    } else {
+                        callers.computeIfAbsent(target, ignored -> new LinkedHashSet<>()).add(id);
+                    }
+                }
+            }
+        });
+        ArrayDeque<ResourceLocation> pending = new ArrayDeque<>();
+        gaps.forEach((id, reasons) -> {
+            if (!reasons.isEmpty()) pending.addLast(id);
+        });
+        while (!pending.isEmpty()) {
+            ResourceLocation target = pending.removeFirst();
+            for (ResourceLocation caller : callers.getOrDefault(target, Set.of())) {
+                if (gaps.get(caller).addAll(gaps.get(target))) pending.addLast(caller);
+            }
+        }
+        Map<ResourceLocation, ProjectionCoverage> result = new LinkedHashMap<>();
+        gaps.forEach((id, reasons) -> {
+            if (!reasons.isEmpty()) result.put(id, new ProjectionCoverage(reasons));
+        });
+        return result;
     }
 
     /** 正式目录与规则预览共用的静态候选、分类与引用关系。 */

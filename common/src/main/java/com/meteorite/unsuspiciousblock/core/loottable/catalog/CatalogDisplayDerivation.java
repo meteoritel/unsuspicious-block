@@ -33,6 +33,7 @@ public final class CatalogDisplayDerivation {
     public static TableDefinition derive(TableDefinition raw, SimulationConstraintCatalog constraint,
                                          TableDefinition planningTable, SimulationInput input,
                                          LootProbabilityData.InputMeasurement reading, EvaluationStatus status) {
+        boolean pathsComplete = raw.projectionCoverage().pathsComplete();
         Map<String, LootProbabilityData.DiscoveryRecord> discovery = reading.discovery();
         SimulationScenario scenario = constraint.buildExecutionScenario(input, planningTable);
         List<ItemDefinition> items = new ArrayList<>(raw.items().size() + discovery.size());
@@ -43,9 +44,9 @@ public final class CatalogDisplayDerivation {
             var evidence = reading.items().get(key);
             boolean applicable = scenario.applicableSignatures().contains(key)
                     && item.acquisitionPaths().stream().anyMatch(path ->
-                            path.active(input.disabledMods()) && !path.luckImpossible() && (path.luckGate() == null
-                                    || input.params().luck() >= path.luckGate().minLuck().orElse(Double.NEGATIVE_INFINITY)));
-            List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
+                            path.active(input.disabledMods())
+                                    && ScenarioConditionEvaluator.isLuckSatisfied(path.luckGate(), input.params().luck()));
+            List<PathHint> hints = !pathsComplete || applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
             items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
@@ -67,20 +68,22 @@ public final class CatalogDisplayDerivation {
             ResourceLocation id = child.tableId();
             var conditions = child.conditions();
             var evidence = reading.children().get(id);
+            var gate = constraint.childEntryLuckGates().get(id);
             boolean applicable = scenario.applicableChildTables().contains(id)
+                    && ScenarioConditionEvaluator.isLuckSatisfied(gate, input.params().luck())
                     && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(conditions, enabled, world);
-            List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
+            List<PathHint> hints = !pathsComplete || applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsForChildEntry(
                             childTableConditions(raw, id),
-                            constraint.childEntryLuckGates().get(id), constraint.luckAffectedChildren().contains(id));
+                            gate, constraint.luckAffectedChildren().contains(id));
             childProbabilities.add(new ChildTableProbability(id, display(evidence, hints), conditions, hints));
         }
 
         Map<String, Probability> groups = new LinkedHashMap<>();
         raw.sourceGroups().keySet().forEach(source -> groups.put(source, display(reading.groups().get(source), List.of())));
         return new TableDefinition(raw.id(), raw.displayName(), raw.type(), items,
-                status, raw.childTables(), childProbabilities, reading.possibleUnlisted(), groups, raw.modifierNotices());
+                status, raw.childTables(), childProbabilities, raw.projectionCoverage(), reading.possibleUnlisted(), groups, raw.modifierNotices());
     }
 
     private static Probability display(Probability.Evidence evidence, List<PathHint> hints) {
@@ -91,7 +94,7 @@ public final class CatalogDisplayDerivation {
     /** 保留停用来源的目录位置，向当前网格投影独占来源的排除状态。 */
     public static TableDefinition excludeSources(TableDefinition table, List<ScenarioBranch> branches,
                                                  Collection<String> disabledMods) {
-        if (disabledMods.isEmpty()) return table;
+        if (disabledMods.isEmpty() || !table.projectionCoverage().pathsComplete()) return table;
         var excluded = new Probability.Excluded();
         List<ItemDefinition> items = table.items().stream().map(item -> {
             var paths = item.acquisitionPaths();
@@ -111,7 +114,7 @@ public final class CatalogDisplayDerivation {
         Map<String, Probability> groups = new LinkedHashMap<>(table.sourceGroups());
         groups.replaceAll((source, probability) -> disabledMods.contains(source) ? excluded : probability);
         return new TableDefinition(table.id(), table.displayName(), table.type(), items, table.evaluationStatus(),
-                table.childTables(), children, table.possibleUnlisted(), groups, table.modifierNotices());
+                table.childTables(), children, table.projectionCoverage(), table.possibleUnlisted(), groups, table.modifierNotices());
     }
 
     private static List<LootAcquisitionPath> discoveredPaths(LootProbabilityData.DiscoveryRecord record) {

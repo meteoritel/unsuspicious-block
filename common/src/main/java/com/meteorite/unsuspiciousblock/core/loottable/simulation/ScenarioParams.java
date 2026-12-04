@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.EnchantmentComponent;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponents;
@@ -31,23 +31,19 @@ public record ScenarioParams(float luck, ResourceLocation toolId,
      * 附魔等级的数值边界；vanilla 组件 codec 与构造器都用 0..255（见规划 §3.2）。
      */
     public static final int MAX_ENCHANTMENT_LEVEL = 255;
-    /**
-     * 量化用的网格分母：幸运精度 0.01。
-     */
-    private static final float LUCK_GRID = 100.0F;
 
     public ScenarioParams {
         if (Float.isNaN(luck) || Float.isInfinite(luck)) {
             throw new IllegalArgumentException("Luck must be finite: " + luck);
         }
-        if (luck < LuckGateAnalysis.MIN_LUCK || luck > LuckGateAnalysis.MAX_LUCK) {
-            throw new IllegalArgumentException("Luck must be within " + LuckGateAnalysis.MIN_LUCK
-                    + ".." + LuckGateAnalysis.MAX_LUCK + ": " + luck);
+        if (luck < LuckGrid.MIN_LUCK || luck > LuckGrid.MAX_LUCK) {
+            throw new IllegalArgumentException("Luck must be within " + LuckGrid.MIN_LUCK
+                    + ".." + LuckGrid.MAX_LUCK + ": " + luck);
         }
         if (toolId == null) {
             throw new IllegalArgumentException("Base tool is required");
         }
-        luck = Math.round(luck * LUCK_GRID) / LUCK_GRID;
+        luck = LuckGrid.quantize(luck);
         toolEnchantments = canonicalizeEnchantments(toolEnchantments);
     }
 

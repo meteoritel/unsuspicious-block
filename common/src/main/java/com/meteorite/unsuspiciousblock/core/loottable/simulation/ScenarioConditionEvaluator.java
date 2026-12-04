@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTypeDesc
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import org.jetbrains.annotations.Nullable;
@@ -108,19 +109,16 @@ public final class ScenarioConditionEvaluator {
     }
 
     /**
-     * 判定当前幸运值是否满足路径的 {@link LuckGate}。
+     * 判定当前网格幸运值是否达到路径启用门槛。奖励抽取的提示由门槛单独提供。
      */
     public static boolean isLuckSatisfied(@Nullable LuckGate gate, float luck) {
-        if (gate == null || gate.isTrivial()) {
+        if (gate == null) {
             return true;
         }
         if (gate.impossible()) {
             return false;
         }
-        if (gate.minLuck().isPresent() && luck < gate.minLuck().getAsDouble()) {
-            return false;
-        }
-        return !(gate.bonusRollsGate().isPresent() && luck < gate.bonusRollsGate().getAsDouble());
+        return gate.minLuck().isEmpty() || LuckGrid.reaches(luck, gate.minLuck().getAsDouble());
     }
 
     /**

@@ -753,7 +753,8 @@ public class JournalViewModel {
         int parsedCount = progress == null ? 0 : (int) required.stream()
                 .filter(item -> progress.isItemUnlocked(item.signature())).count();
         return new BuildGridResult(table, List.copyOf(gridItems), List.copyOf(childEntries), definition.sourceGroups(),
-                buildIntroItems(table, stored, progress), parsedCount, required.size());
+                buildIntroItems(table, stored, progress), parsedCount, required.size(),
+                CatalogQueryIndex.completionCandidatesComplete(catalogDefinitions, table));
     }
 
     private List<ItemDefinition> subtreeItems(ResourceLocation tableId) {
@@ -867,6 +868,6 @@ public class JournalViewModel {
                                   List<ItemGridPanel.ChildTableEntry> childTables,
                                   Map<String, Probability> sourceGroups,
                                   List<DetailOverlayPanel.IntroItem> introItems,
-                                  int parsedCount, int totalCount) {
+                                  int parsedCount, int totalCount, boolean candidatesComplete) {
     }
 }

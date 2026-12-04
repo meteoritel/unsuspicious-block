@@ -205,7 +205,7 @@ public final class RightPageContainer implements UiInputContainer {
                          List<ItemGridPanel.ChildTableEntry> childTables,
                          Map<String, Probability> sourceGroups,
                          List<DetailOverlayPanel.IntroItem> introItems,
-                         int parsedCount, int totalCount) {
+                         int parsedCount, int totalCount, boolean candidatesComplete) {
         boolean sameTable = Objects.equals(this.currentTableId, tableId);
         int introPage = detailPanel.getPage();
         int gridPage = gridPanel.getPage();
@@ -235,7 +235,7 @@ public final class RightPageContainer implements UiInputContainer {
                     new ScenarioTableSnapshot.Target(child.unlocked(), child.unlocked() ? child.displayName() : Component.empty()));
         if (tableId != null) JournalClientConnection.scenario().setTargets(tableId, targets);
         this.gridPanel.setTable(items, childTables, sourceGroups);
-        this.detailPanel.setData(tableId, parsedCount, totalCount, introItems);
+        this.detailPanel.setData(tableId, parsedCount, totalCount, candidatesComplete, introItems);
 
         if (sameTable) {
             detailPanel.setPage(introPage);

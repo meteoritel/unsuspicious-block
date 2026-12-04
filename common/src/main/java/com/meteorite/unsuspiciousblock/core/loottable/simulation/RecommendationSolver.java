@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantic
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import net.minecraft.util.Mth;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation;
@@ -31,9 +32,6 @@ import java.util.stream.Stream;
 public final class RecommendationSolver {
     private static final int MAX_ATTEMPTS = 2048;
     private static final long TIME_BUDGET_NANOS = 15_000_000L;
-    private static final int LUCK_GRID = 100;
-    private static final int MIN_LUCK_STEP = -500;
-    private static final int MAX_LUCK_STEP = 1000;
 
     private RecommendationSolver() {
     }
@@ -292,9 +290,10 @@ public final class RecommendationSolver {
             return null;
         }
         if (numericPath(path, current)) return current;
-        for (int step = 0; step <= MAX_LUCK_STEP - MIN_LUCK_STEP; step++) {
+        for (int i = 0; i <= LuckGrid.MAX_STEP - LuckGrid.MIN_STEP; i++) {
             if (!budget.take()) return null;
-            float luck = (step <= MAX_LUCK_STEP ? step : MAX_LUCK_STEP - step) / (float) LUCK_GRID;
+            int step = i <= LuckGrid.MAX_STEP ? i : LuckGrid.MAX_STEP - i;
+            float luck = LuckGrid.atStep(step);
             if (numericPath(path, luck)) return luck;
         }
         return null;

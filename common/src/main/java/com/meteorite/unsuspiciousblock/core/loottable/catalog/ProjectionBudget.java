@@ -1,0 +1,95 @@
+package com.meteorite.unsuspiciousblock.core.loottable.catalog;
+
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
+
+import java.util.EnumSet;
+
+/** 当代目录共享的投影额度。每张表另有独立的访问、复制与物化上限。 */
+public final class ProjectionBudget {
+    public static final Limits DEFAULT = new Limits(120_000, 2_400_000, 24_000, 480_000, 128);
+
+    private final Limits limits;
+    private long workRemaining;
+    private long pathsRemaining;
+
+    /** 总工作额度及额外路径说明额度分别受每表和整代上限约束。 */
+    public record Limits(long tableWork, long generationWork, long tablePaths, long generationPaths, int depth) {
+        public Limits {
+            if (tableWork < 0 || generationWork < 0 || tablePaths < 0 || generationPaths < 0 || depth < 0) {
+                throw new IllegalArgumentException("Projection limits must be nonnegative");
+            }
+        }
+    }
+
+    public ProjectionBudget(Limits limits) {
+        this.limits = limits;
+        this.workRemaining = limits.generationWork();
+        this.pathsRemaining = limits.generationPaths();
+    }
+
+    /** 为一张投影表开始计费，原生投影和注入扩展使用同一游标。 */
+    public Table startTable() {
+        return new Table();
+    }
+
+    /** 计费拒绝时记录受到影响的处理阶段。 */
+    public enum Stage {
+        VISIT(Gap.TABLE_VISIT_BUDGET, Gap.GENERATION_VISIT_BUDGET),
+        COPY(Gap.TABLE_COPY_BUDGET, Gap.GENERATION_COPY_BUDGET),
+        OUTPUT(Gap.TABLE_OUTPUT_BUDGET, Gap.GENERATION_OUTPUT_BUDGET);
+
+        private final Gap tableGap;
+        private final Gap generationGap;
+
+        Stage(Gap tableGap, Gap generationGap) {
+            this.tableGap = tableGap;
+            this.generationGap = generationGap;
+        }
+    }
+
+    /** 当前表的消费状态，发生关键工作缺口后停止继续遍历其投影事件。 */
+    public final class Table {
+        private final EnumSet<Gap> gaps = EnumSet.noneOf(Gap.class);
+        private long work = limits.tableWork();
+        private long paths = limits.tablePaths();
+        private boolean stopped;
+
+        private Table() {}
+
+        /** 申请将要访问、复制或物化的工作量。 */
+        public boolean spend(Stage stage, long units) {
+            if (stopped) return false;
+            if (units > work) gaps.add(stage.tableGap);
+            if (units > workRemaining) gaps.add(stage.generationGap);
+            if (units > work || units > workRemaining) {
+                stopped = true;
+                return false;
+            }
+            work -= units;
+            workRemaining -= units;
+            return true;
+        }
+
+        /** 第一条来源路径由关键工作计费，额外路径另受说明额度约束。 */
+        public boolean spendExtraPath(long units) {
+            if (units > paths) gaps.add(Gap.TABLE_PATH_BUDGET);
+            if (units > pathsRemaining) gaps.add(Gap.GENERATION_PATH_BUDGET);
+            if (units > paths || units > pathsRemaining) return false;
+            paths -= units;
+            pathsRemaining -= units;
+            return true;
+        }
+
+        /** 进入子表前校验深度，允许同层的后续健康分支继续。 */
+        public boolean enterReference(int depth) {
+            if (depth <= limits.depth()) return true;
+            gaps.add(Gap.REFERENCE_DEPTH);
+            return false;
+        }
+
+        /** 归集当前表在预算阶段产生的覆盖缺口。 */
+        public ProjectionCoverage coverage() {
+            return gaps.isEmpty() ? ProjectionCoverage.COMPLETE : new ProjectionCoverage(gaps);
+        }
+    }
+}

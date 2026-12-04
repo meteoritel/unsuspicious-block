@@ -30,6 +30,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
@@ -930,7 +931,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         int curY = y;
         if (luck.minLuck().isPresent()) {
             double threshold = luck.minLuck().getAsDouble();
-            boolean ok = params.luck() >= threshold;
+            boolean ok = LuckGrid.reaches(params.luck(), threshold);
             String formatted = ProbabilityFormat.formatLuck(threshold);
             curY = addLuckCardLine(font, "bl_min_" + ordinal, x, curY, width,
                     readOnlyTruthIcon(ok ? ConditionTree.Truth.TRUE : ConditionTree.Truth.FALSE),
@@ -951,7 +952,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
         if (luck.bonusRollsGate().isPresent()) {
             double threshold = luck.bonusRollsGate().getAsDouble();
-            boolean ok = params.luck() >= threshold;
+            boolean ok = LuckGrid.reaches(params.luck(), threshold);
             String formatted = ProbabilityFormat.formatLuck(threshold);
             curY = addLuckCardLine(font, "bl_bon_" + ordinal, x, curY, width,
                     readOnlyTruthIcon(ok ? ConditionTree.Truth.TRUE : ConditionTree.Truth.FALSE),

@@ -43,6 +43,7 @@ public final class DetailOverlayPanel implements PagePanel {
     private final UiPaginationState pagination = new UiPaginationState(this::computePageCount);
     private int parsedCount;
     private int totalCount;
+    private boolean candidatesComplete = true;
     private String modSource;
     private int progressLabelScrollTicks;
     private int discoveredLabelScrollTicks;
@@ -62,10 +63,11 @@ public final class DetailOverlayPanel implements PagePanel {
         this.modSource = "";
     }
 
-    public void setData(ResourceLocation tableId, int parsedCount, int totalCount,
+    public void setData(ResourceLocation tableId, int parsedCount, int totalCount, boolean candidatesComplete,
                         List<IntroItem> allItems) {
         this.parsedCount = parsedCount;
         this.totalCount = totalCount;
+        this.candidatesComplete = candidatesComplete;
         this.metrics.clear();
         this.pagination.reset();
         if (tableId != null) {
@@ -118,7 +120,10 @@ public final class DetailOverlayPanel implements PagePanel {
         // 进度条本体（与目录、日志详情统一使用 JournalPalette 羊皮纸色系进度条）
         int barTop = y;
         Component barLabel = Component.empty();
-        if (this.totalCount > 0) {
+        if (!this.candidatesComplete) {
+            barLabel = Component.translatable(
+                    "screen.unsuspiciousblock.archaeology_journal.parse_progress_incomplete", this.parsedCount);
+        } else if (this.totalCount > 0) {
             int percent = (int) ((double) this.parsedCount / this.totalCount * 100.0);
             barLabel = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.parse_progress_value",

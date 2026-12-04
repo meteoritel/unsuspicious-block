@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -148,7 +149,15 @@ public final class ScenarioPanel implements UiInputContainer {
         boolean canCalculate = status.canCalculate();
         boolean ready = status == Status.CACHED;
         boolean showModifierAction = ready && (!modifiers.isEmpty() || !structure.options().controls().mods().isEmpty());
-        var result = JournalClientConnection.scenario().result(table, input);
+        var result = presentation.measurement();
+        var projectionCoverage = (result == null ? structure : result).projectionCoverage();
+        List<Component> projectionHints = new ArrayList<>();
+        if (!projectionCoverage.pathsComplete()) {
+            String label = projectionCoverage.candidatesComplete() ? "paths" : "candidates";
+            projectionHints.add(text("projection." + label).copy().withStyle(TooltipBuilder.HINT));
+            projectionCoverage.gaps().stream().sorted().forEach(gap ->
+                    projectionHints.add(text("projection.reason." + gap.name().toLowerCase(Locale.ROOT))));
+        }
 
         UiControl calculate = place("calculate", x + width - actionWidth, y + 6, actionWidth);
         if (showModifierAction) {
@@ -166,8 +175,11 @@ public final class ScenarioPanel implements UiInputContainer {
             } else {
                 scope = text("modifiers.affected_button");
             }
-            actionTooltip = buildModifierTooltipSpec(modifiers, structure.options().controls().mods(),
+            var modifierTooltip = buildModifierTooltipSpec(modifiers, structure.options().controls().mods(),
                     choice.disabledMods(), hasBaseline, conditionalOnly, excludedRules, advanced);
+            List<Component> tooltip = new ArrayList<>(modifierTooltip.lines());
+            tooltip.addAll(projectionHints);
+            actionTooltip = JournalTooltipSpec.of(tooltip);
             calculate.configure(font, scope, null, actionTooltip.lines(), openModifiers);
             calculate.setAccessibleName(scope);
             calculate.setEnabled(true);
@@ -179,6 +191,7 @@ public final class ScenarioPanel implements UiInputContainer {
             if (!coverage.isEmpty()) {
                 tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
             }
+            tooltip.addAll(projectionHints);
             Component displayStatus = coverage.isEmpty() || "full".equals(coverage)
                     ? text(labelKey) : text("results.coverage." + coverage);
             actionTooltip = JournalTooltipSpec.of(tooltip);

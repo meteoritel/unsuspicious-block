@@ -91,7 +91,7 @@ public final class LootTableCompiler {
         collectMetadata(element, metadata);
         CompileState state = new CompileState(tableId);
         state.referencedEnchantments.addAll(metadata.enchantments);
-        walkNode(element, state);
+        walkTable(element, state);
         if (!metadata.unknownConditions.isEmpty()) {
             Set<ResourceLocation> resolved = collectResolvedConditionTypes(state.events);
             for (ResourceLocation type : metadata.unknownConditions) {
@@ -100,7 +100,7 @@ public final class LootTableCompiler {
             }
         }
         return new CompiledLootTable(tableId, declaredType(element), state.events,
-                state.referencedEnchantments, metadata.tools, metadata.hasMatchTool);
+                state.referencedEnchantments, metadata.tools, metadata.hasMatchTool, state.opaqueEntries);
     }
 
     private static Set<ResourceLocation> collectResolvedConditionTypes(List<CompiledLootTable.Event> events) {
@@ -255,6 +255,7 @@ public final class LootTableCompiler {
         List<LootConditionInfo> inheritedConditions = List.of();
         List<JsonElement> inheritedFunctions = List.of();
         boolean luckAffected;
+        boolean opaqueEntries;
         List<LuckSpec> inheritedLuckSpecs = List.of();
         /** 当前池的 {@code rolls} 常量；{@code null} 表示动态（"未知"而不是零）。 */
         Double poolRolls = null;
@@ -263,6 +264,21 @@ public final class LootTableCompiler {
 
         CompileState(ResourceLocation tableId) {
             this.tableId = tableId;
+        }
+    }
+
+    private void walkTable(JsonElement element, CompileState state) {
+        if (element == null || !element.isJsonObject()) {
+            throw new IllegalArgumentException("Expected a loot table object");
+        }
+        JsonObject object = element.getAsJsonObject();
+        if (!object.has("pools")) return;
+        List<JsonElement> previousFunctions = state.inheritedFunctions;
+        try {
+            state.inheritedFunctions = LootParseUtil.prependFunctions(previousFunctions, object);
+            walkArray(object.getAsJsonArray("pools"), state);
+        } finally {
+            state.inheritedFunctions = previousFunctions;
         }
     }
 
@@ -281,17 +297,6 @@ public final class LootTableCompiler {
         }
 
         JsonObject object = element.getAsJsonObject();
-        if (object.has("pools") && object.get("pools").isJsonArray()) {
-            List<JsonElement> previousFunctions = state.inheritedFunctions;
-            try {
-                state.inheritedFunctions = LootParseUtil.prependFunctions(previousFunctions, object);
-                walkArray(object.getAsJsonArray("pools"), state);
-            } finally {
-                state.inheritedFunctions = previousFunctions;
-            }
-            return;
-        }
-
         // 处理 entries：先捕获 pool 级别的 conditions，临时合并到继承链
         if (object.has("entries") && object.get("entries").isJsonArray()) {
             List<LootConditionInfo> poolConditions = LootParseUtil.parseConditions(object, this.lootOps, this.conditionDescriptions);
@@ -375,7 +380,11 @@ public final class LootTableCompiler {
                 recordTag(object, state, conditions);
                 yield canRun;
             }
-            case "empty", "dynamic" -> canRun;
+            case "empty" -> canRun;
+            case "dynamic" -> {
+                state.opaqueEntries = true;
+                yield canRun;
+            }
             case NESTED_TABLE -> {
                 recordNestedTable(object, state, conditions);
                 yield canRun;
@@ -383,6 +392,7 @@ public final class LootTableCompiler {
             case "group", "alternatives", "sequence" ->
                     and(canRun, walkChildren(object, state, conditions, type));
             default -> {
+                state.opaqueEntries = true;
                 if (object.has("children")) {
                     walkChildren(object, state, conditions, "group");
                 }
@@ -523,7 +533,7 @@ public final class LootTableCompiler {
                 List<LuckSpec> luck = new ArrayList<>(outerLuck);
                 luck.add(luckSpec(object, state));
                 state.inheritedLuckSpecs = List.copyOf(luck);
-                walkNode(value, state);
+                walkTable(value, state);
             } finally {
                 state.inheritedConditions = outerConditions;
                 state.inheritedFunctions = outerFunctions;
@@ -541,7 +551,9 @@ public final class LootTableCompiler {
     }
 
     private static String entryType(JsonObject object) {
-        return LootParseUtil.normalizeType(LootParseUtil.getString(object, "type", ""));
+        String name = LootParseUtil.getString(object, "type", "");
+        ResourceLocation id = ResourceLocation.tryParse(name);
+        return id != null && ResourceLocation.DEFAULT_NAMESPACE.equals(id.getNamespace()) ? id.getPath() : name;
     }
 
     private static @Nullable JsonElement nestedValue(JsonObject entry) {
