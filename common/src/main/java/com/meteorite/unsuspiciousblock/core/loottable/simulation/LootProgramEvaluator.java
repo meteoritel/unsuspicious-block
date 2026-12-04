@@ -813,35 +813,29 @@ final class LootProgramEvaluator {
 
         private Probability.Evidence evidence(Event event, boolean all) {
             var actual = values.get(event);
-            double lower = LootProbabilityMath.clamp(actual.lower());
-            double upper = LootProbabilityMath.clamp(Math.max(lower, actual.upper()));
-            if (lower == upper || lower > 0 && LootProbabilityMath.nearlyEqual(lower, upper)) {
-                return new Probability.Exact(LootProbabilityMath.clamp((lower + upper) * 0.5));
+            var evidence = actual.evidence(all);
+            boolean provedInterval = evidence instanceof Probability.Interval
+                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT);
+            if (evidence instanceof Probability.Exact || provedInterval || restored.isEmpty() || event.persistent()) {
+                return evidence;
             }
-            if (actual.numericInterval(all)
-                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT)) {
-                return new Probability.Interval(lower, upper, actual.intervalReason());
-            }
-            if (!restored.isEmpty() && !event.persistent()) {
-                Bounds reference = baseline.get(event);
-                double low = LootProbabilityMath.clamp(reference.lower());
-                double high = LootProbabilityMath.clamp(Math.max(low, reference.upper()));
-                if (low > 0 && LootProbabilityMath.nearlyEqual(low, high)) {
-                    double exact = LootProbabilityMath.clamp((low + high) * 0.5);
-                    low = exact;
-                    high = exact;
-                }
-                if (high > 0 && (high < upper || low > lower) && (low == high || reference.numericInterval(all))) {
-                    var excluded = restored.entrySet().stream().filter(entry -> {
-                        var counterfactual = entry.getValue().get(event);
-                        return counterfactual.lower() != reference.lower() || counterfactual.upper() != reference.upper();
-                    }).map(Map.Entry::getKey).toList();
-                    if (!excluded.isEmpty()) return new Probability.Baseline(low, high, actual.reason(),
-                            low == high ? null : reference.intervalReason(), excluded);
+
+            Bounds reference = baseline.get(event);
+            var referenceEvidence = reference.evidence(all);
+            double lower = referenceEvidence.lowerBound();
+            double upper = referenceEvidence.upperBound();
+            if (upper > 0 && (upper < LootProbabilityMath.clamp(actual.upper())
+                    || lower > LootProbabilityMath.clamp(actual.lower()))) {
+                var excluded = restored.entrySet().stream().filter(entry -> {
+                    var counterfactual = entry.getValue().get(event);
+                    return counterfactual.lower() != reference.lower() || counterfactual.upper() != reference.upper();
+                }).map(Map.Entry::getKey).toList();
+                if (!excluded.isEmpty()) {
+                    var referenceReason = referenceEvidence instanceof Probability.Interval interval ? interval.reason() : null;
+                    return new Probability.Baseline(lower, upper, actual.evidenceReason(), referenceReason, excluded);
                 }
             }
-            if (actual.numericInterval(all)) return new Probability.Interval(lower, upper, actual.intervalReason());
-            return Probability.unknown(actual.reason());
+            return evidence;
         }
 
         Map<String, Set<Origin>> survivingOrigins() {
