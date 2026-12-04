@@ -32,7 +32,8 @@ Probe.requestUnissuedTool = function(table) {
             options.budgetExhausted(), options.toolSelectionAllowed(), options.worldConstraints());
     var Catalog = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto');
     var input = new Catalog(dto.id(), dto.hash(), dto.displayName(), dto.type(), dto.evaluationStatus(), dto.childTables(),
-            dto.items(), dto.childProbabilities(), altered, dto.branches(), dto.possibleUnlisted(), dto.sourceGroups(), dto.modifierNotices());
+            dto.items(), dto.childProbabilities(), altered, dto.branches(), dto.projectionCoverage(), dto.possibleUnlisted(),
+            dto.sourceGroups(), dto.modifierNotices());
     // 在公开目录接收 Interface 构造不可信客户端输入；服务端目录保持真实签发集合。
     state.catalog(this.type('java.util.List').of(input));
     var Params = this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams');
@@ -77,7 +78,7 @@ Probe.simulationReplies = function(table, oldGeneration) {
     function deliver(session, generation, name) {
         var row = new Catalog(result.id(), result.hash(), Component.literal(name), result.type(), result.evaluationStatus(),
                 result.childTables(), result.items(), result.childProbabilities(), result.options(), result.branches(),
-                result.possibleUnlisted(), result.sourceGroups(), result.modifierNotices());
+                result.projectionCoverage(), result.possibleUnlisted(), result.sourceGroups(), result.modifierNotices());
         // @java new SyncScenarioResultPayload(long,boolean,long,String,String,CatalogTableDto)
         // @java method ScenarioSession#receive(SyncScenarioResultPayload) -> void
         session.receive(new Payload(ticket, true, generation, selection.tableHash(), key, row));

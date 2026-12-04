@@ -352,6 +352,7 @@ public final class LootTableCompiler {
     private LootConditionInfo walkEntry(EntryShape shape, CompileState state) {
         List<LootConditionInfo> conditions = conditions(shape.entry().conditions);
         LootConditionInfo canRun = allOf(conditions);
+        if (canRun == NEVER) return NEVER;
         switch (shape.kind()) {
             case ITEM -> {
                 Item item = ((LootItem) shape.entry()).item.value();
@@ -421,11 +422,25 @@ public final class LootTableCompiler {
     }
 
     private static LootConditionInfo allOf(List<LootConditionInfo> conditions) {
-        return switch (conditions.size()) {
+        LootConditionInfo gate = switch (conditions.size()) {
             case 0 -> ALWAYS;
             case 1 -> conditions.getFirst();
             default -> conjunction(conditions);
         };
+        if (gate == ALWAYS) return ALWAYS;
+        return switch (ConditionTree.fold(gate, false, LootTableCompiler::constantChance)) {
+            case TRUE -> ALWAYS;
+            case FALSE -> NEVER;
+            case UNKNOWN -> gate;
+        };
+    }
+
+    private static ConditionTree.Truth constantChance(LootConditionInfo condition, boolean negated) {
+        if (!(condition.semantics() instanceof ConditionSemantics.Chance(float probability))
+                || !Float.isFinite(probability) || (probability > 0 && probability < 1)) {
+            return ConditionTree.Truth.UNKNOWN;
+        }
+        return ConditionTree.Truth.of((probability >= 1) != negated);
     }
 
     private static LootConditionInfo conjunction(List<LootConditionInfo> terms) {

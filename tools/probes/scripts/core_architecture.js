@@ -205,6 +205,7 @@ Probe.graphProjection = function(path) {
     var Topology = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology');
     var Descriptions = this.type('com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions');
     var List = this.type('java.util.List');
+    var Map = this.type('java.util.Map');
     var Set = this.type('java.util.Set');
     var id = this.id(path);
     var snapshot = Snapshot.capture(server.getResourceManager(), server.reloadableRegistries());
@@ -220,16 +221,16 @@ Probe.graphProjection = function(path) {
     // @java method LootTableCompiler#compile(Set) -> Batch
     var batch = compiler.compile(graph.reachableFrom(roots, cycles));
     // @java method LootTableCompiler$Batch#tables() -> Map
-    // @java method LootTableCompiler$Batch#failures() -> Map
-    var compiled = batch.tables(), failed = batch.failures().keySet();
+    var compiled = batch.tables();
     // @java static CatalogTopology#build(Set,Set,LootTableReferenceGraph,LootTableSourceSnapshot,List) -> CatalogTopology
     var topology = Topology.build(roots, compiled.keySet(), graph, snapshot, injections);
     var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy');
+    var Budget = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget');
     return function() {
-        // @java new LootTableProjector(Map,Set,Set,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootConditionDescriptions)
-        var projector = new Projector(compiled, cycles, failed, topology, registries, null, exclusions.EMPTY, descriptions);
-        // @java method LootTableProjector#project(ResourceLocation) -> StaticTableProjection
-        return projector.project(id);
+        // @java new LootTableProjector(LootTableSourceSnapshot,Map,Set,Map,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootConditionDescriptions)
+        var projector = new Projector(snapshot, compiled, cycles, Map.of(), topology, registries, null, exclusions.EMPTY, descriptions);
+        // @java method LootTableProjector#project(ResourceLocation,ProjectionBudget.Table) -> StaticTableProjection
+        return projector.project(id, new Budget(Budget.DEFAULT).startTable());
     };
 };
 

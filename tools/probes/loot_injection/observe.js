@@ -24,13 +24,14 @@ Probe.lootInjectionScenario = function (tableId, luck, request) {
     var context = catalog.simulationContext(server, id);
     var params = new paramsType(luck, context.constraints().baselineParams().toolId(), Probe.type('java.util.Map').of());
     var conditions = Probe.type('java.util.List').of();
+    var environment = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput$Environment').ALL;
     if (request) {
         var ticketType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker$SimulationTicket');
         var ticket = new ticketType(1, context.generation(), context.tableHash());
-        return String(catalog.requestSimulation(player, id, context.tableHash(), conditions, params, ticket).outcome());
+        return String(catalog.requestSimulation(player, id, context.tableHash(), conditions, conditions, params, environment, ticket).outcome());
     }
-    var status = catalog.cachedStatus(player, id, context.tableHash(), conditions, params, true);
-    if (!status.cached()) return null;
+    var status = catalog.cachedStatus(player, id, context.tableHash(), conditions, conditions, params, environment, true);
+    if (status.selected() === null) return null;
     var apple = status.selected().table().items().stream().filter(function (item) {
         return String(item.id()) === 'minecraft:apple';
     }).findFirst().orElseThrow();

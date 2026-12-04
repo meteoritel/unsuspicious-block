@@ -596,8 +596,11 @@ final class LootProgramEvaluator {
                 Bounds certain = new Bounds(mass, mass, null);
                 if (!hits.items().equals(Bounds.ZERO) || !hits.children().equals(Bounds.ZERO)
                         || hits.events().values().stream().anyMatch(value -> !value.equals(certain))) return null;
-                if (outcome == null) outcome = hits.map(value -> Bounds.ONE);
-                else if (!outcome.events().keySet().equals(hits.events().keySet())) return null;
+                if (outcome == null) {
+                    Map<Event, Bounds> present = new LinkedHashMap<>();
+                    hits.events().keySet().forEach(event -> present.put(event, Bounds.ONE));
+                    outcome = new Vector(present, Bounds.ZERO, Bounds.ZERO);
+                } else if (!outcome.events().keySet().equals(hits.events().keySet())) return null;
                 available += branch.chance();
             }
             nonempty = LootProbabilityMath.union(nonempty, available);
