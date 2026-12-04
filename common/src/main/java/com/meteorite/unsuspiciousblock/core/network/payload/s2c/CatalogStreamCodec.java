@@ -26,6 +26,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.C
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -166,6 +167,22 @@ final class CatalogStreamCodec {
         }
         writeBranches(buf, table.branches());
         writeInvocations(buf, table.invocations());
+        buf.writeVarInt(table.causes().size());
+        table.causes().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+            buf.writeUtf(entry.getKey());
+            buf.writeVarInt(entry.getValue().size());
+            entry.getValue().forEach(cause -> {
+                buf.writeEnum(cause.reason());
+                buf.writeUtf(cause.stage());
+                LootInvocationCodec.writePath(buf, cause.path());
+                buf.writeUtf(cause.operation());
+            });
+        });
+        buf.writeVarInt(table.identities().size());
+        table.identities().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+            buf.writeResourceLocation(entry.getKey());
+            writeProbability(buf, entry.getValue());
+        });
     }
 
     static void writeBranches(RegistryFriendlyByteBuf buf, List<ScenarioBranch> branches) {
@@ -266,12 +283,35 @@ final class CatalogStreamCodec {
             notices.add(new ModifierNotice(id, name, impact, world, readConditionList(buf), diagnostic));
         }
         List<ScenarioBranch> branches = readBranches(buf);
+        var invocations = readInvocations(buf);
+        var causes = readObservationCauses(buf);
+        int identityCount = readCount(buf);
+        var identities = new LinkedHashMap<ResourceLocation, Probability>(identityCount);
+        for (int i = 0; i < identityCount; i++) {
+            identities.put(buf.readResourceLocation(), readProbability(buf));
+        }
         return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
                 childTables, items, childProbabilities, options, branches, new ProjectionCoverage(gaps), possibleUnlisted, sourceGroups,
-                new ModifierNotice.Summary(notices, omitted), readInvocations(buf));
+                new ModifierNotice.Summary(notices, omitted), invocations, causes, identities);
     }
 
-    private static void writeInvocations(RegistryFriendlyByteBuf buf, @Nullable Entries entries) {
+    private static Map<String, List<ObservationCause>> readObservationCauses(RegistryFriendlyByteBuf buf) {
+        int count = readCount(buf);
+        var observations = new LinkedHashMap<String, List<ObservationCause>>(count);
+        for (int i = 0; i < count; i++) {
+            String key = buf.readUtf();
+            int causeCount = readCount(buf);
+            var causes = new ArrayList<ObservationCause>(causeCount);
+            for (int j = 0; j < causeCount; j++) {
+                causes.add(new ObservationCause(buf.readEnum(UnknownReason.class), buf.readUtf(),
+                        LootInvocationCodec.readPath(buf), buf.readUtf()));
+            }
+            observations.put(key, causes);
+        }
+        return observations;
+    }
+
+    static void writeInvocations(RegistryFriendlyByteBuf buf, @Nullable Entries entries) {
         buf.writeBoolean(entries != null);
         if (entries == null) return;
         var defaultRef = entries.defaultRef();
@@ -282,7 +322,7 @@ final class CatalogStreamCodec {
         entries.entryRefs().forEach(ref -> LootInvocationCodec.REFERENCE.encode(buf, ref));
     }
 
-    private static @Nullable Entries readInvocations(RegistryFriendlyByteBuf buf) {
+    static @Nullable Entries readInvocations(RegistryFriendlyByteBuf buf) {
         if (!buf.readBoolean()) return null;
         var defaultRef = buf.readBoolean() ? LootInvocationCodec.REFERENCE.decode(buf) : null;
         var previewRef = LootInvocationCodec.REFERENCE.decode(buf);

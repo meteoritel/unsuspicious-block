@@ -81,21 +81,14 @@ public final class CatalogGeneration {
      */
     private final Map<ResourceLocation, TableDefinition> simulatedTables = new ConcurrentHashMap<>();
     private final Map<ResourceLocation, TableDefinition> failedBaselines = new ConcurrentHashMap<>();
-    /**
-     * 每表在当前资源代签发的场景选项，用于恢复缓存和验证玩家输入。
-     */
-    private final Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs;
     private final Map<ResourceLocation, ExpandedTable> expansions;
     private final Map<String, String> sourceNames;
     private final RegistryAccess registries;
     private final @Nullable ReloadableServerRegistries.Holder runtimeRegistries;
-    private final Map<ResourceLocation, ScenarioBranchCatalog.Plan> branches = new HashMap<>();
-    private long overlayRevision;
     private CatalogReadSnapshot readSnapshot;
 
     CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
-                             Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs,
                              Map<ResourceLocation, ExpandedTable> expansions,
                              Map<String, String> sourceNames, RegistryAccess registries,
                              @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
@@ -115,15 +108,10 @@ public final class CatalogGeneration {
         this.itemIdentities = Set.copyOf(itemIdentities);
         this.foldedItems = Map.copyOf(foldedItems);
         this.staticTables = Map.copyOf(staticTables);
-        this.constraintCatalogs = Map.copyOf(constraintCatalogs);
         this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
         this.invocationResources = invocationResources;
         this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
                 invocationResources == null ? Map.of() : invocationResources.analysis().entries(), token);
-        this.staticTables.forEach((id, table) -> {
-            if (this.constraintCatalogs.containsKey(id)) this.branches.put(id,
-                    ScenarioBranchCatalog.plan(table, this.expansions.get(id), this.sourceNames));
-        });
     }
 
     /**
@@ -131,7 +119,7 @@ public final class CatalogGeneration {
      */
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
-                CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(), Map.of(),
+                CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(),
                 RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), Map.of(), null);
     }
 
@@ -140,15 +128,15 @@ public final class CatalogGeneration {
     }
 
     public CatalogTableDto project(TableDefinition table) {
-        return CatalogTableDto.assemble(table, tableHash(table.id()), constraintCatalog(table.id()),
-                this.expansions.get(table.id()), this.sourceNames, generation(),
-                entries(table.id(), ignored -> true), Map.of(), Map.of());
+        return CatalogTableDto.assemble(table, token, null, null, this.sourceNames, generation(),
+                invocations.bootstrap(table.id()), Map.of(), Map.of(), Map.of());
     }
 
     CatalogTableDto project(TableDefinition table, BoundInvocation bound, SimulationMeasurement reading) {
         var expansion = bound.ref().address().mode() == Mode.FULL ? this.expansions.get(table.id()) : null;
         return CatalogTableDto.assemble(table, bound.ref().token(), bound.constraints(), expansion, this.sourceNames,
-                generation(), null, reading.callProbabilities(), reading.causes());
+                generation(), null, reading.callProbabilities(), reading.causes(),
+                new LinkedHashMap<>(reading.identityProbabilities()));
     }
 
     /**
@@ -157,21 +145,6 @@ public final class CatalogGeneration {
     public @Nullable TableDefinition planningTable(ResourceLocation id) {
         ExpandedTable expansion = this.expansions.get(id);
         return expansion == null ? null : expansion.planning();
-    }
-
-    /**
-     * 该表的约束描述；未收录或该表不可用时返回 {@code null}。
-     */
-    @Nullable
-    public SimulationConstraintCatalog constraintCatalog(ResourceLocation tableId) {
-        return this.constraintCatalogs.get(tableId);
-    }
-
-    /**
-     * 本代展示分支与完整路径的签发索引；未收录或不可模拟时为空。
-     */
-    public @Nullable ScenarioBranchCatalog.Plan branches(ResourceLocation id) {
-        return branches.get(id);
     }
 
     /** 签发当前玩家可读的目录入口和搜索预览。 */
@@ -189,7 +162,8 @@ public final class CatalogGeneration {
         BoundInvocation bound = resolve(ref, visible);
         if (bound == null) return null;
         return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()),
-                bound.branches().branches(), invocations.children(ref.address(), visible));
+                bound.branches().branches(), invocations.children(ref.address(), visible),
+                Objects.requireNonNull(invocations.entries(ref.address().tableId(), visible)));
     }
 
     /** 校验同代签发地址并绑定主线程后续使用的场景约束。 */
@@ -327,9 +301,6 @@ public final class CatalogGeneration {
     /**
      * 返回场景请求使用的目录令牌，由已签发的表和目录代次共同校验。
      */
-    public String tableHash(ResourceLocation tableId) {
-        return constraintCatalogs.containsKey(tableId) ? token : "";
-    }
 
     @Nullable SimulationMeasurement measurement(LootInvocationAddress address, SimulationInput input) {
         var byInput = measurements.get(address);
@@ -388,8 +359,6 @@ public final class CatalogGeneration {
     public synchronized void publishSimulated(TableDefinition table) {
         this.simulatedTables.put(table.id(), table);
         this.failedBaselines.remove(table.id());
-        this.overlayRevision++;
-        this.readSnapshot = null;
     }
 
     /**
@@ -397,8 +366,6 @@ public final class CatalogGeneration {
      */
     public synchronized void publishBaselineFailure(TableDefinition table) {
         this.failedBaselines.put(table.id(), table.withEvaluationStatus(EvaluationStatus.FAILED, UnknownReason.SIMULATION_FAILED));
-        this.overlayRevision++;
-        this.readSnapshot = null;
     }
 
     /**
@@ -408,9 +375,9 @@ public final class CatalogGeneration {
         if (this.readSnapshot == null) {
             List<CatalogTableDto> tables = this.staticTables.keySet().stream()
                     .sorted(Comparator.comparing(ResourceLocation::toString))
-                    .map(this::displayTable)
+                    .map(this::staticTable)
                     .map(this::project).toList();
-            this.readSnapshot = CatalogReadSnapshot.freeze(generation(), this.overlayRevision,
+            this.readSnapshot = CatalogReadSnapshot.freeze(generation(), 0,
                     tables, this.structure, this.registries, this.signatureExclusions, this.itemIdentities, this.foldedItems);
         }
         return this.readSnapshot;

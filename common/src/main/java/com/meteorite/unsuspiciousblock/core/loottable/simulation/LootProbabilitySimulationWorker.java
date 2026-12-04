@@ -147,8 +147,7 @@ public final class LootProbabilitySimulationWorker {
     /**
      * 一个待模拟的输入。
      *
-     * @param generation 该任务所属的目录代次，结果提交前必须校验
-     * @param tableHash  目录签发的当前代次令牌，结果提交前必须校验
+     * @param ref 当前目录签发的调用引用
      * @param requester  场景查询的请求者；共享基准为 {@code null}
      */
     public record SimulationRequest(LootInvocationRef ref, TableDefinition rawTable,
@@ -177,6 +176,9 @@ public final class LootProbabilitySimulationWorker {
 
     /** 客户端请求与已签发调用引用的配对。 */
     public record SimulationTicket(long requestId, LootInvocationRef ref) {}
+
+    /** 个人模拟工作的队列受理结果。 */
+    public enum EnqueueOutcome { ACCEPTED, REJECTED_QUEUE_FULL, PLAYER_LIMIT }
 
     /**
      * 受理玩家模拟请求。

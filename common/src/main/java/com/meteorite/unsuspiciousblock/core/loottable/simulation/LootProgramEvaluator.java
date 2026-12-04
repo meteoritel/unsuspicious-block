@@ -48,6 +48,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BinaryOperator;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -67,7 +68,7 @@ final class LootProgramEvaluator {
     private static final int MAX_SHARED_FACTS = 5;
     private static final Event RAW = new Event(null, null, true);
     private static final Event NONEMPTY = new Event(null, null, false);
-    private final Function<ItemStack, LootResultSignature> classify;
+    private final BiFunction<ItemStack, Boolean, LootResultSignature> classify;
     private final Consumer<LootResultSignature> discovered;
     private final Function<Item, List<LootResultSignature>> known;
     private final Predicate<ItemStack> enabled;
@@ -96,7 +97,7 @@ final class LootProgramEvaluator {
     private long peakStateWeightSpan;
     private boolean workLimitReached;
 
-    LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify, Consumer<LootResultSignature> discovered,
+    LootProgramEvaluator(BiFunction<ItemStack, Boolean, LootResultSignature> classify, Consumer<LootResultSignature> discovered,
                          Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
                          CatalogTopology.View catalogView, Set<String> groups, Set<ResourceLocation> identityItems,
                          ObservationCache observations) {
@@ -1274,9 +1275,9 @@ final class LootProgramEvaluator {
     }
 
     private @Nullable LootResultSignature provenSignature(ItemStack stack, Map<DataComponentType<?>, UnknownReason> unknown) {
-        if (unknown.isEmpty()) return classify.apply(stack);
+        if (unknown.isEmpty()) return classify.apply(stack, true);
         var itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        var result = classify.apply(stack);
+        var result = classify.apply(stack, false);
         if (identityItems.contains(itemId)) return LootResultSignature.plain(itemId);
         boolean competingExact = known.apply(stack.getItem()).stream().anyMatch(candidate ->
                 candidate.type() == LootResultSignature.SignatureType.COMPONENT_EXACT

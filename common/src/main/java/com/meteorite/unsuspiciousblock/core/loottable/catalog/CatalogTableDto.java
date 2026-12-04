@@ -7,6 +7,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.L
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import net.minecraft.network.chat.Component;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
+import java.util.stream.Collectors;
 
 /**
  * 目录的网络传输形态——承载表级静态结构、物品/子表展示概率、可勾选条件约束与条件分支清单。
@@ -37,7 +40,8 @@ public record CatalogTableDto(
         Map<String, Probability> sourceGroups,
         ModifierNotice.Summary modifierNotices,
         @Nullable LootInvocationCatalog.Entries invocations,
-        Map<String, List<ObservationCause>> causes) {
+        Map<String, List<ObservationCause>> causes,
+        Map<ResourceLocation, Probability> identities) {
 
     public CatalogTableDto {
         if (options == null && !branches.isEmpty()) {
@@ -51,11 +55,29 @@ public record CatalogTableDto(
         var indexedCauses = new LinkedHashMap<String, List<ObservationCause>>();
         causes.forEach((key, reasons) -> indexedCauses.put(key, List.copyOf(reasons)));
         causes = Map.copyOf(indexedCauses);
+        identities = Map.copyOf(identities);
     }
 
     /** 当前目录为该表签发了可用的模拟输入。 */
     public boolean isSimulatable() {
         return options != null && !options.tools().isEmpty();
+    }
+
+    /** 交付时保留玩家当前可读的子调用测量。 */
+    public CatalogTableDto visibleCalls(List<ChildGroup> groups) {
+        var visibleTables = groups.stream().map(ChildGroup::tableId).collect(Collectors.toSet());
+        var visibleAddresses = groups.stream().flatMap(group -> group.calls().stream()).map(LootInvocationRef::address)
+                .collect(Collectors.toSet());
+        var children = childProbabilities.stream().filter(child -> visibleTables.contains(child.tableId())).map(child -> {
+            var calls = new LinkedHashMap<>(child.calls());
+            calls.keySet().retainAll(visibleAddresses);
+            return new ChildTableEntry(child.tableId(), child.probability(), child.conditions(), child.adjustmentHints(), calls);
+        }).toList();
+        var visibleCauses = new LinkedHashMap<>(causes);
+        childTables.stream().filter(child -> !visibleTables.contains(child)).forEach(child -> visibleCauses.remove(child.toString()));
+        return new CatalogTableDto(id, hash, displayName, type, evaluationStatus,
+                childTables.stream().filter(visibleTables::contains).toList(), items, children, options, branches,
+                projectionCoverage, possibleUnlisted, sourceGroups, modifierNotices, invocations, visibleCauses, identities);
     }
 
     /** 已发布输入中的证据覆盖，独立于请求和计算状态。 */
@@ -102,7 +124,8 @@ public record CatalogTableDto(
                                            Map<String, String> sourceNames, long generation,
                                            @Nullable LootInvocationCatalog.Entries invocations,
                                            Map<ResourceLocation, Map<LootInvocationAddress, Probability>> callReadings,
-                                           Map<String, List<ObservationCause>> causes) {
+                                           Map<String, List<ObservationCause>> causes,
+                                           Map<ResourceLocation, Probability> identities) {
         List<ItemEntry> items = new ArrayList<>(table.items().size());
         for (ItemDefinition item : table.items()) {
             items.add(new ItemEntry(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
@@ -119,7 +142,8 @@ public record CatalogTableDto(
                 table.evaluationStatus(), table.childTables(), items, children,
                 constraints == null ? null : SimulationOptions.from(generation, constraints),
                 constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames),
-                table.projectionCoverage(), table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices(), invocations, causes);
+                table.projectionCoverage(), table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices(), invocations, causes,
+                identities);
     }
 
     /** 还原为内部表定义。 */

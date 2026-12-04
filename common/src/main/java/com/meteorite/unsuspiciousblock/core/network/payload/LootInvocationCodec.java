@@ -8,11 +8,10 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 
 import java.util.ArrayList;
+import java.util.List;
 
 /** 调用引用和可重新绑定地址共用的线格式。 */
 public final class LootInvocationCodec {
-    private static final int MAX_PATH = 64;
-    private static final int MAX_POSITION = 1024;
     private static final int MAX_TOKEN = 128;
 
     public static final StreamCodec<FriendlyByteBuf, LootInvocationAddress> ADDRESS =
@@ -26,11 +25,16 @@ public final class LootInvocationCodec {
         buffer.writeEnum(value.kind());
         buffer.writeResourceLocation(value.entryId());
         buffer.writeResourceLocation(value.rootTable());
-        buffer.writeVarInt(value.path().size());
-        for (LootCallSite site : value.path()) {
+        writePath(buffer, value.path());
+    }
+
+    /** 编码从当前表开始的调用路径。 */
+    public static void writePath(FriendlyByteBuf buffer, List<LootCallSite> path) {
+        buffer.writeVarInt(path.size());
+        for (LootCallSite site : path) {
             buffer.writeResourceLocation(site.source());
             buffer.writeResourceLocation(site.target());
-            buffer.writeUtf(site.position(), MAX_POSITION);
+            buffer.writeUtf(site.position(), LootInvocationAddress.MAX_POSITION);
             buffer.writeEnum(site.kind());
         }
     }
@@ -39,17 +43,24 @@ public final class LootInvocationCodec {
         var kind = buffer.readEnum(LootInvocationAddress.Kind.class);
         var entry = buffer.readResourceLocation();
         var root = buffer.readResourceLocation();
-        int steps = SimulationInputCodec.count(buffer, MAX_PATH);
-        var path = new ArrayList<LootCallSite>(steps);
-        for (int i = 0; i < steps; i++) {
-            path.add(new LootCallSite(buffer.readResourceLocation(), buffer.readResourceLocation(),
-                    buffer.readUtf(MAX_POSITION), buffer.readEnum(LootCallSite.Kind.class)));
-        }
         try {
-            return new LootInvocationAddress(kind, entry, root, path);
+            return new LootInvocationAddress(kind, entry, root, readPath(buffer));
         } catch (IllegalArgumentException invalid) {
             throw new DecoderException("Invalid loot invocation address", invalid);
         }
+    }
+
+    /** 解码有界的调用路径。 */
+    public static List<LootCallSite> readPath(FriendlyByteBuf buffer) {
+        int steps = buffer.readVarInt();
+        if (steps < 0 || steps > LootInvocationAddress.MAX_PATH)
+            throw new DecoderException("Invalid loot invocation path length");
+        var path = new ArrayList<LootCallSite>(steps);
+        for (int i = 0; i < steps; i++) {
+            path.add(new LootCallSite(buffer.readResourceLocation(), buffer.readResourceLocation(),
+                    buffer.readUtf(LootInvocationAddress.MAX_POSITION), buffer.readEnum(LootCallSite.Kind.class)));
+        }
+        return path;
     }
 
     private static void writeReference(FriendlyByteBuf buffer, LootInvocationRef value) {

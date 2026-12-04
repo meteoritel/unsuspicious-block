@@ -2,6 +2,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
@@ -24,9 +26,11 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -38,6 +42,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -171,7 +176,7 @@ final class LootProbabilitySimulationJob {
             var rules = ArchaeologyJournalServerCatalog.effectiveRules(server);
             var profile = this.input.params().applyTo(this.invocation.scenario().profile(), this.level.registryAccess());
             var host = this.invocation.host();
-            var plan = LootEnvironment.plan(this.tableId, this.input, profile, host, tables, rules);
+            var plan = LootEnvironment.plan(this.invocation, profile, tables, rules);
             LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
             FeatureFlagSet features = level.enabledFeatures();
             Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
@@ -181,7 +186,7 @@ final class LootProbabilitySimulationJob {
                         .add(signature);
             }
             var reads = new LootObservationInputs(level.registryAccess(), features, exclusions, candidates);
-            this.observations = new LootProgramEvaluator.ObservationCache(LootObservationData.get(level), reads);
+            this.observations = new LootProgramEvaluator.ObservationCache(LootObservationData.get(level).snapshot(), reads);
             this.preparation = new Preparation(tables, rules, profile, host, plan, reads, candidates, exclusions, features);
         }
         var state = this.preparation;
@@ -267,21 +272,28 @@ final class LootProbabilitySimulationJob {
             String key = signature.toStoredKey();
             if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);
         };
-        Function<ItemStack, LootResultSignature> classify = stack -> {
+        BiFunction<ItemStack, Boolean, LootResultSignature> classify = (stack, componentsKnown) -> {
             var options = candidates.getOrDefault(stack.getItem(), List.of());
             LootResultSignature known = LootResultMatcher.resolve(stack, options,
                     signature -> previews.computeIfAbsent(signature, LootResultSignature::createPreviewStack));
+            var exact = LootResultSignature.componentExact(stack, exclusions);
+            if (componentsKnown && exact.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
+                    && (known == null || known.type() != LootResultSignature.SignatureType.COMPONENT_EXACT)) return exact;
             if (known != null) return known;
             return LootResultSignature.isActuallyEnchanted(stack)
                     ? exclusions.normalize(LootResultSignature.enchantedApprox(BuiltInRegistries.ITEM.getKey(stack.getItem())))
-                    : LootResultSignature.componentExact(stack, exclusions);
+                    : exact;
         };
+        var relativeGroups = new LinkedHashMap<ResourceLocation, List<List<LootCallSite>>>();
+        int parentDepth = invocation.address().path().size();
+        callGroups.forEach((table, calls) -> relativeGroups.put(table, calls.stream()
+                .map(call -> call.path().subList(parentDepth, call.path().size())).toList()));
         LootProgramEvaluator.Result combined = gap == null ? null : LootProgramEvaluator.Result.unsupported(gap);
         for (var program : programs) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             var evaluator = new LootProgramEvaluator(classify, rememberDiscovery, item -> candidates.getOrDefault(item, List.of()),
                     enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds(), observations);
-            var region = evaluator.evaluate(program);
+            var region = evaluator.evaluate(program, relativeGroups);
             weightLimits += evaluator.weightLimits();
             if (evaluator.peakWeightStates() > peakWeightStates) {
                 peakWeightStates = evaluator.peakWeightStates();
@@ -314,8 +326,27 @@ final class LootProbabilitySimulationJob {
                     .filter(Objects::nonNull).distinct().sorted().toList();
             if (!inline.isEmpty()) inlineSources.put(key, inline);
         });
-        var exact = new SimulationMeasurement(items, children, groups, discovered, direct, sources, inlineSources, result.unlisted());
-        if (exact.isExact() || !samplingAllowed) return new Evaluation(exact, null);
+        var identities = new LinkedHashMap<ResourceLocation, Evidence>();
+        signatures.values().forEach(signature -> identities.computeIfAbsent(signature.itemId(), id -> result.itemIdentity(id, all)));
+        discovered.values().forEach(signature -> identities.computeIfAbsent(signature.itemId(), id -> result.itemIdentity(id, all)));
+        var calls = new LinkedHashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
+        var causes = new LinkedHashMap<String, List<ObservationCause>>();
+        items.keySet().forEach(key -> addCauses(causes, key, result.causes(key)));
+        identities.keySet().forEach(id -> addCauses(causes, "identity:" + id, result.identityCauses(id)));
+        callGroups.forEach((target, addresses) -> {
+            var probabilities = new LinkedHashMap<LootInvocationAddress, Probability>();
+            var affected = new LinkedHashSet<LootObservation.Cause>();
+            for (var address : addresses) {
+                var path = address.path().subList(parentDepth, address.path().size());
+                probabilities.put(address, result.call(path, all));
+                affected.addAll(result.callCauses(path));
+            }
+            calls.put(target, Map.copyOf(probabilities));
+            addCauses(causes, target.toString(), affected);
+        });
+        var exact = new SimulationMeasurement(items, children, groups, discovered, direct, sources, inlineSources,
+                result.unlisted(), identities, calls, causes);
+        if (!samplingAllowed) return new Evaluation(exact, null);
         var projection = LootListProjection.sampling(programs.getFirst());
         var itemTargets = new HashSet<String>();
         items.forEach((key, evidence) -> {
@@ -327,25 +358,47 @@ final class LootProbabilitySimulationJob {
             if (projection.group(evidence, source)) groupTargets.add(source);
         });
         boolean unlisted = projection.complete() && exact.possibleUnlisted();
-        if (!unlisted && itemTargets.isEmpty() && groupTargets.isEmpty()
-                && children.values().stream().noneMatch(Probability.Unknown.class::isInstance)) {
+        var callTargets = new LinkedHashSet<List<LootCallSite>>();
+        calls.forEach((target, readings) -> readings.forEach((address, probability) -> {
+            if (probability instanceof Probability.Unknown || children.get(target) instanceof Probability.Unknown) {
+                callTargets.add(address.path().subList(parentDepth, address.path().size()));
+            }
+        }));
+        boolean outputsRequested = unlisted || !itemTargets.isEmpty() || !groupTargets.isEmpty();
+        if (!outputsRequested && callTargets.isEmpty()) {
             this.samplingStatus = "no_replayable_target";
             return new Evaluation(exact, null);
         }
         this.sampleSeed = ThreadLocalRandom.current().nextLong();
-        var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView, this.sampleSeed);
-        int draws = sampler.batchSize(MAX_SAMPLES);
-        if (draws == 0) this.samplingStatus = "unavailable";
-        return draws == 0 ? new Evaluation(exact, null)
-                : new Evaluation(exact, () -> sample(sampler, draws, exact, classify, exclusions.itemIds(),
-                        itemTargets, groupTargets, unlisted));
+        var program = programs.getFirst();
+        return new Evaluation(exact, () -> {
+            var partial = exact;
+            if (outputsRequested) {
+                var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView, this.sampleSeed);
+                int draws = sampler.batchSize(MAX_SAMPLES);
+                this.samplingStatus = draws == 0 ? sampler.unavailableReason() : "running";
+                if (draws > 0) partial = sample(sampler, draws, exact, stack -> classify.apply(stack, true), exclusions.itemIds(),
+                        itemTargets, groupTargets, unlisted);
+            }
+            if (!callTargets.isEmpty()) {
+                var sampler = new LootProgramSampler(LootListProjection.replayCalls(program, callTargets),
+                        enabled, this.catalogView, this.sampleSeed);
+                partial = sampleCalls(sampler, partial, parentDepth);
+            }
+            return partial;
+        });
+    }
+
+    private static void addCauses(Map<String, List<ObservationCause>> output, String key,
+                                  Collection<LootObservation.Cause> causes) {
+        if (!causes.isEmpty()) output.put(key, causes.stream().map(cause ->
+                new ObservationCause(cause.reason(), cause.stage().name(), cause.path(), cause.operation())).toList());
     }
 
     private SimulationMeasurement sample(LootProgramSampler sampler, int draws, SimulationMeasurement partial,
                                          Function<ItemStack, LootResultSignature> match, Set<ResourceLocation> normalizedItems, Set<String> itemTargets,
                                          Set<String> groupTargets, boolean unlisted) {
         Map<String, Integer> hits = new HashMap<>();
-        Map<ResourceLocation, Integer> childHits = new HashMap<>();
         Map<String, Integer> groupHits = new HashMap<>();
         Map<String, LootResultSignature> discovered = new LinkedHashMap<>(partial.discoveredSignatures());
         Set<String> direct = new HashSet<>(partial.discoveredDirectly());
@@ -388,11 +441,6 @@ final class LootProbabilitySimulationJob {
                     }
                     if (seen.add(key)) hits.merge(key, 1, Integer::sum);
                 }
-                for (ResourceLocation child : roll.children()) {
-                    if (partial.childProbabilities().get(child) instanceof Probability.Unknown) {
-                        childHits.merge(child, 1, Integer::sum);
-                    }
-                }
             }
         } catch (LootProgramSampler.Unavailable unavailable) {
             this.samplingStatus = "operation_budget_exhausted";
@@ -405,9 +453,6 @@ final class LootProbabilitySimulationJob {
                 ? new Probability.Sampled(hits.getOrDefault(key, 0), draws) : value);
         discovered.forEach((key, signature) -> items.putIfAbsent(key,
                 new Probability.Sampled(hits.getOrDefault(key, 0), draws)));
-        Map<ResourceLocation, Evidence> children = new LinkedHashMap<>(partial.childProbabilities());
-        children.replaceAll((child, value) -> value instanceof Probability.Unknown
-                ? new Probability.Sampled(childHits.getOrDefault(child, 0), draws) : value);
         Map<String, Evidence> groups = new LinkedHashMap<>(partial.groupProbabilities());
         groups.replaceAll((source, value) -> groupTargets.contains(source)
                 ? new Probability.Sampled(groupHits.getOrDefault(source, 0), draws) : value);
@@ -415,8 +460,56 @@ final class LootProbabilitySimulationJob {
         inline.forEach((key, sources) -> discoveredSources.put(key, sources.stream().sorted().toList()));
         Map<String, List<ResourceLocation>> discoveredChildren = new LinkedHashMap<>();
         childSources.forEach((key, sources) -> discoveredChildren.put(key, sources.stream().sorted().toList()));
-        return new SimulationMeasurement(items, children, groups, discovered, direct, discoveredChildren,
-                discoveredSources, partial.possibleUnlisted());
+        return new SimulationMeasurement(items, partial.childProbabilities(), groups, discovered, direct, discoveredChildren,
+                discoveredSources, partial.possibleUnlisted(), partial.identityProbabilities(),
+                partial.callProbabilities(), partial.causes());
+    }
+
+    private SimulationMeasurement sampleCalls(LootProgramSampler sampler, SimulationMeasurement partial, int parentDepth) {
+        int draws = sampler.batchSize(MAX_SAMPLES);
+        if (draws == 0) {
+            this.samplingStatus = sampler.unavailableReason();
+            return partial;
+        }
+        var paths = new LinkedHashMap<List<LootCallSite>, Set<ResourceLocation>>();
+        partial.callProbabilities().forEach((target, calls) -> calls.keySet().forEach(address -> {
+            var path = address.path().subList(parentDepth, address.path().size());
+            paths.computeIfAbsent(path, ignored -> new HashSet<>()).add(target);
+        }));
+        var hits = new HashMap<List<LootCallSite>, Integer>();
+        var groupHits = new HashMap<ResourceLocation, Integer>();
+        try {
+            for (int draw = 0; draw < draws; draw++) {
+                var groups = new HashSet<ResourceLocation>();
+                for (var path : sampler.roll().calls()) {
+                    var targets = paths.get(path);
+                    if (targets == null) continue;
+                    hits.merge(path, 1, Integer::sum);
+                    groups.addAll(targets);
+                }
+                groups.forEach(target -> groupHits.merge(target, 1, Integer::sum));
+            }
+        } catch (LootProgramSampler.Unavailable unavailable) {
+            this.samplingStatus = unavailable.getMessage();
+            return partial;
+        }
+        this.samples += draws;
+        this.samplingStatus = "complete";
+        var calls = new LinkedHashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
+        partial.callProbabilities().forEach((target, values) -> {
+            var readings = new LinkedHashMap<>(values);
+            readings.replaceAll((address, value) -> value instanceof Probability.Unknown
+                    ? new Probability.Sampled(hits.getOrDefault(address.path().subList(parentDepth, address.path().size()), 0), draws)
+                    : value);
+            calls.put(target, Map.copyOf(readings));
+        });
+        var children = new LinkedHashMap<>(partial.childProbabilities());
+        children.replaceAll((target, value) -> value instanceof Probability.Unknown && calls.containsKey(target)
+                ? new Probability.Sampled(groupHits.getOrDefault(target, 0), draws) : value);
+        return new SimulationMeasurement(partial.itemProbabilities(), children, partial.groupProbabilities(),
+                partial.discoveredSignatures(), partial.discoveredDirectly(), partial.discoveredChildSources(),
+                partial.discoveredInlineSources(), partial.possibleUnlisted(), partial.identityProbabilities(),
+                calls, partial.causes());
     }
 
     private SimulationMeasurement unknownMeasurement() {
@@ -426,7 +519,7 @@ final class LootProbabilitySimulationJob {
         for (var child : this.rawTable.childTables()) children.put(child, UNKNOWN);
         Map<String, Evidence> groups = new LinkedHashMap<>();
         this.rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, UNKNOWN));
-        return new SimulationMeasurement(items, children, groups, Map.of(), Set.of(), Map.of(), Map.of(), true);
+        return new SimulationMeasurement(items, children, groups, Map.of(), Set.of(), Map.of(), Map.of(), true, Map.of(), Map.of(), Map.of());
     }
 
     void cancel() {
@@ -456,7 +549,7 @@ final class LootProbabilitySimulationJob {
     private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}
 
     void commitObservations(boolean baseline) {
-        if (observations != null) observations.commit(baseline);
+        if (observations != null) observations.commit(LootObservationData.get(level), baseline);
     }
 
     String observationDiagnostics() {

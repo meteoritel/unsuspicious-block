@@ -57,9 +57,17 @@ final class CatalogInvocationIndex {
         return entries.get(id);
     }
 
+    Entries bootstrap(ResourceLocation table) {
+        var preview = sign(new LootInvocationAddress(Kind.PREVIEW, table, table, List.of()));
+        var direct = directEntries.getOrDefault(table, List.of());
+        var first = direct.isEmpty() ? preview
+                : sign(new LootInvocationAddress(Kind.ENTRY, direct.getFirst().id(), table, List.of()));
+        return new Entries(first, preview, List.of());
+    }
+
     @Nullable Entries entries(ResourceLocation table, Predicate<ResourceLocation> visible) {
         if (!members.contains(table) || !visible.test(table)) return null;
-        LootInvocationRef preview = sign(new LootInvocationAddress(Kind.PREVIEW, table, table, List.of()));
+        var bootstrap = bootstrap(table);
         List<LootInvocationRef> refs = new ArrayList<>();
         var pending = new ArrayDeque<ReversePath>();
         pending.addLast(new ReversePath(table, List.of(), Set.of(table)));
@@ -73,6 +81,7 @@ final class CatalogInvocationIndex {
                 var fullPaths = children(parent, true).getOrDefault(path.table(), List.of());
                 var rawPaths = children(parent, false).getOrDefault(path.table(), List.of());
                 for (var relative : fullPaths) {
+                    if (!canExtend(path.suffix().size(), relative)) continue;
                     List<LootCallSite> suffix = new ArrayList<>(relative);
                     suffix.addAll(path.suffix());
                     if (!rawPaths.contains(relative)) {
@@ -88,7 +97,7 @@ final class CatalogInvocationIndex {
             }
         }
         refs.removeIf(ref -> !readable(ref.address(), visible));
-        return new Entries(refs.isEmpty() ? preview : refs.getFirst(), preview, refs);
+        return new Entries(bootstrap.defaultRef(), bootstrap.previewRef(), refs);
     }
 
     boolean accepts(LootInvocationRef ref, Predicate<ResourceLocation> visible) {
@@ -103,7 +112,7 @@ final class CatalogInvocationIndex {
         List<ChildGroup> result = new ArrayList<>();
         children(parent.tableId(), parent.mode() == Mode.FULL).forEach((table, paths) -> {
             if (!visible.test(table)) return;
-            var refs = paths.stream().map(parent::descend)
+            var refs = paths.stream().filter(path -> canExtend(parent.path().size(), path)).map(parent::descend)
                     .filter(address -> readable(address, visible)).map(this::sign).toList();
             if (!refs.isEmpty()) result.add(new ChildGroup(table, refs));
         });
@@ -112,6 +121,11 @@ final class CatalogInvocationIndex {
 
     Set<ResourceLocation> children(ResourceLocation table, Mode mode) {
         return children(table, mode == Mode.FULL).keySet();
+    }
+
+    private static boolean canExtend(int depth, List<LootCallSite> relative) {
+        return depth + relative.size() <= LootInvocationAddress.MAX_PATH
+                && relative.stream().noneMatch(step -> step.position().length() > LootInvocationAddress.MAX_POSITION);
     }
 
     private boolean readable(LootInvocationAddress address, Predicate<ResourceLocation> visible) {

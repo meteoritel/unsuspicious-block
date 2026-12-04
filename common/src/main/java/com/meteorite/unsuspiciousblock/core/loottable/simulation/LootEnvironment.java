@@ -58,8 +58,11 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
 
     record Plan(List<LootEnvironment> regions, Set<ResourceLocation> sensitiveTables, boolean complete) {}
 
-    static Plan plan(ResourceLocation table, SimulationInput input, SimulationProfile profile,
-                     LootHost host, LootTableSourceSnapshot sources, LootRuleSet rules) {
+    static Plan plan(LootInvocationPlan invocation, SimulationProfile profile,
+                     LootTableSourceSnapshot sources, LootRuleSet rules) {
+        var table = invocation.address().tableId();
+        var input = invocation.input();
+        var host = invocation.host();
         Set<Test> allTests = new LinkedHashSet<>();
         Map<LootItemCondition, Boolean> fixed = new LinkedHashMap<>();
         List<GuardGroup> groups = new ArrayList<>();
@@ -77,7 +80,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
 
         var pending = new ArrayDeque<ResourceLocation>();
         pending.add(table);
-        for (var rule : rules.forTable(table)) {
+        for (var rule : invocation.modifiers()) {
             if (input.disabledMods().contains(rule.id().getNamespace())) continue;
             recordGroup.accept(rule.conditions());
             for (var terminal : rule.partition().terminals()) {
@@ -132,7 +135,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
 
         Map<Read, Set<ResourceLocation>> domains = new LinkedHashMap<>();
         LootTableContextPrior prior = input.environment() == SimulationInput.Environment.NATURAL
-                ? sources.contextPrior(table) : null;
+                ? sources.contextPrior(invocation.address().rootTable()) : null;
         if (prior != null) {
             applyPrior(prior, domains);
         }

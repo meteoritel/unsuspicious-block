@@ -9,11 +9,17 @@ import java.util.Objects;
 /** 资源重载后可重新核验的抽取地址，保留从根到当前表的物理调用位点。 */
 public record LootInvocationAddress(Kind kind, ResourceLocation entryId, ResourceLocation rootTable,
                                     List<LootCallSite> path) {
+    public static final int MAX_PATH = 64;
+    public static final int MAX_POSITION = 1024;
+
     public LootInvocationAddress {
         Objects.requireNonNull(kind);
         Objects.requireNonNull(entryId);
         Objects.requireNonNull(rootTable);
         path = List.copyOf(path);
+        if (path.size() > MAX_PATH || path.stream().anyMatch(step -> step.position().length() > MAX_POSITION)) {
+            throw new IllegalArgumentException("Loot invocation exceeds path bounds");
+        }
         if (kind == Kind.PREVIEW && !entryId.equals(rootTable)) {
             throw new IllegalArgumentException("Preview entry must identify its root table");
         }

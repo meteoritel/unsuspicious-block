@@ -9,6 +9,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import io.netty.handler.codec.DecoderException;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ public record SyncLootInvocationPayload(long requestId, LootInvocationRef ref,
         if (descriptor == null) return;
         CatalogStreamCodec.writeOptions(buffer, descriptor.options());
         CatalogStreamCodec.writeBranches(buffer, descriptor.branches());
+        CatalogStreamCodec.writeInvocations(buffer, descriptor.entries());
         buffer.writeVarInt(descriptor.children().size());
         for (ChildGroup group : descriptor.children()) {
             buffer.writeResourceLocation(group.tableId());
@@ -48,6 +50,8 @@ public record SyncLootInvocationPayload(long requestId, LootInvocationRef ref,
         if (!buffer.readBoolean()) return new SyncLootInvocationPayload(requestId, ref, null);
         var options = CatalogStreamCodec.readOptions(buffer);
         var branches = CatalogStreamCodec.readBranches(buffer);
+        var entries = CatalogStreamCodec.readInvocations(buffer);
+        if (entries == null) throw new DecoderException("Missing invocation entries");
         int childCount = CatalogStreamCodec.readCount(buffer);
         var children = new ArrayList<ChildGroup>(childCount);
         for (int i = 0; i < childCount; i++) {
@@ -57,6 +61,6 @@ public record SyncLootInvocationPayload(long requestId, LootInvocationRef ref,
             for (int j = 0; j < callCount; j++) calls.add(LootInvocationCodec.REFERENCE.decode(buffer));
             children.add(new ChildGroup(table, calls));
         }
-        return new SyncLootInvocationPayload(requestId, ref, new Descriptor(ref, options, branches, children));
+        return new SyncLootInvocationPayload(requestId, ref, new Descriptor(ref, options, branches, children, entries));
     }
 }

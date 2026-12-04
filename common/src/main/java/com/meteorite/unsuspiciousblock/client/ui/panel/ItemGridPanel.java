@@ -155,6 +155,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private void configureHotspot(String key, UiRect bounds, Component label, Runnable action) {
         UiControl control = controls.obtain(key);
+        control.setLayoutKey(key);
         control.setBounds(bounds.x(), bounds.y(), bounds.width(), bounds.height());
         JournalControls.configureHotspot(control, label, action);
     }

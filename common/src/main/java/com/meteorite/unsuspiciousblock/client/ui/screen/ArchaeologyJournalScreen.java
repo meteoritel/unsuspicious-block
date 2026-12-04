@@ -23,6 +23,7 @@ import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.LootInvocationOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.ChildTableEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;

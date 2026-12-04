@@ -271,7 +271,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
     private int buildSidebar(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options, int width) {
         ScenarioSession session = JournalClientConnection.scenario();
-        CatalogTableDto structure = snapshot.structure();
         var choice = snapshot.choice();
         ScenarioParams params = choice.params();
         Set<String> disabled = Set.copyOf(choice.disabledMods());
@@ -436,7 +435,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         Map<String, Component> controlMods = options.controls().mods();
         Set<ResourceLocation> excludedBaseline = ScenarioControlsView.collectBaselineExcludedRules(snapshot.measurement());
         Map<String, ModSummary> modSummaries = ScenarioControlsView.summarizeModifiers(
-                structure.modifierNotices(), excludedBaseline, controlMods);
+                (snapshot.measurement() == null ? snapshot.structure() : snapshot.measurement()).modifierNotices(),
+                excludedBaseline, controlMods);
         List<ModSummary> noticeOnly = modSummaries.values().stream()
                 .filter(summary -> !controlMods.containsKey(summary.modId()))
                 .toList();
@@ -544,7 +544,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
     private int buildBranchArea(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options,
                                 int x, int width) {
-        CatalogTableDto structure = snapshot.structure();
         var choice = snapshot.choice();
         Set<String> disabled = Set.copyOf(choice.disabledMods());
         var effective = options.controls().resolve(choice.conditions(), choice.disabledMods(), choice.params()).orElseThrow();

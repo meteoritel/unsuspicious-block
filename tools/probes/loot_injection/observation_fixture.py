@@ -14,6 +14,7 @@ INSTRUMENT_ITEM = 'minecraft:goat_horn'
 CONTEXT_ITEM = 'minecraft:emerald'
 MARKER_ITEM = 'minecraft:echo_shard'
 INSTRUMENT_TAG = f'{NAMESPACE}:observation_instruments'
+MODIFIER_ORDER = ('observation_direct', 'observation_append', 'observation_filter')
 
 
 def call(table, **fields):
@@ -58,6 +59,11 @@ def put_instrument_tag(pack, instruments):
                {'replace': True, 'values': instruments})
 
 
+def put_modifier_order(pack, order):
+    write_json(pack / 'data' / 'neoforge' / 'loot_modifiers' / 'global_loot_modifiers.json',
+               {'replace': True, 'entries': [f'{NAMESPACE}:{name}' for name in order]})
+
+
 def install(world: Path):
     pack = world / 'datapacks' / 'loot-observation'
     write_json(pack / 'pack.mcmeta', {'pack': {'pack_format': 48, 'description': 'Loot observation fixtures'}})
@@ -68,7 +74,7 @@ def install(world: Path):
     write_json(table_file(pack, BRUSH), {'type': 'minecraft:archaeology', 'pools': [pool(call(CHILD))]})
     write_json(table_file(pack, CHILD), {'type': 'minecraft:chest', 'pools': [
         pool(
-            item(VARIANT_ITEM, weight=4, functions=[
+            item(VARIANT_ITEM, weight=4, quality=2, functions=[
                 name('Inscribed steel'),
                 {'function': 'minecraft:set_lore', 'entity': 'this', 'mode': 'append',
                  'lore': [{'text': 'Recovered from the dry gallery'}]},
@@ -82,8 +88,7 @@ def install(world: Path):
             {'function': 'minecraft:set_instrument', 'options': f'#{INSTRUMENT_TAG}'},
             count({'type': 'minecraft:uniform', 'min': 0, 'max': 1}),
         ])),
-        pool(item(CONTEXT_ITEM), conditions=[{'condition': 'minecraft:entity_properties', 'entity': 'this',
-                                            'predicate': {'type': 'minecraft:player'}}, chance(0.25)]),
+        pool(item(CONTEXT_ITEM), conditions=[chance(0.25)]),
     ]})
     write_json(table_file(pack, MARKER_TABLE), {'type': 'minecraft:chest', 'pools': [pool(item(MARKER_ITEM))]})
     for name_, table, host in (('observation', PARENT, 'chest'),
@@ -101,6 +106,5 @@ def install(world: Path):
     }
     for name_, data in modifiers.items():
         write_json(pack / 'data' / NAMESPACE / 'loot_modifiers' / f'{name_}.json', data)
-    write_json(pack / 'data' / 'neoforge' / 'loot_modifiers' / 'global_loot_modifiers.json',
-               {'replace': True, 'entries': [f'{NAMESPACE}:{name_}' for name_ in modifiers]})
+    put_modifier_order(pack, MODIFIER_ORDER)
     return pack

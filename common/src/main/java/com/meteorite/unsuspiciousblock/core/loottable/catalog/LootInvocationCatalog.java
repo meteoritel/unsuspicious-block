@@ -20,7 +20,7 @@ public final class LootInvocationCatalog {
 
     /** 选中调用的场景选项、签发分支及可见子卡。 */
     public record Descriptor(LootInvocationRef ref, @Nullable SimulationOptions options,
-                             List<ScenarioBranch> branches, List<ChildGroup> children) {
+                             List<ScenarioBranch> branches, List<ChildGroup> children, Entries entries) {
         public Descriptor {
             branches = List.copyOf(branches);
             children = List.copyOf(children);

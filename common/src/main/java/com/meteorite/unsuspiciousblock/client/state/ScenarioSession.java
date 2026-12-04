@@ -367,6 +367,8 @@ public final class ScenarioSession {
 
     /** 当前表的目录签发入口。 */
     public @Nullable LootInvocationCatalog.Entries entries(ResourceLocation table) {
+        var current = descriptor(table);
+        if (current != null) return current.entries();
         var dto = state.TABLES.get(table);
         return dto == null ? null : dto.invocations();
     }
@@ -415,6 +417,7 @@ public final class ScenarioSession {
             generation = nextGeneration;
             state.RESULTS.clear();
             state.FAILURES.clear();
+            state.PENDING.clear();
             catalogRefs.clear();
             descriptions.clear();
             unavailableDescriptors.clear();
@@ -665,6 +668,7 @@ public final class ScenarioSession {
                 descriptions.remove(descriptions.keySet().iterator().next());
             }
             for (var child : call.children()) child.calls().forEach(this::index);
+            call.entries().entryRefs().forEach(this::index);
         }
         updateVisibleTable();
     }
@@ -783,7 +787,6 @@ public final class ScenarioSession {
 
     private void retireInputRequests(ResourceLocation table) {
         state.CACHE_QUERIES.remove(table);
-        state.PENDING.keySet().removeIf(key -> key.ref().equals(visibleRef));
     }
 
     /**
@@ -843,14 +846,14 @@ public final class ScenarioSession {
     public void receive(SyncScenarioResultPayload payload) {
         var ref = payload.ref();
         var table = ref.address().tableId();
-        var selected = selection(table);
-        if (!ref.equals(visibleRef) || selected == null || !table.equals(payload.table().id())
-                || !inputKey(table, selected).equals(payload.inputKey())) return;
-        ResultKey key = keyOf(table, payload.inputKey());
+        if (!active || ref.generation() != generation || !table.equals(payload.table().id())) return;
+        var key = new ResultKey(ref, payload.inputKey());
         Pending pending = state.PENDING.get(key);
         if (payload.simulation()) {
             if (pending == null || pending.id() != payload.requestId() || expired(pending.started(), SIMULATION_TIMEOUT_MS)) return;
         } else {
+            var selected = selection(table);
+            if (!ref.equals(visibleRef) || selected == null || !inputKey(table, selected).equals(payload.inputKey())) return;
             CacheQuery query = state.CACHE_QUERIES.get(table);
             if (query == null || query.id() != payload.requestId() || !query.input().equals(payload.inputKey())
                     || expired(query.started(), CACHE_QUERY_TIMEOUT_MS) || pending != null && pending.id() > query.id()) return;
@@ -875,13 +878,12 @@ public final class ScenarioSession {
     public void receiveRejection(ScenarioRequestRejectedPayload payload) {
         var ref = payload.ref();
         var table = ref.address().tableId();
-        var selected = selection(table);
-        if (!ref.equals(visibleRef) || selected == null) return;
-        var input = inputKey(table, selected);
-        var key = keyOf(table, input);
-        Pending pending = state.PENDING.get(key);
-        if (pending == null || pending.id() != payload.requestId() || expired(pending.started(), SIMULATION_TIMEOUT_MS)
-                || !payload.inputKey().isEmpty() && !input.equals(payload.inputKey())) return;
+        if (!active || ref.generation() != generation) return;
+        var rejected = state.PENDING.entrySet().stream().filter(entry -> entry.getKey().ref().equals(ref)
+                && entry.getValue().id() == payload.requestId()).findFirst().orElse(null);
+        if (rejected == null || expired(rejected.getValue().started(), SIMULATION_TIMEOUT_MS)) return;
+        var key = rejected.getKey();
+        if (!payload.inputKey().isEmpty() && !key.input().equals(payload.inputKey())) return;
         state.PENDING.remove(key);
         state.FAILURES.put(key, payload.reason().name().toLowerCase(Locale.ROOT));
         if (payload.currentGeneration() != generation || payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH) {

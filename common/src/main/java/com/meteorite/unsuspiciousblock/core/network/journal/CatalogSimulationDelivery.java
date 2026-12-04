@@ -20,13 +20,19 @@ public final class CatalogSimulationDelivery {
     }
 
     public static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId) {
-        Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, true,
-                result.ref(), result.inputKey(), result.table()));
+        deliverResult(player, result, requestId, true);
     }
 
     public static void deliverCached(ServerPlayer player, ScenarioResult result, long requestId) {
-        Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, false,
-                result.ref(), result.inputKey(), result.table()));
+        deliverResult(player, result, requestId, false);
+    }
+
+    private static void deliverResult(ServerPlayer player, ScenarioResult result, long requestId, boolean simulation) {
+        var visible = ArchaeologyJournalServerCatalog.visibleResult(player, result);
+        if (visible != null) {
+            Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, simulation,
+                    visible.ref(), visible.inputKey(), visible.table()));
+        }
     }
 
     public static void deliver(MinecraftServer server, SubmissionResult result) {
@@ -34,8 +40,6 @@ public final class CatalogSimulationDelivery {
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
             if (player == null) continue;
             var ticket = entry.getValue();
-            if (result.outcome() == ArchaeologyJournalServerCatalog.SubmissionOutcome.COMMITTED
-                    && ArchaeologyJournalServerCatalog.simulationContext(player, ticket.ref()) == null) continue;
             switch (result.outcome()) {
                 case COMMITTED ->
                         deliverSimulation(player, Objects.requireNonNull(result.scenario()), ticket.requestId());

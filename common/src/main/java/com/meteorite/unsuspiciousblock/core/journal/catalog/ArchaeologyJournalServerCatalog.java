@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
@@ -17,7 +18,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.T
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -297,38 +297,14 @@ public final class ArchaeologyJournalServerCatalog {
             }
         }
         ServerLevel level = server.overworld();
-        Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs = new LinkedHashMap<>();
-        for (Map.Entry<ResourceLocation, TableDefinition> entry : staticTables.entrySet()) {
-            SimulationConstraintCatalog constraint = buildConstraintCatalog(
-                    resources, loadResult.session(), entry.getKey(), expansions.get(entry.getKey()), level,
-                    loadResult.defaultTools().get(entry.getKey()));
-            if (Constants.LOG.isDebugEnabled()) {
-                Constants.LOG.debug(Constants.LOG_TAG + "Loot scenario options: table={} {} parameters={} natural_environment={} truncated={}",
-                        entry.getKey(), constraint.describe(), constraint.parameterKinds(), constraint.contextPrior() != null,
-                        constraint.scenarioBudgetExhausted());
-            }
-            constraintCatalogs.put(entry.getKey(), constraint);
-        }
         CatalogGeneration catalogGeneration = new CatalogGeneration(
-                loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables, constraintCatalogs,
+                loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
                 config.settings().signatureExclusions(), signatureExclusions.itemIds(), loadResult.foldedItems(),
                 new CatalogGeneration.InvocationResources(resources, level, loadResult.defaultTools()));
 
         Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={}", generation, staticTables.size());
         return catalogGeneration;
-    }
-
-    /**
-     * 父表的场景参数涵盖其子表路径使用的工具与附魔。
-     */
-    private static SimulationConstraintCatalog buildConstraintCatalog(
-            ResourceAnalysis resources, LootTableAnalysisSession session, ResourceLocation tableId, ExpandedTable expansion,
-            ServerLevel level, ResourceLocation defaultToolId) {
-        TableDefinition table = expansion.planning();
-        var host = LootHost.representative(tableId, table.type(), resources.sources().table(tableId).getParamSet());
-        return buildConstraintCatalog(resources, session, table, expansion.entrances(), level, defaultToolId,
-                host, resources.sources().contextPrior(tableId), true);
     }
 
     static SimulationConstraintCatalog buildConstraintCatalog(ResourceAnalysis resources, LootTableAnalysisSession session,
@@ -410,6 +386,13 @@ public final class ArchaeologyJournalServerCatalog {
         return (generation == null ? CatalogGeneration.empty(generationCounter) : generation).readSnapshot();
     }
 
+    /** 获取当前玩家可读取的抽取入口。 */
+    public static @Nullable Entries invocations(ServerPlayer player, ResourceLocation table) {
+        var current = currentGeneration();
+        return current == null || !current.matchesResources(player.server) ? null
+                : current.entries(table, id -> canReadProbability(player, id));
+    }
+
     /** 读取当前玩家能够访问的调用说明。 */
     public static @Nullable Descriptor describe(ServerPlayer player, LootInvocationRef ref) {
         var current = currentGeneration();
@@ -430,6 +413,148 @@ public final class ArchaeologyJournalServerCatalog {
     public static @Nullable TableDefinition displayTable(ResourceLocation id) {
         CatalogGeneration generation = currentGeneration();
         return generation == null ? null : generation.displayTable(id);
+    }
+
+    /**
+     * 获取本代展示定义，包含已发布的运行时发现。
+     */
+    public static Map<ResourceLocation, TableDefinition> displayTables() {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? Map.of() : generation.displayTables();
+    }
+
+    /**
+     * 汇总本代静态目录的基准状态。
+     */
+    public static Map<EvaluationStatus, Integer> baselineCounts() {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? Map.of() : generation.baselineCounts();
+    }
+
+    /**
+     * 当前已发布目录的静态编译失败及其原因。
+     */
+    public static Map<ResourceLocation, RuntimeException> compileFailures() {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? Map.of() : generation.session().compileFailures();
+    }
+
+    /**
+     * 目录发布后即可读取静态候选，概率由模拟结果另行提供。
+     */
+    public static Map<ResourceLocation, TableDefinition> staticTables() {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? Map.of() : generation.staticTables();
+    }
+
+    /**
+     * 返回本代实际显示为收录根表的战利品表。
+     */
+    public static Set<ResourceLocation> rootTableIds() {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? Set.of() : generation.structure().rootCategories().keySet();
+    }
+
+    /**
+     * 返回与当前完成候选口径一致的玩家进度视图。
+     */
+    public static TableProgress projectProgress(ResourceLocation tableId, TableProgress progress) {
+        Applied current = applied;
+        if (current == null) return progress;
+        var folded = current.catalog().foldedItems(tableId);
+        return progress.viewFor(folded.isEmpty() ? List.of() : current.catalog().completionItems(tableId),
+                folded, current.signatureExclusions());
+    }
+
+    /**
+     * 已发布目录中的直接父表。
+     */
+    public static List<ResourceLocation> parents(ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? List.of() : generation.parents(tableId);
+    }
+
+    /**
+     * 已发布目录中的顶层分类，子表沿打开的父表路径继承分类。
+     */
+    public static @Nullable ResourceLocation catalogCategory(ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? null : generation.structure().rootCategories().get(tableId);
+    }
+
+    /**
+     * 检测签名折叠是否将精确候选合并为物品级候选。
+     */
+    public static boolean hasMergedVariants(@Nullable TableDefinition previous, TableDefinition next,
+                                            Set<ResourceLocation> foldedItems, LootSignaturePolicy exclusions) {
+        if (previous == null) return false;
+        Set<ResourceLocation> plainItems = new HashSet<>();
+        Set<LootResultSignature> remaining = new HashSet<>();
+        next.items().forEach(item -> {
+            remaining.add(item.signature());
+            if (item.signature().type() == LootResultSignature.SignatureType.PLAIN) plainItems.add(item.id());
+        });
+        return previous.items().stream().map(ItemDefinition::signature)
+                .filter(signature -> signature.type() == LootResultSignature.SignatureType.COMPONENT_EXACT)
+                .filter(signature -> foldedItems.contains(signature.itemId())
+                        && plainItems.contains(signature.itemId()) && !remaining.contains(signature))
+                .map(signature -> LootResultSignature.decodeComponentPatch(signature.data()))
+                .anyMatch(patch -> patch != null && exclusions.containsExcluded(patch));
+    }
+
+    /**
+     * 获取指定表及后代的静态完成候选。
+     */
+    public static List<ItemDefinition> completionItems(ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? List.of() : generation.completionItems(tableId);
+    }
+
+    /**
+     * 获取当前目录的静态表定义，表未收录时返回 {@code null}。
+     */
+    @Nullable
+    public static TableDefinition staticTable(ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? null : generation.staticTable(tableId);
+    }
+
+    /**
+     * 只为当前运行时资源建立新的追踪归属。
+     */
+    public static boolean tracked(MinecraftServer server, ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation != null && generation.matchesResources(server) && generation.staticTable(tableId) != null;
+    }
+
+    /**
+     * 仅当资源代次匹配、子表未在路径中出现，且最近的目录祖先收录或折叠该子表时放行。
+     */
+    public static boolean blocksTraversal(MinecraftServer server, List<ResourceLocation> path, ResourceLocation child) {
+        CatalogGeneration generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(server) || path.contains(child)) return true;
+        for (ResourceLocation ancestor : path.reversed()) {
+            if (!generation.isTracked(ancestor)) continue;
+            var view = generation.topology().view(ancestor);
+            return !view.children().contains(child) && !view.folded().contains(child);
+        }
+        return true;
+    }
+
+    /**
+     * 当前目录中折叠表的宿主，可用于追踪管理。
+     */
+    public static List<ResourceLocation> foldedHosts(ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation == null ? List.of() : generation.topology().hosts(tableId);
+    }
+
+    /**
+     * 已捕获的会话和显示路径可以读取最近发布的目录。
+     */
+    public static boolean tracked(ResourceLocation tableId) {
+        CatalogGeneration generation = currentGeneration();
+        return generation != null && generation.isTracked(tableId);
     }
 
     /**
@@ -533,6 +658,14 @@ public final class ArchaeologyJournalServerCatalog {
      * 完整且归属于一份签发输入的展示结果。
      */
     public record ScenarioResult(LootInvocationRef ref, String inputKey, CatalogTableDto table) {
+    }
+
+    /** 从共享测量取出当前玩家获准读取的同一调用及子观测。 */
+    public static @Nullable ScenarioResult visibleResult(ServerPlayer player, ScenarioResult result) {
+        var descriptor = describe(player, result.ref());
+        if (descriptor == null) return null;
+        var measured = result.table().visibleCalls(descriptor.children());
+        return new ScenarioResult(result.ref(), result.inputKey(), measured);
     }
 
     /**

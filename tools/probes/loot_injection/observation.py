@@ -6,13 +6,17 @@ import json
 from math import sqrt
 from pathlib import Path
 from random import Random
+import re
 
 from loot_injection.observation_fixture import (
-    BRUSH, CHILD, INSTRUMENT_ITEM, MARKER_ITEM, PARENT, VARIANT_ITEM, install, put_instrument_tag, table_file,
+    BRUSH, CHILD, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, VARIANT_ITEM,
+    install, put_instrument_tag, put_modifier_order, table_file,
 )
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
 from probelib.cases import Case
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, gradle, read_artifact, write_json
+from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
+from probelib.screenshots import capture_frame
 from probelib.verdicts import wait_for
 
 
@@ -37,14 +41,19 @@ def catalog_input(case):
 
 
 def open_table(case, table):
-    case.action('client', 'Probe.openJournal()')
-    wait_for(lambda: case.client.evaluate('Probe.ready()'),
-             lambda value: (value['screen'] or '').endswith('ArchaeologyJournalScreen'))
+    def journal_open(state):
+        return (state['screen'] or '').endswith('ArchaeologyJournalScreen')
+
+    if not journal_open(case.client.evaluate('Probe.ready()')):
+        case.action('client', 'Probe.openJournal()')
+        wait_for(lambda: case.client.evaluate('Probe.ready()'), journal_open)
     layout = case.stable_layout()
     if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
         case.click('journal/search-toggle')
     case.click('journal/search')
-    case.action('client', expression('replaceText', table.split('/')[-1]))
+    case.action('client', expression('replaceText', '@' + NAMESPACE))
+    wait_for(lambda: case.client.evaluate('Probe.layout()'),
+             lambda result: any(node['key'] == f'table/{table}' and node['visible'] for node in result['nodes']))
     case.click(f'table/{table}')
     case.click('journal/tab/archaeology')
 
@@ -54,51 +63,117 @@ def selected_entry(case, ordinal):
     case.click(f'invocation:entry:{ordinal}')
 
 
-def read_selected(case):
+def read_selected(case, table, mode, *, position=None, luck=None):
     return case.expect('当前调用收到实际测量',
                        lambda: case.client.evaluate('Probe.observationPage()'),
-                       lambda current: current and current['status'] == 'COMPLETE',
-                       expected='当前页面有完成的服务端测量', timeout=75)
+                       lambda current: current and current['status'] == 'COMPLETE'
+                       and (current['id'], current['mode']) == (table, mode)
+                       and (position is None or current['path'][-1]['position'] == position)
+                       and (luck is None or abs(current['luck'] - luck) < 1e-6),
+                       expected={'table': table, 'mode': mode, 'position': position, 'luck': luck}, timeout=75)
+
+
+def open_chest(case):
+    case.own_scene()
+    load_area(case, -2, -3, 2, 2)
+    build_scene(case, 'fill -2 99 -3 2 99 2 minecraft:stone',
+                'fill -2 100 -3 2 102 2 minecraft:air',
+                f'setblock 0 100 1 minecraft:chest{{LootTable:"{PARENT}",LootTableSeed:{SEED}L}}')
+    move_player(case, ARENA_POSITION, ARENA_ROTATION)
+    case.action('client', 'Probe.closeScreen()')
+    chest = lambda: case.server.evaluate('Probe.observationChest(0, 100, 1)')
+    before = chest()
+    case.equal('原版宝箱待首次开奖', before['pending'], PARENT)
+    wait_for(lambda: case.client.evaluate('Probe.observationChestTarget(0, 100, 1)'), bool)
+    case.action('client', 'Probe.use()')
+    wait_for(lambda: case.client.evaluate('Probe.ready()'),
+             lambda state: (state['screen'] or '').endswith('ContainerScreen'))
+    opened = case.expect('右键开箱消耗原生战利品表', chest,
+                         lambda value: value is not None and value['pending'] is None, expected='LootTable cleared')
+    path = case.runtime.directory / 'loot-observation-actual-chest.png'
+    capture = capture_frame(case, path)
+    case.equal('截图显示原版容器', capture['screen'].endswith('ContainerScreen'), True)
+    case.record['screenshots'].append(capture | {'relative': path.name})
+    case.action('client', 'Probe.closeScreen()')
+    move_player(case, ARENA_POSITION, (180, 0))
+    return {'before': before, 'opened': opened}
 
 
 def capture_pages(case, record):
     open_table(case, PARENT)
     selected_entry(case, 1)
-    record['parent'] = read_selected(case)
+    record['parent'] = read_selected(case, PARENT, 'FULL')
     case.screenshot('parent')
-    case.click(f'table:{CHILD}')
-    case.click('invocation:child:1')
-    record['nested'] = read_selected(case)
-    case.screenshot('nested')
+    calls = record['parent']['children'][CHILD]['calls']
+    for ordinal, call in enumerate(sorted(calls, key=lambda entry: entry['path'][-1]['position']), 1):
+        if ordinal > 1:
+            open_table(case, PARENT)
+            selected_entry(case, 1)
+        case.click(f'table:{CHILD}')
+        case.click(f'invocation:child:{ordinal}')
+        record[f'nested{ordinal}'] = read_selected(case, CHILD, 'NATIVE_RAW', position=call['path'][-1]['position'])
+        case.screenshot(f'nested-{ordinal}')
 
     open_table(case, CHILD)
-    record['preview'] = read_selected(case)
+    record['preview'] = read_selected(case, CHILD, 'PREVIEW_RAW')
     selected_entry(case, 1)
-    record['standalone'] = read_selected(case)
+    record['standalone'] = read_selected(case, CHILD, 'FULL')
     case.screenshot('standalone')
 
     open_table(case, BRUSH)
     selected_entry(case, 1)
     case.click(f'table:{CHILD}')
-    record['brush'] = read_selected(case)
+    record['brush'] = read_selected(case, CHILD, 'NATIVE_RAW')
+    case.screenshot('brush')
 
 
-def draw_counts(case, table, raw):
+def draw_counts(case, **routes):
     random = Random(SEED)
-    total = Counter()
-    outputs = Counter()
+    totals = {name: (Counter(), Counter()) for name in routes}
     for seeds in batched((random.randrange(1, 2**48) for _ in range(GAME_DRAWS)), DRAW_BATCH):
-        batch = case.server.evaluate(expression('observationDraws', table, seeds, raw))
-        if len(batch) != len(seeds):
-            raise AssertionError(f'{table}: Java 原生抽取数量错误 {len(batch)}/{len(seeds)}')
-        for stacks in batch:
-            total.update({stack['item'] for stack in stacks})
-            outputs.update({(stack['item'], stack['name'], stack['instrument'] or '', stack['enchanted']) for stack in stacks})
-            if stacks:
-                total['nonempty'] += 1
-    return {'hits': dict(total), 'variants': [{'item': item, 'name': name, 'instrument': instrument,
-                                              'enchanted': enchanted, 'hits': count}
-                                             for (item, name, instrument, enchanted), count in sorted(outputs.items())]}
+        batch = case.server.evaluate(expression('observationHistograms', routes, seeds))
+        for name, (hits, variants) in totals.items():
+            row = batch[name]
+            if row['draws'] != len(seeds):
+                raise AssertionError(f'{name}: Java 原生抽取数量错误 {row["draws"]}/{len(seeds)}')
+            hits.update(row['hits'])
+            variants.update(row['variants'])
+    result = {}
+    for name, (hits, variants) in totals.items():
+        observed = []
+        for key, count in sorted(variants.items()):
+            item, label, instrument, levels = json.loads(key)
+            observed.append(dict(item=item, name=label, instrument=instrument, enchantments=dict(levels), hits=count))
+        result[name] = {'hits': dict(hits), 'variants': observed}
+    return result
+
+
+def compare_variants(case, page, draws):
+    comparisons = {}
+    observed = {
+        (row['item'], row['instrument'], tuple(sorted(row['enchantments'].items())))
+        for row in draws['variants'] if row['instrument'] or row['enchantments']
+    }
+    displayed = set()
+    for row in page['variants']:
+        if '|COMPONENT_EXACT|' not in row['signature']:
+            continue
+        components = json.loads(row['components'])
+        instrument = components.get('minecraft:instrument')
+        enchantments = components.get('minecraft:enchantments', {}).get('levels')
+        name = row['name']
+        if not instrument and enchantments is None:
+            continue
+        displayed.add((row['item'], instrument or '', tuple(sorted((enchantments or {}).items()))))
+        hits = sum(variant['hits'] for variant in draws['variants']
+                   if variant['item'] == row['item']
+                   and (instrument is None or variant['instrument'] == instrument)
+                   and (enchantments is None or variant['enchantments'] == enchantments and variant['name'] == name))
+        comparisons[row['signature']] = compare_draws(case, f'原版组件签名 {name} {instrument or enchantments}',
+                                                       row['probability'], hits)
+    case.equal('原版实得音色和附魔等级均有对应的数值签名',
+               sorted(observed - displayed), [])
+    return comparisons
 
 
 def compare_draws(case, label, evidence, hits):
@@ -108,17 +183,20 @@ def compare_draws(case, label, evidence, hits):
     normalization = 1 + z * z / GAME_DRAWS
     center = (measured + z * z / (2 * GAME_DRAWS)) / normalization
     radius = z * sqrt(measured * (1 - measured) / GAME_DRAWS + z * z / (4 * GAME_DRAWS**2)) / normalization
-    low, high = evidence
-    case.equal(label, low <= center + radius and high >= center - radius, True)
+    low, high = evidence['range']
+    native_low, native_high = max(0, center - radius), min(1, center + radius)
+    case.equal(label, low <= native_high + 1e-12 and high >= native_low - 1e-12, True)
     return {'evidence': evidence, 'nativeHits': hits, 'draws': GAME_DRAWS,
-            'nativeInterval': [max(0, center - radius), min(1, center + radius)]}
+            'nativeInterval': [native_low, native_high]}
 
 
 def compare_pages(case, pack, pages, draws):
     compared = {}
     for name, native, targets in (
             ('parent', 'parent', (VARIANT_ITEM, INSTRUMENT_ITEM, MARKER_ITEM)),
-            ('nested', 'nativeChild', (VARIANT_ITEM, INSTRUMENT_ITEM)),
+            ('nested1', 'nativeChild', (VARIANT_ITEM, INSTRUMENT_ITEM)),
+            ('nested2', 'nativeChild', (VARIANT_ITEM, INSTRUMENT_ITEM)),
+            ('brush', 'nativeChild', (VARIANT_ITEM, INSTRUMENT_ITEM)),
             ('standalone', 'standalone', (VARIANT_ITEM, INSTRUMENT_ITEM, MARKER_ITEM))):
         for item in targets:
             evidence = pages[name]['items'][item]
@@ -131,22 +209,32 @@ def compare_pages(case, pack, pages, draws):
     non_sword = sum(weight for weight, entry in zip(weights, weighted['entries']) if entry['type'] == 'minecraft:empty')
     count = horn['entries'][0]['functions'][-1]['count']
     zero_horn = 1 / (count['max'] - count['min'] + 1)
-    context_chance = context['conditions'][-1]['chance']
-    local_nonempty = 1 - (non_sword / sum(weights)) * zero_horn * (1 - context_chance)
-    gate_a, gate_b = [pool['conditions'][0]['chance'] * local_nonempty for pool in parent['pools']]
-    entry_expected = 1 - (1 - gate_a) * (1 - gate_b)
+    context_chance = context['conditions'][0]['chance']
+    empty_mass = (non_sword / sum(weights)) * zero_horn
+    gates = [pool['conditions'][0]['chance'] for pool in parent['pools']]
+    local_nonempty = 1 - empty_mass * (1 - context_chance)
+    entry_expected = 1 - (1 - gates[0] * local_nonempty) * (1 - gates[1] * local_nonempty)
     entry = pages['parent']['children'][CHILD]
     compared['entry'] = {'displayed': entry, 'fromFixture': entry_expected}
-    case.equal('父卡是同次抽取两个调用的非空并集', all(abs(value - entry_expected) <= 1e-6 for value in entry), True)
+    lower, upper = entry['probability']['range']
+    case.equal('父卡采用两个原生调用的条件并集',
+               abs(lower - entry_expected) <= 1e-6 and abs(upper - entry_expected) <= 1e-6, True)
+    case.equal('重复引用保留两条独立的签发路径', len(entry['calls']), len(gates))
+    for ordinal, call in enumerate(sorted(entry['calls'], key=lambda row: row['path'][-1]['position'])):
+        lower, upper = call['probability']['range']
+        case.equal(f'调用位点覆盖原生非空机会 {ordinal + 1}',
+                   abs(lower - gates[ordinal] * local_nonempty) <= 1e-6
+                   and abs(upper - gates[ordinal] * local_nonempty) <= 1e-6, True)
     case.equal('直接抽取与内部调用的标记分离',
-               pages['standalone']['items'][MARKER_ITEM][0] > pages['nested']['items'].get(MARKER_ITEM, [0])[0], True)
-    case.equal('刷扫引用与宝箱引用使用同一子表的原生数据',
-               pages['brush']['items'][VARIANT_ITEM], pages['nested']['items'][VARIANT_ITEM])
+               pages['standalone']['items'][MARKER_ITEM]['range'][0] >
+               pages['nested1']['items'].get(MARKER_ITEM, {'range': [0]})['range'][0], True)
     return compared
 
 
 def reload_fixture(case, pack, before):
     put_instrument_tag(pack, ['minecraft:seek_goat_horn'])
+    direct, append, remove = MODIFIER_ORDER
+    put_modifier_order(pack, (direct, remove, append))
     case.commands('reload')
     query = ('Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.'
              'ArchaeologyJournalServerCatalog").currentGenerationId())')
@@ -156,30 +244,88 @@ def reload_fixture(case, pack, before):
     install_observers(case)
 
 
+def commit_scenario(case, luck):
+    def label(key):
+        return case.client.evaluate(expression('label', f'screen.unsuspiciousblock.archaeology_journal.simulation.{key}'))
+
+    case.click('journal/tab/scenario')
+    case.click({'name': label('params.title')})
+    case.click({'kind': 'TEXT_INPUT', 'name': label('params.luck')})
+    case.action('client', expression('replaceText', str(luck)))
+    case.click({'name': label('params.apply_calculate')})
+    result = read_selected(case, CHILD, 'FULL', luck=luck)
+    case.screenshot('committed-scenario')
+    return result
+
+
+def cache_logs(case, phase):
+    directory = case.runtime.directory / 'server' / 'logs'
+    names = ('latest.log', 'debug.log')
+    matches = ['Loot simulation details: table=', 'Loot simulation completed: table=',
+               'Loot simulation result discarded: table=']
+    rows = {}
+    for name in names:
+        path = directory / name
+        if path.is_file():
+            rows[name] = [line for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
+                          if NAMESPACE + ':' in line and any(match in line for match in matches)]
+    path = case.runtime.directory / f'observation-{phase}-server.json'
+    write_json(path, rows)
+    return rows
+
+
+def observation_counter(logs, counter):
+    debug = logs.get('debug.log') or logs.get('latest.log', ())
+    pattern = re.compile(r'\b' + counter + r'=(\d+)')
+    return sum(int(match.group(1)) for line in debug if (match := pattern.search(line)))
+
+
 def run(case, pack, record):
     install_observers(case)
+    record['chest'] = open_chest(case)
     catalog_input(case)
     pages = record['pages'] = {}
     capture_pages(case, pages)
-    draws = record['draws'] = {'parent': draw_counts(case, PARENT, False),
-                              'nativeChild': draw_counts(case, CHILD, True),
-                              'standalone': draw_counts(case, CHILD, False)}
+    draws = record['draws'] = draw_counts(case, parent=(PARENT, False), nativeChild=(CHILD, True), standalone=(CHILD, False))
     record['comparisons'] = compare_pages(case, pack, pages, draws)
+    record['variants'] = compare_variants(case, pages['brush'], draws['nativeChild'])
+    record['initialLogs'] = cache_logs(case, 'initial')
     reload_fixture(case, pack, pages['parent']['generation'])
+    open_table(case, PARENT)
+    selected_entry(case, 1)
+    record['reloadedParent'] = read_selected(case, PARENT, 'FULL')
+    draws.update(draw_counts(case, reloadedParent=(PARENT, False), reloadedChild=(CHILD, True)))
+    record['orderComparison'] = compare_draws(case, 'GLM 顺序改变后最终铁剑与原生开奖一致',
+                                              record['reloadedParent']['items'][VARIANT_ITEM],
+                                              draws['reloadedParent']['hits'].get(VARIANT_ITEM, 0))
+    case.equal('GLM 顺序改变后原版可获得更多铁剑',
+               draws['reloadedParent']['hits'][VARIANT_ITEM] > draws['parent']['hits'][VARIANT_ITEM], True)
     open_table(case, CHILD)
     selected_entry(case, 1)
-    record['reloaded'] = read_selected(case)
-    record['afterTagChangeDraws'] = draw_counts(case, CHILD, True)
+    record['reloaded'] = read_selected(case, CHILD, 'FULL')
+    record['afterTagChangeDraws'] = draws['reloadedChild']
     case.screenshot('reloaded')
+    record['reloadVariants'] = compare_variants(case, record['reloaded'], record['afterTagChangeDraws'])
+    record['committedScenario'] = commit_scenario(case, 0.75)
+    record['reloadLogs'] = cache_logs(case, 'reload')
 
     case.restart_server()
     install_observers(case)
     open_table(case, CHILD)
     selected_entry(case, 1)
-    record['restarted'] = read_selected(case)
-    for key in ('items', 'children'):
-        case.equal(f'同世界重启后保留 {key} 的读值', record['restarted'][key], record['reloaded'][key])
+    record['restarted'] = read_selected(case, CHILD, 'FULL', luck=0.75)
+    for key in ('items', 'children', 'input'):
+        case.equal(f'同世界重启恢复已提交场景的 {key}', record['restarted'][key], record['committedScenario'][key])
     case.screenshot('restarted')
+    record['restartLogs'] = cache_logs(case, 'restart')
+    record['cache'] = {
+        'initialEvaluations': observation_counter(record['initialLogs'], 'native_evaluations'),
+        'reloadMismatches': observation_counter(record['reloadLogs'], 'observation_read_mismatch'),
+        'restartHits': observation_counter(record['restartLogs'], 'observation_hits'),
+    }
+    case.equal('原生观测首次求值有实际计算', record['cache']['initialEvaluations'] > 0, True)
+    case.equal('音色标签变更引发实际读值失配', record['cache']['reloadMismatches'] > 0, True)
+    case.equal('同世界重启读取了磁盘原始观测', record['cache']['restartHits'] > 0, True)
 
 
 def main(argv=None):
@@ -202,9 +348,17 @@ def main(argv=None):
         mods = (*args.mod, fixture / 'build/libs/loot-injection-fixture.jar')
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=mods, offline=args.offline)
         pack = install(runtime.directory / 'server/world')
+        tracking = runtime.directory / 'server/world/serverconfig/unsuspiciousblock-loot-tracking.json'
+        settings = json.loads(tracking.read_text(encoding='utf-8')) if tracking.exists() else {'schema_version': 1}
+        settings['additional_tracking_rules'] = list(dict.fromkeys([*settings.get('additional_tracking_rules', []), PARENT]))
+        write_json(tracking, settings)
         runtime.start('server', wait_for_tick=True)
         run(case, pack, record)
         record['passed'] = True
+    except Exception as error:
+        record['failure'] = str(error)
+        case.diagnostic_screenshot()
+        raise
     finally:
         case.cleanup()
         record['runtimeCleanupErrors'] = runtime.close()

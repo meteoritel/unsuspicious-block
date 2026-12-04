@@ -11,25 +11,46 @@ Probe.observationPage = function () {
     var children = {};
     var variants = [];
     function bounds(evidence) {
-        return [Number(evidence.lowerBound()), Number(evidence.upperBound())];
+        return {range: [Number(evidence.lowerBound()), Number(evidence.upperBound())],
+            kind: String(evidence).split('[')[0]};
     }
+    function pathOf(address) {
+        var path = [];
+        address.path().forEach(function (site) {
+            path.push({source: String(site.source()), target: String(site.target()), position: String(site.position()),
+                kind: String(site.kind())});
+        });
+        return path;
+    }
+    measurement.identities().forEach(function (id, evidence) { items[String(id)] = bounds(evidence); });
     measurement.items().forEach(function (item) {
-        var key = String(item.id()), range = bounds(item.probability());
-        variants.push({item: key, name: String(item.displayName().getString()),
-            signature: String(item.signature().toStoredKey()), probability: range});
-        var current = items[key];
-        if (current === undefined) items[key] = range;
-        else items[key] = [Math.max(current[0], range[0]), Math.min(1, current[1] + range[1])];
+        variants.push({item: String(item.id()), name: String(item.displayName().getString()),
+            signature: String(item.signature().toStoredKey()), components: item.signature().data(),
+            probability: bounds(item.probability())});
     });
     measurement.childProbabilities().forEach(function (item) {
-        children[String(item.tableId())] = bounds(item.probability());
+        var calls = [];
+        item.calls().forEach(function (address, evidence) {
+            calls.push({path: pathOf(address), probability: bounds(evidence)});
+        });
+        children[String(item.tableId())] = {probability: bounds(item.probability()), calls: calls};
     });
-    var path = [];
-    ref.address().path().forEach(function (site) {
-        path.push({source: String(site.source()), target: String(site.target()), position: String(site.position()),
-            kind: String(site.kind())});
+    var causes = {};
+    measurement.causes().forEach(function (key, values) {
+        var entries = [];
+        values.forEach(function (value) {
+            entries.push({reason: String(value.reason()), stage: String(value.stage()), operation: String(value.operation())});
+        });
+        causes[String(key)] = entries;
     });
-    return {id: String(id), mode: String(ref.address().mode()), path: path, generation: Number(ref.generation()),
+    return {id: String(id), mode: String(ref.address().mode()), path: pathOf(ref.address()), generation: Number(ref.generation()),
         input: String(snapshot.inputKey()), status: String(measurement.evaluationStatus()), items: items, children: children,
-        variants: variants, screen: this.layout().screen};
+        variants: variants, causes: causes, luck: Number(snapshot.choice().params().luck()), screen: this.screenName()};
+};
+
+Probe.observationChestTarget = function (x, y, z) {
+    var hit = this.client().hitResult;
+    var type = this.type('net.minecraft.world.phys.BlockHitResult');
+    var pos = this.type('net.minecraft.core.BlockPos');
+    return this.client().screen === null && hit instanceof type && hit.getBlockPos().equals(new pos(x, y, z));
 };

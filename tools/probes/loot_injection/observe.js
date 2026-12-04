@@ -19,15 +19,8 @@ Probe.lootInjectionUnlock = function (tableIds, player) {
 
 Probe.lootInjectionContext = function (player, id) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    // @java static ArchaeologyJournalServerCatalog#currentGeneration() -> CatalogGeneration
-    var catalogClass = Probe.type('java.lang.Class').forName(
-            'com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var accessor = catalogClass.getDeclaredMethod('currentGeneration');
-    accessor.setAccessible(true);
-    var generation = accessor.invoke(null);
-    if (generation === null) return null;
-    // @java method CatalogGeneration#entries(ResourceLocation,Predicate) -> Entries
-    var entries = generation.entries(id, function (table) { return catalog.canReadProbability(player, table); });
+    // @java static ArchaeologyJournalServerCatalog#invocations(ServerPlayer,ResourceLocation) -> Entries
+    var entries = catalog.invocations(player, id);
     if (entries === null) return null;
     var ref = entries.defaultRef();
     return ref === null ? null : catalog.simulationContext(player, ref);
