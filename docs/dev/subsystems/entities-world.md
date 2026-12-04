@@ -93,7 +93,7 @@ flowchart TD
 
 - **自然骨块追踪**：[`NaturalBoneBlockTracker`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/world/NaturalBoneBlockTracker.java) 经 `IBoneBlockTracker` 标记新生成区块与结构中的骨块，借区块标记确定自然来源。标记、移除与双端接入见[实体与 AI 机制细节](../internals/entities-world-details.md)。
 - **`core/world/` 包内其他持久化类的权威文档**：
-  - `LootProbabilityData` → [战利品表系统](loottable.md)
+  - `LootObservationData` → [战利品表系统](loottable.md)
   - `JournalLogStorage` / `JournalLogSavedData` / `GameTimeFormatHelper` → [考古笔记系统](journal.md)
   - `StructureRewindService` / `StructureRewindCooldownData` → [方块与物品](blocks-items.md)
 

@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -35,6 +36,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -55,7 +57,10 @@ final class LootProbabilitySimulationJob {
     private @Nullable Preparation preparation;
     private FutureTask<Evaluation> computation;
     private FutureTask<SimulationMeasurement> sampling;
+    private LootProgramEvaluator.ObservationCache observations;
     private long captureNanos;
+    private long evaluationNanos;
+    private long samplingNanos;
     private int samples;
     private long sampleSeed;
     private int weightLimits;
@@ -110,7 +115,14 @@ final class LootProbabilitySimulationJob {
                 return true;
             }
             this.preview = new SimResult(this.tableId, this.input, evaluation.measurement(), true, false);
-            this.sampling = new FutureTask<>(evaluation.sample()::get);
+            this.sampling = new FutureTask<>(() -> {
+                long started = System.nanoTime();
+                try {
+                    return evaluation.sample().get();
+                } finally {
+                    samplingNanos = System.nanoTime() - started;
+                }
+            });
             return false;
         } catch (LootProgramCompiler.UnsupportedRule rule) {
             Constants.LOG.debug(Constants.LOG_TAG + "Loot rule capture has no evaluable program: table={} input={} reason={}",
@@ -157,7 +169,17 @@ final class LootProbabilitySimulationJob {
             var profile = this.input.params().applyTo(this.scenario.profile(), this.level.registryAccess());
             var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
             var plan = LootEnvironment.plan(this.tableId, this.input, profile, host, tables, rules);
-            this.preparation = new Preparation(tables, rules, profile, host, plan);
+            LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
+            FeatureFlagSet features = level.enabledFeatures();
+            Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
+            for (ItemDefinition item : rawTable.items()) {
+                var signature = item.signature();
+                candidates.computeIfAbsent(BuiltInRegistries.ITEM.get(signature.itemId()), ignored -> new ArrayList<>())
+                        .add(signature);
+            }
+            var reads = new LootObservationInputs(level.registryAccess(), features, exclusions, candidates);
+            this.observations = new LootProgramEvaluator.ObservationCache(LootObservationData.get(level), reads);
+            this.preparation = new Preparation(tables, rules, profile, host, plan, reads, candidates, exclusions, features);
         }
         var state = this.preparation;
         var regions = state.plan.regions();
@@ -168,23 +190,29 @@ final class LootProbabilitySimulationJob {
             var region = regions.get(state.nextRegion++);
             compiledAny = true;
             try {
-                state.programs.add(new LootProgramCompiler(this.level, state.profile, state.host,
+                var program = new LootProgramCompiler(this.level, state.profile, state.host,
                         state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables())
-                        .compile(this.tableId, this.input));
+                        .compile(this.tableId, this.input);
+                state.reads.capture(program);
+                state.programs.add(program);
             } catch (LootProgramCompiler.UnsupportedRule failure) {
                 state.complete = false;
             }
         }
         boolean missingProgram = state.programs.size() != regions.size();
         boolean samplingAllowed = state.complete && state.programs.size() == 1;
-        LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
-        FeatureFlagSet features = this.level.enabledFeatures();
-        TableDefinition definition = this.rawTable;
         var frozen = List.copyOf(state.programs);
         var gap = regions.isEmpty() ? UnknownReason.NO_REACHABLE_ENVIRONMENT
                 : missingProgram ? UnknownReason.BUDGET_EXHAUSTED : null;
         this.preparation = null;
-        this.computation = new FutureTask<>(() -> measure(frozen, gap, samplingAllowed, definition, exclusions, features));
+        this.computation = new FutureTask<>(() -> {
+            long started = System.nanoTime();
+            try {
+                return measure(frozen, gap, samplingAllowed, state.candidates, state.exclusions, state.features);
+            } finally {
+                evaluationNanos = System.nanoTime() - started;
+            }
+        });
         return true;
     }
 
@@ -194,53 +222,62 @@ final class LootProbabilitySimulationJob {
         private final SimulationProfile profile;
         private final LootHost host;
         private final LootEnvironment.Plan plan;
+        private final LootObservationInputs reads;
+        private final Map<Item, List<LootResultSignature>> candidates;
+        private final LootSignaturePolicy exclusions;
+        private final FeatureFlagSet features;
         private final Map<LootProgramCompiler.TableCall, LootProgram.Table> sharedTables = new LinkedHashMap<>();
         private final List<LootProgram> programs = new ArrayList<>();
         private int nextRegion;
         private boolean complete;
 
         private Preparation(LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
-                            LootHost host, LootEnvironment.Plan plan) {
+                            LootHost host, LootEnvironment.Plan plan, LootObservationInputs reads,
+                            Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
+                            FeatureFlagSet features) {
             this.tables = tables;
             this.rules = rules;
             this.profile = profile;
             this.host = host;
             this.plan = plan;
+            this.reads = reads;
+            this.candidates = candidates;
+            this.exclusions = exclusions;
+            this.features = features;
             this.complete = plan.complete();
         }
     }
 
     private Evaluation measure(List<LootProgram> programs, @Nullable UnknownReason gap, boolean samplingAllowed,
-                               TableDefinition rawTable, LootSignaturePolicy exclusions, FeatureFlagSet features) {
+                               Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
+                               FeatureFlagSet features) {
         Predicate<ItemStack> enabled = stack -> stack.isItemEnabled(features);
         Map<String, LootResultSignature> signatures = new LinkedHashMap<>();
-        Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
         Map<LootResultSignature, ItemStack> previews = new HashMap<>();
         for (ItemDefinition item : rawTable.items()) {
             LootResultSignature signature = item.signature();
             signatures.put(signature.toStoredKey(), signature);
-            candidates.computeIfAbsent(BuiltInRegistries.ITEM.get(signature.itemId()), ignored -> new ArrayList<>()).add(signature);
         }
 
         Map<String, LootResultSignature> discovered = new LinkedHashMap<>();
+        Consumer<LootResultSignature> rememberDiscovery = signature -> {
+            String key = signature.toStoredKey();
+            if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);
+        };
         Function<ItemStack, LootResultSignature> classify = stack -> {
             var options = candidates.getOrDefault(stack.getItem(), List.of());
             LootResultSignature known = LootResultMatcher.resolve(stack, options,
                     signature -> previews.computeIfAbsent(signature, LootResultSignature::createPreviewStack));
             if (known != null) return known;
-            var signature = LootResultSignature.isActuallyEnchanted(stack)
+            return LootResultSignature.isActuallyEnchanted(stack)
                     ? exclusions.normalize(LootResultSignature.enchantedApprox(BuiltInRegistries.ITEM.getKey(stack.getItem())))
                     : LootResultSignature.componentExact(stack, exclusions);
-            String key = signature.toStoredKey();
-            if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);
-            return signature;
         };
         LootProgramEvaluator.Result combined = gap == null ? null : LootProgramEvaluator.Result.unsupported(gap);
-        var rootCache = new LootProgramEvaluator.RootCache();
         for (var program : programs) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
-            var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()),
-                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds(), rootCache);
+            var evaluator = new LootProgramEvaluator(classify, rememberDiscovery, item -> candidates.getOrDefault(item, List.of()),
+                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds(), observations);
             var region = evaluator.evaluate(program);
             weightLimits += evaluator.weightLimits();
             if (evaluator.peakWeightStates() > peakWeightStates) {
@@ -414,4 +451,14 @@ final class LootProbabilitySimulationJob {
     }
 
     private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}
+
+    void commitObservations(boolean baseline) {
+        if (observations != null) observations.commit(baseline);
+    }
+
+    String observationDiagnostics() {
+        return observations == null ? "" : observations.diagnostics() + " assembly_us="
+                + TimeUnit.NANOSECONDS.toMicros(Math.max(0L, evaluationNanos - observations.accountedNanos()))
+                + " sampling_us=" + TimeUnit.NANOSECONDS.toMicros(samplingNanos);
+    }
 }

@@ -26,14 +26,23 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryCodecs;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ComponentSerialization;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
@@ -64,11 +73,13 @@ import net.minecraft.world.level.storage.loot.predicates.MatchTool;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import org.jetbrains.annotations.Nullable;
@@ -90,6 +101,7 @@ final class LootProgramCompiler {
     private final @Nullable Map<TableCall, LootProgram.Table> sharedTables;
     private final Set<ResourceLocation> sensitiveTables;
     private final Map<TableCall, LootProgram.Table> tables = new LinkedHashMap<>();
+    private final RegistryOps<Tag> observationOps;
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private int nodes;
     private ResourceLocation queriedTable;
@@ -112,6 +124,7 @@ final class LootProgramCompiler {
         this.sensitiveTables = sensitiveTables;
         this.sources = sources;
         this.rules = rules;
+        this.observationOps = RegistryOps.create(NbtOps.INSTANCE, level.registryAccess());
     }
 
     LootProgram compile(ResourceLocation id, SimulationInput input) {
@@ -263,7 +276,8 @@ final class LootProgramCompiler {
         LootProgram.Table cached = shareable ? this.sharedTables.get(key) : this.tables.get(key);
         if (cached != null) return cached;
         if (!this.visiting.add(id)) return LootProgram.Table.EMPTY;
-        LootProgram.Table compiled = table(sources.shape(id), depth);
+        LootProgram.Table body = table(sources.shape(id), depth);
+        var compiled = new LootProgram.Table(body.pools(), body.functions(), key);
         this.visiting.remove(id);
         if (shareable) this.sharedTables.put(key, compiled);
         else this.tables.put(key, compiled);
@@ -326,6 +340,7 @@ final class LootProgramCompiler {
         }
         List<LootProgram.Ticket> tickets = switch (shape.kind()) {
             case TAG_MEMBERS -> this.sources.tagMembers(shape.tag()).stream()
+                    .sorted(Comparator.comparing(item -> BuiltInRegistries.ITEM.getKey(item.value())))
                     .map(item -> new LootProgram.Ticket(weight, List.of(new ItemStack(item)), null, List.of())).toList();
             case TAG_CONTENTS -> List.of(new LootProgram.Ticket(weight,
                     this.sources.tagMembers(shape.tag()).stream().map(ItemStack::new).toList(),
@@ -334,19 +349,27 @@ final class LootProgramCompiler {
                     null, functions(shape.functions())));
             case EMPTY -> List.of(new LootProgram.Ticket(weight, List.of(), null, List.of()));
             case NAMED_TABLE -> {
-                var site = shape.call();
+                var site = Objects.requireNonNull(shape.call());
                 yield List.of(new LootProgram.Ticket(weight, List.of(),
                         new LootProgram.Call(site, namedTable(site.target(), depth + 1)), functions(shape.functions())));
             }
             case INLINE_TABLE -> List.of(new LootProgram.Ticket(weight, List.of(),
-                    new LootProgram.Call(null, table(shape.inline(), depth + 1)), functions(shape.functions())));
+                    new LootProgram.Call(null, table(Objects.requireNonNull(shape.inline()), depth + 1)), functions(shape.functions())));
             default -> throw new IllegalStateException("Expected a vanilla singleton entry");
         };
         return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), tickets);
     }
 
     private List<LootProgram.Function> functions(List<LootItemFunction> functions) {
-        return functions.stream().map(this::function).filter(function -> function.gate().chance() != 0).toList();
+        return functions.stream().map(function -> {
+            var bound = function(function);
+            if (bound.gate().chance() == 0 || bound.input() != null) return bound;
+            if (bound.outcomes() == UNCHANGED) return bound.withInput(StringTag.valueOf("unchanged"));
+            if (bound.stackOutcomes() == null && bound.outcomes().isEmpty()) {
+                return bound.withInput(StringTag.valueOf("uncertain"));
+            }
+            return bound;
+        }).filter(function -> function.gate().chance() != 0).toList();
     }
 
     private LootProgram.Function function(LootItemFunction function) {
@@ -362,44 +385,62 @@ final class LootProgramCompiler {
             } catch (UnsupportedRule exception) {
                 return LootProgram.Function.uncertain(gate, Items.AIR);
             }
+            var input = new CompoundTag();
+            input.putString("kind", "count");
+            input.putBoolean("add", add);
+            input.put("distribution", distributionInput(values));
             return new LootProgram.Function(gate, values.entrySet().stream().map(entry ->
                     new LootProgram.Outcome(entry.getValue(), stack -> {
                         stack.setCount((add ? stack.getCount() : 0) + entry.getKey());
                         return stack;
-                    }, new LootProgram.CountEffect(add, entry.getKey()))).toList());
+                    }, new LootProgram.CountEffect(add, entry.getKey()))).toList()).withInput(input);
         }
         if (type == SetNameFunction.class && ((SetNameFunction) function).resolutionContext.isEmpty()) {
             var name = (SetNameFunction) function;
             var component = name.target.component();
             var value = name.name.map(Component::copy);
-            return transform(gate, stack -> {
-                value.ifPresent(text -> stack.set(component, text));
+            if (value.isEmpty()) return new LootProgram.Function(gate, UNCHANGED);
+            var input = new CompoundTag();
+            input.putString("kind", component == DataComponents.ITEM_NAME ? "item_name" : "custom_name");
+            Component text = value.get();
+            var transform = transform(gate, stack -> {
+                stack.set(component, text);
                 return stack;
             });
+            var encoded = ComponentSerialization.CODEC.encodeStart(observationOps, text).result().orElse(null);
+            if (encoded == null) return transform;
+            input.put("name", encoded);
+            return transform.withInput(input);
         }
         if (type == SetPotionFunction.class) {
             var potion = ((SetPotionFunction) function).potion;
-            return transform(gate, stack -> {
+            var transform = transform(gate, stack -> {
                 stack.update(DataComponents.POTION_CONTENTS, PotionContents.EMPTY, potion, PotionContents::withPotion);
                 return stack;
             });
+            var key = potion.unwrapKey().orElse(null);
+            if (key == null) return transform;
+            var input = new CompoundTag();
+            input.putString("kind", "potion");
+            input.putString("id", key.location().toString());
+            return transform.withInput(input);
         }
         if (type == SetItemDamageFunction.class) return damage(gate, (SetItemDamageFunction) function);
         if (type == ExplorationMapFunction.class) {
             var map = (ExplorationMapFunction) function;
             boolean canLocate = this.host.origin() && this.level.registryAccess().registryOrThrow(Registries.STRUCTURE)
                     .getTag(map.destination).stream().anyMatch(tag -> tag.size() > 0);
-            if (!canLocate) return transform(gate, UnaryOperator.identity());
+            if (!canLocate) return new LootProgram.Function(gate, UNCHANGED);
             var meta = this.sources.computeFunctionMeta(map, ExplorationMapMeta.class, ops -> {
                 var encoded = ExplorationMapFunction.CODEC.codec().encodeStart(ops, map).getOrThrow().getAsJsonObject();
                 return new ExplorationMapMeta(ExplorationMapAssumption.identity(map, encoded));
             });
             Boolean located = profile.conditionOutcome(meta.identity());
-            if (Boolean.FALSE.equals(located)) return transform(gate, UnaryOperator.identity());
+            if (Boolean.FALSE.equals(located)) return new LootProgram.Function(gate, UNCHANGED);
             var outcomes = List.of(new LootProgram.Outcome(1, stack -> stack.is(Items.MAP)
                     ? new ItemStack(Items.FILLED_MAP) : stack));
             return new LootProgram.Function(located == null ? gate.and(new Gate(1, UnknownReason.EXPLORATION_MAP)) : gate,
-                    outcomes);
+                    outcomes).withInput(StringTag.valueOf("exploration_map"));
         }
         if (type == EnchantRandomlyFunction.class) return enchantRandomly(gate, (EnchantRandomlyFunction) function);
         if (type == EnchantWithLevelsFunction.class) return enchantWithLevels(gate, (EnchantWithLevelsFunction) function);
@@ -410,7 +451,7 @@ final class LootProgramCompiler {
     private record ExplorationMapMeta(ConditionIdentity identity) {}
     private record EnchantRandomlyMeta(List<Holder<Enchantment>> candidates, boolean onlyCompatible, int maxOutcomes) {}
     private record EnchantWithLevelsMeta(List<Holder<Enchantment>> candidates, Map<Integer, Double> levels, UnknownReason reason) {}
-    private record StewMeta(@Nullable List<LootProgram.Outcome> outcomes) {}
+    private record StewMeta(@Nullable List<LootProgram.Outcome> outcomes, Tag input) {}
 
     private LootProgram.Function enchantRandomly(Gate gate, EnchantRandomlyFunction enchant) {
         var meta = this.sources.computeFunctionMeta(enchant, EnchantRandomlyMeta.class, ops -> {
@@ -442,7 +483,7 @@ final class LootProgramCompiler {
                 }
             }
             return outcomes;
-        });
+        }).withInput(enchantmentInput(candidates, onlyCompatible, null));
     }
 
     private List<Holder<Enchantment>> enchantmentOptions(JsonObject source, DynamicOps<JsonElement> ops) {
@@ -471,11 +512,53 @@ final class LootProgramCompiler {
             return new EnchantWithLevelsMeta(candidates, Map.copyOf(levels), reason);
         });
         return LootProgram.Function.levelEnchantments(gate,
-                stack -> LootEnchantmentDistribution.levels(stack, meta.candidates(), meta.levels()), meta.reason());
+                stack -> LootEnchantmentDistribution.levels(stack, meta.candidates(), meta.levels()), meta.reason())
+                .withInput(enchantmentInput(meta.candidates(), true, meta.levels()));
     }
 
-    private static LootProgram.Function damage(Gate gate, SetItemDamageFunction function) {
-        return LootProgram.Function.dynamic(gate, MAX_DAMAGE_OUTCOMES, stack -> {
+    private static CompoundTag enchantmentInput(List<Holder<Enchantment>> candidates, boolean compatible,
+                                                @Nullable Map<Integer, Double> levels) {
+        var input = new CompoundTag();
+        input.putString("kind", levels == null ? "enchant_randomly" : "enchant_with_levels");
+        input.putBoolean("compatible", compatible);
+        var options = new ListTag();
+        for (var candidate : candidates) {
+            var enchantment = candidate.value();
+            var option = new CompoundTag();
+            option.putString("id", candidate.unwrapKey().orElseThrow().location().toString());
+            var costs = new CompoundTag();
+            for (int level = enchantment.getMinLevel(); level <= enchantment.getMaxLevel(); level++) {
+                costs.putIntArray(Integer.toString(level), levels == null ? new int[0]
+                        : new int[] {enchantment.getMinCost(level), enchantment.getMaxCost(level)});
+            }
+            option.put("levels", costs);
+            if (compatible) {
+                option.put("supported", itemIds(enchantment.definition().supportedItems()));
+                if (levels != null) enchantment.definition().primaryItems()
+                        .ifPresent(items -> option.put("primary", itemIds(items)));
+            }
+            options.add(option);
+        }
+        input.put("options", options);
+        if (levels != null) input.put("distribution", distributionInput(levels));
+        return input;
+    }
+
+    private static CompoundTag distributionInput(Map<Integer, Double> chances) {
+        var values = new CompoundTag();
+        chances.forEach((value, chance) -> values.putDouble(Integer.toString(value), chance));
+        return values;
+    }
+
+    private static ListTag itemIds(HolderSet<Item> items) {
+        var result = new ListTag();
+        items.stream().map(item -> BuiltInRegistries.ITEM.getKey(item.value())).sorted()
+                .forEach(id -> result.add(StringTag.valueOf(id.toString())));
+        return result;
+    }
+
+    private LootProgram.Function damage(Gate gate, SetItemDamageFunction function) {
+        var transform = LootProgram.Function.dynamic(gate, MAX_DAMAGE_OUTCOMES, stack -> {
             if (!stack.isDamageableItem()) return UNCHANGED;
             int max = stack.getMaxDamage();
             float existing = function.add ? 1 - (float) stack.getDamageValue() / max : 0;
@@ -486,12 +569,23 @@ final class LootProgramCompiler {
                 return input;
             })).toList();
         });
+        var provider = NumberProviders.CODEC.encodeStart(observationOps, function.damage).result().orElse(null);
+        if (provider == null) return transform;
+        var input = new CompoundTag();
+        input.putString("kind", "damage");
+        input.putBoolean("add", function.add);
+        input.put("provider", provider);
+        return transform.withInput(input);
     }
 
     private LootProgram.Function stew(Gate gate, SetStewEffectFunction function) {
         var meta = this.sources.computeFunctionMeta(function, StewMeta.class, ops -> {
             var source = SetStewEffectFunction.CODEC.codec().encodeStart(ops, function).getOrThrow().getAsJsonObject();
-            if (!source.has("effects") || source.getAsJsonArray("effects").isEmpty()) return new StewMeta(List.of());
+            var input = new CompoundTag();
+            input.putString("kind", "stew");
+            var inputs = new ListTag();
+            input.put("effects", inputs);
+            if (!source.has("effects") || source.getAsJsonArray("effects").isEmpty()) return new StewMeta(List.of(), input);
             var effects = source.getAsJsonArray("effects");
             List<LootProgram.Outcome> outcomes = new ArrayList<>();
             for (var element : effects) {
@@ -502,24 +596,31 @@ final class LootProgramCompiler {
                 try {
                     durations = LootNumberDistribution.integers(duration);
                 } catch (UnsupportedRule unsupported) {
-                    return new StewMeta(null);
+                    return new StewMeta(null, input);
                 }
                 for (var entry : durations.entrySet()) {
                     int ticks = type.value().isInstantenous() ? entry.getKey() : entry.getKey() * 20;
                     var applied = new SuspiciousStewEffects.Entry(type, ticks);
-                    outcomes.add(new LootProgram.Outcome(entry.getValue() / effects.size(), stack -> {
+                    double chance = entry.getValue() / effects.size();
+                    var effectInput = new CompoundTag();
+                    effectInput.putString("id", type.unwrapKey().orElseThrow().location().toString());
+                    effectInput.putInt("ticks", ticks);
+                    effectInput.putDouble("chance", chance);
+                    inputs.add(effectInput);
+                    outcomes.add(new LootProgram.Outcome(chance, stack -> {
                         stack.update(DataComponents.SUSPICIOUS_STEW_EFFECTS, SuspiciousStewEffects.EMPTY, applied,
                                 SuspiciousStewEffects::withEffectAdded);
                         return stack;
                     }));
                 }
             }
-            return new StewMeta(List.copyOf(outcomes));
+            return new StewMeta(List.copyOf(outcomes), input);
         });
         if (meta.outcomes() == null) return LootProgram.Function.uncertain(gate, null);
         if (meta.outcomes().isEmpty()) return new LootProgram.Function(gate, UNCHANGED);
         var outcomes = meta.outcomes();
-        return LootProgram.Function.dynamic(gate, outcomes.size(), stack -> stack.is(Items.SUSPICIOUS_STEW) ? outcomes : UNCHANGED);
+        return LootProgram.Function.dynamic(gate, outcomes.size(), stack -> stack.is(Items.SUSPICIOUS_STEW) ? outcomes : UNCHANGED)
+                .withInput(meta.input());
     }
 
     private static LootProgram.Function transform(Gate gate, UnaryOperator<ItemStack> transform) {

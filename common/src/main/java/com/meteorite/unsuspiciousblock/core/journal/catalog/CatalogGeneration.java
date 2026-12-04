@@ -4,7 +4,6 @@ import net.minecraft.core.RegistryAccess;
 
 import java.util.HashMap;
 
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootProbabilityData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
@@ -16,6 +15,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectio
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
@@ -31,15 +32,10 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 单一 generation 的目录状态——静态部分（分析结果 + 分类结构 + 静态表视图 + 每表哈希）
- * 在构造时一次成型且不可变，模拟结果作为 overlay 随模拟进度增长。
- * <p>
- * 发布方式：由调用方通过**单个 volatile 引用**整体发布，读取方要么看到上一代的完整状态，
- * 要么看到新一代的完整静态部分，不会读到半构建结果。模拟完成的提交必须校验 generation，
- * 旧代结果不得写入新代（见规划不变量 #11）。目录哈希缓存在本代内，任何一次 overlay 更新都
- * 只失效本代的缓存。
+ * 一代目录的不可变静态定义，以及随后提交的当代概率和展示快照。
  */
 public final class CatalogGeneration {
+    private static final int MAX_MEASUREMENTS_PER_TABLE = 8;
 
     private final LootTableAnalysisSession session;
     private final CatalogTopology topology;
@@ -52,10 +48,8 @@ public final class CatalogGeneration {
      * 解析态视图（概率为 "?" 占位符），由本代静态投影转换而来，供模拟与无需概率的查询使用。
      */
     private final Map<ResourceLocation, TableDefinition> staticTables;
-    /**
-     * 每表的内容哈希，用于判断缓存是否失效。
-     */
-    private final Map<ResourceLocation, LootProbabilityData.Table> cacheTables;
+    private final Map<ResourceLocation, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
+    private final String token;
     /**
      * 已填充概率的模拟结果，随模拟完成渐进增长。
      */
@@ -75,7 +69,6 @@ public final class CatalogGeneration {
 
     public CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
-                             Map<ResourceLocation, LootProbabilityData.Table> cacheTables,
                              Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs,
                              Map<ResourceLocation, ExpandedTable> expansions,
                              Map<String, String> sourceNames, RegistryAccess registries,
@@ -95,8 +88,8 @@ public final class CatalogGeneration {
         this.itemIdentities = Set.copyOf(itemIdentities);
         this.foldedItems = Map.copyOf(foldedItems);
         this.staticTables = Map.copyOf(staticTables);
-        this.cacheTables = Map.copyOf(cacheTables);
         this.constraintCatalogs = Map.copyOf(constraintCatalogs);
+        this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
         this.staticTables.forEach((id, table) -> {
             if (this.constraintCatalogs.containsKey(id)) this.branches.put(id,
                     ScenarioBranchCatalog.plan(table, this.expansions.get(id), this.sourceNames));
@@ -108,7 +101,7 @@ public final class CatalogGeneration {
      */
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
-                CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(), Map.of(),
                 RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), Map.of());
     }
 
@@ -199,15 +192,26 @@ public final class CatalogGeneration {
     }
 
     /**
-     * 该表在本代的哈希；未收录时返回空串（等价于"哈希不可用 → 触发重新模拟"）。
+     * 返回场景请求使用的目录令牌，由已签发的表和目录代次共同校验。
      */
     public String tableHash(ResourceLocation tableId) {
-        var table = cacheTables.get(tableId);
-        return table == null ? "" : table.hash();
+        return constraintCatalogs.containsKey(tableId) ? token : "";
     }
 
-    LootProbabilityData.Table cacheTable(ResourceLocation tableId) {
-        return cacheTables.get(tableId);
+    @Nullable SimulationMeasurement measurement(ResourceLocation tableId, SimulationInput input) {
+        var byInput = measurements.get(tableId);
+        return byInput == null ? null : byInput.get(input);
+    }
+
+    SimulationMeasurement recordMeasurement(ResourceLocation tableId, SimulationInput input, SimulationMeasurement measured) {
+        var byInput = measurements.computeIfAbsent(tableId, ignored -> new LinkedHashMap<>(16, 0.75F, true));
+        var accepted = byInput.computeIfAbsent(input, ignored -> measured);
+        if (byInput.size() > MAX_MEASUREMENTS_PER_TABLE) {
+            var keys = byInput.keySet().iterator();
+            if (keys.next().equals(constraintCatalogs.get(tableId).baselineInput())) keys.next();
+            keys.remove();
+        }
+        return accepted;
     }
 
     /** 冻结当代展示定义，供使用运行时发现的管理查询。 */

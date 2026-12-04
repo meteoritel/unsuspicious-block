@@ -194,6 +194,7 @@ public final class ScenarioSession {
     private final long identity = ++sequence;
     private boolean active = true;
     private final Map<ResourceLocation, Long> selectionRevisions = new HashMap<>();
+    private final Set<ResourceLocation> recoverableSelections = new HashSet<>();
 
     /**
      * 连接负责提供发送入口与毫秒时钟，退役时停止提交动作。
@@ -261,6 +262,7 @@ public final class ScenarioSession {
         var choice = new SimulationPreferenceStore.Selection(draft.input());
         if (!choice.equals(state.SELECTIONS.get(draft.table()))) {
             state.SELECTIONS.put(draft.table(), choice);
+            recoverableSelections.remove(draft.table());
             selectionRevisions.merge(draft.table(), 1L, Long::sum);
             SimulationPreferenceStore.put(draft.table(), choice);
             cancelAssist();
@@ -352,23 +354,28 @@ public final class ScenarioSession {
             var options = table.options();
             if (options == null || options.tools().isEmpty()) {
                 state.SELECTIONS.remove(table.id());
+                recoverableSelections.remove(table.id());
                 continue;
             }
             var choice = state.SELECTIONS.get(table.id());
             if (choice == null) {
                 choice = SimulationPreferenceStore.get(table.id(), options.naturalEnvironment());
+                if (choice != null) recoverableSelections.add(table.id());
             }
             if (choice == null) {
                 choice = new SimulationPreferenceStore.Selection(List.of(), List.of(),
                         ScenarioParams.baseline(options.tools().getFirst().id()),
                         options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL);
             } else {
-                choice = restoreAvailable(options, choice);
+                var available = restoreAvailable(options, choice);
+                if (!available.equals(choice)) recoverableSelections.remove(table.id());
+                choice = available;
             }
             state.SELECTIONS.put(table.id(), choice);
         }
         state.TABLES.keySet().retainAll(ids);
         state.SELECTIONS.keySet().retainAll(ids);
+        recoverableSelections.retainAll(ids);
         state.CACHE_QUERIES.keySet().retainAll(ids);
         state.PENDING.values().removeIf(pending -> !ids.contains(pending.selection().tableId()));
         projections.clear();
@@ -571,8 +578,9 @@ public final class ScenarioSession {
         String input = inputKey(table, choice);
         if (query == null || !query.input().equals(input) || query.outcome() != CacheOutcome.MISS) return;
         boolean automatic = isBaselineInput(base, input) ? base.evaluationStatus() == EvaluationStatus.PENDING
-                : choice.environment() == Environment.NATURAL || !selectionRevisions.containsKey(table)
-                && choice.params().luck() == ScenarioParams.DEFAULT_LUCK && isLuckAffected(base);
+                : recoverableSelections.contains(table) || choice.environment() == Environment.NATURAL
+                || !selectionRevisions.containsKey(table) && choice.params().luck() == ScenarioParams.DEFAULT_LUCK
+                && isLuckAffected(base);
         if (automatic) request(table, false);
     }
 
@@ -586,6 +594,7 @@ public final class ScenarioSession {
         if (request == null || current == null) {
             return;
         }
+        if (manual) recoverableSelections.add(table);
         String input = inputKey(table, current);
         Status status = calculation(table, input).status();
         if (status == Status.PENDING || status == Status.CACHED || (!manual && status == Status.FAILED)) {
@@ -992,6 +1001,7 @@ public final class ScenarioSession {
         targets.clear();
         presentationRevisions.clear();
         selectionRevisions.clear();
+        recoverableSelections.clear();
         projectionRevision++;
     }
 }

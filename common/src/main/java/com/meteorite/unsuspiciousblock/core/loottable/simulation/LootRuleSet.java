@@ -19,12 +19,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRul
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableIds;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TablePrefix;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTarget;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Partition;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Path;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.WeightedDraw;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
@@ -37,14 +35,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.storage.loot.LootTable;
-import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
-import net.minecraft.world.level.storage.loot.entries.LootPoolEntryContainer;
-import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer;
-import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
-import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
-import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
@@ -57,7 +47,6 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -66,7 +55,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -75,7 +63,6 @@ public final class LootRuleSet {
     private static final String NOTICE_TEXT = "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.";
     private static final int MAX_NOTICE_DEPTH = 12;
     private static final int MAX_NOTICE_WEIGHT = 4096;
-    private static final long DOUBLE_RANDOM_STEPS = 1L << 53;
     private final Map<String, Component> sourceLabels = new HashMap<>();
     private final List<LootModifierRule> rules;
     private final DynamicOps<JsonElement> ops;
@@ -86,12 +73,9 @@ public final class LootRuleSet {
     private final Map<ResourceLocation, BitSet> exact = new HashMap<>();
     private final Map<String, BitSet> prefixes = new HashMap<>();
     private final Map<ResourceLocation, List<LootModifierRule>> relevant = new HashMap<>();
-    private final Map<LootModifierRule.Path, Fingerprint> pathFingerprints = new IdentityHashMap<>();
-    private final Map<Path, Fingerprint> weightedPathFingerprints = new IdentityHashMap<>();
     private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, Optional<Double>> configuration = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, ConditionSemantics> conditionSemantics = new IdentityHashMap<>();
-    private final Map<LootTable, List<String>> tableConfiguration = new IdentityHashMap<>();
 
     public LootRuleSet(List<LootModifierRule> rules, HolderLookup.Provider registries, LootConditionDescriptions descriptions,
                        LootTableSourceSnapshot sources) {
@@ -226,68 +210,6 @@ public final class LootRuleSet {
         };
     }
 
-    private record Fingerprint(String value, List<LootItemCondition> dependencies) {
-    }
-
-    /** 按执行顺序读取当前表的规则指纹，并提供这些规则引用的原始条件。 */
-    public List<String> fingerprint(ResourceLocation table, Consumer<LootItemCondition> dependencies) {
-        var result = new ArrayList<String>();
-        for (var rule : forTable(table)) {
-            var matches = matchingPaths(rule, table);
-            boolean weighted = matches.stream().anyMatch(LootRuleSet::independentWeightedPath)
-                    && matches.stream().allMatch(path -> path.draws().isEmpty());
-            var scope = weighted ? new Fingerprint(ruleHeader(rule), rule.conditions())
-                    : ruleFingerprint(rule, table);
-            scope.dependencies().forEach(dependencies);
-            String paths = fingerprintPaths(rule, matches, dependencies, weighted);
-            result.add(scope.value() + "|" + paths);
-        }
-        return result;
-    }
-
-    private static boolean independentWeightedPath(Path path) {
-        return path.operation() == Operation.APPEND && path.tests().isEmpty() && path.draws().isEmpty()
-                && path.items().isEmpty() && path.identityItems().isEmpty() && path.indexedDraws().isEmpty()
-                && path.possibleItems().isEmpty() && !path.weightedDraws().isEmpty()
-                && path.weightedDraws().stream().allMatch(LootRuleSet::completeDoubleDraw);
-    }
-
-    private static boolean completeDoubleDraw(WeightedDraw draw) {
-        if (draw.rankCount() != DOUBLE_RANDOM_STEPS) return false;
-        long ranks = 0;
-        for (var choice : draw.choices()) {
-            if (!choice.conditions().isEmpty() || choice.weight() <= 0 || choice.weight() > draw.rankCount()
-                    || choice.weight() != (long) choice.weight()) return false;
-            ranks += (long) choice.weight();
-            if (ranks > draw.rankCount()) return false;
-        }
-        return ranks == draw.rankCount();
-    }
-
-    private String fingerprintPaths(LootModifierRule rule, List<Path> paths, Consumer<LootItemCondition> dependencies,
-                                    boolean weighted) {
-        var keys = new ArrayList<String>(paths.size());
-        for (Path path : paths) {
-            boolean normalized = weighted && independentWeightedPath(path);
-            var fingerprints = normalized ? weightedPathFingerprints : pathFingerprints;
-            var fingerprint = fingerprints.computeIfAbsent(path, key -> pathFingerprint(key, normalized));
-            fingerprint.dependencies().forEach(dependencies);
-            keys.add(fingerprint.value());
-        }
-        if (!weighted) return keys.toString();
-
-        // 这些路径只追加独立单选的产物。保留影响求值的互斥关系及重叠路径的先后顺序。
-        var relations = new ArrayList<String>();
-        for (int first = 0; first < paths.size(); first++) {
-            for (int second = first + 1; second < paths.size(); second++) {
-                if (!disjoint(rule.partition(), paths.get(first), paths.get(second))) {
-                    relations.add("overlap:" + keys.get(first) + "|" + keys.get(second));
-                }
-            }
-        }
-        return keys.stream().sorted().toList() + "|" + relations.stream().sorted().toList();
-    }
-
     boolean disjoint(Partition partition, Path left, Path right) {
         if (partition.disjoint(left, right)) return true;
         if (left.tests().stream().anyMatch(test -> right.tests().contains(new InputTest(test.item(), !test.present())))) {
@@ -313,79 +235,6 @@ public final class LootRuleSet {
         return identity.semantic() && identity.equals(sources.conditionIdentity(b));
     }
 
-    private String ruleHeader(LootModifierRule entry) {
-        List<String> config = new ArrayList<>();
-        captureConditions(entry.conditions(), config);
-        return entry.id() + "|" + conditionKeys(entry.conditions()) + "|" + config + "|" + entry.partition().covered();
-    }
-
-    private Fingerprint ruleFingerprint(LootModifierRule entry, ResourceLocation table) {
-        var dependencies = new ArrayList<>(entry.conditions());
-        var partition = entry.partition();
-        var digest = LootTableSourceSnapshot.newDigest();
-        for (var terminal : partition.terminals()) {
-            if (terminal.tables().stream().anyMatch(test -> !test.passes(table))) continue;
-            dependencies.addAll(terminal.conditions());
-            LootTableSourceSnapshot.updateDigest(digest, List.of(
-                terminal.tests().stream().map(LootRuleSet::inputTestKey).toList(),
-                terminal.parameters().stream().map(LootRuleSet::parameterTestKey).toList(),
-                conditionKeys(terminal.conditions()),
-                terminal.random(), terminal.unchanged(), terminal.incomplete()).toString());
-        }
-        return new Fingerprint(ruleHeader(entry) + "|" + HexFormat.of().formatHex(digest.digest()), List.copyOf(dependencies));
-    }
-
-    private Fingerprint pathFingerprint(Path path, boolean normalized) {
-        var dependencies = new ArrayList<>(path.conditions());
-        var items = path.items().stream().map(this::itemFingerprint).toList();
-        var gates = conditionKeys(path.conditions());
-        List<String> config = new ArrayList<>();
-        captureConditions(path.conditions(), config);
-        var tests = path.tests().stream().map(LootRuleSet::inputTestKey).toList();
-        var parameters = path.parameters().stream().map(LootRuleSet::parameterTestKey).toList();
-        var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
-        var assumptions = path.notes().conditions().stream()
-                .filter(info -> info.semantics() instanceof ConditionSemantics.Controlled)
-                .map(info -> (info.identity().semantic() ? info.identity().key() : "opaque")
-                        + "|" + EquipmentRequirement.from(info))
-                .toList();
-        var weighted = new ArrayList<List<Object>>();
-        for (var draw : path.weightedDraws()) {
-            var choices = new ArrayList<String>();
-            for (var choice : draw.choices()) {
-                dependencies.addAll(choice.conditions());
-                // 完整 nextDouble 单选的端点舍入受候选位置影响，按求值器使用的精度比较每个产物的概率。
-                String weight = normalized
-                        ? Long.toString(Math.max(1, Math.round(choice.weight() / draw.rankCount() / LootProbabilityMath.EPSILON)))
-                        : Double.toHexString(choice.weight());
-                choices.add(List.of(weight, choice.identityItems().stream().sorted().toList(),
-                        choice.items().stream().map(this::itemFingerprint).toList(), conditionKeys(choice.conditions())).toString());
-            }
-            if (normalized) choices.sort(String::compareTo);
-            weighted.add(List.of(draw.rankCount(), choices));
-        }
-        String value = path.operation() + "|" + path.trigger() + "|" + path.chance() + "|" + path.draws() + "|"
-                + items + "|" + path.indexedDraws() + "|" + path.identityItems().stream().sorted().toList() + "|"
-                + path.possibleItems().stream().sorted().toList() + "|"
-                + (normalized ? gates.stream().sorted().toList() : gates) + "|" + config + "|" + tests
-                + "|" + parameters + "|" + removed + "|" + assumptions + "|" + weighted;
-        return new Fingerprint(value, List.copyOf(dependencies));
-    }
-
-    private List<String> conditionKeys(List<LootItemCondition> conditions) {
-        return conditions.stream().map(condition -> {
-            Double configuredChance = configurationChance(condition);
-            if (configuredChance != null) return "chance:" + Double.toHexString(configuredChance);
-            var identity = sources.conditionIdentity(condition);
-            return identity.semantic() ? identity.key() : "opaque:" + BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        }).toList();
-    }
-
-    private String itemFingerprint(ItemStack stack) {
-        return stack.isEmpty() ? "empty"
-                : ConditionIdentity.canonicalJson(ItemStack.CODEC.encodeStart(ops, stack).getOrThrow()).toString();
-    }
-
     ConditionSemantics conditionSemantics(LootItemCondition condition) {
         return conditionSemantics.computeIfAbsent(condition, key ->
                 LootConditionHandlers.analyzeAll(List.of(key), ops, descriptions).getFirst().semantics());
@@ -399,22 +248,6 @@ public final class LootRuleSet {
         }
     }
 
-    /** 返回本表及内联表用到的配置值，具名子表由调用者沿图处理。 */
-    public List<String> configurationFingerprint(LootTable table) {
-        List<String> found = tableConfiguration.get(table);
-        if (found != null) return found;
-        List<String> values = new ArrayList<>();
-        captureFunctions(table.functions, values);
-        table.pools.forEach(pool -> {
-            captureConditions(pool.conditions, values);
-            captureFunctions(pool.functions, values);
-            pool.entries.forEach(entry -> captureEntry(entry, values));
-        });
-        List<String> frozen = List.copyOf(values);
-        tableConfiguration.put(table, frozen);
-        return frozen;
-    }
-
     /** 已发布目录使用的生效配置是否变化。定期从服务端读取，后台只消费快照。 */
     public boolean configurationChanged() {
         List<Map.Entry<LootItemCondition, Optional<Double>>> snapshot;
@@ -423,37 +256,6 @@ public final class LootRuleSet {
         }
         return snapshot.stream().anyMatch(entry -> entry.getValue().isPresent()
                 && !entry.getValue().equals(Optional.ofNullable(Services.PLATFORM.lootConfigurationChance(entry.getKey()))));
-    }
-
-    private void captureEntry(LootPoolEntryContainer entry, List<String> values) {
-        captureConditions(entry.conditions, values);
-        if (entry instanceof CompositeEntryBase composite) composite.children.forEach(child -> captureEntry(child, values));
-        if (entry instanceof LootPoolSingletonContainer leaf) captureFunctions(leaf.functions, values);
-        if (entry instanceof NestedLootTable nested) nested.contents.right()
-                .ifPresent(table -> values.addAll(configurationFingerprint(table)));
-    }
-
-    private void captureFunctions(List<LootItemFunction> functions, List<String> values) {
-        for (var function : functions) if (function instanceof LootItemConditionalFunction conditional)
-            captureConditions(conditional.predicates, values);
-    }
-
-    private void captureConditions(List<LootItemCondition> conditions, List<String> values) {
-        for (var condition : conditions) {
-            switch (condition) {
-                case AllOfCondition all -> captureConditions(all.terms, values);
-                case AnyOfCondition any -> captureConditions(any.terms, values);
-                case InvertedLootItemCondition inverted -> captureConditions(List.of(inverted.term()), values);
-                default -> {
-                    Double chance = configurationChance(condition);
-                    if (chance != null) values.add(Double.toHexString(chance));
-                    if (LootConditionHandlers.get(BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType())) == null) {
-                        var description = descriptions.describe(condition, ops);
-                        if (description != null) values.add(description.semantics().toString());
-                    }
-                }
-            }
-        }
     }
 
     /** 生效修改器在当前表可能产生未枚举的运行时产物。 */
@@ -782,10 +584,6 @@ public final class LootRuleSet {
 
     private static String inputTestKey(LootModifierRule.InputTest test) {
         return test.present() + ":" + (test.item() == null ? "list_length" : BuiltInRegistries.ITEM.getKey(test.item()));
-    }
-
-    private static String parameterTestKey(LootModifierRule.ParameterTest test) {
-        return test.matches() + ":" + test.parameter().getName() + (test.type() == null ? "" : ":" + test.type().getName());
     }
 
     private static String mode(LootModifierRule.Path path) {

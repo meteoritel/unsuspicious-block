@@ -6,13 +6,12 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.C
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.PathHintAnalyzer;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenario;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootProbabilityData;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;
@@ -21,7 +20,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 /** 只消费固定读快照的展示派生，不访问当代全局状态和 LRU。 */
@@ -32,16 +30,16 @@ public final class CatalogDisplayDerivation {
     /** 将当前输入的证据投影到目录，保留静态条件及该输入的发现。 */
     public static TableDefinition derive(TableDefinition raw, SimulationConstraintCatalog constraint,
                                          TableDefinition planningTable, SimulationInput input,
-                                         LootProbabilityData.InputMeasurement reading, EvaluationStatus status) {
+                                         SimulationMeasurement reading, EvaluationStatus status) {
         boolean pathsComplete = raw.projectionCoverage().pathsComplete();
-        Map<String, LootProbabilityData.DiscoveryRecord> discovery = reading.discovery();
+        var discovery = reading.discoveredSignatures();
         SimulationScenario scenario = constraint.buildExecutionScenario(input, planningTable);
         List<ItemDefinition> items = new ArrayList<>(raw.items().size() + discovery.size());
         Set<String> remaining = new LinkedHashSet<>(discovery.keySet());
         for (ItemDefinition item : raw.items()) {
             String key = item.signature().toStoredKey();
             remaining.remove(key);
-            var evidence = reading.items().get(key);
+            var evidence = reading.itemProbabilities().get(key);
             boolean applicable = scenario.applicableSignatures().contains(key)
                     && item.acquisitionPaths().stream().anyMatch(path ->
                             path.active(input.disabledMods())
@@ -54,11 +52,11 @@ public final class CatalogDisplayDerivation {
         }
 
         for (String key : remaining) {
-            LootResultSignature signature = Objects.requireNonNull(LootResultSignature.fromStoredKey(key));
-            var item = LootTableCatalog.buildDiscoveredDefinition(signature, display(reading.items().get(key), List.of()),
+            var signature = discovery.get(key);
+            var item = LootTableCatalog.buildDiscoveredDefinition(signature, display(reading.itemProbabilities().get(key), List.of()),
                     Set.of(LootOriginKind.UNKNOWN_RUNTIME));
             items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
-                    item.signature(), discoveredPaths(discovery.get(key)), item.origins()));
+                    item.signature(), discoveredPaths(reading, key), item.origins()));
         }
 
         var world = constraint.worldSelection(input);
@@ -67,7 +65,7 @@ public final class CatalogDisplayDerivation {
         for (ChildTableProbability child : raw.childTableProbabilities()) {
             ResourceLocation id = child.tableId();
             var conditions = child.conditions();
-            var evidence = reading.children().get(id);
+            var evidence = reading.childProbabilities().get(id);
             var gate = constraint.childEntryLuckGates().get(id);
             boolean applicable = scenario.applicableChildTables().contains(id)
                     && ScenarioConditionEvaluator.isLuckSatisfied(gate, input.params().luck())
@@ -81,7 +79,7 @@ public final class CatalogDisplayDerivation {
         }
 
         Map<String, Probability> groups = new LinkedHashMap<>();
-        raw.sourceGroups().keySet().forEach(source -> groups.put(source, display(reading.groups().get(source), List.of())));
+        raw.sourceGroups().keySet().forEach(source -> groups.put(source, display(reading.groupProbabilities().get(source), List.of())));
         boolean possibleUnlisted = reading.possibleUnlisted()
                 || status == EvaluationStatus.PENDING && raw.possibleUnlisted();
         return new TableDefinition(raw.id(), raw.displayName(), raw.type(), items,
@@ -120,16 +118,15 @@ public final class CatalogDisplayDerivation {
                 table.childTables(), children, table.projectionCoverage(), table.possibleUnlisted(), groups, table.modifierNotices());
     }
 
-    private static List<LootAcquisitionPath> discoveredPaths(LootProbabilityData.DiscoveryRecord record) {
-        List<LootAcquisitionPath> paths = new ArrayList<>(
-                record.sourceChildTables().size() + (record.hasDirectSource() ? 1 : 0));
-        if (record.hasDirectSource()) {
+    private static List<LootAcquisitionPath> discoveredPaths(SimulationMeasurement reading, String signature) {
+        List<LootAcquisitionPath> paths = new ArrayList<>();
+        if (reading.discoveredDirectly().contains(signature)) {
             paths.add(new LootAcquisitionPath(null, List.of(), List.of()));
         }
-        for (ResourceLocation childSource : record.sourceChildTables()) {
+        for (ResourceLocation childSource : reading.discoveredChildSources().getOrDefault(signature, List.of())) {
             paths.add(new LootAcquisitionPath(childSource, List.of(), List.of()));
         }
-        for (String source : record.inlineSources()) {
+        for (String source : reading.discoveredInlineSources().getOrDefault(signature, List.of())) {
             paths.add(new LootAcquisitionPath(null, List.of(), List.of()).withInlineSource(source).withModifierSource(source));
         }
         return List.copyOf(paths);

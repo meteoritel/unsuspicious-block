@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -25,7 +26,11 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         return new ItemStack(Objects.requireNonNull(stack.item).builtInRegistryHolder(), 0, stack.components.asPatch());
     }
 
-    record Table(List<Pool> pools, List<Function> functions) {
+    record Table(List<Pool> pools, List<Function> functions, @Nullable LootProgramCompiler.TableCall address) {
+        Table(List<Pool> pools, List<Function> functions) {
+            this(pools, functions, null);
+        }
+
         static final Table EMPTY = new Table(List.of(), List.of());
     }
 
@@ -95,21 +100,26 @@ record LootProgram(Table root, List<Modifier> modifiers) {
 
     record Function(Gate gate, List<Outcome> outcomes,
                     @Nullable StackOutcomes stackOutcomes, int maximumOutcomes,
-                    @Nullable UnknownReason uncertainty, @Nullable Item uncertainReplacement) {
+                    @Nullable UnknownReason uncertainty, @Nullable Item uncertainReplacement,
+                    @Nullable Tag input) {
         Function(Gate gate, List<Outcome> outcomes) {
-            this(gate, outcomes, null, outcomes.size(), null, null);
+            this(gate, outcomes, null, outcomes.size(), null, null, null);
         }
 
         static Function dynamic(Gate gate, int maximumOutcomes, StackOutcomes outcomes) {
-            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null);
+            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null, null);
         }
 
         static Function uncertain(Gate gate, @Nullable Item replacement) {
-            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement);
+            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement, null);
         }
 
         static Function levelEnchantments(Gate gate, StackOutcomes outcomes, UnknownReason reason) {
-            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK);
+            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK, null);
+        }
+
+        Function withInput(Tag value) {
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, value);
         }
 
         List<Outcome> outcomes(ItemStack stack) {

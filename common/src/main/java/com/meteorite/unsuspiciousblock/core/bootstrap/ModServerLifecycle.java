@@ -24,16 +24,16 @@ public final class ModServerLifecycle {
             JournalPlayerDataService::onServerTick, JournalPlayerDataService::onServerStopped);
     private static final Entry WORKER = new Entry("simulation-worker", server -> LootProbabilitySimulationWorker.start(),
             LootProbabilitySimulationWorker::tickIfPresent, server -> LootProbabilitySimulationWorker.stop());
-    private static final Entry CATALOG = new Entry("journal-catalog", ArchaeologyJournalServerCatalog::ensureLoaded,
-            null, server -> ArchaeologyJournalServerCatalog.invalidate());
+    private static final Entry CATALOG = new Entry("journal-catalog", null,
+            ArchaeologyJournalServerCatalog::ensureLoaded, server -> ArchaeologyJournalServerCatalog.invalidate());
     private static final Entry MERCHANT = new Entry("merchant-cat", null, MerchantCatSpawner::tick, MerchantCatTradeManager::stop);
     private static final Entry SHIMMER = new Entry("shimmer", null, ShimmerSpawnService::tick, ShimmerSpawnService::stop);
     private static final Entry REWIND = new Entry("structure-rewind", null,
             StructureRewindService::tick, StructureRewindService::stop);
     private static final Entry BLOCK_AURAS = new Entry("block-auras", null, null, BlockAuras::stop);
 
-    private static final List<Entry> START = List.of(CONFIG, PLAYERS, WORKER, CATALOG);
-    private static final List<Entry> TICK = List.of(PLAYERS, CONFIG, WORKER, MERCHANT, SHIMMER, REWIND);
+    private static final List<Entry> START = List.of(CONFIG, PLAYERS, WORKER);
+    private static final List<Entry> TICK = List.of(CATALOG, PLAYERS, CONFIG, WORKER, MERCHANT, SHIMMER, REWIND);
     // 玩家落盘仍需 worker、目录与配置可用，不能直接逆序释放。
     private static final List<Entry> STOP = List.of(PLAYERS, WORKER, CATALOG, CONFIG, MERCHANT, SHIMMER, REWIND, BLOCK_AURAS);
 

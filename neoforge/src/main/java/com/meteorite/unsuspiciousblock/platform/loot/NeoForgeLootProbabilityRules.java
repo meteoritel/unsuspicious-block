@@ -38,7 +38,7 @@ public final class NeoForgeLootProbabilityRules {
     private static LootRuleCapture capture(MinecraftServer server, NeoForgeLootRuleDeclarations declarations,
                                            List<CapturedModifier> compiled) {
         var rules = compiled.stream().flatMap(entry -> entry.rule().stream()).toList();
-        return new LootRuleCapture(rules, previous -> {
+        return new LootRuleCapture(rules, () -> compiled.stream().anyMatch(entry -> entry.inputs().changed()), previous -> {
             List<CapturedModifier> next = null;
             for (int index = 0; index < compiled.size(); index++) {
                 CapturedModifier entry = compiled.get(index);

@@ -7,9 +7,7 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.JournalCompletionRe
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementIdentity;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootProbabilityData;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootProbabilityData.InputMeasurement;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -59,6 +57,7 @@ public final class ArchaeologyJournalServerCatalog {
     private static long generationCounter;
     private static boolean loadAttempted;
     private static boolean rebuildFailed;
+    private static boolean configurationRefreshRequested;
     private static ResourceAnalysis resourceAnalysis;
 
     private ArchaeologyJournalServerCatalog() {
@@ -78,10 +77,14 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static void refreshLootConfiguration(MinecraftServer server) {
         if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()
-                || server.getTickCount() % CONFIGURATION_POLL_TICKS != 0) return;
+                || !configurationRefreshRequested && server.getTickCount() % CONFIGURATION_POLL_TICKS != 0) return;
+        configurationRefreshRequested = false;
         LootRuleCapture captures = resourceAnalysis.captures().refresh();
-        if (captures == resourceAnalysis.captures() && !resourceAnalysis.rules().configurationChanged()) return;
-        rebuild(server, ServerLootTableConfigManager.snapshot(), false, captures);
+        if (captures != resourceAnalysis.captures() || resourceAnalysis.rules().configurationChanged()) {
+            rebuild(server, ServerLootTableConfigManager.snapshot(), false, captures);
+        } else if (applied != null && applied.preview().smeltingChanged()) {
+            rebuild(server, ServerLootTableConfigManager.snapshot(), false);
+        }
     }
 
     /**
@@ -93,17 +96,17 @@ public final class ArchaeologyJournalServerCatalog {
 
     private static boolean rebuild(MinecraftServer server, Snapshot settings, boolean discardMeasurements,
                                    @Nullable LootRuleCapture captures) {
-        CachePolicy policy = discardMeasurements ? CachePolicy.REPLACE : CachePolicy.REUSE;
         loadAttempted = true;
         CatalogGeneration generation;
         ResourceAnalysis previousResources = resourceAnalysis;
         boolean replacingCatalog = applied != null;
         LootSignaturePolicy signatureExclusions = LootSignaturePolicy.resolve(
                 settings.settings().signatureExclusions());
+        var preview = new LootFunctionPreviewContext(server.overworld());
         long buildStart = System.nanoTime();
         try {
             if (captures != null) resourceAnalysis = captureResources(server, captures);
-            generation = buildGeneration(server, settings, signatureExclusions, policy);
+            generation = buildGeneration(server, settings, signatureExclusions, preview);
             CatalogReadSnapshot snapshot = generation.readSnapshot();
             Constants.LOG.debug("{}Loot catalog build: generation={} elapsed_us={} initial_wire_bytes={}",
                     Constants.LOG_TAG, generation.generation(), (System.nanoTime() - buildStart) / 1_000, snapshot.wireBytes());
@@ -117,11 +120,9 @@ public final class ArchaeologyJournalServerCatalog {
             return false;
         }
 
-        var cache = LootProbabilityData.get(server.overworld());
-        cache.useResources(resources(server).reloadSalt());
-        if (policy == CachePolicy.REPLACE) cache.clear();
+        if (discardMeasurements) LootObservationData.get(server.overworld()).clear();
         LootResultPreviewCache.clear();
-        applied = new Applied(settings, signatureExclusions, generation);
+        applied = new Applied(settings, signatureExclusions, generation, preview);
         rebuildFailed = false;
         retireSimulations(server);
         JournalCatalogHandler.broadcast(server, generation.generation());
@@ -150,15 +151,27 @@ public final class ArchaeologyJournalServerCatalog {
         return generation != null && generation.matchesResources(server);
     }
 
+    private static boolean capturedInputsChanged() {
+        var resources = Objects.requireNonNull(resourceAnalysis);
+        if (resources.captures().inputsChanged() || resources.rules().configurationChanged()
+                || applied.preview().smeltingChanged()) {
+            configurationRefreshRequested = true;
+            return true;
+        }
+        return false;
+    }
+
     public static boolean hasRebuildFailed() {
         return rebuildFailed;
     }
 
-    private enum CachePolicy {REUSE, REPLACE}
-
     private static ResourceAnalysis resources(MinecraftServer server) {
         if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()) {
-            resourceAnalysis = captureResources(server, Services.PLATFORM.captureLootRules(server));
+            long started = System.nanoTime();
+            var rules = Services.PLATFORM.captureLootRules(server);
+            Constants.LOG.debug("{}Captured loot modifier inputs: capture_us={}", Constants.LOG_TAG,
+                    (System.nanoTime() - started) / 1_000);
+            resourceAnalysis = captureResources(server, rules);
         }
         return resourceAnalysis;
     }
@@ -173,7 +186,7 @@ public final class ArchaeologyJournalServerCatalog {
         LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, injectionEdges);
         var injectionsBySource = injectionEdges.stream().collect(Collectors.groupingBy(InjectionEdge::source));
         return new ResourceAnalysis(registries, sources, graph, injectionEdges, injectionsBySource, rules, captures,
-                UUID.randomUUID().toString(), new LootTableCompiler(server.registryAccess(), sources, conditions),
+                new LootTableCompiler(server.registryAccess(), sources, conditions),
                 JournalCategoryLoader.load(manager), conditions);
     }
 
@@ -201,13 +214,13 @@ public final class ArchaeologyJournalServerCatalog {
     record ResourceAnalysis(ReloadableServerRegistries.Holder registries, LootTableSourceSnapshot sources,
                             LootTableReferenceGraph graph, List<InjectionEdge> injectionEdges,
                             Map<ResourceLocation, List<InjectionEdge>> injectionsBySource,
-                            LootRuleSet rules, LootRuleCapture captures, String reloadSalt, LootTableCompiler compiler,
+                            LootRuleSet rules, LootRuleCapture captures, LootTableCompiler compiler,
                             JournalCategoryLoader.CategorySet categories,
                             LootConditionDescriptions conditionDescriptions) {
     }
 
     private record Applied(Snapshot config, LootSignaturePolicy signatureExclusions,
-                           CatalogGeneration catalog) {
+                           CatalogGeneration catalog, LootFunctionPreviewContext preview) {
     }
 
     private static CatalogGeneration currentGeneration() {
@@ -233,7 +246,7 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static void applyWithoutRebuild(Snapshot config) {
         Applied current = applied;
-        applied = new Applied(config, current.signatureExclusions(), current.catalog());
+        applied = new Applied(config, current.signatureExclusions(), current.catalog(), current.preview());
         rebuildFailed = false;
     }
 
@@ -241,22 +254,18 @@ public final class ArchaeologyJournalServerCatalog {
      * 用正式目录算法构建候选，省略概率、广播与发布。
      */
     public static ArchaeologyJournalCatalog.LoadResult preview(MinecraftServer server, Snapshot config) {
-        return loadStaticCatalog(server, 0, resources(server), config,
+        return ArchaeologyJournalCatalog.load(0, resources(server), server.registryAccess(),
+                new LootFunctionPreviewContext(server.overworld()), config.rules(),
                 LootSignaturePolicy.resolve(config.settings().signatureExclusions()));
     }
 
-    private static ArchaeologyJournalCatalog.LoadResult loadStaticCatalog(MinecraftServer server, long generation,
-                                                                          ResourceAnalysis resources, Snapshot config, LootSignaturePolicy signatureExclusions) {
-        return ArchaeologyJournalCatalog.load(generation, resources, server.registryAccess(),
-                new LootFunctionPreviewContext(server.overworld()), config.rules(), signatureExclusions);
-    }
-
     private static CatalogGeneration buildGeneration(MinecraftServer server, Snapshot config,
-                                                     LootSignaturePolicy signatureExclusions, CachePolicy policy) {
+                                                     LootSignaturePolicy signatureExclusions,
+                                                     LootFunctionPreviewContext preview) {
         long generation = ++generationCounter;
         ResourceAnalysis resources = resources(server);
-        ArchaeologyJournalCatalog.LoadResult loadResult = loadStaticCatalog(
-                server, generation, resources, config, signatureExclusions);
+        ArchaeologyJournalCatalog.LoadResult loadResult = ArchaeologyJournalCatalog.load(
+                generation, resources, server.registryAccess(), preview, config.rules(), signatureExclusions);
         loadResult.staticTables().keySet().stream().sorted().forEach(LootTableNames::resolveDisplayName);
         LootTableNames.logMissingTranslationSummary();
         if (!loadResult.nativeCycleComponents().isEmpty()) {
@@ -297,32 +306,12 @@ public final class ArchaeologyJournalServerCatalog {
             }
             constraintCatalogs.put(entry.getKey(), constraint);
         }
-        var identities = new LootMeasurementIdentity(server, resources.sources(), resources.graph(), resources.rules(),
-                resources.reloadSalt(), config.settings().signatureExclusions(), signatureExclusions.itemIds(),
-                loadResult.session().compiledTables());
-        Map<ResourceLocation, LootProbabilityData.Table> cacheTables = new LinkedHashMap<>();
-        constraintCatalogs.forEach((id, constraint) -> cacheTables.put(id, identities.bind(staticTables.get(id),
-                loadResult.topology().view(id), constraint, resources.injectionsBySource().getOrDefault(id, List.of()))));
         CatalogGeneration catalogGeneration = new CatalogGeneration(
-                loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables, cacheTables, constraintCatalogs,
+                loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables, constraintCatalogs,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
                 config.settings().signatureExclusions(), signatureExclusions.itemIds(), loadResult.foldedItems());
 
-        LootProbabilityData probabilityData = LootProbabilityData.get(level);
-        int restored = 0;
-        if (policy == CachePolicy.REUSE) {
-            for (var entry : constraintCatalogs.entrySet()) {
-                ResourceLocation tableId = entry.getKey();
-                SimulationConstraintCatalog constraint = entry.getValue();
-                SimulationInput baseline = constraint.baselineInput();
-                InputMeasurement reading = probabilityData.lookup(catalogGeneration.cacheTable(tableId), baseline);
-                if (reading == null) continue;
-                catalogGeneration.publishSimulated(deriveTable(catalogGeneration, tableId, constraint, baseline, reading));
-                restored++;
-            }
-        }
-        Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={} restored_baselines={}",
-                generation, staticTables.size(), restored);
+        Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={}", generation, staticTables.size());
         return catalogGeneration;
     }
 
@@ -435,7 +424,7 @@ public final class ArchaeologyJournalServerCatalog {
         if (!canReadProbability(player, tableId)) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         CatalogGeneration generation = currentGeneration();
         if (generation == null || !generation.matchesResources(player.server)
-                || !generation.isTracked(tableId) || !hash.equals(generation.tableHash(tableId))) {
+                || !generation.isTracked(tableId) || !hash.equals(generation.tableHash(tableId)) || capturedInputsChanged()) {
             return new CachedStatus(CacheOutcome.STALE_HASH, "", null);
         }
         SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
@@ -445,7 +434,7 @@ public final class ArchaeologyJournalServerCatalog {
             return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         }
         SimulationInput input = resolved.get();
-        var reading = LootProbabilityData.get(player.server.overworld()).lookup(generation.cacheTable(tableId), input);
+        var reading = generation.measurement(tableId, input);
         if (reading == null) return new CachedStatus(CacheOutcome.MISS, input.key(), null);
         var selected = fetchSelected ? scenarioResult(generation, tableId, input, reading) : null;
         return new CachedStatus(CacheOutcome.HIT, input.key(), selected);
@@ -471,7 +460,7 @@ public final class ArchaeologyJournalServerCatalog {
             return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
         }
         String hash = generation.tableHash(tableId);
-        if (!hash.equals(expectedTableHash)) {
+        if (!hash.equals(expectedTableHash) || capturedInputsChanged()) {
             return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
         }
         Optional<SimulationInput> resolved = constraint.resolve(enabledConditions, disabledMods, params, environment);
@@ -480,7 +469,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
         SimulationInput input = resolved.get();
 
-        var reading = LootProbabilityData.get(player.server.overworld()).lookup(generation.cacheTable(tableId), input);
+        var reading = generation.measurement(tableId, input);
         if (reading != null) {
             Constants.LOG.debug(Constants.LOG_TAG + "Reusing cached loot simulation: table={} input={}", tableId, input.key());
             return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input,
@@ -610,7 +599,8 @@ public final class ArchaeologyJournalServerCatalog {
         if (generation == null || !generation.matchesResources(server)
                 || generation.generation() != request.generation()
                 || !generation.tableHash(request.tableId()).equals(request.tableHash())
-                || !result.tableId().equals(request.tableId()) || !result.input().equals(request.input()))
+                || !result.tableId().equals(request.tableId()) || !result.input().equals(request.input())
+                || capturedInputsChanged())
             return submissionResult(SubmissionOutcome.STALE, submission, null);
         SimulationConstraintCatalog constraint = generation.constraintCatalog(result.tableId());
         if (constraint == null || constraint.resolve(result.input().enabledConditions(), result.input().disabledMods(),
@@ -628,12 +618,11 @@ public final class ArchaeologyJournalServerCatalog {
         String inputKey = input.key();
         if (!result.complete()) {
             var preview = CatalogDisplayDerivation.derive(request.rawTable(), constraint, generation.planningTable(tableId),
-                    input, InputMeasurement.from(result.measurement()), EvaluationStatus.PENDING);
+                    input, result.measurement(), EvaluationStatus.PENDING);
             return submissionResult(SubmissionOutcome.COMMITTED, submission,
                     new ScenarioResult(generation.generation(), hash, inputKey, generation.project(preview)));
         }
-        var reading = LootProbabilityData.get(server.overworld())
-                .commit(generation.cacheTable(tableId), input, result.measurement());
+        var reading = generation.recordMeasurement(tableId, input, result.measurement());
         var derived = deriveTable(generation, tableId, constraint, input, reading);
         if (submission.publishesBaseline()) generation.publishSimulated(derived);
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
@@ -649,7 +638,7 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     private static ScenarioResult scenarioResult(CatalogGeneration generation, ResourceLocation tableId,
-                                                 SimulationInput input, InputMeasurement reading) {
+                                                 SimulationInput input, SimulationMeasurement reading) {
         TableDefinition derived = deriveTable(generation, tableId, generation.constraintCatalog(tableId), input, reading);
         return new ScenarioResult(generation.generation(), generation.tableHash(tableId), input.key(), generation.project(derived));
     }
@@ -663,6 +652,7 @@ public final class ArchaeologyJournalServerCatalog {
         resourceAnalysis = null;
         loadAttempted = false;
         rebuildFailed = false;
+        configurationRefreshRequested = false;
         LootResultPreviewCache.clear();
     }
 
@@ -809,7 +799,7 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     private static TableDefinition deriveTable(CatalogGeneration generation, ResourceLocation tableId,
-                                               SimulationConstraintCatalog constraint, SimulationInput input, InputMeasurement reading) {
+                                               SimulationConstraintCatalog constraint, SimulationInput input, SimulationMeasurement reading) {
         TableDefinition raw = generation.staticTable(tableId);
         TableDefinition planning = generation.planningTable(tableId);
         if (raw == null || planning == null)

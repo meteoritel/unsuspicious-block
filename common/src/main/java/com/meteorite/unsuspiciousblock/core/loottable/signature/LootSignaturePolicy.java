@@ -11,6 +11,7 @@ import net.minecraft.world.item.Item;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /** 当前目录的物品级身份与实例态组件策略。 */
@@ -52,6 +53,12 @@ public final class LootSignaturePolicy {
     /** 已按物品 ID 归并的注册物品。 */
     public Set<ResourceLocation> itemIds() {
         return this.itemIds;
+    }
+
+    /** 求值可能改写的组件中，按当前签名规则归为实例态的部分。 */
+    public List<ResourceLocation> excludedComponents(Set<DataComponentType<?>> written) {
+        return written.stream().filter(types::contains)
+                .map(type -> Objects.requireNonNull(BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type))).sorted().toList();
     }
 
     /** 将适用物品的所有签名映射到同一个收集身份。 */

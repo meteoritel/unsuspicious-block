@@ -40,9 +40,6 @@ import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -66,10 +63,8 @@ public final class LootTableSourceSnapshot {
     private final Map<ResourceLocation, LootTableContextPrior> contextPriors;
     private final Set<ResourceLocation> dimensions;
     private final Set<ResourceLocation> biomes;
-    private final String environmentFingerprint;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
     private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
-    private final Map<TagKey<Item>, byte[]> itemTagDigests = new HashMap<>();
     private final Map<LootItemCondition, ConditionIdentity> conditionIdentities =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemFunction, Object> functionMetadata =
@@ -87,7 +82,6 @@ public final class LootTableSourceSnapshot {
         this.itemTags = itemTags;
         this.dimensions = dimensions;
         this.biomes = biomes;
-        this.environmentFingerprint = dimensions.stream().sorted().toList() + "|" + biomes.stream().sorted().toList();
     }
 
     /** 使用已注册的生效表，包括由 Loader 或扩展模组生成的表。 */
@@ -116,11 +110,6 @@ public final class LootTableSourceSnapshot {
     /** 当前代次世界 ID 与群系 ID 的冻结域。 */
     public Set<ResourceLocation> environmentDomain(boolean biome) {
         return biome ? biomes : dimensions;
-    }
-
-    /** 有限域变化会使已存端点重新计算。 */
-    public String environmentFingerprint() {
-        return environmentFingerprint;
     }
 
     /** 返回本表自己签发的自然环境，具名调用继续沿用调用方环境。 */
@@ -227,18 +216,6 @@ public final class LootTableSourceSnapshot {
         return this.itemTags.getOrDefault(tag, List.of());
     }
 
-    /** 将整个 tag 的成员顺序计入测量身份，同代次的每个 tag 只计算一次。 */
-    public void updateItemTagDigest(TagKey<Item> tag, MessageDigest digest) {
-        digest.update(this.itemTagDigests.computeIfAbsent(tag, key -> {
-            MessageDigest tagDigest = newDigest();
-            updateDigest(tagDigest, key.location().toString());
-            for (Holder<Item> holder : tagMembers(key)) {
-                updateDigest(tagDigest, BuiltInRegistries.ITEM.getKey(holder.value()).toString());
-            }
-            return tagDigest.digest();
-        }));
-    }
-
     /** 生效表的池及其本地具名调用，内联表的调用保留出现顺序。 */
     public record TableShape(LootTable table, List<PoolShape> pools, List<LootCallSite> calls,
                              boolean depthCutoff) {
@@ -310,11 +287,6 @@ public final class LootTableSourceSnapshot {
         }
     }
 
-    /** 将生效表的规范编码纳入调用方的内容指纹。 */
-    public void updateSourceDigest(ResourceLocation tableId, MessageDigest digest) {
-        digest.update(source(tableId).digest());
-    }
-
     /** 编码丢失的语义按资源代隔离派生缓存。 */
     public boolean hasPartialEncoding(ResourceLocation tableId) {
         return source(tableId).partial();
@@ -334,7 +306,6 @@ public final class LootTableSourceSnapshot {
             encoded.error().ifPresent(error -> Constants.LOG.warn(
                     "{}Runtime loot table {} has a partial source encoding: {}", Constants.LOG_TAG, tableId, error.message()));
         }
-        MessageDigest digest = newDigest();
         boolean partial = effective == null;
         if (partial) {
             JsonObject projection = new JsonObject();
@@ -351,24 +322,8 @@ public final class LootTableSourceSnapshot {
             projection.add("pools", pools);
             effective = projection;
         }
-        updateDigest(digest, ConditionIdentity.canonicalJson(effective).toString());
-        return new Source(effective, digest.digest(), partial);
+        return new Source(effective, partial);
     }
 
-    /** 创建用于战利品表内容身份的 SHA-256 摘要。 */
-    public static MessageDigest newDigest() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException exception) {
-            throw new AssertionError(exception);
-        }
-    }
-
-    /** 以 UTF-8 写入摘要，用零字节分隔字段。 */
-    public static void updateDigest(MessageDigest digest, String value) {
-        digest.update(value.getBytes(StandardCharsets.UTF_8));
-        digest.update((byte) 0);
-    }
-
-    private record Source(JsonElement json, byte[] digest, boolean partial) {}
+    private record Source(JsonElement json, boolean partial) {}
 }

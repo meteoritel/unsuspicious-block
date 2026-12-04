@@ -79,7 +79,7 @@ public final class LootProbabilitySimulationWorker {
     /**
      * 已入队任务索引，同一目录代次、表内容与输入共用任务。
      */
-    private final Map<String, WorkItem> enqueued = new HashMap<>();
+    private final Map<WorkKey, WorkItem> enqueued = new HashMap<>();
     /**
      * 每玩家在途请求计数——入队时加、完成时减；玩家退出时残留由上限自行收敛。
      */
@@ -146,7 +146,7 @@ public final class LootProbabilitySimulationWorker {
      * 一个待模拟的输入。
      *
      * @param generation 该任务所属的目录代次，结果提交前必须校验
-     * @param tableHash  该表的当前内容哈希，结果写入缓存前必须校验（哈希变了说明输入已被淘汰）
+     * @param tableHash  目录签发的当前代次令牌，结果提交前必须校验
      * @param requester  场景查询的请求者；共享基准为 {@code null}
      */
     public record SimulationRequest(ResourceLocation tableId, TableDefinition rawTable,
@@ -160,13 +160,12 @@ public final class LootProbabilitySimulationWorker {
             }
         }
 
-        /**
-         * 去重键——表 + 输入身份。
-         */
-        public String dedupKey() {
-            return generation + "#" + tableHash + "#" + tableId + "#" + input.key();
+        private WorkKey dedupKey() {
+            return new WorkKey(generation, tableId, input);
         }
     }
+
+    private record WorkKey(long generation, ResourceLocation table, SimulationInput input) {}
 
     /**
      * 等待某项工作的最新交互身份，重试替换它而不增加工作或额度。
@@ -181,7 +180,7 @@ public final class LootProbabilitySimulationWorker {
 
     /** 合并相同输入的等待者，并原子更新全局与个人额度。 */
     public EnqueueOutcome enqueuePlayerRequest(SimulationRequest request) {
-        String key = request.dedupKey();
+        WorkKey key = request.dedupKey();
         UUID player = request.requester();
         WorkItem item = this.enqueued.get(key);
         if (item != null && item.requesters.containsKey(player)) {
@@ -383,6 +382,7 @@ public final class LootProbabilitySimulationWorker {
                         item.request.tableId(), item.request.generation(), outcome);
             }
             case COMMITTED, NO_WAITERS -> {
+                item.job.commitObservations(submission.publishesBaseline());
                 this.completedJobs++;
                 Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
                                 + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",
@@ -392,8 +392,9 @@ public final class LootProbabilitySimulationWorker {
                         item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
                         item.job.captureMicros(), (finishedNanos - publishStart) / 1_000);
                 if (Constants.LOG.isDebugEnabled()) {
-                    Constants.LOG.debug(Constants.LOG_TAG + "Loot simulation details: table={} input={} {}",
-                            item.request.tableId(), item.request.input().key(), item.job.samplingSummary());
+                    Constants.LOG.debug(Constants.LOG_TAG + "Loot simulation details: table={} input={} {} {}",
+                            item.request.tableId(), item.request.input().key(), item.job.samplingSummary(),
+                            item.job.observationDiagnostics());
                 }
             }
         }
