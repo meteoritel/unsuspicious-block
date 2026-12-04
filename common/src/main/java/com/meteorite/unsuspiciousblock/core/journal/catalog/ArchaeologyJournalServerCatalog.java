@@ -100,10 +100,13 @@ public final class ArchaeologyJournalServerCatalog {
         boolean replacingCatalog = applied != null;
         LootSignaturePolicy signatureExclusions = LootSignaturePolicy.resolve(
                 settings.settings().signatureExclusions());
+        long buildStart = System.nanoTime();
         try {
             if (captures != null) resourceAnalysis = captureResources(server, captures);
             generation = buildGeneration(server, settings, signatureExclusions, policy);
-            generation.readSnapshot();
+            CatalogReadSnapshot snapshot = generation.readSnapshot();
+            Constants.LOG.debug("{}Loot catalog build: generation={} elapsed_us={} initial_wire_bytes={}",
+                    Constants.LOG_TAG, generation.generation(), (System.nanoTime() - buildStart) / 1_000, snapshot.wireBytes());
         } catch (RuntimeException exception) {
             if (captures != null) resourceAnalysis = previousResources;
             rebuildFailed = true;
@@ -370,7 +373,7 @@ public final class ArchaeologyJournalServerCatalog {
                 }));
         semanticEnchantments.forEach(id -> enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, id))
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
-        return SimulationConstraintCatalog.build(plan, baseProfile, tools, toolSelectionAllowed,
+        return SimulationConstraintCatalog.build(tableId, table.type(), plan, baseProfile, tools, toolSelectionAllowed,
                 enchantmentLevels, resources.sources().contextPrior(tableId), resources.sources(),
                 collectChildEntryLuckGates(expansion), Set.copyOf(expansion.entrances().stream()
                         .filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));

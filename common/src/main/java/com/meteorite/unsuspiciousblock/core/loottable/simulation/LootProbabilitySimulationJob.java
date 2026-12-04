@@ -58,6 +58,10 @@ final class LootProbabilitySimulationJob {
     private long captureNanos;
     private int samples;
     private long sampleSeed;
+    private int weightLimits;
+    private int peakWeightStates;
+    private long peakStateWeightSpan;
+    private int evaluationLimits;
     private String samplingStatus = "not_requested";
 
     LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable, CatalogTopology.View catalogView,
@@ -238,6 +242,12 @@ final class LootProbabilitySimulationJob {
             var evaluator = new LootProgramEvaluator(classify, item -> candidates.getOrDefault(item, List.of()),
                     enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds(), rootCache);
             var region = evaluator.evaluate(program);
+            weightLimits += evaluator.weightLimits();
+            if (evaluator.peakWeightStates() > peakWeightStates) {
+                peakWeightStates = evaluator.peakWeightStates();
+                peakStateWeightSpan = evaluator.peakStateWeightSpan();
+            }
+            if (evaluator.workLimitReached()) evaluationLimits++;
             combined = combined == null ? region : combined.across(region);
         }
         var result = Objects.requireNonNull(combined);
@@ -398,7 +408,9 @@ final class LootProbabilitySimulationJob {
     }
 
     String samplingSummary() {
-        return "sampling=" + this.samplingStatus + (this.samples == 0 ? "" : " sample_seed=" + this.sampleSeed);
+        return "sampling=" + this.samplingStatus + (this.samples == 0 ? "" : " sample_seed=" + this.sampleSeed)
+                + " evaluation_limits=" + evaluationLimits + " weight_limits=" + weightLimits
+                + " peak_weight_states=" + peakWeightStates + " peak_state_weight_span=" + peakStateWeightSpan;
     }
 
     private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}

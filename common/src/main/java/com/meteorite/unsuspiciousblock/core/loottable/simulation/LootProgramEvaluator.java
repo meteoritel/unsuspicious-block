@@ -60,6 +60,10 @@ final class LootProgramEvaluator {
     private final @Nullable RootCache rootCache;
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
+    private int weightLimits;
+    private int peakWeightStates;
+    private long peakStateWeightSpan;
+    private boolean workLimitReached;
 
     LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify,
                          Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
@@ -96,6 +100,14 @@ final class LootProgramEvaluator {
 
     private record RootKey(boolean collectSignatureItems, Set<Event> additionalObservations) {}
     private record CachedRoot(Vector result, Map<String, Item> signatureItems) {}
+
+    int weightLimits() { return weightLimits; }
+
+    int peakWeightStates() { return peakWeightStates; }
+
+    long peakStateWeightSpan() { return peakStateWeightSpan; }
+
+    boolean workLimitReached() { return workLimitReached; }
 
     Result evaluate(LootProgram program) {
         Vector actual;
@@ -438,6 +450,7 @@ final class LootProgramEvaluator {
             try {
                 perRoll = pool(pool, current);
             } catch (WeightWorkLimit exceeded) {
+                weightLimits++;
                 perRoll = Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
             }
             Vector repeated = perRoll.map(value -> value.repeat(pool.rolls()));
@@ -518,13 +531,21 @@ final class LootProgramEvaluator {
         prefixes.add(weights);
         for (Expansion group : groups) {
             Map<Long, Double> next = new LinkedHashMap<>();
+            long minimum = Long.MAX_VALUE;
+            long maximum = 0;
             for (var state : weights.entrySet()) {
                 for (Branch branch : group.branches()) {
                     if (branch.chance() == 0) continue;
                     weightWork.charge(1);
                     long weight = state.getKey() + branch.state().weight();
                     next.merge(weight, state.getValue() * branch.chance(), Double::sum);
+                    minimum = Math.min(minimum, weight);
+                    maximum = Math.max(maximum, weight);
                 }
+            }
+            if (next.size() > peakWeightStates) {
+                peakWeightStates = next.size();
+                peakStateWeightSpan = maximum - minimum;
             }
             weights = next;
             prefixes.add(weights);
@@ -776,7 +797,10 @@ final class LootProgramEvaluator {
     private void charge(int amount) {
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
         work -= amount;
-        if (work < 0) throw new BudgetExceeded();
+        if (work < 0) {
+            workLimitReached = true;
+            throw new BudgetExceeded();
+        }
     }
 
     private static <T> List<T> join(List<T> first, List<T> second) {
@@ -812,35 +836,29 @@ final class LootProgramEvaluator {
 
         private Probability.Evidence evidence(Event event, boolean all) {
             var actual = values.get(event);
-            double lower = LootProbabilityMath.clamp(actual.lower());
-            double upper = LootProbabilityMath.clamp(Math.max(lower, actual.upper()));
-            if (lower == upper || lower > 0 && LootProbabilityMath.nearlyEqual(lower, upper)) {
-                return new Probability.Exact(LootProbabilityMath.clamp((lower + upper) * 0.5));
+            var evidence = actual.evidence(all);
+            boolean provedInterval = evidence instanceof Probability.Interval
+                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT);
+            if (evidence instanceof Probability.Exact || provedInterval || restored.isEmpty() || event.persistent()) {
+                return evidence;
             }
-            if (actual.numericInterval(all)
-                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT)) {
-                return new Probability.Interval(lower, upper, actual.intervalReason());
-            }
-            if (!restored.isEmpty() && !event.persistent()) {
-                Bounds reference = baseline.get(event);
-                double low = LootProbabilityMath.clamp(reference.lower());
-                double high = LootProbabilityMath.clamp(Math.max(low, reference.upper()));
-                if (low > 0 && LootProbabilityMath.nearlyEqual(low, high)) {
-                    double exact = LootProbabilityMath.clamp((low + high) * 0.5);
-                    low = exact;
-                    high = exact;
-                }
-                if (high > 0 && (high < upper || low > lower) && (low == high || reference.numericInterval(all))) {
-                    var excluded = restored.entrySet().stream().filter(entry -> {
-                        var counterfactual = entry.getValue().get(event);
-                        return counterfactual.lower() != reference.lower() || counterfactual.upper() != reference.upper();
-                    }).map(Map.Entry::getKey).toList();
-                    if (!excluded.isEmpty()) return new Probability.Baseline(low, high, actual.reason(),
-                            low == high ? null : reference.intervalReason(), excluded);
+
+            Bounds reference = baseline.get(event);
+            var referenceEvidence = reference.evidence(all);
+            double lower = referenceEvidence.lowerBound();
+            double upper = referenceEvidence.upperBound();
+            if (upper > 0 && (upper < LootProbabilityMath.clamp(actual.upper())
+                    || lower > LootProbabilityMath.clamp(actual.lower()))) {
+                var excluded = restored.entrySet().stream().filter(entry -> {
+                    var counterfactual = entry.getValue().get(event);
+                    return counterfactual.lower() != reference.lower() || counterfactual.upper() != reference.upper();
+                }).map(Map.Entry::getKey).toList();
+                if (!excluded.isEmpty()) {
+                    var referenceReason = referenceEvidence instanceof Probability.Interval interval ? interval.reason() : null;
+                    return new Probability.Baseline(lower, upper, actual.evidenceReason(), referenceReason, excluded);
                 }
             }
-            if (actual.numericInterval(all)) return new Probability.Interval(lower, upper, actual.intervalReason());
-            return Probability.unknown(actual.reason());
+            return evidence;
         }
 
         Map<String, Set<Origin>> survivingOrigins() {

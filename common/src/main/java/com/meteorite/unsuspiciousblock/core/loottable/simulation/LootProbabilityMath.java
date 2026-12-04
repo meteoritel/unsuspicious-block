@@ -3,7 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 /** 一轮抽取的权重竞争与独立重复抽取的边际概率。 */
 final class LootProbabilityMath {
     static final int FLOAT_RANDOM_STEPS = 1 << 24;
-    /** 抑制 IEEE 754 累加/除法末位漂移导致单点误判为区间的容差阈值。 */
+    /** 权重归一化和总概率质量核对使用的浮点容差。 */
     static final double EPSILON = 1e-12;
 
     private LootProbabilityMath() {}

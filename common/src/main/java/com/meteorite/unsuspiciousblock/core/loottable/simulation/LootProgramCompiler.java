@@ -5,12 +5,13 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.DynamicOps;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.EnchantmentComponent;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ExplorationMapAssumption;
-import com.meteorite.unsuspiciousblock.core.loottable.condition.ToolEnchantmentCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
@@ -38,7 +39,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.component.SuspiciousStewEffects;
 import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -56,15 +56,11 @@ import net.minecraft.world.level.storage.loot.functions.SetPotionFunction;
 import net.minecraft.world.level.storage.loot.functions.SetStewEffectFunction;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
-import net.minecraft.world.level.storage.loot.predicates.BonusLevelTableCondition;
 import net.minecraft.world.level.storage.loot.predicates.CompositeLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
-import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCondition;
 import net.minecraft.world.level.storage.loot.predicates.MatchTool;
-import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
-import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 
 import java.util.ArrayList;
@@ -561,36 +557,44 @@ final class LootProgramCompiler {
             return result;
         }
         if (type == InvertedLootItemCondition.class) return condition(((InvertedLootItemCondition) condition).term()).not();
-        if (condition instanceof LootItemRandomChanceCondition(ConstantValue(var chance))) {
-            return Gate.probability(LootProbabilityMath.floatChance(chance));
-        }
-        if (condition instanceof LootItemRandomChanceCondition(var provider)
-                && provider instanceof UniformGenerator(ConstantValue(var first), ConstantValue(var last))
-                && Float.isFinite(first) && Float.isFinite(last) && Float.isFinite(last - first)) {
-            return LootNumberDistribution.uniformChance(first, last, provider);
-        }
-        if (type == MatchTool.class) {
-            return ((MatchTool) condition).predicate().map(filter -> filter.test(this.tool)).orElse(true) ? Gate.ALWAYS : Gate.NEVER;
-        }
-        if (type == ToolEnchantmentCondition.class) {
-            var enchantment = (ToolEnchantmentCondition) condition;
-            int enchantmentLevel = this.tool.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY)
-                    .getLevel(enchantment.enchantment());
-            return enchantmentLevel < enchantment.minLevel() ? Gate.NEVER : enchantment.chance()
-                    .map(chance -> Gate.probability(LootProbabilityMath.floatChance(chance.calculate(enchantmentLevel)))).orElse(Gate.ALWAYS);
-        }
-        if (condition instanceof BonusLevelTableCondition(var enchantment, var chances)) {
-            int level = this.tool.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY)
-                    .getLevel(enchantment);
-            return Gate.probability(LootProbabilityMath.floatChance(chances.get(Math.min(level, chances.size() - 1))));
-        }
-        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        if (SimulationScenarioPlanner.isScenarioControlled(id) || this.rules.worldFact(condition)) {
-            Boolean result = this.profile.conditionOutcome(condition, this.sources);
-            if (result != null) return result ? Gate.ALWAYS : Gate.NEVER;
-            return new Gate(1, UnknownReason.WORLD_FACT);
-        }
-        return Gate.OPAQUE;
+        return switch (rules.conditionSemantics(condition)) {
+            case ConditionSemantics.Chance(float threshold) -> floatGate(threshold);
+            case ConditionSemantics.UniformChance fact -> LootNumberDistribution.uniformChance(fact);
+            case ConditionSemantics.SurvivesExplosion ignored -> host.mayHaveExplosionRadius()
+                    ? new Gate(1, UnknownReason.WORLD_FACT) : Gate.ALWAYS;
+            case ConditionSemantics.AttackerChance(float base) -> host.mayHaveAttacker()
+                    ? new Gate(1, UnknownReason.PLAYER_STATE) : floatGate(base);
+            case ConditionSemantics.EnchantedChance fact -> {
+                var enchantments = EnchantmentComponent.APPLIED.levels(tool);
+                int level = enchantments == null ? 0 : enchantments.getOrDefault(fact.enchantment(), 0);
+                yield floatGate(fact.threshold(level));
+            }
+            case ConditionSemantics.ToolPredicate fact -> {
+                if (!host.tool()) yield Gate.NEVER;
+                yield switch (fact.matches(tool)) {
+                    case TRUE -> Gate.ALWAYS;
+                    case FALSE -> Gate.NEVER;
+                    case UNKNOWN -> originalToolPredicate(condition);
+                };
+            }
+            case Controlled controlled -> {
+                Boolean result = profile.conditionOutcome(condition, sources);
+                if (result != null) yield result ? Gate.ALWAYS : Gate.NEVER;
+                yield new Gate(1, controlled.mode() == Controlled.Control.PLAYER_CONTEXT
+                        ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT);
+            }
+            case ConditionSemantics.Unknown ignored -> originalToolPredicate(condition);
+        };
+    }
+
+    private Gate originalToolPredicate(LootItemCondition condition) {
+        if (!(condition instanceof MatchTool(var predicate))) return Gate.OPAQUE;
+        return host.tool() && predicate.map(filter -> filter.test(tool)).orElse(true) ? Gate.ALWAYS : Gate.NEVER;
+    }
+
+    private static Gate floatGate(@Nullable Float threshold) {
+        return threshold != null && Float.isFinite(threshold)
+                ? Gate.probability(LootProbabilityMath.floatChance(threshold)) : Gate.OPAQUE;
     }
 
     private void checkBudget(int depth) {

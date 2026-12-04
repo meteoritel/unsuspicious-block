@@ -32,6 +32,16 @@ public final class ProjectionBudget {
         return new Table();
     }
 
+    /** 本代已消费的访问、复制和输出额度。 */
+    public long workSpent() {
+        return limits.generationWork() - workRemaining;
+    }
+
+    /** 本代用于额外获取路径说明的额度。 */
+    public long pathsSpent() {
+        return limits.generationPaths() - pathsRemaining;
+    }
+
     /** 计费拒绝时记录受到影响的处理阶段。 */
     public enum Stage {
         VISIT(Gap.TABLE_VISIT_BUDGET, Gap.GENERATION_VISIT_BUDGET),

@@ -30,6 +30,16 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
                 parameters.isAllowed(LootContextParams.THIS_ENTITY) ? Actor.UNRESOLVED : Actor.OTHER);
     }
 
+    boolean mayHaveExplosionRadius() {
+        // 淘洗的 LootParams 使用 BLOCK 参数集，抽取入口始终省略爆炸半径。
+        return !(actor == Actor.PLAYER && parameters == LootContextParamSets.BLOCK)
+                && parameters.isAllowed(LootContextParams.EXPLOSION_RADIUS);
+    }
+
+    boolean mayHaveAttacker() {
+        return parameters.isAllowed(LootContextParams.ATTACKING_ENTITY);
+    }
+
     boolean controlsPlayer(LootModifierRule.ParameterTest test) {
         return actor == Actor.PLAYER && test.parameter() == LootContextParams.THIS_ENTITY
                 && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class));
