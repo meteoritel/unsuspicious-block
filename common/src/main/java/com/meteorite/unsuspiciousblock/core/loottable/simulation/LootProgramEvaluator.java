@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
@@ -16,6 +17,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProject
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Atom;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadKey;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadValues;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Source;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Stage;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Target;
@@ -34,9 +37,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
@@ -54,6 +57,10 @@ import java.util.function.Supplier;
 
 /** 同时求所有观测的边际概率，按总权重合并候选组的随机状态。 */
 final class LootProgramEvaluator {
+    private static final ReadKey CALL_ROUTES = new ReadKey(
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_observation"), "call_routes");
+    private static final ReadKey OUTER_FUNCTIONS = new ReadKey(
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_observation"), "outer_functions");
     private static final int MAX_WORK = 262_144;
     private static final int MAX_POOL_WEIGHT_WORK = MAX_WORK / 4;
     private static final int MAX_POOL_CONDITION_RANGES = 4;
@@ -110,7 +117,7 @@ final class LootProgramEvaluator {
         private static final int MAX_OBSERVATIONS = 4096;
         private static final int MAX_WRITE_BYTES = 4 * 1024 * 1024;
         private final Map<LootProgram.Table, Map<ObservationQuery, Observation>> entries = new IdentityHashMap<>();
-        private final LootObservationData saved;
+        private final LootObservationData.Snapshot saved;
         private final LootObservationInputs inputs;
         private final Map<CompoundTag, CompoundTag> writes = new LinkedHashMap<>();
         private final Set<CompoundTag> savedHits = new LinkedHashSet<>();
@@ -119,11 +126,15 @@ final class LootProgramEvaluator {
         private int diskHits;
         private int misses;
         private int differentDependencies;
+        private int invalidEvidence;
+        private int encodingFailures;
+        private int oversized;
+        private int stagingRefusals;
         private int recursions;
         private long lookupNanos;
         private long nativeNanos;
 
-        ObservationCache(LootObservationData saved, LootObservationInputs inputs) {
+        ObservationCache(LootObservationData.Snapshot saved, LootObservationInputs inputs) {
             this.saved = saved;
             this.inputs = inputs;
         }
@@ -139,37 +150,60 @@ final class LootProgramEvaluator {
             size++;
         }
 
-        private @Nullable Observation restore(@Nullable CompoundTag query) {
-            if (query == null) return null;
-            Tag staged = writes.get(query);
-            var fromDisk = staged == null ? saved.lookup(query) : null;
-            if (fromDisk != null && fromDisk.otherDependencies()) differentDependencies++;
-            Tag tag = fromDisk == null ? staged : fromDisk.evidence();
-            var reading = tag == null ? null : LootObservationCodec.Evidence.CODEC.parse(NbtOps.INSTANCE, tag)
-                    .result().orElse(null);
+        private @Nullable Observation restore(@Nullable CompoundTag key) {
+            var tag = lookup(key);
+            if (tag == null) return null;
+            var reading = LootObservationCodec.Evidence.CODEC.parse(NbtOps.INSTANCE, tag).result().orElse(null);
             if (reading == null) {
-                misses++;
+                invalidEvidence++;
                 return null;
             }
             Map<Event, Bounds> events = new LinkedHashMap<>();
             for (var value : reading.values()) {
                 if (events.put(value.event(), value.bounds()) != null) {
-                    misses++;
+                    invalidEvidence++;
                     return null;
                 }
             }
             var outputs = new ObservedOutputs();
             outputs.signatures.addAll(reading.discoveries());
             reading.signatureItems().forEach(item -> outputs.items.put(item.signature(), item.item()));
-            if (staged == null) {
-                diskHits++;
-                if (savedHits.size() < MAX_OBSERVATIONS) savedHits.add(query);
-            }
+            acceptHit(key);
             return new Observation(new Vector(events, reading.items(), reading.children()), outputs);
         }
 
+        private @Nullable LootObservation.Result restoreNative(CompoundTag query, @Nullable CompoundTag key,
+                                                               ReadValues reads) {
+            var tag = lookup(key);
+            if (tag == null) return null;
+            try {
+                var result = LootObservationCodec.readNative(query, tag, reads);
+                acceptHit(key);
+                return result;
+            } catch (RuntimeException exception) {
+                invalidEvidence++;
+                return null;
+            }
+        }
+
+        private @Nullable CompoundTag lookup(@Nullable CompoundTag key) {
+            if (key == null) return null;
+            var staged = writes.get(key);
+            if (staged != null) return staged;
+            var reading = saved.lookup(key);
+            if (reading.otherDependencies()) differentDependencies++;
+            if (reading.evidence() == null) misses++;
+            return reading.evidence();
+        }
+
+        private void acceptHit(CompoundTag key) {
+            if (writes.containsKey(key)) return;
+            diskHits++;
+            if (savedHits.size() < MAX_OBSERVATIONS) savedHits.add(key);
+        }
+
         private void stage(@Nullable CompoundTag key, Observation observed) {
-            if (key == null || writes.size() >= MAX_OBSERVATIONS || stagedBytes >= MAX_WRITE_BYTES) return;
+            if (key == null) return;
             var result = observed.result();
             var values = result.events().entrySet().stream()
                     .map(entry -> new LootObservationCodec.Value(entry.getKey(), entry.getValue())).toList();
@@ -177,21 +211,53 @@ final class LootProgramEvaluator {
                     .map(entry -> new LootObservationCodec.SignatureItem(entry.getKey(), entry.getValue())).toList();
             var evidence = new LootObservationCodec.Evidence(values, result.items(), result.children(),
                     List.copyOf(observed.outputs().signatures), signatures);
-            if (!(LootObservationCodec.Evidence.CODEC.encodeStart(NbtOps.INSTANCE, evidence).result().orElse(null)
-                    instanceof CompoundTag tag) || !LootObservationData.fitsRecord(key, tag)) return;
-            long bytes = LootObservationData.recordSize(key, tag);
-            if (stagedBytes + bytes > MAX_WRITE_BYTES) return;
-            writes.put(key, tag);
+            if (LootObservationCodec.Evidence.CODEC.encodeStart(NbtOps.INSTANCE, evidence).result().orElse(null)
+                    instanceof CompoundTag tag) {
+                stage(key, tag);
+            } else {
+                encodingFailures++;
+            }
+        }
+
+        private void stageNative(CompoundTag query, CompoundTag key, LootObservation.Result observed) {
+            try {
+                stage(key, LootObservationCodec.nativeEvidence(query, observed));
+            } catch (RuntimeException exception) {
+                encodingFailures++;
+            }
+        }
+
+        private void stage(CompoundTag key, CompoundTag evidence) {
+            if (writes.containsKey(key)) return;
+            long bytes = LootObservationData.recordSize(key, evidence);
+            if (!LootObservationData.fitsRecord(key, evidence)) {
+                oversized++;
+                return;
+            }
+            if (writes.size() >= MAX_OBSERVATIONS || stagedBytes + bytes > MAX_WRITE_BYTES) {
+                stagingRefusals++;
+                return;
+            }
+            try {
+                LootObservationCodec.checkEncoding(key, evidence);
+            } catch (IOException exception) {
+                encodingFailures++;
+                return;
+            }
+            writes.put(key, evidence);
             stagedBytes += bytes;
         }
 
-        void commit(boolean baseline) {
-            saved.commit(writes, savedHits, baseline);
+        void commit(LootObservationData data, boolean baseline) {
+            data.commit(writes, savedHits, baseline);
         }
 
         String diagnostics() {
             return "observation_hits=" + diskHits + " observation_misses=" + misses
-                    + " observation_dependency_variants=" + differentDependencies
+                    + " observation_read_mismatch=" + differentDependencies
+                    + " observation_invalid_evidence=" + invalidEvidence + " observation_encoding_failures=" + encodingFailures
+                    + " observation_oversized=" + oversized + " observation_staging_refusals=" + stagingRefusals
+                    + " observation_staged_bytes=" + stagedBytes
                     + " native_evaluations=" + recursions + " observation_lookup_us=" + lookupNanos / 1_000
                     + " native_evaluation_us=" + nativeNanos / 1_000;
         }
@@ -225,6 +291,46 @@ final class LootProgramEvaluator {
 
     /** 对同一次抽取的原始阶段执行联合观测，列表规则由调用者以原始观测组装。 */
     LootObservation.Result observe(LootProgram program, LootObservation.Query query) {
+        long lookupStarted = System.nanoTime();
+        var root = program.root();
+        var reads = observations.inputs.readValues(root, program.splitRoot());
+        CompoundTag name = null;
+        CompoundTag key = null;
+        if (root.address() != null && reads != ReadValues.EMPTY) {
+            var dependencies = new LinkedHashMap<>(reads.values());
+            appendRouteReads(root, Route.ROOT, dependencies);
+            reads = new ReadValues(dependencies);
+            try {
+                name = LootObservationCodec.nativeQuery(root.address().table(), program.splitRoot(), query);
+                key = LootObservationData.key(name, LootObservationCodec.reads(reads));
+            } catch (RuntimeException exception) {
+                observations.encodingFailures++;
+            }
+            if (name != null) {
+                var cached = observations.restoreNative(name, key, reads);
+                if (cached != null) {
+                    observations.lookupNanos += System.nanoTime() - lookupStarted;
+                    cached.signatures().keySet().forEach(discovered);
+                    return cached;
+                }
+            }
+        } else {
+            observations.encodingFailures++;
+        }
+        observations.lookupNanos += System.nanoTime() - lookupStarted;
+        int previousLimits = weightLimits;
+        long started = System.nanoTime();
+        observations.recursions++;
+        var result = evaluateObservation(program, query, reads);
+        observations.nativeNanos += System.nanoTime() - started;
+        if (name != null && key != null && !workLimitReached && previousLimits == weightLimits) {
+            observations.stageNative(name, key, result);
+        }
+        return result;
+    }
+
+    private LootObservation.Result evaluateObservation(LootProgram program, LootObservation.Query query,
+                                                       ReadValues reads) {
         var atoms = List.copyOf(query.atoms());
         var events = new LinkedHashSet<Event>();
         for (var atom : atoms) events.add(Event.rawObservation(Set.of(atom)));
@@ -266,8 +372,7 @@ final class LootProgramEvaluator {
             }
         }
         nativeCauses.keySet().removeIf(atom -> probabilities.get(Set.of(atom)).reason() == null);
-        return new LootObservation.Result(probabilities, nativeItems, nativeSignatures, nativeCauses,
-                observations.inputs.readValues(program.root(), program.splitRoot()));
+        return new LootObservation.Result(probabilities, nativeItems, nativeSignatures, nativeCauses, reads);
     }
 
     Result evaluate(LootProgram program) {
@@ -634,7 +739,12 @@ final class LootProgramEvaluator {
         CompoundTag durable = null;
         if (cached == null) {
             long started = System.nanoTime();
-            durable = observationKey(table, query);
+            try {
+                durable = observationKey(table, query);
+            } catch (RuntimeException exception) {
+                Constants.LOG.debug("{}Could not encode loot observation query", Constants.LOG_TAG, exception);
+            }
+            if (durable == null) observations.encodingFailures++;
             cached = observations.restore(durable);
             observations.lookupNanos += System.nanoTime() - started;
             if (cached != null) observations.put(table, query, cached);
@@ -663,7 +773,7 @@ final class LootProgramEvaluator {
             }
         }
         if (caller != null) caller.add(outputs);
-        if (weightLimits == previousLimits) {
+        if (!workLimitReached && weightLimits == previousLimits) {
             var observed = new Observation(result, outputs);
             observations.put(table, query, observed);
             observations.stage(durable, observed);
@@ -678,14 +788,8 @@ final class LootProgramEvaluator {
 
         var name = new CompoundTag();
         name.putString("table", address.table().toString());
-        if (address.queriedTable() != null) name.putString("queried", address.queriedTable().toString());
-        if (address.unboundQuery()) name.putBoolean("unbound_query", true);
-        var dependencies = new CompoundTag();
-        dependencies.put("rules", inputs.rules());
-        var childValues = new CompoundTag();
-        inputs.children().forEach(childValues::put);
-        dependencies.put("children", childValues);
         var use = query.use();
+        boolean split = use.split() || use.probe() != null && use.probe().split();
         name.put("route", observingRoute(use.route()));
         name.putBoolean("split", use.split());
         name.putBoolean("collect_signature_items", query.collectSignatureItems());
@@ -698,38 +802,51 @@ final class LootProgramEvaluator {
 
         var additional = new LootObservationInputs.Reads();
         additional.items.addAll(inputs.items());
-        dependencies.put("outer_functions", LootObservationInputs.functions(use.functions(), additional));
+        var outer = LootObservationInputs.functions(use.functions(), additional);
         if (!additional.complete) return null;
-        Set<Item> usedItems = new LinkedHashSet<>(inputs.items());
-        usedItems.addAll(additional.items);
+        var captured = observations.inputs.readValues(table, split);
+        if (captured == ReadValues.EMPTY) return null;
         additional.components.addAll(inputs.components());
-        dependencies.put("excluded_components", observations.inputs.excludedComponents(additional.components));
-        var itemValues = new CompoundTag();
-        for (Item item : usedItems) {
-            var itemInput = observations.inputs.item(item);
-            if (itemInput == null) return null;
-            var actual = new CompoundTag();
-            actual.put("properties", itemInput.properties());
-            if (use.split() || use.probe() != null && use.probe().split()) actual.putBoolean("enabled", itemInput.enabled());
-            itemValues.put(BuiltInRegistries.ITEM.getKey(item).toString(), actual);
-        }
-        dependencies.put("items", itemValues);
+        var combined = new LinkedHashMap<>(captured.values());
+        if (!observations.inputs.appendAdditional(combined, additional, split)) return null;
+        if (!outer.isEmpty()) combined.put(OUTER_FUNCTIONS, outer);
+        appendRouteReads(table, use.route(), combined);
+        return LootObservationData.key(name, LootObservationCodec.reads(new ReadValues(combined)));
+    }
 
-        if (use.route().open()) {
-            var routes = new ListTag();
-            for (var site : inputs.calls().stream().sorted(Comparator.comparing(LootCallSite::source)
-                    .thenComparing(LootCallSite::position).thenComparing(LootCallSite::target)
-                    .thenComparing(LootCallSite::kind)).toList()) {
-                var resolved = observingRoute(catalogView.follow(use.route(), site));
-                resolved.put("site", LootObservationInputs.site(site));
-                routes.add(resolved);
-            }
-            dependencies.put("call_routes", routes);
+    private void appendRouteReads(LootProgram.Table table, Route<LootCallSite> parent, Map<ReadKey, Tag> dependencies) {
+        var reads = new ListTag();
+        appendRouteReads(table, parent, reads, new IdentityHashMap<>());
+        if (!reads.isEmpty()) dependencies.put(CALL_ROUTES, reads);
+    }
+
+    private void appendRouteReads(LootProgram.Table table, Route<LootCallSite> parent, ListTag reads,
+                                  Map<LootProgram.Table, Set<Route<LootCallSite>>> visited) {
+        if (!parent.open() || !visited.computeIfAbsent(table, ignored -> new LinkedHashSet<>()).add(parent)) return;
+        for (var pool : table.pools()) {
+            if (pool.gate().chance() == 0) continue;
+            appendRouteReads(pool.entries(), parent, reads, visited);
         }
-        var key = new CompoundTag();
-        key.put("query", name);
-        key.put("dependencies", dependencies);
-        return key;
+    }
+
+    private void appendRouteReads(List<LootProgram.Entry> entries, Route<LootCallSite> parent, ListTag reads,
+                                  Map<LootProgram.Table, Set<Route<LootCallSite>>> visited) {
+        for (var entry : entries) {
+            if (entry.gate().chance() == 0) continue;
+            for (var ticket : entry.tickets()) {
+                var call = ticket.child();
+                if (call == null) continue;
+                var site = call.site();
+                var route = site == null ? parent : catalogView.follow(parent, site);
+                if (site != null) {
+                    var resolved = observingRoute(route);
+                    resolved.put("site", LootObservationInputs.site(site));
+                    reads.add(resolved);
+                }
+                appendRouteReads(call.table(), route, reads, visited);
+            }
+            appendRouteReads(entry.children(), parent, reads, visited);
+        }
     }
 
     private CompoundTag observingRoute(Route<LootCallSite> route) {
@@ -744,14 +861,9 @@ final class LootProgramEvaluator {
     }
 
     private static ListTag queryEvents(Iterable<Event> events) {
-        var values = new ArrayList<Tag>();
-        for (Event event : events) {
-            values.add(LootObservationCodec.QUERY.encodeStart(NbtOps.INSTANCE, event.query()).getOrThrow());
-        }
-        values.sort(Comparator.comparing(Tag::getAsString));
-        var list = new ListTag();
-        list.addAll(values);
-        return list;
+        var values = new ArrayList<Query>();
+        for (Event event : events) values.add(event.query());
+        return LootObservationCodec.orderedQueries(values);
     }
 
     private Vector evaluateTable(LootProgram.Table table, TableUse use) {
