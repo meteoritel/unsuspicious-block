@@ -184,7 +184,8 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
                         case APPEND_SPLIT_TABLE -> LootCallSite.Kind.MODIFIER_SPLIT_RAW;
                         case APPEND_FRESH_RAW_TABLE -> LootCallSite.Kind.MODIFIER_FRESH_RAW;
                         default -> LootCallSite.Kind.MODIFIER_RAW;
-                    })));
+                    }, operation == Operation.APPEND_FRESH_RAW_TABLE
+                            ? LootInvocationPlan.FreshContext.COPY_FISHING_INPUTS : null)));
         }
 
         /** 构造比较 `RandomSource.nextFloat` 的独立随机路径。 */
@@ -221,7 +222,11 @@ public record LootModifierRule(ResourceLocation id, List<LootItemCondition> cond
     }
 
     /** 一次具名子表抽取，顺序以路径列表为准。 */
-    public record Draw(ResourceLocation table, LootCallSite.Kind kind) {}
+    public record Draw(ResourceLocation table, LootCallSite.Kind kind, @Nullable LootInvocationPlan.FreshContext freshContext) {
+        public Draw(ResourceLocation table, LootCallSite.Kind kind) {
+            this(table, kind, null);
+        }
+    }
 
     /** 路径的展示补充与完成度资格。 */
     public record PathNotes(boolean countsForCompletion, List<LootConditionInfo> conditions) {

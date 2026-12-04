@@ -105,7 +105,7 @@ public final class LootRuleSet {
     }
 
     /** 返回独立执行的外部规则和常驻规则的条件，按实际命中路径归属。 */
-    Map<String, List<LootConditionInfo>> scenarioConditions(ResourceLocation table) {
+    Map<String, List<LootConditionInfo>> scenarioConditions(ResourceLocation table, @Nullable LootHost host) {
         Map<String, List<LootConditionInfo>> sources = new LinkedHashMap<>();
         for (LootModifierRule rule : forTable(table)) {
             String source = CatalogTopology.modifierSource(rule.id().getNamespace());
@@ -113,7 +113,7 @@ public final class LootRuleSet {
                     ignored -> new ArrayList<>());
             var weightedConditions = new LinkedHashSet<LootItemCondition>();
             for (var path : matchingPaths(rule, table)) {
-                conditions.addAll(describe(table, rule, path));
+                conditions.addAll(describe(table, rule, path, host));
                 path.weightedDraws().stream().flatMap(draw -> draw.choices().stream())
                         .filter(choice -> choice.conditions().stream().noneMatch(condition -> truth(condition, table) == Truth.FALSE))
                         .forEach(choice -> weightedConditions.addAll(choice.conditions()));
@@ -140,6 +140,24 @@ public final class LootRuleSet {
         String prefix = "/modifiers/" + pointer + "/" + pathIndex;
         String location = path.draws().size() == 1 ? prefix : prefix + "/" + drawIndex;
         return new LootCallSite(source, draw.table(), location, draw.kind());
+    }
+
+    /** 返回已捕获的新上下文参数复制方式；其他平台操作保留未绑定。 */
+    LootInvocationPlan.FreshContext freshContext(LootCallSite site) {
+        for (var rule : forTable(site.source())) {
+            var paths = matchingPaths(rule, site.source());
+            for (int pathIndex = 0; pathIndex < paths.size(); pathIndex++) {
+                var path = paths.get(pathIndex);
+                for (int drawIndex = 0; drawIndex < path.draws().size(); drawIndex++) {
+                    var draw = path.draws().get(drawIndex);
+                    if (call(site.source(), rule.id(), pathIndex, path, drawIndex).equals(site)
+                            && draw.freshContext() != null) {
+                        return draw.freshContext();
+                    }
+                }
+            }
+        }
+        return LootInvocationPlan.FreshContext.UNBOUND;
     }
 
     private BitSet candidates(ResourceLocation table) {
@@ -533,6 +551,11 @@ public final class LootRuleSet {
     }
 
     private List<LootConditionInfo> describe(ResourceLocation table, LootModifierRule rule, LootModifierRule.Path path) {
+        return describe(table, rule, path, null);
+    }
+
+    private List<LootConditionInfo> describe(ResourceLocation table, LootModifierRule rule, LootModifierRule.Path path,
+                                             @Nullable LootHost boundHost) {
         var declared = LootConditionHandlers.analyzeAll(Stream.concat(rule.conditions().stream(), path.conditions().stream())
                 .filter(condition -> tableCondition(condition).isEmpty()).toList(), ops, descriptions);
         if (path.tests().isEmpty() && path.parameters().isEmpty() && path.notes().conditions().isEmpty()) return declared;
@@ -551,7 +574,8 @@ public final class LootRuleSet {
                     new ConditionSemantics.Unknown("previous_drops")));
         }
         if (!path.parameters().isEmpty()) {
-            var host = LootHost.representative(table, "", sources.table(table).getParamSet());
+            var host = boundHost == null
+                    ? LootHost.representative(table, "", sources.table(table).getParamSet()) : boundHost;
             String conditionText = "screen.unsuspiciousblock.archaeology_journal.condition.";
             boolean hasOpaqueContextConstraint = false;
             for (var test : path.parameters()) {

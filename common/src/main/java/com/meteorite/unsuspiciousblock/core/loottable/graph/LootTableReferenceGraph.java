@@ -104,15 +104,20 @@ public final class LootTableReferenceGraph {
      * 以该表为根采集目录参数，沿有静态产物的调用遍历，遇到缺失产物时停止。
      */
     public Set<ResourceLocation> catalogDependencies(ResourceLocation rootId, Set<ResourceLocation> compiled) {
-        return dependencies(rootId, compiled);
+        return catalogDependencies(rootId, compiled, true);
     }
 
     /** 按执行规则收集所有可能读取的表，平台修改器只在根表运行。 */
     public Set<ResourceLocation> programDependencies(ResourceLocation rootId) {
-        return dependencies(rootId, nodes());
+        return dependencies(rootId, nodes(), true);
     }
 
-    private Set<ResourceLocation> dependencies(ResourceLocation root, Set<ResourceLocation> admitted) {
+    /** 读取绑定调用可执行的子表；平台操作仅在完整入口参与。 */
+    public Set<ResourceLocation> catalogDependencies(ResourceLocation rootId, Set<ResourceLocation> compiled, boolean full) {
+        return dependencies(rootId, compiled, full);
+    }
+
+    private Set<ResourceLocation> dependencies(ResourceLocation root, Set<ResourceLocation> admitted, boolean full) {
         LinkedHashSet<ResourceLocation> result = new LinkedHashSet<>();
         ArrayDeque<ResourceLocation> pending = new ArrayDeque<>();
         pending.push(root);
@@ -120,7 +125,7 @@ public final class LootTableReferenceGraph {
             ResourceLocation current = pending.pop();
             if (!admitted.contains(current) || !result.add(current)) continue;
             for (LootCallSite edge : directEdges(current).reversed()) {
-                if (current.equals(root) || edge.kind() == LootCallSite.Kind.NATIVE_RAW) {
+                if (full && current.equals(root) || edge.kind() == LootCallSite.Kind.NATIVE_RAW) {
                     pending.push(edge.target());
                 }
             }

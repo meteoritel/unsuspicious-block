@@ -12,9 +12,11 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -66,11 +68,18 @@ public final class SimulationScenarioPlanner {
      * 线性扫描整张表的获取路径、函数条件与子表入口条件，提取所有可勾选原子环境条件。
      */
     public static ConditionPlan planConditions(ResourceLocation tableId, ExpandedTable table, LootRuleSet rules) {
+        return planConditions(table.planning(), table.entrances(), rules, null);
+    }
+
+    /** 提取当前调用表体和适用修改器实际可读取的场景条件。 */
+    public static ConditionPlan planConditions(TableDefinition table, List<ChildEntrance> entrances,
+                                                @Nullable LootRuleSet rules, @Nullable LootHost host) {
+        ResourceLocation tableId = table.id();
         Map<String, OwnedCondition> collected = new LinkedHashMap<>();
         Map<String, Component> mods = new LinkedHashMap<>();
         NodeBudget budget = new NodeBudget();
 
-        for (ItemDefinition item : table.planning().items()) {
+        for (ItemDefinition item : table.items()) {
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
                 String owner = owner(path.modifierSource());
                 collectConditions(path.allConditions(), owner, collected, budget);
@@ -84,17 +93,21 @@ public final class SimulationScenarioPlanner {
             }
         }
         if (!budget.exhausted) {
-            for (var child : table.entrances()) {
+            for (var child : entrances) {
                 collectConditions(child.conditions(), owner(child.modifierSource()), collected, budget);
                 if (budget.exhausted) {
                     break;
                 }
             }
         }
-        for (var entry : rules.scenarioConditions(tableId).entrySet()) {
+        for (var entry : (rules == null ? Map.<String, List<LootConditionInfo>>of()
+                : rules.scenarioConditions(tableId, host)).entrySet()) {
             if (!entry.getKey().equals(ConditionOption.TABLE))
                 mods.put(entry.getKey(), rules.scenarioSourceName(entry.getKey()));
             collectConditions(entry.getValue(), entry.getKey(), collected, budget);
+        }
+        if (host != null && host.fact(LootContextParams.THIS_ENTITY) != LootHost.Fact.UNBOUND) {
+            collected.values().removeIf(condition -> condition.condition().identity().equals(LootHost.PLAYER_CONTEXT));
         }
         if (collected.size() > MAX_CONDITIONS || mods.size() > ScenarioControls.MAX_MODS) {
             budget.exhausted = true;
