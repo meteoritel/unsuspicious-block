@@ -65,6 +65,17 @@ public final class JournalUiPreferencesStore {
         return simulationPreferences.contains(key, Tag.TAG_STRING) ? simulationPreferences.getString(key) : null;
     }
 
+    /** 消费旧表级场景偏好，由当代默认入口判断能否迁移。 */
+    public static synchronized @Nullable String takeSimulationPreference(String key) {
+        String value = getSimulationPreference(key);
+        if (value != null) {
+            simulationPreferences.remove(key);
+            if (loadedPath == null) earlyFields.add(SIMULATION);
+            dirty = true;
+        }
+        return value;
+    }
+
     public static synchronized void setSimulationPreference(String key, String value) {
         simulationPreferences.putString(key, value);
         while (simulationPreferences.size() > 1024) {

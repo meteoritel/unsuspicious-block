@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
@@ -14,6 +15,8 @@ import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
@@ -32,6 +35,9 @@ public final class JournalProbability {
     /** Tooltip 所描述的抽取口径。 */
     public enum Scope {
         ITEM("probability"),
+        FINAL("probability_invocation_final"),
+        WITHIN_CALL("probability_invocation_child"),
+        PREVIEW("probability_invocation_preview"),
         CHILD("probability_child_entry");
 
         private final String key;
@@ -120,7 +126,7 @@ public final class JournalProbability {
                             TooltipBuilder.CONDITION_PROBABILISTIC);
                 }
                 spec.line(baselineSummary(baseline.reason()), TooltipBuilder.HINT);
-                if (advanced && !baseline.excludedRules().isEmpty()) {
+                if (!baseline.excludedRules().isEmpty()) {
                     spec.line(text("probability_baseline_rules", baseline.excludedRules().stream()
                             .map(Object::toString).collect(Collectors.joining(", "))), TooltipBuilder.HINT);
                 }
@@ -140,6 +146,39 @@ public final class JournalProbability {
             case Probability.NeedsCondition ignored -> {
             }
         }
+    }
+
+    /** 用测量目标身份读取与结果一起发布的原因。 */
+    public static List<ObservationCause> causes(String target) {
+        var session = JournalClientConnection.scenario();
+        var ref = session.visibleInvocation();
+        var snapshot = ref == null ? null : session.snapshot(ref.address().tableId());
+        return snapshot == null || snapshot.measurement() == null
+                ? List.of() : snapshot.measurement().causes().getOrDefault(target, List.of());
+    }
+
+    /** 在结果旁显示每个受影响的阶段、原因及运算位置。 */
+    public static void appendCauses(JournalTooltipSpec.Builder spec, List<ObservationCause> causes) {
+        for (ObservationCause cause : causes) {
+            var stage = text("probability_stage." + cause.stage().toLowerCase(Locale.ROOT));
+            var operation = cause.operation();
+            if (!cause.path().isEmpty()) {
+                var edge = cause.path().getLast();
+                operation = edge.target() + " / " + edge.position() + " / " + operation;
+            }
+            spec.line(text("probability_operation", stage, playerReason(cause.reason()), operation), TooltipBuilder.HINT);
+        }
+    }
+
+    /** 当前页面的物品和来源概率口径。 */
+    public static Scope outputScope() {
+        var ref = JournalClientConnection.scenario().visibleInvocation();
+        if (ref == null) return Scope.ITEM;
+        return switch (ref.address().mode()) {
+            case FULL -> Scope.FINAL;
+            case PREVIEW_RAW -> Scope.PREVIEW;
+            case NATIVE_RAW, MODIFIER_RAW, MODIFIER_SPLIT_RAW, MODIFIER_FRESH_RAW -> Scope.WITHIN_CALL;
+        };
     }
 
     private static Component baselineSummary(UnknownReason reason) {

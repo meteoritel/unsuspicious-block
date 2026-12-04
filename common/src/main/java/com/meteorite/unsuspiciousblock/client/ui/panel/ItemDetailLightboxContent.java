@@ -310,7 +310,9 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         List<FormattedCharSequence> notes = new ArrayList<>();
         JournalTooltipSpec.Builder probNotes = JournalTooltipSpec.builder();
         if (data.probability() != null) {
+            JournalProbability.appendValue(probNotes, JournalProbability.outputScope(), data.probability());
             JournalProbability.appendDetails(probNotes, data.probability());
+            JournalProbability.appendCauses(probNotes, JournalProbability.causes(data.signature().toStoredKey()));
         }
         int noteBoxW = width - CARD_PAD * 2;
         int noteTextW = Math.max(60, noteBoxW - 24);
@@ -781,10 +783,10 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
     }
 
     private static EvaluationContext buildEvaluationContext(@Nullable ScenarioTableSnapshot snapshot) {
-        if (snapshot == null || snapshot.structure().options() == null) {
+        if (snapshot == null || snapshot.descriptor().options() == null) {
             return new EvaluationContext(null, null);
         }
-        SimulationOptions options = snapshot.structure().options();
+        SimulationOptions options = snapshot.descriptor().options();
         var choice = snapshot.choice();
         var effective = options.controls().resolve(choice.conditions(), choice.disabledMods(), choice.params());
         if (effective.isEmpty()) {

@@ -82,6 +82,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private final ScenarioSession session;
     private final ScenarioSession.Draft baseDraft;
     private @Nullable Component error;
+    private boolean discardOnClose;
     private final Set<String> draftConditions = new LinkedHashSet<>();
     private final Set<String> disabledMods = new LinkedHashSet<>();
     private Environment draftEnvironment;
@@ -113,10 +114,10 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         this.owner = owner;
         this.table = table;
         this.options = options;
-        this.params = params;
         session = JournalClientConnection.scenario();
-        baseDraft = session.draft(table, currentConditions, params);
-        draftConditions.addAll(currentConditions);
+        baseDraft = session.editorDraft(table, currentConditions, params);
+        this.params = baseDraft.input().params();
+        draftConditions.addAll(baseDraft.input().enabledConditions());
         disabledMods.addAll(baseDraft.input().disabledMods());
         draftEnvironment = baseDraft.input().environment();
         hasMods = !options.controls().mods().isEmpty();
@@ -144,6 +145,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                 return;
             }
             session.requestPlayerProbe(table);
+            discardOnClose = true;
             owner.close();
         });
         paramsButton = button(font, ScenarioSession.text("params.short"), UiAtlas.icon(UiAtlas.Icon.PARAMS), () ->
@@ -178,7 +180,11 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         calculateButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
         applyOnlyButton = button(font, ScenarioSession.text("params.apply_only"), null,
                 () -> submitDraft(session::applyDraft));
-        var cancelButton = button(font, Component.translatable("gui.cancel"), null, owner::close);
+        var cancelButton = button(font, Component.translatable("gui.cancel"), null, () -> {
+            session.discardDraft(baseDraft);
+            discardOnClose = true;
+            owner.close();
+        });
         for (UiControl action : List.of(calculateButton, applyOnlyButton, cancelButton)) {
             actions.remove(action);
             confirmationRow.add(action, UiLinearLayout.Child.remain());
@@ -338,7 +344,14 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             error = result.error();
             return;
         }
+        discardOnClose = true;
         owner.close();
+    }
+
+    @Override
+    public void closed() {
+        var current = draft();
+        if (!discardOnClose && !current.input().equals(baseDraft.input())) session.preserveDraft(current);
     }
 
     private @Nullable ScenarioTableSnapshot draftSnapshot() {

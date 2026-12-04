@@ -318,7 +318,7 @@ public final class RightPageContainer implements UiInputContainer {
     }
 
     @Nullable
-    public ResourceLocation consumeNavigationTarget() {
+    public ItemGridPanel.ChildTableEntry consumeNavigationTarget() {
         return this.gridPanel.consumeNavigationTarget();
     }
 
@@ -450,7 +450,7 @@ public final class RightPageContainer implements UiInputContainer {
     // 网格页的「条件栏」打开条件勾选浮层，也可在浮层内一键同步状态或切换参数。
     private void openSceneOverlay() {
         if (currentTableId == null) return;
-        CatalogTableDto dto = JournalClientConnection.scenario().table(currentTableId);
+        var dto = JournalClientConnection.scenario().descriptor(currentTableId);
         var selection = JournalClientConnection.scenario().selection(currentTableId);
         if (dto == null || dto.options() == null || selection == null) return;
         overlays.open(new ScenarioConditionOverlay(overlays,

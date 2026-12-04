@@ -98,7 +98,7 @@ public final class ScenarioPanel implements UiInputContainer {
 
     private void sync(Font font) {
         ScenarioTableSnapshot presentation = JournalClientConnection.scenario().snapshot(table);
-        if (presentation == null || presentation.structure().options() == null) {
+        if (presentation == null || presentation.descriptor().options() == null) {
             controls.beginUpdate();
             controls.endUpdate();
             sceneControl = null;
@@ -130,10 +130,10 @@ public final class ScenarioPanel implements UiInputContainer {
 
         UiControl scene = place("scene", x, y + 6, width - actionWidth - 2);
         scene.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-        var effective = structure.options().resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).orElseThrow();
-        Component summary = ScenarioLabel.selectionSummary(structure.options(), effective.enabledConditions(),
+        var effective = presentation.descriptor().options().resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).orElseThrow();
+        Component summary = ScenarioLabel.selectionSummary(presentation.descriptor().options(), effective.enabledConditions(),
                 choice.disabledMods(), choice.environment());
-        sceneTooltip = ScenarioLabel.selectionTooltipSpec(structure.options(), effective.enabledConditions(),
+        sceneTooltip = ScenarioLabel.selectionTooltipSpec(presentation.descriptor().options(), effective.enabledConditions(),
                 choice.disabledMods(), choice.params(), choice.environment());
         scene.configure(font, summary, UiTextScheme.PARCHMENT.title(),
                 UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
@@ -148,7 +148,7 @@ public final class ScenarioPanel implements UiInputContainer {
         Status status = presentation.status();
         boolean canCalculate = status.canCalculate();
         boolean ready = status == Status.CACHED;
-        boolean showModifierAction = ready && (!modifiers.isEmpty() || !structure.options().controls().mods().isEmpty());
+        boolean showModifierAction = ready && (!modifiers.isEmpty() || !presentation.descriptor().options().controls().mods().isEmpty());
         var result = presentation.measurement();
         var current = result == null ? structure : result;
         var projectionCoverage = current.projectionCoverage();
@@ -179,7 +179,7 @@ public final class ScenarioPanel implements UiInputContainer {
             } else {
                 scope = text("modifiers.affected_button");
             }
-            var modifierTooltip = buildModifierTooltipSpec(modifiers, structure.options().controls().mods(),
+            var modifierTooltip = buildModifierTooltipSpec(modifiers, presentation.descriptor().options().controls().mods(),
                     choice.disabledMods(), hasBaseline, conditionalOnly, excludedRules, advanced);
             List<Component> tooltip = new ArrayList<>(modifierTooltip.lines());
             tooltip.addAll(projectionHints);

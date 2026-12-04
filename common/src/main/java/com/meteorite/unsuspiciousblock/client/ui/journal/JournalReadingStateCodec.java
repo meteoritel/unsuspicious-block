@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal;
 
+import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
 
 import com.meteorite.unsuspiciousblock.client.ui.panel.RightPageContainer;
@@ -40,7 +41,10 @@ public final class JournalReadingStateCodec {
             if (offsets.size() >= MAX_OFFSETS) break;
             if (ResourceLocation.tryParse(key) != null && saved.contains(key, Tag.TAG_INT)) offsets.put(key, Math.max(0, saved.getInt(key)));
         }
-        return new JournalReadingState(id(root, "lastSelectedTable"), new RightPageContainer.ReadingState(tab, pages,
+        var table = id(root, "lastSelectedTable");
+        var invocation = SimulationPreferenceStore.decodeAddress(tag.getString("invocation"));
+        if (invocation != null && !invocation.tableId().equals(table)) invocation = null;
+        return new JournalReadingState(table, invocation, new RightPageContainer.ReadingState(tab, pages,
                 activeGroup(tag), tag.getBoolean("logDetail"), entry, false, List.of(), offsets));
     }
 
@@ -66,6 +70,9 @@ public final class JournalReadingStateCodec {
         var right = state.rightPage();
         root.putString("lastRightPageTab", right.tab().name());
         var tag = new CompoundTag();
+        if (state.invocation() != null) {
+            tag.putString("invocation", SimulationPreferenceStore.encodeAddress(state.invocation()));
+        }
         tag.putInt("introPage", right.pages().intro()); tag.putInt("gridPage", right.pages().grid());
         tag.putInt("logPage", right.pages().log()); tag.putInt("logDetailPage", right.pages().logDetail());
         if (right.activeItemGroup() != null) {

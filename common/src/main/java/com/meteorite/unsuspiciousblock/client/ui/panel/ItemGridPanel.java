@@ -30,6 +30,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -112,7 +114,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 }
                 case ChildTableEntry child -> {
                     if (child.unlocked()) {
-                        configureNavigation(cell, child.displayName(), () -> navigationTarget = child.tableId());
+                        if (!child.calls().isEmpty()) {
+                            configureNavigation(cell, child.displayName(), () -> navigationTarget = child);
+                        }
                         configureRecommendation(cell, "recommend:" + child.tableId(),
                                 () -> onRecommend.accept(SimulationAssistTarget.childTable(child.tableId())));
                     }
@@ -288,7 +292,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     @Nullable
     private GroupKey activeGroup;
     @Nullable
-    private ResourceLocation navigationTarget;
+    private ChildTableEntry navigationTarget;
     // 每个可视格子的滚动文字状态（物品名走马灯），按 visualIndex 索引
     private final int[] slotScrollTicks = new int[JournalLayout.GRID_ITEMS_PER_PAGE];
     private final boolean[] slotWasHovered = new boolean[JournalLayout.GRID_ITEMS_PER_PAGE];
@@ -799,8 +803,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     @Nullable
-    public ResourceLocation consumeNavigationTarget() {
-        ResourceLocation target = this.navigationTarget;
+    public ChildTableEntry consumeNavigationTarget() {
+        ChildTableEntry target = this.navigationTarget;
         this.navigationTarget = null;
         return target;
     }
@@ -943,8 +947,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                   List<LootConditionInfo> conditions,
                                   List<ItemStack> previewItems,
                                   boolean luckAffected,
-                                  List<PathHint> adjustmentHints) implements GridContent {
+                                  List<PathHint> adjustmentHints, List<LootInvocationRef> calls,
+                                  Map<LootInvocationAddress, Probability> callProbabilities) implements GridContent {
         public ChildTableEntry {
+            calls = List.copyOf(calls);
+            callProbabilities = Map.copyOf(callProbabilities);
             conditions = List.copyOf(conditions);
             previewItems = List.copyOf(previewItems);
             adjustmentHints = List.copyOf(adjustmentHints);

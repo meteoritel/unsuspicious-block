@@ -16,6 +16,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.L
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import static com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability.Scope.CHILD;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
@@ -108,7 +109,9 @@ public final class JournalTooltipBuilder {
         }
 
         if (data.probability() != null) {
+            JournalProbability.appendValue(spec, JournalProbability.outputScope(), data.probability());
             JournalProbability.appendDetails(spec, data.probability());
+            JournalProbability.appendCauses(spec, JournalProbability.causes(data.signature().toStoredKey()));
         }
         if (!data.declaredChances().isEmpty()) {
             spec.iconLine(UiAtlas.TT_CHANCE, Component.translatable(KEY_PREFIX + "probability_trigger",
@@ -200,7 +203,9 @@ public final class JournalTooltipBuilder {
                     Component.translatable(KEY_PREFIX + "luck_chip.affected").withStyle(TooltipBuilder.ACCENT), true));
         }
         spec.statStrip(stats);
+        JournalProbability.appendValue(spec, CHILD, probability);
         JournalProbability.appendDetails(spec, probability);
+        JournalProbability.appendCauses(spec, JournalProbability.causes(tableId.toString()));
 
         List<DisplayCondition> visibleConditions = AcquisitionPathSimplifier.describeConditions(conditions);
         List<PathHint> additional = visibleConditions.isEmpty() ? adjustmentHints
@@ -260,7 +265,9 @@ public final class JournalTooltipBuilder {
             }
             spec.statStrip(chips);
             if (probability != null) {
+                JournalProbability.appendValue(spec, JournalProbability.outputScope(), probability);
                 JournalProbability.appendDetails(spec, probability);
+                if (advancedId != null) JournalProbability.appendCauses(spec, JournalProbability.causes(advancedId));
             }
             spec.divider();
         }

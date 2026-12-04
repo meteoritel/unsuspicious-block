@@ -251,7 +251,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         advancedTooltips = showAdvanced;
         documentDirty = false;
 
-        SimulationOptions options = snapshot == null ? null : snapshot.structure().options();
+        SimulationOptions options = snapshot == null ? null : snapshot.descriptor().options();
         if (snapshot == null || options == null) {
             layoutPanel(false, false, conditionView);
             configureUnavailable(font, conditionView);
