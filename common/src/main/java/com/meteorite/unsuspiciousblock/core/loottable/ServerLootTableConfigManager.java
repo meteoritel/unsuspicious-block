@@ -97,7 +97,7 @@ public final class ServerLootTableConfigManager {
         Set<ResourceLocation> available = result.session().referenceGraph().nodes();
         List<String> unmatched = candidate.rules().unmatchedSelectors(available);
         List<ResourceLocation> merged = settings.signatureExclusions().equals(effectiveSettings().signatureExclusions())
-                ? List.of() : mergedVariants(settings, currentTables, nextTables, result.foldedItems());
+                ? List.of() : mergedVariants(settings, currentTables, nextTables);
         return new Preview(difference(nextTables.keySet(), currentTables.keySet()),
                 difference(currentTables.keySet(), nextTables.keySet()), changedPositions, unmatched, merged,
                 selected == null ? List.of() : result.parents().getOrDefault(selected, List.of()),
@@ -105,13 +105,11 @@ public final class ServerLootTableConfigManager {
     }
 
     private static List<ResourceLocation> mergedVariants(LootTrackingSettings settings,
-            Map<ResourceLocation, TableDefinition> current, Map<ResourceLocation, TableDefinition> next,
-            Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
+            Map<ResourceLocation, TableDefinition> current, Map<ResourceLocation, TableDefinition> next) {
         LootSignaturePolicy exclusions = LootSignaturePolicy.resolve(settings.signatureExclusions());
         return next.keySet().stream()
-                .filter(foldedItems::containsKey)
                 .filter(id -> ArchaeologyJournalServerCatalog.hasMergedVariants(
-                        current.get(id), next.get(id), foldedItems.get(id), exclusions))
+                        current.get(id), next.get(id), exclusions))
                 .sorted().toList();
     }
 

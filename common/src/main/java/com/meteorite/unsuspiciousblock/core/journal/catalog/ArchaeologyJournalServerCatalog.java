@@ -44,6 +44,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.enchantment.Enchantment;
+import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
@@ -227,7 +228,7 @@ public final class ArchaeologyJournalServerCatalog {
                            CatalogGeneration catalog, LootFunctionPreviewContext preview) {
     }
 
-    private static CatalogGeneration currentGeneration() {
+    private static @Nullable CatalogGeneration currentGeneration() {
         Applied current = applied;
         return current == null ? null : current.catalog();
     }
@@ -301,7 +302,7 @@ public final class ArchaeologyJournalServerCatalog {
         CatalogGeneration catalogGeneration = new CatalogGeneration(
                 loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
-                config.settings().signatureExclusions(), signatureExclusions.itemIds(), loadResult.foldedItems(),
+                config.settings().signatureExclusions(), signatureExclusions.itemIds(),
                 new CatalogGeneration.InvocationResources(resources, level, loadResult.defaultTools()));
 
         Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={}", generation, staticTables.size());
@@ -388,6 +389,7 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     /** 获取当前玩家可读取的抽取入口。 */
+    @SuppressWarnings("unused") // 战利品注入探针通过 AutoJS 调用。
     public static @Nullable Entries invocations(ServerPlayer player, ResourceLocation table) {
         var current = currentGeneration();
         return current == null || !current.matchesResources(player.server) ? null
@@ -403,9 +405,14 @@ public final class ArchaeologyJournalServerCatalog {
 
     /** 查找实际调用的场景约束以及构建计划所需的数据。 */
     public static CatalogGeneration.@Nullable BoundInvocation simulationContext(ServerPlayer player, LootInvocationRef ref) {
-        var current = currentGeneration();
-        return current == null || !current.matchesResources(player.server) || capturedInputsChanged() ? null
-                : current.resolve(ref, id -> canReadProbability(player, id));
+        return resolveInvocation(currentGeneration(), player, ref);
+    }
+
+    @Contract("null, _, _ -> null")
+    private static CatalogGeneration.@Nullable BoundInvocation resolveInvocation(
+            @Nullable CatalogGeneration generation, ServerPlayer player, LootInvocationRef ref) {
+        return generation == null || !generation.matchesResources(player.server) || capturedInputsChanged() ? null
+                : generation.resolve(ref, id -> canReadProbability(player, id));
     }
 
     /**
@@ -459,12 +466,10 @@ public final class ArchaeologyJournalServerCatalog {
     /**
      * 返回与当前完成候选口径一致的玩家进度视图。
      */
-    public static TableProgress projectProgress(ResourceLocation tableId, TableProgress progress) {
+    public static TableProgress projectProgress(TableProgress progress) {
         Applied current = applied;
         if (current == null) return progress;
-        var folded = current.catalog().foldedItems(tableId);
-        return progress.viewFor(folded.isEmpty() ? List.of() : current.catalog().completionItems(tableId),
-                folded, current.signatureExclusions(), current.catalog().signaturePreviews().ops());
+        return progress.viewFor(current.signatureExclusions(), current.catalog().signaturePreviews().ops());
     }
 
     /** 使用服务端已发布目录的注册表读取本代候选签名。 */
@@ -499,20 +504,15 @@ public final class ArchaeologyJournalServerCatalog {
      * 检测签名折叠是否将精确候选合并为物品级候选。
      */
     public static boolean hasMergedVariants(@Nullable TableDefinition previous, TableDefinition next,
-                                            Set<ResourceLocation> foldedItems, LootSignaturePolicy exclusions) {
+                                            LootSignaturePolicy exclusions) {
         if (previous == null) return false;
-        Set<ResourceLocation> plainItems = new HashSet<>();
         Set<LootResultSignature> remaining = new HashSet<>();
-        next.items().forEach(item -> {
-            remaining.add(item.signature());
-            if (item.signature().type() == LootResultSignature.SignatureType.PLAIN) plainItems.add(item.id());
-        });
+        next.items().forEach(item -> remaining.add(item.signature()));
         return previous.items().stream().map(ItemDefinition::signature)
                 .filter(signature -> signature.type() == LootResultSignature.SignatureType.COMPONENT_EXACT)
-                .filter(signature -> foldedItems.contains(signature.itemId())
-                        && plainItems.contains(signature.itemId()) && !remaining.contains(signature))
-                .map(signature -> LootResultSignature.decodeComponentPatch(signature.data(), signatureOps()))
-                .anyMatch(patch -> patch != null && exclusions.containsExcluded(patch));
+                .filter(signature -> !remaining.contains(signature))
+                .map(signature -> exclusions.project(signature, signatureOps()))
+                .anyMatch(remaining::contains);
     }
 
     /**
@@ -576,12 +576,12 @@ public final class ArchaeologyJournalServerCatalog {
     public static CachedStatus cachedStatus(ServerPlayer player, LootInvocationRef ref,
                                             List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
                                             SimulationInput.Environment environment, boolean fetchSelected) {
-        var bound = simulationContext(player, ref);
+        var generation = currentGeneration();
+        var bound = resolveInvocation(generation, player, ref);
         if (bound == null) return new CachedStatus(CacheOutcome.STALE_HASH, "", null);
         var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
         if (resolved.isEmpty()) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         var input = resolved.get();
-        var generation = currentGeneration();
         var reading = generation.measurement(ref.address(), input);
         if (reading == null) return new CachedStatus(CacheOutcome.MISS, input.key(), null);
         var selected = fetchSelected ? scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE) : null;
@@ -593,11 +593,11 @@ public final class ArchaeologyJournalServerCatalog {
                                                    List<String> enabledConditions, List<String> disabledMods,
                                                    ScenarioParams params, SimulationInput.Environment environment, SimulationTicket ticket) {
         if (!canReadProbability(player, ref.address().tableId())) return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
-        var bound = simulationContext(player, ref);
+        var generation = currentGeneration();
+        var bound = resolveInvocation(generation, player, ref);
         if (bound == null) return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
         var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
         if (resolved.isEmpty()) return new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null);
-        var generation = currentGeneration();
         var input = resolved.get();
         var reading = generation.measurement(ref.address(), input);
         if (reading != null) {
@@ -747,8 +747,8 @@ public final class ArchaeologyJournalServerCatalog {
             return submissionResult(SubmissionOutcome.STALE, submission, null);
         var bound = generation.resolve(ref, ignored -> true);
         var input = result.input();
-        if (bound == null || !bound.constraints().resolve(input.enabledConditions(), input.disabledMods(),
-                input.params(), input.environment()).filter(input::equals).isPresent())
+        if (bound == null || bound.constraints().resolve(input.enabledConditions(), input.disabledMods(),
+                input.params(), input.environment()).filter(input::equals).isEmpty())
             return submissionResult(SubmissionOutcome.STALE, submission, null);
         if (submission.publishesBaseline() && !input.equals(bound.constraints().baselineInput()))
             return submissionResult(SubmissionOutcome.STALE, submission, null);

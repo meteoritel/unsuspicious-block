@@ -153,7 +153,8 @@ public final class ContainerLootTracking {
             }
 
             LootResultSignature signature = LootResultMatcher.resolve(
-                    stack, candidateList, ArchaeologyJournalServerCatalog::previewSignature);
+                    stack, candidateList, ArchaeologyJournalServerCatalog::previewSignature,
+                        ArchaeologyJournalServerCatalog.signatureExclusions());
             if (signature == null) {
                 continue;
             }

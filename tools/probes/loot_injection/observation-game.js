@@ -19,14 +19,24 @@ Probe.observationDraws = function (tableId, seeds, raw, luck) {
         function observe(stack) {
             if (stack.isEmpty()) return;
             var instrument = stack.get(components.INSTRUMENT);
-            var enchantments = stack.get(components.ENCHANTMENTS);
+            var enchantments = stack.get(components.STORED_ENCHANTMENTS);
+            if (enchantments === null || enchantments.isEmpty()) enchantments = stack.get(components.ENCHANTMENTS);
             var levels = {};
             if (enchantments !== null) enchantments.entrySet().forEach(function (entry) {
                 levels[String(entry.getKey().getRegisteredName())] = Number(entry.getIntValue());
             });
-            output.push({item: String(items.getKey(stack.getItem())), name: String(stack.getHoverName().getString()),
+            var stew = stack.get(components.SUSPICIOUS_STEW_EFFECTS), effects = [];
+            if (stew !== null) stew.effects().forEach(function (entry) {
+                effects.push([String(entry.effect().unwrapKey().orElseThrow().location()), Number(entry.duration())]);
+            });
+            effects.sort(function (left, right) { return left[0].localeCompare(right[0]); });
+            var patch = stack.getComponentsPatch(), named = false;
+            patch.entrySet().forEach(function (entry) {
+                if (entry.getKey() === components.CUSTOM_NAME || entry.getKey() === components.ITEM_NAME) named = true;
+            });
+            output.push({item: String(items.getKey(stack.getItem())), name: String(stack.getHoverName().getString()), named: named,
                 count: Number(stack.getCount()), instrument: instrument === null ? null : String(instrument.getRegisteredName()),
-                enchantments: levels});
+                enchantments: levels, stew: effects});
         }
         if (raw) table.getRandomItemsRaw(new Context(bound).withOptionalRandomSeed(seed).create(empty), observe);
         else table.getRandomItems(bound, seed).forEach(observe);
@@ -54,22 +64,25 @@ Probe.observationChest = function (x, y, z) {
 Probe.observationHistograms = function (routes, seeds) {
     var probe = this, result = {};
     Object.keys(routes).forEach(function (name) {
-        var route = routes[name], hits = {}, variants = {};
+        var route = routes[name], hits = {}, identities = {}, variants = {};
         var rows = probe.observationDraws(route[0], seeds, route[1], route[2]);
         rows.forEach(function (stacks) {
-            var items = {}, signatures = {};
+            var items = {}, visible = {}, signatures = {};
             stacks.forEach(function (stack) {
                 items[stack.item] = true;
+                var identity = JSON.stringify([stack.item, stack.named ? stack.name : '']);
+                visible[identity] = true;
                 var levels = Object.keys(stack.enchantments).sort().map(function (id) {
                     return [id, stack.enchantments[id]];
                 });
-                var key = JSON.stringify([stack.item, stack.name, stack.instrument || '', levels]);
+                var key = JSON.stringify([stack.item, stack.named ? stack.name : '', stack.instrument || '', levels, stack.stew]);
                 signatures[key] = true;
             });
             Object.keys(items).forEach(function (item) { hits[item] = (hits[item] || 0) + 1; });
+            Object.keys(visible).forEach(function (key) { identities[key] = (identities[key] || 0) + 1; });
             Object.keys(signatures).forEach(function (key) { variants[key] = (variants[key] || 0) + 1; });
         });
-        result[name] = {draws: rows.length, hits: hits, variants: variants};
+        result[name] = {draws: rows.length, hits: hits, identities: identities, variants: variants};
     });
     return result;
 };

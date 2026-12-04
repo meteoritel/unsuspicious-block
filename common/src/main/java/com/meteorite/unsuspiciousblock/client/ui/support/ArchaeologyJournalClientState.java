@@ -37,7 +37,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -62,7 +61,6 @@ public final class ArchaeologyJournalClientState {
     private static final class ConnectionState {
         private Map<ResourceLocation, TableDefinition> serverCatalog = Collections.emptyMap();
         private CatalogStructure catalogStructure = CatalogStructure.empty();
-        private Map<ResourceLocation, Set<ResourceLocation>> foldedItems = Map.of();
         private LootSignaturePolicy exclusions = LootSignaturePolicy.EMPTY;
         private final ArchaeologyJournalState journalState = new ArchaeologyJournalState();
         private Map<ResourceLocation, TableDefinition> catalogProjection = Collections.emptyMap();
@@ -125,7 +123,6 @@ public final class ArchaeologyJournalClientState {
         JournalClientConnection.scenario().catalog(payload.catalog());
         connectionState.serverCatalog = Collections.unmodifiableMap(tables);
         connectionState.catalogStructure = payload.structure();
-        connectionState.foldedItems = payload.foldedItems();
         connectionState.exclusions = LootSignaturePolicy.resolve(payload.signatureExclusions(), payload.itemIdentities());
         connectionState.catalogInitialized = true;
         catalogRevision.incrementAndGet();
@@ -134,13 +131,10 @@ public final class ArchaeologyJournalClientState {
     }
 
     /** 按服务端目录同代的签名候选读取玩家进度。 */
-    @Contract("_, null -> null; _, !null -> !null")
-    public static @Nullable TableProgress projectProgress(ResourceLocation tableId, @Nullable TableProgress progress) {
+    @Contract("null -> null; !null -> !null")
+    public static @Nullable TableProgress projectProgress(@Nullable TableProgress progress) {
         if (progress == null) return null;
-        var tables = connectionState.serverCatalog;
-        var folded = CatalogQueryIndex.foldedItems(tables, connectionState.foldedItems, tableId);
-        return progress.viewFor(folded.isEmpty() ? List.of() : CatalogQueryIndex.completionItems(tables, tableId),
-                folded, connectionState.exclusions, JournalClientConnection.signatureOps());
+        return progress.viewFor(connectionState.exclusions, JournalClientConnection.signatureOps());
     }
 
     /** 公告与场景查询共用同一在途请求。 */
@@ -369,7 +363,7 @@ public final class ArchaeologyJournalClientState {
         JournalSearchQuery query = JournalSearchQuery.forItemId(itemId);
         ArchaeologyJournalState state = connectionState.journalState;
         for (Map.Entry<ResourceLocation, TableDefinition> entry : connectionState.serverCatalog.entrySet()) {
-            TableProgress progress = projectProgress(entry.getKey(), state.getTable(entry.getKey()));
+            TableProgress progress = projectProgress(state.getTable(entry.getKey()));
             if (progress == null || !progress.isUnlocked()) {
                 continue;
             }

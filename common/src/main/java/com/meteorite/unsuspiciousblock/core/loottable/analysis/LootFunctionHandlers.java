@@ -1,20 +1,26 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
+import net.minecraft.Util;
 import net.minecraft.util.Mth;
 import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.item.Instrument;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.Potion;
@@ -22,6 +28,8 @@ import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.component.SuspiciousStewEffects;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
 import net.minecraft.world.level.storage.loot.functions.SetComponentsFunction;
@@ -36,7 +44,6 @@ import net.minecraft.world.level.storage.loot.functions.SetOminousBottleAmplifie
 import net.minecraft.world.level.storage.loot.functions.SetPotionFunction;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.Field;
@@ -113,6 +120,8 @@ import static com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFuncti
  * {@code RegistryOps} 之后补挂到对应函数节点上（规划 F04）。
  */
 public final class LootFunctionHandlers {
+    private static final double TICKS_PER_SECOND = 20.0;
+    private static final String BOOK_CONVERSION = "book_conversion";
     private static final Map<ResourceLocation, LootFunctionHandler> REGISTRY = new LinkedHashMap<>();
     private static final ResourceLocation BOOK_ID = ResourceLocation.fromNamespaceAndPath("minecraft", "book");
 
@@ -325,11 +334,6 @@ public final class LootFunctionHandlers {
                     "item", itemId != null ? itemId.toString() : "dynamic"));
         }
 
-        @Override
-        public LootResultSignature deriveSignature(ItemStack previewStack, ResourceLocation itemId) {
-            return LootResultSignature.plain(itemIdOf(previewStack));
-        }
-
     }
 
     /** 处理 set_components：应用精确 DataComponentPatch */
@@ -354,13 +358,60 @@ public final class LootFunctionHandlers {
         // 描述：只写组件条目数量与效果类别，标记为底层技术细节（普通玩家默认隐藏，F3+H 展示）
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
-            int count = listSize(source, "components");
-            Component description = count >= 0 ? fn("set_components", count) : fnVariant("set_components", "dynamic");
-            return FunctionSemantics.deterministic(info(typeId(function, "set_components"), description,
-                    count >= 0 ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
-                    FunctionEffectKind.COMPONENT,
-                    "component_count", count >= 0 ? Integer.toString(count) : "dynamic",
-                    LootFunctionInfo.METADATA_TECHNICAL, "true"));
+            DataComponentPatch patch = reflectField(function, "components");
+            int count = patch == null ? -1 : patch.entrySet().size();
+            List<Component> details = patch == null ? List.of() : componentDetails(patch);
+            LootFunctionInfo result;
+            if (!details.isEmpty()) {
+                result = info(typeId(function, "set_components"), join(Component.literal(" / "), details),
+                        FunctionEffectKind.COMPONENT);
+            } else {
+                Component description = count >= 0 ? fn("set_components", count) : fnVariant("set_components", "dynamic");
+                result = info(typeId(function, "set_components"), description,
+                        count >= 0 ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
+                        FunctionEffectKind.COMPONENT, "component_count", count >= 0 ? Integer.toString(count) : "dynamic",
+                        LootFunctionInfo.METADATA_TECHNICAL, "true");
+            }
+            var described = FunctionSemantics.deterministic(result);
+            if (patch == null) return FunctionSemantics.unknownIdentity(described);
+            boolean hasIdentityComponent = patch.entrySet().stream()
+                    .anyMatch(entry -> LootSignaturePolicy.EMPTY.keepsComponent(entry.getKey()));
+            return hasIdentityComponent ? FunctionSemantics.identityComponent(described)
+                    : FunctionSemantics.details(described);
+        }
+
+        private static List<Component> componentDetails(DataComponentPatch patch) {
+            List<Component> descriptions = new ArrayList<>();
+            for (var entry : patch.entrySet()) {
+                switch (entry.getValue().orElse(null)) {
+                    case ItemEnchantments enchantments when !enchantments.isEmpty() -> {
+                        List<Component> levels = new ArrayList<>();
+                        for (var enchantment : enchantments.entrySet()) {
+                            levels.add(append(enchantName(enchantment.getKey().unwrapKey().orElseThrow().location()),
+                                    append(Component.literal(" "), LootReadableFormat.levelDisplay(enchantment.getIntValue()))));
+                        }
+                        descriptions.add(fn("set_enchantments", join(Component.literal(", "), levels)));
+                    }
+                    case Holder<?> holder when entry.getKey() == DataComponents.INSTRUMENT && holder.value() instanceof Instrument instrument ->
+                            descriptions.add(fn("set_instrument", instrumentName(instrument)));
+                    case PotionContents potion when entry.getKey() == DataComponents.POTION_CONTENTS && potion.potion().isPresent() ->
+                            descriptions.add(fn("set_potion", LootReadableFormat.potionDisplay(
+                                    potion.potion().orElseThrow().unwrapKey().orElseThrow().location())));
+                    case Integer damage when entry.getKey() == DataComponents.DAMAGE ->
+                            descriptions.add(fnVariant("set_damage", "points", damage));
+                    case SuspiciousStewEffects stew when !stew.effects().isEmpty() -> {
+                        List<Component> effects = new ArrayList<>();
+                        for (var effect : stew.effects()) {
+                            Component name = effect.effect().value().getDisplayName();
+                            effects.add(effect.effect().value().isInstantenous() ? name
+                                    : fnVariant("set_stew_effect", "entry", name, trimNumber(effect.duration() / TICKS_PER_SECOND)));
+                        }
+                        descriptions.add(hint("set_stew_effect", join(Component.literal(", "), effects)));
+                    }
+                    case null, default -> { }
+                }
+            }
+            return descriptions;
         }
 
     }
@@ -437,11 +488,12 @@ public final class LootFunctionHandlers {
             Component nameText = nameElement == null
                     ? param("absent")
                     : componentDisplay(nameElement);
-            return FunctionSemantics.deterministic(info(typeId(function, "set_name"), fn("set_name", nameText, targetParam(target)),
+            return FunctionSemantics.identityComponent(FunctionSemantics.deterministic(info(typeId(function, "set_name"),
+                    fn("set_name", nameText, targetParam(target)),
                     FunctionEffectKind.COMPONENT,
                     "target", target,
                     "name", nameElement == null ? "absent" : plainText(nameElement),
-                    "entity", string(source, "entity", "absent")));
+                    "entity", string(source, "entity", "absent"))));
         }
 
     }
@@ -465,11 +517,11 @@ public final class LootFunctionHandlers {
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             ResourceLocation potionId = idOf(field(source, "id"));
-            return FunctionSemantics.deterministic(info(typeId(function, "set_potion"),
+            return FunctionSemantics.identityComponent(FunctionSemantics.deterministic(info(typeId(function, "set_potion"),
                     fn("set_potion", LootReadableFormat.potionDisplay(potionId)),
                     potionId != null ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
                     FunctionEffectKind.COMPONENT,
-                    "potion", potionId != null ? potionId.toString() : "dynamic"));
+                    "potion", potionId != null ? potionId.toString() : "dynamic")));
         }
 
     }
@@ -503,11 +555,6 @@ public final class LootFunctionHandlers {
                     "only_compatible", Boolean.toString(onlyCompatible)));
         }
 
-        @Override
-        public LootResultSignature deriveSignature(ItemStack previewStack, ResourceLocation itemId) {
-            return LootResultSignature.enchantedApprox(itemIdOf(previewStack));
-        }
-
     }
 
     private static final class EnchantWithLevelsHandler implements LootFunctionDescription, LootFunctionPreview {
@@ -529,11 +576,6 @@ public final class LootFunctionHandlers {
                     FunctionEffectKind.COMPONENT,
                     "levels", numberMeta(levels),
                     "options", optionSummary.metadata()));
-        }
-
-        @Override
-        public LootResultSignature deriveSignature(ItemStack previewStack, ResourceLocation itemId) {
-            return LootResultSignature.enchantedApprox(itemIdOf(previewStack));
         }
 
     }
@@ -572,17 +614,16 @@ public final class LootFunctionHandlers {
                         ? fnVariant("set_enchantments", "add_empty")
                         : fnVariant("set_enchantments", "clear");
                 return FunctionSemantics.enchantments(info(typeId(function, "set_enchantments"), description, FunctionEffectKind.COMPONENT,
-                        "enchantments", "empty", "add", Boolean.toString(add)), enchantments);
+                        "enchantments", "empty", "add", Boolean.toString(add)), enchantments)
+                        .withMetadata(BOOK_CONVERSION, "true");
             }
             Component joined = join(Component.literal(", "), parts);
-            Component description = add ? joined : fn("set_enchantments", joined);
-            return FunctionSemantics.enchantments(info(typeId(function, "set_enchantments"), description, FunctionEffectKind.COMPONENT,
-                    "enchantments", joinIds(metaParts), "add", Boolean.toString(add)), enchantments);
-        }
-
-        @Override
-        public LootResultSignature deriveSignature(ItemStack previewStack, ResourceLocation itemId) {
-            return LootResultSignature.enchantedApprox(itemIdOf(previewStack));
+            var rule = FunctionSemantics.enchantments(info(typeId(function, "set_enchantments"), joined,
+                    FunctionEffectKind.COMPONENT, "enchantments", joinIds(metaParts), "add", Boolean.toString(add)), enchantments);
+            if (add) return rule.withMetadata(BOOK_CONVERSION, "true");
+            return rule.withDescription(rule.semantics().randomness() == FunctionSemantics.Randomness.NONE
+                    ? fn("set_enchantments", joined) : fnVariant("set_enchantments", "levels", joined))
+                    .withMetadata(BOOK_CONVERSION, "true");
         }
 
     }
@@ -705,8 +746,8 @@ public final class LootFunctionHandlers {
             } else {
                 description = fn("set_damage", valueText);
             }
-            return FunctionSemantics.number(info(typeId(function, "set_damage"), description, FunctionEffectKind.COMPONENT,
-                    "damage", numberMeta(damageElement), "add", Boolean.toString(add)), damageElement);
+            return FunctionSemantics.details(FunctionSemantics.number(info(typeId(function, "set_damage"), description,
+                    FunctionEffectKind.COMPONENT, "damage", numberMeta(damageElement), "add", Boolean.toString(add)), damageElement));
         }
 
     }
@@ -731,11 +772,11 @@ public final class LootFunctionHandlers {
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             JsonElement value = field(source, "value");
-            return FunctionSemantics.number(info(typeId(function, "set_custom_model_data"),
+            return FunctionSemantics.details(FunctionSemantics.number(info(typeId(function, "set_custom_model_data"),
                     fn("set_custom_model_data", numberText(value)),
                     FunctionEffectKind.COMPONENT,
                     "value", numberMeta(value),
-                    LootFunctionInfo.METADATA_TECHNICAL, "true"), value);
+                    LootFunctionInfo.METADATA_TECHNICAL, "true"), value));
         }
 
     }
@@ -768,9 +809,9 @@ public final class LootFunctionHandlers {
             } else {
                 description = fn("set_lore", lines);
             }
-            return FunctionSemantics.deterministic(info(typeId(function, "set_lore"), description, FunctionEffectKind.COMPONENT,
+            return FunctionSemantics.details(FunctionSemantics.deterministic(info(typeId(function, "set_lore"), description, FunctionEffectKind.COMPONENT,
                     "line_count", lines >= 0 ? Integer.toString(lines) : "dynamic",
-                    "mode", mode));
+                    "mode", mode)));
         }
 
     }
@@ -907,10 +948,11 @@ public final class LootFunctionHandlers {
             if (exclude >= 0) {
                 description = append(description, fnVariant("copy_components", "exclude", exclude));
             }
-            return FunctionSemantics.contextual(info(typeId(function, "copy_components"), description, FunctionEffectKind.COMPONENT,
+            return FunctionSemantics.unknownIdentity(FunctionSemantics.contextual(info(typeId(function, "copy_components"),
+                    description, FunctionEffectKind.COMPONENT,
                     "source", sourceName,
                     "include", include >= 0 ? Integer.toString(include) : "absent",
-                    "exclude", exclude >= 0 ? Integer.toString(exclude) : "absent"));
+                    "exclude", exclude >= 0 ? Integer.toString(exclude) : "absent")));
         }
 
     }
@@ -943,8 +985,8 @@ public final class LootFunctionHandlers {
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             String sourceName = string(source, "source", "unknown");
-            return FunctionSemantics.contextual(info(typeId(function, "copy_name"), fn("copy_name", sourceParam(sourceName)),
-                    FunctionEffectKind.COMPONENT, "source", sourceName));
+            return FunctionSemantics.identityComponent(FunctionSemantics.contextual(info(typeId(function, "copy_name"),
+                    fn("copy_name", sourceParam(sourceName)), FunctionEffectKind.COMPONENT, "source", sourceName)));
         }
 
     }
@@ -985,15 +1027,23 @@ public final class LootFunctionHandlers {
             } else {
                 String raw = options.startsWith("#") ? options.substring(1) : options;
                 ResourceLocation tagId = ResourceLocation.tryParse(raw);
-                Component label = tagId != null
-                        ? LootReadableFormat.tagDisplay("instrument", tagId)
-                        : Component.literal(options);
-                description = fn("set_instrument", label);
+                var names = tagId == null ? List.<Component>of()
+                        : BuiltInRegistries.INSTRUMENT.getTag(TagKey.create(Registries.INSTRUMENT, tagId)).stream()
+                                .flatMap(HolderSet::stream)
+                                .map(holder -> instrumentName(holder.value()))
+                                .toList();
+                Component label = tagId == null ? Component.literal(options) : LootReadableFormat.tagDisplay("instrument", tagId);
+                description = names.isEmpty() ? fn("set_instrument", label)
+                        : fn("set_instrument", join(Component.literal(", "), names));
             }
-            return FunctionSemantics.unknown(info(typeId(function, "set_instrument"), description, FunctionEffectKind.COMPONENT,
-                    "options", options.isEmpty() ? "dynamic" : options));
+            return FunctionSemantics.details(FunctionSemantics.random(info(typeId(function, "set_instrument"), description,
+                    FunctionEffectKind.COMPONENT, "options", options.isEmpty() ? "dynamic" : options)));
         }
 
+    }
+
+    private static Component instrumentName(Instrument instrument) {
+        return Component.translatable(Util.makeDescriptionId("instrument", BuiltInRegistries.INSTRUMENT.getKey(instrument)));
     }
 
     /** 处理 set_firework_explosion：替换烟花爆炸效果 */
@@ -1317,8 +1367,8 @@ public final class LootFunctionHandlers {
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
             JsonArray effects = arrayOf(field(source, "effects"));
             if (effects == null || effects.isEmpty()) {
-                return FunctionSemantics.unknown(info(typeId(function, "set_stew_effect"), fnVariant("set_stew_effect", "none"),
-                        FunctionFidelity.PARTIAL, FunctionEffectKind.COMPONENT, "effects", "empty"));
+                return FunctionSemantics.details(FunctionSemantics.unknown(info(typeId(function, "set_stew_effect"),
+                        fnVariant("set_stew_effect", "none"), FunctionFidelity.PARTIAL, FunctionEffectKind.COMPONENT, "effects", "empty")));
             }
             List<Component> parts = new ArrayList<>();
             List<String> metaParts = new ArrayList<>();
@@ -1330,12 +1380,16 @@ public final class LootFunctionHandlers {
                 }
                 ResourceLocation effectId = idOf(field(entry, "type"));
                 JsonElement duration = field(entry, "duration");
-                parts.add(fnVariant("set_stew_effect", "entry", mobEffectName(effectId), numberText(duration)));
+                MobEffect effect = effectId == null ? null : BuiltInRegistries.MOB_EFFECT.get(effectId);
+                Component detail = effect != null && effect.isInstantenous()
+                        ? mobEffectName(effectId)
+                        : fnVariant("set_stew_effect", "entry", mobEffectName(effectId), numberText(duration));
+                parts.add(detail);
                 metaParts.add((effectId != null ? effectId.toString() : "dynamic") + "=" + numberMeta(duration));
             }
             Component joined = join(Component.literal(", "), parts);
-            return FunctionSemantics.unknown(info(typeId(function, "set_stew_effect"), hint("set_stew_effect", joined),
-                    FunctionEffectKind.COMPONENT, "effects", joinIds(metaParts)));
+            return FunctionSemantics.details(FunctionSemantics.random(info(typeId(function, "set_stew_effect"),
+                    hint("set_stew_effect", joined), FunctionEffectKind.COMPONENT, "effects", joinIds(metaParts))));
         }
 
     }
@@ -1351,7 +1405,7 @@ public final class LootFunctionHandlers {
             Component description = destination != null
                     ? hint("exploration_map", LootReadableFormat.explorationMapDestination(destination))
                     : hint("exploration_map_default");
-            return FunctionSemantics.contextual(info(typeId(function, "exploration_map"), description, FunctionEffectKind.COMPONENT,
+            return FunctionSemantics.contextual(info(typeId(function, "exploration_map"), description, FunctionEffectKind.ITEM_TRANSFORM,
                     "destination", destination != null ? destination.toString() : "default")
                     .withMetadata(ExplorationMapAssumption.METADATA_KEY,
                             ExplorationMapAssumption.identity((ExplorationMapFunction) function, source).key()));

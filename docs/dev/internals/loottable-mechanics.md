@@ -25,7 +25,7 @@ flowchart LR
   1. 首个保留子表和内联来源归属；
   2. 条件继承顺序（外层传入 → 本表累计 → 当前条目自身）；
   3. 函数链继承与签名降级。同一子表在多处以不同条件被引用时保留各自独立路径，不合并丢失上下文。
-- **静态读模型**：`StaticTableProjection` 展平有效引用并保留签名折叠来源。通过注册表和投影的空表也可进入目录。
+- **静态读模型**：`StaticTableProjection` 展平有效引用，并保留各物品身份的获取路径。通过注册表和投影的空表也可进入目录。
 
 **条目展开**。组合条目按原版顺序决定哪些候选可交给池，候选权重随后生效。静态编译用概率条件的确定端点识别可达路径。序列在已知失败的条件处停止，并保留前序已交给池的候选。具名引用和内联表共享条目读取规则，完整外层门槛与函数链随调用传递。共享子表仅在同一宿主的目录来源、条件、函数链和幸运约束一致时复用展开。
 
@@ -45,17 +45,17 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 
 | `SignatureType` | 语义 | 构造场景 |
 |---|---|---|
-| `PLAIN` | 纯物品身份，忽略组件差异 | 普通物品、命中物品级身份标签的物品，或含实例态排除组件的物品 |
-| `COMPONENT_EXACT` | 严格组件匹配 | 含非排除 `DataComponentPatch` 的物品（`data` 存组件 JSON） |
-| `ENCHANTED_APPROX` | 附魔近似归类 | 带附魔的物品与附魔书（避免海量附魔组合引起条目爆炸） |
+| `PLAIN` | 物品身份卡，合并不单独呈卡的结果组件 | 无保留身份组件的产物 |
+| `COMPONENT_EXACT` | 按可查找身份组件匹配 | 包含自定义名称、物品名称或药水内容的产物（`data` 存过滤后的组件 JSON） |
+| `ENCHANTED_APPROX` | 附魔结果通配匹配 | 读取已有的附魔近似身份 |
 | `ENCHANTED_RANDOM` / `ENCHANTED_LEVEL` | 历史附魔签名兼容值 | 读取旧数据时自动折叠为 `ENCHANTED_APPROX` |
 | `APPROX_ITEM_ONLY` | 异常回退签名 | 组件编码失败等边界情况 |
 
 ### 2.1 物品级身份与实例态组件
 
-[`LootSignaturePolicy`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/signature/LootSignaturePolicy.java) 冻结当前资源代的物品级身份名单与排除组件。命中物品身份标签的所有签名归并到 `PLAIN`。目录、概率观测和进度共用这一规则，客户端从目录事务读取有效名单，历史进度在读取时汇总。 [物品身份标签的写法](../../api/loot-rule-declarations.md#合并物品签名)
+[`LootSignaturePolicy`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/signature/LootSignaturePolicy.java) 定义目录、概率观测、掉落匹配与收集进度共用的物品身份。默认只将自定义名称、物品名称和药水内容作为组件身份。附魔等级、耐久、山羊角音色、炖菜效果及其他组件仍作用于实际求值和获取路径 Tooltip，不单独形成卡片。附魔书按物品身份归并，附魔函数在 Tooltip 说明固定附魔或随机等级及其路径条件。命中物品身份标签的所有签名归并到 `PLAIN`。配置排除项可将被保留的组件转为合并维度。 [物品身份标签的写法](../../api/loot-rule-declarations.md#合并物品签名)
 
-`signature_excluded_components` 对组件补丁生效。命中排除项时沿用物品级签名，例如 Relics 为新栈生成品质时写入的 `relics:data`。匹配器按物品 ID 识别 `PLAIN`，使有实例组件的实际栈与目录候选一致。
+`signature_excluded_components` 对身份组件补丁生效。签名在求值开始时过滤组件补丁，因此目录候选和实际掉落使用相同身份，随机结果组件仍可由同一函数路径描述。
 
 ### 2.2 稳定存储键与附魔判定
 

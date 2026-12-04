@@ -226,7 +226,8 @@ public final class MenuTrackingSnapshotService {
             }
 
             LootResultSignature signature = LootResultMatcher.resolve(
-                    stack, candidates, ArchaeologyJournalServerCatalog::previewSignature);
+                    stack, candidates, ArchaeologyJournalServerCatalog::previewSignature,
+                        ArchaeologyJournalServerCatalog.signatureExclusions());
             if (signature == null) {
                 continue;
             }
@@ -242,7 +243,8 @@ public final class MenuTrackingSnapshotService {
         }
         List<LootResultSignature> candidates = new ArrayList<>(trackedSignatures);
         LootResultSignature signature = LootResultMatcher.resolve(
-                stack, candidates, ArchaeologyJournalServerCatalog::previewSignature);
+                stack, candidates, ArchaeologyJournalServerCatalog::previewSignature,
+                        ArchaeologyJournalServerCatalog.signatureExclusions());
         if (signature == null) {
             return Map.of();
         }

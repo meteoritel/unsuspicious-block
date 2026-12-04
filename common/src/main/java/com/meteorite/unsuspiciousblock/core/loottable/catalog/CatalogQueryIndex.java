@@ -31,25 +31,6 @@ public final class CatalogQueryIndex {
                 || item.acquisitionPaths().stream().anyMatch(path -> path.sourceChildTable() == null);
     }
 
-    /** 获取表及后代因排除组件而折叠的物品。 */
-    public static Set<ResourceLocation> foldedItems(Map<ResourceLocation, TableDefinition> tables,
-            Map<ResourceLocation, Set<ResourceLocation>> folded, ResourceLocation tableId) {
-        if (folded.isEmpty()) return Set.of();
-        Set<ResourceLocation> items = new LinkedHashSet<>();
-        Set<ResourceLocation> visited = new LinkedHashSet<>();
-        ArrayDeque<ResourceLocation> queue = new ArrayDeque<>();
-        queue.add(tableId);
-        while (!queue.isEmpty()) {
-            ResourceLocation id = queue.removeFirst();
-            if (!visited.add(id)) continue;
-            TableDefinition table = tables.get(id);
-            if (table == null) continue;
-            items.addAll(folded.getOrDefault(id, Set.of()));
-            queue.addAll(table.childTables());
-        }
-        return items;
-    }
-
     /** 返回表及后代的已声明签名，用于完成度和一次性奖励。 */
     public static List<ItemDefinition> completionItems(Map<ResourceLocation, TableDefinition> tables,
                                                        ResourceLocation tableId) {

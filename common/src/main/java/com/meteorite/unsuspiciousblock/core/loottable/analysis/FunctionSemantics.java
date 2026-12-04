@@ -21,6 +21,7 @@ public record FunctionSemantics(FunctionEffectKind effect, FunctionFidelity fide
     private static final List<String> REQUIRED_KEYS = List.of(METADATA_KEY,
             LootFunctionInfo.METADATA_ANALYSIS_INCOMPLETE, LootFunctionInfo.METADATA_TRUNCATED,
             LootFunctionInfo.METADATA_DISPLAY_NO_OP, LootFunctionInfo.METADATA_TECHNICAL);
+    private static final String BOOK_CONVERSION = "book_conversion";
 
     public enum Randomness { NONE, RANDOM, UNKNOWN }
     public enum IdentityImpact { NONE, COMPONENTS, ITEM, UNKNOWN }
@@ -87,8 +88,7 @@ public record FunctionSemantics(FunctionEffectKind effect, FunctionFidelity fide
 
     static IdentityImpact defaultIdentity(FunctionEffectKind effect) {
         return switch (effect) {
-            case COUNT -> IdentityImpact.NONE;
-            case COMPONENT, CONTAINER -> IdentityImpact.COMPONENTS;
+            case COUNT, COMPONENT, CONTAINER -> IdentityImpact.NONE;
             case ITEM_TRANSFORM -> IdentityImpact.ITEM;
             default -> IdentityImpact.UNKNOWN;
         };
@@ -120,6 +120,23 @@ public record FunctionSemantics(FunctionEffectKind effect, FunctionFidelity fide
         return range.length == 1 || range[0] == range[1] ? deterministic(info) : random(info);
     }
 
+    static LootFunctionInfo details(LootFunctionInfo info) {
+        var semantics = info.semantics();
+        return info.withSemantics(facts(info, semantics.randomness, semantics.uncertainty, IdentityImpact.NONE, false));
+    }
+
+    static LootFunctionInfo identityComponent(LootFunctionInfo info) {
+        var semantics = info.semantics();
+        return info.withSemantics(facts(info, semantics.randomness, semantics.uncertainty,
+                IdentityImpact.COMPONENTS, semantics.emptyEnchantments));
+    }
+
+    static LootFunctionInfo unknownIdentity(LootFunctionInfo info) {
+        var semantics = info.semantics();
+        return info.withSemantics(facts(info, semantics.randomness, semantics.uncertainty,
+                IdentityImpact.UNKNOWN, semantics.emptyEnchantments));
+    }
+
     static LootFunctionInfo enchantments(LootFunctionInfo info, JsonElement declaration) {
         if (declaration == null || !declaration.isJsonObject()) return unknown(info);
         Randomness randomness = Randomness.NONE;
@@ -127,13 +144,13 @@ public record FunctionSemantics(FunctionEffectKind effect, FunctionFidelity fide
             FunctionSemantics child = number(info, provider).semantics();
             if (child.randomness.ordinal() > randomness.ordinal()) randomness = child.randomness;
         }
-        return info.withSemantics(facts(info, randomness, UncertaintyLevel.RUNTIME, IdentityImpact.ITEM,
+        return info.withSemantics(facts(info, randomness, UncertaintyLevel.RUNTIME, IdentityImpact.NONE,
                 declaration.getAsJsonObject().isEmpty()));
     }
 
     static LootFunctionInfo enchanting(LootFunctionInfo info) {
         return info.withSemantics(facts(info, Randomness.RANDOM, UncertaintyLevel.PROBABILISTIC,
-                IdentityImpact.ITEM, false));
+                IdentityImpact.NONE, false)).withMetadata(BOOK_CONVERSION, "true");
     }
 
     static LootFunctionInfo wrapper(LootFunctionInfo info, boolean conditional) {
@@ -148,7 +165,9 @@ public record FunctionSemantics(FunctionEffectKind effect, FunctionFidelity fide
             if (child.hasConditions()) uncertainty = UncertaintyLevel.RUNTIME;
             if (semantics.identity.ordinal() > identity.ordinal()) identity = semantics.identity;
         }
-        return info.withSemantics(facts(info, randomness, uncertainty, identity, false));
+        LootFunctionInfo wrapped = info.withSemantics(facts(info, randomness, uncertainty, identity, false));
+        return info.children().stream().anyMatch(child -> "true".equals(child.metadata().get(BOOK_CONVERSION)))
+                ? wrapped.withMetadata(BOOK_CONVERSION, "true") : wrapped;
     }
 
     /** 空附魔映射对普通书仍有转换效果；前序变换也可能产生普通书。 */

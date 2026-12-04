@@ -37,39 +37,19 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return new LootResultSignature(itemId, SignatureType.ENCHANTED_APPROX, null);
     }
 
-    /** 在产生物品的注册表上下文编码稳定组件。 */
+    /** 使用目录签名策略和当前注册表编码物品身份。 */
     public static LootResultSignature componentExact(ItemStack stack, LootSignaturePolicy exclusions,
                                                       DynamicOps<JsonElement> ops) {
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        if (exclusions.itemIds().contains(itemId)) {
-            return plain(itemId);
-        }
-        DataComponentPatch patch = stableStack(stack).getComponentsPatch();
-        if (patch.isEmpty()) {
-            return plain(itemId);
-        }
-        // 实例态组件随物品实例随机化或随玩家进度变化，不构成物品身份。这里直接落 PLAIN 而不是
-        // "剔除该组件后仍编 COMPONENT_EXACT"：后者的匹配比较与候选索引哈希读到的仍是未剔除的组件，
-        // 两侧不对称会让这类条目永远匹配不上（静默缺陷），而 PLAIN 匹配只比物品 id，不碰组件。
-        if (exclusions.containsExcluded(patch)) {
-            return plain(itemId);
-        }
+        return ofIdentity(itemId, exclusions.identityPatch(itemId, stack.getComponentsPatch()), ops);
+    }
 
-        String patchData = encodeComponentPatch(patch, ops);
+    static LootResultSignature ofIdentity(ResourceLocation itemId, DataComponentPatch identity, DynamicOps<JsonElement> ops) {
+        if (identity.isEmpty()) return plain(itemId);
+        String patchData = encodeComponentPatch(identity, ops);
         return patchData != null
                 ? new LootResultSignature(itemId, SignatureType.COMPONENT_EXACT, patchData)
                 : approximateItemOnly(itemId, "component_encode_failed");
-    }
-
-    // 地图 ID 和标记坐标跟随实例，物品名称和其余稳定组件仍参与匹配。
-    static ItemStack stableStack(ItemStack stack) {
-        if (!stack.is(Items.FILLED_MAP) || !stack.has(DataComponents.MAP_ID) && !stack.has(DataComponents.MAP_DECORATIONS)) {
-            return stack;
-        }
-        ItemStack stable = stack.copy();
-        stable.remove(DataComponents.MAP_ID);
-        stable.remove(DataComponents.MAP_DECORATIONS);
-        return stable;
     }
 
     /** 对已有地图签名移除随地图实例变化的字段。 */

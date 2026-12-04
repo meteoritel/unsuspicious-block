@@ -16,6 +16,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryCodecs;
+import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -51,6 +52,7 @@ import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
 import net.minecraft.world.level.storage.loot.functions.ListOperation;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.SetEnchantmentsFunction;
+import net.minecraft.world.level.storage.loot.functions.SetComponentsFunction;
 import net.minecraft.world.level.storage.loot.functions.SetInstrumentFunction;
 import net.minecraft.world.level.storage.loot.functions.SetItemCountFunction;
 import net.minecraft.world.level.storage.loot.functions.SetItemDamageFunction;
@@ -67,6 +69,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.Nullable;
 
 /** 在主线程冻结原生函数的变换、读取值与可能受影响的组件。 */
@@ -129,6 +132,7 @@ final class LootNativeFunctions {
         if (type == SetLoreFunction.class) return lore(gate, (SetLoreFunction) function);
         if (type == SetInstrumentFunction.class) return instrument(gate, (SetInstrumentFunction) function);
         if (type == SetEnchantmentsFunction.class) return setEnchantments(gate, (SetEnchantmentsFunction) function);
+        if (type == SetComponentsFunction.class) return components(gate, (SetComponentsFunction) function);
         if (type == SetPotionFunction.class) {
             var potion = ((SetPotionFunction) function).potion;
             var transform = transform(gate, stack -> {
@@ -287,6 +291,18 @@ final class LootNativeFunctions {
         return LootProgram.Function.dynamic(gate, maximum, stack -> EnchantmentHelper.canStoreEnchantments(stack)
                 || stack.is(Items.BOOK) ? explicitLevels(selections, add) : UNCHANGED)
                 .withEffect(effect).withInput(source);
+    }
+
+    private LootProgram.Function components(Gate gate, SetComponentsFunction function) {
+        var encoded = encode(SetComponentsFunction.CODEC.codec(), function);
+        if (!(encoded instanceof CompoundTag fields)) return LootProgram.Function.uncertain(gate, null);
+        var patch = DataComponentPatch.CODEC.parse(observationOps, fields.get("components")).getOrThrow();
+        Set<DataComponentType<?>> writes = patch.entrySet().stream().map(Map.Entry::getKey)
+                .collect(Collectors.toUnmodifiableSet());
+        return transform(gate, stack -> {
+            stack.applyComponentsAndValidate(patch);
+            return stack;
+        }).withEffect(new StackEffect(Set.of(), writes, writes)).withInput(fields.get("components"));
     }
 
     private static List<LootProgram.Outcome> explicitLevels(Map<Holder<Enchantment>, Map<Integer, Double>> selections,

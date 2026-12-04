@@ -15,7 +15,6 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /** 每版目录只冻结一次可交付的线路字节，发送队列共享该快照。 */
@@ -36,11 +35,10 @@ public final class CatalogReadSnapshot {
 
     static CatalogReadSnapshot freeze(long generation, long revision, List<CatalogTableDto> tables,
                                        CatalogStructure structure, RegistryAccess registries, List<String> exclusions,
-                                       Set<ResourceLocation> itemIdentities,
-                                       Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
+                                       Set<ResourceLocation> itemIdentities) {
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(8192, Kind.CATALOG.maxBytes()), registries);
         try {
-            JournalCatalogData.STREAM_CODEC.encode(buffer, new JournalCatalogData(tables, structure, exclusions, itemIdentities, foldedItems));
+            JournalCatalogData.STREAM_CODEC.encode(buffer, new JournalCatalogData(tables, structure, exclusions, itemIdentities));
             byte[] body = new byte[buffer.readableBytes()];
             buffer.readBytes(body);
             CatalogIdentity identity = new CatalogIdentity(generation, revision, CatalogIdentity.digest(body, 0));

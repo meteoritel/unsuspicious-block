@@ -16,6 +16,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProject
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Query;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Cause;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadKey;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadValues;
@@ -24,7 +25,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gat
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -48,7 +48,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.BinaryOperator;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -68,7 +67,7 @@ final class LootProgramEvaluator {
     private static final int MAX_SHARED_FACTS = 5;
     private static final Event RAW = new Event(null, null, true);
     private static final Event NONEMPTY = new Event(null, null, false);
-    private final BiFunction<ItemStack, Boolean, LootResultSignature> classify;
+    private final Function<ItemStack, LootResultSignature> classify;
     private final Consumer<LootResultSignature> discovered;
     private final Function<Item, List<LootResultSignature>> known;
     private final Function<LootResultSignature, ItemStack> preview;
@@ -76,7 +75,7 @@ final class LootProgramEvaluator {
     private final CatalogTopology.View catalogView;
     private final Set<String> groups;
     private final Map<String, Set<Event>> groupObservations = new HashMap<>();
-    private final Set<ResourceLocation> identityItems;
+    private final LootSignaturePolicy signaturePolicy;
     private final Map<String, Item> signatureItems = new HashMap<>();
     private final Map<Item, Set<Event>> itemObservations = new HashMap<>();
     private final Map<String, Set<Event>> signatureObservations = new HashMap<>();
@@ -98,10 +97,10 @@ final class LootProgramEvaluator {
     private long peakStateWeightSpan;
     private boolean workLimitReached;
 
-    LootProgramEvaluator(BiFunction<ItemStack, Boolean, LootResultSignature> classify, Consumer<LootResultSignature> discovered,
+    LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify, Consumer<LootResultSignature> discovered,
                          Function<Item, List<LootResultSignature>> known, Function<LootResultSignature, ItemStack> preview,
                          Predicate<ItemStack> enabled,
-                         CatalogTopology.View catalogView, Set<String> groups, Set<ResourceLocation> identityItems,
+                         CatalogTopology.View catalogView, Set<String> groups, LootSignaturePolicy signaturePolicy,
                          ObservationCache observations) {
         this.classify = classify;
         this.discovered = discovered;
@@ -110,7 +109,7 @@ final class LootProgramEvaluator {
         this.enabled = enabled;
         this.catalogView = catalogView;
         this.groups = groups;
-        this.identityItems = identityItems;
+        this.signaturePolicy = signaturePolicy;
         this.observations = observations;
     }
 
@@ -558,7 +557,7 @@ final class LootProgramEvaluator {
 
     private Vector identityOutput(Item item, @Nullable String source) {
         var id = BuiltInRegistries.ITEM.getKey(item);
-        if (identityItems.contains(id)) return observeOutput(item, LootResultSignature.plain(id).toStoredKey(), null, source);
+        if (signaturePolicy.itemIds().contains(id)) return observeOutput(item, LootResultSignature.plain(id).toStoredKey(), null, source);
         var exact = observe(Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE), item, null, null, source);
         if (source != null && groups.contains(source)) exact = exact.with(Event.projection(Query.group(source)), Bounds.ONE);
         return exact.unionConservative(unknownSignatures(item, source));
@@ -1260,7 +1259,7 @@ final class LootProgramEvaluator {
         if (group != null && groups.contains(group)) values.put(Event.projection(Query.group(group)), Bounds.ONE);
         var unresolved = Bounds.unknown(uncertainty(unknown));
         for (var candidate : known.apply(stack.getItem())) {
-            if (!LootResultMatcher.couldMatch(stack, candidate, unknown.keySet(), preview)) continue;
+            if (!LootResultMatcher.couldMatch(stack, candidate, unknown.keySet(), preview, signaturePolicy)) continue;
             String key = candidate.toStoredKey();
             rememberItem(key, stack.getItem());
             values.put(new Event(key, null, false), unresolved);
@@ -1278,22 +1277,11 @@ final class LootProgramEvaluator {
     }
 
     private @Nullable LootResultSignature provenSignature(ItemStack stack, Map<DataComponentType<?>, UnknownReason> unknown) {
-        if (unknown.isEmpty()) return classify.apply(stack, true);
-        var itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        var result = classify.apply(stack, false);
-        if (identityItems.contains(itemId)) return LootResultSignature.plain(itemId);
-        boolean competingExact = known.apply(stack.getItem()).stream().anyMatch(candidate ->
-                candidate.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
-                        && LootResultMatcher.couldMatch(stack, candidate, unknown.keySet(), preview));
-        if (competingExact || result.type() == LootResultSignature.SignatureType.COMPONENT_EXACT) return null;
-        if (unknown.containsKey(DataComponents.ENCHANTMENTS) || unknown.containsKey(DataComponents.STORED_ENCHANTMENTS)) {
-            boolean enchanted = LootResultSignature.isActuallyEnchanted(stack)
-                    && unknown.entrySet().stream().filter(entry -> entry.getKey() == DataComponents.ENCHANTMENTS
-                            || entry.getKey() == DataComponents.STORED_ENCHANTMENTS)
-                    .allMatch(entry -> entry.getValue() == UnknownReason.ENCHANTMENT_LEVELS);
-            if (!enchanted) return null;
+        if (unknown.isEmpty() || signaturePolicy.itemIds().contains(BuiltInRegistries.ITEM.getKey(stack.getItem()))
+                || unknown.keySet().stream().noneMatch(signaturePolicy::keepsComponent)) {
+            return classify.apply(stack);
         }
-        return result;
+        return null;
     }
 
     private static UnknownReason uncertainty(Map<DataComponentType<?>, UnknownReason> unknown) {

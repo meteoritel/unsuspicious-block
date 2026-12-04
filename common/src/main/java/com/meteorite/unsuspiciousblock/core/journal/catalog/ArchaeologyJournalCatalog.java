@@ -93,7 +93,6 @@ public final class ArchaeologyJournalCatalog {
 
         long projectionStart = System.nanoTime();
         LinkedHashMap<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
-        Map<ResourceLocation, Set<ResourceLocation>> foldedItems = new LinkedHashMap<>();
         var generationBudget = new ProjectionBudget(ProjectionBudget.DEFAULT);
         Map<ResourceLocation, ProjectionBudget.Table> budgets = new LinkedHashMap<>();
         Map<ResourceLocation, List<StaticTableProjection.ChildEntrance>> entrances = new LinkedHashMap<>();
@@ -105,7 +104,6 @@ public final class ArchaeologyJournalCatalog {
             Component displayName = Component.translatableWithFallback(
                     LootTableNames.translationKey(tableId), LootTableNames.fallbackName(tableId));
             entrances.put(tableId, projection.entrances());
-            if (!projection.foldedItems().isEmpty()) foldedItems.put(tableId, projection.foldedItems());
             var children = topology.view(tableId).children();
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
                     projection.items(), EvaluationStatus.PENDING, children,
@@ -146,7 +144,7 @@ public final class ArchaeologyJournalCatalog {
         LootTableAnalysisSession session = new LootTableAnalysisSession(generation, sourceSnapshot,
                 referenceGraph, compiledTables, batch.failures());
         return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(defaultTools), expansions,
-                Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents, Map.copyOf(foldedItems));
+                Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents);
     }
 
     // 保留实际发出的调用位点，让入口短路与权重筛选同样约束覆盖传播。
@@ -200,7 +198,6 @@ public final class ArchaeologyJournalCatalog {
                              Map<ResourceLocation, ExpandedTable> expansions,
                              Map<ResourceLocation, List<DeclaredLootInjection>> declarations,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
-                             List<Set<ResourceLocation>> nativeCycleComponents,
-                             Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
+                             List<Set<ResourceLocation>> nativeCycleComponents) {
     }
 }

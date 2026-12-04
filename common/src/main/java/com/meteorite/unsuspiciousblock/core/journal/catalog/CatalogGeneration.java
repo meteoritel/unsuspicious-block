@@ -67,7 +67,6 @@ public final class CatalogGeneration {
     private final Map<ResourceLocation, List<ResourceLocation>> parents;
     private final List<String> signatureExclusions;
     private final Set<ResourceLocation> itemIdentities;
-    private final Map<ResourceLocation, Set<ResourceLocation>> foldedItems;
     /**
      * 解析态视图（概率为 "?" 占位符），由本代静态投影转换而来，供模拟与无需概率的查询使用。
      */
@@ -96,7 +95,6 @@ public final class CatalogGeneration {
                              @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
                              List<String> signatureExclusions, Set<ResourceLocation> itemIdentities,
-                             Map<ResourceLocation, Set<ResourceLocation>> foldedItems,
                              @Nullable InvocationResources invocationResources) {
         this.runtimeRegistries = runtimeRegistries;
         this.registries = registries;
@@ -109,7 +107,6 @@ public final class CatalogGeneration {
         this.parents = Map.copyOf(parents);
         this.signatureExclusions = List.copyOf(signatureExclusions);
         this.itemIdentities = Set.copyOf(itemIdentities);
-        this.foldedItems = Map.copyOf(foldedItems);
         this.staticTables = Map.copyOf(staticTables);
         this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
         this.invocationResources = invocationResources;
@@ -123,7 +120,7 @@ public final class CatalogGeneration {
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
                 CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(),
-                RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), Map.of(), null);
+                RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), null);
     }
 
     LootResultPreviewCache signaturePreviews() {
@@ -273,11 +270,6 @@ public final class CatalogGeneration {
         return this.structure;
     }
 
-    /** 已发布目录的签名折叠来源。 */
-    public Set<ResourceLocation> foldedItems(ResourceLocation tableId) {
-        return CatalogQueryIndex.foldedItems(this.staticTables, this.foldedItems, tableId);
-    }
-
     /** 同代静态候选构成的完成资格。 */
     public List<ItemDefinition> completionItems(ResourceLocation tableId) {
         return CatalogQueryIndex.completionItems(this.staticTables, tableId);
@@ -385,7 +377,7 @@ public final class CatalogGeneration {
                     .map(this::staticTable)
                     .map(this::project).toList();
             this.readSnapshot = CatalogReadSnapshot.freeze(generation(), 0,
-                    tables, this.structure, this.registries, this.signatureExclusions, this.itemIdentities, this.foldedItems);
+                    tables, this.structure, this.registries, this.signatureExclusions, this.itemIdentities);
         }
         return this.readSnapshot;
     }

@@ -73,7 +73,7 @@ public final class JournalCompletionRewardChecker {
         }
 
         // 完成度与父表 Intro 使用同一口径：当前表及全部后代表中的唯一物品签名。
-        progress = ArchaeologyJournalServerCatalog.projectProgress(tableId, progress);
+        progress = ArchaeologyJournalServerCatalog.projectProgress(progress);
         for (ItemDefinition item : requiredItems) {
             if (!progress.isItemUnlocked(item.signature())) {
                 return;

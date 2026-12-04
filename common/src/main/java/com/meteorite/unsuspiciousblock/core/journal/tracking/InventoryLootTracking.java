@@ -95,7 +95,8 @@ public final class InventoryLootTracking {
         ExcavationLogEntry source = contents.pending().current();
         if (rootTable == null || source == null) return;
         LootResultSignature signature = LootResultMatcher.resolve(original,
-                ArchaeologyLootRuntimeTracker.toSignatures(remaining()), ArchaeologyJournalServerCatalog::previewSignature);
+                ArchaeologyLootRuntimeTracker.toSignatures(remaining()), ArchaeologyJournalServerCatalog::previewSignature,
+                        ArchaeologyJournalServerCatalog.signatureExclusions());
         if (signature == null) return;
         if (deliveredCount > 0) {
             recordAcquisition(player, rootTable, source, Map.of(signature.toStoredKey(), deliveredCount));

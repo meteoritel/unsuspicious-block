@@ -2,6 +2,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
@@ -36,6 +38,7 @@ public record LootFunctionInfo(
         List<LootFunctionInfo> children,
         Map<String, String> metadata,
         @Nullable StaticCount staticCount) {
+    private static final String BOOK_CONVERSION = "book_conversion";
 
     /** 可静态读取的数量端点和累加语义，相同端点表示常量。 */
     public record StaticCount(double min, double max, boolean add) {}
@@ -105,6 +108,21 @@ public record LootFunctionInfo(
 
     public FunctionSemantics semantics() {
         return FunctionSemantics.read(this);
+    }
+
+    /** 更换玩家说明，保留函数顺序、条件和已解析语义。 */
+    public LootFunctionInfo withDescription(Component value) {
+        return new LootFunctionInfo(functionType, value, fidelity, effect, conditions, children, metadata, staticCount);
+    }
+
+    /** 普通书可能在等级附魔后转化为附魔书。 */
+    public boolean transformsBook(ItemStack stack) {
+        return stack.is(Items.BOOK) && "true".equals(this.metadata.get(BOOK_CONVERSION));
+    }
+
+    /** 判断该声明在给定预览栈上能否改变目录身份。 */
+    public boolean canChangeIdentity(ItemStack stack) {
+        return transformsBook(stack) || semantics().affectsIdentity();
     }
 
     public LootFunctionInfo withSemantics(FunctionSemantics value) {

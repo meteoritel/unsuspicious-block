@@ -119,7 +119,7 @@ public final class ArchaeologyChallengeChecker {
             if (!state.isTableUnlocked(table.id())) {
                 return false;
             }
-            TableProgress progress = ArchaeologyJournalServerCatalog.projectProgress(table.id(), state.getTable(table.id()));
+            TableProgress progress = ArchaeologyJournalServerCatalog.projectProgress(state.getTable(table.id()));
             for (ItemDefinition item : table.items()) {
                 if (!progress.isItemUnlocked(item.signature())) {
                     return false;

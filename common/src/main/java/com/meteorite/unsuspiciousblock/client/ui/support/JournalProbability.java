@@ -19,6 +19,7 @@ import java.math.RoundingMode;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
@@ -164,6 +165,7 @@ public final class JournalProbability {
                                           @Nullable Probability signatureProbability,
                                           @Nullable Probability identityProbability) {
         if (signature == null) return;
+        if (Objects.equals(signatureProbability, identityProbability)) identityProbability = null;
         if (identityProbability != null) {
             Scope scope = outputScope();
             if (scope != Scope.ITEM) {

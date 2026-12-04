@@ -61,7 +61,6 @@ import java.util.Set;
  * 首个保留子表确定路径归属。条件与幸运参数从外向内累积，函数从叶子开始向外执行。
  */
 public final class LootTableProjector {
-    private static final String ENCHANTED_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted";
     private static final String APPROXIMATE_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.approximate";
 
     private final Map<ResourceLocation, CompiledLootTable> compiledTables;
@@ -132,7 +131,7 @@ public final class LootTableProjector {
                 .toList();
         ProjectionCoverage coverage = this.inputCoverage.getOrDefault(compiled.id(), ProjectionCoverage.COMPLETE)
                 .merge(new ProjectionCoverage(walk.gaps)).merge(budget.coverage());
-        return new StaticTableProjection(compiled.declaredType(), definitions, walk.foldedItems, walk.entrances, coverage);
+        return new StaticTableProjection(compiled.declaredType(), definitions, walk.entrances, coverage);
     }
 
     private void expand(CompiledLootTable table, ProjectionWalk walk) {
@@ -264,7 +263,6 @@ public final class LootTableProjector {
     private static final class ProjectionWalk {
         private final Set<ResourceLocation> active = new HashSet<>();
         private final Map<String, ItemDefinitionAccumulator> items = new LinkedHashMap<>();
-        private final Set<ResourceLocation> foldedItems = new HashSet<>();
         private final List<StaticTableProjection.ChildEntrance> entrances = new ArrayList<>();
 
         private final Set<ResourceLocation> entranceTargets = new HashSet<>();
@@ -285,8 +283,7 @@ public final class LootTableProjector {
         if (!walk.budget.spend(Stage.OUTPUT, 2L + path.functionCount)) return;
 
         ItemStack previewStack = new ItemStack(BuiltInRegistries.ITEM.get(itemId));
-        LootResultSignature signature = LootResultSignature.plain(itemId);
-        // 掉落条件和数量变化不改变结果身份；未能预览的组件或身份变化才需要近似签名。
+        String uncertaintyReason = "function";
         boolean signatureUncertain = false;
         UncertaintyLevel functionUncertainty = UncertaintyLevel.NONE;
         // 描述与预览解耦：只要解码成功就保留结构化描述，预览失败只额外提升不确定性（F02）
@@ -321,22 +318,18 @@ public final class LootTableProjector {
                 signatureUncertain = true;
                 functionUncertainty = UncertaintyLevel.RUNTIME;
                 functionHints.add(unknownFunctionHint(functionId));
-                if (signature.type() == LootResultSignature.SignatureType.PLAIN) {
-                    String functionName = functionId != null ? functionId.toString() : "unknown";
-                    signature = LootResultSignature.approximateItemOnly(
-                            currentItemId(previewStack), "unknown_function:" + functionName);
-                }
+                uncertaintyReason = "unknown_function:" + functionId;
                 continue;
             }
 
             try {
+                boolean convertsBook = described.transformsBook(previewStack);
+                boolean changesIdentity = described.canChangeIdentity(previewStack);
                 if (meta.conditional()) {
                     // 函数条件无法在静态层证明：不预览，但描述与不确定性都要保留。
                     // 可选数量变化沿用结果身份；可选组件和变换则保守使用近似签名。
                     functionUncertainty = stronger(functionUncertainty, described.semantics().failureUncertainty());
-                    if (described.semantics().affectsIdentity()) {
-                        signatureUncertain = true;
-                    }
+                    signatureUncertain |= changesIdentity;
                     continue;
                 }
                 var preview = handler.preview();
@@ -345,50 +338,31 @@ public final class LootTableProjector {
                 switch (result) {
                     case FunctionPreviewResult.Applied(var stack) -> previewStack = stack;
                     case FunctionPreviewResult.NeedsContext(var uncertainty) -> {
-                        signatureUncertain |= described.semantics().affectsIdentity();
+                        signatureUncertain |= changesIdentity;
                         functionUncertainty = stronger(functionUncertainty, uncertainty);
                     }
                     case FunctionPreviewResult.Unsupported ignored -> {
-                        signatureUncertain |= described.semantics().affectsIdentity();
+                        signatureUncertain |= changesIdentity;
                         functionUncertainty = stronger(functionUncertainty, described.semantics().failureUncertainty());
                     }
                 }
-                if (preview != null) {
-                    LootResultSignature derived = preview.deriveSignature(previewStack, currentItemId(previewStack));
-                    if (derived != null) signature = derived;
-                }
                 if (described.semantics().uncertainty() != UncertaintyLevel.NONE) {
-                    signatureUncertain |= described.semantics().affectsIdentity();
+                    signatureUncertain |= changesIdentity && !(result instanceof FunctionPreviewResult.Applied
+                            && convertsBook);
                     functionUncertainty = stronger(functionUncertainty, described.semantics().failureUncertainty());
                 }
             } catch (RuntimeException exception) {
                 signatureUncertain = true;
                 functionUncertainty = UncertaintyLevel.RUNTIME;
                 functionHints.add(unknownFunctionHint(functionId));
-                if (signature.type() == LootResultSignature.SignatureType.PLAIN) {
-                    String functionName = functionId != null ? functionId.toString() : "unknown";
-                    signature = LootResultSignature.approximateItemOnly(
-                            currentItemId(previewStack), "handler_error:" + functionName);
-                }
+                uncertaintyReason = "handler_error:" + functionId;
                 Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply loot function handler: function={}", functionId, exception);
             }
         }
 
-        if (!signatureUncertain && signature.type() == LootResultSignature.SignatureType.PLAIN
-                && !previewStack.getComponentsPatch().isEmpty()) {
-            signature = LootResultSignature.componentExact(previewStack, this.signatureExclusions, this.lootOps);
-            if (signature.type() == LootResultSignature.SignatureType.PLAIN) {
-                walk.foldedItems.add(signature.itemId());
-            }
-        } else if (signatureUncertain && signature.type() == LootResultSignature.SignatureType.PLAIN) {
-            signature = LootResultSignature.approximateItemOnly(currentItemId(previewStack), "function");
-        }
-        signature = this.signatureExclusions.normalize(signature);
-
-        // 未知处理器的回退仍保持运行时不确定性。
-        if (signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY
-                && !"function".equals(signature.data())) {
-            functionUncertainty = UncertaintyLevel.RUNTIME;
+        LootResultSignature signature = LootResultSignature.componentExact(previewStack, this.signatureExclusions, this.lootOps);
+        if (!signatureExclusions.itemIds().contains(signature.itemId()) && signatureUncertain) {
+            signature = LootResultSignature.approximateItemOnly(signature.itemId(), uncertaintyReason);
         }
         String signatureKey = signature.toStoredKey();
         ItemDefinitionAccumulator existing = walk.items.get(signatureKey);
@@ -399,18 +373,8 @@ public final class LootTableProjector {
 
         Component displayName = this.signatureExclusions.itemIds().contains(signature.itemId())
                 ? previewStack.getItem().getDescription() : resolveItemDisplayName(previewStack);
-        // 提示由结构化描述派生：附魔通用摘要保留为前置摘要，但**不再覆盖**参数描述（F02/D15）
-        Component tooltipHint;
-        if (signature.isEnchantedVariant() || !functionHints.isEmpty()) {
-            List<Component> hints = new ArrayList<>(functionHints.size() + 1);
-            if (signature.isEnchantedVariant()) {
-                hints.add(Component.translatable(ENCHANTED_HINT_KEY));
-            }
-            hints.addAll(functionHints);
-            tooltipHint = joinFunctionHints(hints);
-        } else {
-            tooltipHint = resolveItemTooltipHint(signatureUncertain);
-        }
+        Component tooltipHint = functionHints.isEmpty()
+                ? resolveItemTooltipHint(signatureUncertain) : joinFunctionHints(functionHints);
 
         ResourceLocation resolvedItemId = currentItemId(previewStack);
         List<LuckSpec> luckSpecs = path.luckSpecs();

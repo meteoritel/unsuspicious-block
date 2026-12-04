@@ -46,7 +46,6 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -283,16 +282,12 @@ final class LootProbabilitySimulationJob {
             String key = signature.toStoredKey();
             if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);
         };
-        BiFunction<ItemStack, Boolean, LootResultSignature> classify = (stack, componentsKnown) -> {
+        Function<ItemStack, LootResultSignature> classify = stack -> {
             var options = candidates.getOrDefault(stack.getItem(), List.of());
-            LootResultSignature known = LootResultMatcher.resolve(stack, options, preview);
-            var exact = LootResultSignature.componentExact(stack, exclusions, signatureOps);
-            if (componentsKnown && exact.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
-                    && (known == null || known.type() != LootResultSignature.SignatureType.COMPONENT_EXACT)) return exact;
-            if (known != null) return known;
-            return LootResultSignature.isActuallyEnchanted(stack)
-                    ? exclusions.normalize(LootResultSignature.enchantedApprox(BuiltInRegistries.ITEM.getKey(stack.getItem())))
-                    : exact;
+            LootResultSignature known = LootResultMatcher.resolve(stack, options, preview, exclusions);
+            if (known != null && known.type() == LootResultSignature.SignatureType.COMPONENT_EXACT) return known;
+            var identity = LootResultSignature.componentExact(stack, exclusions, signatureOps);
+            return known != null && identity.type() == LootResultSignature.SignatureType.PLAIN ? known : identity;
         };
         var relativeGroups = new LinkedHashMap<ResourceLocation, List<List<LootCallSite>>>();
         int parentDepth = invocation.address().path().size();
@@ -302,7 +297,7 @@ final class LootProbabilitySimulationJob {
         for (var program : programs) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             var evaluator = new LootProgramEvaluator(classify, rememberDiscovery, item -> candidates.getOrDefault(item, List.of()), preview,
-                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions.itemIds(), observations);
+                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions, observations);
             var region = evaluator.evaluate(program, relativeGroups);
             weightLimits += evaluator.weightLimits();
             if (evaluator.peakWeightStates() > peakWeightStates) {
@@ -387,7 +382,7 @@ final class LootProbabilitySimulationJob {
                 var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView, this.sampleSeed);
                 int draws = sampler.batchSize(MAX_SAMPLES);
                 this.samplingStatus = draws == 0 ? sampler.unavailableReason() : "running";
-                if (draws > 0) partial = sample(sampler, draws, exact, stack -> classify.apply(stack, true), exclusions.itemIds(),
+                if (draws > 0) partial = sample(sampler, draws, exact, classify, exclusions.itemIds(),
                         itemTargets, groupTargets, unlisted);
             }
             if (!callTargets.isEmpty()) {

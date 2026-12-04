@@ -11,6 +11,8 @@ BRUSH = f'{NAMESPACE}:archaeology/observation'
 MARKER_TABLE = f'{NAMESPACE}:extra/observation_injection'
 VARIANT_ITEM = 'minecraft:iron_sword'
 INSTRUMENT_ITEM = 'minecraft:goat_horn'
+STEW_ITEM = 'minecraft:suspicious_stew'
+ENCHANTED_BOOK = 'minecraft:enchanted_book'
 CONTEXT_ITEM = 'minecraft:emerald'
 MARKER_ITEM = 'minecraft:echo_shard'
 INSTRUMENT_TAG = f'{NAMESPACE}:observation_instruments'
@@ -90,12 +92,26 @@ def install(world: Path):
                  'enchantments': {'minecraft:sharpness': {'type': 'minecraft:uniform', 'min': 2, 'max': 4}}},
             ]),
             item(VARIANT_ITEM, weight=3, functions=[name('Surveyor blade')]),
+            item('minecraft:book', weight=2, functions=[
+                {'function': 'minecraft:set_enchantments',
+                 'enchantments': {'minecraft:sharpness': 2}},
+            ]),
+            item('minecraft:book', weight=2, functions=[
+                {'function': 'minecraft:enchant_randomly', 'options': ['minecraft:sharpness', 'minecraft:mending']},
+            ]),
             {'type': 'minecraft:empty', 'weight': 3},
         ),
-        pool(item(INSTRUMENT_ITEM, functions=[
-            {'function': 'minecraft:set_instrument', 'options': f'#{INSTRUMENT_TAG}'},
-            count({'type': 'minecraft:uniform', 'min': 0, 'max': 1}),
-        ])),
+        pool(
+            item(INSTRUMENT_ITEM, functions=[
+                {'function': 'minecraft:set_instrument', 'options': f'#{INSTRUMENT_TAG}'},
+                count({'type': 'minecraft:uniform', 'min': 0, 'max': 1}),
+            ]),
+            item(STEW_ITEM, functions=[{'function': 'minecraft:set_stew_effect', 'effects': [
+                {'type': 'minecraft:night_vision', 'duration': {'type': 'minecraft:uniform', 'min': 10, 'max': 20}},
+                {'type': 'minecraft:jump_boost', 'duration': {'type': 'minecraft:uniform', 'min': 5, 'max': 15}},
+                {'type': 'minecraft:saturation', 'duration': 1},
+            ]}]),
+        ),
         pool(item(CONTEXT_ITEM), conditions=[chance(0.25)]),
     ]})
     write_json(table_file(pack, MARKER_TABLE), {'type': 'minecraft:chest', 'pools': [pool(item(MARKER_ITEM))]})

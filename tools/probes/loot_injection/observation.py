@@ -7,9 +7,10 @@ from math import sqrt
 from pathlib import Path
 from random import Random
 import re
+import xml.etree.ElementTree as ET
 
 from loot_injection.observation_fixture import (
-    BRUSH, CHILD, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, VARIANT_ITEM,
+    BRUSH, CHILD, ENCHANTED_BOOK, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, STEW_ITEM, VARIANT_ITEM,
     install, put_instrument_tag, swap_parent_modifiers, table_file,
 )
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
@@ -120,61 +121,66 @@ def capture_pages(case, record):
     record['preview'] = read_selected(case, CHILD, 'PREVIEW_RAW')
     selected_entry(case, 1)
     record['standalone'] = read_selected(case, CHILD, 'FULL')
-    case.screenshot('standalone')
 
     open_table(case, BRUSH)
     selected_entry(case, 1)
     case.click(f'table:{CHILD}')
     record['brush'] = read_selected(case, CHILD, 'NATIVE_RAW')
-    case.screenshot('brush')
+    for item, name in ((INSTRUMENT_ITEM, 'goat-horn'), (STEW_ITEM, 'stew')):
+        row = next(row for row in record['brush']['variants'] if row['item'] == item)
+        case.hover(f"item:{row['signature']}")
+        case.screenshot(f'{name}-tooltip')
+    book = next(row for row in record['brush']['variants'] if row['item'] == ENCHANTED_BOOK)
+    case.click(f"item:{book['signature']}")
+    case.screenshot('enchantment-detail')
+    case.action('client', 'Probe.key(256)')
 
 
 def draw_counts(case, **routes):
     random = Random(SEED)
-    totals = {name: (Counter(), Counter()) for name in routes}
+    totals = {name: (Counter(), Counter(), Counter()) for name in routes}
     for seeds in batched((random.randrange(1, 2**48) for _ in range(GAME_DRAWS)), DRAW_BATCH):
         batch = case.server.evaluate(expression('observationHistograms', routes, seeds))
-        for name, (hits, variants) in totals.items():
+        for name, (hits, identities, variants) in totals.items():
             row = batch[name]
             if row['draws'] != len(seeds):
                 raise AssertionError(f'{name}: Java 原生抽取数量错误 {row["draws"]}/{len(seeds)}')
             hits.update(row['hits'])
+            identities.update(row['identities'])
             variants.update(row['variants'])
     result = {}
-    for name, (hits, variants) in totals.items():
+    for name, (hits, identities, variants) in totals.items():
         observed = []
         for key, count in sorted(variants.items()):
-            item, label, instrument, levels = json.loads(key)
-            observed.append(dict(item=item, name=label, instrument=instrument, enchantments=dict(levels), hits=count))
-        result[name] = {'hits': dict(hits), 'variants': observed}
+            item, label, instrument, levels, stew = json.loads(key)
+            observed.append(dict(item=item, name=label, instrument=instrument, enchantments=dict(levels),
+                                 stew=stew, hits=count))
+        result[name] = {'hits': dict(hits), 'identities': dict(identities), 'variants': observed}
     return result
 
 
 def compare_variants(case, page, draws):
-    comparisons = {}
-    observed = {
-        (row['item'], row['instrument'], tuple(sorted(row['enchantments'].items())))
-        for row in draws['variants'] if row['instrument'] or row['enchantments']
-    }
-    displayed = set()
+    variant_items = {row['item'] for row in draws['variants']
+                     if row['instrument'] or row['enchantments'] or row['stew']}
+    hits = {tuple(json.loads(key)): count for key, count in draws['identities'].items()}
+    expected = {key for key in hits if key[0] in variant_items}
+    displayed = {}
     for row in page['variants']:
-        if '|COMPONENT_EXACT|' not in row['signature']:
+        if row['item'] not in variant_items:
             continue
-        components = json.loads(row['components'])
-        instrument = components.get('minecraft:instrument')
-        enchantments = components.get('minecraft:enchantments', {}).get('levels')
-        name = row['name']
-        if not instrument and enchantments is None:
-            continue
-        displayed.add((row['item'], instrument or '', tuple(sorted((enchantments or {}).items()))))
-        hits = sum(variant['hits'] for variant in draws['variants']
-                   if variant['item'] == row['item']
-                   and (instrument is None or variant['instrument'] == instrument)
-                   and (enchantments is None or variant['enchantments'] == enchantments and variant['name'] == name))
-        comparisons[row['signature']] = compare_draws(case, f'原版组件签名 {name} {instrument or enchantments}',
-                                                       row['probability'], hits)
-    case.equal('原版实得音色和附魔等级均有对应的数值签名',
-               sorted(observed - displayed), [])
+        components = json.loads(row['components']) if '|COMPONENT_EXACT|' in row['signature'] else {}
+        named = 'minecraft:custom_name' in components or 'minecraft:item_name' in components
+        key = (row['item'], row['name'] if named else '')
+        displayed.setdefault(key, []).append(row)
+    case.equal('目录逐项覆盖真实抽取的命名物品与变体归并结果', sorted(displayed), sorted(expected))
+    comparisons = {}
+    for key in sorted(expected & displayed.keys()):
+        rows = displayed[key]
+        case.equal(f'{key} 只发布一个归并条目', len(rows), 1)
+        if len(rows) == 1:
+            row, = rows
+            case.equal(f'{key} 的归并概率已精确求值', row['probability']['kind'], 'Exact')
+            comparisons[row['signature']] = compare_draws(case, f'{key} 的归并概率', row['probability'], hits[key])
     return comparisons
 
 
@@ -209,10 +215,21 @@ def compare_pages(case, pack, pages, draws):
     weighted, horn, context = child['pools']
     weights = [entry.get('weight', 1) for entry in weighted['entries']]
     non_sword = sum(weight for weight, entry in zip(weights, weighted['entries']) if entry['type'] == 'minecraft:empty')
-    count = horn['entries'][0]['functions'][-1]['count']
-    zero_horn = 1 / (count['max'] - count['min'] + 1)
+    horn_weights = [entry.get('weight', 1) for entry in horn['entries']]
+    zero_chance = []
+    for entry in horn['entries']:
+        count_function = next((function for function in entry.get('functions', [])
+                               if function['function'] == 'minecraft:set_count'), None)
+        count = count_function['count'] if count_function else None
+        if isinstance(count, (int, float)):
+            zero_chance.append(float(count == 0))
+        elif count and count['type'] == 'minecraft:uniform' and count['min'] <= 0 <= count['max']:
+            zero_chance.append(1 / (count['max'] - count['min'] + 1))
+        else:
+            zero_chance.append(0)
+    horn_empty_mass = sum(weight * chance for weight, chance in zip(horn_weights, zero_chance)) / sum(horn_weights)
     context_chance = context['conditions'][0]['chance']
-    empty_mass = (non_sword / sum(weights)) * zero_horn
+    empty_mass = (non_sword / sum(weights)) * horn_empty_mass
     gates = [pool['conditions'][0]['chance'] for pool in parent['pools']]
     local_nonempty = 1 - empty_mass * (1 - context_chance)
     entry_expected = 1 - (1 - gates[0] * local_nonempty) * (1 - gates[1] * local_nonempty)
@@ -277,6 +294,23 @@ def cache_logs(case, phase, *, tables=()):
     path = case.runtime.directory / f'observation-{phase}-server.json'
     write_json(path, rows)
     return rows
+
+
+def enable_observation_diagnostics(runtime):
+    launch_dir = runtime.directory / 'launch'
+    path = launch_dir / 'serverLog4j2.xml'
+    source = path if path.is_file() else launch_dir / 'clientLog4j2.xml'
+    configuration = ET.parse(source)
+    loggers = configuration.find('Loggers')
+    if loggers is None:
+        raise RuntimeError(f'未找到 Log4j Loggers 节点：{source}')
+    logger = loggers.find("Logger[@name='unsuspiciousblock']")
+    if logger is None:
+        logger = ET.SubElement(loggers, 'Logger', name='unsuspiciousblock')
+    logger.set('level', 'DEBUG')
+    configuration.write(path, encoding='utf-8', xml_declaration=True)
+    if source != path:
+        runtime.launch['server'].insert(0, f'-Dlog4j2.configurationFile={path.resolve()}')
 
 
 def observation_counter(logs, counter):
@@ -363,6 +397,7 @@ def main(argv=None):
                       *(['--offline'] if args.offline else [])], runtime.directory / 'fixture-build.log')
         mods = (*args.mod, fixture / 'build/libs/loot-injection-fixture.jar')
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=mods, offline=args.offline)
+        enable_observation_diagnostics(runtime)
         pack = install(runtime.directory / 'server/world')
         tracking = runtime.directory / 'server/world/serverconfig/unsuspiciousblock-loot-tracking.json'
         settings = json.loads(tracking.read_text(encoding='utf-8')) if tracking.exists() else {'schema_version': 1}

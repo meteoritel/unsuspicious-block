@@ -664,7 +664,7 @@ public class JournalViewModel {
             return true;
         }
         if (this.currentSearch.mode() == JournalSearchQuery.Mode.ITEM_NAME) {
-            var progress = ArchaeologyJournalClientState.projectProgress(view.id(), state.getTable(view.id()));
+            var progress = ArchaeologyJournalClientState.projectProgress(state.getTable(view.id()));
             if (progress == null) return false;
             return directItemsByTable.getOrDefault(view.id(), List.of()).stream()
                     .filter(item -> ArchaeologyJournalClientState.isSearchableItem(item, progress))
@@ -791,7 +791,7 @@ public class JournalViewModel {
                                               @Nullable LootInvocationCatalog.Descriptor descriptor,
                                               @Nullable CatalogTableDto measurement) {
         ResourceLocation table = definition.id();
-        var progress = ArchaeologyJournalClientState.projectProgress(table, stored);
+        var progress = ArchaeologyJournalClientState.projectProgress(stored);
         Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
         List<ItemGridPanel.GridItem> gridItems = new ArrayList<>();
         Set<ResourceLocation> luckAffectedChildren = new HashSet<>();
@@ -849,7 +849,7 @@ public class JournalViewModel {
     private List<ItemStack> childPreview(ResourceLocation table) {
         var stored = state.getTable(table);
         if (stored == null) return List.of();
-        var progress = ArchaeologyJournalClientState.projectProgress(table, stored);
+        var progress = ArchaeologyJournalClientState.projectProgress(stored);
         List<ItemStack> preview = new ArrayList<>(CHILD_PREVIEW_SIZE);
         List<ItemDefinition> definitions = subtreeItems(table);
         for (ItemDefinition item : definitions) {

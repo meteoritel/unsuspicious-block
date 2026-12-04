@@ -124,7 +124,8 @@ public final class ArchaeologyLootRuntimeTracker {
         }
         LootResultSignature signature = pendingEntry == null ? resolveSignature(tableId, stack)
                 : LootResultMatcher.resolve(stack, toSignatures(pendingEntry.expectedLoot()),
-                        ArchaeologyJournalServerCatalog::previewSignature);
+                        ArchaeologyJournalServerCatalog::previewSignature,
+                        ArchaeologyJournalServerCatalog.signatureExclusions());
         if (signature == null) {
             return pendingEntry;
         }
@@ -233,7 +234,8 @@ public final class ArchaeologyLootRuntimeTracker {
         for (ItemDefinition item : table.items()) {
             candidates.add(item.signature());
         }
-        return LootResultMatcher.resolve(stack, candidates, ArchaeologyJournalServerCatalog::previewSignature);
+        return LootResultMatcher.resolve(stack, candidates, ArchaeologyJournalServerCatalog::previewSignature,
+                        ArchaeologyJournalServerCatalog.signatureExclusions());
     }
 
     // 获取容器物品匹配候选；目录签名优先，容器现状的普通签名用于补充运行时注入物品
@@ -251,7 +253,8 @@ public final class ArchaeologyLootRuntimeTracker {
         for (int slot = 0; slot < container.getContainerSize(); slot++) {
             ItemStack stack = container.getItem(slot);
             if (!stack.isEmpty() && catalogCandidates.stream()
-                    .noneMatch(candidate -> LootResultMatcher.matches(stack, candidate, ArchaeologyJournalServerCatalog::previewSignature))) {
+                    .noneMatch(candidate -> LootResultMatcher.matches(stack, candidate, ArchaeologyJournalServerCatalog::previewSignature,
+                       ArchaeologyJournalServerCatalog.signatureExclusions()))) {
                 candidates.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(stack.getItem())));
             }
         }
