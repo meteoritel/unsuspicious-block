@@ -36,7 +36,7 @@ import static com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSou
 
 /** 为当代目录签发可跨重启复用的表内容身份，并隔离无法完整指纹化的表。 */
 public final class LootMeasurementIdentity {
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v57";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v58";
 
     private final LootTableSourceSnapshot sources;
     private final LootTableReferenceGraph graph;

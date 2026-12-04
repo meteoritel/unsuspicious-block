@@ -55,7 +55,7 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
             case CONDITION, ENVIRONMENT -> true;
             case REMOVAL -> all;
             case NONE -> reason == UnknownReason.WORLD_FACT || reason == UnknownReason.BOUNDED_TRIGGER
-                    || reason == UnknownReason.UNSUPPORTED_EXECUTION;
+                    || reason == UnknownReason.UNSUPPORTED_EXECUTION || reason == UnknownReason.BUDGET_EXHAUSTED;
         };
     }
 

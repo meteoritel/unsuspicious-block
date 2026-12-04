@@ -33,6 +33,7 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCon
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -91,17 +92,23 @@ public final class DeclaredInjectionExpansion {
             if (!topology.retains(id)) return;
             var budget = budgets.get(id);
             List<ExpandedContribution> contributions = new ArrayList<>();
+            Set<PathSource> pathSources = new HashSet<>();
             for (DeclaredLootInjection rule : declarations.getOrDefault(id, List.of())) {
-                if (!budget.spend(Stage.VISIT, 1) || !budget.spend(Stage.COPY, rule.conditions().size())
-                        || !budget.spend(Stage.OUTPUT, 2)) break;
-                contributions.add(expandDeclaration(id, rule, ops));
+                if (!budget.spend(Stage.VISIT, 1)) break;
+                String source = CatalogTopology.modifierSource(rule.source());
+                var route = new PathSource(rule.signature(), null, source, rule.source(), rule.countsForCompletion());
+                long copies = rule.conditions().size() + (rule.chance() < 1.0F ? 1L : 0L);
+                if (!keepPath(pathSources, route, budget, copies, 2)) continue;
+                contributions.add(expandDeclaration(id, rule, source, ops));
             }
             List<InjectionEdge> outgoing = bySource.getOrDefault(id, List.of());
             List<ChildEntrance> allEntrances = new ArrayList<>(entrances.get(id));
+            Set<EntranceSource> entranceSources = new HashSet<>();
             ProjectionCoverage coverage = raw.projectionCoverage();
             for (InjectionEdge edge : outgoing) {
                 ResourceLocation target = edge.target();
                 if (target.equals(id)) continue;
+                if (!budget.spend(Stage.VISIT, 1)) break;
                 TableDefinition child = tables.get(target);
                 if (child != null) {
                     coverage = coverage.merge(child.projectionCoverage());
@@ -110,10 +117,10 @@ public final class DeclaredInjectionExpansion {
                 } else if (!excluded.contains(target)) {
                     coverage = coverage.merge(new ProjectionCoverage(Set.of(Gap.MISSING_REFERENCE)));
                 }
-                if (child != null && budget.spend(Stage.VISIT, 1)) {
+                if (child != null) {
                     var contribution = expandChild(child, edge, topology.retains(target),
-                            entrances.get(target), allEntrances, budget);
-                    contributions.add(contribution);
+                            entrances.get(target), allEntrances, entranceSources, pathSources, budget);
+                    if (contribution != null) contributions.add(contribution);
                 }
             }
             List<ItemDefinition> items = merge(raw, contributions);
@@ -136,8 +143,7 @@ public final class DeclaredInjectionExpansion {
     }
 
     private static ExpandedContribution expandDeclaration(ResourceLocation id, DeclaredLootInjection rule,
-                                                           DynamicOps<JsonElement> ops) {
-        String source = CatalogTopology.modifierSource(rule.source());
+            @Nullable String source, DynamicOps<JsonElement> ops) {
         List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
         if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
                 LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
@@ -152,19 +158,25 @@ public final class DeclaredInjectionExpansion {
         return new ExpandedContribution(id, rule.source(), rule.mode(), null, List.of(item), conditions);
     }
 
-    private static ExpandedContribution expandChild(TableDefinition target, InjectionEdge edge, boolean retained,
-            List<ChildEntrance> childEntrances, List<ChildEntrance> retainedEntrances, ProjectionBudget.Table budget) {
+    private static @Nullable ExpandedContribution expandChild(TableDefinition target, InjectionEdge edge,
+            boolean retained, List<ChildEntrance> childEntrances, List<ChildEntrance> retainedEntrances,
+            Set<EntranceSource> entranceSources, Set<PathSource> pathSources, ProjectionBudget.Table budget) {
         ResourceLocation child = target.id();
         List<LootConditionInfo> conditions = edge.conditions();
         String source = CatalogTopology.modifierSource(edge.owner());
+        boolean keptEntrance = false;
         if (retained) {
-            if (budget.spend(Stage.COPY, conditions.size()) && budget.spend(Stage.OUTPUT, 1)) {
+            var route = new EntranceSource(child, edge.owner());
+            keptEntrance = keepPath(entranceSources, route, budget, conditions.size(), 1);
+            if (keptEntrance) {
                 retainedEntrances.add(new ChildEntrance(child, conditions, LuckGate.NONE, false, source));
             }
         } else {
             for (ChildEntrance entry : childEntrances) {
-                if (!budget.spend(Stage.COPY, (long) conditions.size() + entry.conditions().size())
-                        || !budget.spend(Stage.OUTPUT, 1)) break;
+                if (!budget.spend(Stage.VISIT, 1)) break;
+                var route = new EntranceSource(entry.id(), edge.owner());
+                long copies = (long) conditions.size() + entry.conditions().size();
+                if (!keepPath(entranceSources, route, budget, copies, 1)) continue;
                 retainedEntrances.add(new ChildEntrance(entry.id(),
                         CatalogProjection.mergeConditions(conditions, entry.conditions()),
                         entry.luck(), entry.luckAffected(), source));
@@ -172,25 +184,47 @@ public final class DeclaredInjectionExpansion {
         }
         List<ItemDefinition> items = new ArrayList<>();
         for (ItemDefinition item : target.items()) {
-            if (!budget.spend(Stage.VISIT, 1) || !budget.spend(Stage.OUTPUT, 1)) break;
+            if (!budget.spend(Stage.VISIT, 1)) break;
+            if (item.acquisitionPaths().isEmpty()) {
+                if (!budget.spend(Stage.OUTPUT, 1)) break;
+                items.add(withPaths(item, List.of()));
+                continue;
+            }
             List<LootAcquisitionPath> paths = new ArrayList<>();
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
+                if (!budget.spend(Stage.VISIT, 1)) break;
+                ResourceLocation childSource = retained ? child : path.sourceChildTable();
+                String inlineSource = childSource != null ? null : source != null ? source : path.inlineSource();
+                var route = new PathSource(item.signature(), childSource, inlineSource, edge.owner(),
+                        path.countsForCompletion());
                 long copies = (long) conditions.size() + path.inheritedConditions().size()
                         + path.entryConditions().size() + path.luckRequirements().size() + path.functions().size();
-                if (!budget.spend(Stage.COPY, copies) || !budget.spend(Stage.OUTPUT, 1)) break;
-                paths.add(new LootAcquisitionPath(retained ? child : path.sourceChildTable(),
-                        path.sourceItemTag(), path.entryConditions(),
+                if (!keepPath(pathSources, route, budget, copies, paths.isEmpty() ? 2 : 1)) continue;
+                paths.add(new LootAcquisitionPath(childSource, path.sourceItemTag(), path.entryConditions(),
                         CatalogProjection.mergeConditions(conditions, path.inheritedConditions()),
                         path.functionUncertainty(), path.luckAffected(), path.luckGate(),
-                        path.luckRequirements(), path.functions(),
-                        retained || path.sourceChildTable() != null ? null
-                                : source != null ? source : path.inlineSource(), path.countsForCompletion(), source));
+                        path.luckRequirements(), path.functions(), inlineSource, path.countsForCompletion(), source));
             }
-            if (!paths.isEmpty() || item.acquisitionPaths().isEmpty()) items.add(withPaths(item, paths));
+            if (!paths.isEmpty()) items.add(withPaths(item, paths));
         }
+        if (items.isEmpty() && !keptEntrance) return null;
         return new ExpandedContribution(edge.source(), edge.owner(), edge.mode(),
                 retained ? child : null, items, conditions);
     }
+
+    // 首条路径保留来源和完成资格，同一来源的后续说明使用额外路径额度。
+    private static <T> boolean keepPath(Set<T> sources, T route, ProjectionBudget.Table budget,
+                                        long copies, long outputs) {
+        if (sources.contains(route) && !budget.spendExtraPath(1 + copies)) return false;
+        if (!budget.spend(Stage.COPY, copies) || !budget.spend(Stage.OUTPUT, outputs)) return false;
+        sources.add(route);
+        return true;
+    }
+
+    private record PathSource(LootResultSignature signature, @Nullable ResourceLocation child,
+                              @Nullable String inlineSource, String owner, boolean countsForCompletion) {}
+
+    private record EntranceSource(ResourceLocation child, String owner) {}
 
     private static List<ItemDefinition> merge(TableDefinition table, List<ExpandedContribution> contributions) {
         Map<LootResultSignature, ItemDefinition> items = new LinkedHashMap<>();

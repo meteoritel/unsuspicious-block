@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -162,8 +161,7 @@ final class LootListProjection {
         }
 
         private static boolean needsSample(Probability.Evidence evidence) {
-            return evidence instanceof Probability.Unknown
-                    || evidence instanceof Probability.Interval interval && interval.reason() == UnknownReason.BUDGET_EXHAUSTED;
+            return evidence instanceof Probability.Unknown;
         }
     }
 

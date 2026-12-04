@@ -66,7 +66,13 @@ public final class ProjectionBudget {
 
         private Table() {}
 
-        /** 申请将要访问、复制或物化的工作量。 */
+        /**
+         * 申请关键工作额度。超额时记录该阶段的覆盖缺口，并停止当前表的后续关键工作。
+         *
+         * @param stage 即将执行的投影阶段
+         * @param units 非负工作量
+         * @return 当前表尚未停止且每表和整代额度都足以支付时返回 {@code true}
+         */
         public boolean spend(Stage stage, long units) {
             if (stopped) return false;
             if (units > work) gaps.add(stage.tableGap);
@@ -80,7 +86,12 @@ public final class ProjectionBudget {
             return true;
         }
 
-        /** 第一条来源路径由关键工作计费，额外路径另受说明额度约束。 */
+        /**
+         * 申请额外来源路径的说明额度。超额时记录路径缺口，仍允许当前表继续处理候选。
+         *
+         * @param units 非负路径工作量
+         * @return 每表和整代路径额度都足以支付时返回 {@code true}
+         */
         public boolean spendExtraPath(long units) {
             if (units > paths) gaps.add(Gap.TABLE_PATH_BUDGET);
             if (units > pathsRemaining) gaps.add(Gap.GENERATION_PATH_BUDGET);

@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable.ReferenceSite;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
@@ -10,7 +11,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -116,8 +116,8 @@ public final class ArchaeologyJournalCatalog {
             var children = topology.view(tableId).children();
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
                     projection.items(), EvaluationStatus.PENDING, children,
-                    children.stream().map(ChildTableProbability::pending).toList(), projection.coverage(), false, Map.of(),
-                    resources.rules().notices(tableId)));
+                    children.stream().map(ChildTableProbability::pending).toList(), projection.coverage(),
+                    resources.rules().hasOpenOutputs(tableId), Map.of(), resources.rules().notices(tableId)));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
         tables.keySet().forEach(id -> declarations.put(id, resources.rules().items(id, signatureExclusions)));
@@ -157,7 +157,7 @@ public final class ArchaeologyJournalCatalog {
                 Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents, Map.copyOf(foldedItems));
     }
 
-    // 生效调用图保留部分编码省略的调用，可在有路径预算的投影开始前传播输入缺口。
+    // 保留实际发出的调用位点，让入口短路与权重筛选同样约束覆盖传播。
     private static Map<ResourceLocation, ProjectionCoverage> nativeCoverage(LootTableReferenceGraph graph,
             LootTableSourceSnapshot sources, LootTableCompiler.Batch batch, Set<ResourceLocation> excluded,
             Set<ResourceLocation> cycles) {
@@ -170,9 +170,9 @@ public final class ArchaeologyJournalCatalog {
             if (sources.hasPartialEncoding(id)) local.add(Gap.PARTIAL_ENCODING);
             if (table.opaqueEntries()) local.add(Gap.OPAQUE_ENTRY);
             if (sources.shape(id).depthLimited()) local.add(Gap.ENTRY_DEPTH);
-            for (LootCallSite edge : graph.directEdges(id)) {
-                if (edge.kind() != LootCallSite.Kind.NATIVE_RAW) continue;
-                ResourceLocation target = edge.target();
+            for (var event : table.events()) {
+                if (!(event instanceof ReferenceSite site)) continue;
+                ResourceLocation target = site.call().target();
                 if (cycles.contains(target)) {
                     local.add(Gap.CYCLIC_REFERENCE);
                 } else if (!excluded.contains(target)) {

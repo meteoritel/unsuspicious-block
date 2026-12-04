@@ -679,6 +679,10 @@ public final class LootConditionHandlers {
      * uniform 两端都是常量时可以完整给出区间；只有一端是常量时另一端写 {@code ?} 并标记有保留。
      */
     private static final class RandomChanceHandler implements LootConditionHandler {
+        private static final String UNIFORM_MIN_REASON = "uniform_min";
+        private static final String UNIFORM_MAX_REASON = "uniform_max";
+        private static final String UNIFORM_RANGE_REASON = "uniform_range";
+
         @Override
         public LootConditionInfo analyze(LootItemCondition condition) {
             if (!(condition instanceof LootItemRandomChanceCondition(NumberProvider provider))) return null;
@@ -701,7 +705,7 @@ public final class LootConditionHandlers {
                         var fact = new ConditionSemantics.UniformChance(first, last);
                         return withDeclaredChance(info, first, Math.max(first, last)).withSemantics(fact);
                     }
-                    String reason = first == null ? "uniform_min" : last == null ? "uniform_max" : "uniform_range";
+                    String reason = first == null ? UNIFORM_MIN_REASON : last == null ? UNIFORM_MAX_REASON : UNIFORM_RANGE_REASON;
                     return partial(info.withSemantics(new ConditionSemantics.Unknown(reason)));
                 }
             }

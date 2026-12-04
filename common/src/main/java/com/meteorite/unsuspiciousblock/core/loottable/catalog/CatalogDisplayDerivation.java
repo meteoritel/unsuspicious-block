@@ -82,8 +82,11 @@ public final class CatalogDisplayDerivation {
 
         Map<String, Probability> groups = new LinkedHashMap<>();
         raw.sourceGroups().keySet().forEach(source -> groups.put(source, display(reading.groups().get(source), List.of())));
+        boolean possibleUnlisted = reading.possibleUnlisted()
+                || status == EvaluationStatus.PENDING && raw.possibleUnlisted();
         return new TableDefinition(raw.id(), raw.displayName(), raw.type(), items,
-                status, raw.childTables(), childProbabilities, raw.projectionCoverage(), reading.possibleUnlisted(), groups, raw.modifierNotices());
+                status, raw.childTables(), childProbabilities, raw.projectionCoverage(), possibleUnlisted, groups,
+                raw.modifierNotices());
     }
 
     private static Probability display(Probability.Evidence evidence, List<PathHint> hints) {

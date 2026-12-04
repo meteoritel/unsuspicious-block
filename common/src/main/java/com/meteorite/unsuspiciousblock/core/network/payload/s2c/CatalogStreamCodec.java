@@ -207,7 +207,12 @@ final class CatalogStreamCodec {
             int pathCount = readCount(buf);
             List<LootAcquisitionPath> paths = new ArrayList<>(pathCount);
             for (int k = 0; k < pathCount; k++) {
-                paths.add(readPath(buf));
+                LootAcquisitionPath path = readPath(buf);
+                paths.add(path);
+                if (!gaps.contains(ProjectionCoverage.Gap.PATH_DESCRIPTION_TRUNCATED)
+                        && path.functions().stream().anyMatch(CatalogStreamCodec::truncatedFunction)) {
+                    gaps.add(ProjectionCoverage.Gap.PATH_DESCRIPTION_TRUNCATED);
+                }
             }
             Set<LootOriginKind> origins = readOrigins(buf);
             items.add(new ItemEntry(itemId, itemName, tooltipHint, probability,
@@ -570,6 +575,11 @@ final class CatalogStreamCodec {
             }
             writeFunction(buf, info, 0);
         }
+    }
+
+    private static boolean truncatedFunction(LootFunctionInfo info) {
+        return info.metadata().containsKey(LootFunctionInfo.METADATA_TRUNCATED)
+                || info.children().stream().anyMatch(CatalogStreamCodec::truncatedFunction);
     }
 
     private static List<LootFunctionInfo> readFunctionList(RegistryFriendlyByteBuf buf) {

@@ -459,6 +459,12 @@ public final class LootRuleSet {
         }
     }
 
+    /** 生效修改器在当前表可能产生未枚举的运行时产物。 */
+    public boolean hasOpenOutputs(ResourceLocation table) {
+        return forTable(table).stream().flatMap(rule -> rule.paths().stream())
+                .anyMatch(path -> path.operation().openOutputs() && applies(path, table));
+    }
+
     /** 从命中表的非常规或外部介入路径生成表级说明；完全精确且无世界依赖的常规规则不触发顶栏警示。 */
     public ModifierNotice.Summary notices(ResourceLocation table) {
         Map<NoticeKey, ModifierNotice> matches = new LinkedHashMap<>();

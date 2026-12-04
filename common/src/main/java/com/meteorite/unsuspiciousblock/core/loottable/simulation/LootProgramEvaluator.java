@@ -837,8 +837,9 @@ final class LootProgramEvaluator {
         private Probability.Evidence evidence(Event event, boolean all) {
             var actual = values.get(event);
             var evidence = actual.evidence(all);
-            boolean provedInterval = evidence instanceof Probability.Interval
-                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT
+            boolean provedInterval = evidence instanceof Probability.Interval interval
+                    && (interval.reason() == UnknownReason.BUDGET_EXHAUSTED
+                    || actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT
                     || actual.lower() > 0 && actual.proof() != IntervalProof.REMOVAL);
             if (evidence instanceof Probability.Exact || provedInterval || restored.isEmpty() || event.persistent()) {
                 return evidence;

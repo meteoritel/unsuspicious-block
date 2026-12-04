@@ -150,8 +150,12 @@ public final class ScenarioPanel implements UiInputContainer {
         boolean ready = status == Status.CACHED;
         boolean showModifierAction = ready && (!modifiers.isEmpty() || !structure.options().controls().mods().isEmpty());
         var result = presentation.measurement();
-        var projectionCoverage = (result == null ? structure : result).projectionCoverage();
+        var current = result == null ? structure : result;
+        var projectionCoverage = current.projectionCoverage();
         List<Component> projectionHints = new ArrayList<>();
+        if (!ready && current.possibleUnlisted()) {
+            projectionHints.add(text("projection.runtime_outputs").copy().withStyle(TooltipBuilder.HINT));
+        }
         if (!projectionCoverage.pathsComplete()) {
             String label = projectionCoverage.candidatesComplete() ? "paths" : "candidates";
             projectionHints.add(text("projection." + label).copy().withStyle(TooltipBuilder.HINT));
