@@ -74,9 +74,9 @@ public final class ArchaeologyJournalCatalog {
 
         Set<ResourceLocation> initialClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
         List<Set<ResourceLocation>> nativeCycleComponents = referenceGraph.nativeCyclesIn(initialClosure);
-        for (Set<ResourceLocation> component : nativeCycleComponents) {
-            excluded.addAll(component);
-        }
+        Set<ResourceLocation> cycleTables = new LinkedHashSet<>();
+        nativeCycleComponents.forEach(cycleTables::addAll);
+        excluded.addAll(cycleTables);
         Set<ResourceLocation> validClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
 
         // 编译每张表的上下文无关语义，再由投影器沿 JSON 引用把它们链接成静态投影；
