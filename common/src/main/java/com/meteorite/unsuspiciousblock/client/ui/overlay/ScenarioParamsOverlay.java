@@ -79,10 +79,11 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     private final UiListView<ResourceLocation> enchantments;
     private UiRect bounds = new UiRect(0, 0, 1, 1);
     private @Nullable Component error;
+    private boolean discardOnClose;
 
     public ScenarioParamsOverlay(JournalOverlays owner, ResourceLocation table, List<String> conditions,
                                  SimulationOptions options, ScenarioParams current) {
-        this(owner, options, JournalClientConnection.scenario().draft(table, conditions, current));
+        this(owner, options, JournalClientConnection.scenario().editorDraft(table, conditions, current));
     }
 
     public ScenarioParamsOverlay(JournalOverlays owner, SimulationOptions options, ScenarioSession.Draft draft) {
@@ -140,7 +141,11 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         confirmationRow.add(calculate, UiLinearLayout.Child.remain());
         confirmationRow.add(button(font, text("params.apply_only"), () -> submitDraft(session::applyDraft)),
                 UiLinearLayout.Child.remain());
-        confirmationRow.add(button(font, Component.translatable("gui.cancel"), owner::close),
+        confirmationRow.add(button(font, Component.translatable("gui.cancel"), () -> {
+            session.discardDraft(baseDraft);
+            discardOnClose = true;
+            owner.close();
+        }),
                 UiLinearLayout.Child.remain());
         children.add(luck);
         children.add(tools);
@@ -188,21 +193,32 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         }
     }
 
-    private void submitDraft(Function<ScenarioSession.Draft, ScenarioSession.CommitResult> submit) {
+    private @Nullable ScenarioSession.Draft currentDraft() {
         Double value = parseLuck(luckText.value());
         ToolOption tool = tools.selectedItem();
-        if (value == null || tool == null) {
+        return value == null || tool == null ? null
+                : baseDraft.withChoices(conditions, new ScenarioParams(value.floatValue(), tool.id(), levels));
+    }
+
+    private void submitDraft(Function<ScenarioSession.Draft, ScenarioSession.CommitResult> submit) {
+        var draft = currentDraft();
+        if (draft == null) {
             error = text("luck_invalid");
             return;
         }
-        ScenarioParams params = new ScenarioParams(value.floatValue(), tool.id(), levels);
-        var draft = baseDraft.withChoices(conditions, params);
         var result = submit.apply(draft);
         if (!result.applied()) {
             error = result.error();
             return;
         }
+        discardOnClose = true;
         owner.close();
+    }
+
+    @Override
+    public void closed() {
+        var draft = currentDraft();
+        if (!discardOnClose && draft != null && !draft.input().equals(baseDraft.input())) session.preserveDraft(draft);
     }
 
     @Override

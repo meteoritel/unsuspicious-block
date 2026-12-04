@@ -4,7 +4,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonParseException;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalUiPreferencesStore;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
@@ -16,12 +19,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 按存档与玩家保存每表结构化选择（已勾选条件集 + 装备与幸运参数）；恢复时由当前目录再次校验。 */
+/** 按存档、玩家与调用地址保存场景选择，由当代描述重新校验。 */
 public final class SimulationPreferenceStore {
     private SimulationPreferenceStore() {
     }
 
-    /** 同一张表的当前条件勾选集合与参数。 */
+    /** 一次调用的当前条件、环境及参数。 */
     public record Selection(List<String> conditions, List<String> disabledMods, ScenarioParams params,
                             Environment environment) {
         public Selection {
@@ -35,14 +38,32 @@ public final class SimulationPreferenceStore {
         }
     }
 
-    /** 读取已保存的单表选择；不存在或格式损坏时返回 {@code null}。 */
-    public static @Nullable Selection get(ResourceLocation table) {
-        return get(table, false);
+    /** 读取指定地址保存的选择。 */
+    public static @Nullable Selection get(LootInvocationAddress address) {
+        return parseSelection(JournalUiPreferencesStore.getSimulationPreference(addressKey(address)), false);
     }
 
-    /** 读取已保存的单表选择；旧版缺失环境口径且未勾选条件时按表默认口径迁移。 */
-    public static @Nullable Selection get(ResourceLocation table, boolean hasNaturalEnvironment) {
-        String json = JournalUiPreferencesStore.getSimulationPreference(table.toString());
+    /** 旧表级数据只由默认入口消费一次。 */
+    public static @Nullable Selection takeLegacy(ResourceLocation table, boolean hasNaturalEnvironment) {
+        return parseSelection(JournalUiPreferencesStore.takeSimulationPreference(table.toString()), hasNaturalEnvironment);
+    }
+
+    /** 恢复调用地址下单独保存的编辑草稿。 */
+    public static @Nullable Selection getDraft(LootInvocationAddress address) {
+        return parseSelection(JournalUiPreferencesStore.getSimulationPreference(draftKey(address)), false);
+    }
+
+    /** 已应用或取消的编辑草稿从当前地址移除。 */
+    public static void discardDraft(LootInvocationAddress address) {
+        JournalUiPreferencesStore.takeSimulationPreference(draftKey(address));
+    }
+
+    /** 保存一份通过当前调用约束的未提交编辑。 */
+    public static void putDraft(LootInvocationAddress address, Selection selection) {
+        put(draftKey(address), selection);
+    }
+
+    private static @Nullable Selection parseSelection(@Nullable String json, boolean hasNaturalEnvironment) {
         if (json == null) {
             return null;
         }
@@ -72,8 +93,12 @@ public final class SimulationPreferenceStore {
         }
     }
 
-    /** 保存单表当前条件勾选集合与参数。 */
-    public static void put(ResourceLocation table, Selection selection) {
+    /** 保存当前调用地址的条件、环境及参数。 */
+    public static void put(LootInvocationAddress address, Selection selection) {
+        put(addressKey(address), selection);
+    }
+
+    private static void put(String key, Selection selection) {
         JsonObject object = new JsonObject();
         object.add("conditions", writeStrings(selection.conditions()));
         object.add("disabled_mods", writeStrings(selection.disabledMods()));
@@ -83,7 +108,52 @@ public final class SimulationPreferenceStore {
         JsonObject levels = new JsonObject();
         selection.params().toolEnchantments().forEach((id, value) -> levels.addProperty(id.toString(), value));
         object.add("enchantments", levels);
-        JournalUiPreferencesStore.setSimulationPreference(table.toString(), object.toString());
+        JournalUiPreferencesStore.setSimulationPreference(key, object.toString());
+    }
+
+    private static String addressKey(LootInvocationAddress address) {
+        return "call/" + encodeAddress(address);
+    }
+
+    private static String draftKey(LootInvocationAddress address) {
+        return "draft/" + encodeAddress(address);
+    }
+
+    /** 持久化连续调用边，重开时按服务端当代目录重新签发。 */
+    public static String encodeAddress(LootInvocationAddress address) {
+        JsonArray encoded = new JsonArray();
+        encoded.add(address.kind().name());
+        encoded.add(address.entryId().toString());
+        encoded.add(address.rootTable().toString());
+        for (LootCallSite call : address.path()) {
+            JsonArray edge = new JsonArray();
+            edge.add(call.source().toString());
+            edge.add(call.target().toString());
+            edge.add(call.position());
+            edge.add(call.kind().name());
+            encoded.add(edge);
+        }
+        return encoded.toString();
+    }
+
+    /** 读取本地保存地址；调用引用由服务端重新签发。 */
+    public static @Nullable LootInvocationAddress decodeAddress(String value) {
+        if (value.isEmpty()) return null;
+        try {
+            var address = JsonParser.parseString(value).getAsJsonArray();
+            List<LootCallSite> path = new ArrayList<>();
+            for (int index = 3; index < address.size(); index++) {
+                var edge = address.get(index).getAsJsonArray();
+                path.add(new LootCallSite(ResourceLocation.parse(edge.get(0).getAsString()),
+                        ResourceLocation.parse(edge.get(1).getAsString()), edge.get(2).getAsString(),
+                        LootCallSite.Kind.valueOf(edge.get(3).getAsString())));
+            }
+            return new LootInvocationAddress(LootInvocationAddress.Kind.valueOf(address.get(0).getAsString()),
+                    ResourceLocation.parse(address.get(1).getAsString()),
+                    ResourceLocation.parse(address.get(2).getAsString()), path);
+        } catch (IllegalArgumentException | IllegalStateException | IndexOutOfBoundsException | JsonParseException exception) {
+            return null;
+        }
     }
 
     private static List<String> readStrings(JsonObject object, String key) {

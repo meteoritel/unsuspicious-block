@@ -22,7 +22,12 @@ import com.meteorite.meteosuikit.api.render.UiLayers;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextScroll;
-import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.meteorite.unsuspiciousblock.client.ui.overlay.LootInvocationOverlay;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.ChildTableEntry;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.journal.JournalReadingState;
 import com.meteorite.unsuspiciousblock.client.ui.journal.catalog.CatalogPanel;
@@ -81,6 +86,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private static final int MINIMUM_CANVAS_WIDTH = 412;
     private static final int MINIMUM_CANVAS_HEIGHT = 256;
     private static final int NAVIGATION_HISTORY_CAPACITY = 64;
+    private static final int INVOCATION_OFFSET_Y = -14;
+    private static final int INVOCATION_HEIGHT = 14;
 
     @Override
     protected int minimumUiWidth() {
@@ -103,6 +110,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private CatalogPanel catalogPanel;
     private boolean arrangedCatalogHome;
     private RightPageContainer rightPage;
+    private final UiControl invocationControl = new UiControl();
     /**
      * 模态浮层：打开期间接管全部输入，是本页面唯一的浮层来源。
      */
@@ -129,7 +137,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             new UiNavigationHistory<>(NAVIGATION_HISTORY_CAPACITY);
     private long backRevision;
 
-    private record NavigationKey(@Nullable RowLocation row, List<String> conditions, boolean home,
+    private record NavigationKey(@Nullable RowLocation row, @Nullable LootInvocationAddress invocation, boolean home,
                                  @Nullable ResourceLocation category, RightPageContainer.Tab tab,
                                  boolean logDetail, @Nullable UUID logEntryId,
                                  @Nullable GroupKey activeItemGroup) {
@@ -147,7 +155,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     private static NavigationKey navigationKey(UiStateSnapshot state) {
         RightPageContainer.ReadingState reading = state.rightPage();
-        return new NavigationKey(state.row(), state.conditions(), state.home(), state.category(), reading.tab(),
+        return new NavigationKey(state.row(), state.invocation(), state.home(), state.category(), reading.tab(),
                 reading.logDetail(), reading.logEntryId(), reading.activeItemGroup());
     }
 
@@ -240,11 +248,11 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     @Override
     public void removed() {
-        JournalClientConnection.scenario().viewTable(null);
+        JournalClientConnection.scenario().viewInvocation(null, null);
         resumeState = captureUiState();
         resumeStateEpoch = JournalClientConnection.epoch();
         JournalUiPreferencesStore.rememberReadingState(pendingReading != null ? pendingReading
-                : new JournalReadingState(resumeState.table(), resumeState.rightPage()));
+                : new JournalReadingState(resumeState.table(), resumeState.invocation(), resumeState.rightPage()));
         this.overlays.close();
         this.confirmations.clear();
         SimulationPreferenceStore.flush();
@@ -282,8 +290,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
     @Override
     protected void prepareUi() {
         if (rightPage == null) return;
-        ResourceLocation navigationTarget = rightPage.consumeNavigationTarget();
-        if (navigationTarget != null) navigateToChildTable(navigationTarget);
+        var navigationTarget = rightPage.consumeNavigationTarget();
+        if (navigationTarget != null) chooseChildInvocation(navigationTarget);
         refreshAndSync();
         rightPage.prepareUi();
         overlays.prepare(font);
@@ -433,17 +441,14 @@ public class ArchaeologyJournalScreen extends UiScreen {
             int row = viewModel.findRow(snapshot.row());
             if (row < 0) row = viewModel.findNavigationRow(snapshot.table());
             if (row >= 0) viewModel.setSelectedIndex(row);
-            var choice = JournalClientConnection.scenario().selection(snapshot.table());
-            if (choice != null) {
-                JournalClientConnection.scenario().select(snapshot.table(), snapshot.conditions(), choice.params());
-            }
+            viewModel.selectInvocation(snapshot.invocation());
         }
 
         positionWidgets(snapshot.catalogScrollOffset(), true);
         updateItemGridPanel();
         if (snapshot.table() != null && snapshot.rightPage().tab() == RightPageContainer.Tab.LOG
                 && Objects.equals(snapshot.table(), viewModel.selectedTableId())) {
-            pendingReading = new JournalReadingState(snapshot.table(), snapshot.rightPage());
+            pendingReading = new JournalReadingState(snapshot.table(), snapshot.invocation(), snapshot.rightPage());
             pendingReadingEpoch = JournalClientConnection.epoch();
             rightPage.setActiveTab(RightPageContainer.Tab.LOG);
             refreshLogHistory();
@@ -640,6 +645,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 }
                 if (row >= 0) viewModel.setSelectedIndex(row);
                 syncCatalogProjection(true);
+            }
+            if (table.equals(viewModel.selectedTableId())) {
+                if (target.invocation() != null) viewModel.selectInvocation(target.invocation());
                 updateItemGridPanel();
             }
             if (table.equals(viewModel.selectedTableId()) && target.rightPage().tab() == RightPageContainer.Tab.LOG) {
@@ -705,8 +713,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
         public boolean mousePressed(UiInputContext context) {
             boolean consumed = UiInputContainer.super.mousePressed(context);
             if (consumed && context.hits(rightPage)) {
-                ResourceLocation target = rightPage.consumeNavigationTarget();
-                if (target != null) navigateToChildTable(target);
+                var target = rightPage.consumeNavigationTarget();
+                if (target != null) chooseChildInvocation(target);
                 syncButtonState();
             }
             return consumed;
@@ -759,6 +767,14 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
         // 右页 chrome 由容器统一持有，根只注册实际控件。
         this.rightPage.chromeControls().forEach(this::registerWidget);
+
+        invocationControl.setBounds(bookLayout.rightPageX() + JournalLayout.GRID_LEFT_PAD,
+                bookLayout.rightPageY() + INVOCATION_OFFSET_Y,
+                bookLayout.rightPageWidth() - JournalLayout.GRID_LEFT_PAD * 2, INVOCATION_HEIGHT);
+        invocationControl.setLayoutKey("invocation:select");
+        invocationControl.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
+        invocationControl.setFocusable(true);
+        registerWidget(invocationControl);
 
         // 目录工具栏
         boolean categoryHomeMode = this.viewModel.isCategoryHomeMode();
@@ -961,11 +977,24 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private @Nullable JournalViewModel.BuildGridResult displayedGrid;
 
     private void updateItemGridPanel() {
+        ResourceLocation table = viewModel.selectedTableId();
+        var session = JournalClientConnection.scenario();
+        if (table != null && viewModel.isNavigationTargetValid(table)) {
+            var row = viewModel.selectedLocation();
+            var address = viewModel.selectedInvocation();
+            if (address == null && row != null && !row.parentPath().isEmpty()) {
+                session.viewTreeInvocation(row.table(), row.parentPath());
+            } else {
+                session.viewInvocation(table, address);
+            }
+        } else {
+            session.viewInvocation(null, null);
+        }
+        updateInvocationControl();
         JournalViewModel.BuildGridResult result = this.viewModel.buildGridItems();
         if (result == displayedGrid) return;
         displayedGrid = result;
         if (result == null) {
-            JournalClientConnection.scenario().viewTable(null);
             this.rightPage.setTable(null, List.of(), List.of(), Map.of(), List.of(), 0, 0, true);
         } else {
             this.rightPage.setTable(result.tableId(), result.gridItems(), result.childTables(), result.sourceGroups(), result.introItems(),
@@ -979,12 +1008,27 @@ public class ArchaeologyJournalScreen extends UiScreen {
                     }
                 }
             }
-            JournalClientConnection.scenario().viewTable(this.viewModel.isNavigationTargetValid(result.tableId())
-                    ? result.tableId() : null);
+
         }
     }
 
-    private void navigateToChildTable(ResourceLocation tableId) {
+    private void chooseChildInvocation(ChildTableEntry child) {
+        if (child.calls().size() == 1) {
+            navigateToChildTable(child.calls().getFirst());
+            return;
+        }
+        var choices = new ArrayList<LootInvocationOverlay.Choice>();
+        for (int index = 0; index < child.calls().size(); index++) {
+            var call = child.calls().get(index);
+            choices.add(new LootInvocationOverlay.Choice("invocation:child:" + (index + 1),
+                    call, child.callProbabilities().get(call.address())));
+        }
+        overlays.open(new LootInvocationOverlay(overlays, child.displayName(), choices, this::navigateToChildTable));
+    }
+
+    private void navigateToChildTable(LootInvocationRef ref) {
+        if (JournalClientConnection.scenario().rebind(ref.address()) == null) return;
+        ResourceLocation tableId = ref.address().tableId();
         RowLocation target = viewModel.prepareNavigationToChild(tableId);
         if (target == null) return;
         this.catalogToolbar.setCurrentSearch(JournalSearchQuery.EMPTY);
@@ -992,9 +1036,56 @@ public class ArchaeologyJournalScreen extends UiScreen {
         this.catalogToolbar.setSearchExpanded(false);
         this.rebuildWidgets();
         int targetRow = this.viewModel.findRow(target);
-        if (targetRow >= 0) {
-            setSelectedIndex(targetRow);
+        if (targetRow < 0 && viewModel.prepareNavigationTo(tableId)) {
+            rebuildWidgets();
+            targetRow = viewModel.findNavigationRow(tableId);
         }
+        if (targetRow >= 0) {
+            viewModel.setSelectedIndex(targetRow);
+            selectInvocation(ref);
+            catalogPanel.ensureIndexVisibleSmoothly(targetRow);
+        }
+    }
+
+    private void selectInvocation(LootInvocationRef ref) {
+        if (JournalClientConnection.scenario().rebind(ref.address()) == null) return;
+        viewModel.selectInvocation(ref.address());
+        updateItemGridPanel();
+        syncButtonState();
+    }
+
+    private void updateInvocationControl() {
+        var session = JournalClientConnection.scenario();
+        var table = viewModel.selectedTableId();
+        var ref = session.visibleInvocation();
+        var entries = table == null ? null : session.entries(table);
+        boolean show = hasSelectedTable() && entries != null && viewModel.isNavigationTargetValid(table);
+        applyButtonState(invocationControl, show, show);
+        if (!show) return;
+        Component label = ref == null || !ref.address().tableId().equals(table)
+                ? ScenarioSession.text("invocation.loading") : LootInvocationOverlay.mode(ref.address());
+        List<Component> tooltip = ref == null ? List.of(label) : LootInvocationOverlay.describe(ref.address(), null);
+        invocationControl.configure(font, label, UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN), tooltip,
+                () -> openInvocationChoices(table));
+        invocationControl.setAccessibleName(ScenarioSession.text("invocation.choose"));
+    }
+
+    private void openInvocationChoices(ResourceLocation table) {
+        var session = JournalClientConnection.scenario();
+        var entries = session.entries(table);
+        if (entries == null) return;
+        var available = new ArrayList<LootInvocationOverlay.Choice>();
+        available.add(new LootInvocationOverlay.Choice("invocation:preview", entries.previewRef(), null));
+        var calls = entries.entryRefs();
+        for (int index = 0; index < calls.size(); index++) {
+            available.add(new LootInvocationOverlay.Choice("invocation:entry:" + (index + 1), calls.get(index), null));
+        }
+        var ref = session.visibleInvocation();
+        if (ref != null && available.stream().noneMatch(choice -> choice.ref().equals(ref))) {
+            available.add(new LootInvocationOverlay.Choice("invocation:current", ref, null));
+        }
+        overlays.open(new LootInvocationOverlay(overlays, ClientLootTableLanguageStore.displayName(table),
+                available, this::selectInvocation));
     }
 
     private void setSelectedIndex(int index) {
@@ -1008,6 +1099,18 @@ public class ArchaeologyJournalScreen extends UiScreen {
         }
         updateItemGridPanel();
         syncButtonState();
+        var row = viewModel.selectedLocation();
+        if (row != null && viewModel.isNavigationTargetValid(row.table())) {
+            var calls = viewModel.treeCalls(row);
+            if (calls.size() > 1) {
+                var choices = new ArrayList<LootInvocationOverlay.Choice>();
+                for (int call = 0; call < calls.size(); call++) {
+                    choices.add(new LootInvocationOverlay.Choice("invocation:child:" + (call + 1), calls.get(call), null));
+                }
+                overlays.open(new LootInvocationOverlay(overlays, ClientLootTableLanguageStore.displayName(row.table()),
+                        choices, this::selectInvocation));
+            }
+        }
     }
 
     public <T extends UiWidget> T registerWidget(T widget) {
@@ -1177,7 +1280,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     private UiStateSnapshot captureUiState() {
         ResourceLocation table = this.viewModel.selectedTableId();
-        var selection = table == null ? null : JournalClientConnection.scenario().selection(table);
+        var ref = JournalClientConnection.scenario().visibleInvocation();
+        var invocation = ref != null && ref.address().tableId().equals(table)
+                ? ref.address() : viewModel.selectedInvocation();
         return new UiStateSnapshot(
                 this.rightPage != null ? this.rightPage.captureReadingState() : RightPageContainer.ReadingState.empty(),
                 this.catalogPanel != null ? this.catalogPanel.getScrollOffset() : 0,
@@ -1189,7 +1294,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 this.catalogToolbar.searchExpanded(),
                 this.catalogToolbar.hideLocked(),
                 viewModel.selectedLocation(),
-                selection == null ? List.of() : List.copyOf(selection.conditions()),
+                invocation,
                 this.viewModel.isCategoryHomeMode(),
                 this.viewModel.selectedCategory(),
                 this.viewModel.expandedRoots(),
@@ -1231,7 +1336,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             boolean catalogSearchExpanded,
             boolean catalogHideLocked,
             @Nullable RowLocation row,
-            List<String> conditions,
+            @Nullable LootInvocationAddress invocation,
             boolean home,
             @Nullable ResourceLocation category,
             Set<ResourceLocation> expanded,

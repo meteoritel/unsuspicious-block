@@ -208,7 +208,7 @@ final class ScenarioPageBuilder {
                 toggleCondition, toggleMod);
 
         Map<GroupKey, GroupEntry> groups = new LinkedHashMap<>();
-        for (ScenarioBranch branch : structure.branches()) {
+        for (ScenarioBranch branch : snapshot.descriptor().branches()) {
             List<LootConditionInfo> visibleConditions = visibleBranchConditions(branch.conditions());
             List<LootConditionInfo> visibleExtras = visibleBranchConditions(branch.requirements());
             if (!hasScenarioThreshold(branch, visibleConditions, visibleExtras)) {

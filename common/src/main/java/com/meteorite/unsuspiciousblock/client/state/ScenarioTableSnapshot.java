@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.CalculationState;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
@@ -13,7 +14,8 @@ import java.util.Map;
 /**
  * 单表阅读所需的完整值快照；目标展示和交互状态都有所属表的变化身份。
  */
-public record ScenarioTableSnapshot(CatalogTableDto structure, SimulationPreferenceStore.Selection choice,
+public record ScenarioTableSnapshot(CatalogTableDto structure, Descriptor descriptor,
+                                    SimulationPreferenceStore.Selection choice,
                                     @Nullable CatalogTableDto measurement, String inputKey, CalculationState calculation,
                                     List<Component> notes, boolean assistPending,
                                     @Nullable ScenarioSelection recommendation, Map<String, Target> targets,

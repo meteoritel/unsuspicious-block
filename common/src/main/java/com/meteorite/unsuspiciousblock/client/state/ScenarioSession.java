@@ -2,7 +2,12 @@ package com.meteorite.unsuspiciousblock.client.state;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation.Witness;
@@ -29,8 +34,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -48,7 +53,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 
 /**
- * 当前条件勾选、计算状态和结果按输入隔离；晚到答复只入缓存，不改玩家的新选择。
+ * 维护当前签发调用及其场景选择，使用调用引用、规范输入和请求票据匹配答复。
  */
 public final class ScenarioSession {
     private static final long SIMULATION_TIMEOUT_MS = 120_000;
@@ -92,21 +97,37 @@ public final class ScenarioSession {
     private record CacheQuery(long id, String input, long started, int attempt, @Nullable CacheOutcome outcome) {
     }
 
-    private record Pending(long id, ScenarioSelection selection, long started) {
+    private record Pending(long id, long started) {
     }
 
     private record ReceivedResult(long requestId, CatalogTableDto table) {
     }
 
+    private record ResultKey(LootInvocationRef ref, String input) {
+    }
+
+    private record DescriptionRequest(long id, LootInvocationRef ref, long started) {
+    }
+
     private State state = new State();
+    private @Nullable LootInvocationRef visibleRef;
+    private @Nullable LootInvocationAddress requestedAddress;
+    private List<ResourceLocation> requestedTreePath = List.of();
+    private long viewRevision;
+    private @Nullable DescriptionRequest descriptionRequest;
+    private @Nullable Descriptor descriptor;
+    private final Set<LootInvocationRef> unavailableDescriptors = new LinkedHashSet<>();
+    private final Map<LootInvocationAddress, LootInvocationRef> catalogRefs = new HashMap<>();
+    private final Map<LootInvocationRef, Descriptor> descriptions = new LinkedHashMap<>();
+    private long generation;
     private @Nullable ResourceLocation visibleTable;
 
     private static final class State {
         private final Map<ResourceLocation, CatalogTableDto> TABLES = new LinkedHashMap<>();
         private final Map<ResourceLocation, SimulationPreferenceStore.Selection> SELECTIONS = new HashMap<>();
-        private final Map<String, ReceivedResult> RESULTS = new LinkedHashMap<>();
-        private final Map<String, Pending> PENDING = new HashMap<>();
-        private final Map<String, String> FAILURES = new LinkedHashMap<>();
+        private final Map<ResultKey, ReceivedResult> RESULTS = new LinkedHashMap<>();
+        private final Map<ResultKey, Pending> PENDING = new HashMap<>();
+        private final Map<ResultKey, String> FAILURES = new LinkedHashMap<>();
         private final Map<ResourceLocation, CacheQuery> CACHE_QUERIES = new LinkedHashMap<>();
         private long assistId;
         @Nullable
@@ -127,7 +148,7 @@ public final class ScenarioSession {
 
     private long projectionRevision;
     private final Map<ResourceLocation, Long> presentationRevisions = new HashMap<>();
-    private final Map<ResourceLocation, TableDefinition> projections = new HashMap<>();
+    private @Nullable TableDefinition projection;
     private final Map<ResourceLocation, Map<String, ScenarioTableSnapshot.Target>> targets = new HashMap<>();
     private final Map<ResourceLocation, ScenarioTableSnapshot> snapshots = new HashMap<>();
 
@@ -136,7 +157,7 @@ public final class ScenarioSession {
     }
 
     private void projectionChanged(ResourceLocation table) {
-        projections.remove(table);
+        projection = null;
         projectionRevision++;
         presentationChanged(table);
     }
@@ -169,17 +190,18 @@ public final class ScenarioSession {
      * 为独立草稿派生预览，不替换已提交选择的快照。
      */
     public @Nullable ScenarioTableSnapshot snapshot(ResourceLocation table, SimulationPreferenceStore.Selection choice) {
-        var structure = table(table);
-        if (structure == null || structure.options() == null) return null;
-        var resolved = structure.options().resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment());
+        var call = descriptor(table);
+        if (call == null || call.options() == null) return null;
+        var structure = Objects.requireNonNull(table(table));
+        var resolved = call.options().resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment());
         if (resolved.isEmpty()) return null;
         String input = resolved.get().key();
         CalculationState calculation = calculation(table, input);
         long version = presentationRevisions.getOrDefault(table, 0L);
         var old = snapshots.get(table);
-        if (old != null && old.structure() == structure && old.choice().equals(choice)
+        if (old != null && old.structure() == structure && old.descriptor() == call && old.choice().equals(choice)
                 && old.revision() == version && old.calculation().equals(calculation)) return old;
-        var snapshot = new ScenarioTableSnapshot(structure, choice, result(table, input), input, calculation,
+        var snapshot = new ScenarioTableSnapshot(structure, call, choice, result(table, input), input, calculation,
                 notesFor(table), table.equals(state.assistTable) && assistPending(),
                 recommendation(table), targets.getOrDefault(table, Map.of()), version);
         if (choice.equals(selection(table))) snapshots.put(table, snapshot);
@@ -194,7 +216,7 @@ public final class ScenarioSession {
     private final long identity = ++sequence;
     private boolean active = true;
     private final Map<ResourceLocation, Long> selectionRevisions = new HashMap<>();
-    private final Set<ResourceLocation> recoverableSelections = new HashSet<>();
+    private final Set<ResourceLocation> recoverableSelections = new LinkedHashSet<>();
 
     /**
      * 连接负责提供发送入口与毫秒时钟，退役时停止提交动作。
@@ -208,13 +230,13 @@ public final class ScenarioSession {
     /**
      * 草稿携带建立时的内容与选择身份，参数浮层切换时保留同一基础版本。
      */
-    public record Draft(long session, ResourceLocation table, long generation, String hash,
-                        long selectionRevision, SimulationInput input) {
+    public record Draft(long session, ResourceLocation table, @Nullable LootInvocationRef ref,
+                        long viewRevision, long selectionRevision, SimulationInput input) {
         /**
          * 编辑输入时沿用草稿创建时的内容与选择版本。
          */
         public Draft withInput(SimulationInput value) {
-            return new Draft(session, table, generation, hash, selectionRevision, value);
+            return new Draft(session, table, ref, viewRevision, selectionRevision, value);
         }
 
         /** 参数与条件编辑沿用草稿内的模组选择。 */
@@ -240,23 +262,52 @@ public final class ScenarioSession {
 
     /** 以当前版本建立含本地历史勾选的草稿。 */
     public Draft draft(ResourceLocation table, SimulationInput input) {
-        var dto = table(table);
-        return new Draft(identity, table, dto == null || dto.options() == null ? 0 : dto.options().generation(),
-                dto == null ? "" : dto.hash(), selectionRevisions.getOrDefault(table, 0L), input);
+        return new Draft(identity, table, visibleInvocation(table), viewRevision, selectionRevisions.getOrDefault(table, 0L), input);
+    }
+
+    /** 打开编辑器时优先使用经当前描述验证的该调用草稿。 */
+    public Draft editorDraft(ResourceLocation table, List<String> conditions, ScenarioParams params) {
+        var base = draft(table, conditions, params);
+        var call = descriptor(table);
+        if (call == null || call.options() == null) return base;
+        var saved = SimulationPreferenceStore.getDraft(call.ref().address());
+        if (saved == null) return base;
+        if (call.options().resolve(saved.conditions(), saved.disabledMods(), saved.params(), saved.environment()).isEmpty()) {
+            SimulationPreferenceStore.discardDraft(call.ref().address());
+            return base;
+        }
+        return base.withInput(new SimulationInput(saved.conditions(), saved.disabledMods(), saved.params(), saved.environment()));
+    }
+
+    /** 关闭编辑面时保存有效输入，按原调用地址写入。 */
+    public void preserveDraft(Draft draft) {
+        if (!active || draft.session() != identity || draft.ref() == null || draft.ref().generation() != generation) return;
+        var call = descriptions.get(draft.ref());
+        if (call == null || call.options() == null) return;
+        var input = draft.input();
+        if (call.options().resolve(input.enabledConditions(), input.disabledMods(), input.params(), input.environment()).isPresent()) {
+            SimulationPreferenceStore.putDraft(call.ref().address(), new SimulationPreferenceStore.Selection(input));
+        }
+    }
+
+    /** 显式取消当前编辑时舍弃该地址保存的草稿。 */
+    public void discardDraft(Draft draft) {
+        if (active && draft.session() == identity && draft.ref() != null) {
+            SimulationPreferenceStore.discardDraft(draft.ref().address());
+        }
     }
 
     private CommitResult commit(Draft draft) {
-        var dto = table(draft.table());
         if (!active || draft.session() != identity) return new CommitResult(false, text("draft.connection_changed"));
-        if (dto == null || dto.options() == null) return new CommitResult(false, text("draft.unavailable"));
-        if (dto.options().generation() != draft.generation() || !dto.hash().equals(draft.hash()))
-            return new CommitResult(false, text("draft.content_changed"));
+        var call = descriptor(draft.table());
+        if (call == null || call.options() == null) return new CommitResult(false, text("draft.unavailable"));
+        if (!call.ref().equals(draft.ref()) || viewRevision != draft.viewRevision()) return new CommitResult(false, text("draft.content_changed"));
         if (selectionRevisions.getOrDefault(draft.table(), 0L) != draft.selectionRevision())
             return new CommitResult(false, text("draft.selection_changed"));
-        if (dto.options().worldConflict(draft.input().enabledConditions(), draft.input().disabledMods(),
+        if (call.options().worldConflict(draft.input().enabledConditions(), draft.input().disabledMods(),
                 draft.input().environment()))
             return new CommitResult(false, text("scope.location_conflict"));
-        if (dto.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
+        if (call.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
                 draft.input().params(), draft.input().environment()).isEmpty())
             return new CommitResult(false, text("failure.rejected_input"));
         var choice = new SimulationPreferenceStore.Selection(draft.input());
@@ -264,10 +315,12 @@ public final class ScenarioSession {
             state.SELECTIONS.put(draft.table(), choice);
             recoverableSelections.remove(draft.table());
             selectionRevisions.merge(draft.table(), 1L, Long::sum);
-            SimulationPreferenceStore.put(draft.table(), choice);
+            SimulationPreferenceStore.put(call.ref().address(), choice);
+            retireInputRequests(draft.table());
             cancelAssist();
             projectionChanged(draft.table());
         }
+        discardDraft(draft);
         return new CommitResult(true, null);
     }
 
@@ -298,12 +351,38 @@ public final class ScenarioSession {
     }
 
 
-    public static String keyOf(ResourceLocation table, String input) {
-        return table + "#" + input;
+    private ResultKey keyOf(ResourceLocation table, String input) {
+        return new ResultKey(Objects.requireNonNull(visibleInvocation(table)), input);
     }
 
+    /** 目录静态表，供进度、名称及候选读取使用。 */
     public @Nullable CatalogTableDto table(ResourceLocation id) {
         return state.TABLES.get(id);
+    }
+
+    /** 当前表的目录签发入口。 */
+    public @Nullable LootInvocationCatalog.Entries entries(ResourceLocation table) {
+        var dto = state.TABLES.get(table);
+        return dto == null ? null : dto.invocations();
+    }
+
+    /** 当前页面已获得的签发引用。 */
+    public @Nullable LootInvocationRef visibleInvocation() {
+        return visibleRef;
+    }
+
+    private @Nullable LootInvocationRef visibleInvocation(ResourceLocation table) {
+        return Objects.equals(visibleTable, table) ? visibleRef : null;
+    }
+
+    /** 读取对应当前页面的调用描述。 */
+    public @Nullable Descriptor descriptor(ResourceLocation table) {
+        return Objects.equals(visibleTable, table) ? descriptor : null;
+    }
+
+    /** 读取保存地址在当前代次得到的签发引用。 */
+    public @Nullable LootInvocationRef rebind(LootInvocationAddress address) {
+        return catalogRefs.get(address);
     }
 
     public @Nullable SimulationPreferenceStore.Selection selection(ResourceLocation id) {
@@ -311,7 +390,7 @@ public final class ScenarioSession {
     }
 
     private SimulationOptions signedOptions(ResourceLocation tableId) {
-        return Objects.requireNonNull(Objects.requireNonNull(table(tableId)).options());
+        return Objects.requireNonNull(Objects.requireNonNull(descriptor(tableId)).options());
     }
 
     private SimulationInput effectiveInput(ResourceLocation table, SimulationPreferenceStore.Selection selection) {
@@ -323,66 +402,67 @@ public final class ScenarioSession {
         return effectiveInput(table, selection).key();
     }
 
-    /**
-     * 接收完整目录并初始化或校验各表的持久化选择。
-     */
+    /** 每代目录重新签发页面地址，并退役属于上一代的场景票据。 */
     public void catalog(List<CatalogTableDto> tables) {
-        boolean changedGeneration = tables.stream().anyMatch(t -> {
-            var old = state.TABLES.get(t.id());
-            return old != null && old.options() != null && t.options() != null
-                    && old.options().generation() != t.options().generation();
-        });
-        if (changedGeneration) {
+        long nextGeneration = tables.stream().map(CatalogTableDto::invocations).filter(Objects::nonNull)
+                .mapToLong(entries -> entries.previewRef().generation()).findFirst().orElse(0L);
+        if (generation != nextGeneration) {
+            generation = nextGeneration;
             state.RESULTS.clear();
-            state.PENDING.clear();
             state.FAILURES.clear();
-            state.CACHE_QUERIES.clear();
-            cancelAssist();
+            catalogRefs.clear();
+            descriptions.clear();
+            unavailableDescriptors.clear();
+            setVisibleRef(null);
+            descriptionRequest = null;
         }
-        Set<ResourceLocation> ids = new HashSet<>();
+        state.TABLES.clear();
         for (CatalogTableDto table : tables) {
-            ids.add(table.id());
-            var old = state.TABLES.put(table.id(), table);
-            if (old != null && !old.hash().equals(table.hash())) {
-                state.CACHE_QUERIES.remove(table.id());
-                cancelAssist();
-                String prefix = table.id() + "#";
-                state.RESULTS.keySet().removeIf(k -> k.startsWith(prefix));
-                state.PENDING.keySet().removeIf(k -> k.startsWith(prefix));
-                state.FAILURES.keySet().removeIf(k -> k.startsWith(prefix));
-            }
-            var options = table.options();
-            if (options == null || options.tools().isEmpty()) {
-                state.SELECTIONS.remove(table.id());
-                recoverableSelections.remove(table.id());
-                continue;
-            }
-            var choice = state.SELECTIONS.get(table.id());
-            if (choice == null) {
-                choice = SimulationPreferenceStore.get(table.id(), options.naturalEnvironment());
-                if (choice != null) recoverableSelections.add(table.id());
-            }
-            if (choice == null) {
-                choice = new SimulationPreferenceStore.Selection(List.of(), List.of(),
-                        ScenarioParams.baseline(options.tools().getFirst().id()),
-                        options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL);
-            } else {
-                var available = restoreAvailable(options, choice);
-                if (!available.equals(choice)) recoverableSelections.remove(table.id());
-                choice = available;
-            }
-            state.SELECTIONS.put(table.id(), choice);
+            state.TABLES.put(table.id(), table);
+            var entries = table.invocations();
+            if (entries == null) continue;
+            index(entries.previewRef());
+            if (entries.defaultRef() != null) index(entries.defaultRef());
+            entries.entryRefs().forEach(this::index);
         }
-        state.TABLES.keySet().retainAll(ids);
-        state.SELECTIONS.keySet().retainAll(ids);
-        recoverableSelections.retainAll(ids);
-        state.CACHE_QUERIES.keySet().retainAll(ids);
-        state.PENDING.values().removeIf(pending -> !ids.contains(pending.selection().tableId()));
-        projections.clear();
-        snapshots.clear();
-        projectionRevision++;
-        ids.forEach(this::presentationChanged);
-        targets.keySet().retainAll(ids);
+        projectionChanged(visibleTable);
+        updateVisibleTable();
+    }
+
+    private void index(LootInvocationRef ref) {
+        catalogRefs.put(ref.address(), ref);
+    }
+
+    private void restoreSelection(Descriptor call) {
+        var options = call.options();
+        if (options == null || options.tools().isEmpty()) return;
+        var address = call.ref().address();
+        var saved = SimulationPreferenceStore.get(address);
+        if (Objects.equals(call.ref(), defaultInvocation(address.tableId()))) {
+            var legacy = SimulationPreferenceStore.takeLegacy(address.tableId(), options.naturalEnvironment());
+            if (saved == null && legacy != null && options.resolve(legacy.conditions(), legacy.disabledMods(),
+                    legacy.params(), legacy.environment()).isPresent()) {
+                saved = legacy;
+                SimulationPreferenceStore.put(address, legacy);
+            }
+        }
+        var fallback = new SimulationPreferenceStore.Selection(List.of(), List.of(),
+                ScenarioParams.baseline(options.tools().getFirst().id()),
+                options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL);
+        var choice = saved == null ? fallback : restoreAvailable(options, saved);
+        if (options.resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).isEmpty()) {
+            choice = fallback;
+            if (options.resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).isEmpty()) return;
+        }
+        if (saved != null && saved.equals(choice)) recoverableSelections.add(address.tableId());
+        state.SELECTIONS.put(address.tableId(), choice);
+    }
+
+    /** 当代目录优先提供可见实际入口，缺失时提供表内预览。 */
+    public @Nullable LootInvocationRef defaultInvocation(ResourceLocation table) {
+        var entries = entries(table);
+        if (entries == null) return null;
+        return entries.defaultRef() == null ? entries.previewRef() : entries.defaultRef();
     }
 
     private static SimulationPreferenceStore.Selection restoreAvailable(SimulationOptions options,
@@ -409,12 +489,6 @@ public final class ScenarioSession {
             params = new ScenarioParams(params.luck(), params.toolId(), enchantments);
         }
         return new SimulationPreferenceStore.Selection(List.copyOf(conditions), mods, params, environment);
-    }
-
-    private static boolean isLuckAffected(CatalogTableDto table) {
-        return table.items().stream()
-                .flatMap(item -> item.acquisitionPaths().stream())
-                .anyMatch(LootAcquisitionPath::luckAffected);
     }
 
     /**
@@ -512,76 +586,197 @@ public final class ScenarioSession {
      * 接收服务端缓存可用性答复。
      */
     public void receiveCache(SyncScenarioCachePayload payload) {
-        var table = state.TABLES.get(payload.tableId());
-        var current = selection(payload.tableId());
-        CacheQuery query = state.CACHE_QUERIES.get(payload.tableId());
-        if (table == null || table.options() == null || current == null || query == null
-                || query.id() != payload.requestId() || !inputKey(table.id(), current).equals(query.input())
-                || !table.hash().equals(payload.tableHash())
-                || table.options().generation() != payload.generation()) {
-            return;
-        }
+        var ref = payload.ref();
+        var table = ref.address().tableId();
+        var current = selection(table);
+        CacheQuery query = state.CACHE_QUERIES.get(table);
+        if (!ref.equals(visibleRef) || current == null || query == null
+                || query.id() != payload.requestId() || !inputKey(table, current).equals(query.input())) return;
         if (!query.input().equals(payload.inputKey())
                 && !(payload.inputKey().isEmpty() && switch (payload.outcome()) {
                     case BUSY, REJECTED_INPUT, STALE_HASH -> true;
                     case HIT, MISS -> false;
                 })) return;
-        state.CACHE_QUERIES.put(table.id(), new CacheQuery(
+        state.CACHE_QUERIES.put(table, new CacheQuery(
                 query.id(), query.input(), query.started(), query.attempt(), payload.outcome()));
-        Constants.LOG.debug(Constants.LOG_TAG + "Loot probability cache reply: table={} hash={} input={} request={} outcome={}",
-                table.id(), payload.tableHash(), query.input(), query.id(), payload.outcome());
-        if (payload.outcome() == CacheOutcome.STALE_HASH) {
-            refreshCatalog.run();
-        }
-        presentationChanged(payload.tableId());
+        Constants.LOG.debug(Constants.LOG_TAG + "Loot probability cache reply: address={} input={} request={} outcome={}",
+                ref.address(), query.input(), query.id(), payload.outcome());
+        if (payload.outcome() == CacheOutcome.STALE_HASH) refreshCatalog.run();
+        presentationChanged(table);
     }
 
-    /**
-     * 构造与当前选择对应的共享请求选择值。
-     */
+    /** 构造与当前调用和已提交选择对应的共享请求选择值。 */
     public @Nullable ScenarioSelection requestOf(ResourceLocation table) {
-        var dto = state.TABLES.get(table);
+        var ref = visibleInvocation(table);
         var selection = state.SELECTIONS.get(table);
-        if (dto == null || selection == null) {
-            return null;
-        }
-        var options = Objects.requireNonNull(dto.options());
+        if (ref == null || selection == null) return null;
         var input = effectiveInput(table, selection);
-        var p = input.params();
-        return new ScenarioSelection(options.generation(), table, dto.hash(),
-                input.enabledConditions(), input.disabledMods(), p.luck(), p.toolId(), p.toolEnchantments(), input.environment());
+        var params = input.params();
+        return new ScenarioSelection(ref, input.enabledConditions(), input.disabledMods(), params.luck(),
+                params.toolId(), params.toolEnchantments(), input.environment());
     }
 
-    /** 跟踪可见的已解锁表，优先取回已完成输入。 */
-    public void viewTable(@Nullable ResourceLocation table) {
-        if (!Objects.equals(visibleTable, table) && table != null) {
-            CacheQuery previous = state.CACHE_QUERIES.get(table);
-            if (previous != null && (previous.outcome() == CacheOutcome.MISS
-                    || previous.attempt() >= MAX_CACHE_ATTEMPTS && (previous.outcome() == null
-                    || previous.outcome() == CacheOutcome.BUSY || previous.outcome() == CacheOutcome.HIT))) {
-                state.CACHE_QUERIES.remove(table);
-            }
+    /** 打开当前目录中的路径，跨代次使用同一地址重新定位。 */
+    public void viewInvocation(@Nullable ResourceLocation table, @Nullable LootInvocationAddress address) {
+        viewInvocation(table, address, List.of());
+    }
+
+    /** 从目录默认根逐层读取当前行所表示的子调用。 */
+    public void viewTreeInvocation(ResourceLocation table, List<ResourceLocation> parents) {
+        List<ResourceLocation> path = new ArrayList<>(parents);
+        path.add(table);
+        viewInvocation(table, null, List.copyOf(path));
+    }
+
+    private void viewInvocation(@Nullable ResourceLocation table, @Nullable LootInvocationAddress address,
+                                List<ResourceLocation> path) {
+        if (!active) return;
+        if (!Objects.equals(visibleTable, table) || !Objects.equals(requestedAddress, address)
+                || !requestedTreePath.equals(path)) {
+            setVisibleRef(null);
+            descriptionRequest = null;
+            visibleTable = table;
+            requestedAddress = address;
+            requestedTreePath = path;
+            projectionChanged(table);
         }
-        visibleTable = table;
+        updateVisibleTable();
+    }
+
+    /** 当前页面的引用描述答复，只应用仍在等待的最新票据。 */
+    public void receiveInvocation(SyncLootInvocationPayload payload) {
+        var pending = descriptionRequest;
+        if (!active || pending == null || pending.id() != payload.requestId()
+                || !pending.ref().equals(payload.ref()) || payload.ref().generation() != generation) return;
+        descriptionRequest = null;
+        var call = payload.descriptor();
+        if (call == null || !call.ref().equals(payload.ref())) {
+            unavailableDescriptors.add(payload.ref());
+        } else {
+            descriptions.put(call.ref(), call);
+            while (descriptions.size() > INPUT_CACHE_CAPACITY) {
+                descriptions.remove(descriptions.keySet().iterator().next());
+            }
+            for (var child : call.children()) child.calls().forEach(this::index);
+        }
         updateVisibleTable();
     }
 
     private void updateVisibleTable() {
         ResourceLocation table = visibleTable;
-        if (table == null) return;
-        var base = state.TABLES.get(table);
-        var choice = selection(table);
-        if (base == null || !base.isSimulatable() || choice == null) return;
+        if (!active || table == null) return;
+        var ref = requestedTreePath.isEmpty()
+                ? requestedAddress == null ? defaultInvocation(table) : rebind(requestedAddress)
+                : resolveTreePath(requestedTreePath);
+        if (ref == null && !requestedTreePath.isEmpty() && descriptionRequest != null) return;
+        if (ref == null && requestedAddress != null && requestedAddress.kind() == LootInvocationAddress.Kind.PREVIEW) {
+            ref = resolvePreviewPath(requestedAddress);
+            if (ref == null && descriptionRequest != null) return;
+        }
+        if (ref == null || unavailableDescriptors.contains(ref)) ref = defaultInvocation(table);
+        if (ref != null && unavailableDescriptors.contains(ref)) ref = Objects.requireNonNull(entries(table)).previewRef();
+        if (ref == null || unavailableDescriptors.contains(ref)) {
+            setVisibleRef(null);
+            return;
+        }
+        setVisibleRef(ref);
+        if (descriptor == null) {
+            var found = descriptions.get(ref);
+            if (found == null) {
+                requestDescription(ref);
+                return;
+            }
+            descriptor = found;
+            restoreSelection(found);
+            projectionChanged(table);
+        }
 
+        var choice = selection(table);
+        if (choice == null) return;
         ensureCacheQuery(table);
         CacheQuery query = state.CACHE_QUERIES.get(table);
         String input = inputKey(table, choice);
-        if (query == null || !query.input().equals(input) || query.outcome() != CacheOutcome.MISS) return;
-        boolean automatic = isBaselineInput(base, input) ? base.evaluationStatus() == EvaluationStatus.PENDING
-                : recoverableSelections.contains(table) || choice.environment() == Environment.NATURAL
-                || !selectionRevisions.containsKey(table) && choice.params().luck() == ScenarioParams.DEFAULT_LUCK
-                && isLuckAffected(base);
-        if (automatic) request(table, false);
+        if (query != null && query.input().equals(input) && query.outcome() == CacheOutcome.MISS
+                && (recoverableSelections.contains(table) || !selectionRevisions.containsKey(table))) request(table, false);
+    }
+
+    private @Nullable LootInvocationRef resolveTreePath(List<ResourceLocation> path) {
+        var current = defaultInvocation(path.getFirst());
+        for (int index = 1; index < path.size(); index++) {
+            if (current == null || unavailableDescriptors.contains(current)) return null;
+            var call = descriptions.get(current);
+            if (call == null) {
+                requestDescription(current);
+                return null;
+            }
+            ResourceLocation childTable = path.get(index);
+            current = call.children().stream().filter(child -> child.tableId().equals(childTable))
+                    .flatMap(child -> child.calls().stream()).findFirst().orElse(null);
+        }
+        return current;
+    }
+
+    private @Nullable LootInvocationRef resolvePreviewPath(LootInvocationAddress address) {
+        var entries = entries(address.rootTable());
+        if (entries == null) return null;
+        var ancestor = entries.previewRef();
+        while (!ancestor.address().equals(address)) {
+            if (unavailableDescriptors.contains(ancestor)) return null;
+            var call = descriptions.get(ancestor);
+            if (call == null) {
+                requestDescription(ancestor);
+                return null;
+            }
+            ancestor = null;
+            for (var group : call.children()) {
+                for (var child : group.calls()) {
+                    var path = child.address().path();
+                    if (path.size() <= address.path().size() && path.equals(address.path().subList(0, path.size()))) {
+                        ancestor = child;
+                        break;
+                    }
+                }
+                if (ancestor != null) break;
+            }
+            if (ancestor == null) return null;
+        }
+        return ancestor;
+    }
+
+    private void requestDescription(LootInvocationRef ref) {
+        long now = clock.getAsLong();
+        if (descriptionRequest != null && descriptionRequest.ref().equals(ref)) {
+            if (now - descriptionRequest.started() < CACHE_QUERY_TIMEOUT_MS) return;
+            descriptionRequest = null;
+            unavailableDescriptors.add(ref);
+            projectionChanged(visibleTable);
+            return;
+        }
+        long id = ++sequence;
+        descriptionRequest = new DescriptionRequest(id, ref, now);
+        send.accept(new RequestLootInvocationPayload(id, ref));
+    }
+
+    private void setVisibleRef(@Nullable LootInvocationRef ref) {
+        if (Objects.equals(visibleRef, ref)) return;
+        if (visibleTable != null) {
+            retireInputRequests(visibleTable);
+            state.SELECTIONS.remove(visibleTable);
+            recoverableSelections.remove(visibleTable);
+            selectionRevisions.remove(visibleTable);
+            snapshots.remove(visibleTable);
+            targets.remove(visibleTable);
+        }
+        visibleRef = ref;
+        viewRevision++;
+        descriptor = null;
+        cancelAssist();
+        projectionChanged(visibleTable);
+    }
+
+    private void retireInputRequests(ResourceLocation table) {
+        state.CACHE_QUERIES.remove(table);
+        state.PENDING.keySet().removeIf(key -> key.ref().equals(visibleRef));
     }
 
     /**
@@ -600,9 +795,9 @@ public final class ScenarioSession {
         if (status == Status.PENDING || status == Status.CACHED || (!manual && status == Status.FAILED)) {
             return;
         }
-        String key = keyOf(table, input);
+        ResultKey key = keyOf(table, input);
         long requestId = ++sequence;
-        state.PENDING.put(key, new Pending(requestId, request, clock.getAsLong()));
+        state.PENDING.put(key, new Pending(requestId, clock.getAsLong()));
         state.FAILURES.remove(key);
         send.accept(new RequestScenarioSimulationPayload(requestId, request));
         presentationChanged(table);
@@ -612,7 +807,7 @@ public final class ScenarioSession {
      * 返回指定表和输入键的当前状态，超时使用与 tick 相同的期限。
      */
     public CalculationState calculation(ResourceLocation table, String input) {
-        String key = keyOf(table, input);
+        ResultKey key = keyOf(table, input);
         Pending start = state.PENDING.get(key);
         if (start != null) {
             return clock.getAsLong() - start.started() <= SIMULATION_TIMEOUT_MS ? Status.PENDING : new Failed(TIMEOUT);
@@ -639,17 +834,17 @@ public final class ScenarioSession {
      * 接收服务端按需模拟结果并写入本地有限缓存。
      */
     public void receive(SyncScenarioResultPayload payload) {
-        var table = state.TABLES.get(payload.table().id());
-        if (table == null || table.options() == null || table.options().generation() != payload.generation()
-                || !table.hash().equals(payload.tableHash())) {
-            return;
-        }
-        String key = keyOf(table.id(), payload.inputKey());
+        var ref = payload.ref();
+        var table = ref.address().tableId();
+        var selected = selection(table);
+        if (!ref.equals(visibleRef) || selected == null || !table.equals(payload.table().id())
+                || !inputKey(table, selected).equals(payload.inputKey())) return;
+        ResultKey key = keyOf(table, payload.inputKey());
         Pending pending = state.PENDING.get(key);
         if (payload.simulation()) {
             if (pending == null || pending.id() != payload.requestId()) return;
         } else {
-            CacheQuery query = state.CACHE_QUERIES.get(table.id());
+            CacheQuery query = state.CACHE_QUERIES.get(table);
             if (query == null || query.id() != payload.requestId() || !query.input().equals(payload.inputKey())
                     || pending != null && pending.id() > query.id()) return;
         }
@@ -660,98 +855,57 @@ public final class ScenarioSession {
                 && (previous.table().evaluationStatus() == EvaluationStatus.COMPLETE || !complete))) return;
         state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.table()));
         while (state.RESULTS.size() > INPUT_CACHE_CAPACITY) {
-            String evicted = state.RESULTS.keySet().iterator().next();
-            state.RESULTS.remove(evicted);
-            ResourceLocation evictedTable = ResourceLocation.parse(evicted.substring(0, evicted.indexOf('#')));
-            var evictedChoice = selection(evictedTable);
-            if (evictedChoice != null && evicted.equals(keyOf(evictedTable, inputKey(evictedTable, evictedChoice))))
-                projectionChanged(evictedTable);
+            state.RESULTS.remove(state.RESULTS.keySet().iterator().next());
         }
         if (payload.simulation() && complete) {
             state.PENDING.remove(key);
             state.FAILURES.remove(key);
         }
-        var selected = selection(table.id());
-        if (selected != null && inputKey(table.id(), selected).equals(payload.inputKey()))
-            projectionChanged(table.id());
-        else presentationChanged(table.id());
+        projectionChanged(table);
     }
 
-    /**
-     * 接收服务端按需模拟拒绝回执。
-     */
+    /** 接收与当前引用、规范输入及票据匹配的拒绝回执。 */
     public void receiveRejection(ScenarioRequestRejectedPayload payload) {
-        var entry = state.PENDING.entrySet().stream().filter(candidate -> {
-            Pending pending = candidate.getValue();
-            return pending.id() == payload.requestId() && pending.selection().tableId().equals(payload.tableId())
-                    && pending.selection().generation() == payload.generation()
-                    && pending.selection().tableHash().equals(payload.tableHash());
-        }).findFirst().orElse(null);
-        if (entry == null) {
-            var current = state.TABLES.get(payload.tableId());
-            if (payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH
-                    && current != null && current.options() != null && current.hash().equals(payload.tableHash())
-                    && current.options().generation() == payload.generation()) refreshCatalog.run();
-            return;
-        }
-        String key = entry.getKey();
+        var ref = payload.ref();
+        var table = ref.address().tableId();
+        var selected = selection(table);
+        if (!ref.equals(visibleRef) || selected == null) return;
+        var input = inputKey(table, selected);
+        var key = keyOf(table, input);
+        Pending pending = state.PENDING.get(key);
+        if (pending == null || pending.id() != payload.requestId()
+                || !payload.inputKey().isEmpty() && !input.equals(payload.inputKey())) return;
         state.PENDING.remove(key);
         state.FAILURES.put(key, payload.reason().name().toLowerCase(Locale.ROOT));
-        while (state.FAILURES.size() > INPUT_CACHE_CAPACITY) {
-            state.FAILURES.remove(state.FAILURES.keySet().iterator().next());
-        }
-        if (payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH) {
+        if (payload.currentGeneration() != generation || payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH) {
             refreshCatalog.run();
         }
-        presentationChanged(payload.tableId());
+        presentationChanged(table);
     }
 
-    /**
-     * 读取精确命中 `(table, inputKey)` 的本地结果（未勾选条件且基准参数时回落到随目录同步的基准表）。
-     */
-    public @Nullable CatalogTableDto result(ResourceLocation id, String input) {
-        var found = state.RESULTS.get(keyOf(id, input));
-        if (found != null) {
-            return found.table();
-        }
-        var base = state.TABLES.get(id);
-        return base != null && base.evaluationStatus() == EvaluationStatus.COMPLETE && isBaselineInput(base, input) ? base : null;
+    /** 读取当前签发调用及规范输入已经发布的测量。 */
+    public @Nullable CatalogTableDto result(ResourceLocation table, String input) {
+        var ref = visibleInvocation(table);
+        if (ref == null) return null;
+        var found = state.RESULTS.get(new ResultKey(ref, input));
+        return found == null ? null : found.table();
     }
 
-    private static boolean isBaselineInput(CatalogTableDto table, String input) {
-        var options = table.options();
-        return options != null && !options.tools().isEmpty() && input.equals(new SimulationInput(List.of(),
-                ScenarioParams.baseline(options.tools().getFirst().id())).key());
-    }
-
-    /**
-     * 按当前各表选择覆写展示目录，未计算的输入概率保持未知占位。
-     */
+    /** 当前页只展示该调用的测量，目录静态候选用于计算前的未知占位。 */
     public Map<ResourceLocation, TableDefinition> overlay(Map<ResourceLocation, TableDefinition> base) {
+        ResourceLocation id = visibleTable;
+        if (id == null || !base.containsKey(id)) return base;
+        if (projection == null) {
+            var choice = selection(id);
+            CatalogTableDto measured = choice == null ? null : result(id, inputKey(id, choice));
+            var reading = measured == null ? base.get(id).withEvaluationStatus(EvaluationStatus.PENDING,
+                    UnknownReason.NOT_SIMULATED) : measured.toTableDefinition();
+            projection = choice == null ? reading
+                    : CatalogDisplayDerivation.excludeSources(reading, Objects.requireNonNull(descriptor).branches(),
+                    choice.disabledMods());
+        }
         Map<ResourceLocation, TableDefinition> output = new LinkedHashMap<>(base);
-        state.SELECTIONS.forEach((id, selection) -> {
-            if (!base.containsKey(id)) {
-                return;
-            }
-            TableDefinition reused = projections.get(id);
-            if (reused != null) {
-                output.put(id, reused);
-                return;
-            }
-            String input = inputKey(id, selection);
-            CatalogTableDto direct = result(id, input);
-            CatalogTableDto structure = state.TABLES.get(id);
-            TableDefinition reading;
-            if (direct != null) {
-                reading = direct.toTableDefinition();
-            } else {
-                TableDefinition table = base.get(id);
-                reading = isBaselineInput(structure, input) ? table
-                        : table.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED);
-            }
-            output.put(id, CatalogDisplayDerivation.excludeSources(reading, structure.branches(), selection.disabledMods()));
-            projections.put(id, output.get(id));
-        });
+        output.put(id, projection);
         return output;
     }
 
@@ -776,7 +930,7 @@ public final class ScenarioSession {
         state.assistTarget = target;
         state.assistDraft = draft(table, selection.conditions(), selection.params());
         state.assistTable = table;
-        state.assistInput = keyOf(table, inputKey(table, selection));
+        state.assistInput = inputKey(table, selection);
         state.assistStarted = clock.getAsLong();
         state.assist = null;
         state.notes = List.of(text("assist_pending"));
@@ -790,31 +944,31 @@ public final class ScenarioSession {
      */
     public void receiveAssist(SyncSimulationAssistPayload payload) {
         var p = payload.selection();
-        var current = requestOf(p.tableId());
-        var selection = selection(p.tableId());
+        var table = p.ref().address().tableId();
+        var current = requestOf(table);
+        var selection = selection(table);
         if (!active || payload.requestId() != state.assistId || !payload.target().equals(state.assistTarget)
                 || current == null || selection == null
-                || current.generation() != p.generation()
-                || !current.tableHash().equals(p.tableHash())
-                || !state.assistInput.equals(keyOf(p.tableId(), inputKey(p.tableId(), selection)))) {
+                || !current.ref().equals(p.ref())
+                || !state.assistInput.equals(inputKey(table, selection))) {
             return;
         }
         if (payload.found() && !validAssist(payload)) {
             cancelAssist();
             state.notes = List.of(text("assist_invalid"));
-            state.notesTable = p.tableId();
-            presentationChanged(p.tableId());
+            state.notesTable = table;
+            presentationChanged(table);
             return;
         }
         state.notes = payload.notes();
-        state.notesTable = p.tableId();
+        state.notesTable = table;
         state.assist = payload;
         state.assistStarted = 0;
         if (payload.recommendation() && payload.found()) {
             var merged = mergeAssist(p);
             state.recommendationDraft = Objects.requireNonNull(state.assistDraft).withInput(merged);
-            var effective = effectiveInput(p.tableId(), new SimulationPreferenceStore.Selection(merged));
-            var preview = new ScenarioSelection(p.generation(), p.tableId(), p.tableHash(), effective.enabledConditions(),
+            var effective = effectiveInput(table, new SimulationPreferenceStore.Selection(merged));
+            var preview = new ScenarioSelection(p.ref(), effective.enabledConditions(),
                     effective.disabledMods(), p.luck(), p.toolId(), p.toolEnchantments(), effective.environment());
             state.assist = new SyncSimulationAssistPayload(payload.requestId(), payload.target(), true, preview,
                     payload.outcome(), payload.witness(), payload.notes());
@@ -824,14 +978,14 @@ public final class ScenarioSession {
                     ? List.of(text("probe_done")) : payload.notes();
             apply(payload);
             state.notes = savedNotes;
-            state.notesTable = p.tableId();
+            state.notesTable = table;
         }
-        presentationChanged(p.tableId());
+        presentationChanged(table);
     }
 
     private boolean validAssist(SyncSimulationAssistPayload payload) {
         var p = payload.selection();
-        var dto = table(p.tableId());
+        var dto = descriptor(p.ref().address().tableId());
         ScenarioParams params = new ScenarioParams(p.luck(), p.toolId(), p.toolEnchantments());
         if (dto == null || dto.options() == null
                 || dto.options().resolve(p.enabledConditions(), p.disabledMods(), params, p.environment()).isEmpty()) return false;
@@ -863,10 +1017,8 @@ public final class ScenarioSession {
         var selection = selection(table);
         return state.assist != null && state.assist.recommendation() && state.assist.found()
                 && current != null && selection != null
-                && Objects.requireNonNull(state.assist).selection().tableId().equals(table)
-                && Objects.requireNonNull(state.assist).selection().generation() == current.generation()
-                && Objects.requireNonNull(state.assist).selection().tableHash().equals(current.tableHash())
-                && state.assistInput.equals(keyOf(table, inputKey(table, selection)));
+                && Objects.requireNonNull(state.assist).selection().ref().equals(current.ref())
+                && state.assistInput.equals(inputKey(table, selection));
     }
 
     public @Nullable ScenarioSelection recommendation(ResourceLocation table) {
@@ -887,7 +1039,7 @@ public final class ScenarioSession {
                 return false;
             }
             state.FAILURES.put(entry.getKey(), TIMEOUT);
-            presentationChanged(entry.getValue().selection().tableId());
+            presentationChanged(entry.getKey().ref().address().tableId());
             return true;
         });
         while (state.FAILURES.size() > INPUT_CACHE_CAPACITY) {
@@ -919,7 +1071,7 @@ public final class ScenarioSession {
     private SimulationInput mergeAssist(ScenarioSelection response) {
         var original = Objects.requireNonNull(state.assistDraft).input();
         Set<String> conditions = new LinkedHashSet<>(response.enabledConditions());
-        var structure = Objects.requireNonNull(table(response.tableId()));
+        var structure = Objects.requireNonNull(descriptor(response.ref().address().tableId()));
         var options = Objects.requireNonNull(structure.options());
         var params = new ScenarioParams(response.luck(), response.toolId(), response.toolEnchantments());
         for (ConditionOption option : options.conditions()) {
@@ -996,7 +1148,16 @@ public final class ScenarioSession {
         state = new State();
         visibleTable = null;
         state.assistId = ++sequence;
-        projections.clear();
+        projection = null;
+        visibleRef = null;
+        requestedAddress = null;
+        requestedTreePath = List.of();
+        descriptionRequest = null;
+        descriptor = null;
+        unavailableDescriptors.clear();
+        catalogRefs.clear();
+        descriptions.clear();
+        generation = 0;
         snapshots.clear();
         targets.clear();
         presentationRevisions.clear();

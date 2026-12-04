@@ -139,7 +139,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         String value = target.value();
         boolean advanced = JournalTooltipSpec.showAdvancedIds();
         if (target.kind() == SimulationAssistTarget.Kind.BRANCH && snapshot != null) {
-            var branch = snapshot.structure().branches().stream().filter(b -> b.reference().equals(target.value())).findFirst().orElse(null);
+            var branch = snapshot.descriptor().branches().stream().filter(b -> b.reference().equals(target.value())).findFirst().orElse(null);
             if (branch != null) {
                 kind = branch.kind();
                 value = branch.target();
@@ -170,9 +170,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         } else if (pending) {
             content.add(text("assist_pending"));
         } else if (recommendation != null) {
-            // 会话只为当前表与模拟选项有效的选择返回推荐。
-            var structure = Objects.requireNonNull(snapshot).structure();
-            appendComparison(content, Objects.requireNonNull(structure.options()), recommendation);
+            appendComparison(content, Objects.requireNonNull(Objects.requireNonNull(snapshot).descriptor().options()), recommendation);
         } else if (notes.isEmpty()) {
             content.add(text("assist_invalid"));
         }

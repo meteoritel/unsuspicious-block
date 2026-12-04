@@ -9,6 +9,9 @@ import com.meteorite.unsuspiciousblock.client.ui.entry.ArchaeologyJournalEntry;
 import com.meteorite.unsuspiciousblock.client.ui.panel.DetailOverlayPanel;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
@@ -21,6 +24,9 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -37,6 +43,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -64,6 +71,7 @@ public class JournalViewModel {
     private final Map<ResourceLocation, List<ItemDefinition>> directItemsByTable = new LinkedHashMap<>();
     private CatalogStructure structure = CatalogStructure.empty();
     private final Set<ResourceLocation> expandedRoots = new LinkedHashSet<>();
+    private @Nullable LootInvocationAddress selectedInvocation;
     private boolean categoryHome = true;
     @Nullable
     private ResourceLocation selectedCategory;
@@ -115,6 +123,7 @@ public class JournalViewModel {
      * 接收目录工具栏的同批查询输入，投影刷新由根装配点调用。
      */
     public void applyCatalogState(CatalogQueryState queryState) {
+        if (currentSearch.isEmpty() != queryState.search().isEmpty()) selectedInvocation = null;
         this.currentSearch = queryState.search();
         // 物品文本缓存只服务搜索匹配：离开搜索态即释放，避免大目录长期驻留整份物品小写名
         if (this.currentSearch.isEmpty()) {
@@ -148,6 +157,7 @@ public class JournalViewModel {
 
     public void setSelectedIndex(int index) {
         this.selectedIndex = index;
+        this.selectedInvocation = null;
         if (index < 0 || index >= this.tableViews.size()) {
             return;
         }
@@ -218,10 +228,61 @@ public class JournalViewModel {
         return true;
     }
 
+    /** 当前右页的显式选择，优先于目录行的默认路径。 */
+    public void selectInvocation(@Nullable LootInvocationAddress address) {
+        selectedInvocation = address;
+    }
+
+    /** 供右页和导航历史读取当前调用地址。 */
+    public @Nullable LootInvocationAddress selectedInvocation() {
+        var row = selectedLocation();
+        if (row == null) return null;
+        if (selectedInvocation != null && selectedInvocation.tableId().equals(row.table())) {
+            return selectedInvocation;
+        }
+        var session = JournalClientConnection.scenario();
+        var entries = session.entries(row.table());
+        if (entries == null) return null;
+        if (!currentSearch.isEmpty()) return entries.previewRef().address();
+        if (row.parentPath().isEmpty()) {
+            var root = session.defaultInvocation(row.table());
+            return root == null ? null : root.address();
+        }
+        var calls = treeCalls(row);
+        return calls.isEmpty() ? null : calls.getFirst().address();
+    }
+
+    /** 只列出当前目录行所代表的物理调用。 */
+    public List<LootInvocationRef> treeCalls(RowLocation row) {
+        if (row.parentPath().isEmpty() || !currentSearch.isEmpty()) return List.of();
+        var session = JournalClientConnection.scenario();
+        var entries = session.entries(row.table());
+        var root = session.defaultInvocation(row.parentPath().getFirst());
+        if (entries == null || root == null) return List.of();
+        return entries.entryRefs().stream().filter(ref -> {
+            var address = ref.address();
+            return address.kind() == root.address().kind()
+                    && address.entryId().equals(root.address().entryId())
+                    && address.rootTable().equals(root.address().rootTable())
+                    && displayedParents(address).equals(row.parentPath());
+        }).toList();
+    }
+
+    private List<ResourceLocation> displayedParents(LootInvocationAddress address) {
+        ResourceLocation displayed = address.rootTable();
+        List<ResourceLocation> parents = new ArrayList<>();
+        for (var call : address.path()) {
+            if (!catalogDefinitions.get(displayed).childTables().contains(call.target())) continue;
+            parents.add(displayed);
+            displayed = call.target();
+        }
+        return parents;
+    }
+
     /** 从当前出现路径展开子表，同一表在其他父路径的出现位置不参与定位。 */
     public @Nullable RowLocation prepareNavigationToChild(ResourceLocation childId) {
         RowLocation parent = selectedLocation();
-        if (parent == null || !catalogDefinitions.get(parent.table()).childTables().contains(childId)) return null;
+        if (parent == null || !catalogDefinitions.containsKey(childId)) return null;
         selectedCategory = parent.category();
         categoryHome = false;
         List<ResourceLocation> path = new ArrayList<>(parent.parentPath());
@@ -709,20 +770,27 @@ public class JournalViewModel {
             gridCacheResult = null;
             return null;
         }
-        TableDefinition definition = visibleDefinitions.get(table);
+        TableDefinition definition = ArchaeologyJournalClientState.getCatalog().get(table);
+        var session = JournalClientConnection.scenario();
+        var descriptor = session.descriptor(table);
         var progress = state.getTable(table);
         var childProgress = definition.childTableProbabilities().stream()
                 .map(child -> state.getTable(child.tableId())).toList();
-        GridCacheKey key = new GridCacheKey(progress, childProgress, lastNameRevision, lastLanguage, currentSearch.rawQuery());
+        GridCacheKey key = new GridCacheKey(progress, childProgress, lastNameRevision, lastLanguage,
+                currentSearch.rawQuery(), session.projectionRevision());
         if (definition == gridDefinition && key.equals(gridCacheKey)) return gridCacheResult;
 
-        gridCacheResult = rebuildGridItems(definition, progress);
+        var snapshot = session.snapshot(table);
+        gridCacheResult = rebuildGridItems(definition, progress, descriptor,
+                snapshot == null ? null : snapshot.measurement());
         gridCacheKey = key;
         gridDefinition = definition;
         return gridCacheResult;
     }
 
-    private BuildGridResult rebuildGridItems(TableDefinition definition, @Nullable ArchaeologyJournalState.TableProgress stored) {
+    private BuildGridResult rebuildGridItems(TableDefinition definition, @Nullable ArchaeologyJournalState.TableProgress stored,
+                                              @Nullable LootInvocationCatalog.Descriptor descriptor,
+                                              @Nullable CatalogTableDto measurement) {
         ResourceLocation table = definition.id();
         var progress = ArchaeologyJournalClientState.projectProgress(table, stored);
         List<ItemGridPanel.GridItem> gridItems = new ArrayList<>();
@@ -740,13 +808,30 @@ public class JournalViewModel {
         gridItems.sort(Comparator.comparing(ItemGridPanel.GridItem::probability, JournalProbability.ORDER));
 
         List<ItemGridPanel.ChildTableEntry> childEntries = new ArrayList<>();
-        for (ChildTableProbability child : definition.childTableProbabilities()) {
+        var childMeasurements = new HashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
+        if (measurement != null) {
+            for (var child : measurement.childProbabilities()) childMeasurements.put(child.tableId(), child.calls());
+        }
+        var childCalls = new LinkedHashMap<ResourceLocation, List<LootInvocationRef>>();
+        if (descriptor != null) {
+            for (var child : descriptor.children()) childCalls.put(child.tableId(), child.calls());
+        }
+        List<ChildTableProbability> childProbabilities = new ArrayList<>(definition.childTableProbabilities());
+        for (var child : childCalls.keySet()) {
+            if (childProbabilities.stream().noneMatch(value -> value.tableId().equals(child))) {
+                childProbabilities.add(new ChildTableProbability(child, new Probability.Unknown(UnknownReason.NOT_SIMULATED),
+                        List.of(), List.of()));
+            }
+        }
+        for (ChildTableProbability child : childProbabilities) {
             if (!catalogDefinitions.containsKey(child.tableId())) continue;
+            var calls = childCalls.getOrDefault(child.tableId(), List.of());
+            var probabilities = childMeasurements.getOrDefault(child.tableId(), Map.of());
             List<ItemStack> preview = childPreview(child.tableId());
             childEntries.add(new ItemGridPanel.ChildTableEntry(child.tableId(),
                     ClientLootTableLanguageStore.displayName(child.tableId()), !preview.isEmpty(),
                     child.probability(), child.conditions(), preview, luckAffectedChildren.contains(child.tableId()),
-                    child.adjustmentHints()));
+                    child.adjustmentHints(), calls, probabilities));
         }
         List<ItemDefinition> required = completionItemsCache.computeIfAbsent(table,
                 id -> CatalogQueryIndex.completionItems(catalogDefinitions, id));
@@ -861,7 +946,7 @@ public class JournalViewModel {
 
     private record GridCacheKey(@Nullable ArchaeologyJournalState.TableProgress progress,
                                 List<ArchaeologyJournalState.TableProgress> childProgress,
-                                long nameRevision, Language language, String search) {
+                                long nameRevision, Language language, String search, long callRevision) {
     }
 
     public record BuildGridResult(ResourceLocation tableId, List<ItemGridPanel.GridItem> gridItems,

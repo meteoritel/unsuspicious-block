@@ -250,7 +250,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         emptyBannerMessage = null;
 
         int boardW = Math.max(360, viewport.width() - PAD * 2);
-        SimulationOptions options = cachedSnapshot == null ? null : cachedSnapshot.structure().options();
+        SimulationOptions options = cachedSnapshot == null ? null : cachedSnapshot.descriptor().options();
         if (cachedSnapshot == null || options == null) {
             emptyBannerRect = new UiRect(PAD, PAD, boardW, 60);
             emptyBannerMessage = ScenarioSession.text("unavailable");
@@ -554,7 +554,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
         Map<GroupKey, List<ScenarioBranch>> groupedBranches = new LinkedHashMap<>();
         Map<GroupKey, Group> groupMeta = new LinkedHashMap<>();
-        for (ScenarioBranch branch : structure.branches()) {
+        for (ScenarioBranch branch : snapshot.descriptor().branches()) {
             List<LootConditionInfo> visibleConds = visibleBranchConditions(branch.conditions());
             List<LootConditionInfo> visibleExtras = visibleBranchConditions(branch.requirements());
             if (!hasScenarioThreshold(branch, visibleConds, visibleExtras)) {
