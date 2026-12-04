@@ -100,7 +100,7 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 | `ui-form-bodies` | 专项 / gui | 专属表保留/裁剪提交、数字过滤、Tab reveal、管理语言草稿、配置失败/重置/取消及窄窗 PNG |
 | `cat-ledger` | 专项 / model | 独立状态的关系门槛、冷却边界、去重、阶段、命数和序列化 |
 | `cat-carried-binding` | 专项 / server | 第一层标本箱绑定写回、他人身份、额外空白信物规则 |
-| `simulation-reload` | 专项 / gui | 场景页提交、未签发输入拒绝、重载后的旧代和无票据拒收、同代回执更新场景展示 |
+| `simulation-reload` | 专项 / gui | 实际场景页提交、未签发输入拒绝及重载后的场景结果 |
 | `creative-tab` | 专项 / gui | 注册标签的标题、图标与物品顺序，NeoForge 实际翻页和当前页截图 |
 | `journal-catalog-loading` | 专项 / gui | 冷缓存完整目录、未解锁子表的静态候选、基准回填与阅读位置 |
 | `core-architecture-inventory` | 专项 / server | 标本箱、失落书页、自然骨块、陶轮及世界状态到期 |

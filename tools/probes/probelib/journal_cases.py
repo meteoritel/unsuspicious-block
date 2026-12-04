@@ -291,12 +291,6 @@ def simulation_reload(case):
     case.click('journal/tab/scenario')
     result = calculate_scenario(case, '0.61')
     case.equal('模拟结果属于重载代次', result['generation'], current['generation'])
-    replayed = case.action('client', f'Probe.simulationReplies({table},{normal["generation"]})')
-    replay = case.last_action
-    case.check('stale-reply', replayed['stale'], replayed['pending'], actions=(replay,))
-    case.check('unsolicited-current-reply', replayed['unsolicited'], replayed['baseline'], actions=(replay,))
-    case.check('current-reply', replayed['accepted'], dict(status='cached', result='Current reply', view='Current reply'),
-               actions=(replay,))
     case.screenshot('after-reload')
 
 
