@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.signature;
 
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -11,6 +12,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -117,6 +121,25 @@ public final class LootResultMatcher {
         ItemStack preview = previewStackProvider.apply(signature);
         ItemStack comparable = preview.has(DataComponents.MAP_ID) ? stack : LootResultSignature.stableStack(stack);
         return !preview.isEmpty() && ItemStack.isSameItemSameComponents(comparable, preview);
+    }
+
+    /** 检查可变组件取任意值时，其他已知组件是否已排除给定候选。 */
+    public static boolean couldMatch(ItemStack stack, LootResultSignature signature, Set<DataComponentType<?>> unknown) {
+        if (stack.isEmpty() || !signature.itemId().equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) return false;
+        return switch (signature.type()) {
+            case ENCHANTED_RANDOM, ENCHANTED_LEVEL, ENCHANTED_APPROX -> LootResultSignature.isActuallyEnchanted(stack)
+                    || unknown.contains(DataComponents.ENCHANTMENTS) || unknown.contains(DataComponents.STORED_ENCHANTMENTS);
+            case PLAIN, APPROX_ITEM_ONLY -> true;
+            case COMPONENT_EXACT -> {
+                var preview = signature.createPreviewStack();
+                if (preview.isEmpty()) yield false;
+                var comparable = preview.has(DataComponents.MAP_ID) ? stack : LootResultSignature.stableStack(stack);
+                var types = new HashSet<>(comparable.getComponents().keySet());
+                types.addAll(preview.getComponents().keySet());
+                types.removeAll(unknown);
+                yield types.stream().allMatch(type -> Objects.equals(comparable.get(type), preview.get(type)));
+            }
+        };
     }
 
     private static int priority(LootResultSignature signature) {

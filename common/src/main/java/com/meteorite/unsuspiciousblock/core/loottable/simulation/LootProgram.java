@@ -1,9 +1,11 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import net.minecraft.core.component.DataComponentType;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -11,13 +13,19 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /** 已绑定场景的概率规则。抽取时只操作隔离的物品副本。 */
-record LootProgram(Table root, List<Modifier> modifiers) {
+record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
+    LootProgram(Table root, List<Modifier> modifiers) {
+        this(root, modifiers, true);
+    }
+
     @SuppressWarnings("deprecation")
     static ItemStack copyForFunction(ItemStack stack) {
         if (!stack.isEmpty()) return stack.copy();
@@ -34,13 +42,37 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         static final Table EMPTY = new Table(List.of(), List.of());
     }
 
-    record Gate(double lower, double chance, UnknownReason reason, boolean conditionRange) {
+    record Gate(double lower, double chance, UnknownReason reason, boolean conditionRange,
+                @Nullable FactExpression fact) {
         static final Gate NEVER = probability(0);
         static final Gate ALWAYS = probability(1);
         static final Gate OPAQUE = new Gate(1, UnknownReason.UNSUPPORTED_EXECUTION);
 
         Gate(double upper, UnknownReason reason) {
             this(reason == null ? upper : 0, upper, reason, false);
+        }
+
+        Gate(double lower, double chance, UnknownReason reason, boolean conditionRange) {
+            this(lower, chance, reason, conditionRange, null);
+        }
+
+        static Gate fact(ConditionIdentity name, UnknownReason reason) {
+            return new Gate(0, 1, reason, false, new FactValue(name));
+        }
+
+        Gate resolve(Map<ConditionIdentity, Boolean> known) {
+            return fact == null ? this : fact.resolve(known);
+        }
+
+        List<ConditionIdentity> facts() {
+            if (fact == null) return List.of();
+            var facts = new LinkedHashSet<ConditionIdentity>();
+            fact.collect(facts);
+            return List.copyOf(facts);
+        }
+
+        private Gate constrain(Gate fallback, FactExpression expression) {
+            return new Gate(fallback.lower, fallback.chance, fallback.reason, fallback.conditionRange, expression);
         }
 
         static Gate probability(double chance) {
@@ -58,7 +90,8 @@ record LootProgram(Table root, List<Modifier> modifiers) {
             if (chance == 0 || other.chance == 0) return NEVER;
             if (known() && other.known()) return probability(chance * other.chance);
             if (independent() && other.independent()) return randomCondition(lower * other.lower, chance * other.chance);
-            return new Gate(Math.min(chance, other.chance), UnknownReason.limitingCause(reason, other.reason));
+            var unknown = new Gate(Math.min(chance, other.chance), UnknownReason.limitingCause(reason, other.reason));
+            return fact == null && other.fact == null ? unknown : constrain(unknown, new FactBinary(this, other, true));
         }
 
         Gate or(Gate other) {
@@ -68,14 +101,62 @@ record LootProgram(Table root, List<Modifier> modifiers) {
                 return randomCondition(LootProbabilityMath.union(lower, other.lower),
                         LootProbabilityMath.union(chance, other.chance));
             }
-            return new Gate(1, UnknownReason.limitingCause(reason, other.reason));
+            var unknown = new Gate(1, UnknownReason.limitingCause(reason, other.reason));
+            return fact == null && other.fact == null ? unknown : constrain(unknown, new FactBinary(this, other, false));
         }
 
         Gate not() {
             if (known()) return probability(1 - chance);
             if (conditionRange) return randomCondition(1 - chance, 1 - lower);
-            return new Gate(1, reason);
+            var unknown = new Gate(1, reason);
+            return fact == null ? unknown : constrain(unknown, new FactNot(this));
         }
+    }
+
+    sealed interface FactExpression {
+        Gate resolve(Map<ConditionIdentity, Boolean> facts);
+
+        void collect(Set<ConditionIdentity> facts);
+
+        String key();
+    }
+
+    record FactValue(ConditionIdentity name) implements FactExpression {
+        public Gate resolve(Map<ConditionIdentity, Boolean> facts) { return Boolean.TRUE.equals(facts.get(name)) ? Gate.ALWAYS : Gate.NEVER; }
+
+        public void collect(Set<ConditionIdentity> facts) { facts.add(name); }
+
+        public String key() { return name.key(); }
+    }
+
+    record FactBinary(Gate before, Gate after, boolean all) implements FactExpression {
+        public Gate resolve(Map<ConditionIdentity, Boolean> facts) {
+            var first = before.resolve(facts);
+            var second = after.resolve(facts);
+            return all ? first.and(second) : first.or(second);
+        }
+
+        public void collect(Set<ConditionIdentity> facts) {
+            facts.addAll(before.facts());
+            facts.addAll(after.facts());
+        }
+
+        public String key() {
+            return (all ? "all(" : "any(") + gateKey(before) + "," + gateKey(after) + ")";
+        }
+    }
+
+    record FactNot(Gate input) implements FactExpression {
+        public Gate resolve(Map<ConditionIdentity, Boolean> facts) { return input.resolve(facts).not(); }
+
+        public void collect(Set<ConditionIdentity> facts) { facts.addAll(input.facts()); }
+
+        public String key() { return "not(" + gateKey(input) + ")"; }
+    }
+
+    private static String gateKey(Gate gate) {
+        return gate.fact() == null
+                ? gate.lower() + ":" + gate.chance() + ":" + gate.reason() : gate.fact().key();
     }
 
     record Pool(Gate gate, Map<Integer, Double> rolls, List<Entry> entries, List<Function> functions, boolean opaque) {
@@ -101,29 +182,50 @@ record LootProgram(Table root, List<Modifier> modifiers) {
     record Function(Gate gate, List<Outcome> outcomes,
                     @Nullable StackOutcomes stackOutcomes, int maximumOutcomes,
                     @Nullable UnknownReason uncertainty, @Nullable Item uncertainReplacement,
-                    @Nullable Tag input) {
+                    @Nullable Tag input, StackEffect effect) {
         Function(Gate gate, List<Outcome> outcomes) {
-            this(gate, outcomes, null, outcomes.size(), null, null, null);
+            this(gate, outcomes, null, outcomes.size(), null, null, null, StackEffect.NONE);
         }
 
         static Function dynamic(Gate gate, int maximumOutcomes, StackOutcomes outcomes) {
-            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null, null);
+            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null, null, StackEffect.NONE);
         }
 
         static Function uncertain(Gate gate, @Nullable Item replacement) {
-            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement, null);
+            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement, null, StackEffect.NONE);
         }
 
         static Function levelEnchantments(Gate gate, StackOutcomes outcomes, UnknownReason reason) {
-            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK, null);
+            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK, null, StackEffect.NONE);
         }
 
         Function withInput(Tag value) {
-            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, value);
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, value, effect);
+        }
+
+        Function withEffect(StackEffect value) {
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, input, value);
+        }
+
+        Function withUncertainty(UnknownReason reason) {
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, reason, uncertainReplacement, input, effect);
         }
 
         List<Outcome> outcomes(ItemStack stack) {
             return stackOutcomes == null ? outcomes : stackOutcomes.resolve(stack);
+        }
+    }
+
+    record StackEffect(Set<DataComponentType<?>> reads, Set<DataComponentType<?>> writes,
+                       Set<DataComponentType<?>> overwrites) {
+        static final StackEffect NONE = new StackEffect(Set.of(), Set.of(), Set.of());
+
+        static StackEffect replace(DataComponentType<?> component) {
+            return new StackEffect(Set.of(), Set.of(component), Set.of(component));
+        }
+
+        static StackEffect update(DataComponentType<?> component) {
+            return new StackEffect(Set.of(component), Set.of(component), Set.of());
         }
     }
 
@@ -132,9 +234,17 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         List<Outcome> resolve(ItemStack stack);
     }
 
-    record Outcome(double chance, UnaryOperator<ItemStack> transform, CountEffect count) {
+    record Outcome(double chance, UnaryOperator<ItemStack> transform, CountEffect count, boolean approximate) {
         Outcome(double chance, UnaryOperator<ItemStack> transform) {
             this(chance, transform, new CountEffect(true, 0));
+        }
+
+        Outcome(double chance, UnaryOperator<ItemStack> transform, CountEffect count) {
+            this(chance, transform, count, false);
+        }
+
+        Outcome asApproximate() {
+            return new Outcome(chance, transform, count, true);
         }
     }
 

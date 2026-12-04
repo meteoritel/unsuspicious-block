@@ -67,7 +67,7 @@ final class LootEnchantmentDistribution {
             ItemStack result = prepare(input);
             result.enchant(choice.enchantment, choice.level);
             return result;
-        });
+        }).asApproximate();
         return miss == 0 ? List.of(enchanted) : List.of(new LootProgram.Outcome(miss, plain.transform()), enchanted);
     }
 
