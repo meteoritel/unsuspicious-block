@@ -54,9 +54,7 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         return proof == IntervalProof.ENVIRONMENT ? UnknownReason.ENVIRONMENT_RANGE : reason;
     }
 
-    boolean needsReference() {
-        return lower < upper && (proof != IntervalProof.CONDITION || reason == UnknownReason.PLAYER_STATE);
-    }
+    boolean hasRange() { return lower < upper; }
 
     Bounds scale(double value) {
         return value == 0 ? ZERO : new Bounds(lower * value, upper * value, reason, proof);

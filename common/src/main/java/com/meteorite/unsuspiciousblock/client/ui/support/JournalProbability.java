@@ -28,10 +28,9 @@ public final class JournalProbability {
     private static final int SIGNIFICANT_DIGITS = 3;
     private static final MathContext DENOISE = new MathContext(10, RoundingMode.HALF_UP);
 
-    /** 区间按上界、下界比较，同为零时抽样零命中排在可证零之前。 */
+    /** 按卡片数值的上界与下界排序，同为零时抽样零命中排在可证零之前。 */
     public static final Comparator<Probability> ORDER = Comparator
-            .comparingInt((Probability value) -> value.upperBound() >= 0 ? 2 : value instanceof Probability.Baseline ? 1 : 0)
-            .thenComparingDouble(value -> value instanceof Probability.Baseline baseline ? baseline.upper() : value.upperBound())
+            .comparingDouble((Probability value) -> value instanceof Probability.Baseline baseline ? baseline.upper() : value.upperBound())
             .thenComparingDouble(value -> value instanceof Probability.Baseline baseline ? baseline.lower() : value.lowerBound())
             .thenComparing(Probability::isZeroHit).reversed();
 
@@ -145,7 +144,7 @@ public final class JournalProbability {
                             TooltipBuilder.CONDITION_PROBABILISTIC);
                 }
                 spec.line(baselineSummary(baseline.reason()), TooltipBuilder.HINT);
-                if (!baseline.excludedRules().isEmpty()) {
+                if (advanced && !baseline.excludedRules().isEmpty()) {
                     spec.line(text("probability_baseline_rules", baseline.excludedRules().stream()
                             .map(Object::toString).collect(Collectors.joining(", "))), TooltipBuilder.HINT);
                 }
@@ -197,8 +196,9 @@ public final class JournalProbability {
                 ? List.of() : snapshot.measurement().causes().getOrDefault(target, List.of());
     }
 
-    /** 在结果旁显示每个受影响的阶段、原因及运算位置。 */
+    /** 在高级提示中显示受影响的阶段、原因及运算位置。 */
     public static void appendCauses(JournalTooltipSpec.Builder spec, List<ObservationCause> causes) {
+        if (!JournalTooltipSpec.showAdvancedIds()) return;
         for (ObservationCause cause : causes) {
             var stage = text("probability_stage." + cause.stage().toLowerCase(Locale.ROOT));
             var operation = cause.operation();

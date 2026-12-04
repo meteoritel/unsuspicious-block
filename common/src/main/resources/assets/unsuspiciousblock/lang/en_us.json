@@ -747,7 +747,7 @@
   "screen.unsuspiciousblock.archaeology_journal.unknown_reason.no_reachable_environment": "The selected location conditions conflict. Adjust them or switch location mode.",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_hint": "Excludes some special mod rules (reference)",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_world_fact": "Excludes live-state mod rules (reference)",
-  "screen.unsuspiciousblock.archaeology_journal.probability_baseline_player_state": "Reference excludes rules that depend on equipment, ability availability, or trigger chance",
+  "screen.unsuspiciousblock.archaeology_journal.probability_baseline_player_state": "Reference with the relevant equipment or ability effects inactive",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_card": "%s*",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_value": "Reference %s",
   "screen.unsuspiciousblock.archaeology_journal.probability_actual_range": "Range with all active rules: %s",

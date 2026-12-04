@@ -308,15 +308,14 @@ final class LootProbabilitySimulationJob {
             combined = combined == null ? region : combined.across(region);
         }
         var result = Objects.requireNonNull(combined);
-        boolean specific = this.input.environment() == SimulationInput.Environment.SPECIFIC;
         Map<String, Evidence> items = new LinkedHashMap<>();
-        signatures.keySet().forEach(key -> items.put(key, result.item(key, specific)));
+        signatures.keySet().forEach(key -> items.put(key, result.item(key)));
         discovered.entrySet().removeIf(entry -> !result.possibleItem(entry.getKey()));
-        discovered.keySet().forEach(key -> items.put(key, result.item(key, specific)));
+        discovered.keySet().forEach(key -> items.put(key, result.item(key)));
         Map<ResourceLocation, Evidence> children = new LinkedHashMap<>();
-        rawTable.childTables().forEach(child -> children.put(child, result.child(child, specific)));
+        rawTable.childTables().forEach(child -> children.put(child, result.child(child)));
         Map<String, Evidence> groups = new LinkedHashMap<>();
-        rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, result.group(source, specific)));
+        rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, result.group(source)));
         Set<String> direct = new HashSet<>();
         Map<String, List<ResourceLocation>> sources = new LinkedHashMap<>();
         Map<String, List<String>> inlineSources = new LinkedHashMap<>();
@@ -332,8 +331,8 @@ final class LootProbabilitySimulationJob {
             if (!inline.isEmpty()) inlineSources.put(key, inline);
         });
         var identities = new LinkedHashMap<ResourceLocation, Evidence>();
-        signatures.values().forEach(signature -> identities.computeIfAbsent(signature.itemId(), id -> result.itemIdentity(id, specific)));
-        discovered.values().forEach(signature -> identities.computeIfAbsent(signature.itemId(), id -> result.itemIdentity(id, specific)));
+        signatures.values().forEach(signature -> identities.computeIfAbsent(signature.itemId(), result::itemIdentity));
+        discovered.values().forEach(signature -> identities.computeIfAbsent(signature.itemId(), result::itemIdentity));
         var calls = new LinkedHashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
         var causes = new LinkedHashMap<String, List<ObservationCause>>();
         items.keySet().forEach(key -> addCauses(causes, key, result.causes(key)));
@@ -343,7 +342,7 @@ final class LootProbabilitySimulationJob {
             var affected = new LinkedHashSet<LootObservation.Cause>();
             for (var address : addresses) {
                 var path = address.path().subList(parentDepth, address.path().size());
-                probabilities.put(address, result.call(path, specific));
+                probabilities.put(address, result.call(path));
                 affected.addAll(result.callCauses(path));
             }
             calls.put(target, Map.copyOf(probabilities));

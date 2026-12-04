@@ -313,8 +313,8 @@ final class LootProgramEvaluator {
         }
         var actualCauses = projectionCauses;
         Set<LootProgram.Effect> omissions = Set.copyOf(referenceExclusions);
-        if (omissions.isEmpty() || !actual.items().needsReference() && actual.events().entrySet().stream()
-                .noneMatch(entry -> !entry.getKey().persistent() && entry.getValue().needsReference())) {
+        if (omissions.isEmpty() || !actual.items().hasRange() && actual.events().entrySet().stream()
+                .noneMatch(entry -> !entry.getKey().persistent() && entry.getValue().hasRange())) {
             return new Result(actual, actual, Map.of(), childQueries, callQueries, actualCauses);
         }
 
@@ -430,8 +430,8 @@ final class LootProgramEvaluator {
     }
 
     private void considerForReference(LootProgram.Effect path, Gate selected) {
-        if (selected.chance() < 1 && selected.reason() != UnknownReason.PLAYER_STATE) return;
-        if (path.operation().openOutputs() || !path.gate().known() && switch (path.operation()) {
+        boolean optional = !selected.known() && selected.lower() == 0;
+        if (path.operation().openOutputs() || optional && switch (path.operation()) {
             case REPLACE, REPLACE_CANDIDATES, REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM -> true;
             default -> false;
         }) referenceExclusions.add(path);
@@ -1341,19 +1341,19 @@ final class LootProgramEvaluator {
                     mergeCauses(targetCauses, other.targetCauses));
         }
 
-        Probability.Evidence item(String key, boolean specific) { return evidence(new Event(key, null, false), specific); }
-        Probability.Evidence child(ResourceLocation id, boolean specific) {
-            return evidence(Event.forQuery(childQueries.getOrDefault(id, Query.entrance(id, null))), specific);
+        Probability.Evidence item(String key) { return evidence(new Event(key, null, false)); }
+        Probability.Evidence child(ResourceLocation id) {
+            return evidence(Event.forQuery(childQueries.getOrDefault(id, Query.entrance(id, null))));
         }
 
-        Probability.Evidence call(List<LootCallSite> path, boolean specific) {
+        Probability.Evidence call(List<LootCallSite> path) {
             Query query = callQueries.get(path);
             return query == null ? new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION)
-                    : evidence(Event.forQuery(query), specific);
+                    : evidence(Event.forQuery(query));
         }
 
-        Probability.Evidence itemIdentity(ResourceLocation item, boolean specific) {
-            return evidence(Event.forQuery(Query.identity(BuiltInRegistries.ITEM.get(item), null)), specific);
+        Probability.Evidence itemIdentity(ResourceLocation item) {
+            return evidence(Event.forQuery(Query.identity(BuiltInRegistries.ITEM.get(item), null)));
         }
 
         Set<LootObservation.Cause> causes(String signature) {
@@ -1384,13 +1384,13 @@ final class LootProgramEvaluator {
             }
             return Set.copyOf(result);
         }
-        Probability.Evidence group(String source, boolean specific) {
-            return evidence(Event.projection(Query.group(source)), specific);
+        Probability.Evidence group(String source) {
+            return evidence(Event.projection(Query.group(source)));
         }
         boolean possibleItem(String key) { return values.get(new Event(key, null, false)).upper() > 0; }
         boolean unlisted() { return values.items().upper() > 0; }
 
-        private Probability.Evidence evidence(Event event, boolean specific) {
+        private Probability.Evidence evidence(Event event) {
             var actual = values.get(event);
             var evidence = actual.evidence();
             if (evidence instanceof Probability.Exact || restored.isEmpty() || event.persistent()) {
@@ -1400,24 +1400,18 @@ final class LootProgramEvaluator {
             var reference = baseline.get(event);
             var referenceEvidence = reference.evidence();
             var actualRange = evidence instanceof Probability.Interval interval ? interval : null;
-            if (actualRange != null && (!specific || actualRange.reason() != UnknownReason.PLAYER_STATE
-                    || !(referenceEvidence instanceof Probability.Exact))) {
-                return evidence;
-            }
             double lower = referenceEvidence.lowerBound();
             double upper = referenceEvidence.upperBound();
-            if (upper > 0 && (upper < LootProbabilityMath.clamp(actual.upper())
-                    || lower > LootProbabilityMath.clamp(actual.lower()))) {
-                var excluded = restored.entrySet().stream().filter(entry -> {
-                    var counterfactual = entry.getValue().get(event);
-                    return counterfactual.lower() != reference.lower() || counterfactual.upper() != reference.upper();
-                }).map(Map.Entry::getKey).toList();
-                if (!excluded.isEmpty()) {
-                    var referenceReason = referenceEvidence instanceof Probability.Interval interval ? interval.reason() : null;
-                    return new Probability.Baseline(lower, upper, actual.evidenceReason(), referenceReason, excluded, actualRange);
-                }
-            }
-            return evidence;
+            if (upper <= 0) return evidence;
+            if (actualRange != null && (lower < actualRange.lower() || upper > actualRange.upper()
+                    || lower == actualRange.lower() && upper == actualRange.upper())) return evidence;
+
+            var excluded = restored.entrySet().stream().filter(entry -> {
+                var counterfactual = entry.getValue().get(event);
+                return counterfactual.lower() != reference.lower() || counterfactual.upper() != reference.upper();
+            }).map(Map.Entry::getKey).toList();
+            var referenceReason = referenceEvidence instanceof Probability.Interval interval ? interval.reason() : null;
+            return new Probability.Baseline(lower, upper, actual.evidenceReason(), referenceReason, excluded, actualRange);
         }
 
         Map<String, Set<Origin>> survivingOrigins() {
