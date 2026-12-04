@@ -12,6 +12,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Candidate;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.DeclaredPath;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Diagnostic;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Path;
@@ -120,8 +122,9 @@ final class NeoForgeLootRuleDeclarations {
             if (!patch.branches().isEmpty()) {
                 if (modifier instanceof LootModifier && modifier.getClass()
                         .getMethod("apply", ObjectArrayList.class, LootContext.class).getDeclaringClass() == LootModifier.class) {
-                    var declared = bindPaths(id, patch, encoded);
-                    completed = completeRegions(completed, declared, patch.descriptionsOnly(), ops);
+                    var diagnostics = new ArrayList<>(completed.diagnostics());
+                    var declared = bindPaths(id, patch, encoded, diagnostics);
+                    completed = completeRegions(completed, declared, patch, ops, diagnostics);
                 } else {
                     completed = diagnostic(completed, patch.file(), "execution branches require the original outer conditions");
                 }
@@ -134,7 +137,7 @@ final class NeoForgeLootRuleDeclarations {
             var candidates = new ArrayList<>(completed.candidates());
             candidates.addAll(bound);
             return new LootModifierRule(id, completed.conditions(), completed.paths(), completed.analysis(), candidates,
-                    completed.partition(), completed.diagnostics());
+                    completed.partition(), completed.diagnostics(), completed.declarations());
         } catch (ReflectiveOperationException | RuntimeException failure) {
             return diagnostic(completed, patch.file(), failure.getMessage() != null
                     ? failure.getMessage() : failure.getClass().getSimpleName());
@@ -146,7 +149,7 @@ final class NeoForgeLootRuleDeclarations {
         var diagnostics = new ArrayList<>(rule.diagnostics());
         diagnostics.add(new LootModifierRule.Diagnostic("declaration", reason, file.toString(), List.of()));
         return new LootModifierRule(rule.id(), rule.conditions(), rule.paths(), rule.analysis(), rule.candidates(),
-                rule.partition(), diagnostics);
+                rule.partition(), diagnostics, rule.declarations());
     }
 
     private LootModifierRule bindOuterConditions(LootModifierRule rule, Patch patch, JsonObject encoded,
@@ -180,7 +183,7 @@ final class NeoForgeLootRuleDeclarations {
             }
         }
         return conditions.equals(rule.conditions()) ? rule : new LootModifierRule(rule.id(), conditions, rule.paths(),
-                "bytecode + declarative condition", rule.candidates(), rule.partition(), rule.diagnostics());
+                "bytecode + declarative condition", rule.candidates(), rule.partition(), rule.diagnostics(), rule.declarations());
     }
 
     private LootModifierRule bindInlineConditions(LootModifierRule rule, Patch patch, DynamicOps<JsonElement> ops) {
@@ -231,7 +234,7 @@ final class NeoForgeLootRuleDeclarations {
             }
         }
         return paths.equals(rule.paths()) ? rule : new LootModifierRule(rule.id(), rule.conditions(), paths,
-                "bytecode + declarative condition", rule.candidates(), retainedPartition(rule, paths, originals), rule.diagnostics());
+                "bytecode + declarative condition", rule.candidates(), retainedPartition(rule, paths, originals), rule.diagnostics(), rule.declarations());
     }
 
     private static LootModifierRule.Partition retainedPartition(LootModifierRule rule, List<Path> paths,
@@ -324,19 +327,21 @@ final class NeoForgeLootRuleDeclarations {
         return parsed;
     }
 
-    private LootModifierRule completeRegions(LootModifierRule compiled, List<Declaration> declarations, boolean descriptionsOnly,
-                                             DynamicOps<JsonElement> ops) {
+    private LootModifierRule completeRegions(LootModifierRule compiled, List<Declaration> declarations, Patch patch,
+                                             DynamicOps<JsonElement> ops, List<Diagnostic> diagnostics) {
         var tables = lootTables;
         var result = new ArrayList<Path>();
+        var retainedDeclarations = new ArrayList<DeclaredPath>();
+        String pack = server.getResourceManager().getResource(patch.file()).orElseThrow().sourcePackId();
         Map<Path, Path> originals = new IdentityHashMap<>();
-        boolean limited = false;
         int availableSplits = MAX_PATHS;
         for (var proved : compiled.paths()) {
             List<Path> remaining = List.of(proved);
             for (var declared : declarations) {
                 var residual = new ArrayList<Path>();
                 for (var region : remaining) {
-                    if (completePath(region, declared, descriptionsOnly) == region) {
+                    if (declared.quantified() ? !canDescribeQuantified(region, declared.path())
+                            : completePath(region, declared.path(), patch.descriptionsOnly()) == region) {
                         residual.add(region);
                         continue;
                     }
@@ -347,18 +352,32 @@ final class NeoForgeLootRuleDeclarations {
                         continue;
                     }
                     if (declared.quantified() && overlapsOther(compiled, proved, matched, tables, ops)) {
-                        Constants.LOG.debug("{}Keeping intersecting residual paths for quantified GLM branch {} on tables {}", Constants.LOG_TAG, compiled.id(), matched.tables());
+                        branchDiagnostic(diagnostics, patch, declared.branch(), "intersects another executable region", matched.tables());
+                        residual.add(region);
+                        continue;
+                    }
+                    if (declared.quantified()) {
+                        if (availableSplits == 0) {
+                            branchDiagnostic(diagnostics, patch, declared.branch(), "execution branch split budget", matched.tables());
+                        } else {
+                            var source = declared.path();
+                            var claimed = new Path(matched.tests(), matched.conditions(), source.operation(), source.chance(),
+                                    source.items(), null, matched.parameters(), matched.tables(), source.trigger(), source.notes(),
+                                    List.of(), List.of(), List.of(), List.of(), source.weightedDraws());
+                            retainedDeclarations.add(new DeclaredPath(pack, patch.file(), declared.branch(), claimed));
+                            availableSplits--;
+                        }
                         residual.add(region);
                         continue;
                     }
                     if (split.size() > availableSplits) {
-                        limited = true;
+                        branchDiagnostic(diagnostics, patch, declared.branch(), "execution branch split budget", matched.tables());
                         residual.add(region);
                         continue;
                     }
                     availableSplits -= split.size();
                     residual.addAll(split);
-                    var replacement = completePath(matched, declared, descriptionsOnly);
+                    var replacement = completePath(matched, declared.path(), patch.descriptionsOnly());
                     originals.put(replacement, proved);
                     result.add(replacement);
                 }
@@ -367,10 +386,12 @@ final class NeoForgeLootRuleDeclarations {
             remaining.forEach(path -> originals.put(path, proved));
             result.addAll(remaining);
         }
-        var completed = result.equals(compiled.paths()) ? compiled : new LootModifierRule(compiled.id(), compiled.conditions(),
-                result, "bytecode + declarative", compiled.candidates(), retainedPartition(compiled, result, originals),
-                compiled.diagnostics());
-        return limited ? diagnostic(completed, patches.get(compiled.id()).file(), "execution branch split budget") : completed;
+        boolean pathsChanged = !result.equals(compiled.paths());
+        if (!pathsChanged && retainedDeclarations.isEmpty() && diagnostics.equals(compiled.diagnostics())) return compiled;
+        return new LootModifierRule(compiled.id(), compiled.conditions(), result,
+                pathsChanged ? "bytecode + declarative" : compiled.analysis(), compiled.candidates(),
+                pathsChanged ? retainedPartition(compiled, result, originals) : compiled.partition(),
+                diagnostics.stream().distinct().toList(), retainedDeclarations);
     }
 
     private static boolean overlapsOther(LootModifierRule compiled, Path original, Path region,
@@ -448,9 +469,7 @@ final class NeoForgeLootRuleDeclarations {
                 parameters, tables, path.trigger(), path.notes(), path.draws(), path.possibleItems(), path.identityItems(), path.indexedDraws(), path.weightedDraws());
     }
 
-    private static Path completePath(Path proved, Declaration declaration, boolean descriptionsOnly) {
-        Path declared = declaration.path();
-        if (declaration.quantified()) return completeQuantified(proved, declared);
+    private static Path completePath(Path proved, Path declared, boolean descriptionsOnly) {
         boolean hasOutputs = !proved.items().isEmpty() || !proved.possibleItems().isEmpty()
                 || !proved.identityItems().isEmpty() || !proved.draws().isEmpty() || !proved.indexedDraws().isEmpty()
                 || !proved.weightedDraws().isEmpty() || proved.removedItem() != null;
@@ -490,27 +509,23 @@ final class NeoForgeLootRuleDeclarations {
                 proved.identityItems(), proved.indexedDraws(), proved.weightedDraws());
     }
 
-    private static Path completeQuantified(Path proved, Path declared) {
+    private static boolean canDescribeQuantified(Path proved, Path declared) {
         if (proved.chance() != 1 && (proved.trigger() != Trigger.INDEPENDENT
-                || proved.chance() != declared.chance())) return proved;
+                || proved.chance() != declared.chance())) return false;
         if (!proved.draws().isEmpty() || !proved.indexedDraws().isEmpty() || !proved.weightedDraws().isEmpty()
                 || !proved.items().isEmpty() || !proved.identityItems().isEmpty()
-                || !proved.possibleItems().isEmpty() || proved.removedItem() != null) return proved;
+                || !proved.possibleItems().isEmpty() || proved.removedItem() != null) return false;
         boolean clear = declared.operation() == Operation.REPLACE && declared.items().isEmpty();
-        boolean compatible = switch (proved.operation()) {
+        return switch (proved.operation()) {
             case UNKNOWN -> true;
             case UNKNOWN_APPEND -> declared.operation() == Operation.APPEND;
             case UNKNOWN_REPLACE -> declared.operation() == Operation.REPLACE;
             case REPLACE -> clear && proved.trigger() != Trigger.INDEPENDENT;
             default -> false;
         };
-        if (!compatible) return proved;
-        return new Path(proved.tests(), proved.conditions(), declared.operation(), declared.chance(), declared.items(),
-                null, proved.parameters(), proved.tables(), Trigger.INDEPENDENT, declared.notes(), List.of(), List.of(),
-                List.of(), List.of(), declared.weightedDraws());
     }
 
-    private List<Declaration> bindPaths(ResourceLocation id, Patch patch, JsonObject encoded) {
+    private List<Declaration> bindPaths(ResourceLocation id, Patch patch, JsonObject encoded, List<Diagnostic> diagnostics) {
         List<Claim> claims = new ArrayList<>();
         List<Declaration> paths = new ArrayList<>();
         var ops = RegistryOps.create(JsonOps.INSTANCE, server.registryAccess());
@@ -525,24 +540,27 @@ final class NeoForgeLootRuleDeclarations {
             try {
                 target = bindTable(branch, encoded);
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                reportBinding(patch.file(), branch.id(), failure.getMessage());
+                branchDiagnostic(diagnostics, patch, branch.id(), failure.getMessage(), List.of());
                 break;
             }
 
+            var tableScope = target instanceof TablePrefix(var prefix) && prefix.isEmpty()
+                    ? List.<TableTest>of() : List.of(new TableTest(target, true));
             LocationCheck location;
             try {
                 location = branch.structures() == null ? null : location(branch.structures().resolve(encoded));
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                reportBinding(patch.file(), branch.id(), failure.getMessage());
+                branchDiagnostic(diagnostics, patch, branch.id(), failure.getMessage(), tableScope);
                 claims.add(new Claim(target, null));
                 continue;
             }
 
-            var seed = new Scope(target instanceof TablePrefix(var prefix) && prefix.isEmpty()
-                    ? List.of() : List.of(new TableTest(target, true)),
-                    location == null ? List.of() : List.of(location));
+            var seed = new Scope(tableScope, location == null ? List.of() : List.of(location));
             List<Scope> regions = subtractClaims(seed, claims);
-            if (regions.size() > MAX_PATHS) break;
+            if (regions.size() > MAX_PATHS) {
+                branchDiagnostic(diagnostics, patch, branch.id(), "execution branch split budget", tableScope);
+                break;
+            }
             claims.add(new Claim(target, location));
 
             if (branch.quantified() != null) {
@@ -551,11 +569,14 @@ final class NeoForgeLootRuleDeclarations {
                         throw new IllegalArgumentException("Quantified branches require an execution declaration and evaluable conditions");
                     }
                     var quantified = bindQuantified(branch, encoded, ops);
-                    if (paths.size() + regions.size() > MAX_PATHS) break;
+                    if (paths.size() + regions.size() > MAX_PATHS) {
+                        branchDiagnostic(diagnostics, patch, branch.id(), "execution branch split budget", tableScope);
+                        break;
+                    }
                     for (Scope region : regions) paths.add(new Declaration(
-                            path(region, quantified.operation(), quantified.effect(), parameters), true));
+                            path(region, quantified.operation(), quantified.effect(), parameters), branch.id(), true));
                 } catch (IllegalArgumentException | IllegalStateException failure) {
-                    reportBinding(patch.file(), branch.id(), failure.getMessage());
+                    branchDiagnostic(diagnostics, patch, branch.id(), failure.getMessage(), tableScope);
                 }
                 continue;
             }
@@ -564,16 +585,25 @@ final class NeoForgeLootRuleDeclarations {
             try {
                 effect = bindEffect(id, branch, encoded);
             } catch (IllegalArgumentException | IllegalStateException failure) {
-                reportBinding(patch.file(), branch.id(), failure.getMessage());
+                branchDiagnostic(diagnostics, patch, branch.id(), failure.getMessage(), tableScope);
                 continue;
             }
             if (effect.chance() == 0 || branch.items() instanceof CodecItems && effect.items().isEmpty()) continue;
             var additions = new ArrayList<Path>();
             for (Scope region : regions) addPaths(additions, region, branch, effect, parameters);
-            if (paths.size() + additions.size() > MAX_PATHS) break;
-            additions.forEach(path -> paths.add(new Declaration(path, false)));
+            if (paths.size() + additions.size() > MAX_PATHS) {
+                branchDiagnostic(diagnostics, patch, branch.id(), "execution branch split budget", tableScope);
+                break;
+            }
+            additions.forEach(path -> paths.add(new Declaration(path, branch.id(), false)));
         }
         return paths;
+    }
+
+    private static void branchDiagnostic(List<Diagnostic> diagnostics, Patch patch, String branch, String reason,
+                                         List<TableTest> tables) {
+        reportBinding(patch.file(), branch, reason);
+        diagnostics.add(new Diagnostic("declaration", reason, patch.file() + "#" + branch, tables));
     }
 
     private static TableTarget bindTable(Branch branch, JsonObject encoded) {
@@ -1082,7 +1112,7 @@ final class NeoForgeLootRuleDeclarations {
     private record ExplicitIds(List<ResourceLocation> ids) implements TableBinding, ItemBinding {}
     private record Text(String key, @Nullable CodecPath threshold, boolean assumption) {}
     private enum BranchOperation { APPEND, REPLACE, CLEAR, REPLACE_ARCHAEOLOGY }
-    private record Declaration(Path path, boolean quantified) {}
+    private record Declaration(Path path, String branch, boolean quantified) {}
     private record QuantifiedEffect(Operation operation, BoundEffect effect) {}
     private record BoundEffect(double chance, List<ItemStack> items, Trigger trigger, PathNotes notes, List<WeightedDraw> weighted) {}
     private record Claim(TableTarget tables, @Nullable LocationCheck location) {}

@@ -15,6 +15,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantic
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.DeclaredPath;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableIds;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TablePrefix;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTarget;
@@ -475,14 +476,7 @@ public final class LootRuleSet {
                 boolean world = path.trigger() != LootModifierRule.Trigger.INDEPENDENT
                         || conditions.stream().anyMatch(LootRuleSet::requiresWorld);
                 if (!path.operation().opaque() && !world && path.notes().conditions().isEmpty() && diagnostic.isEmpty()) continue;
-                Impact impact = switch (path.operation()) {
-                    case REMOVE_ITEM -> Impact.REMOVE;
-                    case UNKNOWN -> Impact.MAY_CHANGE;
-                    case REPLACE -> path.items().isEmpty() && path.draws().isEmpty() ? Impact.REMOVE : Impact.REPLACE;
-                    case REPLACE_NONEMPTY_RAW_TABLE, REPLACE_CANDIDATES, UNKNOWN_REPLACE -> Impact.REPLACE;
-                    case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE,
-                            APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND -> Impact.ADD;
-                };
+                Impact impact = impact(path);
                 if (path.chance() < 1 && path.trigger() == LootModifierRule.Trigger.INDEPENDENT) {
                     var chance = LootItemRandomChanceCondition.randomChance((float) path.chance()).build();
                     conditions = Stream.concat(conditions.stream(), LootConditionHandlers.analyzeAll(List.of(chance), ops, descriptions).stream()).toList();
@@ -500,6 +494,16 @@ public final class LootRuleSet {
                     matches.put(key, new ModifierNotice(rule.id(), source, impact, world, noticeConditions, visibleSummary));
                 }
             }
+            for (var declaration : rule.declarations()) {
+                var path = declaration.path();
+                if (!inScope(path, table)) continue;
+                var conditions = new ArrayList<>(describe(table, rule, path));
+                conditions.add(declarationNote(rule, declaration, null));
+                var key = new NoticeKey(rule.id(), impact(path), false,
+                        conditions.stream().map(LootConditionInfo::identity).toList());
+                matches.putIfAbsent(key, new ModifierNotice(rule.id(), ruleSourceLabel(rule.id()), key.impact(),
+                        key.world(), conditions, visibleSummary));
+            }
         }
         List<ModifierNotice> visible = new ArrayList<>(ModifierNotice.MAX_NOTICES);
         int remaining = MAX_NOTICE_WEIGHT;
@@ -515,6 +519,17 @@ public final class LootRuleSet {
             remaining -= weight;
         }
         return new ModifierNotice.Summary(visible, matches.size() - visible.size());
+    }
+
+    private static Impact impact(Path path) {
+        return switch (path.operation()) {
+            case REMOVE_ITEM -> Impact.REMOVE;
+            case UNKNOWN -> Impact.MAY_CHANGE;
+            case REPLACE -> path.items().isEmpty() && path.draws().isEmpty() ? Impact.REMOVE : Impact.REPLACE;
+            case REPLACE_NONEMPTY_RAW_TABLE, REPLACE_CANDIDATES, UNKNOWN_REPLACE -> Impact.REPLACE;
+            case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE,
+                    APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND -> Impact.ADD;
+        };
     }
 
     private record NoticeKey(ResourceLocation id, Impact impact, boolean world, List<ConditionIdentity> conditions) {}
@@ -633,8 +648,55 @@ public final class LootRuleSet {
                     }
                 }
             }
+            addDeclaredItems(table, exclusions, rule, result);
         }
         return result.stream().distinct().toList();
+    }
+
+    private void addDeclaredItems(ResourceLocation table, LootSignaturePolicy exclusions, LootModifierRule rule,
+                                  List<DeclaredLootInjection> result) {
+        for (var declaration : rule.declarations()) {
+            var path = declaration.path();
+            if (!applies(path, table)) continue;
+            var conditions = describe(table, rule, path);
+            if (!path.items().isEmpty()) {
+                var evidence = new ArrayList<>(conditions);
+                evidence.add(declarationNote(rule, declaration, null));
+                for (var stack : path.items()) {
+                    result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                            rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true));
+                }
+            }
+            for (var draw : path.weightedDraws()) {
+                for (var choice : draw.choices()) {
+                    if (choice.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE)) continue;
+                    var evidence = new ArrayList<>(conditions);
+                    evidence.add(declarationNote(rule, declaration, choice.weight()));
+                    evidence.addAll(LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions));
+                    for (var stack : choice.items()) {
+                        result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                                rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true));
+                    }
+                }
+            }
+        }
+    }
+
+    private static LootConditionInfo declarationNote(LootModifierRule rule, DeclaredPath declaration,
+                                                      @Nullable Double weight) {
+        Path path = declaration.path();
+        Component description = Component.translatable(NOTICE_TEXT + "declared_chance",
+                Double.toString(path.chance()), declaration.pack(), declaration.file().toString(), declaration.branch(),
+                rule.id().toString());
+        if (weight != null) {
+            description = Component.translatable(NOTICE_TEXT + "declared_weight", description, Double.toString(weight));
+        }
+        String identity = ModifierNotice.DECLARATION_METADATA + ":" + rule.id() + ":" + declaration.file() + ":" + declaration.branch()
+                + ":" + path.chance() + ":" + weight;
+        return new LootConditionInfo(rule.id(), description, null)
+                .withIdentity(new ConditionIdentity(identity, true))
+                .withMetadata(ModifierNotice.DECLARATION_METADATA, "true")
+                .withSemantics(new ConditionSemantics.Unknown(ModifierNotice.DECLARATION_METADATA));
     }
 
     /** 由每个实际调用位点产生具名子表边。 */
@@ -736,7 +798,11 @@ public final class LootRuleSet {
     }
 
     private boolean applies(LootModifierRule.Path path, ResourceLocation id) {
-        return path.chance() > 0 && path.tables().stream().allMatch(test -> test.passes(id))
+        return path.chance() > 0 && inScope(path, id);
+    }
+
+    private boolean inScope(Path path, ResourceLocation id) {
+        return path.tables().stream().allMatch(test -> test.passes(id))
                 && path.conditions().stream().noneMatch(condition -> truth(condition, id) == Truth.FALSE);
     }
 

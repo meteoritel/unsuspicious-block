@@ -26,7 +26,7 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ## NeoForge 修改器声明
 
-将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 支持有序的 `branches`，版本 2 加入 `candidates`，版本 3 加入 `condition_bindings`，版本 4 支持量化兜底及装备必要条件。各字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
+将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 支持有序的 `branches`，版本 2 加入 `candidates`，版本 3 加入 `condition_bindings`，版本 4 支持量化说明及装备必要条件。各字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
 
 | 字段 | 语义 |
 |---|---|
@@ -45,10 +45,10 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ### 量化分支
 
-版本 4 的 `probability.mode` 支持 `exact` 和 `weighted_pool`。两者指定 `chance` 或 `chance_from_codec`，取值为 0 到 1。表范围使用显式 ID 或路径前缀。通用分析先确定已证的效果、随机质量和产物，声明只在可归属的未知范围内补齐。零值保留该声明范围的无动作结果。
+版本 4 的 `probability.mode` 支持 `exact` 和 `weighted_pool`。两者指定 `chance` 或 `chance_from_codec`，取值为 0 到 1。表范围使用显式 ID 或路径前缀。通用分析先确定已证的效果、随机质量和产物。匹配到未知路径的声明在候选获取路径和场景的模组联动说明中显示数据包、声明文件、分支、目标规则和声明数值。实际概率沿修改器顺序求值，依据最终列表的可证结果发布精确值、区间、参考值或未知。声明概率为零时仍可查看联动说明。
 
 - `exact` 支持 `append`、`replace` 和 `clear`。追加与替换用 `items.ids` 提供封闭产物，清空使用空列表。
-- `weighted_pool` 使用 `append` 和有序的 `probability.entries`。每项填写一个 `item` 或 `tag`、有限正 `weight`，以及可选的 `conditions`。标签成员按 ID 排序展开，每个成员继承该项的权重。重复项各自保留权重。筛选当前场景适用的项后抽取一次，空池沿用原列表。
+- `weighted_pool` 使用 `append` 和有序的 `probability.entries`。每项填写一个 `item` 或 `tag`、有限正 `weight`，以及可选的 `conditions`。标签成员按 ID 排序展开，每个成员继承该项的权重。重复项各自保留权重。权重描述声明中的一次加权单选，适用条件随候选展示。
 
 ```json
 {

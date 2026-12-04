@@ -151,7 +151,7 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追
 
 解释中断后，保留已定位的表范围、参数、随机约束和其他已完成路径。入口的数据流能证明原列表只被读取、追加或返回时，残余路径保留相应的输入保留性。无法证明输入保留时，残余路径按可能改变列表传播。 [列表用途分析](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierOutputUsage.java)
 
-概率按通用解析、数据包补充、抽样、未知依次求值。数据包只填补活跃规则范围内的缺口。抽样消费已绑定的场景与冻结规则，只保留目标依赖能够完整重放的程序。一次抽取按最终列表是否保留目标计一次命中，共用随机索引的产物沿用同一轮取值。完整批次发布命中数和抽取次数。缺失场景事实、相关操作不可重放或抽样预算耗尽时保留已有区间或未知。 [规则声明](../../api/loot-rule-declarations.md#补充未知条件) · [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
+概率依据原版表、已证的有序修改器、可重放抽样与各自的覆盖缺口求值。只追加的证据可保留前序产物的出现下界，后续筛除和替换继续转移列表边界。量化声明在匹配的表范围内提供候选、声明来源和数值说明。抽样消费已绑定的场景与冻结规则，只保留目标依赖能够完整重放的程序。一次抽取按最终列表是否保留目标计一次命中，共用随机索引的产物沿用同一轮取值。完整批次发布命中数和抽取次数。缺失场景事实、相关操作不可重放或抽样预算耗尽时保留已有区间或未知。 [规则声明](../../api/loot-rule-declarations.md#补充未知条件) · [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
 相同的条件区间跨地点合并时保留其原因。已证明的地点分区改变概率边界时可发布地点区间。带装备要求的路径若仍取决于玩家状态，发布相应的概率缺口或参考值说明。 [考古笔记概率呈现](loottable-functions-and-display.md)
 

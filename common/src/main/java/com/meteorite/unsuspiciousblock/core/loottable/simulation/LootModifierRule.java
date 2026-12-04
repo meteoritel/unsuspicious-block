@@ -14,13 +14,24 @@ import java.util.Set;
 
 /** 平台已验证的修改器语义，未知实现也占据实际执行顺序中的位置。 */
 public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
-                               String analysis, List<Candidate> candidates, Partition partition, List<Diagnostic> diagnostics) {
+                               String analysis, List<Candidate> candidates, Partition partition,
+                               List<Diagnostic> diagnostics, List<DeclaredPath> declarations) {
     public LootModifierRule {
         conditions = List.copyOf(conditions);
         paths = List.copyOf(paths);
         candidates = List.copyOf(candidates);
         diagnostics = List.copyOf(diagnostics);
+        declarations = List.copyOf(declarations);
     }
+
+    /** 构造具有控制流证据和分析诊断的规则。 */
+    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
+                            String analysis, List<Candidate> candidates, Partition partition, List<Diagnostic> diagnostics) {
+        this(id, conditions, paths, analysis, candidates, partition, diagnostics, List.of());
+    }
+
+    /** 量化声明的来源及匹配区域，目标规则由外层规则 ID 标识。 */
+    public record DeclaredPath(String pack, ResourceLocation file, String branch, Path path) {}
 
     /** 构造具备控制流证据且无需诊断的规则。 */
     public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,

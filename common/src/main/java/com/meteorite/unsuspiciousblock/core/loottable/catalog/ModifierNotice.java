@@ -9,11 +9,21 @@ import java.util.List;
 /** 单条修改器路径在当前表的影响和已知条件。 */
 public record ModifierNotice(ResourceLocation id, Component source, Impact impact, boolean worldDependent,
                              List<LootConditionInfo> conditions, String diagnostic) {
+    public static final String DECLARATION_METADATA = "modifier_declaration";
     public static final int MAX_NOTICES = 12;
     public static final int MAX_DIAGNOSTIC_LENGTH = 240;
 
     public ModifierNotice {
         conditions = List.copyOf(conditions);
+    }
+
+    /** 此路径的诊断是否带有分析缺口。 */
+    public boolean incomplete() {
+        return switch (diagnostic) {
+            case "bytecode", "bytecode: loop fixed point", "bytecode + declarative",
+                    "bytecode + declarative condition", "declarative", "built_in", "compiled" -> false;
+            default -> true;
+        };
     }
 
     /** 修改器如何改变传入的列表。 */

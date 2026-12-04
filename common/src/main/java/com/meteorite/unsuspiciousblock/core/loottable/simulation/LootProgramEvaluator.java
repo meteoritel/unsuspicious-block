@@ -279,7 +279,7 @@ final class LootProgramEvaluator {
         var use = new TableUse(List.of(), false, Route.begin(rule.inlineSource()), null);
         for (ItemStack item : rule.items()) {
             Vector observed = stack(item, use, 0).scale(rule.itemChance());
-            if (rule.operation().opaque()) {
+            if (rule.operation() == Operation.APPEND_CANDIDATES || rule.operation() == Operation.REPLACE_CANDIDATES) {
                 extra = extra.unionConservative(observed.map(bound -> bound.upper() == 0 ? Bounds.ZERO
                         : new Bounds(0, bound.upper(), rule.gate().reason() == UnknownReason.BOUNDED_TRIGGER
                                 ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT)));
@@ -815,7 +815,8 @@ final class LootProgramEvaluator {
             var actual = values.get(event);
             var evidence = actual.evidence(all);
             boolean provedInterval = evidence instanceof Probability.Interval
-                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT);
+                    && (actual.proof() == IntervalProof.CONDITION || actual.proof() == IntervalProof.ENVIRONMENT
+                    || actual.lower() > 0 && actual.proof() != IntervalProof.REMOVAL);
             if (evidence instanceof Probability.Exact || provedInterval || restored.isEmpty() || event.persistent()) {
                 return evidence;
             }
