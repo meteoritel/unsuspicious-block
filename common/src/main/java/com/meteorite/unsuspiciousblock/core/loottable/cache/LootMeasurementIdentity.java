@@ -132,9 +132,8 @@ public final class LootMeasurementIdentity {
             compiled.referencedTools().keySet().stream().sorted()
                     .forEach(tool -> updateDigest(digest, tool.toString()));
             for (var event : compiled.events()) {
-                if (event instanceof CompiledLootTable.ItemPath path && path.sourceItemTag() != null) {
-                    updateDigest(digest, path.sourceItemTag().toString());
-                    updateDigest(digest, path.itemId().toString());
+                if (event instanceof CompiledLootTable.TagPath path) {
+                    sources.updateItemTagDigest(path.tag(), digest);
                 }
             }
         }

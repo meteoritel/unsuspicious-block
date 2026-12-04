@@ -2,6 +2,8 @@ accessWidener v2 named
 accessible class net/minecraft/world/level/block/entity/BlockEntityType$BlockEntitySupplier
 # 淘盘使用进度驱动水面模型切换
 accessible method net/minecraft/client/renderer/item/ItemProperties register (Lnet/minecraft/world/item/Item;Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/client/renderer/item/ClampedItemPropertyFunction;)V
+# 持有原版 tag 的不可变成员列表以冻结资源代次
+accessible field net/minecraft/core/HolderSet$Named contents Ljava/util/List;
 # 从已生效战利品表读取概率求值规则
 accessible field net/minecraft/world/item/ItemStack item Lnet/minecraft/world/item/Item;
 accessible field net/minecraft/world/item/ItemStack components Lnet/minecraft/core/component/PatchedDataComponentMap;

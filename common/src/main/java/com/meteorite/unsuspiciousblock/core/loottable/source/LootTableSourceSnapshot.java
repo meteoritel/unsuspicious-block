@@ -72,7 +72,8 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> biomes;
     private final String environmentFingerprint;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
-    private final Map<TagKey<Item>, List<Holder<Item>>> itemTags = new HashMap<>();
+    private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
+    private final Map<TagKey<Item>, byte[]> itemTagDigests = new HashMap<>();
     private final Map<LootItemCondition, ConditionIdentity> conditionIdentities =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemFunction, Object> functionMetadata =
@@ -81,12 +82,14 @@ public final class LootTableSourceSnapshot {
     private LootTableSourceSnapshot(Map<ResourceLocation, Resource> resources, Set<ResourceLocation> ids,
                                     ReloadableServerRegistries.Holder registries,
                                     Map<ResourceLocation, LootTableContextPrior> contextPriors,
-                                    Set<ResourceLocation> dimensions, Set<ResourceLocation> biomes) {
+                                    Set<ResourceLocation> dimensions, Set<ResourceLocation> biomes,
+                                    Map<TagKey<Item>, List<Holder<Item>>> itemTags) {
         this.resources = resources;
         this.ids = ids;
         this.registries = registries;
         this.ops = RegistryOps.create(JsonOps.INSTANCE, registries.get());
         this.contextPriors = contextPriors;
+        this.itemTags = itemTags;
         this.dimensions = dimensions;
         this.biomes = biomes;
         this.environmentFingerprint = dimensions.stream().sorted().toList() + "|" + biomes.stream().sorted().toList();
@@ -107,12 +110,14 @@ public final class LootTableSourceSnapshot {
         return new LootTableSourceSnapshot(Collections.unmodifiableMap(resources), registeredIds, registries,
                 LootTableContextPrior.load(server, registeredIds),
                 server.levelKeys().stream().map(ResourceKey::location).collect(Collectors.toUnmodifiableSet()),
-                Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet()));
+                Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet()),
+                BuiltInRegistries.ITEM.getTags().map(pair -> pair.getSecond())
+                        .collect(Collectors.toUnmodifiableMap(tag -> tag.key(), tag -> tag.contents)));
     }
 
     /** 空目录使用的生效规则快照。 */
     public static LootTableSourceSnapshot empty() {
-        return new LootTableSourceSnapshot(Map.of(), Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY), Map.of(), Set.of(), Set.of());
+        return new LootTableSourceSnapshot(Map.of(), Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY), Map.of(), Set.of(), Set.of(), Map.of());
     }
 
     /** 返回可供静态分析的表 ID，包含合法空表。 */
@@ -231,11 +236,19 @@ public final class LootTableSourceSnapshot {
 
     /** 同一资源代次按原版顺序复用 tag 的成员，目录与概率都使用此顺序。 */
     public List<Holder<Item>> tagMembers(TagKey<Item> tag) {
-        return this.itemTags.computeIfAbsent(tag, key -> {
-            List<Holder<Item>> members = new ArrayList<>();
-            BuiltInRegistries.ITEM.getTagOrEmpty(key).forEach(members::add);
-            return List.copyOf(members);
-        });
+        return this.itemTags.getOrDefault(tag, List.of());
+    }
+
+    /** 将整个 tag 的成员顺序计入测量身份，同代次的每个 tag 只计算一次。 */
+    public void updateItemTagDigest(TagKey<Item> tag, MessageDigest digest) {
+        digest.update(this.itemTagDigests.computeIfAbsent(tag, key -> {
+            MessageDigest tagDigest = newDigest();
+            updateDigest(tagDigest, key.location().toString());
+            for (Holder<Item> holder : tagMembers(key)) {
+                updateDigest(tagDigest, BuiltInRegistries.ITEM.getKey(holder.value()).toString());
+            }
+            return tagDigest.digest();
+        }));
     }
 
     /** 生效表的池及其本地具名调用，内联表的调用保留出现顺序。 */

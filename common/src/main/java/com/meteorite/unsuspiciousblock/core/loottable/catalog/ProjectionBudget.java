@@ -97,6 +97,10 @@ public final class ProjectionBudget {
             return false;
         }
 
+        boolean stopped() {
+            return stopped;
+        }
+
         /** 归集当前表在预算阶段产生的覆盖缺口。 */
         public ProjectionCoverage coverage() {
             return gaps.isEmpty() ? ProjectionCoverage.COMPLETE : new ProjectionCoverage(gaps);

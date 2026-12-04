@@ -90,7 +90,7 @@ public final class ArchaeologyJournalCatalog {
                 referenceGraph, sourceSnapshot, resources.injectionEdges());
         Map<ResourceLocation, ProjectionCoverage> inputCoverage = nativeCoverage(
                 referenceGraph, sourceSnapshot, batch, excluded, cycleTables);
-        LootTableProjector projector = new LootTableProjector(compiledTables, excluded, inputCoverage,
+        LootTableProjector projector = new LootTableProjector(sourceSnapshot, compiledTables, excluded, inputCoverage,
                 topology, registries,
                 previewContext, signatureExclusions, resources.conditionDescriptions());
 

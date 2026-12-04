@@ -2,8 +2,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
@@ -36,11 +36,12 @@ import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
 import java.util.Set;
 
 /** 将单张表编译为带权重、条件及函数链的物品路径与具名引用。 */
@@ -55,6 +56,7 @@ public final class LootTableCompiler {
     private final LootTableSourceSnapshot sources;
     private final LootConditionDescriptions conditionDescriptions;
     private final Map<ResourceLocation, Compilation> compiledById = new HashMap<>();
+    private final Map<LootItemFunction, JsonElement> encodedFunctions = new IdentityHashMap<>();
 
     private sealed interface Compilation permits Product, Failure {}
     private record Product(CompiledLootTable table) implements Compilation {}
@@ -120,13 +122,8 @@ public final class LootTableCompiler {
     private static Set<ResourceLocation> collectResolvedConditionTypes(List<CompiledLootTable.Event> events) {
         Set<ResourceLocation> resolved = new LinkedHashSet<>();
         for (CompiledLootTable.Event event : events) {
-            if (event instanceof CompiledLootTable.ItemPath path) {
-                collectResolvedFromList(path.entryConditions(), resolved);
-                collectResolvedFromList(path.inheritedConditions(), resolved);
-            } else if (event instanceof CompiledLootTable.ReferenceSite site) {
-                collectResolvedFromList(site.siteConditions(), resolved);
-                collectResolvedFromList(site.inheritedConditions(), resolved);
-            }
+            collectResolvedFromList(event.context().conditions(), resolved);
+            collectResolvedFromList(event.context().inheritedConditions(), resolved);
         }
         return resolved;
     }
@@ -359,17 +356,19 @@ public final class LootTableCompiler {
             case ITEM -> {
                 Item item = ((LootItem) shape.entry()).item.value();
                 if (item != Items.AIR && mayBeSelected(shape)) {
-                    recordItem(BuiltInRegistries.ITEM.getKey(item), null, shape, state, conditions);
+                    state.events.add(new CompiledLootTable.ItemPath(BuiltInRegistries.ITEM.getKey(item),
+                            eventContext(shape, state, conditions)));
                 }
             }
             case TAG_MEMBERS, TAG_CONTENTS -> {
-                if (mayBeSelected(shape)) recordTag(shape, state, conditions);
+                if (mayBeSelected(shape)) {
+                    state.events.add(new CompiledLootTable.TagPath(shape.tag(), eventContext(shape, state, conditions)));
+                }
             }
             case NAMED_TABLE -> {
                 if (mayBeSelected(shape)) {
-                    state.events.add(new CompiledLootTable.ReferenceSite(shape.call(), conditions,
-                            encodeFunctions(shape.functions()), state.inheritedConditions, state.inheritedFunctions,
-                            state.luckAffected, state.inheritedLuckSpecs, luckSpec(shape, state)));
+                    state.events.add(new CompiledLootTable.ReferenceSite(shape.call(),
+                            eventContext(shape, state, conditions)));
                 }
             }
             case INLINE_TABLE -> {
@@ -467,24 +466,10 @@ public final class LootTableCompiler {
         return leaf.weight > 0 || leaf.quality != 0;
     }
 
-    private void recordItem(ResourceLocation itemId, @Nullable ResourceLocation tag, EntryShape shape,
-                            CompileState state, List<LootConditionInfo> conditions) {
-        state.events.add(new CompiledLootTable.ItemPath(itemId, tag, conditions, encodeFunctions(shape.functions()),
-                state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
-                state.inheritedLuckSpecs, luckSpec(shape, state)));
-    }
-
-    private void recordTag(EntryShape shape, CompileState state, List<LootConditionInfo> conditions) {
-        var tag = shape.tag();
-        var functions = encodeFunctions(shape.functions());
-        var luck = luckSpec(shape, state);
-        for (Holder<Item> holder : this.sources.tagMembers(tag)) {
-            Item item = holder.value();
-            if (item == Items.AIR) continue;
-            state.events.add(new CompiledLootTable.ItemPath(BuiltInRegistries.ITEM.getKey(item), tag.location(),
-                    conditions, functions, state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
-                    state.inheritedLuckSpecs, luck));
-        }
+    private CompiledLootTable.EventContext eventContext(EntryShape shape, CompileState state,
+                                                        List<LootConditionInfo> conditions) {
+        return new CompiledLootTable.EventContext(conditions, encodeFunctions(shape.functions()), state.inheritedConditions,
+                state.inheritedFunctions, state.luckAffected, state.inheritedLuckSpecs, luckSpec(shape, state));
     }
 
     private void recordInlineTable(EntryShape shape, CompileState state, List<LootConditionInfo> conditions) {
@@ -511,8 +496,9 @@ public final class LootTableCompiler {
     }
 
     private List<JsonElement> encodeFunctions(List<LootItemFunction> functions) {
-        return functions.stream().map(function -> LootItemFunctions.ROOT_CODEC.encodeStart(this.lootOps, function)
-                .result().orElse(JsonNull.INSTANCE)).toList();
+        return functions.stream().map(function -> this.encodedFunctions.computeIfAbsent(function,
+                key -> LootItemFunctions.ROOT_CODEC.encodeStart(this.lootOps, key).result().orElse(JsonNull.INSTANCE)))
+                .toList();
     }
 
     private static List<JsonElement> prependFunctions(List<JsonElement> local, List<JsonElement> inherited) {
