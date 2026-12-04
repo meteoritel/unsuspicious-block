@@ -187,7 +187,7 @@ public final class ArchaeologyJournalServerCatalog {
         var injectionsBySource = injectionEdges.stream().collect(Collectors.groupingBy(InjectionEdge::source));
         return new ResourceAnalysis(registries, sources, graph, injectionEdges, injectionsBySource, rules, captures,
                 new LootTableCompiler(server.registryAccess(), sources, conditions),
-                JournalCategoryLoader.load(manager), conditions);
+                JournalCategoryLoader.load(manager), conditions, LootEntryFacts.capture(manager, sources.tableIds()));
     }
 
     /**
@@ -216,7 +216,7 @@ public final class ArchaeologyJournalServerCatalog {
                             Map<ResourceLocation, List<InjectionEdge>> injectionsBySource,
                             LootRuleSet rules, LootRuleCapture captures, LootTableCompiler compiler,
                             JournalCategoryLoader.CategorySet categories,
-                            LootConditionDescriptions conditionDescriptions) {
+                            LootConditionDescriptions conditionDescriptions, Map<ResourceLocation, LootEntryFacts.Entry> entries) {
     }
 
     private record Applied(Snapshot config, LootSignaturePolicy signatureExclusions,
@@ -309,7 +309,8 @@ public final class ArchaeologyJournalServerCatalog {
         CatalogGeneration catalogGeneration = new CatalogGeneration(
                 loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables, constraintCatalogs,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
-                config.settings().signatureExclusions(), signatureExclusions.itemIds(), loadResult.foldedItems());
+                config.settings().signatureExclusions(), signatureExclusions.itemIds(), loadResult.foldedItems(),
+                new CatalogGeneration.InvocationResources(resources, level, loadResult.defaultTools()));
 
         Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={}", generation, staticTables.size());
         return catalogGeneration;
@@ -322,8 +323,19 @@ public final class ArchaeologyJournalServerCatalog {
             ResourceAnalysis resources, LootTableAnalysisSession session, ResourceLocation tableId, ExpandedTable expansion,
             ServerLevel level, ResourceLocation defaultToolId) {
         TableDefinition table = expansion.planning();
-        SimulationScenarioPlanner.ConditionPlan plan = SimulationScenarioPlanner.planConditions(tableId, expansion, resources.rules());
-        SimulationProfile baseProfile = SimulationProfile.eligibleConditions(level, table.type())
+        var host = LootHost.representative(tableId, table.type(), resources.sources().table(tableId).getParamSet());
+        return buildConstraintCatalog(resources, session, table, expansion.entrances(), level, defaultToolId,
+                host, resources.sources().contextPrior(tableId), true);
+    }
+
+    static SimulationConstraintCatalog buildConstraintCatalog(ResourceAnalysis resources, LootTableAnalysisSession session,
+            TableDefinition table, List<ChildEntrance> entrances, ServerLevel level, ResourceLocation defaultToolId,
+            LootHost host, @Nullable LootTableContextPrior prior, boolean full) {
+        ResourceLocation tableId = table.id();
+        SimulationScenarioPlanner.ConditionPlan plan = SimulationScenarioPlanner.planConditions(table, entrances,
+                full ? resources.rules() : null, host);
+        SimulationProfile baseProfile = SimulationProfile.eligibleConditions(level,
+                        host.actor() == LootHost.Actor.FISHING_HOOK ? "fishing" : "")
                 .withTool(new ItemStack(BuiltInRegistries.ITEM.get(defaultToolId)));
 
         Map<ResourceLocation, String> tools = new LinkedHashMap<>();
@@ -332,9 +344,9 @@ public final class ArchaeologyJournalServerCatalog {
         HolderLookup.RegistryLookup<Enchantment> enchantments =
                 level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
         var products = session.compiledTables();
-        var injections = resources.injectionsBySource().getOrDefault(tableId, List.of()).stream()
+        var injections = (full ? resources.injectionsBySource().getOrDefault(tableId, List.of()) : List.<InjectionEdge>of()).stream()
                 .filter(edge -> !edge.target().equals(tableId) && products.containsKey(edge.target())).toList();
-        for (ResourceLocation node : session.referenceGraph().catalogDependencies(tableId, products.keySet())) {
+        for (ResourceLocation node : session.referenceGraph().catalogDependencies(tableId, products.keySet(), full)) {
             CompiledLootTable compiled = products.get(node);
             toolSelectionAllowed |= compiled.hasMatchTool();
             compiled.referencedTools().forEach(tools::putIfAbsent);
@@ -361,19 +373,23 @@ public final class ArchaeologyJournalServerCatalog {
                 }));
         semanticEnchantments.forEach(id -> enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, id))
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
-        return SimulationConstraintCatalog.build(tableId, table.type(), plan, baseProfile, tools, toolSelectionAllowed,
-                enchantmentLevels, resources.sources().contextPrior(tableId), resources.sources(),
-                collectChildEntryLuckGates(expansion), Set.copyOf(expansion.entrances().stream()
-                        .filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));
+        if (host.toolFact() == LootHost.Fact.ABSENT) {
+            tools.clear();
+            toolSelectionAllowed = false;
+            enchantmentLevels.clear();
+        }
+        return SimulationConstraintCatalog.build(host, plan, baseProfile, tools, toolSelectionAllowed,
+                enchantmentLevels, prior, resources.sources(), collectChildEntryLuckGates(entrances),
+                Set.copyOf(entrances.stream().filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));
     }
 
     /**
      * 同一子表有多个入口时，采用最宽松的幸运门槛。
      */
     private static Map<ResourceLocation, LuckGate> collectChildEntryLuckGates(
-            ExpandedTable expansion) {
+            List<ChildEntrance> entrances) {
         Map<ResourceLocation, List<LuckGate>> gatesByTarget = new LinkedHashMap<>();
-        for (var entrance : expansion.entrances()) {
+        for (var entrance : entrances) {
             gatesByTarget.computeIfAbsent(entrance.id(), ignored -> new ArrayList<>()).add(entrance.luck());
         }
         Map<ResourceLocation, LuckGate> result = new LinkedHashMap<>();

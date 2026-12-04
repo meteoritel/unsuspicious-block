@@ -61,13 +61,15 @@ public final class DeclaredInjectionExpansion {
         private final TableDefinition planning;
         private final List<ExpandedContribution> contributions;
         private final List<ChildEntrance> entrances;
+        private final List<ChildEntrance> nativeEntrances;
         private ExpandedTable(TableDefinition nativeTable, TableDefinition display, TableDefinition planning,
-                List<ExpandedContribution> contributions, List<ChildEntrance> entrances) {
+                List<ExpandedContribution> contributions, List<ChildEntrance> entrances, List<ChildEntrance> nativeEntrances) {
             this.nativeTable = nativeTable;
             this.display = display;
             this.planning = planning;
             this.contributions = List.copyOf(contributions);
             this.entrances = List.copyOf(entrances);
+            this.nativeEntrances = List.copyOf(nativeEntrances);
         }
 
         public TableDefinition nativeTable() { return nativeTable; }
@@ -76,6 +78,9 @@ public final class DeclaredInjectionExpansion {
         public List<ExpandedContribution> contributions() { return contributions; }
         /** 捕获到首个保留表的入口条件与幸运门槛。 */
         public List<ChildEntrance> entrances() { return entrances; }
+
+        /** 原生调用出口仅继承表体的入口条件。 */
+        public List<ChildEntrance> nativeEntrances() { return nativeEntrances; }
     }
 
     /** 原始声明只在这里转换一次；opaque 条件在后续复制中保持原有出处身份。 */
@@ -137,7 +142,7 @@ public final class DeclaredInjectionExpansion {
             TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), items,
                     raw.evaluationStatus(), childTables, children, coverage.merge(budget.coverage()),
                     raw.possibleUnlisted(), sourceGroups, raw.modifierNotices());
-            result.put(id, new ExpandedTable(raw, planned, planned, contributions, allEntrances));
+            result.put(id, new ExpandedTable(raw, planned, planned, contributions, allEntrances, entrances.get(id)));
         });
         return Map.copyOf(result);
     }

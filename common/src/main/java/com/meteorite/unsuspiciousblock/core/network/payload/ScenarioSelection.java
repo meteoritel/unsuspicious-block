@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.payload;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
@@ -15,9 +16,7 @@ import java.util.Map;
 /**
  * 请求和候选共用的原始选择值；参数规范化与签发校验留在受理入口。
  */
-public record ScenarioSelection(long generation,
-                                ResourceLocation tableId,
-                                String tableHash,
+public record ScenarioSelection(LootInvocationRef ref,
                                 List<String> enabledConditions,
                                 List<String> disabledMods,
                                 float luck,
@@ -34,9 +33,7 @@ public record ScenarioSelection(long generation,
             StreamCodec.of(ScenarioSelection::encode, ScenarioSelection::decode);
 
     private static void encode(RegistryFriendlyByteBuf buf, ScenarioSelection payload) {
-        buf.writeVarLong(payload.generation());
-        buf.writeResourceLocation(payload.tableId());
-        buf.writeUtf(payload.tableHash());
+        LootInvocationCodec.REFERENCE.encode(buf, payload.ref());
         buf.writeVarInt(payload.enabledConditions().size());
         for (String conditionId : payload.enabledConditions()) {
             buf.writeUtf(conditionId);
@@ -54,9 +51,7 @@ public record ScenarioSelection(long generation,
     }
 
     private static ScenarioSelection decode(RegistryFriendlyByteBuf buf) {
-        long generation = buf.readVarLong();
-        ResourceLocation tableId = buf.readResourceLocation();
-        String tableHash = buf.readUtf();
+        var ref = LootInvocationCodec.REFERENCE.decode(buf);
         int conditionCount = SimulationInputCodec.count(buf, SimulationScenarioPlanner.MAX_CONDITIONS);
         List<String> enabledConditions = new ArrayList<>(conditionCount);
         for (int i = 0; i < conditionCount; i++) {
@@ -73,7 +68,7 @@ public record ScenarioSelection(long generation,
         for (int i = 0; i < enchantmentCount; i++) {
             toolEnchantments.put(buf.readResourceLocation(), buf.readVarInt());
         }
-        return new ScenarioSelection(generation, tableId, tableHash, enabledConditions, disabledMods,
+        return new ScenarioSelection(ref, enabledConditions, disabledMods,
                 luck, toolId, toolEnchantments, environment);
     }
 }

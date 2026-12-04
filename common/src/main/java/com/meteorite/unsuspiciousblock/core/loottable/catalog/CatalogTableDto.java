@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import net.minecraft.network.chat.Component;
@@ -33,7 +34,9 @@ public record CatalogTableDto(
         @Nullable SimulationOptions options,
         List<ScenarioBranch> branches, ProjectionCoverage projectionCoverage, boolean possibleUnlisted,
         Map<String, Probability> sourceGroups,
-        ModifierNotice.Summary modifierNotices) {
+        ModifierNotice.Summary modifierNotices,
+        @Nullable LootInvocationCatalog.Entries invocations,
+        Map<String, List<ObservationCause>> causes) {
 
     public CatalogTableDto {
         if (options == null && !branches.isEmpty()) {
@@ -44,6 +47,9 @@ public record CatalogTableDto(
         childProbabilities = List.copyOf(childProbabilities);
         branches = List.copyOf(branches);
         sourceGroups = Map.copyOf(sourceGroups);
+        var indexedCauses = new java.util.LinkedHashMap<String, List<ObservationCause>>();
+        causes.forEach((key, reasons) -> indexedCauses.put(key, List.copyOf(reasons)));
+        causes = Map.copyOf(indexedCauses);
     }
 
     /** 当前目录为该表签发了可用的模拟输入。 */
@@ -79,10 +85,12 @@ public record CatalogTableDto(
 
     /** 直接子表的入口概率与条件。 */
     public record ChildTableEntry(ResourceLocation tableId, Probability probability,
-                                  List<LootConditionInfo> conditions, List<PathHint> adjustmentHints) {
+                                  List<LootConditionInfo> conditions, List<PathHint> adjustmentHints,
+                                  Map<LootInvocationAddress, Probability> calls) {
         public ChildTableEntry {
             conditions = List.copyOf(conditions);
             adjustmentHints = List.copyOf(adjustmentHints);
+            calls = Map.copyOf(calls);
         }
     }
 
@@ -90,7 +98,10 @@ public record CatalogTableDto(
     public static CatalogTableDto assemble(TableDefinition table, String hash,
                                            @Nullable SimulationConstraintCatalog constraints,
                                            @Nullable ExpandedTable expansion,
-                                           Map<String, String> sourceNames, long generation) {
+                                           Map<String, String> sourceNames, long generation,
+                                           @Nullable LootInvocationCatalog.Entries invocations,
+                                           Map<ResourceLocation, Map<LootInvocationAddress, Probability>> callReadings,
+                                           Map<String, List<ObservationCause>> causes) {
         List<ItemEntry> items = new ArrayList<>(table.items().size());
         for (ItemDefinition item : table.items()) {
             items.add(new ItemEntry(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
@@ -100,14 +111,14 @@ public record CatalogTableDto(
         List<ChildTableEntry> children = new ArrayList<>(table.childTableProbabilities().size());
         for (ChildTableProbability child : table.childTableProbabilities()) {
             children.add(new ChildTableEntry(child.tableId(), child.probability(),
-                    child.conditions(), child.adjustmentHints()));
+                    child.conditions(), child.adjustmentHints(), callReadings.getOrDefault(child.tableId(), Map.of())));
         }
 
         return new CatalogTableDto(table.id(), hash, table.displayName(), table.type(),
                 table.evaluationStatus(), table.childTables(), items, children,
                 constraints == null ? null : SimulationOptions.from(generation, constraints),
                 constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames),
-                table.projectionCoverage(), table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices());
+                table.projectionCoverage(), table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices(), invocations, causes);
     }
 
     /** 还原为内部表定义。 */

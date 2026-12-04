@@ -15,18 +15,21 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import com.meteorite.unsuspiciousblock.Constants;
 
 /** 从原始表已绑定的算子读取本次观测的输入。 */
 final class LootObservationInputs {
@@ -60,6 +63,57 @@ final class LootObservationInputs {
 
     @Nullable Inputs table(LootProgram.Table table) {
         return tables.get(table);
+    }
+
+    private static final ResourceLocation TABLE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_table");
+    private static final ResourceLocation ITEM_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_item");
+    private static final ResourceLocation SIGNATURE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_signature");
+
+    ReadValues readValues(LootProgram.Table table, boolean split) {
+        var input = tables.get(table);
+        if (input == null || table.address() == null) return ReadValues.EMPTY;
+        var values = new LinkedHashMap<ReadKey, Tag>();
+        values.put(new ReadKey(TABLE_READ, table.address().table().toString()), input.rules());
+        input.children().forEach((name, tag) -> values.put(new ReadKey(TABLE_READ, name), tag));
+        for (var item : input.items()) {
+            var itemInput = items.get(item);
+            if (itemInput == null) return ReadValues.EMPTY;
+            var properties = itemInput.properties().copy();
+            if (split) properties.putBoolean("enabled", itemInput.enabled());
+            values.put(new ReadKey(ITEM_READ, BuiltInRegistries.ITEM.getKey(item).toString()), properties);
+        }
+        values.put(new ReadKey(SIGNATURE_READ, "excluded_components"), excludedComponents(input.components()));
+        return new ReadValues(values);
+    }
+
+    record ReadKey(ResourceLocation domain, String subject) {}
+
+    record ReadValues(Map<ReadKey, Tag> values) {
+        static final ReadValues EMPTY = new ReadValues(Map.of());
+
+        ReadValues {
+            values = copy(values);
+        }
+
+        @Override
+        public Map<ReadKey, Tag> values() {
+            return copy(values);
+        }
+
+        @Nullable Tag get(ReadKey key) {
+            var value = values.get(key);
+            return value == null ? null : value.copy();
+        }
+
+        boolean matches(ReadValues current) {
+            return values.entrySet().stream().allMatch(entry -> entry.getValue().equals(current.values.get(entry.getKey())));
+        }
+
+        private static Map<ReadKey, Tag> copy(Map<ReadKey, Tag> values) {
+            var detached = new LinkedHashMap<ReadKey, Tag>();
+            values.forEach((key, tag) -> detached.put(key, tag.copy()));
+            return Map.copyOf(detached);
+        }
     }
 
     @Nullable ItemInput item(Item item) {
@@ -128,7 +182,6 @@ final class LootObservationInputs {
                     stacks.add(actual);
                 }
                 bound.put("stacks", stacks);
-                bound.put("functions", functions(ticket.functions(), reads));
                 if (ticket.child() != null) {
                     var call = ticket.child();
                     var called = captureTable(call.table());
@@ -151,6 +204,7 @@ final class LootObservationInputs {
                         bound.put("site", site(call.site()));
                     }
                 }
+                bound.put("functions", functions(ticket.functions(), reads));
                 tickets.add(bound);
             }
             value.put("tickets", tickets);
@@ -168,32 +222,61 @@ final class LootObservationInputs {
             }
             var value = new CompoundTag();
             value.put("gate", gate(function.gate()));
-            value.put("effect", function.input());
+            value.put("effect", restrictEnchantments(function.input(), reads.items));
             if (function.uncertainty() != null) value.putString("reason", function.uncertainty().name());
             var replacement = function.uncertainReplacement();
             if (replacement != null) {
                 value.putString("replacement", BuiltInRegistries.ITEM.getKey(replacement).toString());
                 reads.items.add(replacement);
             }
-            if (function.input() instanceof CompoundTag effect) {
-                switch (effect.getString("kind")) {
-                    case "enchant_randomly", "enchant_with_levels" -> {
-                        reads.items.add(Items.ENCHANTED_BOOK);
-                        reads.components.add(DataComponents.ENCHANTMENTS);
-                        reads.components.add(DataComponents.STORED_ENCHANTMENTS);
-                    }
-                    case "stew" -> reads.components.add(DataComponents.SUSPICIOUS_STEW_EFFECTS);
-                    case "item_name" -> reads.components.add(DataComponents.ITEM_NAME);
-                    case "custom_name" -> reads.components.add(DataComponents.CUSTOM_NAME);
-                    case "potion" -> reads.components.add(DataComponents.POTION_CONTENTS);
-                    case "damage" -> reads.components.add(DataComponents.DAMAGE);
-                    default -> { }
-                }
+            reads.components.addAll(function.effect().writes());
+            if (!Collections.disjoint(function.effect().writes(),
+                    Set.of(DataComponents.ENCHANTMENTS, DataComponents.STORED_ENCHANTMENTS))) {
+                reads.items.add(Items.ENCHANTED_BOOK);
             }
             if (function.input().equals(StringTag.valueOf("exploration_map"))) reads.items.add(Items.FILLED_MAP);
             values.add(value);
         }
         return values;
+    }
+
+    private static Tag restrictEnchantments(Tag input, Set<Item> reachable) {
+        if (!(input instanceof CompoundTag function)) return input;
+        String kind = function.getString("kind");
+        boolean levels = kind.equals("enchant_with_levels");
+        if (!levels && !kind.equals("enchant_randomly")) return input;
+        if (!function.getBoolean("compatible")) return input;
+
+        var options = new ListTag();
+        var itemNames = new LinkedHashSet<String>();
+        boolean book = reachable.contains(Items.BOOK);
+        for (var item : reachable) itemNames.add(BuiltInRegistries.ITEM.getKey(item).toString());
+        for (var option : function.getList("options", Tag.TAG_COMPOUND)) {
+            var candidate = (CompoundTag) option;
+            String eligibilityField = levels && candidate.contains("primary") ? "primary" : "supported";
+            var matching = new ListTag();
+            for (var member : candidate.getList(eligibilityField, Tag.TAG_STRING)) {
+                if (itemNames.contains(member.getAsString())) matching.add(member);
+            }
+            if (matching.isEmpty() && !book) continue;
+            var projected = candidate.copy();
+            projected.remove("supported");
+            projected.remove("primary");
+            projected.put("eligible", matching);
+            options.add(projected);
+        }
+        if (levels) {
+            var eligible = new LinkedHashSet<String>();
+            for (var option : options) eligible.add(((CompoundTag) option).getString("id"));
+            for (var option : options) {
+                var selected = (CompoundTag) option;
+                var exclusive = selected.getList("exclusive", Tag.TAG_STRING);
+                exclusive.removeIf(id -> !eligible.contains(id.getAsString()));
+            }
+        }
+        var projected = function.copy();
+        projected.put("options", options);
+        return projected;
     }
 
     private void captureItem(Item item) {
@@ -221,6 +304,7 @@ final class LootObservationInputs {
         value.putDouble("upper", gate.chance());
         value.putBoolean("condition", gate.conditionRange());
         if (gate.reason() != null) value.putString("reason", gate.reason().name());
+        if (gate.fact() != null) value.putString("fact", gate.fact().key());
         return value;
     }
 

@@ -53,6 +53,11 @@ public final class ScenarioBranchCatalog {
      * 在同代内容中绑定展示分支、原始来源与完整候选路径集合。
      */
     public static Plan plan(TableDefinition table, ExpandedTable expansion, Map<String, String> names) {
+        return plan(table, expansion, names, "");
+    }
+
+    /** 将分支引用签发至当前调用的命名范围。 */
+    public static Plan plan(TableDefinition table, ExpandedTable expansion, Map<String, String> names, String scope) {
         Map<ScenarioBranch, List<Candidate>> grouped = new LinkedHashMap<>();
         TableDefinition nativeTable = expansion == null ? table : expansion.nativeTable();
         int pathId = 1;
@@ -95,7 +100,7 @@ public final class ScenarioBranchCatalog {
         Map<String, List<Candidate>> candidates = new LinkedHashMap<>();
         int ordinal = 1;
         for (var entry : grouped.entrySet()) {
-            String reference = Integer.toString(ordinal++);
+            String reference = scope + ordinal++;
             boolean supported = !entry.getValue().isEmpty() && !entry.getKey().kind().equals("tag");
             branches.add(entry.getKey().withReference(reference, supported));
             if (!entry.getValue().isEmpty()) candidates.put(reference, entry.getValue().stream().map(candidate ->

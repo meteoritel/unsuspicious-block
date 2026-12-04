@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.SubmissionOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission;
@@ -149,36 +151,36 @@ public final class LootProbabilitySimulationWorker {
      * @param tableHash  目录签发的当前代次令牌，结果提交前必须校验
      * @param requester  场景查询的请求者；共享基准为 {@code null}
      */
-    public record SimulationRequest(ResourceLocation tableId, TableDefinition rawTable,
-                                    CatalogTopology.View catalogView,
-                                    SimulationInput input, SimulationScenario scenario,
-                                    long generation, String tableHash, @Nullable UUID requester,
-                                    @Nullable SimulationTicket ticket) {
+    public record SimulationRequest(LootInvocationRef ref, TableDefinition rawTable,
+                                    CatalogTopology.View catalogView, LootInvocationPlan plan,
+                                    Map<ResourceLocation, List<LootInvocationAddress>> callGroups,
+                                    @Nullable UUID requester, @Nullable SimulationTicket ticket) {
         public SimulationRequest {
-            if (tableId == null || rawTable == null || input == null || scenario == null) {
-                throw new IllegalArgumentException("A simulation request requires a table, input and scenario");
+            callGroups = Map.copyOf(callGroups);
+            if (!ref.address().equals(plan.address())) {
+                throw new IllegalArgumentException("Simulation plan belongs to a different invocation");
             }
         }
 
+        public ResourceLocation tableId() { return ref.address().tableId(); }
+
+        public long generation() { return ref.generation(); }
+
+        public SimulationInput input() { return plan.input(); }
+
         private WorkKey dedupKey() {
-            return new WorkKey(generation, tableId, input);
+            return new WorkKey(ref.generation(), ref.address(), input());
         }
     }
 
-    private record WorkKey(long generation, ResourceLocation table, SimulationInput input) {}
+    private record WorkKey(long generation, LootInvocationAddress address, SimulationInput input) {}
+
+    /** 客户端请求与已签发调用引用的配对。 */
+    public record SimulationTicket(long requestId, LootInvocationRef ref) {}
 
     /**
-     * 等待某项工作的最新交互身份，重试替换它而不增加工作或额度。
+     * 受理玩家模拟请求。
      */
-    public record SimulationTicket(long requestId, long generation, String tableHash) {
-    }
-
-    /** 玩家请求的准入结果。 */
-    public enum EnqueueOutcome {
-        ACCEPTED, REJECTED_QUEUE_FULL, PLAYER_LIMIT
-    }
-
-    /** 合并相同输入的等待者，并原子更新全局与个人额度。 */
     public EnqueueOutcome enqueuePlayerRequest(SimulationRequest request) {
         WorkKey key = request.dedupKey();
         UUID player = request.requester();
@@ -331,8 +333,8 @@ public final class LootProbabilitySimulationWorker {
         LootProbabilitySimulator.SimResult completedResult;
         try {
             if (item.job == null) {
-                item.job = new LootProbabilitySimulationJob(item.request.tableId(),
-                        item.request.rawTable(), item.request.catalogView(), level, item.request.scenario(), item.request.input());
+                item.job = new LootProbabilitySimulationJob(item.request.rawTable(), item.request.catalogView(),
+                        level, item.request.plan(), item.request.callGroups());
             }
             if (!item.job.advance(this.computation, deadlineNanos)) {
                 var preview = item.job.takePreview();
