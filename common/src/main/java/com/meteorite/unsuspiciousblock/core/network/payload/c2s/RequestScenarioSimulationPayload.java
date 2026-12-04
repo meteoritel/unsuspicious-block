@@ -14,7 +14,7 @@ import org.jetbrains.annotations.NotNull;
 public record RequestScenarioSimulationPayload(long requestId,
                                                ScenarioSelection selection) implements CustomPacketPayload {
     public static final Type<RequestScenarioSimulationPayload> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_scenario_simulation_v7"));
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_scenario_simulation_v8"));
     public static final StreamCodec<RegistryFriendlyByteBuf, RequestScenarioSimulationPayload> STREAM_CODEC =
             StreamCodec.of((buf, payload) -> {
                 buf.writeVarLong(payload.requestId());

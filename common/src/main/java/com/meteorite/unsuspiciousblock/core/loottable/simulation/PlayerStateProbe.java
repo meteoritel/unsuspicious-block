@@ -13,7 +13,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.storage.loot.LootContext;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.platform.services.IAccessoryHelper.Equipped;
 import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
@@ -43,7 +42,7 @@ public final class PlayerStateProbe {
 
     /** 读取玩家当前环境与装备，填入目录允许范围内的合法输入。 */
     public static Result probe(ServerPlayer player, SimulationConstraintCatalog catalog, SimulationInput previous,
-                               ResourceLocation table, String tableType, LootContextParamSet parameters) {
+                               LootHost host) {
         List<Component> notes = new ArrayList<>();
         var held = player.getMainHandItem();
         ResourceLocation tool = BuiltInRegistries.ITEM.getKey(held.getItem());
@@ -77,7 +76,6 @@ public final class PlayerStateProbe {
 
         Set<String> previousEnabled = Set.copyOf(previous.enabledConditions());
         Set<String> desired = new LinkedHashSet<>();
-        var host = LootHost.representative(table, tableType, parameters);
         boolean opening = host.actor() == LootHost.Actor.PLAYER
                 && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
         Map<EquipmentRequirement, Equipped> equipment = new LinkedHashMap<>();

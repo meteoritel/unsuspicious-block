@@ -1,6 +1,9 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.JournalCompletionRewardChecker;
@@ -407,20 +410,18 @@ public final class ArchaeologyJournalServerCatalog {
         return (generation == null ? CatalogGeneration.empty(generationCounter) : generation).readSnapshot();
     }
 
-    /**
-     * 推荐/探测使用同一代的固定上下文，不暴露当代可变对象。
-     */
-    public record SimulationContext(long generation, String tableHash,
-                                    SimulationConstraintCatalog constraints, TableDefinition planningTable,
-                                    ScenarioBranchCatalog.Plan branches) {
+    /** 读取当前玩家能够访问的调用说明。 */
+    public static @Nullable Descriptor describe(ServerPlayer player, LootInvocationRef ref) {
+        var current = currentGeneration();
+        return current == null || !current.matchesResources(player.server) ? null
+                : current.describe(ref, id -> canReadProbability(player, id));
     }
 
-    public static @Nullable SimulationContext simulationContext(MinecraftServer server, ResourceLocation id) {
-        CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(server) || generation.constraintCatalog(id) == null)
-            return null;
-        return new SimulationContext(generation.generation(), generation.tableHash(id),
-                generation.constraintCatalog(id), generation.planningTable(id), generation.branches(id));
+    /** 查找实际调用的场景约束以及构建计划所需的数据。 */
+    public static CatalogGeneration.@Nullable BoundInvocation simulationContext(ServerPlayer player, LootInvocationRef ref) {
+        var current = currentGeneration();
+        return current == null || !current.matchesResources(player.server) || capturedInputsChanged() ? null
+                : current.resolve(ref, id -> canReadProbability(player, id));
     }
 
     /**
@@ -434,76 +435,57 @@ public final class ArchaeologyJournalServerCatalog {
     /**
      * 查询已解锁表的模拟缓存。仅在请求选中结果且缓存命中时返回展示数据。
      */
-    public static CachedStatus cachedStatus(ServerPlayer player, ResourceLocation tableId, String hash,
+    public static CachedStatus cachedStatus(ServerPlayer player, LootInvocationRef ref,
                                             List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
                                             SimulationInput.Environment environment, boolean fetchSelected) {
-        if (!canReadProbability(player, tableId)) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
-        CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(player.server)
-                || !generation.isTracked(tableId) || !hash.equals(generation.tableHash(tableId)) || capturedInputsChanged()) {
-            return new CachedStatus(CacheOutcome.STALE_HASH, "", null);
-        }
-        SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
-        Optional<SimulationInput> resolved = constraint == null
-                ? Optional.empty() : constraint.resolve(enabledConditions, disabledMods, params, environment);
-        if (resolved.isEmpty()) {
-            return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
-        }
-        SimulationInput input = resolved.get();
-        var reading = generation.measurement(tableId, input);
+        var bound = simulationContext(player, ref);
+        if (bound == null) return new CachedStatus(CacheOutcome.STALE_HASH, "", null);
+        var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
+        if (resolved.isEmpty()) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
+        var input = resolved.get();
+        var generation = currentGeneration();
+        var reading = generation.measurement(ref.address(), input);
         if (reading == null) return new CachedStatus(CacheOutcome.MISS, input.key(), null);
-        var selected = fetchSelected ? scenarioResult(generation, tableId, input, reading) : null;
+        var selected = fetchSelected ? scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE) : null;
         return new CachedStatus(CacheOutcome.HIT, input.key(), selected);
     }
 
-    /**
-     * 服务端受理一次按需模拟请求：校验输入与表哈希，命中缓存则直接派生，否则入高优先级队列。
-     */
-    public static OnDemandResult requestSimulation(ServerPlayer player, ResourceLocation tableId,
-                                                   String expectedTableHash, List<String> enabledConditions, List<String> disabledMods,
+    /** 受理一次签发调用的测量，命中时直接读取当代结果。 */
+    public static OnDemandResult requestSimulation(ServerPlayer player, LootInvocationRef ref,
+                                                   List<String> enabledConditions, List<String> disabledMods,
                                                    ScenarioParams params, SimulationInput.Environment environment, SimulationTicket ticket) {
-        CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.isTracked(tableId) || !canReadProbability(player, tableId)) {
-            return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
-        }
-        if (!generation.matchesResources(player.server)) {
-            return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
-        }
-        TableDefinition raw = generation.staticTable(tableId);
-        TableDefinition planningTable = generation.planningTable(tableId);
-        SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
-        if (raw == null || planningTable == null || constraint == null) {
-            return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
-        }
-        String hash = generation.tableHash(tableId);
-        if (!hash.equals(expectedTableHash) || capturedInputsChanged()) {
-            return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
-        }
-        Optional<SimulationInput> resolved = constraint.resolve(enabledConditions, disabledMods, params, environment);
-        if (resolved.isEmpty()) {
-            return new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null);
-        }
-        SimulationInput input = resolved.get();
-
-        var reading = generation.measurement(tableId, input);
+        if (!canReadProbability(player, ref.address().tableId())) return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
+        var bound = simulationContext(player, ref);
+        if (bound == null) return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
+        var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
+        if (resolved.isEmpty()) return new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null);
+        var generation = currentGeneration();
+        var input = resolved.get();
+        var reading = generation.measurement(ref.address(), input);
         if (reading != null) {
-            Constants.LOG.debug(Constants.LOG_TAG + "Reusing cached loot simulation: table={} input={}", tableId, input.key());
             return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input,
-                    scenarioResult(generation, tableId, input, reading));
+                    scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
         }
-
-        SimulationScenario scenario = constraint.buildExecutionScenario(input, planningTable);
-        LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
+        var worker = LootProbabilitySimulationWorker.get();
         if (worker == null) return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
-        LootProbabilitySimulationWorker.EnqueueOutcome outcome = worker.enqueuePlayerRequest(
-                new LootProbabilitySimulationWorker.SimulationRequest(
-                        tableId, raw, generation.topology().view(tableId), input, scenario,
-                        generation.generation(), hash, player.getUUID(), ticket));
+        var outcome = worker.enqueuePlayerRequest(simulationRequest(generation, bound, input, player.getUUID(), ticket));
         return switch (outcome) {
             case ACCEPTED -> new OnDemandResult(OnDemandOutcome.QUEUED, input);
             case REJECTED_QUEUE_FULL -> new OnDemandResult(OnDemandOutcome.REJECTED_QUEUE_FULL, input);
             case PLAYER_LIMIT -> new OnDemandResult(OnDemandOutcome.PLAYER_LIMIT, input);
         };
+    }
+
+    private static LootProbabilitySimulationWorker.SimulationRequest simulationRequest(
+            CatalogGeneration generation, CatalogGeneration.BoundInvocation bound, SimulationInput input,
+            @Nullable UUID player, @Nullable SimulationTicket ticket) {
+        var ref = bound.ref();
+        var groups = new LinkedHashMap<ResourceLocation, List<LootInvocationAddress>>();
+        for (var group : generation.callGroups(ref.address())) {
+            groups.put(group.tableId(), group.calls().stream().map(LootInvocationRef::address).toList());
+        }
+        return new LootProbabilitySimulationWorker.SimulationRequest(ref, bound.planningTable(),
+                generation.topology().view(ref.address().tableId()), bound.plan(input), groups, player, ticket);
     }
 
     /**
@@ -523,12 +505,11 @@ public final class ArchaeologyJournalServerCatalog {
         if (generation == null || worker == null || !generation.matchesResources(player.server)) return;
         for (ResourceLocation tableId : tableIds) {
             if (!canReadProbability(player, tableId) || generation.hasBaselineOutcome(tableId)) continue;
-            SimulationConstraintCatalog constraint = generation.constraintCatalog(tableId);
-            if (constraint == null) continue;
-            worker.enqueueBaseline(new LootProbabilitySimulationWorker.SimulationRequest(
-                    tableId, generation.staticTable(tableId), generation.topology().view(tableId), constraint.baselineInput(),
-                    constraint.baselineScenario(generation.planningTable(tableId)),
-                    generation.generation(), generation.tableHash(tableId), null, null));
+            var entries = generation.entries(tableId, ignored -> true);
+            if (entries == null || entries.defaultRef() == null) continue;
+            var bound = generation.resolve(entries.defaultRef(), ignored -> true);
+            if (bound == null) continue;
+            worker.enqueueBaseline(simulationRequest(generation, bound, bound.constraints().baselineInput(), null, null));
         }
     }
 
@@ -551,7 +532,7 @@ public final class ArchaeologyJournalServerCatalog {
     /**
      * 完整且归属于一份签发输入的展示结果。
      */
-    public record ScenarioResult(long generation, String hash, String inputKey, CatalogTableDto table) {
+    public record ScenarioResult(LootInvocationRef ref, String inputKey, CatalogTableDto table) {
     }
 
     /**
@@ -612,38 +593,36 @@ public final class ArchaeologyJournalServerCatalog {
         var request = submission.request();
         if (!submission.claim()) return submissionResult(SubmissionOutcome.DUPLICATE, submission, null);
         CatalogGeneration generation = currentGeneration();
+        var ref = request.ref();
         if (generation == null || !generation.matchesResources(server)
-                || generation.generation() != request.generation()
-                || !generation.tableHash(request.tableId()).equals(request.tableHash())
+                || generation.generation() != ref.generation()
                 || !result.tableId().equals(request.tableId()) || !result.input().equals(request.input())
                 || capturedInputsChanged())
             return submissionResult(SubmissionOutcome.STALE, submission, null);
-        SimulationConstraintCatalog constraint = generation.constraintCatalog(result.tableId());
-        if (constraint == null || constraint.resolve(result.input().enabledConditions(), result.input().disabledMods(),
-                result.input().params(), result.input().environment()).isEmpty())
+        var bound = generation.resolve(ref, ignored -> true);
+        var input = result.input();
+        if (bound == null || !bound.constraints().resolve(input.enabledConditions(), input.disabledMods(),
+                input.params(), input.environment()).filter(input::equals).isPresent())
             return submissionResult(SubmissionOutcome.STALE, submission, null);
-        if (submission.publishesBaseline() && !request.input().equals(constraint.baselineInput()))
+        if (submission.publishesBaseline() && !input.equals(bound.constraints().baselineInput()))
             return submissionResult(SubmissionOutcome.STALE, submission, null);
+        if (!submission.publishesBaseline() && submission.requesters().keySet().stream().noneMatch(id -> {
+            var player = server.getPlayerList().getPlayer(id);
+            return player != null && generation.resolve(ref, table -> canReadProbability(player, table)) != null;
+        })) return submissionResult(SubmissionOutcome.STALE, submission, null);
         if (!result.successful()) {
             if (submission.publishesBaseline()) generation.publishBaselineFailure(request.rawTable());
             return submissionResult(SubmissionOutcome.FAILED, submission, null);
         }
-        ResourceLocation tableId = result.tableId();
-        String hash = request.tableHash();
-        SimulationInput input = result.input();
-        String inputKey = input.key();
         if (!result.complete()) {
-            var preview = CatalogDisplayDerivation.derive(request.rawTable(), constraint, generation.planningTable(tableId),
-                    input, result.measurement(), EvaluationStatus.PENDING);
             return submissionResult(SubmissionOutcome.COMMITTED, submission,
-                    new ScenarioResult(generation.generation(), hash, inputKey, generation.project(preview)));
+                    scenarioResult(generation, bound, input, result.measurement(), EvaluationStatus.PENDING));
         }
-        var reading = generation.recordMeasurement(tableId, input, result.measurement());
-        var derived = deriveTable(generation, tableId, constraint, input, reading);
-        if (submission.publishesBaseline()) generation.publishSimulated(derived);
+        var reading = generation.recordMeasurement(ref.address(), input, result.measurement(), bound.constraints().baselineInput());
+        var scenario = scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE);
+        if (submission.publishesBaseline()) generation.publishSimulated(scenario.table().toTableDefinition());
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
-        return submissionResult(SubmissionOutcome.COMMITTED, submission,
-                new ScenarioResult(generation.generation(), hash, inputKey, generation.project(derived)));
+        return submissionResult(SubmissionOutcome.COMMITTED, submission, scenario);
     }
 
     private static SubmissionResult submissionResult(SubmissionOutcome outcome,
@@ -653,12 +632,12 @@ public final class ArchaeologyJournalServerCatalog {
                 submission.requesters(), scenario);
     }
 
-    private static ScenarioResult scenarioResult(CatalogGeneration generation, ResourceLocation tableId,
-                                                 SimulationInput input, SimulationMeasurement reading) {
-        TableDefinition derived = deriveTable(generation, tableId, generation.constraintCatalog(tableId), input, reading);
-        return new ScenarioResult(generation.generation(), generation.tableHash(tableId), input.key(), generation.project(derived));
+    private static ScenarioResult scenarioResult(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
+                                                 SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
+        var table = bound.planningTable();
+        var derived = CatalogDisplayDerivation.derive(table, bound.constraints(), table, input, reading, status);
+        return new ScenarioResult(bound.ref(), input.key(), generation.project(derived, bound, reading));
     }
-
 
     /**
      * 服务端停止后释放目录状态，允许下次启动重新加载。
@@ -670,158 +649,6 @@ public final class ArchaeologyJournalServerCatalog {
         rebuildFailed = false;
         configurationRefreshRequested = false;
         LootResultPreviewCache.clear();
-    }
-
-    /**
-     * 获取本代展示定义，包含已发布的运行时发现。
-     */
-    public static Map<ResourceLocation, TableDefinition> displayTables() {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? Map.of() : generation.displayTables();
-    }
-
-    /**
-     * 汇总本代静态目录的基准状态。
-     */
-    public static Map<EvaluationStatus, Integer> baselineCounts() {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? Map.of() : generation.baselineCounts();
-    }
-
-    /**
-     * 当前已发布目录的静态编译失败及其原因。
-     */
-    public static Map<ResourceLocation, RuntimeException> compileFailures() {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? Map.of() : generation.session().compileFailures();
-    }
-
-    /**
-     * 目录发布后即可读取静态候选，概率由模拟结果另行提供。
-     */
-    public static Map<ResourceLocation, TableDefinition> staticTables() {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? Map.of() : generation.staticTables();
-    }
-
-    /**
-     * 返回本代实际显示为收录根表的战利品表。
-     */
-    public static Set<ResourceLocation> rootTableIds() {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? Set.of() : generation.structure().rootCategories().keySet();
-    }
-
-    /**
-     * 返回与当前完成候选口径一致的玩家进度视图。
-     */
-    public static TableProgress projectProgress(ResourceLocation tableId, TableProgress progress) {
-        Applied current = applied;
-        if (current == null) return progress;
-        var folded = current.catalog().foldedItems(tableId);
-        return progress.viewFor(folded.isEmpty() ? List.of() : current.catalog().completionItems(tableId),
-                folded, current.signatureExclusions());
-    }
-
-    /**
-     * 已发布目录中的直接父表。
-     */
-    public static List<ResourceLocation> parents(ResourceLocation tableId) {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? List.of() : generation.parents(tableId);
-    }
-
-    /**
-     * 已发布目录中的顶层分类，子表沿打开的父表路径继承分类。
-     */
-    public static @Nullable ResourceLocation catalogCategory(ResourceLocation tableId) {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? null : generation.structure().rootCategories().get(tableId);
-    }
-
-    /**
-     * 检测签名折叠是否将精确候选合并为物品级候选。
-     */
-    public static boolean hasMergedVariants(@Nullable TableDefinition previous, TableDefinition next,
-                                            Set<ResourceLocation> foldedItems, LootSignaturePolicy exclusions) {
-        if (previous == null) return false;
-        Set<ResourceLocation> plainItems = new HashSet<>();
-        Set<LootResultSignature> remaining = new HashSet<>();
-        next.items().forEach(item -> {
-            remaining.add(item.signature());
-            if (item.signature().type() == LootResultSignature.SignatureType.PLAIN) plainItems.add(item.id());
-        });
-        return previous.items().stream().map(ItemDefinition::signature)
-                .filter(signature -> signature.type() == LootResultSignature.SignatureType.COMPONENT_EXACT)
-                .filter(signature -> foldedItems.contains(signature.itemId())
-                        && plainItems.contains(signature.itemId()) && !remaining.contains(signature))
-                .map(signature -> LootResultSignature.decodeComponentPatch(signature.data()))
-                .anyMatch(patch -> patch != null && exclusions.containsExcluded(patch));
-    }
-
-    /**
-     * 获取指定表及后代的静态完成候选。
-     */
-    public static List<ItemDefinition> completionItems(ResourceLocation tableId) {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? List.of() : generation.completionItems(tableId);
-    }
-
-    /**
-     * 获取当前目录的静态表定义，表未收录时返回 {@code null}。
-     */
-    @Nullable
-    public static TableDefinition staticTable(ResourceLocation tableId) {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? null : generation.staticTable(tableId);
-    }
-
-    /**
-     * 只为当前运行时资源建立新的追踪归属。
-     */
-    public static boolean tracked(MinecraftServer server, ResourceLocation tableId) {
-        CatalogGeneration generation = currentGeneration();
-        return generation != null && generation.matchesResources(server) && generation.staticTable(tableId) != null;
-    }
-
-    /**
-     * 仅当资源代次匹配、子表未在路径中出现，且最近的目录祖先收录或折叠该子表时放行。
-     */
-    public static boolean blocksTraversal(MinecraftServer server, List<ResourceLocation> path, ResourceLocation child) {
-        CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(server) || path.contains(child)) return true;
-        for (ResourceLocation ancestor : path.reversed()) {
-            if (!generation.isTracked(ancestor)) continue;
-            var view = generation.topology().view(ancestor);
-            return !view.children().contains(child) && !view.folded().contains(child);
-        }
-        return true;
-    }
-
-    /**
-     * 当前目录中折叠表的宿主，可用于追踪管理。
-     */
-    public static List<ResourceLocation> foldedHosts(ResourceLocation tableId) {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? List.of() : generation.topology().hosts(tableId);
-    }
-
-    /**
-     * 已捕获的会话和显示路径可以读取最近发布的目录。
-     */
-    public static boolean tracked(ResourceLocation tableId) {
-        CatalogGeneration generation = currentGeneration();
-        return generation != null && generation.isTracked(tableId);
-    }
-
-    private static TableDefinition deriveTable(CatalogGeneration generation, ResourceLocation tableId,
-                                               SimulationConstraintCatalog constraint, SimulationInput input, SimulationMeasurement reading) {
-        TableDefinition raw = generation.staticTable(tableId);
-        TableDefinition planning = generation.planningTable(tableId);
-        if (raw == null || planning == null)
-            throw new IllegalStateException("Table is absent from the current catalog generation: " + tableId);
-        return CatalogDisplayDerivation.derive(raw, constraint, planning, input,
-                reading, EvaluationStatus.COMPLETE);
     }
 
 }

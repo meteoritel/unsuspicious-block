@@ -71,7 +71,7 @@ public final class CatalogGeneration {
      * 解析态视图（概率为 "?" 占位符），由本代静态投影转换而来，供模拟与无需概率的查询使用。
      */
     private final Map<ResourceLocation, TableDefinition> staticTables;
-    private final Map<ResourceLocation, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
+    private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
     private final String token;
     private final CatalogInvocationIndex invocations;
     private final @Nullable InvocationResources invocationResources;
@@ -141,7 +141,14 @@ public final class CatalogGeneration {
 
     public CatalogTableDto project(TableDefinition table) {
         return CatalogTableDto.assemble(table, tableHash(table.id()), constraintCatalog(table.id()),
-                this.expansions.get(table.id()), this.sourceNames, generation());
+                this.expansions.get(table.id()), this.sourceNames, generation(),
+                entries(table.id(), ignored -> true), Map.of(), Map.of());
+    }
+
+    CatalogTableDto project(TableDefinition table, BoundInvocation bound, SimulationMeasurement reading) {
+        var expansion = bound.ref().address().mode() == Mode.FULL ? this.expansions.get(table.id()) : null;
+        return CatalogTableDto.assemble(table, bound.ref().token(), bound.constraints(), expansion, this.sourceNames,
+                generation(), null, reading.callProbabilities(), reading.causes());
     }
 
     /**
@@ -324,17 +331,18 @@ public final class CatalogGeneration {
         return constraintCatalogs.containsKey(tableId) ? token : "";
     }
 
-    @Nullable SimulationMeasurement measurement(ResourceLocation tableId, SimulationInput input) {
-        var byInput = measurements.get(tableId);
+    @Nullable SimulationMeasurement measurement(LootInvocationAddress address, SimulationInput input) {
+        var byInput = measurements.get(address);
         return byInput == null ? null : byInput.get(input);
     }
 
-    SimulationMeasurement recordMeasurement(ResourceLocation tableId, SimulationInput input, SimulationMeasurement measured) {
-        var byInput = measurements.computeIfAbsent(tableId, ignored -> new LinkedHashMap<>(16, 0.75F, true));
+    SimulationMeasurement recordMeasurement(LootInvocationAddress address, SimulationInput input, SimulationMeasurement measured,
+                                            SimulationInput baseline) {
+        var byInput = measurements.computeIfAbsent(address, ignored -> new LinkedHashMap<>(16, 0.75F, true));
         var accepted = byInput.computeIfAbsent(input, ignored -> measured);
         if (byInput.size() > MAX_MEASUREMENTS_PER_TABLE) {
             var keys = byInput.keySet().iterator();
-            if (keys.next().equals(constraintCatalogs.get(tableId).baselineInput())) keys.next();
+            if (keys.next().equals(baseline)) keys.next();
             keys.remove();
         }
         return accepted;

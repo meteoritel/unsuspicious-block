@@ -3,6 +3,8 @@ package com.meteorite.unsuspiciousblock.core.network.journal;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioCachePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioSimulationPayload;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
@@ -26,6 +28,12 @@ public final class ScenarioSimulationHandler {
     private ScenarioSimulationHandler() {
     }
 
+    /** 读取仅对当前玩家可用的当代调用说明。 */
+    public static void handleInvocation(ServerPlayer player, RequestLootInvocationPayload payload) {
+        Services.NETWORK.sendToPlayer(player, new SyncLootInvocationPayload(payload.requestId(), payload.ref(),
+                ArchaeologyJournalServerCatalog.describe(player, payload.ref())));
+    }
+
     /**
      * 处理客户端的只读缓存状态查询；命中且请求拉取时附带下发完整单表结果。
      */
@@ -44,12 +52,11 @@ public final class ScenarioSimulationHandler {
             replyCache(player, payload, "", CacheOutcome.BUSY);
             return;
         }
-        if (request.generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
+        if (request.ref().generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
             replyCache(player, payload, "", CacheOutcome.STALE_HASH);
             return;
         }
-        var status = ArchaeologyJournalServerCatalog.cachedStatus(player, request.tableId(),
-                request.tableHash(), request.enabledConditions(), request.disabledMods(), params, request.environment(), payload.fetchSelected());
+        var status = ArchaeologyJournalServerCatalog.cachedStatus(player, request.ref(), request.enabledConditions(), request.disabledMods(), params, request.environment(), payload.fetchSelected());
         if (status.selected() != null) {
             CatalogSimulationDelivery.deliverCached(player, status.selected(), payload.requestId());
         }
@@ -58,8 +65,7 @@ public final class ScenarioSimulationHandler {
 
     private static void replyCache(ServerPlayer player, RequestScenarioCachePayload payload, String inputKey, CacheOutcome outcome) {
         var request = payload.selection();
-        Services.NETWORK.sendToPlayer(player, new SyncScenarioCachePayload(payload.requestId(), request.generation(),
-                request.tableId(), request.tableHash(), inputKey, outcome));
+        Services.NETWORK.sendToPlayer(player, new SyncScenarioCachePayload(payload.requestId(), request.ref(), inputKey, outcome));
     }
 
     /**
@@ -67,7 +73,7 @@ public final class ScenarioSimulationHandler {
      */
     public static void handleRequest(ServerPlayer player, RequestScenarioSimulationPayload payload) {
         var request = payload.selection();
-        if (request.generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
+        if (request.ref().generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
             reject(player, payload, "", ScenarioRequestRejectedPayload.Reason.STALE_HASH);
             return;
         }
@@ -84,9 +90,8 @@ public final class ScenarioSimulationHandler {
         }
 
         ArchaeologyJournalServerCatalog.OnDemandResult result =
-                ArchaeologyJournalServerCatalog.requestSimulation(player, request.tableId(),
-                        request.tableHash(), request.enabledConditions(), request.disabledMods(), params, request.environment(),
-                        new SimulationTicket(payload.requestId(), request.generation(), request.tableHash()));
+                ArchaeologyJournalServerCatalog.requestSimulation(player, request.ref(), request.enabledConditions(), request.disabledMods(), params, request.environment(),
+                        new SimulationTicket(payload.requestId(), request.ref()));
         String inputKey = result.input() == null ? "" : result.input().key();
         switch (result.outcome()) {
             case QUEUED -> {
@@ -112,7 +117,7 @@ public final class ScenarioSimulationHandler {
                                String inputKey, ScenarioRequestRejectedPayload.Reason reason) {
         var request = payload.selection();
         Services.NETWORK.sendToPlayer(player, new ScenarioRequestRejectedPayload(
-                payload.requestId(), request.generation(), request.tableId(), request.tableHash(), inputKey,
+                payload.requestId(), request.ref(), inputKey,
                 ArchaeologyJournalServerCatalog.currentGenerationId(), reason));
     }
 }

@@ -14,6 +14,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,7 +48,7 @@ public record CatalogTableDto(
         childProbabilities = List.copyOf(childProbabilities);
         branches = List.copyOf(branches);
         sourceGroups = Map.copyOf(sourceGroups);
-        var indexedCauses = new java.util.LinkedHashMap<String, List<ObservationCause>>();
+        var indexedCauses = new LinkedHashMap<String, List<ObservationCause>>();
         causes.forEach((key, reasons) -> indexedCauses.put(key, List.copyOf(reasons)));
         causes = Map.copyOf(indexedCauses);
     }

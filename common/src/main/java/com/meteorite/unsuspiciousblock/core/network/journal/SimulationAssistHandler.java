@@ -33,8 +33,7 @@ public final class SimulationAssistHandler {
     public static void handle(ServerPlayer player, RequestSimulationAssistPayload request) {
         var selected = request.selection();
         boolean recommendation = request.target().recommendation();
-        var generation = ArchaeologyJournalServerCatalog.canReadProbability(player, selected.tableId())
-                ? ArchaeologyJournalServerCatalog.simulationContext(player.server, selected.tableId()) : null;
+        var bound = ArchaeologyJournalServerCatalog.simulationContext(player, selected.ref());
         var notes = new ArrayList<Component>();
         boolean found = false;
         Recommendation.Witness witness = null;
@@ -43,13 +42,11 @@ public final class SimulationAssistHandler {
         long now = System.nanoTime();
         Long last = LAST_REQUEST.put(player, now);
         if (last != null && now - last < 500_000_000L) notes.add(note("assist_busy"));
-        else if (generation == null || selected.generation() != generation.generation()
-                || !selected.tableHash().equals(generation.tableHash()))
-            notes.add(note("assist_stale"));
+        else if (bound == null) notes.add(note("assist_stale"));
         else {
-            var catalog = generation.constraints();
-            var raw = generation.planningTable();
-            var branches = generation.branches();
+            var catalog = bound.constraints();
+            var raw = bound.planningTable();
+            var branches = bound.branches();
             if (catalog != null && raw != null && branches != null) {
                 try {
                     var params = new ScenarioParams(selected.luck(), selected.toolId(),
@@ -65,7 +62,7 @@ public final class SimulationAssistHandler {
                                 .anyMatch(child -> child.toString().equals(request.target().value()));
                     };
                     if (previous.isPresent() && validTarget) {
-                        var table = generation.planningTable();
+                        var table = bound.planningTable();
                         SimulationInput result = null;
                         if (recommendation) {
                             List<Candidate> candidates = branches.candidates().entrySet().stream()
@@ -95,30 +92,27 @@ public final class SimulationAssistHandler {
                                             "screen.unsuspiciousblock.archaeology_journal.simulation.recommend.reason", reason));
                             }
                         } else {
-                            var live = ArchaeologyJournalServerCatalog.effectiveTables(player.server).table(table.id());
-                            var probe = PlayerStateProbe.probe(player, catalog, previous.get(), table.id(), table.type(),
-                                    live.getParamSet());
+                            var probe = PlayerStateProbe.probe(player, catalog, previous.get(), bound.context().host());
                             result = probe.input();
                             notes.addAll(probe.notes());
                         }
                         if (result != null) {
                             found = true;
                             var p = result.params();
-                            response = new ScenarioSelection(generation.generation(), table.id(),
-                                    selected.tableHash(), result.enabledConditions(), result.disabledMods(), p.luck(), p.toolId(),
+                            response = new ScenarioSelection(selected.ref(), result.enabledConditions(), result.disabledMods(), p.luck(), p.toolId(),
                                     p.toolEnchantments(), result.environment());
                         }
                     } else {
                         Constants.LOG.warn("{}Rejected simulation assist request: table={}, resolved={}, validTarget={}",
-                                Constants.LOG_TAG, selected.tableId(), previous.isPresent(), validTarget);
+                                Constants.LOG_TAG, selected.ref().address().tableId(), previous.isPresent(), validTarget);
                         notes.add(note("assist_invalid"));
                     }
                 } catch (RuntimeException exception) {
-                    Constants.LOG.warn("{}Simulation assist request failed: table={}", Constants.LOG_TAG, selected.tableId(), exception);
+                    Constants.LOG.warn("{}Simulation assist request failed: table={}", Constants.LOG_TAG, selected.ref().address().tableId(), exception);
                     notes.add(note("assist_invalid"));
                 }
             } else {
-                Constants.LOG.warn("{}Simulation assist request is missing constraints or a planning table: table={}", Constants.LOG_TAG, selected.tableId());
+                Constants.LOG.warn("{}Simulation assist request is missing constraints or a planning table: table={}", Constants.LOG_TAG, selected.ref().address().tableId());
                 notes.add(note("assist_invalid"));
             }
         }

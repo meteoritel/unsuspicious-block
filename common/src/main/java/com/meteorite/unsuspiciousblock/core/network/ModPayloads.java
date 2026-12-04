@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.network;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioCachePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload;
 
@@ -54,7 +56,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  * 公共网络声明：维护通道类型、codec 与 C2S 服务端处理函数。
  */
 public final class ModPayloads {
-    public static final String PROTOCOL_VERSION = "4.37";
+    public static final String PROTOCOL_VERSION = "4.38";
 
     private ModPayloads() {
     }
@@ -96,6 +98,8 @@ public final class ModPayloads {
                     JournalLogHandler::handleUpdateRetention),
             new C2S<>(CatLightStepTogglePayload.TYPE, CatLightStepTogglePayload.STREAM_CODEC,
                     (player, payload) -> CatNetworkHandler.handleLightStepToggle(player)),
+            new C2S<>(RequestLootInvocationPayload.TYPE, RequestLootInvocationPayload.STREAM_CODEC,
+                    ScenarioSimulationHandler::handleInvocation),
             new C2S<>(RequestScenarioCachePayload.TYPE, RequestScenarioCachePayload.STREAM_CODEC,
                     ScenarioSimulationHandler::handleCache),
             new C2S<>(RequestScenarioSimulationPayload.TYPE, RequestScenarioSimulationPayload.STREAM_CODEC,
@@ -132,6 +136,8 @@ public final class ModPayloads {
             new S2C<>(SyncEnchantmentRevealListPayload.TYPE, SyncEnchantmentRevealListPayload.STREAM_CODEC);
     public static final S2C<NotifyTableCompletionRewardPayload> NOTIFY_TABLE_COMPLETION_REWARD =
             new S2C<>(NotifyTableCompletionRewardPayload.TYPE, NotifyTableCompletionRewardPayload.STREAM_CODEC);
+    public static final S2C<SyncLootInvocationPayload> SYNC_LOOT_INVOCATION =
+            new S2C<>(SyncLootInvocationPayload.TYPE, SyncLootInvocationPayload.STREAM_CODEC);
     public static final S2C<SyncScenarioCachePayload> SYNC_SCENARIO_CACHE =
             new S2C<>(SyncScenarioCachePayload.TYPE, SyncScenarioCachePayload.STREAM_CODEC);
     public static final S2C<SyncScenarioResultPayload> SYNC_SCENARIO_RESULT =
@@ -153,6 +159,7 @@ public final class ModPayloads {
             SYNC_READER_SCAN_RESULT,
             SYNC_ENCHANTMENT_REVEAL_LIST,
             NOTIFY_TABLE_COMPLETION_REWARD,
+            SYNC_LOOT_INVOCATION,
             SYNC_SCENARIO_CACHE,
             SYNC_SCENARIO_RESULT,
             SCENARIO_REQUEST_REJECTED,

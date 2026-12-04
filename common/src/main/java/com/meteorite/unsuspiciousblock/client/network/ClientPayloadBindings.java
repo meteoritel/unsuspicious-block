@@ -30,6 +30,7 @@ public final class ClientPayloadBindings {
             bind(ModPayloads.SYNC_READER_SCAN_RESULT, ReaderScanHudState::receive),
             bind(ModPayloads.SYNC_ENCHANTMENT_REVEAL_LIST, EnchantmentRevealClientState::receive),
             bind(ModPayloads.NOTIFY_TABLE_COMPLETION_REWARD, ArchaeologyJournalClientState::receiveTableCompletionReward),
+            bind(ModPayloads.SYNC_LOOT_INVOCATION, payload -> JournalClientConnection.scenario().receiveInvocation(payload)),
             bind(ModPayloads.SYNC_SCENARIO_CACHE, payload -> JournalClientConnection.scenario().receiveCache(payload)),
             bind(ModPayloads.SYNC_SCENARIO_RESULT, payload -> JournalClientConnection.scenario().receive(payload)),
             bind(ModPayloads.SCENARIO_REQUEST_REJECTED, payload -> JournalClientConnection.scenario().receiveRejection(payload)),

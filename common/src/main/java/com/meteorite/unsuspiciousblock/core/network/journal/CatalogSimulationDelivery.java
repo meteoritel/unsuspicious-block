@@ -21,24 +21,26 @@ public final class CatalogSimulationDelivery {
 
     public static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId) {
         Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, true,
-                result.generation(), result.hash(), result.inputKey(), result.table()));
+                result.ref(), result.inputKey(), result.table()));
     }
 
     public static void deliverCached(ServerPlayer player, ScenarioResult result, long requestId) {
         Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, false,
-                result.generation(), result.hash(), result.inputKey(), result.table()));
+                result.ref(), result.inputKey(), result.table()));
     }
 
     public static void deliver(MinecraftServer server, SubmissionResult result) {
         for (var entry : result.requesters().entrySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
-            if (player == null || !ArchaeologyJournalServerCatalog.canReadProbability(player, result.tableId())) continue;
+            if (player == null) continue;
             var ticket = entry.getValue();
+            if (result.outcome() == ArchaeologyJournalServerCatalog.SubmissionOutcome.COMMITTED
+                    && ArchaeologyJournalServerCatalog.simulationContext(player, ticket.ref()) == null) continue;
             switch (result.outcome()) {
                 case COMMITTED ->
                         deliverSimulation(player, Objects.requireNonNull(result.scenario()), ticket.requestId());
                 case FAILED, STALE -> Services.NETWORK.sendToPlayer(player, new ScenarioRequestRejectedPayload(
-                        ticket.requestId(), ticket.generation(), result.tableId(), ticket.tableHash(), result.inputKey(),
+                        ticket.requestId(), ticket.ref(), result.inputKey(),
                         ArchaeologyJournalServerCatalog.currentGenerationId(), result.outcome()
                         == ArchaeologyJournalServerCatalog.SubmissionOutcome.STALE
                         ? ScenarioRequestRejectedPayload.Reason.STALE_HASH : ScenarioRequestRejectedPayload.Reason.SIMULATION_FAILED));

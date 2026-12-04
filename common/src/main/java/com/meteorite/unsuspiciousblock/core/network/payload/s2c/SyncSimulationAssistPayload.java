@@ -24,7 +24,7 @@ public record SyncSimulationAssistPayload(long requestId, SimulationAssistTarget
                                           ScenarioSelection selection, @Nullable Outcome outcome,
                                           @Nullable Witness witness, List<Component> notes)
         implements CustomPacketPayload {
-    public static final Type<SyncSimulationAssistPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_simulation_assist_v3"));
+    public static final Type<SyncSimulationAssistPayload> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_simulation_assist_v4"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SyncSimulationAssistPayload> STREAM_CODEC =
             StreamCodec.of((buf, p) -> {
                 buf.writeVarLong(p.requestId());
