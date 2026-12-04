@@ -163,6 +163,8 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追
 
 INFO 记录目录表数、已恢复的基准数、已提交的模拟结果及队列排空汇总。DEBUG 提供逐表场景选项、完整输入键和抽样状态。单次主线程规则捕获达到调度软预算时记录 DEBUG，达到耗时告警门槛时记录 WARN。 [捕获诊断](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProbabilitySimulationJob.java)
 
+求值详情记录单池权重预算与全局求值预算的耗尽次数，并记录实际构建的总权重状态峰值和该步权重跨度。结合目录构建诊断可以区分路径投影的开销与权重递推的开销。
+
 完成日志的 `elapsed_ms` 从任务首次推进计至最终交付，涵盖跨 tick 等待和后台求值。`server_active_ms` 和 `server_cpu_ms` 只统计服务端线程的推进切片。`capture_us` 是准备规则的墙钟时间，`publish_us` 是最终提交和交付的墙钟时间。
 
 ## 5. 结果缓存与失效机制

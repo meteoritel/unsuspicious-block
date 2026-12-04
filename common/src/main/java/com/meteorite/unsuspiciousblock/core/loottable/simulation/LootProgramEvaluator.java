@@ -59,6 +59,10 @@ final class LootProgramEvaluator {
     private final @Nullable RootCache rootCache;
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
+    private int weightLimits;
+    private int peakWeightStates;
+    private long peakStateWeightSpan;
+    private boolean workLimitReached;
 
     LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify,
                          Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
@@ -95,6 +99,14 @@ final class LootProgramEvaluator {
 
     private record RootKey(boolean collectSignatureItems, Set<Event> additionalObservations) {}
     private record CachedRoot(Vector result, Map<String, Item> signatureItems) {}
+
+    int weightLimits() { return weightLimits; }
+
+    int peakWeightStates() { return peakWeightStates; }
+
+    long peakStateWeightSpan() { return peakStateWeightSpan; }
+
+    boolean workLimitReached() { return workLimitReached; }
 
     Result evaluate(LootProgram program) {
         Vector actual;
@@ -437,6 +449,7 @@ final class LootProgramEvaluator {
             try {
                 perRoll = pool(pool, current);
             } catch (WeightWorkLimit exceeded) {
+                weightLimits++;
                 perRoll = Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
             }
             Vector repeated = perRoll.map(value -> value.repeat(pool.rolls()));
@@ -517,13 +530,21 @@ final class LootProgramEvaluator {
         prefixes.add(weights);
         for (Expansion group : groups) {
             Map<Long, Double> next = new LinkedHashMap<>();
+            long minimum = Long.MAX_VALUE;
+            long maximum = 0;
             for (var state : weights.entrySet()) {
                 for (Branch branch : group.branches()) {
                     if (branch.chance() == 0) continue;
                     weightWork.charge(1);
                     long weight = state.getKey() + branch.state().weight();
                     next.merge(weight, state.getValue() * branch.chance(), Double::sum);
+                    minimum = Math.min(minimum, weight);
+                    maximum = Math.max(maximum, weight);
                 }
+            }
+            if (next.size() > peakWeightStates) {
+                peakWeightStates = next.size();
+                peakStateWeightSpan = maximum - minimum;
             }
             weights = next;
             prefixes.add(weights);
@@ -777,7 +798,10 @@ final class LootProgramEvaluator {
     private void charge(int amount) {
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
         work -= amount;
-        if (work < 0) throw new BudgetExceeded();
+        if (work < 0) {
+            workLimitReached = true;
+            throw new BudgetExceeded();
+        }
     }
 
     private static <T> List<T> join(List<T> first, List<T> second) {
