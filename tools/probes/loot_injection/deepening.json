@@ -237,10 +237,6 @@
             }
           }
         }
-      },
-      "hashChanges": {
-        "usb_loot_probe:archaeology/alias_copy": true,
-        "usb_loot_probe:archaeology/repeat_draw": false
       }
     }
   ]

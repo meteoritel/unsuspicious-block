@@ -53,8 +53,7 @@
             "minecraft:emerald:1 minecraft:stone:1": [334, 434]
           }
         }
-      },
-      "hashChanges": {"usb_loot_probe:archaeology/weighted_scale": true}
+      }
     }
   ]
 }

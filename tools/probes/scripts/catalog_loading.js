@@ -51,8 +51,10 @@ Probe.catalogView = function(table) {
     var state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState');
     var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
     var id = this.id(table), tables = state.getCatalog(), dto = session.table(id), entry = tables.get(id);
-    if (dto === null || dto.options() === null || entry === null) return null;
-    var items = [], iterator = entry.items().iterator();
+    var references = session.entries(id), descriptor = session.descriptor(id);
+    if (dto === null || references === null || entry === null) return null;
+    var snapshot = session.snapshot(id), measurement = snapshot === null ? null : snapshot.measurement();
+    var items = [], iterator = (measurement === null ? dto.items() : measurement.items()).iterator();
     var Unknown = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Unknown');
     var Exact = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
     var Baseline = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Baseline');
@@ -64,7 +66,7 @@ Probe.catalogView = function(table) {
         items.push({id: String(item.id()), state: kind, card: String(view.card(probability).getString())});
     }
     var branches = [], children = [];
-    dto.branches().forEach(function (branch) {
+    if (descriptor !== null) descriptor.branches().forEach(function (branch) {
         var conditions = [];
         branch.conditions().forEach(function (condition) { conditions.push(String(condition.description().getString())); });
         var requirements = [];
@@ -77,18 +79,24 @@ Probe.catalogView = function(table) {
         branches.push({kind: String(branch.kind()), target: String(branch.target()),
                        source: String(branch.injectionSource()), conditions: conditions, requirements: requirements});
     });
-    dto.childProbabilities().forEach(function (child) {
+    var childEntries = measurement === null ? entry.childTableProbabilities() : measurement.childProbabilities();
+    childEntries.forEach(function (child) {
         var conditions = [];
         child.conditions().forEach(function (condition) { conditions.push(String(condition.description().getString())); });
         children.push({target: String(child.tableId()), conditions: conditions,
                        lower: Number(child.probability().lowerBound()), upper: Number(child.probability().upperBound())});
     });
     var notices = [];
-    dto.modifierNotices().notices().forEach(function (notice) {
+    var noticesOwner = measurement === null ? dto : measurement;
+    noticesOwner.modifierNotices().notices().forEach(function (notice) {
         notices.push({id: String(notice.id()), impact: String(notice.impact()), source: String(notice.source().getString())});
     });
-    return {notices: notices, ready: state.isReadingReady(), generation: Number(dto.options().generation()),
-            measured: String(entry.evaluationStatus()), shared: String(dto.evaluationStatus()), items: items,
+    var preferred = references.defaultRef();
+    return {notices: notices, ready: state.isReadingReady(), generation: Number(references.previewRef().generation()),
+            entryIndex: references.entryRefs().indexOf(preferred) + 1, described: descriptor !== null,
+            preferred: descriptor !== null && descriptor.ref().equals(preferred),
+            measured: String(measurement === null ? dto.evaluationStatus() : measurement.evaluationStatus()),
+            shared: String(dto.evaluationStatus()), items: items,
             branches: branches, children: children,
             fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: this.journalMirror().totals().count()};
 };
@@ -122,4 +130,9 @@ Probe.legacyMapProgress = function() {
     var counts = [];
     for (var i = 0; i < keys.size(); i++) counts.push(Number(loaded.getItemCount(keys.get(i))));
     return counts.sort(function(left, right) { return left - right; });
+};
+
+Probe.viewProbeInvocation = function(table) {
+    var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
+    session.viewInvocation(this.id(table), null);
 };

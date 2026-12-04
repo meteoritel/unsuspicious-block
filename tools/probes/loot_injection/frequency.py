@@ -126,7 +126,6 @@ def verify_reload(case, table, spec, record):
     measurements = record['reload'] = []
     runtime, control = case.runtime, case.server
     world = runtime.directory / 'server/world/datapacks'
-    baseline = record['measured']
     targets = spec['targets']
     for variant in spec.get('reload', []):
         path = (world / variant['file']).resolve(strict=True)
@@ -145,12 +144,11 @@ def verify_reload(case, table, spec, record):
         selected = {name: targets[name] for name in variant.get('compare', [])}
         hits = draw_counts(control, table, record['position']['origin'], True, selected, spec['seed'])
         row['actualHits'] = hits
-        if measured['hash'] == baseline['hash']:
-            raise AssertionError(f'{variant["name"]} 的表摘要未更新')
+        if measured['generation'] <= generation:
+            raise AssertionError(f'{variant["name"]} 的测量未切换到重载后的代次')
         for item, kind in variant.get('itemKinds', {}).items():
             if measured['items'][item]['kind'] != kind:
                 raise AssertionError(f'{variant["name"]} 中 {item} 未给出 {kind}')
         for name, count in hits.items():
             section = 'groups' if name.startswith('@') else 'items'
             compare(name, measured[section][name.removeprefix('@')], count)
-        baseline = measured

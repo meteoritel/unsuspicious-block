@@ -55,6 +55,21 @@ def bind_order_expectations(control, expected):
     return active
 
 
+def declare_fixture_invocations(server, tables):
+    fixtures = [
+        table for table in tables
+        if table.startswith(('usb_loot_probe:', 'usb_probability:'))
+    ]
+    if not fixtures:
+        return
+    pack = server / 'world/datapacks/probe-loot-invocations'
+    write_json(pack / 'pack.mcmeta', {'pack': {'pack_format': 48, 'description': 'Probe chest invocations'}})
+    for table in fixtures:
+        namespace, path = table.split(':', 1)
+        write_json(pack / 'data' / namespace / 'unsuspiciousblock' / 'loot_invocation_entries' / f'{path}.json',
+                   {'schema_version': 1, 'table': table, 'host': 'minecraft:chest'})
+
+
 def observe(control, tables):
     observations = {}
     for table in tables:
@@ -109,16 +124,12 @@ def update_configuration(runtime, control, changes, baseline):
                  lambda row: row['generation'] > previous, timeout=75)
         control.evaluate(expression('lootInjectionUnlock', list(tables)))
         current = observe(control, tables)
-        for table, changed in change.get('hashChanges', {}).items():
-            if (current[table]['hash'] != baseline[table]['hash']) != changed:
-                raise AssertionError(f'{table} 的配置变更后缓存摘要不匹配')
         observed = {'tables': current}
         results.append(observed)
         if 'drawSamples' in change:
             observed['drawSamples'] = {}
             draw_samples(control, change['drawSamples'], observed['drawSamples'])
         previous = max(row['generation'] for row in current.values())
-        baseline = baseline | current
     return results
 
 
@@ -172,8 +183,17 @@ def observe_client_tables(case, expected, result, frequency_specs):
             case.action('client', expression('replaceText', wanted['search']))
             case.click(f'table/{table}')
             case.click('journal/tab/archaeology')
-        view = wait_for(lambda: client.evaluate(expression('catalogView', table)),
-                        lambda row: row and row['measured'] == 'COMPLETE')
+        query = lambda: client.evaluate(expression('catalogView', table))
+        view = wait_for(query, lambda row: row and ('search' not in wanted or row['described']))
+        select_default = 'search' in wanted and view['entryIndex'] > 0
+        if select_default:
+            case.click('invocation:select')
+            case.click(f'invocation:entry:{view["entryIndex"]}')
+        view = wait_for(query, lambda row: row and (
+            'search' not in wanted or row['measured'] == 'COMPLETE' and (not select_default or row['preferred'])))
+        if 'search' not in wanted:
+            case.action('client', expression('viewProbeInvocation', table))
+            view = wait_for(query, lambda row: row and row['measured'] == 'COMPLETE')
         view['items'] = {item['id']: item for item in view['items']}
         observations[table] = view
         if table in frequency_specs:
@@ -427,6 +447,10 @@ def main(argv=None):
             shutil.copy2(args.probability_cache, data / 'unsuspiciousblock_loot_probability.dat')
         for source in args.datapack:
             shutil.copytree(source, server / 'world/datapacks' / source.name)
+        declared = set(tables) | expected.get('worldDraws', {}).keys()
+        for change in expected.get('configuration', []):
+            declared.update(change['expect']['tables'])
+        declare_fixture_invocations(server, sorted(declared))
         control = runtime.start('server', wait_for_tick=True)
         control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
         active_order = bind_order_expectations(control, expected)

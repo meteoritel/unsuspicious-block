@@ -41,7 +41,7 @@ Probe.codecSample = function() {
     while (rows.hasNext()) members.push(String(rows.next().id()));
     try {
         var sample = this.clockSample(function() { codec.encode(buffer, payload); });
-        return {ns: sample.ns, bytes: buffer.readableBytes(), members: members.sort(), hash: String(identity.hash())};
+        return {ns: sample.ns, bytes: buffer.readableBytes(), members: members.sort()};
     } finally {
         buffer.release();
     }
@@ -50,14 +50,14 @@ Probe.codecSample = function() {
 Probe.simulationWorkload = function() {
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     // @java static ArchaeologyJournalServerCatalog#displayTables() -> Map
-    var contexts = catalog.displayTables().entrySet().iterator(), workload = {};
-    while (contexts.hasNext()) {
-        var entry = contexts.next(), id = entry.getKey();
-        // @java static ArchaeologyJournalServerCatalog#simulationContext(MinecraftServer,ResourceLocation) -> SimulationContext
-        // @java method ArchaeologyJournalServerCatalog.SimulationContext#tableHash() -> String
-        var context = catalog.simulationContext(this.server(), id);
-        if (context !== null)
-            workload[String(id)] = [String(context.tableHash()), String(entry.getValue().evaluationStatus())];
+    var tables = catalog.displayTables().values().iterator(), workload = {};
+    while (tables.hasNext()) {
+        var table = tables.next(), items = [], children = [];
+        table.items().forEach(function (item) { items.push(String(item.signature().toStoredKey())); });
+        table.childTables().forEach(function (child) { children.push(String(child)); });
+        workload[String(table.id())] = {
+            status: String(table.evaluationStatus()), items: items.sort(), children: children.sort()
+        };
     }
     return workload;
 };

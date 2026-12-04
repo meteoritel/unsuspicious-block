@@ -45,10 +45,6 @@
             "items": {"minecraft:apple": [0.5, 0.5], "minecraft:emerald": [0.5, 0.5]}
           }
         }
-      },
-      "hashChanges": {
-        "usb_loot_probe:archaeology/weighted_stream": true,
-        "usb_loot_probe:archaeology/weighted_loop": false
       }
     }
   ]

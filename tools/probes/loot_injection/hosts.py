@@ -1,5 +1,6 @@
 """检查 NeoForge 原生钓鱼与 Lootr 开箱，并与笔记场景证据对照。"""
 import argparse
+from json import dumps
 from pathlib import Path
 import sys
 
@@ -47,14 +48,17 @@ def main(argv=None):
         client.install((ROOT / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8')
                        + (SOURCE / 'hosts-client.js').read_text(encoding='utf-8'))
         wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
+        server.evaluate(f'Probe.lootInjectionUnlock([{dumps(FISHING)}], Probe.player())')
         result['fishingDefault'] = observe(server, (FISHING,))[FISHING]
         result['fishingNativeDefault'] = server.evaluate(expression('nativeFishing', FISHING, 8, 0))
         verdict.check('default', (result['fishingDefault']['children'][MUD], MARKER in result['fishingNativeDefault']), ([0, 0], False))
 
+        wait_for(lambda: client.evaluate(expression('fishingInvocationReady', FISHING)), bool)
+        client.evaluate(expression('viewFishingInvocation', FISHING))
         wait_for(lambda: client.evaluate(expression('simulationState', FISHING)), bool)
         client.evaluate(expression('requestMudProbability', FISHING))
         result['fishingScene'] = wait_for(lambda: client.evaluate(expression('mudProbability', FISHING, MUD)),
-                                          lambda row: row.get('evaluation') == 'COMPLETE' and 'items' in row)
+                                          lambda row: row and row.get('evaluation') == 'COMPLETE' and 'items' in row)
         result['fishingNativeEnchanted'] = server.evaluate(expression('nativeFishing', FISHING, 256, 1))
         bounds = (result['fishingScene']['child'], result['fishingScene']['items'][MARKER])
         verdict.check('enchantment', (tuple(tuple(round(value, 6) for value in pair) for pair in bounds),

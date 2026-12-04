@@ -1,3 +1,13 @@
+Probe.fishingInvocationReady = function(table) {
+    var state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
+    return state.entries(this.id(table)) !== null;
+};
+
+Probe.viewFishingInvocation = function(table) {
+    var state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
+    state.viewInvocation(this.id(table), null);
+};
+
 Probe.requestMudProbability = function(table) {
     var state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
     var id = this.id(table);
@@ -9,6 +19,7 @@ Probe.requestMudProbability = function(table) {
 };
 Probe.mudProbability = function(table, child) {
     var result = this.simulationState(table);
+    if (result === null) return null;
     var id = this.id(table), state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
     var dto = state.result(id, result.input);
     if (dto === null) return result;

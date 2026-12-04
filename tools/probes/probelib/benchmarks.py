@@ -11,7 +11,7 @@ from .autojs import ProbeError
 from .cases import Case, wait_for, write_graph_fixtures
 from .journal_cases import CATALOG_FIXTURE, SCAN_TABLE, prepare_table_selection, scan_and_take
 from .runtime import LaunchNeeds, WITH_CLIENT, digest
-from .selection import CATALOG_FIXTURES, PACK, SCAN
+from .selection import CATALOG_FIXTURES, PACK, SCAN, SCAN_ENTRY
 
 
 POLL_SECONDS = .15
@@ -64,7 +64,7 @@ def catalog_codec(case):
         if SCAN_TABLE not in result['members'] or result['bytes'] <= 0:
             raise ProbeError('目录编码负载缺少固定表或数据')
         return dict(metrics={'codec_ns': result['ns'], 'catalog_body_bytes': result['bytes']},
-                    workload=dict(members=result['members'], hash=result['hash']))
+                    workload=dict(members=result['members']))
 
     return sample
 
@@ -102,7 +102,7 @@ def journal_simulation(case):
             raise ProbeError('完整轮次缺少固定表的基准结果')
         projection = case.server.evaluate('Probe.simulationWorkload()')
         workload = {table: projection[table] for table in tables}
-        if any(status != 'COMPLETE' for _, status in workload.values()):
+        if any(table['status'] != 'COMPLETE' for table in workload.values()):
             raise ProbeError('模拟轮次的已发布样本不完整')
         metrics = dict(round_observed_ns=elapsed, total_active_ms=sum(row['active_ms'] for row in rows),
                        max_table_elapsed_ms=max(row['elapsed_ms'] for row in rows))
@@ -150,13 +150,13 @@ def journal_visible(case):
         selection = time.perf_counter_ns()
         measured_before_selection = case.action('client', click)
         ready, table = milestone(selection, client, lambda value: same(value) and value['measured'] == 'COMPLETE')
-        shared, sync = milestone(started, client, lambda value: same(value) and value['shared'] == 'COMPLETE')
-        if cold['fixtures'] != CATALOG_FIXTURE or ready['generation'] != generation or shared['generation'] != generation:
+        _, drained = milestone(started, query, lambda value: value['generation'] == generation and not value['busy'])
+        if cold['fixtures'] != CATALOG_FIXTURE or ready['generation'] != generation:
             raise ProbeError('目录可见性采样的夹具或目录代次异常')
         return dict(metrics=dict(directory_observed_ns=directory[1], selected_table_observed_ns=table[1],
-                                 shared_observed_ns=sync[1]),
+                                 baseline_drained_ns=drained[1]),
                     workload=cold['fixtures'],
-                    observed=dict(directory=directory, selectedTable=table, shared=sync, generation=generation,
+                    observed=dict(directory=directory, selectedTable=table, baselineDrained=drained, generation=generation,
                                   measuredBeforeSelection=measured_before_selection))
 
     return sample
@@ -176,11 +176,11 @@ class Benchmark:
 BENCHMARKS = {
     'loot-projection': Benchmark(projection, LaunchNeeds(fixtures=(PACK,)), '已编译引用图的根表投影',
                                  'fresh-projector', 'projection_ns', {'root': GRAPH_ROOT}, stage_projection),
-    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(SCAN,)), '冻结目录主体的 Codec 编码',
+    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(SCAN, SCAN_ENTRY)), '冻结目录主体的 Codec 编码',
                                'settled-catalog', 'codec_ns', {'body': 'JournalCatalogData'}),
     'shimmer-ledger': Benchmark(ledger, LaunchNeeds(), '写入未到期条目后的新 tick 维护',
                                 'initialized-ledger', 'maintenance_ns', {'entries': LEDGER_ENTRIES, 'due': 0}),
-    'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(fixtures=(SCAN,)), '命令重建后的完整模拟队列',
+    'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(fixtures=(SCAN, SCAN_ENTRY)), '命令重建后的完整模拟队列',
                                     'warm-jvm-cold-cache', 'round_observed_ns', {'pollSeconds': POLL_SECONDS}),
     'journal-visible': Benchmark(journal_visible, LaunchNeeds(WITH_CLIENT, CATALOG_FIXTURES), '目录与单表的客户端可见性',
                                  'warm-jvm-cold-cache', 'directory_observed_ns',

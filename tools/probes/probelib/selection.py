@@ -11,6 +11,7 @@ from .verdicts import Check
 
 PACK = 'pack.mcmeta'
 SCAN = 'data/usb_probe/loot_table/archaeology/scan.json'
+SCAN_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/scan.json'
 COMPLETE = 'data/usb_probe/loot_table/archaeology/complete.json'
 FORMS = 'data/usb_probe/loot_table/archaeology/ui_forms.json'
 RIVER = 'data/unsuspiciousblock/loot_table/gameplay/panning/river.json'
@@ -19,6 +20,7 @@ SCAN_FIXTURES = (*ARENA_FIXTURES, 'data/usb_probe/function/arena/scan.mcfunction
 CATALOG_FIXTURES = (
     *SCAN_FIXTURES,
     SCAN,
+    SCAN_ENTRY,
     'data/usb_probe/loot_table/archaeology/loading_parent.json',
     'data/usb_probe/loot_table/loading_child.json',
 )
@@ -42,11 +44,11 @@ CASES = {
     'scan-take-journal': ProbeSpec(journal_cases.scan_take_journal, 'gui', '扫描、取物、日志与镜像',
                                    (Check('scan-loot', '扫描夹具的固定种子与掉落', '服务端结算日志'),
                                     Check('scan-active-detail', '本次取物新增日志身份', '客户端活动详情')),
-                                   LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
+                                   LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY))),
     'journal-viewport': ProbeSpec(journal_cases.journal_viewport, 'gui', '窗口倍率、详情保持与输入命中',
                                   (Check('viewport-modal-resize', '缩放重新摆放当前确认框', '客户端活动输入布局'),
                                    Check('viewport-active-detail', '调整窗口前选定的日志身份', '客户端活动详情')),
-                                  LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
+                                  LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY))),
     'cat-ledger': ProbeSpec(world_cases.cat_ledger, 'model', '猫族关系、冷却与命数',
                             (Check('cat-ledger-states', '固定输入对应的猫族规则', 'Java 账本模型'),)),
     'cat-carried-binding': ProbeSpec(world_cases.cat_carried_binding, 'server', '携带扫描的绑定与写回',
@@ -76,13 +78,13 @@ CASES = {
                                   LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, COMPLETE), own_world=True)),
     'simulation-reload': ProbeSpec(journal_cases.simulation_reload, 'gui', '场景提交与目录重载',
                                     (Check('simulation-rejection', '客户端使用未签发工具', '服务端拒绝回执'),),
-                                    LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
+                                    LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY))),
     'journal-catalog-loading': ProbeSpec(journal_cases.journal_catalog_loading, 'gui', '静态目录、概率与阅读位置',
                                          (Check('static-server', '固定根表、子表及分类夹具', '服务端发布目录'),
                                           Check('static-client', '固定根表、子表及分类夹具', '客户端同步目录'),
                                           Check('measured-current', '基准结果与重建代次匹配', '客户端结果与服务端展示状态'),
                                           Check('individual-reading', '选中的具体日志详情', '单表回填后的客户端活动详情'),
-                                          Check('shared-reading', '选中的具体日志详情', '共享回填后的客户端活动详情')),
+                                          Check('shared-reading', '选中的具体日志详情', '基准队列排空后的客户端活动详情')),
                                          LaunchNeeds(WITH_CLIENT, CATALOG_FIXTURES)),
     'core-architecture-inventory': ProbeSpec(cases.core_architecture_inventory, 'server', '交付、采掘及到期规则',
                                               (Check('full-inventory-smithing', '满背包时保留锻造输入', '锻造菜单结算后的库存'),),
@@ -98,7 +100,7 @@ CASES = {
                                             LaunchNeeds(own_world=True)),
     'ui-member-tree': ProbeSpec(journal_cases.ui_member_tree, 'gui', '焦点、模态和活动输入树',
                                 (Check('member-log-detail', '本次真实点击的日志身份', '客户端活动详情'),),
-                                LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN))),
+                                LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY))),
     'ui-form-bodies': ProbeSpec(journal_cases.ui_form_bodies, 'gui', '正文输入与保存',
                                 (Check('retention-limit', '提交到界面的固定保留上限', '服务端保留配置'),),
                                 LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, FORMS))),

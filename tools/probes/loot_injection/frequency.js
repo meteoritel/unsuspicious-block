@@ -72,14 +72,12 @@ Probe.lootFrequencyBoundary = function (x, y, z, floorBiome, truncatedBiome) {
 
 Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var id = Probe.id(table), player = frequencyPlayer(), context = catalog.simulationContext(Probe.server(), id);
-    var constraints = context.constraints(), previous = constraints.baselineInput();
+    var id = Probe.id(table), player = frequencyPlayer(), context = Probe.lootInjectionContext(player, id);
+    if (context === null) throw new Error('目录未签发默认调用 ' + id);
+    var ref = context.ref(), constraints = context.constraints(), previous = constraints.baselineInput();
     var probe = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe');
     var optionType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption');
-    var keys = Probe.type('net.minecraft.core.registries.Registries');
-    var key = Probe.type('net.minecraft.resources.ResourceKey').create(keys.LOOT_TABLE, id);
-    var params = Probe.server().reloadableRegistries().getLootTable(key).getParamSet();
-    var captured = probe.probe(player, constraints, previous, id, 'minecraft:chest', params).input();
+    var captured = probe.probe(player, constraints, previous, context.context().host()).input();
     var conditions = new (Probe.type('java.util.ArrayList'))(captured.enabledConditions());
     var disabledMods = new (Probe.type('java.util.ArrayList'))();
     excluded.forEach(function (source) { disabledMods.add(source); });
@@ -92,16 +90,16 @@ Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
             conditions.add(assumptions[name] ? key : optionType.negativeId(key));
         }
     });
-    var selected = catalog.cachedStatus(player, id, context.tableHash(), conditions, disabledMods, captured.params(),
+    var selected = catalog.cachedStatus(player, ref, conditions, disabledMods, captured.params(),
         captured.environment(), true);
     if (selected.selected() === null) {
         if (!prepare) return null;
         var Ticket = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker$SimulationTicket');
-        return {outcome: String(catalog.requestSimulation(player, id, context.tableHash(), conditions,
+        return {outcome: String(catalog.requestSimulation(player, ref, conditions,
             disabledMods, captured.params(), captured.environment(),
-            new Ticket(1, context.generation(), context.tableHash())).outcome())};
+            new Ticket(1, ref)).outcome())};
     }
-    var result = {hash: String(context.tableHash()), input: [], items: {}, groups: {}};
+    var result = {generation: Number(ref.generation()), input: [], items: {}, groups: {}};
     conditions.forEach(function (condition) { result.input.push(String(condition)); });
     function evidence(probability) {
         return {kind: Probe.lootEvidenceKind(probability), value: Number(probability.lowerBound()),

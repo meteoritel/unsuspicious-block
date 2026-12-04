@@ -3,10 +3,10 @@ function lootProbePlayer() {
     return fakePlayers.getMinecraft(Probe.server().overworld());
 }
 
-Probe.lootInjectionUnlock = function (tableIds) {
+Probe.lootInjectionUnlock = function (tableIds, player) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var holder = Probe.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder');
-    var player = lootProbePlayer();
+    if (player === undefined) player = lootProbePlayer();
     var state = holder.getState(player);
     var tables = new (Probe.type('java.util.ArrayList'))();
     tableIds.forEach(function (tableId) {
@@ -17,20 +17,38 @@ Probe.lootInjectionUnlock = function (tableIds) {
     catalog.demandBaseline(player, tables);
 };
 
+Probe.lootInjectionContext = function (player, id) {
+    var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    // @java static ArchaeologyJournalServerCatalog#currentGeneration() -> CatalogGeneration
+    var catalogClass = Probe.type('java.lang.Class').forName(
+            'com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    var accessor = catalogClass.getDeclaredMethod('currentGeneration');
+    accessor.setAccessible(true);
+    var generation = accessor.invoke(null);
+    if (generation === null) return null;
+    // @java method CatalogGeneration#entries(ResourceLocation,Predicate) -> Entries
+    var entries = generation.entries(id, function (table) { return catalog.canReadProbability(player, table); });
+    if (entries === null) return null;
+    var ref = entries.defaultRef();
+    return ref === null ? null : catalog.simulationContext(player, ref);
+};
+
 Probe.lootInjectionScenario = function (tableId, luck, request) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var paramsType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams');
-    var id = Probe.id(tableId), server = Probe.server(), player = lootProbePlayer();
-    var context = catalog.simulationContext(server, id);
+    var id = Probe.id(tableId), player = lootProbePlayer();
+    var context = Probe.lootInjectionContext(player, id);
+    if (context === null) throw new Error('目录未签发默认调用 ' + id);
+    var ref = context.ref();
     var params = new paramsType(luck, context.constraints().baselineParams().toolId(), Probe.type('java.util.Map').of());
     var conditions = Probe.type('java.util.List').of();
     var environment = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput$Environment').ALL;
     if (request) {
         var ticketType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker$SimulationTicket');
-        var ticket = new ticketType(1, context.generation(), context.tableHash());
-        return String(catalog.requestSimulation(player, id, context.tableHash(), conditions, conditions, params, environment, ticket).outcome());
+        var ticket = new ticketType(1, ref);
+        return String(catalog.requestSimulation(player, ref, conditions, conditions, params, environment, ticket).outcome());
     }
-    var status = catalog.cachedStatus(player, id, context.tableHash(), conditions, conditions, params, environment, true);
+    var status = catalog.cachedStatus(player, ref, conditions, conditions, params, environment, true);
     if (status.selected() === null) return null;
     var apple = status.selected().table().items().stream().filter(function (item) {
         return String(item.id()) === 'minecraft:apple';
@@ -42,9 +60,8 @@ Probe.lootInjection = function (tableId) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var worker = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
     var id = Probe.id(tableId), table = catalog.displayTable(id);
-    var context = catalog.simulationContext(Probe.server(), id);
+    var context = table === null ? null : Probe.lootInjectionContext(lootProbePlayer(), id);
     var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
-                  hash: context === null ? null : String(context.tableHash()),
                   status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {},
                   evidence: {}, childEvidence: {}, groups: {}, groupEvidence: {}, signatures: {}};
     function describe(probability) {

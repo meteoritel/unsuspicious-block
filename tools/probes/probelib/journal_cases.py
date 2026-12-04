@@ -266,10 +266,14 @@ def calculate_scenario(case, luck):
 def simulation_reload(case):
     scan_and_take(case)
     select_probe_table(case)
+    case.click('invocation:select')
+    case.click('invocation:entry:1')
     case.click('journal/tab/scenario')
     script = (case.runtime.root / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8')
     case.client.install(script)
     table = json.dumps(SCAN_TABLE)
+    case.expect('收到刷扫调用的场景说明', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
+                bool, expected='当代签发场景')
     normal = calculate_scenario(case, '0.37')
     case.action('client', f'Probe.requestUnissuedTool({table})')
     rejected = case.expect('未签发输入被拒绝', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
@@ -288,6 +292,8 @@ def simulation_reload(case):
                           lambda value: value is not None and value['generation'] > normal['generation'],
                           expected={'generationGreaterThan': normal['generation']})
     select_probe_table(case)
+    case.click('invocation:select')
+    case.click('invocation:entry:1')
     case.click('journal/tab/scenario')
     result = calculate_scenario(case, '0.61')
     case.equal('模拟结果属于重载代次', result['generation'], current['generation'])
@@ -354,11 +360,12 @@ def journal_catalog_loading(case):
     case.screenshot('catalog-after-measurement')
 
     case.action('server', 'Probe.command("tick rate 20")')
-    committed = case.expect('队列排空后客户端收到共享基准', query,
-                            lambda value: value and value['generation'] == generation
-                            and value['shared'] == ready['measured'],
-                            expected={'shared': ready['measured']})
-    case.equal('共享更新保留已显示的概率状态', committed['items'], ready['items'])
+    case.expect('当代服务端基准队列排空', lambda: case.server.evaluate(f'Probe.catalogProgress({table})'),
+                lambda value: value['generation'] == generation and not value['busy'],
+                expected={'generation': generation, 'busy': False})
+    committed = query()
+    case.equal('目录保留静态状态及当前调用概率', (committed['shared'], committed['items']),
+               ('PENDING', ready['items']))
     case.check('shared-reading', active_log_detail(case), detail_key, actions=(rebuilt, selected, case.last_action))
     case.record['readySnapshot'] = case.server.evaluate(f'Probe.catalogSnapshot({table})')
 
