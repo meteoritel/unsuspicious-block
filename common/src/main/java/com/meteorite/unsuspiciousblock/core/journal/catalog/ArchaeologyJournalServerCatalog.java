@@ -253,8 +253,9 @@ public final class ArchaeologyJournalServerCatalog {
                 server, generation, resources, config, signatureExclusions);
         loadResult.staticTables().keySet().stream().sorted().forEach(LootTableNames::resolveDisplayName);
         LootTableNames.logMissingTranslationSummary();
-        if (!loadResult.cyclicTables().isEmpty()) {
-            Constants.LOG.warn(Constants.LOG_TAG + "Excluding loot tables involved in reference cycles: {}", loadResult.cyclicTables());
+        if (!loadResult.nativeCycleComponents().isEmpty()) {
+            Constants.LOG.warn(Constants.LOG_TAG + "Excluding loot tables involved in native reference cycles: {}",
+                    loadResult.nativeCycleComponents());
         }
         var compileFailures = loadResult.session().compileFailures();
         if (!compileFailures.isEmpty()) {

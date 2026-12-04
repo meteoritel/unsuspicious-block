@@ -5,11 +5,13 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.Inj
 import net.minecraft.resources.ResourceLocation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.SequencedSet;
 import java.util.Set;
 
 /**
@@ -127,72 +129,97 @@ public final class LootTableReferenceGraph {
     }
 
     /**
-     * scope 内的原生调用循环分量列表。平台注入在根表抽取完成后调用子表，
-     * 子表内部的原生引用不会再次运行平台修改器。
+     * 用迭代 Tarjan 查找 scope 内的原生调用循环分量，避免深引用链消耗 Java 调用栈。
+     * 平台注入在根表抽取完成后调用子表，子表内部的原生引用不会再次运行平台修改器。
      * <p>
      * 分量即强连通分量（SCC）：非平凡分量（成员数 &gt; 1）与带自环的单点分量都算循环。
-     * 供调用方按分量输出一次性日志、并把分量成员合并为排除集，避免同一环重复刷屏。
-     * SCC 可全局计算，但排除与日志策略只作用于调用方给定的 scope（追踪根的初始可达集），
-     * 与考古目录无关的第三方表循环不得新增告警。
+     * 供调用方记录分组诊断，并将分量成员加入排除集。
+     *
+     * @param scope 参与找环的表 ID 集合，目录使用追踪根的初始可达集
+     * @return 按 DFS 完成顺序排列的循环分量
      */
     public List<Set<ResourceLocation>> nativeCyclesIn(Set<ResourceLocation> scope) {
         Map<ResourceLocation, Integer> indexByNode = new HashMap<>();
-        Map<ResourceLocation, Integer> lowLinkByNode = new HashMap<>();
-        Deque<ResourceLocation> stack = new ArrayDeque<>();
-        Set<ResourceLocation> onStack = new LinkedHashSet<>();
+        SequencedSet<ResourceLocation> componentStack = new LinkedHashSet<>();
+        Deque<NativeDfsFrame> frames = new ArrayDeque<>();
         List<Set<ResourceLocation>> components = new ArrayList<>();
-        int[] nextIndex = {0};
 
-        for (ResourceLocation node : scope) {
-            if (contains(node) && !indexByNode.containsKey(node)) {
-                tarjan(node, scope, indexByNode, lowLinkByNode, stack, onStack, components, nextIndex);
-            }
-        }
-        return components;
-    }
-
-    // Tarjan 强连通分量：只在 scope 内的边上遍历，产出非平凡分量与自环单点分量
-    private void tarjan(ResourceLocation node, Set<ResourceLocation> scope,
-                        Map<ResourceLocation, Integer> indexByNode,
-                        Map<ResourceLocation, Integer> lowLinkByNode,
-                        Deque<ResourceLocation> stack, Set<ResourceLocation> onStack,
-                        List<Set<ResourceLocation>> components, int[] nextIndex) {
-        indexByNode.put(node, nextIndex[0]);
-        lowLinkByNode.put(node, nextIndex[0]);
-        nextIndex[0]++;
-        stack.push(node);
-        onStack.add(node);
-
-        List<LootCallSite> references = snapshot.shape(node).calls();
-        for (LootCallSite call : references) {
-            ResourceLocation child = call.target();
-            if (!scope.contains(child)) {
+        for (ResourceLocation root : scope) {
+            if (!contains(root) || indexByNode.containsKey(root)) {
                 continue;
             }
-            if (!indexByNode.containsKey(child)) {
-                tarjan(child, scope, indexByNode, lowLinkByNode, stack, onStack, components, nextIndex);
-                lowLinkByNode.put(node, Math.min(lowLinkByNode.get(node), lowLinkByNode.get(child)));
-            } else if (onStack.contains(child)) {
-                lowLinkByNode.put(node, Math.min(lowLinkByNode.get(node), indexByNode.get(child)));
+            frames.push(discoverNativeNode(root, indexByNode, componentStack));
+            while (!frames.isEmpty()) {
+                NativeDfsFrame frame = frames.getFirst();
+                if (frame.nextEdge < frame.edges.size()) {
+                    ResourceLocation child = frame.edges.get(frame.nextEdge++).target();
+                    if (!scope.contains(child) || !contains(child)) {
+                        continue;
+                    }
+                    Integer childIndex = indexByNode.get(child);
+                    if (childIndex == null) {
+                        frames.push(discoverNativeNode(child, indexByNode, componentStack));
+                    } else if (componentStack.contains(child)) {
+                        frame.lowLink = Math.min(frame.lowLink, childIndex);
+                        frame.selfLoop |= frame.node.equals(child);
+                    }
+                    continue;
+                }
+
+                frames.pop();
+                if (frame.lowLink == frame.index) {
+                    collectNativeCycle(frame, componentStack, components);
+                }
+                if (!frames.isEmpty()) {
+                    // 父帧在子帧完成后吸收低链接值，扫描中的栈内边则使用发现序号。
+                    NativeDfsFrame parent = frames.getFirst();
+                    parent.lowLink = Math.min(parent.lowLink, frame.lowLink);
+                }
             }
         }
-
-        if (!lowLinkByNode.get(node).equals(indexByNode.get(node))) {
-            return;
-        }
-        LinkedHashSet<ResourceLocation> component = new LinkedHashSet<>();
-        ResourceLocation popped;
-        do {
-            popped = stack.pop();
-            onStack.remove(popped);
-            component.add(popped);
-        } while (!popped.equals(node));
-
-        if (component.size() > 1) {
-            components.add(component);
-        } else if (references.stream().anyMatch(call -> call.target().equals(node))) {
-            components.add(component);
-        }
+        return List.copyOf(components);
     }
 
+    private NativeDfsFrame discoverNativeNode(ResourceLocation node, Map<ResourceLocation, Integer> indexByNode,
+                                              SequencedSet<ResourceLocation> componentStack) {
+        int index = indexByNode.size();
+        indexByNode.put(node, index);
+        componentStack.addLast(node);
+        return new NativeDfsFrame(node, index, snapshot.shape(node).calls());
+    }
+
+    private static void collectNativeCycle(NativeDfsFrame root, SequencedSet<ResourceLocation> componentStack,
+                                           List<Set<ResourceLocation>> components) {
+        ResourceLocation member = componentStack.removeLast();
+        if (member.equals(root.node)) {
+            if (root.selfLoop) {
+                components.add(Set.of(root.node));
+            }
+            return;
+        }
+
+        Set<ResourceLocation> component = new LinkedHashSet<>();
+        while (!member.equals(root.node)) {
+            component.add(member);
+            member = componentStack.removeLast();
+        }
+        component.add(root.node);
+        components.add(Collections.unmodifiableSet(component));
+    }
+
+    private static final class NativeDfsFrame {
+        private final ResourceLocation node;
+        private final int index;
+        private final List<LootCallSite> edges;
+        private int nextEdge;
+        private int lowLink;
+        private boolean selfLoop;
+
+        private NativeDfsFrame(ResourceLocation node, int index, List<LootCallSite> edges) {
+            this.node = node;
+            this.index = index;
+            this.edges = edges;
+            this.lowLink = index;
+        }
+    }
 }

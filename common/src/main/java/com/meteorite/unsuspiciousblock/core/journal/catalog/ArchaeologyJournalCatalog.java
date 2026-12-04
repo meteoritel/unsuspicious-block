@@ -59,11 +59,10 @@ public final class ArchaeologyJournalCatalog {
         }
 
         Set<ResourceLocation> initialClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
-        Set<ResourceLocation> cycleTables = new LinkedHashSet<>();
-        for (var component : referenceGraph.nativeCyclesIn(initialClosure)) {
-            cycleTables.addAll(component);
+        List<Set<ResourceLocation>> nativeCycleComponents = referenceGraph.nativeCyclesIn(initialClosure);
+        for (Set<ResourceLocation> component : nativeCycleComponents) {
+            excluded.addAll(component);
         }
-        excluded.addAll(cycleTables);
         Set<ResourceLocation> validClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
 
         // 编译每张表的上下文无关语义，再由投影器沿 JSON 引用把它们链接成静态投影；
@@ -123,7 +122,7 @@ public final class ArchaeologyJournalCatalog {
                 referenceGraph, compiledTables, batch.failures());
         return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(tables),
                 Map.copyOf(defaultTools), expansions,
-                Map.copyOf(declarations), Map.copyOf(parents), Set.copyOf(cycleTables), Map.copyOf(foldedItems));
+                Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents, Map.copyOf(foldedItems));
     }
 
     /** 正式目录与规则预览共用的静态候选、分类与引用关系。 */
@@ -134,7 +133,7 @@ public final class ArchaeologyJournalCatalog {
                              Map<ResourceLocation, ExpandedTable> expansions,
                              Map<ResourceLocation, List<DeclaredLootInjection>> declarations,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
-                             Set<ResourceLocation> cyclicTables,
+                             List<Set<ResourceLocation>> nativeCycleComponents,
                              Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
     }
 }
