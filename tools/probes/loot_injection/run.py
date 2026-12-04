@@ -366,6 +366,9 @@ def parse(argv):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['observation']:
+        from loot_injection import observation
+        return observation.main(argv[1:])
     if argv[:1] == ['hosts']:
         from loot_injection import hosts
         return hosts.main(argv[1:])

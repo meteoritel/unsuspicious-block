@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
@@ -50,7 +51,8 @@ final class LootProbabilitySimulationJob {
     private final TableDefinition rawTable;
     private final CatalogTopology.View catalogView;
     private final ServerLevel level;
-    private final SimulationScenario scenario;
+    private final LootInvocationPlan invocation;
+    private final Map<ResourceLocation, List<LootInvocationAddress>> callGroups;
     private final SimulationInput input;
     private SimResult result;
     private SimResult preview;
@@ -69,14 +71,16 @@ final class LootProbabilitySimulationJob {
     private int evaluationLimits;
     private String samplingStatus = "not_requested";
 
-    LootProbabilitySimulationJob(ResourceLocation tableId, TableDefinition rawTable, CatalogTopology.View catalogView,
-                                 ServerLevel level, SimulationScenario scenario, SimulationInput input) {
-        this.tableId = tableId;
+    LootProbabilitySimulationJob(TableDefinition rawTable, CatalogTopology.View catalogView,
+                                 ServerLevel level, LootInvocationPlan invocation,
+                                 Map<ResourceLocation, List<LootInvocationAddress>> callGroups) {
+        this.tableId = invocation.address().tableId();
         this.rawTable = rawTable;
         this.catalogView = catalogView;
         this.level = level;
-        this.scenario = scenario;
-        this.input = input;
+        this.invocation = invocation;
+        this.input = invocation.input();
+        this.callGroups = callGroups;
     }
 
     boolean advance(Executor executor, long deadlineNanos) {
@@ -165,9 +169,8 @@ final class LootProbabilitySimulationJob {
             var server = this.level.getServer();
             var tables = ArchaeologyJournalServerCatalog.effectiveTables(server);
             var rules = ArchaeologyJournalServerCatalog.effectiveRules(server);
-            var table = tables.table(this.tableId);
-            var profile = this.input.params().applyTo(this.scenario.profile(), this.level.registryAccess());
-            var host = LootHost.representative(this.tableId, this.rawTable.type(), table.getParamSet());
+            var profile = this.input.params().applyTo(this.invocation.scenario().profile(), this.level.registryAccess());
+            var host = this.invocation.host();
             var plan = LootEnvironment.plan(this.tableId, this.input, profile, host, tables, rules);
             LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
             FeatureFlagSet features = level.enabledFeatures();
@@ -192,7 +195,7 @@ final class LootProbabilitySimulationJob {
             try {
                 var program = new LootProgramCompiler(this.level, state.profile, state.host,
                         state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables())
-                        .compile(this.tableId, this.input);
+                        .compile(this.invocation);
                 state.reads.capture(program);
                 state.programs.add(program);
             } catch (LootProgramCompiler.UnsupportedRule failure) {

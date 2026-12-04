@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.network.payload.LootInvocationCodec;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -10,13 +12,13 @@ import org.jetbrains.annotations.NotNull;
 /**
  * 请求拒绝回显原票据；当前服务端代次独立用于目录刷新。
  */
-public record ScenarioRequestRejectedPayload(long requestId, long generation, ResourceLocation tableId,
-                                             String tableHash, String inputKey, long currentGeneration, Reason reason)
+public record ScenarioRequestRejectedPayload(long requestId, LootInvocationRef ref,
+                                             String inputKey, long currentGeneration, Reason reason)
         implements CustomPacketPayload {
 
     public static final Type<ScenarioRequestRejectedPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(
-                    Constants.MOD_ID, "scenario_request_rejected"));
+                    Constants.MOD_ID, "scenario_request_rejected_v2"));
 
     @Override
     public @NotNull Type<ScenarioRequestRejectedPayload> type() {
@@ -62,9 +64,7 @@ public record ScenarioRequestRejectedPayload(long requestId, long generation, Re
 
     private static void encode(RegistryFriendlyByteBuf buf, ScenarioRequestRejectedPayload payload) {
         buf.writeVarLong(payload.requestId());
-        buf.writeVarLong(payload.generation());
-        buf.writeResourceLocation(payload.tableId());
-        buf.writeUtf(payload.tableHash());
+        LootInvocationCodec.REFERENCE.encode(buf, payload.ref());
         buf.writeUtf(payload.inputKey());
         buf.writeVarLong(payload.currentGeneration());
         buf.writeEnum(payload.reason());
@@ -72,12 +72,10 @@ public record ScenarioRequestRejectedPayload(long requestId, long generation, Re
 
     private static ScenarioRequestRejectedPayload decode(RegistryFriendlyByteBuf buf) {
         long requestId = buf.readVarLong();
-        long generation = buf.readVarLong();
-        ResourceLocation tableId = buf.readResourceLocation();
-        String tableHash = buf.readUtf();
+        var ref = LootInvocationCodec.REFERENCE.decode(buf);
         String inputKey = buf.readUtf();
         long currentGeneration = buf.readVarLong();
-        return new ScenarioRequestRejectedPayload(requestId, generation, tableId, tableHash, inputKey, currentGeneration,
+        return new ScenarioRequestRejectedPayload(requestId, ref, inputKey, currentGeneration,
                 buf.readEnum(Reason.class));
     }
 }

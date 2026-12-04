@@ -21,6 +21,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.Ch
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto.ItemEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
@@ -33,12 +34,15 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
 import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
+import com.meteorite.unsuspiciousblock.core.network.payload.LootInvocationCodec;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -137,6 +141,13 @@ final class CatalogStreamCodec {
             writeProbability(buf, child.probability());
             writeConditionList(buf, child.conditions());
             writePathHints(buf, child.adjustmentHints());
+            buf.writeVarInt(child.calls().size());
+            child.calls().entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey(Comparator.comparing(LootInvocationAddress::toString)))
+                    .forEach(entry -> {
+                        LootInvocationCodec.ADDRESS.encode(buf, entry.getKey());
+                        writeProbability(buf, entry.getValue());
+                    });
         }
         buf.writeVarInt(table.sourceGroups().size());
         table.sourceGroups().keySet().stream().sorted().forEach(source -> {
@@ -153,8 +164,13 @@ final class CatalogStreamCodec {
             buf.writeUtf(notice.diagnostic(), ModifierNotice.MAX_DIAGNOSTIC_LENGTH);
             writeConditionList(buf, notice.conditions());
         }
-        buf.writeVarInt(table.branches().size());
-        for (var branch : table.branches()) {
+        writeBranches(buf, table.branches());
+        writeInvocations(buf, table.invocations());
+    }
+
+    static void writeBranches(RegistryFriendlyByteBuf buf, List<ScenarioBranch> branches) {
+        buf.writeVarInt(branches.size());
+        for (var branch : branches) {
             buf.writeUtf(branch.kind());
             buf.writeUtf(branch.target());
             writeConditionList(buf, branch.conditions());
@@ -222,9 +238,16 @@ final class CatalogStreamCodec {
         int childProbabilityCount = readCount(buf);
         List<ChildTableEntry> childProbabilities = new ArrayList<>(childProbabilityCount);
         for (int i = 0; i < childProbabilityCount; i++) {
-            childProbabilities.add(new ChildTableEntry(
-                    buf.readResourceLocation(), readProbability(buf),
-                    readConditionList(buf), readPathHints(buf)));
+            var childTable = buf.readResourceLocation();
+            var probability = readProbability(buf);
+            var conditions = readConditionList(buf);
+            var hints = readPathHints(buf);
+            int callCount = readCount(buf);
+            var calls = new LinkedHashMap<LootInvocationAddress, Probability>();
+            for (int j = 0; j < callCount; j++) {
+                calls.put(LootInvocationCodec.ADDRESS.decode(buf), readProbability(buf));
+            }
+            childProbabilities.add(new ChildTableEntry(childTable, probability, conditions, hints, calls));
         }
         int groupCount = readCount(buf);
         Map<String, Probability> sourceGroups = new LinkedHashMap<>();
@@ -242,6 +265,34 @@ final class CatalogStreamCodec {
             String diagnostic = buf.readUtf(ModifierNotice.MAX_DIAGNOSTIC_LENGTH);
             notices.add(new ModifierNotice(id, name, impact, world, readConditionList(buf), diagnostic));
         }
+        List<ScenarioBranch> branches = readBranches(buf);
+        return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
+                childTables, items, childProbabilities, options, branches, new ProjectionCoverage(gaps), possibleUnlisted, sourceGroups,
+                new ModifierNotice.Summary(notices, omitted), readInvocations(buf));
+    }
+
+    private static void writeInvocations(RegistryFriendlyByteBuf buf, @Nullable Entries entries) {
+        buf.writeBoolean(entries != null);
+        if (entries == null) return;
+        var defaultRef = entries.defaultRef();
+        buf.writeBoolean(defaultRef != null);
+        if (defaultRef != null) LootInvocationCodec.REFERENCE.encode(buf, defaultRef);
+        LootInvocationCodec.REFERENCE.encode(buf, entries.previewRef());
+        buf.writeVarInt(entries.entryRefs().size());
+        entries.entryRefs().forEach(ref -> LootInvocationCodec.REFERENCE.encode(buf, ref));
+    }
+
+    private static @Nullable Entries readInvocations(RegistryFriendlyByteBuf buf) {
+        if (!buf.readBoolean()) return null;
+        var defaultRef = buf.readBoolean() ? LootInvocationCodec.REFERENCE.decode(buf) : null;
+        var previewRef = LootInvocationCodec.REFERENCE.decode(buf);
+        int count = readCount(buf);
+        var entries = new ArrayList<LootInvocationRef>(count);
+        for (int i = 0; i < count; i++) entries.add(LootInvocationCodec.REFERENCE.decode(buf));
+        return new Entries(defaultRef, previewRef, entries);
+    }
+
+    static List<ScenarioBranch> readBranches(RegistryFriendlyByteBuf buf) {
         int branchCount = readCount(buf);
         List<ScenarioBranch> branches = new ArrayList<>(branchCount);
         for (int index = 0; index < branchCount; index++) {
@@ -249,12 +300,10 @@ final class CatalogStreamCodec {
                     buf.readUtf(), buf.readUtf(), readConditionList(buf), readConditionList(buf), readLuckGate(buf),
                     buf.readBoolean(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readUtf()));
         }
-        return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
-                childTables, items, childProbabilities, options, branches, new ProjectionCoverage(gaps), possibleUnlisted, sourceGroups,
-                new ModifierNotice.Summary(notices, omitted));
+        return branches;
     }
 
-    private static void writeOptions(RegistryFriendlyByteBuf buf, @Nullable SimulationOptions options) {
+    static void writeOptions(RegistryFriendlyByteBuf buf, @Nullable SimulationOptions options) {
         buf.writeBoolean(options != null);
         if (options == null) return;
         buf.writeVarLong(options.generation());
@@ -291,7 +340,7 @@ final class CatalogStreamCodec {
         ScenarioWorldConstraints.STREAM_CODEC.encode(buf, options.worldConstraints());
     }
 
-    private static @Nullable SimulationOptions readOptions(RegistryFriendlyByteBuf buf) {
+    static @Nullable SimulationOptions readOptions(RegistryFriendlyByteBuf buf) {
         if (!buf.readBoolean()) return null;
         long generation = buf.readVarLong();
         int count = SimulationInputCodec.count(buf, ScenarioControls.MAX_MODS);
