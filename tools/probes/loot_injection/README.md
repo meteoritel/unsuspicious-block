@@ -17,6 +17,20 @@ python tools/probes/run.py loot-injection --background --fixture `
 
 用 `--installed-server` 选择官方安装器准备的 NeoForge 服务端。探针复用安装的 `libraries` 和启动参数，世界和配置写入隔离会话。需要 UI 断言时，开发运行器启动同版本客户端并连接该服务端。`--neoforge` 可按本次会话选择版本，例如 `21.1.268` 可搭配 Curios 9.6.1。`--offline` 使用 Gradle 本地缓存，`--language zh_cn` 指定客户端语言。大型整合包可用 `--heap-gib` 固定配对试验的 JVM 最大堆。
 
+### 调用与观测
+
+```powershell
+python tools/probes/run.py loot-injection observation --background --artifact build/probes/artifact.json
+```
+
+探针在一个世界中布置关联战利品表。右键打开原版宝箱，使用考古笔记检索和切换实际入口。服务端用同批种子抽取各入口，以原版结果和数据包声明推导的概率校验联合入口、外层函数、附魔和音色签名。资源重载后读取 NeoForge 的实际 GLM 顺序和原始观测失配日志。通过场景控件提交幸运值后，在同世界重启并核对恢复值与磁盘命中。
+
+`observation-mods` 使用 `--better-archeology` 和多个 `--mod` 指定本地真实模组 JAR。它打开 Better Archeology 宝箱，对照原始剑表、羊角与 Artifacts 生效的废墟规则。宝箱的宿主声明与开箱布景写入隔离世界，模组原始战利品表直接由游戏加载。
+
+加入 `--relics` 和 Relics 的运行依赖时，同一宝箱用于核对 Curios 装备、Greed 指标和原生抽取。`--restore-scenes` 通过笔记提交埋藏宝藏及远古城的场景，在同一次世界重启中验证恢复。
+
+两个命令各产生一份 `result.json`、真实客户端 PNG 和服务端日志。`observation` 还生成 `observation-*-server.json`，按首次计算、重载和重启记录诊断。
+
 | 断言文件 | 附加输入 | 观察 |
 | --- | --- | --- |
 | `fixture.json` | `--fixture` | 加载期追加与替换、改名 GLM、同类实例参数、直接实现、条件禁用、Mixin 转换、真实抽取 |

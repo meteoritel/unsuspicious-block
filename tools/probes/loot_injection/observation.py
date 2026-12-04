@@ -10,7 +10,7 @@ import re
 
 from loot_injection.observation_fixture import (
     BRUSH, CHILD, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, VARIANT_ITEM,
-    install, put_instrument_tag, put_modifier_order, table_file,
+    install, put_instrument_tag, swap_parent_modifiers, table_file,
 )
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
 from probelib.cases import Case
@@ -31,16 +31,16 @@ def install_observers(case):
     case.client.install((SOURCE / 'observation-client.js').read_text(encoding='utf-8'))
 
 
-def catalog_input(case):
+def catalog_input(case, tables=TABLES):
     case.commands('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
-    for table in TABLES:
+    for table in tables:
         case.commands(f'execute as UsbProbe run usb journal unlock tables {table}',
                       f'execute as UsbProbe run usb journal unlock items {table}')
     wait_for(lambda: case.client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
              lambda item: 'archaeology_journal' in item, timeout=60)
 
 
-def open_table(case, table):
+def open_table(case, table, *, search='@' + NAMESPACE):
     def journal_open(state):
         return (state['screen'] or '').endswith('ArchaeologyJournalScreen')
 
@@ -51,7 +51,7 @@ def open_table(case, table):
     if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
         case.click('journal/search-toggle')
     case.click('journal/search')
-    case.action('client', expression('replaceText', '@' + NAMESPACE))
+    case.action('client', expression('replaceText', search))
     wait_for(lambda: case.client.evaluate('Probe.layout()'),
              lambda result: any(node['key'] == f'table/{table}' and node['visible'] for node in result['nodes']))
     case.click(f'table/{table}')
@@ -63,27 +63,29 @@ def selected_entry(case, ordinal):
     case.click(f'invocation:entry:{ordinal}')
 
 
-def read_selected(case, table, mode, *, position=None, luck=None):
+def read_selected(case, table, mode, *, position=None, luck=None, after=None):
     return case.expect('当前调用收到实际测量',
                        lambda: case.client.evaluate('Probe.observationPage()'),
                        lambda current: current and current['status'] == 'COMPLETE'
                        and (current['id'], current['mode']) == (table, mode)
                        and (position is None or current['path'][-1]['position'] == position)
-                       and (luck is None or abs(current['luck'] - luck) < 1e-6),
-                       expected={'table': table, 'mode': mode, 'position': position, 'luck': luck}, timeout=75)
+                       and (luck is None or abs(current['luck'] - luck) < 1e-6)
+                       and (after is None or current['generation'] > after),
+                       expected={'table': table, 'mode': mode, 'position': position, 'luck': luck, 'after': after},
+                       timeout=75)
 
 
-def open_chest(case):
+def open_chest(case, table=PARENT):
     case.own_scene()
     load_area(case, -2, -3, 2, 2)
     build_scene(case, 'fill -2 99 -3 2 99 2 minecraft:stone',
                 'fill -2 100 -3 2 102 2 minecraft:air',
-                f'setblock 0 100 1 minecraft:chest{{LootTable:"{PARENT}",LootTableSeed:{SEED}L}}')
+                f'setblock 0 100 1 minecraft:chest{{LootTable:"{table}",LootTableSeed:{SEED}L}}')
     move_player(case, ARENA_POSITION, ARENA_ROTATION)
     case.action('client', 'Probe.closeScreen()')
     chest = lambda: case.server.evaluate('Probe.observationChest(0, 100, 1)')
     before = chest()
-    case.equal('原版宝箱待首次开奖', before['pending'], PARENT)
+    case.equal('原版宝箱待首次开奖', before['pending'], table)
     wait_for(lambda: case.client.evaluate('Probe.observationChestTarget(0, 100, 1)'), bool)
     case.action('client', 'Probe.use()')
     wait_for(lambda: case.client.evaluate('Probe.ready()'),
@@ -233,8 +235,7 @@ def compare_pages(case, pack, pages, draws):
 
 def reload_fixture(case, pack, before):
     put_instrument_tag(pack, ['minecraft:seek_goat_horn'])
-    direct, append, remove = MODIFIER_ORDER
-    put_modifier_order(pack, (direct, remove, append))
+    swap_parent_modifiers(pack)
     case.commands('reload')
     query = ('Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.'
              'ArchaeologyJournalServerCatalog").currentGenerationId())')
@@ -244,31 +245,35 @@ def reload_fixture(case, pack, before):
     install_observers(case)
 
 
-def commit_scenario(case, luck):
+def commit_scenario(case, luck, *, table=CHILD, capture='committed-scenario'):
     def label(key):
         return case.client.evaluate(expression('label', f'screen.unsuspiciousblock.archaeology_journal.simulation.{key}'))
 
     case.click('journal/tab/scenario')
     case.click({'name': label('params.title')})
-    case.click({'kind': 'TEXT_INPUT', 'name': label('params.luck')})
-    case.action('client', expression('replaceText', str(luck)))
-    case.click({'name': label('params.apply_calculate')})
-    result = read_selected(case, CHILD, 'FULL', luck=luck)
-    case.screenshot('committed-scenario')
+    apply_label = label('params.apply_calculate')
+    case.stable_layout()
+    case.equal('实际幸运输入框接收键盘文本',
+               case.action('client', expression('observationEditNumber', label('params.luck'), str(luck), apply_label)),
+               str(luck))
+    case.click({'name': apply_label})
+    result = read_selected(case, table, 'FULL', luck=luck)
+    case.screenshot(capture)
     return result
 
 
-def cache_logs(case, phase):
+def cache_logs(case, phase, *, tables=()):
     directory = case.runtime.directory / 'server' / 'logs'
     names = ('latest.log', 'debug.log')
     matches = ['Loot simulation details: table=', 'Loot simulation completed: table=',
                'Loot simulation result discarded: table=']
+    watched = tuple(f'table={table}{separator}' for table in tables for separator in (' ', ',')) if tables else (NAMESPACE + ':',)
     rows = {}
     for name in names:
         path = directory / name
         if path.is_file():
             rows[name] = [line for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
-                          if NAMESPACE + ':' in line and any(match in line for match in matches)]
+                          if any(table in line for table in watched) and any(match in line for match in matches)]
     path = case.runtime.directory / f'observation-{phase}-server.json'
     write_json(path, rows)
     return rows
@@ -290,16 +295,24 @@ def run(case, pack, record):
     record['comparisons'] = compare_pages(case, pack, pages, draws)
     record['variants'] = compare_variants(case, pages['brush'], draws['nativeChild'])
     record['initialLogs'] = cache_logs(case, 'initial')
+    order_query = expression('observationActiveOrder', [f'{NAMESPACE}:{name}' for name in MODIFIER_ORDER[1:]])
+    initial_order = record['initialModifierOrder'] = case.server.evaluate(order_query)
     reload_fixture(case, pack, pages['parent']['generation'])
+    reloaded_order = record['reloadedModifierOrder'] = case.server.evaluate(order_query)
+    case.equal('实际生效的列表操作顺序反转', [row['operation'] for row in reloaded_order],
+               list(reversed([row['operation'] for row in initial_order])))
     open_table(case, PARENT)
     selected_entry(case, 1)
-    record['reloadedParent'] = read_selected(case, PARENT, 'FULL')
-    draws.update(draw_counts(case, reloadedParent=(PARENT, False), reloadedChild=(CHILD, True)))
+    record['reloadedParent'] = read_selected(case, PARENT, 'FULL', after=pages['parent']['generation'])
+    draws.update(draw_counts(case, reloadedParent=(PARENT, False), reloadedChild=(CHILD, True),
+                             scenario=(CHILD, False, 0.75)))
     record['orderComparison'] = compare_draws(case, 'GLM 顺序改变后最终铁剑与原生开奖一致',
                                               record['reloadedParent']['items'][VARIANT_ITEM],
                                               draws['reloadedParent']['hits'].get(VARIANT_ITEM, 0))
-    case.equal('GLM 顺序改变后原版可获得更多铁剑',
-               draws['reloadedParent']['hits'][VARIANT_ITEM] > draws['parent']['hits'][VARIANT_ITEM], True)
+    before = draws['parent']['hits'][VARIANT_ITEM]
+    after = draws['reloadedParent']['hits'][VARIANT_ITEM]
+    case.equal('原版保留铁剑的变化方向符合实际列表顺序',
+               after > before if initial_order[0]['operation'] == 'append' else after < before, True)
     open_table(case, CHILD)
     selected_entry(case, 1)
     record['reloaded'] = read_selected(case, CHILD, 'FULL')
@@ -307,6 +320,9 @@ def run(case, pack, record):
     case.screenshot('reloaded')
     record['reloadVariants'] = compare_variants(case, record['reloaded'], record['afterTagChangeDraws'])
     record['committedScenario'] = commit_scenario(case, 0.75)
+    record['scenarioComparison'] = compare_draws(case, '已提交幸运值下的铁剑与原生抽取相容',
+                                                 record['committedScenario']['items'][VARIANT_ITEM],
+                                                 draws['scenario']['hits'][VARIANT_ITEM])
     record['reloadLogs'] = cache_logs(case, 'reload')
 
     case.restart_server()

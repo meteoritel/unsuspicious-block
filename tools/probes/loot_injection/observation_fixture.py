@@ -64,6 +64,14 @@ def put_modifier_order(pack, order):
                {'replace': True, 'entries': [f'{NAMESPACE}:{name}' for name in order]})
 
 
+def swap_parent_modifiers(pack):
+    directory = pack / 'data' / NAMESPACE / 'loot_modifiers'
+    append, remove = (directory / f'{name}.json' for name in MODIFIER_ORDER[1:])
+    append_data, remove_data = append.read_bytes(), remove.read_bytes()
+    append.write_bytes(remove_data)
+    remove.write_bytes(append_data)
+
+
 def install(world: Path):
     pack = world / 'datapacks' / 'loot-observation'
     write_json(pack / 'pack.mcmeta', {'pack': {'pack_format': 48, 'description': 'Loot observation fixtures'}})

@@ -389,6 +389,9 @@ def main(argv=None):
     if argv[:1] == ['observation']:
         from loot_injection import observation
         return observation.main(argv[1:])
+    if argv[:1] == ['observation-mods']:
+        from loot_injection import observation_mods
+        return observation_mods.main(argv[1:])
     if argv[:1] == ['hosts']:
         from loot_injection import hosts
         return hosts.main(argv[1:])

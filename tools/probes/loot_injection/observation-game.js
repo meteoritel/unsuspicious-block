@@ -1,4 +1,4 @@
-Probe.observationDraws = function (tableId, seeds, raw, hasPlayer) {
+Probe.observationDraws = function (tableId, seeds, raw, luck) {
     var player = this.player();
     var level = player.serverLevel();
     var registries = this.type('net.minecraft.core.registries.Registries');
@@ -11,8 +11,8 @@ Probe.observationDraws = function (tableId, seeds, raw, hasPlayer) {
     var empty = this.type('java.util.Optional').empty();
     var items = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
     var components = this.type('net.minecraft.core.component.DataComponents');
-    var contextParams = new Builder(level).withParameter(params.ORIGIN, player.position()).withLuck(player.getLuck());
-    if (hasPlayer) contextParams.withParameter(params.THIS_ENTITY, player);
+    var contextParams = new Builder(level).withParameter(params.ORIGIN, player.position())
+        .withParameter(params.THIS_ENTITY, player).withLuck(luck === undefined ? player.getLuck() : luck);
     var bound = contextParams.create(sets.CHEST);
     return seeds.map(function (seed) {
         var output = [];
@@ -55,7 +55,7 @@ Probe.observationHistograms = function (routes, seeds) {
     var probe = this, result = {};
     Object.keys(routes).forEach(function (name) {
         var route = routes[name], hits = {}, variants = {};
-        var rows = probe.observationDraws(route[0], seeds, route[1], true);
+        var rows = probe.observationDraws(route[0], seeds, route[1], route[2]);
         rows.forEach(function (stacks) {
             var items = {}, signatures = {};
             stacks.forEach(function (stack) {
@@ -72,4 +72,25 @@ Probe.observationHistograms = function (routes, seeds) {
         result[name] = {draws: rows.length, hits: hits, variants: variants};
     });
     return result;
+};
+
+Probe.observationActiveOrder = function (ids) {
+    var access = this.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
+    var manager = access.unsuspiciousblock$getLootModifierManager();
+    var types = this.type('java.util.IdentityHashMap');
+    var idsToModifiers = manager.unsuspiciousblock$rules();
+    var modify = this.type('com.meteorite.tools.lootprobe.ObservedFilter');
+    var selected = new types();
+    for (var i = 0; i < ids.length; i++) {
+        var id = ids[i];
+        var instance = idsToModifiers.get(this.id(id));
+        if (instance === null) throw new Error('未找到当前 GLM ' + id);
+        selected.put(instance, {id: id, operation: instance instanceof modify ? 'filter' : 'append'});
+    }
+    var order = [];
+    manager.getAllLootMods().forEach(function (modifier) {
+        var entry = selected.get(modifier);
+        if (entry !== null) order.push(entry);
+    });
+    return order;
 };
