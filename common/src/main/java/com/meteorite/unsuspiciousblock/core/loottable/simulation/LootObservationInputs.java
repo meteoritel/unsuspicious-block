@@ -12,6 +12,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
@@ -34,6 +35,8 @@ import java.util.Set;
 
 /** 从原始表已绑定的算子读取本次观测的输入。 */
 final class LootObservationInputs {
+    private static final String ENCHANT_WITH_LEVELS = "enchant_with_levels";
+    private static final String ENCHANT_RANDOMLY = "enchant_randomly";
     private final RegistryOps<Tag> ops;
     private final FeatureFlagSet features;
     private final LootSignaturePolicy signaturePolicy;
@@ -47,7 +50,8 @@ final class LootObservationInputs {
         this.features = features;
         this.signaturePolicy = signaturePolicy;
         var candidates = new IdentityHashMap<Item, List<String>>();
-        signatures.forEach((item, values) -> candidates.put(item, values.stream().map(LootResultSignature::toStoredKey).toList()));
+        signatures.forEach((item, values) -> candidates.put(item, values.stream().map(LootResultSignature::toStoredKey)
+                .distinct().sorted().toList()));
         this.signatures = candidates;
     }
 
@@ -66,6 +70,8 @@ final class LootObservationInputs {
 
     private static final ResourceLocation TABLE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_table");
     private static final ResourceLocation ITEM_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_item");
+    private static final ResourceLocation ENCHANTABILITY_READ =
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_enchantability");
     private static final ResourceLocation FEATURE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_feature");
     private static final ResourceLocation SIGNATURE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_signature");
 
@@ -75,22 +81,23 @@ final class LootObservationInputs {
         var values = new LinkedHashMap<ReadKey, Tag>();
         values.put(new ReadKey(TABLE_READ, table.address().table().toString()), input.rules());
         input.children().forEach((name, tag) -> values.put(new ReadKey(TABLE_READ, name), tag));
-        if (!appendItemReads(values, input.items(), split)) return ReadValues.EMPTY;
+        if (!appendItemReads(values, input.items(), input.enchantableItems(), split)) return ReadValues.EMPTY;
         values.put(new ReadKey(SIGNATURE_READ, "excluded_components"), excludedComponents(input.components()));
         return new ReadValues(values);
     }
 
     boolean appendAdditional(Map<ReadKey, Tag> values, Reads reads, boolean split) {
         values.put(new ReadKey(SIGNATURE_READ, "excluded_components"), excludedComponents(reads.components));
-        return appendItemReads(values, reads.items, split);
+        return appendItemReads(values, reads.items, reads.enchantableItems, split);
     }
 
-    private boolean appendItemReads(Map<ReadKey, Tag> values, Set<Item> used, boolean split) {
+    private boolean appendItemReads(Map<ReadKey, Tag> values, Set<Item> used, Set<Item> enchantable, boolean split) {
         for (var item : used) {
             var itemInput = items.get(item);
             if (itemInput == null) return false;
             String id = BuiltInRegistries.ITEM.getKey(item).toString();
             values.put(new ReadKey(ITEM_READ, id), itemInput.properties());
+            if (enchantable.contains(item)) values.put(new ReadKey(ENCHANTABILITY_READ, id), itemInput.enchantability());
             if (split) values.put(new ReadKey(FEATURE_READ, id), ByteTag.valueOf(itemInput.enabled()));
         }
         return true;
@@ -108,15 +115,6 @@ final class LootObservationInputs {
         @Override
         public Map<ReadKey, Tag> values() {
             return copy(values);
-        }
-
-        @Nullable Tag get(ReadKey key) {
-            var value = values.get(key);
-            return value == null ? null : value.copy();
-        }
-
-        boolean matches(ReadValues current) {
-            return values.entrySet().stream().allMatch(entry -> entry.getValue().equals(current.values.get(entry.getKey())));
         }
 
         private static Map<ReadKey, Tag> copy(Map<ReadKey, Tag> values) {
@@ -155,7 +153,7 @@ final class LootObservationInputs {
         rules.put("functions", functions(table.functions(), reads));
         reads.items.forEach(this::captureItem);
         var result = reads.complete ? new Inputs(rules, Map.copyOf(reads.children), Set.copyOf(reads.items),
-                Set.copyOf(reads.components)) : null;
+                Set.copyOf(reads.components), Set.copyOf(reads.enchantableItems)) : null;
         tables.put(table, result);
         return result;
     }
@@ -202,6 +200,7 @@ final class LootObservationInputs {
                     if (called == null) ticketReads.complete = false;
                     else {
                         ticketReads.items.addAll(called.items());
+                        ticketReads.enchantableItems.addAll(called.enchantableItems());
                         ticketReads.components.addAll(called.components());
                         ticketReads.children.putAll(called.children());
                         var address = call.table().address();
@@ -237,6 +236,9 @@ final class LootObservationInputs {
             var value = new CompoundTag();
             value.put("gate", gate(function.gate()));
             value.put("effect", restrictEnchantments(function.input(), reads.items));
+            if (function.input() instanceof CompoundTag input && ENCHANT_WITH_LEVELS.equals(input.getString("kind"))) {
+                reads.enchantableItems.addAll(reads.items);
+            }
             if (function.uncertainty() != null) value.putString("reason", function.uncertainty().name());
             var replacement = function.uncertainReplacement();
             if (replacement != null) {
@@ -257,8 +259,8 @@ final class LootObservationInputs {
     private static Tag restrictEnchantments(Tag input, Set<Item> reachable) {
         if (!(input instanceof CompoundTag function)) return input;
         String kind = function.getString("kind");
-        boolean levels = kind.equals("enchant_with_levels");
-        if (!levels && !kind.equals("enchant_randomly")) return input;
+        boolean levels = kind.equals(ENCHANT_WITH_LEVELS);
+        if (!levels && !kind.equals(ENCHANT_RANDOMLY)) return input;
         if (!function.getBoolean("compatible")) return input;
 
         var options = new ListTag();
@@ -303,13 +305,13 @@ final class LootObservationInputs {
         }
         var value = new CompoundTag();
         value.put("defaults", components);
-        value.putInt("enchantability", item.getEnchantmentValue());
         var candidates = new ListTag();
         signatures.getOrDefault(item, List.of()).forEach(signature -> candidates.add(StringTag.valueOf(signature)));
         value.put("signatures", candidates);
         var id = BuiltInRegistries.ITEM.getKey(item);
         value.putBoolean("item_identity", signaturePolicy.itemIds().contains(id));
-        items.put(item, new ItemInput(value, stack.isItemEnabled(features)));
+        items.put(item, new ItemInput(value, IntTag.valueOf(item.getEnchantmentValue()),
+                stack.isItemEnabled(features)));
     }
 
     private static CompoundTag gate(LootProgram.Gate gate) {
@@ -355,18 +357,20 @@ final class LootObservationInputs {
     }
 
     record Inputs(CompoundTag rules, Map<String, CompoundTag> children, Set<Item> items,
-                  Set<DataComponentType<?>> components) {}
+                  Set<DataComponentType<?>> components, Set<Item> enchantableItems) {}
 
-    record ItemInput(CompoundTag properties, boolean enabled) {}
+    record ItemInput(CompoundTag properties, IntTag enchantability, boolean enabled) {}
 
     static final class Reads {
         final Set<Item> items = new LinkedHashSet<>();
+        final Set<Item> enchantableItems = new LinkedHashSet<>();
         final Set<DataComponentType<?>> components = new LinkedHashSet<>();
         final Map<String, CompoundTag> children = new LinkedHashMap<>();
         boolean complete = true;
 
         void merge(Reads other) {
             items.addAll(other.items);
+            enchantableItems.addAll(other.enchantableItems);
             components.addAll(other.components);
             children.putAll(other.children);
             complete &= other.complete;
