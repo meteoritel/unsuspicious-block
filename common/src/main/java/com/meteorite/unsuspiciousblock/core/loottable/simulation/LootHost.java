@@ -12,6 +12,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 
+import java.util.HashMap;
 import java.util.Map;
 
 /** 当前物理调用的参数存在性及实体角色。预览只持有表声明作为类型提示。 */
@@ -124,11 +125,15 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
                 && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class));
     }
 
-    Gate test(LootModifierRule.ParameterTest test, SimulationProfile profile) {
-        if (controlsPlayer(test)) {
-            boolean player = !Boolean.FALSE.equals(profile.conditionOutcome(PLAYER_CONTEXT));
-            return player == test.matches() ? Gate.ALWAYS : Gate.NEVER;
-        }
+    LootHost bindScenario(SimulationProfile profile) {
+        if (actor != Actor.PLAYER || fact(LootContextParams.THIS_ENTITY) != Fact.UNBOUND) return this;
+        var boundFacts = new HashMap<>(facts);
+        boolean player = !Boolean.FALSE.equals(profile.conditionOutcome(PLAYER_CONTEXT));
+        boundFacts.put(LootContextParams.THIS_ENTITY, player ? Fact.PRESENT : Fact.ABSENT);
+        return new LootHost(parameters, boundFacts, actor, bound);
+    }
+
+    Gate test(LootModifierRule.ParameterTest test) {
         if (!mightProvide(test.parameter())) return test.matches() ? Gate.NEVER : Gate.ALWAYS;
         if (test.type() == null && provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;
         if (test.type() != null && test.parameter() == LootContextParams.THIS_ENTITY) {

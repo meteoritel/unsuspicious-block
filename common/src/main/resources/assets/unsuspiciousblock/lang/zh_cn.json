@@ -750,6 +750,7 @@
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_player_state": "参考值略过了取决于玩家装备、能力或触发率的规则",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_card": "%s*",
   "screen.unsuspiciousblock.archaeology_journal.probability_baseline_value": "参考 %s",
+  "screen.unsuspiciousblock.archaeology_journal.probability_actual_range": "计入全部生效规则时的范围：%s",
   "screen.unsuspiciousblock.archaeology_journal.probability_interval_cause": "浮动原因：%s",
   "screen.unsuspiciousblock.archaeology_journal.optional_completion_hint": "额外掉落 · 不计入本表完成度",
   "screen.unsuspiciousblock.archaeology_journal.probability_samples_detail": "%s 次命中，共 %s 次抽样",

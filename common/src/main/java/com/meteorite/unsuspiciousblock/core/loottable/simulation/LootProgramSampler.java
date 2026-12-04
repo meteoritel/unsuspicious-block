@@ -118,16 +118,12 @@ final class LootProgramSampler {
                 append(items, new Drop(item.copy(), route), false);
             }
         }
-        for (Item item : path.identityItems()) {
-            charge();
-            items.add(new Drop(ItemStack.EMPTY, item, route));
-        }
         if (!path.indexedDraws().isEmpty()) {
             var indices = new HashMap<Integer, Integer>();
             for (var draw : path.indexedDraws()) {
                 charge();
                 int index = indices.computeIfAbsent(draw.randomIndex(), ignored -> random.nextInt(draw.choices().size()));
-                items.add(new Drop(ItemStack.EMPTY, draw.choices().get(index), route));
+                items.add(new Drop(draw.choices().get(index).copy(), route));
             }
         }
         for (var selection : path.weightedDraws()) {
@@ -144,10 +140,6 @@ final class LootProgramSampler {
                 rank -= choice.weight();
             }
             for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), route), false);
-            for (Item item : winner.identityItems()) {
-                charge();
-                items.add(new Drop(ItemStack.EMPTY, item, route));
-            }
         }
         for (var child : path.draws()) call(child, drop -> append(items, drop, child.split()), route, List.of());
     }
@@ -281,9 +273,8 @@ final class LootProgramSampler {
         if (this.operations < 0) throw new Unavailable("operation_budget_exhausted");
     }
 
-    record Drop(ItemStack stack, @Nullable Item identity, Route<LootCallSite> route) {
-        Drop(ItemStack stack, Route<LootCallSite> route) { this(stack, null, route); }
-        Item item() { return identity == null ? stack.getItem() : identity; }
+    record Drop(ItemStack stack, Route<LootCallSite> route) {
+        Item item() { return stack.getItem(); }
         @Nullable String source() { return route.inlineSource(); }
         @Nullable ResourceLocation child() { return route.child() == null ? null : route.child().target(); }
     }

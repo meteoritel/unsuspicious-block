@@ -135,6 +135,11 @@ public final class JournalProbability {
                 if (advanced) spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
             }
             case Probability.Baseline baseline -> {
+                var actualRange = baseline.actualRange();
+                if (actualRange != null) {
+                    spec.line(text("probability_actual_range", range(actualRange.lower(), actualRange.upper())),
+                            TooltipBuilder.CONDITION_PROBABILISTIC);
+                }
                 if (baseline.referenceReason() != null) {
                     spec.line(intervalDescription(baseline.referenceReason()),
                             TooltipBuilder.CONDITION_PROBABILISTIC);

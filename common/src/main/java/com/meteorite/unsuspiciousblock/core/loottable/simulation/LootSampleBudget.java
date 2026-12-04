@@ -41,12 +41,11 @@ final class LootSampleBudget {
                     Shape drawn = table(child.table());
                     extra = plus(extra, child.split() ? split(drawn) : drawn);
                 }
-                long produced = bounded(path.items().size() + path.identityItems().size() + path.indexedDraws().size() + extra.stacks());
+                long produced = bounded(path.items().size() + path.indexedDraws().size() + extra.stacks());
                 long effectWork = extra.work() + produced;
                 for (var draw : path.weightedDraws()) {
                     if (!draw.fixed()) throw new LootProgramSampler.Unavailable("unbound_weighted_draw");
-                    int largest = draw.choices().stream().mapToInt(choice ->
-                            choice.items().size() + choice.identityItems().size()).max().orElse(0);
+                    int largest = draw.choices().stream().mapToInt(choice -> choice.items().size()).max().orElse(0);
                     produced = bounded(produced + largest);
                     effectWork = bounded(effectWork + largest + draw.choices().size());
                 }

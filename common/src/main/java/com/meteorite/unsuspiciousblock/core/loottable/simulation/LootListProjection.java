@@ -97,11 +97,9 @@ final class LootListProjection {
                 openItems |= path.operation() == LootModifierRule.Operation.UNKNOWN_APPEND;
                 if (path.inlineSource() != null) affectedGroups.add(path.inlineSource());
                 affectedItems.addAll(path.possibleItems());
-                affectedItems.addAll(path.identityItems());
-                path.indexedDraws().forEach(draw -> affectedItems.addAll(draw.choices()));
+                path.indexedDraws().forEach(draw -> draw.choices().forEach(stack -> affectedItems.add(stack.getItem())));
                 for (var draw : path.weightedDraws()) {
                     for (var choice : draw.choices()) {
-                        affectedItems.addAll(choice.identityItems());
                         choice.items().forEach(stack -> affectedItems.add(stack.getItem()));
                     }
                 }
@@ -199,18 +197,16 @@ final class LootListProjection {
         if (observed.isEmpty()) return false;
         for (var path : modifier.paths()) {
             if (path.operation().openOutputs()) return true;
-            if (!Collections.disjoint(observed, path.possibleItems())
-                    || !Collections.disjoint(observed, path.identityItems())) return true;
+            if (!Collections.disjoint(observed, path.possibleItems())) return true;
             for (var stack : path.items()) {
                 if (observed.contains(stack.getItem())) return true;
             }
             for (var draw : path.indexedDraws()) {
-                if (!Collections.disjoint(observed, draw.choices())) return true;
+                if (draw.choices().stream().anyMatch(stack -> observed.contains(stack.getItem()))) return true;
             }
             for (var draw : path.weightedDraws()) {
                 for (var choice : draw.choices()) {
-                    if (!Collections.disjoint(observed, choice.identityItems())
-                            || choice.items().stream().anyMatch(stack -> observed.contains(stack.getItem()))) return true;
+                    if (choice.items().stream().anyMatch(stack -> observed.contains(stack.getItem()))) return true;
                 }
             }
         }

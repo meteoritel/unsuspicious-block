@@ -13,6 +13,7 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
                                  @Nullable ResourceLocation queryId, List<LootModifierRule> modifiers,
                                  Scope scope) {
     public LootInvocationPlan {
+        host = host.bindScenario(scenario.profile());
         modifiers = List.copyOf(modifiers);
     }
 

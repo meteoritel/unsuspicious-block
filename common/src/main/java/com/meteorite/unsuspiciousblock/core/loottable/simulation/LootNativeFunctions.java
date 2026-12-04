@@ -10,7 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.StackEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramCompiler.UnsupportedRule;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.Holder;
@@ -201,7 +201,7 @@ final class LootNativeFunctions {
 
     private boolean mayResolve(LootItemFunction function) {
         return function.getReferencedContextParams().stream()
-                .anyMatch(param -> host.test(new ParameterTest(param, true), profile).chance() > 0);
+                .anyMatch(param -> host.fact(param) != Fact.ABSENT);
     }
 
     private static boolean needsSource(Component text, int depth) {

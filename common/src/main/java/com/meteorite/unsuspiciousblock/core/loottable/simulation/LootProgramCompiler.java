@@ -15,7 +15,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
@@ -132,7 +131,7 @@ final class LootProgramCompiler {
                 this.queriedTable = id;
                 Gate gate = all(path.conditions());
                 if (!independentOuter) gate = outer.and(gate);
-                for (var test : path.parameters()) gate = gate.and(host.test(test, profile));
+                for (var test : path.parameters()) gate = gate.and(host.test(test));
                 var causes = new LinkedHashSet<UnknownReason>();
                 boolean requiresEquipment = false;
                 for (var note : path.notes().conditions()) {
@@ -175,13 +174,13 @@ final class LootProgramCompiler {
                 }
                 this.queriedTable = id;
                 selected.add(path);
-                paths.add(new LootProgram.Effect(gate, operation, path.items(), List.copyOf(draws),
+                var outputs = outputStacks(path.items(), path.identityItems());
+                paths.add(new LootProgram.Effect(gate, operation, outputs, List.copyOf(draws),
                         independent ? path.chance() : 1, path.tests(), path.removedItem(),
                         CatalogTopology.modifierSource(rule.id().getNamespace()),
                         path.possibleItems().stream().map(BuiltInRegistries.ITEM::get).toList(),
-                        path.identityItems().stream().map(BuiltInRegistries.ITEM::get).toList(),
                         path.indexedDraws().stream().map(selection -> new LootProgram.IndexedDraw(selection.randomIndex(),
-                                selection.choices().stream().map(BuiltInRegistries.ITEM::get).toList())).toList(),
+                                outputStacks(List.of(), selection.choices()))).toList(),
                         weightedDraws(path), Set.copyOf(causes)));
             }
             if (!paths.isEmpty()) {
@@ -237,7 +236,7 @@ final class LootProgramCompiler {
                     || terminal.tables().stream().anyMatch(test -> !test.passes(table))) continue;
             this.queriedTable = table;
             Gate gate = all(terminal.conditions());
-            for (var test : terminal.parameters()) gate = gate.and(host.test(test, profile));
+            for (var test : terminal.parameters()) gate = gate.and(host.test(test));
             if (!gate.known() || gate.chance() != 1) continue;
 
             boolean independent = effectsRanks.stream().allMatch(spans -> randomDisjoint(terminal.random(), spans));
@@ -269,13 +268,21 @@ final class LootProgramCompiler {
                 Gate gate = all(choice.conditions());
                 if (gate.chance() == 0) continue;
                 fixed &= gate.equals(Gate.ALWAYS);
-                choices.add(new LootProgram.WeightedChoice(choice.weight(), choice.items(),
-                        choice.identityItems().stream().map(BuiltInRegistries.ITEM::get).toList()));
+                var outputs = outputStacks(choice.items(), choice.identityItems());
+                choices.add(new LootProgram.WeightedChoice(choice.weight(), outputs));
                 weight += choice.weight();
             }
             if (!choices.isEmpty()) draws.add(new LootProgram.WeightedDraw(List.copyOf(choices), weight, fixed, draw.rankCount()));
         }
         return List.copyOf(draws);
+    }
+
+    private static List<ItemStack> outputStacks(List<ItemStack> stacks, List<ResourceLocation> defaults) {
+        if (defaults.isEmpty()) return stacks;
+        var result = new ArrayList<>(stacks);
+        // 平台只记录已验证使用基础 Item 实现的默认栈。
+        defaults.forEach(id -> result.add(new ItemStack(BuiltInRegistries.ITEM.get(id))));
+        return List.copyOf(result);
     }
 
     private boolean disjoint(LootModifierRule.Partition partition, List<LootModifierRule.Path> paths) {
@@ -410,7 +417,6 @@ final class LootProgramCompiler {
         if (condition instanceof LootWorldCondition world && world.entity().isPresent()) {
             var entity = world.entity().get().getParam();
             if (host.fact(entity) == Fact.ABSENT) return Gate.NEVER;
-            if (host.test(new ParameterTest(entity, true), profile).chance() == 0) return Gate.NEVER;
             if (host.fact(entity) == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);
         }
         if (readsOrigin && host.originFact() == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);

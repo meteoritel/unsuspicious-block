@@ -430,7 +430,7 @@ final class LootProgramEvaluator {
     }
 
     private void considerForReference(LootProgram.Effect path, Gate selected) {
-        if (selected.chance() < 1) return;
+        if (selected.chance() < 1 && selected.reason() != UnknownReason.PLAYER_STATE) return;
         if (path.operation().openOutputs() || !path.gate().known() && switch (path.operation()) {
             case REPLACE, REPLACE_CANDIDATES, REPLACE_NONEMPTY_RAW_TABLE, REMOVE_ITEM -> true;
             default -> false;
@@ -499,7 +499,7 @@ final class LootProgramEvaluator {
         Vector extra = Vector.ZERO;
         var use = new TableUse(List.of(), false, Route.begin(rule.inlineSource()), null);
         for (ItemStack item : rule.items()) {
-            Vector observed = stack(item, use, 0).scale(rule.itemChance());
+            Vector observed = stack(item, use).scale(rule.itemChance());
             if (rule.operation() == Operation.APPEND_CANDIDATES || rule.operation() == Operation.REPLACE_CANDIDATES) {
                 extra = extra.unionConservative(observed.map(bound -> bound.upper() == 0 ? Bounds.ZERO
                         : new Bounds(0, bound.upper(), rule.gate().reason() == UnknownReason.BOUNDED_TRIGGER
@@ -517,7 +517,7 @@ final class LootProgramEvaluator {
                 Vector branch = Vector.ZERO;
                 for (var draw : draws) {
                     charge(1);
-                    branch = branch.union(identityOutput(draw.choices().get(index), rule.inlineSource()));
+                    branch = branch.union(stack(draw.choices().get(index), use));
                 }
                 choices.add(branch, 1);
             }
@@ -528,16 +528,12 @@ final class LootProgramEvaluator {
             for (var choice : draw.choices()) {
                 charge(1);
                 Vector branch = Vector.ZERO;
-                for (var stack : choice.items()) branch = branch.union(stack(stack, use, 0));
-                for (Item item : choice.identityItems()) branch = branch.union(identityOutput(item, rule.inlineSource()));
+                for (var item : choice.items()) branch = branch.union(stack(item, use));
                 choices.add(branch, choice.weight());
             }
             Vector possible = choices.finish();
             extra = draw.fixed() ? extra.union(possible.map(bound -> bound.divide(draw.weight())))
                     : extra.unionConservative(possible.possible(UnknownReason.WORLD_FACT));
-        }
-        for (Item item : rule.identityItems()) {
-            extra = extra.union(identityOutput(item, rule.inlineSource()));
         }
         for (Item item : rule.possibleItems()) {
             extra = extra.unionConservative(unknownSignatures(item, rule.inlineSource()));
@@ -553,14 +549,6 @@ final class LootProgramEvaluator {
             extra = new Vector(extra.events(), unknown, extra.children());
         }
         return extra;
-    }
-
-    private Vector identityOutput(Item item, @Nullable String source) {
-        var id = BuiltInRegistries.ITEM.getKey(item);
-        if (signaturePolicy.itemIds().contains(id)) return observeOutput(item, LootResultSignature.plain(id).toStoredKey(), null, source);
-        var exact = observe(Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE), item, null, null, source);
-        if (source != null && groups.contains(source)) exact = exact.with(Event.projection(Query.group(source)), Bounds.ONE);
-        return exact.unionConservative(unknownSignatures(item, source));
     }
 
     private Vector unknownSignatures(Item item, @Nullable String source) {
@@ -1060,7 +1048,7 @@ final class LootProgramEvaluator {
                     Vector vector = Vector.ZERO;
                     if (ticket.child() != null) vector = call(ticket.child(), applied);
                     for (ItemStack item : ticket.items()) {
-                        vector = vector.union(stack(item, applied, 0));
+                        vector = vector.union(stack(item, applied));
                     }
                     hits.add(vector, ticket.weight());
                     weight += ticket.weight();
@@ -1144,8 +1132,8 @@ final class LootProgramEvaluator {
         return table(call.table(), new TableUse(use.functions(), use.split() || call.split(), route, probes, path));
     }
 
-    private Vector stack(ItemStack stack, TableUse use, int index) {
-        return stack(stack, use, index, Map.of());
+    private Vector stack(ItemStack stack, TableUse use) {
+        return stack(stack, use, 0, Map.of());
     }
 
     @SuppressWarnings("deprecation")
@@ -1264,8 +1252,10 @@ final class LootProgramEvaluator {
             rememberItem(key, stack.getItem());
             values.put(new Event(key, null, false), unresolved);
             values.put(Event.projection(Query.signature(key, new Origin(source, group))), unresolved);
-            if (observing != null) {
-                unknown.forEach((component, reason) -> observing.component(Query.signature(key), component, reason));
+            var outputs = observing;
+            if (outputs != null) {
+                var query = Query.signature(key);
+                unknown.forEach((component, reason) -> outputs.component(query, component, reason));
             }
             var additional = signatureObservations.get(key);
             if (additional == null) continue;
@@ -1285,7 +1275,11 @@ final class LootProgramEvaluator {
     }
 
     private static UnknownReason uncertainty(Map<DataComponentType<?>, UnknownReason> unknown) {
-        return unknown.values().stream().reduce(UnknownReason::limitingCause).orElse(UnknownReason.UNSUPPORTED_EXECUTION);
+        UnknownReason limiting = null;
+        for (UnknownReason reason : unknown.values()) {
+            limiting = UnknownReason.limitingCause(limiting, reason);
+        }
+        return limiting == null ? UnknownReason.UNSUPPORTED_EXECUTION : limiting;
     }
 
     private record WeightedStack(ItemStack stack, double mass) {}
@@ -1347,19 +1341,19 @@ final class LootProgramEvaluator {
                     mergeCauses(targetCauses, other.targetCauses));
         }
 
-        Probability.Evidence item(String key, boolean all) { return evidence(new Event(key, null, false), all); }
-        Probability.Evidence child(ResourceLocation id, boolean all) {
-            return evidence(Event.forQuery(childQueries.getOrDefault(id, Query.entrance(id, null))), all);
+        Probability.Evidence item(String key, boolean specific) { return evidence(new Event(key, null, false), specific); }
+        Probability.Evidence child(ResourceLocation id, boolean specific) {
+            return evidence(Event.forQuery(childQueries.getOrDefault(id, Query.entrance(id, null))), specific);
         }
 
-        Probability.Evidence call(List<LootCallSite> path, boolean all) {
+        Probability.Evidence call(List<LootCallSite> path, boolean specific) {
             Query query = callQueries.get(path);
             return query == null ? new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION)
-                    : evidence(Event.forQuery(query), all);
+                    : evidence(Event.forQuery(query), specific);
         }
 
-        Probability.Evidence itemIdentity(ResourceLocation item, boolean all) {
-            return evidence(Event.forQuery(Query.identity(BuiltInRegistries.ITEM.get(item), null)), all);
+        Probability.Evidence itemIdentity(ResourceLocation item, boolean specific) {
+            return evidence(Event.forQuery(Query.identity(BuiltInRegistries.ITEM.get(item), null)), specific);
         }
 
         Set<LootObservation.Cause> causes(String signature) {
@@ -1390,20 +1384,26 @@ final class LootProgramEvaluator {
             }
             return Set.copyOf(result);
         }
-        Probability.Evidence group(String source, boolean all) { return evidence(Event.projection(Query.group(source)), all); }
+        Probability.Evidence group(String source, boolean specific) {
+            return evidence(Event.projection(Query.group(source)), specific);
+        }
         boolean possibleItem(String key) { return values.get(new Event(key, null, false)).upper() > 0; }
         boolean unlisted() { return values.items().upper() > 0; }
 
-        private Probability.Evidence evidence(Event event, boolean all) {
+        private Probability.Evidence evidence(Event event, boolean specific) {
             var actual = values.get(event);
-            var evidence = actual.evidence(all);
-            if (evidence instanceof Probability.Exact || evidence instanceof Probability.Interval
-                    || restored.isEmpty() || event.persistent()) {
+            var evidence = actual.evidence();
+            if (evidence instanceof Probability.Exact || restored.isEmpty() || event.persistent()) {
                 return evidence;
             }
 
-            Bounds reference = baseline.get(event);
-            var referenceEvidence = reference.evidence(all);
+            var reference = baseline.get(event);
+            var referenceEvidence = reference.evidence();
+            var actualRange = evidence instanceof Probability.Interval interval ? interval : null;
+            if (actualRange != null && (!specific || actualRange.reason() != UnknownReason.PLAYER_STATE
+                    || !(referenceEvidence instanceof Probability.Exact))) {
+                return evidence;
+            }
             double lower = referenceEvidence.lowerBound();
             double upper = referenceEvidence.upperBound();
             if (upper > 0 && (upper < LootProbabilityMath.clamp(actual.upper())
@@ -1414,7 +1414,7 @@ final class LootProgramEvaluator {
                 }).map(Map.Entry::getKey).toList();
                 if (!excluded.isEmpty()) {
                     var referenceReason = referenceEvidence instanceof Probability.Interval interval ? interval.reason() : null;
-                    return new Probability.Baseline(lower, upper, actual.evidenceReason(), referenceReason, excluded);
+                    return new Probability.Baseline(lower, upper, actual.evidenceReason(), referenceReason, excluded, actualRange);
                 }
             }
             return evidence;
@@ -1426,18 +1426,6 @@ final class LootProgramEvaluator {
                 Query query = event.query();
                 if (query != null && query.signature() != null && query.origin() != null && probability.lower() > 0) {
                     origins.computeIfAbsent(query.signature(), ignored -> new LinkedHashSet<>()).add(query.origin());
-                }
-            });
-            return origins;
-        }
-
-        Map<ResourceLocation, Set<Origin>> survivingItemOrigins() {
-            Map<ResourceLocation, Set<Origin>> origins = new LinkedHashMap<>();
-            values.events().forEach((event, probability) -> {
-                Query query = event.query();
-                if (query != null && query.identity() != null && query.origin() != null && probability.lower() > 0) {
-                    var id = BuiltInRegistries.ITEM.getKey(query.identity());
-                    origins.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(query.origin());
                 }
             });
             return origins;
@@ -1471,7 +1459,7 @@ final class LootProgramEvaluator {
         var events = Map.of(RAW, Bounds.ONE, NONEMPTY, Bounds.ONE, new Event(key, null, false), Bounds.ONE,
                 Event.projection(Query.signature(key, new Origin(source, group))), Bounds.ONE);
         var result = observe(events, item, key, source, group);
-        return group != null && groups.contains(group) ? result.with(Event.projection(Query.group(group)), Bounds.ONE) : result;
+        return group != null && groups.contains(group) ? result.withHit(Event.projection(Query.group(group))) : result;
     }
 
     private void rememberItem(String signature, Item item) {
@@ -1546,9 +1534,9 @@ final class LootProgramEvaluator {
         Bounds get(Event key) { return events.getOrDefault(key, key.persistent() ? children : items); }
         int size() { return events.size(); }
 
-        Vector with(Event event, Bounds value) {
+        Vector withHit(Event event) {
             Map<Event, Bounds> copy = new LinkedHashMap<>(events);
-            copy.put(event, value);
+            copy.put(event, Bounds.ONE);
             return new Vector(copy, items, children);
         }
 

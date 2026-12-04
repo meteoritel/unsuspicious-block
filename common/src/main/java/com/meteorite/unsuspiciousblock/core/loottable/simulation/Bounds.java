@@ -39,7 +39,7 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         return proof == other.proof ? proof : IntervalProof.ENVIRONMENT;
     }
 
-    Probability.Evidence evidence(boolean all) {
+    Probability.Evidence evidence() {
         double minimum = LootProbabilityMath.clamp(lower);
         if (lower == upper) return new Probability.Exact(minimum);
 
@@ -54,7 +54,9 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         return proof == IntervalProof.ENVIRONMENT ? UnknownReason.ENVIRONMENT_RANGE : reason;
     }
 
-    boolean needsReference() { return lower < upper && proof != IntervalProof.CONDITION; }
+    boolean needsReference() {
+        return lower < upper && (proof != IntervalProof.CONDITION || reason == UnknownReason.PLAYER_STATE);
+    }
 
     Bounds scale(double value) {
         return value == 0 ? ZERO : new Bounds(lower * value, upper * value, reason, proof);

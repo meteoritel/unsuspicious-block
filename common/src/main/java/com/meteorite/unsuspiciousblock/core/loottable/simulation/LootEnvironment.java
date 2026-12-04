@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import net.minecraft.advancements.critereon.LocationPredicate;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
@@ -86,12 +85,12 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
             for (var terminal : rule.partition().terminals()) {
                 if (terminal.unchanged() && !terminal.incomplete()
                         && terminal.tables().stream().allMatch(test -> test.passes(table))
-                        && terminal.parameters().stream().allMatch(test -> host.test(test, profile).chance() > 0)) {
+                        && terminal.parameters().stream().allMatch(test -> host.test(test).chance() > 0)) {
                     recordGroup.accept(combine(rule.conditions(), terminal.conditions()));
                 }
             }
             for (var path : rules.matchingPaths(rule, table)) {
-                if (path.parameters().stream().anyMatch(test -> host.test(test, profile).chance() == 0)) continue;
+                if (path.parameters().stream().anyMatch(test -> host.test(test).chance() == 0)) continue;
                 var combined = combine(rule.conditions(), path.conditions());
                 recordGroup.accept(combined);
                 for (var draw : path.weightedDraws()) {
@@ -139,10 +138,10 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         if (prior != null) {
             applyPrior(prior, domains);
         }
-        domains.keySet().removeIf(read -> !available(read, host, profile));
+        domains.keySet().removeIf(read -> !available(read, host));
         for (var test : allTests) {
             var read = test.read();
-            if (available(read, host, profile)) {
+            if (available(read, host)) {
                 domains.computeIfAbsent(read, key -> key.domain(sources));
             }
         }
@@ -386,10 +385,10 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         };
     }
 
-    private static boolean available(Read read, LootHost host, SimulationProfile profile) {
+    private static boolean available(Read read, LootHost host) {
         if (read.kind() == Kind.BIOME && !host.origin()) return false;
         return read.entity().isEmpty()
-                || host.test(new ParameterTest(read.entity().get().getParam(), true), profile).equals(LootProgram.Gate.ALWAYS);
+                || host.fact(read.entity().get().getParam()) == LootHost.Fact.PRESENT;
     }
 
     private static Set<ResourceLocation> subset(Set<ResourceLocation> domain, Set<ResourceLocation> match, boolean in) {

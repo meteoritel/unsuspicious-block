@@ -171,7 +171,7 @@ classDiagram
 
 真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录进度按表 ID 共享，场景页使用当前签发调用的宿主、路径与作用域。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
 
-NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。表匹配在已注册 ID 集合上收紧可达范围，复用匹配结果。集合读取、纯回调与浮点加权比较受解释预算约束，文本匹配另有扫描预算。对可证明物品身份的默认栈创建，记录物品 ID 并将组件物化留给真实掉落调用链。预算耗尽时保留已完成的路径，按已知守卫记录其余效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
+NeoForge 通用编译器核验实际定义类的模块来源和 Launcher 转换记录，从 `apply` 或 `doApply` 传播帧、别名和分支守卫。表匹配在已注册 ID 集合上收紧可达范围，复用匹配结果。集合读取、纯回调与浮点加权比较受解释预算约束，文本匹配另有扫描预算。已验证使用基础 `Item` 构造的默认栈以物品 ID 捕获，概率程序按注册物品创建默认栈，与其他产物共用签名匹配。预算耗尽时保留已完成的路径，按已知守卫记录其余效果。 [代码来源](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCode.java) · [操作编译](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootModifierCompiler.java)
 
 平台捕获模块向 `LootRuleSet` 提供有序规则。NeoForge 用生效实例的守卫、列表效果与具名子表调用生成路径，数据包声明在路径覆盖范围内补充候选、效果或条件说明。`LootHost` 绑定代表宿主的参数和角色。目录候选、调用位点和概率共享路径匹配，求值按活跃顺序读取每条修改器收到的列表。 [数据包格式](../../api/loot-rule-declarations.md) · [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [概率传播](../internals/loottable-mechanics.md#35-权重与有序修改器)
 
