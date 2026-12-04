@@ -12,12 +12,90 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 
-/** 目录代表场景提供的上下文参数，来源由实际宿主抽取入口决定。 */
-record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Actor actor) {
-    static final ConditionIdentity PLAYER_CONTEXT = new ConditionIdentity("host:player", true);
-    enum Actor { PLAYER, FISHING_HOOK, OTHER, UNRESOLVED }
+import java.util.Map;
 
-    static LootHost representative(ResourceLocation table, String type, LootContextParamSet parameters) {
+/** 当前物理调用的参数存在性及实体角色。预览只持有表声明作为类型提示。 */
+public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, Fact> facts,
+                       Actor actor, boolean bound) {
+    static final ConditionIdentity PLAYER_CONTEXT = new ConditionIdentity("host:player", true);
+
+    /** 参数存在性，用于区分已知缺省与尚未绑定的事实。 */
+    public enum Fact { PRESENT, ABSENT, UNBOUND }
+
+    /** 抽取上下文中的 THIS_ENTITY 角色。 */
+    public enum Actor { PLAYER, FISHING_HOOK, OTHER, UNRESOLVED }
+
+    public LootHost {
+        facts = Map.copyOf(facts);
+    }
+
+    private LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Actor actor) {
+        this(parameters, Map.of(LootContextParams.TOOL, tool ? Fact.PRESENT : Fact.ABSENT,
+                LootContextParams.ORIGIN, origin ? Fact.PRESENT : Fact.ABSENT), actor, true);
+    }
+
+    /** 刷扫或容器抽取使用 CHEST 参数。无玩家开启容器时，该实体参数可缺省。 */
+    public static LootHost chest(boolean brushing) {
+        return new LootHost(LootContextParamSets.CHEST, Map.of(
+                LootContextParams.THIS_ENTITY, brushing ? Fact.PRESENT : Fact.UNBOUND), Actor.PLAYER, true);
+    }
+
+    /** 游戏钓鱼入口传递鱼竿、原点及鱼钩。 */
+    public static LootHost fishing() {
+        return new LootHost(LootContextParamSets.FISHING, Map.of(
+                LootContextParams.THIS_ENTITY, Fact.PRESENT), Actor.FISHING_HOOK, true);
+    }
+
+    /** 淘洗使用 BLOCK 参数集，实际始终传递玩家且省略爆炸半径。 */
+    public static LootHost panning() {
+        return new LootHost(LootContextParamSets.BLOCK, Map.of(
+                LootContextParams.THIS_ENTITY, Fact.PRESENT,
+                LootContextParams.EXPLOSION_RADIUS, Fact.ABSENT,
+                LootContextParams.BLOCK_ENTITY, Fact.ABSENT), Actor.PLAYER, true);
+    }
+
+    /** 预览只读取表体，外部抽取参数保持未绑定。 */
+    public static LootHost preview(LootContextParamSet declared) {
+        return new LootHost(declared, Map.of(), Actor.UNRESOLVED, false);
+    }
+
+    /** 新建钓鱼上下文传递父级的实体，且调用本身要求鱼竿和原点已存在。 */
+    LootHost freshFishing() {
+        return new LootHost(LootContextParamSets.FISHING,
+                Map.of(LootContextParams.THIS_ENTITY, fact(LootContextParams.THIS_ENTITY)), actor, true);
+    }
+
+    /** 根据游戏调用处的绑定读取参数事实。 */
+    public Fact fact(LootContextParam<?> parameter) {
+        Fact captured = facts.get(parameter);
+        if (captured != null) return captured;
+        if (!bound) return Fact.UNBOUND;
+        if (parameters.getRequired().contains(parameter)) return Fact.PRESENT;
+        return parameters.isAllowed(parameter) ? Fact.UNBOUND : Fact.ABSENT;
+    }
+
+    /** 有效工具参数的存在性。 */
+    public Fact toolFact() {
+        return fact(LootContextParams.TOOL);
+    }
+
+    /** 抽取原点参数的存在性。 */
+    public Fact originFact() {
+        return fact(LootContextParams.ORIGIN);
+    }
+
+    /** 当前调用具有已确认存在的工具。 */
+    public boolean tool() {
+        return toolFact() == Fact.PRESENT;
+    }
+
+    /** 当前调用具有已确认存在的原点。 */
+    public boolean origin() {
+        return originFact() == Fact.PRESENT;
+    }
+
+    /** 读取表声明的代表场景，供静态目录说明使用。 */
+    public static LootHost representative(ResourceLocation table, String type, LootContextParamSet parameters) {
         String declared = LootParseUtil.normalizeType(type);
         if (parameters == LootContextParamSets.FISHING) return new LootHost(parameters, true, true, Actor.FISHING_HOOK);
         if (declared.equals("archaeology") || table.getPath().startsWith("archaeology/")) {
@@ -33,15 +111,16 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
     boolean mayHaveExplosionRadius() {
         // 淘洗的 LootParams 使用 BLOCK 参数集，抽取入口始终省略爆炸半径。
         return !(actor == Actor.PLAYER && parameters == LootContextParamSets.BLOCK)
-                && parameters.isAllowed(LootContextParams.EXPLOSION_RADIUS);
+                && fact(LootContextParams.EXPLOSION_RADIUS) != Fact.ABSENT;
     }
 
     boolean mayHaveAttacker() {
-        return parameters.isAllowed(LootContextParams.ATTACKING_ENTITY);
+        return fact(LootContextParams.ATTACKING_ENTITY) != Fact.ABSENT;
     }
 
     boolean controlsPlayer(LootModifierRule.ParameterTest test) {
         return actor == Actor.PLAYER && test.parameter() == LootContextParams.THIS_ENTITY
+                && fact(LootContextParams.THIS_ENTITY) == Fact.UNBOUND
                 && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class));
     }
 
@@ -68,13 +147,10 @@ record LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Ac
     }
 
     private boolean mightProvide(LootContextParam<?> parameter) {
-        if (parameter == LootContextParams.ORIGIN) return origin;
-        if (parameter == LootContextParams.TOOL) return tool;
-        if (parameter == LootContextParams.THIS_ENTITY) return actor != Actor.OTHER;
-        return parameters.isAllowed(parameter);
+        return fact(parameter) != Fact.ABSENT;
     }
 
     private boolean provides(LootContextParam<?> parameter) {
-        return parameter == LootContextParams.ORIGIN ? origin : parameters.getRequired().contains(parameter);
+        return fact(parameter) == Fact.PRESENT;
     }
 }

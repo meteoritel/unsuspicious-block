@@ -66,8 +66,7 @@ public record SimulationConstraintCatalog(
     }
 
     /** 根据编译分析与展开结果构建完整的模拟约束目录，包含子表入口幸运门槛与幸运敏感集合。 */
-    public static SimulationConstraintCatalog build(ResourceLocation tableId, String tableType,
-                                                    SimulationScenarioPlanner.ConditionPlan plan,
+    public static SimulationConstraintCatalog build(LootHost host, SimulationScenarioPlanner.ConditionPlan plan,
                                                     SimulationProfile baseProfile,
                                                     Map<ResourceLocation, String> subtreeTools,
                                                     boolean toolSelectionAllowed,
@@ -95,8 +94,7 @@ public record SimulationConstraintCatalog(
         return new SimulationConstraintCatalog(plan.controls(), plan.budgetExhausted(),
                 tools, toolSelectionAllowed, enchantmentMaxLevels,
                 childEntryLuckGates, luckAffectedChildren, baseProfile, contextPrior,
-                ScenarioWorldConstraints.capture(plan.controls(), contextPrior, sources,
-                        LootHost.representative(tableId, tableType, sources.table(tableId).getParamSet())));
+                ScenarioWorldConstraints.capture(plan.controls(), contextPrior, sources, host));
     }
 
     /**

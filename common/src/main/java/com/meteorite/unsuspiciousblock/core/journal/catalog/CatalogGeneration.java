@@ -1,7 +1,28 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Mode;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.server.level.ServerLevel;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
@@ -29,6 +50,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Objects;
+import java.util.function.Predicate;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -50,6 +73,9 @@ public final class CatalogGeneration {
     private final Map<ResourceLocation, TableDefinition> staticTables;
     private final Map<ResourceLocation, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
     private final String token;
+    private final CatalogInvocationIndex invocations;
+    private final @Nullable InvocationResources invocationResources;
+    private final Map<LootInvocationAddress, BoundInvocation> invocationBindings = new HashMap<>();
     /**
      * 已填充概率的模拟结果，随模拟完成渐进增长。
      */
@@ -67,7 +93,7 @@ public final class CatalogGeneration {
     private long overlayRevision;
     private CatalogReadSnapshot readSnapshot;
 
-    public CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
+    CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
                              Map<ResourceLocation, SimulationConstraintCatalog> constraintCatalogs,
                              Map<ResourceLocation, ExpandedTable> expansions,
@@ -75,7 +101,8 @@ public final class CatalogGeneration {
                              @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
                              List<String> signatureExclusions, Set<ResourceLocation> itemIdentities,
-                             Map<ResourceLocation, Set<ResourceLocation>> foldedItems) {
+                             Map<ResourceLocation, Set<ResourceLocation>> foldedItems,
+                             @Nullable InvocationResources invocationResources) {
         this.runtimeRegistries = runtimeRegistries;
         this.registries = registries;
         this.expansions = Map.copyOf(expansions);
@@ -90,6 +117,9 @@ public final class CatalogGeneration {
         this.staticTables = Map.copyOf(staticTables);
         this.constraintCatalogs = Map.copyOf(constraintCatalogs);
         this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
+        this.invocationResources = invocationResources;
+        this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
+                invocationResources == null ? Map.of() : invocationResources.analysis().entries(), token);
         this.staticTables.forEach((id, table) -> {
             if (this.constraintCatalogs.containsKey(id)) this.branches.put(id,
                     ScenarioBranchCatalog.plan(table, this.expansions.get(id), this.sourceNames));
@@ -102,7 +132,7 @@ public final class CatalogGeneration {
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
                 CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(), Map.of(),
-                RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), Map.of());
+                RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), Map.of(), null);
     }
 
     boolean matchesResources(MinecraftServer server) {
@@ -135,6 +165,102 @@ public final class CatalogGeneration {
      */
     public @Nullable ScenarioBranchCatalog.Plan branches(ResourceLocation id) {
         return branches.get(id);
+    }
+
+    /** 签发当前玩家可读的目录入口和搜索预览。 */
+    public @Nullable Entries entries(ResourceLocation table, Predicate<ResourceLocation> visible) {
+        return invocations.entries(table, visible);
+    }
+
+    /** 仅重签仍可从当前入口抵达且沿途可读的地址。 */
+    public @Nullable LootInvocationRef rebind(LootInvocationAddress address, Predicate<ResourceLocation> visible) {
+        return invocations.rebind(address, visible);
+    }
+
+    /** 读取经过当代令牌和可见性校验的场景描述。 */
+    public @Nullable Descriptor describe(LootInvocationRef ref, Predicate<ResourceLocation> visible) {
+        BoundInvocation bound = resolve(ref, visible);
+        if (bound == null) return null;
+        return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()),
+                bound.branches().branches(), invocations.children(ref.address(), visible));
+    }
+
+    /** 校验同代签发地址并绑定主线程后续使用的场景约束。 */
+    public @Nullable BoundInvocation resolve(LootInvocationRef ref, Predicate<ResourceLocation> visible) {
+        if (!invocations.accepts(ref, visible)) return null;
+        return invocationBindings.computeIfAbsent(ref.address(), address -> bindInvocation(ref));
+    }
+
+    /** 交给模拟作业的完整子调用组，玩家发布时再按可见性筛选。 */
+    public List<ChildGroup> callGroups(LootInvocationAddress address) {
+        return invocations.children(address, ignored -> true);
+    }
+
+    private BoundInvocation bindInvocation(LootInvocationRef ref) {
+        var resources = Objects.requireNonNull(invocationResources);
+        var address = ref.address();
+        var tableId = address.tableId();
+        var sources = session.sourceSnapshot();
+        var entry = invocations.entry(address.entryId());
+        boolean established = address.kind() == Kind.ENTRY;
+        LootHost rootHost = established ? entry.host() : LootHost.preview(sources.table(address.rootTable()).getParamSet());
+        ResourceLocation defaultTool = established ? entry.tool() : resources.defaultTools().get(address.rootTable());
+        var rules = resources.analysis().rules();
+        var context = LootInvocationPlan.bind(address, rootHost, rules, Services.PLATFORM.initialLootQueryId());
+        boolean full = address.mode() == Mode.FULL;
+        var expansion = expansions.get(tableId);
+        Set<ResourceLocation> children = invocations.children(tableId, address.mode());
+        var entrances = (full ? expansion.entrances() : expansion.nativeEntrances()).stream()
+                .filter(entrance -> children.contains(entrance.id())).toList();
+        var planning = full ? expansion.planning() : rawPlanningTable(expansion.nativeTable(), entrances, children);
+        var prior = established ? sources.contextPrior(address.rootTable()) : null;
+        var constraint = ArchaeologyJournalServerCatalog.buildConstraintCatalog(resources.analysis(), session,
+                planning, entrances, resources.level(), defaultTool, context.host(), prior, full);
+        String branchScope = Integer.toUnsignedString(invocationBindings.size(), Character.MAX_RADIX) + ".";
+        var branchPlan = ScenarioBranchCatalog.plan(planning, full ? expansion : null, sourceNames, branchScope);
+        var modifiers = full ? rules.forTable(tableId) : List.<LootModifierRule>of();
+        return new BoundInvocation(ref, constraint, planning, branchPlan, context, modifiers, registries);
+    }
+
+    private static TableDefinition rawPlanningTable(TableDefinition table, List<ChildEntrance> entrances,
+                                                    Set<ResourceLocation> children) {
+        var childConditions = new LinkedHashMap<ResourceLocation, List<List<LootConditionInfo>>>();
+        for (var entrance : entrances) {
+            childConditions.computeIfAbsent(entrance.id(), ignored -> new ArrayList<>()).add(entrance.conditions());
+        }
+        var probabilities = children.stream().map(child -> new ChildTableProbability(child,
+                Probability.unknown(UnknownReason.NOT_SIMULATED),
+                CatalogProjection.commonConditions(childConditions.getOrDefault(child, List.of())), List.of())).toList();
+        return new TableDefinition(table.id(), table.displayName(), table.type(), table.items(), table.evaluationStatus(),
+                List.copyOf(children), probabilities, table.projectionCoverage(), false,
+                CatalogProjection.sourceGroups(table.items()), new ModifierNotice.Summary(List.of(), 0));
+    }
+
+    /** 同一已签发调用的约束、规划视图和分支都使用已绑定的宿主上下文。 */
+    public record BoundInvocation(LootInvocationRef ref, SimulationConstraintCatalog constraints,
+                                  TableDefinition planningTable, ScenarioBranchCatalog.Plan branches,
+                                  LootInvocationPlan.Context context, List<LootModifierRule> modifiers,
+                                  RegistryAccess registries) {
+        public BoundInvocation {
+            modifiers = List.copyOf(modifiers);
+        }
+
+        /** 从已规范化的输入构建当前物理调用的冻结前计划。 */
+        public LootInvocationPlan plan(SimulationInput input) {
+            var world = constraints.worldSelection(input);
+            var profile = input.params().applyTo(constraints.baseProfile(), registries);
+            var scenario = SimulationScenarioPlanner.buildScenario(input, constraints.conditions(), planningTable, profile, world);
+            var active = modifiers.stream().filter(rule -> !input.disabledMods().contains(rule.id().getNamespace())).toList();
+            return new LootInvocationPlan(ref.address(), input, scenario, context.host(), world, context.queryId(),
+                    active, context.scope());
+        }
+    }
+
+    record InvocationResources(ArchaeologyJournalServerCatalog.ResourceAnalysis analysis, ServerLevel level,
+                               Map<ResourceLocation, ResourceLocation> defaultTools) {
+        InvocationResources {
+            defaultTools = Map.copyOf(defaultTools);
+        }
     }
 
     public long generation() {
