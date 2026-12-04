@@ -7,20 +7,19 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootTableContextPrior;
+import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.FileToIdConverter;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.packs.resources.Resource;
-import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.storage.loot.LootPool;
@@ -48,9 +47,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -60,9 +59,6 @@ import org.jetbrains.annotations.Nullable;
 public final class LootTableSourceSnapshot {
     private static final int MAX_ENTRY_DEPTH = 48;
     private static final int TABLE_TO_ENTRY_DEPTH = 2;
-    private static final FileToIdConverter LOOT_TABLES = FileToIdConverter.json("loot_table");
-
-    private final Map<ResourceLocation, Resource> resources;
     private final Set<ResourceLocation> ids;
     private final ReloadableServerRegistries.Holder registries;
     private final DynamicOps<JsonElement> ops;
@@ -79,12 +75,11 @@ public final class LootTableSourceSnapshot {
     private final Map<LootItemFunction, Object> functionMetadata =
             Collections.synchronizedMap(new IdentityHashMap<>());
 
-    private LootTableSourceSnapshot(Map<ResourceLocation, Resource> resources, Set<ResourceLocation> ids,
+    private LootTableSourceSnapshot(Set<ResourceLocation> ids,
                                     ReloadableServerRegistries.Holder registries,
                                     Map<ResourceLocation, LootTableContextPrior> contextPriors,
                                     Set<ResourceLocation> dimensions, Set<ResourceLocation> biomes,
                                     Map<TagKey<Item>, List<Holder<Item>>> itemTags) {
-        this.resources = resources;
         this.ids = ids;
         this.registries = registries;
         this.ops = RegistryOps.create(JsonOps.INSTANCE, registries.get());
@@ -97,27 +92,20 @@ public final class LootTableSourceSnapshot {
 
     /** 使用已注册的生效表，包括由 Loader 或扩展模组生成的表。 */
     public static LootTableSourceSnapshot capture(MinecraftServer server) {
-        ResourceManager resourceManager = server.getResourceManager();
         var registries = server.reloadableRegistries();
         Set<ResourceLocation> registeredIds = Set.copyOf(registries.getKeys(Registries.LOOT_TABLE));
-        Map<ResourceLocation, Resource> resources = new LinkedHashMap<>();
-        LOOT_TABLES.listMatchingResources(resourceManager).forEach((file, resource) -> {
-            ResourceLocation id = LOOT_TABLES.fileToId(file);
-            if (registeredIds.contains(id)) {
-                resources.put(id, resource);
-            }
-        });
-        return new LootTableSourceSnapshot(Collections.unmodifiableMap(resources), registeredIds, registries,
+        return new LootTableSourceSnapshot(registeredIds, registries,
                 LootTableContextPrior.load(server, registeredIds),
                 server.levelKeys().stream().map(ResourceKey::location).collect(Collectors.toUnmodifiableSet()),
                 Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet()),
-                BuiltInRegistries.ITEM.getTags().map(pair -> pair.getSecond())
-                        .collect(Collectors.toUnmodifiableMap(tag -> tag.key(), tag -> tag.contents)));
+                BuiltInRegistries.ITEM.getTags().map(Pair::getSecond)
+                        .collect(Collectors.toUnmodifiableMap(HolderSet.Named::key, tag -> tag.contents)));
     }
 
     /** 空目录使用的生效规则快照。 */
     public static LootTableSourceSnapshot empty() {
-        return new LootTableSourceSnapshot(Map.of(), Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY), Map.of(), Set.of(), Set.of(), Map.of());
+        return new LootTableSourceSnapshot(Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY),
+                Map.of(), Set.of(), Set.of(), Map.of());
     }
 
     /** 返回可供静态分析的表 ID，包含合法空表。 */
@@ -310,7 +298,7 @@ public final class LootTableSourceSnapshot {
         private boolean known() {
             return switch (kind) {
                 case OPAQUE, DYNAMIC, DEPTH_LIMIT -> false;
-                case INLINE_TABLE -> inline.known();
+                case INLINE_TABLE -> Objects.requireNonNull(inline).known();
                 case GROUP, SEQUENCE, ALTERNATIVES -> children.stream().allMatch(EntryShape::known);
                 default -> true;
             };
@@ -322,7 +310,7 @@ public final class LootTableSourceSnapshot {
         }
     }
 
-    /** 将生效原文与来源数据包的摘要纳入调用方的内容指纹。 */
+    /** 将生效表的规范编码纳入调用方的内容指纹。 */
     public void updateSourceDigest(ResourceLocation tableId, MessageDigest digest) {
         digest.update(source(tableId).digest());
     }
@@ -337,7 +325,6 @@ public final class LootTableSourceSnapshot {
     }
 
     private Source readSource(ResourceLocation tableId) {
-        Resource resource = this.resources.get(tableId);
         TableShape shape = shape(tableId);
         LootTable table = shape.table();
         JsonElement effective = null;
@@ -348,7 +335,6 @@ public final class LootTableSourceSnapshot {
                     "{}Runtime loot table {} has a partial source encoding: {}", Constants.LOG_TAG, tableId, error.message()));
         }
         MessageDigest digest = newDigest();
-        if (resource != null) updateDigest(digest, resource.sourcePackId());
         boolean partial = effective == null;
         if (partial) {
             JsonObject projection = new JsonObject();

@@ -2,14 +2,13 @@ package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
@@ -20,7 +19,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.enchantment.Enchantment;
-import org.jetbrains.annotations.Nullable;
 
 import java.security.MessageDigest;
 import java.util.Comparator;
@@ -36,7 +34,7 @@ import static com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSou
 
 /** 为当代目录签发可跨重启复用的表内容身份，并隔离无法完整指纹化的表。 */
 public final class LootMeasurementIdentity {
-    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v60";
+    private static final String SIMULATION_CACHE_VERSION = "loot-analysis-v61";
 
     private final LootTableSourceSnapshot sources;
     private final LootTableReferenceGraph graph;
@@ -46,15 +44,13 @@ public final class LootMeasurementIdentity {
     private final LootMeasurementDependencies dependencies;
     private final byte[] shared;
     private final Map<ResourceLocation, CompiledLootTable> compiledTables;
-    private final Map<ResourceLocation, TableDefinition> nativeTables;
     private final Map<ResourceLocation, NodeDigest> nodes = new HashMap<>();
 
     /** 捕获此轮目录签发所需的生效依赖，供表之间复用摘要。 */
     public LootMeasurementIdentity(MinecraftServer server, LootTableSourceSnapshot sources,
                                    LootTableReferenceGraph graph, LootRuleSet rules, String resourceScope,
                                    List<String> signatureExclusions, Set<ResourceLocation> itemIdentities,
-                                   Map<ResourceLocation, CompiledLootTable> compiledTables,
-                                   Map<ResourceLocation, TableDefinition> nativeTables) {
+                                   Map<ResourceLocation, CompiledLootTable> compiledTables) {
         this.sources = sources;
         this.graph = graph;
         this.rules = rules;
@@ -62,7 +58,6 @@ public final class LootMeasurementIdentity {
         this.resourceScope = resourceScope;
         this.dependencies = new LootMeasurementDependencies(server.overworld());
         this.compiledTables = compiledTables;
-        this.nativeTables = nativeTables;
         MessageDigest digest = LootTableSourceSnapshot.newDigest();
         updateDigest(digest, SIMULATION_CACHE_VERSION);
         updateDigest(digest, sources.environmentFingerprint());
@@ -74,8 +69,7 @@ public final class LootMeasurementIdentity {
 
     /** 绑定一张已签发的表及其基准，未解析依赖由当前资源代次隔离。 */
     public LootProbabilityData.Table bind(TableDefinition table, CatalogTopology.View topology,
-                                          SimulationConstraintCatalog constraint, List<DeclaredLootInjection> declarations,
-                                          List<InjectionEdge> injections) {
+                                          SimulationConstraintCatalog constraint, List<InjectionEdge> injections) {
         ResourceLocation id = table.id();
         MessageDigest digest = LootTableSourceSnapshot.newDigest();
         digest.update(shared);
@@ -84,26 +78,25 @@ public final class LootMeasurementIdentity {
 
         Set<String> unresolved = new LinkedHashSet<>();
         Set<String> conditionDigests = new TreeSet<>();
-        var ruleFingerprints = rules.fingerprint(id,
-                condition -> conditionDigests.add(dependencies.conditionFingerprint(condition, unresolved)));
+        var ruleFingerprints = rules.fingerprint(id, condition -> {
+            if (rules.configurationChance(condition) == null) {
+                conditionDigests.add(dependencies.conditionFingerprint(condition, unresolved));
+            }
+        });
         conditionDigests.forEach(hash -> updateDigest(digest, hash));
         ruleFingerprints.forEach(rule -> updateDigest(digest, rule));
         var baseline = constraint.baselineInput();
-        updateDigest(digest, baseline.params().toolId().toString());
-        topology.children().forEach(child -> updateDigest(digest, "child:" + child));
+        topology.children().stream().sorted().forEach(child -> updateDigest(digest, "child:" + child));
         topology.folded().stream().sorted().forEach(child -> updateDigest(digest, "folded:" + child));
         table.sourceGroups().keySet().stream().sorted().forEach(group -> updateDigest(digest, "group:" + group));
+        updateObservedItems(digest, table);
         updateEnchantmentDigest(digest, registries, SimulationConstraintCatalog.referencedEnchantments(null, injections));
 
-        for (ResourceLocation node : graph.programDependencies(id)) {
+        for (ResourceLocation node : graph.programDependencies(id).stream().sorted().toList()) {
             NodeDigest dependency = nodes.computeIfAbsent(node, this::nodeDigest);
             digest.update(dependency.hash());
             unresolved.addAll(dependency.unresolved());
         }
-        declarations.stream().map(rule -> rule.signature().toStoredKey() + "|" + rule.source()
-                        + "|" + rule.mode() + "|" + rule.chance() + "|" + rule.unresolved() + "|"
-                        + rule.conditions().stream().map(ConditionIdentity::fingerprint).sorted().toList())
-                .distinct().sorted().forEach(rule -> updateDigest(digest, rule));
         if (!unresolved.isEmpty()) {
             updateDigest(digest, resourceScope);
             Constants.LOG.debug(Constants.LOG_TAG + "Loot probability cache scoped to current resources: table={} dependencies={}",
@@ -127,7 +120,6 @@ public final class LootMeasurementIdentity {
             updateDigest(digest, edge.target().toString());
             updateDigest(digest, edge.position());
         }
-        updateCompiledProductDigest(digest, nativeTables.get(id));
         if (compiled != null) {
             compiled.referencedTools().keySet().stream().sorted()
                     .forEach(tool -> updateDigest(digest, tool.toString()));
@@ -189,20 +181,10 @@ public final class LootMeasurementIdentity {
         }
     }
 
-    // 展开的物品签名使标签成员变动能改变表内容哈希。
-    private static void updateCompiledProductDigest(MessageDigest digest, @Nullable TableDefinition table) {
-        if (table == null) {
-            updateDigest(digest, "no_compiled_product");
-            return;
-        }
-        List<ItemDefinition> items = table.items().stream()
-                .sorted(Comparator.comparing(item -> item.signature().toStoredKey()))
-                .toList();
-        updateDigest(digest, Integer.toString(items.size()));
-        for (ItemDefinition item : items) {
-            updateDigest(digest, item.signature().toStoredKey());
-            updateDigest(digest, item.id().toString());
-        }
+    // 测量按当前表的签名归属产物，与候选条目的展示来源和顺序无关。
+    private static void updateObservedItems(MessageDigest digest, TableDefinition table) {
+        table.items().stream().map(ItemDefinition::signature).map(LootResultSignature::toStoredKey)
+                .distinct().sorted().forEach(key -> updateDigest(digest, "item:" + key));
     }
 
 }

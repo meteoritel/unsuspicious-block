@@ -55,13 +55,6 @@ public final class ArchaeologyJournalCatalog {
     static LoadResult load(long generation, ResourceAnalysis resources, HolderLookup.Provider registries,
                            LootFunctionPreviewContext previewContext, LootTrackingRules rules,
                            LootSignaturePolicy signatureExclusions) {
-        return load(generation, resources, registries, previewContext, rules, signatureExclusions, ProjectionBudget.DEFAULT);
-    }
-
-    /** 允许调用方使用同一构建入口并指定确定性工作额度。 */
-    static LoadResult load(long generation, ResourceAnalysis resources, HolderLookup.Provider registries,
-                           LootFunctionPreviewContext previewContext, LootTrackingRules rules,
-                           LootSignaturePolicy signatureExclusions, ProjectionBudget.Limits limits) {
         LootTableReferenceGraph referenceGraph = resources.graph();
         LootTableSourceSnapshot sourceSnapshot = resources.sources();
         Set<ResourceLocation> trackedRoots = new LinkedHashSet<>();
@@ -101,7 +94,7 @@ public final class ArchaeologyJournalCatalog {
         long projectionStart = System.nanoTime();
         LinkedHashMap<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
         Map<ResourceLocation, Set<ResourceLocation>> foldedItems = new LinkedHashMap<>();
-        var generationBudget = new ProjectionBudget(limits);
+        var generationBudget = new ProjectionBudget(ProjectionBudget.DEFAULT);
         Map<ResourceLocation, ProjectionBudget.Table> budgets = new LinkedHashMap<>();
         Map<ResourceLocation, List<StaticTableProjection.ChildEntrance>> entrances = new LinkedHashMap<>();
         for (ResourceLocation tableId : orderedTables) {
@@ -152,8 +145,7 @@ public final class ArchaeologyJournalCatalog {
         CatalogStructure structure = new CatalogStructure(categories.definitions(), rootCategories);
         LootTableAnalysisSession session = new LootTableAnalysisSession(generation, sourceSnapshot,
                 referenceGraph, compiledTables, batch.failures());
-        return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(tables),
-                Map.copyOf(defaultTools), expansions,
+        return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(defaultTools), expansions,
                 Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents, Map.copyOf(foldedItems));
     }
 
@@ -204,7 +196,6 @@ public final class ArchaeologyJournalCatalog {
     /** 正式目录与规则预览共用的静态候选、分类与引用关系。 */
     public record LoadResult(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
-                             Map<ResourceLocation, TableDefinition> nativeTables,
                              Map<ResourceLocation, ResourceLocation> defaultTools,
                              Map<ResourceLocation, ExpandedTable> expansions,
                              Map<ResourceLocation, List<DeclaredLootInjection>> declarations,

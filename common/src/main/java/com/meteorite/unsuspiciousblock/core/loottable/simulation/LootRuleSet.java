@@ -66,7 +66,6 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -241,14 +240,7 @@ public final class LootRuleSet {
                     : ruleFingerprint(rule, table);
             scope.dependencies().forEach(dependencies);
             String paths = fingerprintPaths(rule, matches, dependencies, weighted);
-            var candidates = new ArrayList<String>();
-            for (var candidate : rule.candidates()) {
-                if (!candidate.tables().contains(table)) continue;
-                candidate.conditions().forEach(dependencies);
-                candidates.add(candidate.items() + "|" + candidate.countsForCompletion() + "|"
-                        + conditionKeys(candidate.conditions()));
-            }
-            result.add(scope.value() + "|" + paths + "|" + candidates);
+            result.add(scope.value() + "|" + paths);
         }
         return result;
     }
@@ -352,8 +344,11 @@ public final class LootRuleSet {
         var tests = path.tests().stream().map(LootRuleSet::inputTestKey).toList();
         var parameters = path.parameters().stream().map(LootRuleSet::parameterTestKey).toList();
         var removed = path.removedItem() == null ? "" : BuiltInRegistries.ITEM.getKey(path.removedItem());
-        var notes = path.notes().conditions().stream().map(info -> ConditionIdentity.fingerprint(info)
-                + "|" + new TreeMap<>(info.metadata())).toList();
+        var assumptions = path.notes().conditions().stream()
+                .filter(info -> info.semantics() instanceof ConditionSemantics.Controlled)
+                .map(info -> (info.identity().semantic() ? info.identity().key() : "opaque")
+                        + "|" + EquipmentRequirement.from(info))
+                .toList();
         var weighted = new ArrayList<List<Object>>();
         for (var draw : path.weightedDraws()) {
             var choices = new ArrayList<String>();
@@ -373,12 +368,14 @@ public final class LootRuleSet {
                 + items + "|" + path.indexedDraws() + "|" + path.identityItems().stream().sorted().toList() + "|"
                 + path.possibleItems().stream().sorted().toList() + "|"
                 + (normalized ? gates.stream().sorted().toList() : gates) + "|" + config + "|" + tests
-                + "|" + parameters + "|" + removed + "|" + path.notes().countsForCompletion() + "|" + notes + "|" + weighted;
+                + "|" + parameters + "|" + removed + "|" + assumptions + "|" + weighted;
         return new Fingerprint(value, List.copyOf(dependencies));
     }
 
     private List<String> conditionKeys(List<LootItemCondition> conditions) {
         return conditions.stream().map(condition -> {
+            Double configuredChance = configurationChance(condition);
+            if (configuredChance != null) return "chance:" + Double.toHexString(configuredChance);
             var identity = sources.conditionIdentity(condition);
             return identity.semantic() ? identity.key() : "opaque:" + BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         }).toList();
@@ -452,7 +449,7 @@ public final class LootRuleSet {
                     if (chance != null) values.add(Double.toHexString(chance));
                     if (LootConditionHandlers.get(BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType())) == null) {
                         var description = descriptions.describe(condition, ops);
-                        if (description != null) values.add(description.description() + "|" + description.semantics());
+                        if (description != null) values.add(description.semantics().toString());
                     }
                 }
             }

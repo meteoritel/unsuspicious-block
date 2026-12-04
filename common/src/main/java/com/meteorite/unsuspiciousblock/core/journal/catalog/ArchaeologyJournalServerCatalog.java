@@ -299,11 +299,10 @@ public final class ArchaeologyJournalServerCatalog {
         }
         var identities = new LootMeasurementIdentity(server, resources.sources(), resources.graph(), resources.rules(),
                 resources.reloadSalt(), config.settings().signatureExclusions(), signatureExclusions.itemIds(),
-                loadResult.session().compiledTables(), loadResult.nativeTables());
+                loadResult.session().compiledTables());
         Map<ResourceLocation, LootProbabilityData.Table> cacheTables = new LinkedHashMap<>();
         constraintCatalogs.forEach((id, constraint) -> cacheTables.put(id, identities.bind(staticTables.get(id),
-                loadResult.topology().view(id), constraint, loadResult.declarations().getOrDefault(id, List.of()),
-                resources.injectionsBySource().getOrDefault(id, List.of()))));
+                loadResult.topology().view(id), constraint, resources.injectionsBySource().getOrDefault(id, List.of()))));
         CatalogGeneration catalogGeneration = new CatalogGeneration(
                 loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables, cacheTables, constraintCatalogs,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),

@@ -52,13 +52,6 @@ public record ConditionIdentity(String key, boolean semantic) implements Compara
         return compared != 0 ? compared : Boolean.compare(semantic, other.semantic);
     }
 
-    /** 合成条件由逻辑形态及子条件决定，语义键与展示出处的生命周期独立。 */
-    public static String fingerprint(LootConditionInfo condition) {
-        if (isStable(condition)) return of(condition).key();
-        return condition.conditionType() + "|" + condition.kind() + "|" + condition.probability()
-                + "|" + condition.logicChildren().stream().map(ConditionIdentity::fingerprint).toList();
-    }
-
     /** 按键规范化对象，保留数组中有语义的执行顺序。 */
     public static JsonElement canonicalJson(JsonElement value) {
         if (value.isJsonObject()) {
