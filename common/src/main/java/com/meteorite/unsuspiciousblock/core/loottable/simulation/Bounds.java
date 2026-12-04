@@ -44,19 +44,10 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         if (lower == upper) return new Probability.Exact(minimum);
 
         double maximum = LootProbabilityMath.clamp(upper);
-        if (minimum < maximum && (minimum > 0 || maximum < 1) && allowsInterval(all)) {
+        if (minimum < maximum && (minimum > 0 || maximum < 1)) {
             return new Probability.Interval(minimum, maximum, evidenceReason());
         }
         return Probability.unknown(evidenceReason());
-    }
-
-    private boolean allowsInterval(boolean all) {
-        return switch (proof) {
-            case CONDITION, ENVIRONMENT -> true;
-            case REMOVAL -> all;
-            case NONE -> reason == UnknownReason.WORLD_FACT || reason == UnknownReason.BOUNDED_TRIGGER
-                    || reason == UnknownReason.UNSUPPORTED_EXECUTION || reason == UnknownReason.BUDGET_EXHAUSTED;
-        };
     }
 
     UnknownReason evidenceReason() {

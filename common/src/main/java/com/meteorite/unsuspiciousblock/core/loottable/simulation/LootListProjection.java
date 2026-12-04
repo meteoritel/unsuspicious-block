@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -19,7 +20,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 
-/** 通过集合并集求出列表观测的联合概率，复用子表和加权池的边际求值。 */
+/** 把有序列表操作需要的联合事件归约到原始表上的并集观测。 */
 final class LootListProjection {
     private static final int MAX_QUERIES = 4096;
     private static final int MAX_TRANSFERS = 65536;
@@ -48,8 +49,8 @@ final class LootListProjection {
                     selection.require(null, before);
                     for (Query query : suffix) {
                         selection.require(query, before);
-                        if (effect.removedItem() != null) selection.require(query.without(effect.removedItem()), before);
-                        if (replaces(effect)) selection.require(query.persistent(), before);
+                        var surviving = survives(effect, query);
+                        selection.require(surviving, before);
                     }
                     transfers += (long) (suffix.size() + 1) * selection.terms().size();
                     if (transfers > MAX_TRANSFERS || before.size() > MAX_QUERIES) throw new LimitExceeded();
@@ -111,8 +112,87 @@ final class LootListProjection {
         }
         if (retained.size() == program.modifiers().size())
             return new Sampling(program, true, false, Set.of(), Set.of());
-        return new Sampling(new LootProgram(program.root(), List.copyOf(retained.reversed())), false, openItems,
+        return new Sampling(new LootProgram(program.root(), List.copyOf(retained.reversed()), program.splitRoot()), false, openItems,
                 Set.copyOf(affectedItems), Set.copyOf(affectedGroups));
+    }
+
+    /** 入口历史在调用的位置结束，之后的列表规则不参与该观测。 */
+    static LootProgram replayCalls(LootProgram program, Set<List<LootCallSite>> paths) {
+        int lastStage = -1;
+        for (int index = 0; index < program.modifiers().size(); index++) {
+            for (var effect : program.modifiers().get(index).paths()) {
+                for (var draw : effect.draws()) {
+                    if (paths.stream().anyMatch(path -> draw.site().equals(path.getFirst()))) lastStage = index;
+                }
+            }
+        }
+        if (lastStage == -1) return new LootProgram(historyTable(program.root(), paths), List.of(), false);
+
+        var retained = new ArrayList<LootProgram.Modifier>();
+        var observedItems = new LinkedHashSet<Item>();
+        boolean observesAny = false;
+        for (int index = lastStage; index >= 0; index--) {
+            var modifier = program.modifiers().get(index);
+            boolean invokesTarget = modifier.paths().stream().flatMap(effect -> effect.draws().stream())
+                    .anyMatch(draw -> paths.stream().anyMatch(path -> draw.site().equals(path.getFirst())));
+            boolean changesList = observesAny || !observedItems.isEmpty()
+                    && (!skippableAppend(modifier) || touches(modifier, observedItems));
+            if (!invokesTarget && !changesList) continue;
+            retained.add(modifier);
+            if (overwrites(modifier)) {
+                observedItems.clear();
+                observesAny = false;
+            }
+            for (var effect : modifier.paths()) {
+                for (var test : effect.tests()) {
+                    if (test.item() == null) observesAny = true;
+                    else observedItems.add(test.item());
+                }
+            }
+        }
+        boolean readsNativeList = observesAny || !observedItems.isEmpty();
+        var root = readsNativeList ? program.root() : historyTable(program.root(), paths);
+        return new LootProgram(root, List.copyOf(retained.reversed()), readsNativeList && program.splitRoot());
+    }
+
+    private static LootProgram.Table historyTable(LootProgram.Table table, Set<List<LootCallSite>> paths) {
+        var pools = new ArrayList<LootProgram.Pool>();
+        for (var pool : table.pools()) {
+            var entries = pool.entries().stream().map(entry -> historyEntry(entry, paths)).toList();
+            if (entries.stream().noneMatch(LootListProjection::invokesHistory)) continue;
+            pools.add(new LootProgram.Pool(pool.gate(), pool.rolls(), entries, List.of(), pool.opaque()));
+        }
+        return new LootProgram.Table(List.copyOf(pools), List.of(), table.address());
+    }
+
+    private static LootProgram.Entry historyEntry(LootProgram.Entry entry, Set<List<LootCallSite>> paths) {
+        var entries = entry.children().stream().map(child -> historyEntry(child, paths)).toList();
+        var tickets = entry.tickets().stream().map(ticket -> new LootProgram.Ticket(ticket.weight(), List.of(),
+                historyCall(ticket.child(), paths), List.of())).toList();
+        return new LootProgram.Entry(entry.gate(), entry.mode(), entries, tickets);
+    }
+
+    private static @Nullable LootProgram.Call historyCall(@Nullable LootProgram.Call call, Set<List<LootCallSite>> paths) {
+        if (call == null) return null;
+        var site = call.site();
+        var remaining = new LinkedHashSet<List<LootCallSite>>();
+        if (site == null) {
+            remaining.addAll(paths);
+        } else {
+            for (var path : paths) {
+                if (!site.equals(path.getFirst())) continue;
+                if (path.size() == 1) return call;
+                remaining.add(path.subList(1, path.size()));
+            }
+        }
+        if (remaining.isEmpty()) return null;
+        var table = historyTable(call.table(), remaining);
+        return table.pools().isEmpty() ? null : new LootProgram.Call(site, table);
+    }
+
+    private static boolean invokesHistory(LootProgram.Entry entry) {
+        return entry.tickets().stream().anyMatch(ticket -> ticket.child() != null)
+                || entry.children().stream().anyMatch(LootListProjection::invokesHistory);
     }
 
     private static boolean touches(LootProgram.Modifier modifier, Set<Item> observed) {
@@ -165,77 +245,121 @@ final class LootListProjection {
         }
     }
 
-    Map<Query, Double> evaluate(Function<Query, Bounds> root,
-                                 Function<LootProgram.Effect, Function<Query, Bounds>> additions) {
-        Map<Query, Double> before = new HashMap<>();
-        for (Query query : needed.getFirst()) before.put(query, exact(root.apply(query)));
+    record Evaluation(Map<Query, Bounds> probabilities, Map<Query, Set<LootObservation.Cause>> causes) {}
+
+    Evaluation evaluate(Function<Query, Bounds> root,
+                        Function<LootProgram.Effect, Function<Query, Bounds>> additions,
+                        Function<LootProgram.Gate, LootProgram.Gate> resolveGate) {
+        Map<Query, Bounds> before = new HashMap<>();
+        Map<Query, Set<LootObservation.Cause>> causes = new HashMap<>();
+        for (Query query : needed.getFirst()) before.put(query, root.apply(query));
         for (int index = 0; index < modifiers.size(); index++) {
             var step = modifiers.get(index);
             var choices = selections.get(index);
             var extras = step.paths().stream().map(additions).toList();
-            var next = new HashMap<Query, Double>();
+            var next = new HashMap<Query, Bounds>();
+            var nextCauses = new HashMap<Query, Set<LootObservation.Cause>>();
             for (Query query : needed.get(index + 1)) {
-                double result;
+                Bounds previous = before.getOrDefault(query, Bounds.ZERO);
+                Bounds result;
+                var reasons = new LinkedHashSet<LootObservation.Cause>();
                 if (overwrites(step)) {
-                    double persistent = before.get(query.persistent());
-                    result = persistent + (1 - persistent) * exact(extras.getFirst().apply(query));
-                }
-                else {
-                    result = before.get(query);
+                    var persistent = before.get(query.persistent());
+                    var added = extras.getFirst().apply(query);
+                    result = persistent.union(added);
+                    reasons.addAll(causes.getOrDefault(query.persistent(), Set.of()));
+                    addCause(reasons, step, query, added.reason());
+                } else {
+                    double low = previous.lower();
+                    double high = previous.upper();
+                    UnknownReason reason = previous.reason();
+                    reasons.addAll(causes.getOrDefault(query, Set.of()));
                     for (int arm = 0; arm < choices.size(); arm++) {
                         var effect = step.paths().get(arm);
-                        var extra = extras.get(arm);
-                        Query surviving = effect.removedItem() == null ? query : query.without(effect.removedItem());
-                        if (effect.removedItem() != null && Double.isFinite(before.get(query))
-                                && before.get(query).equals(before.get(surviving)) && exact(extra.apply(query)) == 0) continue;
                         var selection = choices.get(arm);
-                        double selected = selection.mass(before, null);
-                        if (selected == 0) continue;
-                        double selectedAndPresent = selection.mass(before, query);
-                        double change;
-                        if (effect.removedItem() == null) {
-                            change = transfer(effect, query, extra, selected, selectedAndPresent,
-                                    replaces(effect) ? selection.mass(before, query.persistent()) : 0);
+                        var selected = selection.mass(before, null);
+                        if (selected.upper() == 0) continue;
+                        var gate = resolveGate.apply(effect.gate()).and(resolveGate.apply(step.outer()));
+                        if (gate.chance() == 0) continue;
+                        var surviving = survives(effect, query);
+                        var retained = selection.mass(before, surviving);
+                        var present = selection.mass(before, query);
+                        var extra = extras.get(arm);
+                        var added = extra.apply(query);
+                        var replacement = switch (effect.operation()) {
+                            case REPLACE_NONEMPTY_RAW_TABLE -> extra.apply(Query.RAW);
+                            case UNKNOWN -> Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION);
+                            default -> Bounds.ONE;
+                        };
+                        var loss = surviving.equals(query) ? Bounds.ZERO : product(difference(present, retained), replacement);
+                        var gain = product(difference(selected, retained), added);
+                        if (loss.upper() == 0 && gain.upper() == 0) continue;
+                        reason = UnknownReason.limitingCause(reason, loss.cause(gain));
+                        reason = UnknownReason.limitingCause(reason, gate.reason());
+                        reasons.addAll(causes.getOrDefault(surviving, Set.of()));
+                        addCause(reasons, step, query, loss.reason());
+                        addCause(reasons, step, query, gain.reason());
+                        addCause(reasons, step, query, gate.reason());
+                        effect.causes().forEach(cause -> addCause(reasons, step, query, cause));
+                        if (!step.disjoint()) {
+                            // 可能重叠的执行分支只累加损失与新增事件各自的上界。
+                            low -= gate.known() ? gate.chance() * loss.upper() : Math.min(loss.upper(), gate.chance());
+                            high += gate.known() ? gate.chance() * gain.upper() : Math.min(gain.upper(), gate.chance());
+                        } else if (gate.known() || gate.conditionRange()) {
+                            double minimum = gain.lower() - loss.upper();
+                            double maximum = gain.upper() - loss.lower();
+                            low += Math.min(gate.lower() * minimum, gate.chance() * minimum);
+                            high += Math.max(gate.lower() * maximum, gate.chance() * maximum);
                         } else {
-                            double retained = selection.mass(before, surviving);
-                            double added = exact(extra.apply(query));
-                            change = retained - selectedAndPresent + (selected - retained) * added;
+                            // 未绑定门控可能读取同一份列表或宿主事实。
+                            low -= Math.min(loss.upper(), gate.chance());
+                            high += Math.min(gain.upper(), gate.chance());
                         }
-                        if (change == 0) continue;
-                        result += step.disjoint() && effect.gate().known() && step.outer().known()
-                                ? step.outer().chance() * effect.gate().chance() * change : Double.NaN;
                     }
+                    result = bounds(low, high, reason);
                 }
-                next.put(query, LootProbabilityMath.clamp(result));
+                next.put(query, result);
+                if (result.reason() != null && !reasons.isEmpty()) nextCauses.put(query, Set.copyOf(reasons));
             }
             before = next;
+            causes = nextCauses;
         }
-        before.values().removeIf(probability -> !Double.isFinite(probability));
-        return before;
+        return new Evaluation(before, causes);
     }
 
-    private static double transfer(LootProgram.Effect step, Query query, Function<Query, Bounds> extra,
-                                   double passes, double passingAndPresent, double passingAndPersistent) {
-        if (query.equals(Query.NONE)) return 0;
-        if (query.entrance() != null && !query.synthetic() && step.operation().opaque()) return 0;
-        if (passes == passingAndPresent && step.operation() == LootModifierRule.Operation.UNKNOWN_APPEND) return 0;
-        double added = exact(extra.apply(query));
-        return switch (step.operation()) {
-            case REPLACE, REPLACE_CANDIDATES -> (passes - passingAndPersistent) * added - (passingAndPresent - passingAndPersistent);
-            case REPLACE_NONEMPTY_RAW_TABLE -> {
-                double changed = exact(extra.apply(Query.RAW));
-                yield (passes - passingAndPersistent) * added - changed * (passingAndPresent - passingAndPersistent);
-            }
-            case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE, APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND ->
-                    added == 0 ? 0 : added * (passes - passingAndPresent);
-            case UNKNOWN, UNKNOWN_REPLACE, REMOVE_ITEM -> Double.NaN;
+    private static Query survives(LootProgram.Effect effect, Query query) {
+        return switch (effect.operation()) {
+            case REPLACE, REPLACE_CANDIDATES, REPLACE_NONEMPTY_RAW_TABLE, UNKNOWN_REPLACE, UNKNOWN -> query.persistent();
+            case REMOVE_ITEM -> query.without(Objects.requireNonNull(effect.removedItem()));
+            default -> effect.removedItem() == null ? query : query.without(effect.removedItem());
         };
     }
 
-    private static boolean replaces(LootProgram.Effect effect) {
-        return effect.operation() == LootModifierRule.Operation.REPLACE
-                || effect.operation() == LootModifierRule.Operation.REPLACE_CANDIDATES
-                || effect.operation() == LootModifierRule.Operation.REPLACE_NONEMPTY_RAW_TABLE;
+    private static void addCause(Set<LootObservation.Cause> causes, LootProgram.Modifier modifier,
+                                 Query query, @Nullable UnknownReason reason) {
+        if (reason == null) return;
+        var entrance = query.entrance();
+        if (entrance == null) {
+            causes.add(new LootObservation.Cause(reason, LootObservation.Stage.FINAL_LIST, List.of(), modifier.id().toString()));
+        } else {
+            for (var path : entrance.paths()) {
+                causes.add(new LootObservation.Cause(reason, LootObservation.Stage.CALL_OUTPUT, path, modifier.id().toString()));
+            }
+        }
+    }
+
+    private static Bounds difference(Bounds whole, Bounds subset) {
+        return bounds(whole.lower() - subset.upper(), whole.upper() - subset.lower(), whole.cause(subset));
+    }
+
+    private static Bounds product(Bounds first, Bounds second) {
+        return bounds(first.lower() * second.lower(), first.upper() * second.upper(), first.cause(second));
+    }
+
+    private static Bounds bounds(double lower, double upper, @Nullable UnknownReason reason) {
+        double low = LootProbabilityMath.clamp(lower);
+        double high = Math.max(low, LootProbabilityMath.clamp(upper));
+        return new Bounds(low, high, reason);
     }
 
     private static boolean overwrites(LootProgram.Modifier step) {
@@ -269,34 +393,49 @@ final class LootListProjection {
             }
         }
 
-        double mass(Map<Query, Double> probabilities, @Nullable Query observed) {
-            double mass = 0;
+        Bounds mass(Map<Query, Bounds> probabilities, @Nullable Query observed) {
+            if (Query.NONE.equals(observed)) return Bounds.ZERO;
+            double low = 0;
+            double high = 0;
+            UnknownReason reason = null;
             for (var term : terms.entrySet()) {
                 Query forbidden = term.getKey();
-                double probability = observed == null ? 1 : probabilities.get(observed);
+                Bounds probability = observed == null ? Bounds.ONE : probabilities.get(observed);
                 if (!forbidden.equals(Query.NONE)) {
-                    double forbiddenProbability = probabilities.get(forbidden);
-                    probability = observed == null ? 1 - forbiddenProbability
-                            : probabilities.get(observed.withTests(forbidden)) - forbiddenProbability;
+                    Bounds whole = observed == null ? Bounds.ONE : probabilities.get(observed.withTests(forbidden));
+                    probability = difference(whole, probabilities.get(forbidden));
                 }
-                mass += term.getValue() * probability;
+                int sign = term.getValue();
+                low += sign * (sign > 0 ? probability.lower() : probability.upper());
+                high += sign * (sign > 0 ? probability.upper() : probability.lower());
+                reason = UnknownReason.limitingCause(reason, probability.reason());
             }
-            return LootProbabilityMath.clamp(mass);
+            return bounds(low, high, reason);
         }
-    }
-
-    private static double exact(Bounds bounds) {
-        return bounds.lower() == bounds.upper() ? LootProbabilityMath.clamp(bounds.lower()) : Double.NaN;
     }
 
     record Origin(@Nullable LootCallSite site, @Nullable String inlineSource) {}
 
-    record Entrance(ResourceLocation target, @Nullable LootCallSite site) {}
+    record Entrance(ResourceLocation target, @Nullable LootCallSite site, Set<List<LootCallSite>> paths) {
+        Entrance(ResourceLocation target, @Nullable LootCallSite site) {
+            this(target, site, Set.of());
+        }
+
+        boolean matches(List<LootCallSite> path, @Nullable LootCallSite displayed) {
+            if (!paths.isEmpty()) return paths.contains(path);
+            return displayed != null && displayed.target().equals(target) && (site == null || site.equals(displayed));
+        }
+    }
 
     record Query(@Nullable String signature, @Nullable Origin origin, @Nullable Entrance entrance,
-                 Set<Item> items, boolean raw, Set<Item> excluded, @Nullable String group) {
+                 Set<Item> items, boolean raw, Set<Item> excluded, @Nullable String group, @Nullable Item identity) {
         static final Query NONE = new Query(null, null, null, Set.of(), false, Set.of(), null);
         static final Query RAW = new Query(null, null, null, Set.of(), true, Set.of(), null);
+
+        Query(@Nullable String signature, @Nullable Origin origin, @Nullable Entrance entrance,
+              Set<Item> items, boolean raw, Set<Item> excluded, @Nullable String group) {
+            this(signature, origin, entrance, items, raw, excluded, group, null);
+        }
 
         static Query signature(String signature) {
             return signature(signature, null);
@@ -306,8 +445,16 @@ final class LootListProjection {
             return new Query(signature, origin, null, Set.of(), false, Set.of(), null);
         }
 
+        static Query identity(Item item, @Nullable Origin origin) {
+            return new Query(null, origin, null, Set.of(), false, Set.of(), null, item);
+        }
+
         static Query entrance(ResourceLocation target, @Nullable LootCallSite site) {
             return new Query(null, null, new Entrance(target, site), Set.of(), false, Set.of(), null);
+        }
+
+        static Query entrances(ResourceLocation target, Set<List<LootCallSite>> paths) {
+            return new Query(null, null, new Entrance(target, null, paths), Set.of(), false, Set.of(), null);
         }
 
         static Query group(String source) {
@@ -319,7 +466,7 @@ final class LootListProjection {
             if (items.contains(test.item()) || raw && !excluded.contains(test.item())) return this;
             var union = new LinkedHashSet<>(items);
             union.add(test.item());
-            return new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group);
+            return new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group, identity);
         }
 
         Query withTests(Query testUnion) {
@@ -328,7 +475,7 @@ final class LootListProjection {
             if (testUnion.items().isEmpty() || raw && Collections.disjoint(testUnion.items(), excluded)) return this;
             var union = new LinkedHashSet<>(items);
             union.addAll(testUnion.items());
-            return items.equals(union) ? this : new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group);
+            return items.equals(union) ? this : new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group, identity);
         }
 
         Query without(Item item) {
@@ -338,27 +485,32 @@ final class LootListProjection {
                 filtered.remove(item);
                 retained = Set.copyOf(filtered);
             }
+            if (identity == item) {
+                return new Query(signature, null, entrance, retained, raw, excluded, group);
+            }
             if ((!raw && signature == null && group == null) || excluded.contains(item)) {
-                return new Query(signature, origin, entrance, retained, raw, excluded, group);
+                return new Query(signature, origin, entrance, retained, raw, excluded, group, identity);
             }
             var rejected = new LinkedHashSet<>(excluded);
             rejected.add(item);
-            return new Query(signature, origin, entrance, retained, raw, Set.copyOf(rejected), group);
+            return new Query(signature, origin, entrance, retained, raw, Set.copyOf(rejected), group, identity);
         }
 
         Query persistent() {
-            return entrance == null ? NONE : entrance(entrance.target(), entrance.site());
+            return entrance == null ? NONE : new Query(null, null, entrance, Set.of(), false, Set.of(), null);
         }
 
         boolean synthetic() {
             return !items.isEmpty() || !excluded.isEmpty() || entrance != null && raw;
         }
 
-        boolean matches(Item item, @Nullable String key, @Nullable LootCallSite site, @Nullable String sourceGroup) {
-            return items.contains(item) || !excluded.contains(item) && (raw || signature != null && signature.equals(key)
+        boolean matches(Item item, @Nullable String key, @Nullable LootCallSite site, @Nullable String sourceGroup,
+                        boolean empty) {
+            return items.contains(item) || !excluded.contains(item) && (raw || !empty
+                    && (group != null && group.equals(sourceGroup)
+                    || (identity == item || signature != null && signature.equals(key))
                     && (origin == null || Objects.equals(origin.site(), site)
-                    && Objects.equals(origin.inlineSource(), sourceGroup))
-                    || group != null && group.equals(sourceGroup));
+                    && Objects.equals(origin.inlineSource(), sourceGroup))));
         }
     }
 

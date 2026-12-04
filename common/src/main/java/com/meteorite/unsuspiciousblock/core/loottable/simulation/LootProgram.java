@@ -264,7 +264,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     record Effect(Gate gate, Operation operation, List<ItemStack> items, List<Call> draws,
                   double itemChance, List<LootModifierRule.InputTest> tests, @Nullable Item removedItem,
                   @Nullable String inlineSource, List<Item> possibleItems, List<Item> identityItems, List<IndexedDraw> indexedDraws,
-                  List<WeightedDraw> weightedDraws) {}
+                  List<WeightedDraw> weightedDraws, Set<UnknownReason> causes) {}
 
     record IndexedDraw(int randomIndex, List<Item> choices) {}
     record WeightedDraw(List<WeightedChoice> choices, double weight, boolean fixed, long rankCount) {}
