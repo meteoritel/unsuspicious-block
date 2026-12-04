@@ -19,18 +19,22 @@ final class LootSampleBudget {
     }
 
     int batchSize(LootProgram program, int requested) {
-        Shape root = split(table(program.root()));
+        Shape raw = table(program.root());
+        Shape root = program.splitRoot() ? split(raw) : raw;
         long work = root.work();
         long stacks = root.stacks();
         for (var modifier : program.modifiers()) {
-            if (!modifier.disjoint()) throw new LootProgramSampler.Unavailable();
-            requireKnown(modifier.outer());
+            LootProgramSampler.requireKnown(modifier.outer());
+            if (modifier.outer().chance() == 0) continue;
+            if (!modifier.disjoint()) throw new LootProgramSampler.Unavailable("overlapping_modifier_paths");
             work = bounded(work + 1);
             long appliedWork = 0;
             long resultStacks = stacks;
             for (var path : modifier.paths()) {
-                requireKnown(path.gate());
-                if (path.operation().opaque()) throw new LootProgramSampler.Unavailable();
+                LootProgramSampler.requireKnown(path.gate());
+                if (path.gate().chance() == 0) continue;
+                if (path.operation().opaque() || !path.possibleItems().isEmpty())
+                    throw new LootProgramSampler.Unavailable("opaque_modifier_effect");
                 work = bounded(work + 1 + cappedProduct(path.tests().size(), stacks));
                 Shape extra = EMPTY;
                 for (var child : path.draws()) {
@@ -40,7 +44,7 @@ final class LootSampleBudget {
                 long produced = bounded(path.items().size() + path.identityItems().size() + path.indexedDraws().size() + extra.stacks());
                 long effectWork = extra.work() + produced;
                 for (var draw : path.weightedDraws()) {
-                    if (!draw.fixed()) throw new LootProgramSampler.Unavailable();
+                    if (!draw.fixed()) throw new LootProgramSampler.Unavailable("unbound_weighted_draw");
                     int largest = draw.choices().stream().mapToInt(choice ->
                             choice.items().size() + choice.identityItems().size()).max().orElse(0);
                     produced = bounded(produced + largest);
@@ -65,12 +69,12 @@ final class LootSampleBudget {
         if (cached != null) return cached;
         Shape result = new Shape(1, 0, 0);
         for (var pool : table.pools()) {
-            requireKnown(pool.gate());
+            LootProgramSampler.requireKnown(pool.gate());
             if (pool.gate().chance() == 0) {
                 result = plus(result, new Shape(1, 0, 0));
                 continue;
             }
-            if (pool.opaque()) throw new LootProgramSampler.Unavailable();
+            if (pool.opaque()) throw new LootProgramSampler.Unavailable("opaque_pool");
             var expansion = new Expansion();
             for (var entry : pool.entries()) expand(entry, expansion);
             Shape selected = functions(functions(expansion.selected, pool.functions()), table.functions());
@@ -86,10 +90,10 @@ final class LootSampleBudget {
     }
 
     private void expand(LootProgram.Entry entry, Expansion expansion) {
-        requireKnown(entry.gate());
+        LootProgramSampler.requireKnown(entry.gate());
         expansion.work = bounded(expansion.work + 1);
         if (entry.gate().chance() == 0) return;
-        if (entry.mode() == LootExpansion.OPAQUE) throw new LootProgramSampler.Unavailable();
+        if (entry.mode() == LootExpansion.OPAQUE) throw new LootProgramSampler.Unavailable("opaque_entry");
         for (var ticket : entry.tickets()) {
             expansion.work = bounded(expansion.work + 3);
             Shape own = new Shape(ticket.items().size(), ticket.items().size(), maxCount(ticket.items()));
@@ -107,8 +111,9 @@ final class LootSampleBudget {
         long perStack = 0;
         int count = input.count();
         for (var function : functions) {
-            requireKnown(function.gate());
-            if (function.uncertainty() != null) throw new LootProgramSampler.Unavailable();
+            LootProgramSampler.requireKnown(function.gate());
+            if (function.gate().chance() == 0) continue;
+            if (function.uncertainty() != null) throw new LootProgramSampler.Unavailable("opaque_function");
             int next = function.gate().chance() == 1 && function.stackOutcomes() == null ? 0 : count;
             for (var outcome : function.outcomes()) next = Math.max(next, outcome.count().upperBound(count));
             count = next;
@@ -140,10 +145,6 @@ final class LootSampleBudget {
         int count = 0;
         for (var item : items) count = Math.max(count, item.getCount());
         return count;
-    }
-
-    private static void requireKnown(LootProgram.Gate gate) {
-        if (!gate.known()) throw new LootProgramSampler.Unavailable();
     }
 
     private record Shape(long work, long stacks, int count) {}

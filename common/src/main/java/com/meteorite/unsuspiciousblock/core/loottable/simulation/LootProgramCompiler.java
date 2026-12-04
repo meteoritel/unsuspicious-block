@@ -45,6 +45,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -129,6 +130,7 @@ final class LootProgramCompiler {
                 Gate gate = all(path.conditions());
                 if (!independentOuter) gate = outer.and(gate);
                 for (var test : path.parameters()) gate = gate.and(host.test(test, profile));
+                var causes = new LinkedHashSet<UnknownReason>();
                 boolean requiresEquipment = false;
                 for (var note : path.notes().conditions()) {
                     if (!(note.semantics() instanceof Controlled)) continue;
@@ -140,17 +142,22 @@ final class LootProgramCompiler {
                         break;
                     }
                     if (outcome == null) {
-                        gate = gate.and(new Gate(1, equipment ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT));
+                        var reason = equipment ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT;
+                        causes.add(reason);
+                        gate = gate.and(new Gate(1, reason));
                     }
                 }
                 if (!independent) {
                     var trigger = switch (path.trigger()) {
                         case INDEPENDENT -> Gate.probability(path.chance());
-                        case UPPER_BOUND -> new Gate(path.chance(),
-                                requiresEquipment ? UnknownReason.PLAYER_STATE : UnknownReason.BOUNDED_TRIGGER);
+                        case UPPER_BOUND -> new Gate(path.chance(), UnknownReason.BOUNDED_TRIGGER);
                         case WORLD_FACT -> new Gate(path.chance(),
                                 requiresEquipment ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT);
                     };
+                    if (trigger.reason() != null) {
+                        causes.add(trigger.reason());
+                        if (requiresEquipment) causes.add(UnknownReason.PLAYER_STATE);
+                    }
                     gate = gate.and(trigger);
                 }
                 if (gate.chance() == 0 || path.chance() == 0) continue;
@@ -169,7 +176,7 @@ final class LootProgramCompiler {
                         path.identityItems().stream().map(BuiltInRegistries.ITEM::get).toList(),
                         path.indexedDraws().stream().map(selection -> new LootProgram.IndexedDraw(selection.randomIndex(),
                                 selection.choices().stream().map(BuiltInRegistries.ITEM::get).toList())).toList(),
-                        weightedDraws(path)));
+                        weightedDraws(path), Set.copyOf(causes)));
             }
             if (!paths.isEmpty()) {
                 boolean disjoint = disjoint(rule.partition(), selected);

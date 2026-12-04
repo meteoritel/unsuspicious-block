@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import java.util.concurrent.CancellationException;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
@@ -18,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
@@ -31,7 +31,9 @@ final class LootProgramSampler {
     private final CatalogTopology.View catalogView;
     private final Random random;
     private final Set<ResourceLocation> children = new HashSet<>();
+    private final Set<List<LootCallSite>> calls = new HashSet<>();
     private int operations = MAX_OPERATIONS;
+    private @Nullable String unavailableReason;
 
     LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView, long seed) {
         this.program = program;
@@ -42,19 +44,28 @@ final class LootProgramSampler {
 
     int batchSize(int requested) {
         try {
-            return new LootSampleBudget(MAX_OPERATIONS).batchSize(this.program, requested);
+            int size = new LootSampleBudget(MAX_OPERATIONS).batchSize(this.program, requested);
+            if (size == 0) this.unavailableReason = "operation_budget_exhausted";
+            return size;
         } catch (Unavailable unavailable) {
+            this.unavailableReason = unavailable.getMessage();
             return 0;
         }
     }
 
+    @Nullable String unavailableReason() {
+        return this.unavailableReason;
+    }
+
     Roll roll() {
         this.children.clear();
+        this.calls.clear();
         List<Drop> items = new ArrayList<>();
-        table(this.program.root(), drop -> append(items, drop, true), Route.ROOT);
+        table(this.program.root(), drop -> append(items, drop, this.program.splitRoot()), Route.ROOT, List.of());
         for (var modifier : this.program.modifiers()) {
             charge();
             if (fails(modifier.outer())) continue;
+            if (!modifier.disjoint()) throw new Unavailable("overlapping_modifier_paths");
             double draw = -1;
             for (var path : modifier.paths()) {
                 charge();
@@ -67,6 +78,8 @@ final class LootProgramSampler {
                     }
                 }
                 if (!selected) continue;
+                requireKnown(path.gate());
+                if (path.gate().chance() == 0) continue;
                 if (path.gate().chance() == 1) {
                     apply(path, items);
                     break;
@@ -79,10 +92,12 @@ final class LootProgramSampler {
                 draw -= path.gate().chance();
             }
         }
-        return new Roll(items, Set.copyOf(this.children));
+        return new Roll(List.copyOf(items), Set.copyOf(this.children), Set.copyOf(this.calls));
     }
 
     private void apply(LootProgram.Effect path, List<Drop> items) {
+        if (path.operation().opaque() || !path.possibleItems().isEmpty())
+            throw new Unavailable("opaque_modifier_effect");
         if (path.removedItem() != null) {
             charge(items.size());
             items.removeIf(drop -> drop.item() == path.removedItem());
@@ -90,7 +105,7 @@ final class LootProgramSampler {
         Route<LootCallSite> route = Route.begin(path.inlineSource());
         if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
             List<Drop> added = new ArrayList<>();
-            call(path.draws().getFirst(), added::add, route);
+            call(path.draws().getFirst(), added::add, route, List.of());
             if (!added.isEmpty()) {
                 items.clear();
                 items.addAll(added);
@@ -116,6 +131,7 @@ final class LootProgramSampler {
             }
         }
         for (var selection : path.weightedDraws()) {
+            if (!selection.fixed()) throw new Unavailable("unbound_weighted_draw");
             double rank = selection.rankCount() > 0 ? random.nextLong(selection.rankCount())
                     : random.nextDouble() * selection.weight();
             var winner = selection.choices().getLast();
@@ -133,13 +149,14 @@ final class LootProgramSampler {
                 items.add(new Drop(ItemStack.EMPTY, item, route));
             }
         }
-        for (var child : path.draws()) call(child, drop -> append(items, drop, child.split()), route);
+        for (var child : path.draws()) call(child, drop -> append(items, drop, child.split()), route, List.of());
     }
 
-    private void table(LootProgram.Table table, Consumer<Drop> output, Route<LootCallSite> route) {
+    private void table(LootProgram.Table table, Consumer<Drop> output, Route<LootCallSite> route, List<LootCallSite> path) {
         charge();
         for (var pool : table.pools()) {
             if (fails(pool.gate())) continue;
+            if (pool.opaque()) throw new Unavailable("opaque_pool");
             int rolls = choose(new ArrayList<>(pool.rolls().keySet()), value -> pool.rolls().get(value));
             Consumer<Drop> consumer = drop -> output.accept(new Drop(
                     apply(apply(drop.stack(), pool.functions()), table.functions()), drop.route()));
@@ -154,29 +171,38 @@ final class LootProgramSampler {
                 }
                 if (selected.child() != null) {
                     call(selected.child(), drop -> consumer.accept(new Drop(
-                            apply(drop.stack(), selected.functions()), drop.route())), route);
+                            apply(drop.stack(), selected.functions()), drop.route())), route, path);
                 }
             }
         }
     }
 
-    private void call(LootProgram.Call call, Consumer<Drop> output, Route<LootCallSite> incoming) {
-        var route = this.catalogView.follow(incoming, call.site());
-        boolean observed = incoming.open() && route.child() != null;
+    private void call(LootProgram.Call call, Consumer<Drop> output, Route<LootCallSite> incoming,
+                      List<LootCallSite> parent) {
+        var site = call.site();
+        var route = this.catalogView.follow(incoming, site);
+        var path = parent;
+        if (site != null) {
+            var invoked = new ArrayList<>(parent);
+            invoked.add(site);
+            path = List.copyOf(invoked);
+        }
+        var invocation = path;
         table(call.table(), drop -> {
             ItemStack stack = drop.stack();
-            if (observed && !stack.isEmpty() && (!call.split() || this.enabled.test(stack))) {
-                this.children.add(route.child().target());
+            if (site != null && !stack.isEmpty() && (!call.split() || this.enabled.test(stack))) {
+                this.calls.add(invocation);
+                if (incoming.open() && route.child() != null) this.children.add(route.child().target());
             }
             output.accept(drop);
-        }, route);
+        }, route, invocation);
     }
 
     private boolean expand(LootProgram.Entry entry, List<LootProgram.Ticket> output) {
         charge();
         if (fails(entry.gate())) return false;
         return switch (entry.mode()) {
-            case OPAQUE -> throw new Unavailable();
+            case OPAQUE -> throw new Unavailable("opaque_entry");
             case LEAF -> {
                 output.addAll(entry.tickets());
                 yield true;
@@ -194,8 +220,14 @@ final class LootProgramSampler {
         for (var function : functions) {
             charge();
             if (fails(function.gate())) continue;
-            if (function.uncertainty() != null) throw new Unavailable();
-            var outcomes = function.outcomes(stack);
+            if (function.uncertainty() != null) throw new Unavailable("opaque_function");
+            List<LootProgram.Outcome> outcomes;
+            try {
+                outcomes = function.outcomes(stack);
+            } catch (LootProgramCompiler.UnsupportedRule unsupported) {
+                throw new Unavailable("unsupported_function", unsupported);
+            }
+            if (outcomes.isEmpty()) throw new Unavailable("opaque_function");
             charge(outcomes.size());
             stack = choose(outcomes, LootProgram.Outcome::chance).transform().apply(stack);
         }
@@ -215,8 +247,12 @@ final class LootProgramSampler {
     }
 
     private boolean fails(Gate gate) {
-        if (!gate.known()) throw new Unavailable();
+        requireKnown(gate);
         return gate.chance() != 1 && (gate.chance() == 0 || this.random.nextDouble() >= gate.chance());
+    }
+
+    static void requireKnown(Gate gate) {
+        if (!gate.known()) throw new Unavailable("unbound_gate");
     }
 
     private void append(List<Drop> items, Drop drop, boolean split) {
@@ -242,7 +278,7 @@ final class LootProgramSampler {
     private void charge(int amount) {
         this.operations -= amount;
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
-        if (this.operations < 0) throw new Unavailable();
+        if (this.operations < 0) throw new Unavailable("operation_budget_exhausted");
     }
 
     record Drop(ItemStack stack, @Nullable Item identity, Route<LootCallSite> route) {
@@ -252,7 +288,15 @@ final class LootProgramSampler {
         @Nullable ResourceLocation child() { return route.child() == null ? null : route.child().target(); }
     }
 
-    record Roll(List<Drop> items, Set<ResourceLocation> children) {}
+    record Roll(List<Drop> items, Set<ResourceLocation> children, Set<List<LootCallSite>> calls) {}
 
-    static final class Unavailable extends RuntimeException {}
+    static final class Unavailable extends RuntimeException {
+        Unavailable(String reason) {
+            super(reason);
+        }
+
+        Unavailable(String reason, Throwable cause) {
+            super(reason, cause);
+        }
+    }
 }
