@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.NotifyTableCompletionRewardPayload;
@@ -63,6 +64,9 @@ public final class JournalCompletionRewardChecker {
             return;
         }
 
+        if (!CatalogQueryIndex.completionCandidatesComplete(ArchaeologyJournalServerCatalog.staticTables(), tableId)) {
+            return;
+        }
         List<ItemDefinition> requiredItems = ArchaeologyJournalServerCatalog.completionItems(tableId);
         if (requiredItems.isEmpty()) {
             return;
@@ -82,9 +86,10 @@ public final class JournalCompletionRewardChecker {
             return;
         }
         grantAncientCoin(player);
-        Services.NETWORK.sendToPlayer(player, new NotifyTableCompletionRewardPayload(tableId));
-        // completionRewardClaimed 变更需要增量同步给客户端，保持状态一致
-        JournalStateHandler.syncState(player);
+        if (Services.NETWORK.supportsJournal(player)) {
+            Services.NETWORK.sendToPlayer(player, new NotifyTableCompletionRewardPayload(tableId));
+            JournalStateHandler.syncState(player);
+        }
     }
 
     // 发放 1 枚古代金币，背包满则掉落地面

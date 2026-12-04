@@ -28,6 +28,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
@@ -107,6 +108,7 @@ final class CatalogStreamCodec {
         buf.writeUtf(table.type());
         buf.writeEnum(table.evaluationStatus());
         buf.writeBoolean(table.possibleUnlisted());
+        buf.writeCollection(table.projectionCoverage().gaps().stream().sorted().toList(), FriendlyByteBuf::writeEnum);
 
         buf.writeVarInt(table.childTables().size());
         table.childTables().forEach(buf::writeResourceLocation);
@@ -175,6 +177,14 @@ final class CatalogStreamCodec {
         String type = buf.readUtf();
         EvaluationStatus evaluationStatus = buf.readEnum(EvaluationStatus.class);
         boolean possibleUnlisted = buf.readBoolean();
+        var gaps = EnumSet.noneOf(ProjectionCoverage.Gap.class);
+        int gapCount = readCount(buf);
+        if (gapCount > ProjectionCoverage.Gap.values().length) {
+            throw new DecoderException("Too many loot projection coverage gaps");
+        }
+        for (int i = 0; i < gapCount; i++) {
+            gaps.add(buf.readEnum(ProjectionCoverage.Gap.class));
+        }
 
         int childCount = readCount(buf);
         List<ResourceLocation> childTables = new ArrayList<>(childCount);
@@ -235,7 +245,7 @@ final class CatalogStreamCodec {
                     buf.readBoolean(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readBoolean(), buf.readUtf()));
         }
         return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
-                childTables, items, childProbabilities, options, branches, possibleUnlisted, sourceGroups,
+                childTables, items, childProbabilities, options, branches, new ProjectionCoverage(gaps), possibleUnlisted, sourceGroups,
                 new ModifierNotice.Summary(notices, omitted));
     }
 

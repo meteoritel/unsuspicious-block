@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.JournalCompletionRewardChecker;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
@@ -96,6 +97,7 @@ public final class ArchaeologyJournalServerCatalog {
         loadAttempted = true;
         CatalogGeneration generation;
         ResourceAnalysis previousResources = resourceAnalysis;
+        boolean replacingCatalog = applied != null;
         LootSignaturePolicy signatureExclusions = LootSignaturePolicy.resolve(
                 settings.settings().signatureExclusions());
         try {
@@ -123,6 +125,7 @@ public final class ArchaeologyJournalServerCatalog {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             var state = ArchaeologyJournalStateHolder.getState(player);
             if (state != null) demandBaseline(player, state.getTables().keySet());
+            if (replacingCatalog) JournalCompletionRewardChecker.checkAndRewardAll(player);
         }
         return true;
     }

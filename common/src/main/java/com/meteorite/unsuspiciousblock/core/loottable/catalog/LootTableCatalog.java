@@ -37,7 +37,8 @@ public final class LootTableCatalog {
     public record TableDefinition(ResourceLocation id, Component displayName, String type,
                                   List<ItemDefinition> items, EvaluationStatus evaluationStatus,
                                   List<ResourceLocation> childTables,
-                                  List<ChildTableProbability> childTableProbabilities, boolean possibleUnlisted,
+                                  List<ChildTableProbability> childTableProbabilities, ProjectionCoverage projectionCoverage,
+                                  boolean possibleUnlisted,
                                   Map<String, Probability> sourceGroups, ModifierNotice.Summary modifierNotices) {
         public TableDefinition {
             items = List.copyOf(items);
@@ -62,7 +63,7 @@ public final class LootTableCatalog {
             Map<String, Probability> groups = new LinkedHashMap<>();
             this.sourceGroups.keySet().forEach(source -> groups.put(source, unknown));
             return new TableDefinition(this.id, this.displayName, this.type, items, status, this.childTables, children,
-                    this.possibleUnlisted, groups, this.modifierNotices);
+                    this.projectionCoverage, this.possibleUnlisted, groups, this.modifierNotices);
         }
     }
 

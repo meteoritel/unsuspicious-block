@@ -966,10 +966,10 @@ public class ArchaeologyJournalScreen extends UiScreen {
         displayedGrid = result;
         if (result == null) {
             JournalClientConnection.scenario().viewTable(null);
-            this.rightPage.setTable(null, List.of(), List.of(), Map.of(), List.of(), 0, 0);
+            this.rightPage.setTable(null, List.of(), List.of(), Map.of(), List.of(), 0, 0, true);
         } else {
             this.rightPage.setTable(result.tableId(), result.gridItems(), result.childTables(), result.sourceGroups(), result.introItems(),
-                    result.parsedCount(), result.totalCount());
+                    result.parsedCount(), result.totalCount(), result.candidatesComplete());
             if (initialItemSearch != null && !initialItemLocated) {
                 for (var item : result.gridItems()) {
                     if (item.unlocked() && initialItemSearch.equals(item.id())) {
