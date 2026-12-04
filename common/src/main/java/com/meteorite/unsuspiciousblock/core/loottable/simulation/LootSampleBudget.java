@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import net.minecraft.world.item.ItemStack;
 
@@ -88,7 +89,7 @@ final class LootSampleBudget {
         requireKnown(entry.gate());
         expansion.work = bounded(expansion.work + 1);
         if (entry.gate().chance() == 0) return;
-        if (entry.mode() == LootProgram.Expansion.OPAQUE) throw new LootProgramSampler.Unavailable();
+        if (entry.mode() == LootExpansion.OPAQUE) throw new LootProgramSampler.Unavailable();
         for (var ticket : entry.tickets()) {
             expansion.work = bounded(expansion.work + 3);
             Shape own = new Shape(ticket.items().size(), ticket.items().size(), maxCount(ticket.items()));

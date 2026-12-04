@@ -157,6 +157,7 @@ public final class ArchaeologyJournalCatalog {
             var local = gaps.computeIfAbsent(id, ignored -> EnumSet.noneOf(Gap.class));
             if (sources.hasPartialEncoding(id)) local.add(Gap.PARTIAL_ENCODING);
             if (table.opaqueEntries()) local.add(Gap.OPAQUE_ENTRY);
+            if (sources.shape(id).depthLimited()) local.add(Gap.ENTRY_DEPTH);
             for (LootCallSite edge : graph.directEdges(id)) {
                 if (edge.kind() != LootCallSite.Kind.NATIVE_RAW) continue;
                 ResourceLocation target = edge.target();

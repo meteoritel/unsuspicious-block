@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 
@@ -627,17 +628,15 @@ final class LootProgramEvaluator {
     }
 
     private Expansion composite(LootProgram.Entry entry, TableUse use, WeightWork weightWork) {
-        boolean sequence = entry.mode() == LootProgram.Expansion.SEQUENCE;
-        boolean alternatives = entry.mode() == LootProgram.Expansion.ALTERNATIVES;
-        boolean forceSuccess = entry.mode() == LootProgram.Expansion.GROUP && entry.children().size() != 1;
-        List<Branch> branches = List.of(alternatives ? Branch.FAILED : Branch.PASSED);
+        LootExpansion mode = entry.mode();
+        List<Branch> branches = List.of(mode == LootExpansion.ALTERNATIVES ? Branch.FAILED : Branch.PASSED);
         UnknownReason reason = null;
         for (var child : entry.children()) {
             Map<State, Mass> next = new LinkedHashMap<>();
             Expansion childBranches = null;
             for (Branch branch : branches) {
                 State state = branch.state();
-                if (alternatives && state.success() || sequence && !state.success()) {
+                if (!mode.continuesAfter(state.success())) {
                     weightWork.charge(branch.hits().size() + 1);
                     var mass = next.computeIfAbsent(state, ignored -> new Mass());
                     mass.chance += branch.chance();
@@ -655,7 +654,7 @@ final class LootProgramEvaluator {
             branches = next.entrySet().stream().map(value -> new Branch(value.getKey(), value.getValue().chance,
                     value.getValue().hits.finish())).toList();
         }
-        if (forceSuccess) branches = branches.stream().map(branch -> new Branch(new State(branch.state().weight(), true),
+        if (mode == LootExpansion.GROUP) branches = branches.stream().map(branch -> new Branch(new State(branch.state().weight(), true),
                 branch.chance(), branch.hits())).toList();
         return new Expansion(branches, reason);
     }

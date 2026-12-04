@@ -7,7 +7,6 @@ import com.google.gson.JsonObject;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
-import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,10 +14,9 @@ import java.util.List;
 /**
  * 战利品表 JSON 解析公共工具方法——消除 {@link LootConditionHandlers}、
  * {@link LootFunctionHandlers} 与战利品表编译/投影各层中重复的类型名规范化、
- * JSON 字段读取、条件数组分析与函数链拼接逻辑。
+ * JSON 字段读取、条件数组分析与条件链拼接逻辑。
  * <p>
- * 条件分析与函数链拼接必须只有一份实现：编译产物与展开产物要产出逐位一致的
- * {@link LootConditionInfo}（含场景指纹元数据）与函数顺序，否则签名与目录哈希会漂移。
+ * 条件描述沿用 {@link LootConditionInfo} 的身份和场景元数据。
  */
 public final class LootParseUtil {
 
@@ -86,39 +84,6 @@ public final class LootParseUtil {
     }
 
     /**
-     * 读取数字提供器 JSON 的**常量值**；无法静态求值时返回 {@code null}。
-     * <p>
-     * 识别三种可静态求值的形态：数字字面量、{@code constant} 提供器、以及
-     * {@code uniform} 两端相等。其余形态（依分数、依等级、两端不等的 {@code uniform} 等）
-     * 一律返回 {@code null}——"未知"与"零"在幸运门槛判定里是两件不同的事：
-     * 前者降级为"区间受限"，后者会断言"没有额外抽取"。
-     * <p>
-     * 只被 {@link LuckSpec} 的采集使用，不参与条件/函数分析。
-     */
-    @Nullable
-    public static Double knownNumber(@Nullable JsonElement element) {
-        if (element == null || element.isJsonNull()) {
-            return null;
-        }
-        if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isNumber()) {
-            return element.getAsDouble();
-        }
-        if (!element.isJsonObject()) {
-            return null;
-        }
-        JsonObject object = element.getAsJsonObject();
-        return switch (normalizeType(getString(object, "type", ""))) {
-            case "constant" -> knownNumber(object.get("value"));
-            case "uniform" -> {
-                Double min = knownNumber(object.get("min"));
-                Double max = knownNumber(object.get("max"));
-                yield min != null && min.equals(max) ? min : null;
-            }
-            default -> null;
-        };
-    }
-
-    /**
      * 从 JSON 元素中读取指定字段的类型 id，字段缺失或非字符串时返回 {@code null}。
      */
     @Nullable
@@ -152,20 +117,4 @@ public final class LootParseUtil {
         return List.copyOf(merged);
     }
 
-    /**
-     * 把 JSON 对象自身的 functions 拼接到已继承的函数链之前。
-     * <p>
-     * 遍历方向是"由外到内"，每层把自己 prepend 一次，因此最终顺序是
-     * <b>最内层在前、最外层在后</b>；函数按该顺序依次作用到物品上，不可改动。
-     */
-    public static List<JsonElement> prependFunctions(List<JsonElement> inheritedFunctions, JsonObject object) {
-        if (!object.has("functions") || !object.get("functions").isJsonArray()) {
-            return inheritedFunctions;
-        }
-        List<JsonElement> functions = new ArrayList<>(
-                inheritedFunctions.size() + object.getAsJsonArray("functions").size());
-        object.getAsJsonArray("functions").forEach(functions::add);
-        functions.addAll(inheritedFunctions);
-        return List.copyOf(functions);
-    }
 }

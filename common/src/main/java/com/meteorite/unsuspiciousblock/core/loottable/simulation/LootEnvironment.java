@@ -9,7 +9,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
-import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer;
 import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
@@ -483,7 +482,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         if (--work.remaining < 0) return;
         var entryGuards = combine(outer, shape.entry().conditions);
         collect.accept(entryGuards);
-        if (shape.entry() instanceof LootPoolSingletonContainer leaf) functions(leaf.functions, entryGuards, collect);
+        functions(shape.functions(), entryGuards, collect);
         if (shape.inline() != null) scan(shape.inline(), entryGuards, collect, work);
         for (var child : shape.children()) scan(child, entryGuards, collect, work);
     }

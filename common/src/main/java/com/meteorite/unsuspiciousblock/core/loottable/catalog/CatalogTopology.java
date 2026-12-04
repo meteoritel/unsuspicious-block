@@ -5,18 +5,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.storage.loot.LootPool;
-import net.minecraft.world.level.storage.loot.LootTable;
-import net.minecraft.world.level.storage.loot.entries.AlternativesEntry;
-import net.minecraft.world.level.storage.loot.entries.EmptyLootItem;
-import net.minecraft.world.level.storage.loot.entries.EntryGroup;
-import net.minecraft.world.level.storage.loot.entries.LootItem;
-import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
-import net.minecraft.world.level.storage.loot.entries.SequentialEntry;
-import net.minecraft.world.level.storage.loot.entries.TagEntry;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import org.jetbrains.annotations.Nullable;
 
@@ -207,7 +198,7 @@ public final class CatalogTopology {
 
     private static Shape classify(LootTableSourceSnapshot sources, ResourceLocation id) {
         TableShape table = sources.shape(id);
-        if (sources.hasPartialEncoding(id) || !known(table)) {
+        if (sources.hasPartialEncoding(id) || !table.known()) {
             return Shape.OPAQUE;
         }
         if (table.pools().isEmpty()) {
@@ -221,30 +212,12 @@ public final class CatalogTopology {
             return Shape.BRANCH;
         }
         var entry = pool.entries().getFirst();
-        if (entry.call() != null || entry.entry() instanceof EmptyLootItem) {
+        if (entry.kind() == EntryKind.NAMED_TABLE || entry.kind() == EntryKind.EMPTY) {
             return Shape.WRAPPER;
         }
         boolean singleRoll = pool.pool().rolls instanceof ConstantValue(float value) && value == 1
                 && pool.pool().bonusRolls instanceof ConstantValue(float bonus) && bonus == 0;
-        return singleRoll && entry.entry() instanceof LootItem ? Shape.WRAPPER : Shape.BRANCH;
-    }
-
-    private static boolean known(TableShape table) {
-        return table.table().getClass() == LootTable.class
-                && table.pools().stream().allMatch(pool -> pool.pool().getClass() == LootPool.class
-                && pool.entries().stream().allMatch(CatalogTopology::known));
-    }
-
-    private static boolean known(EntryShape entry) {
-        Class<?> type = entry.entry().getClass();
-        if (type == LootItem.class || type == EmptyLootItem.class || type == TagEntry.class) {
-            return true;
-        }
-        if (type == NestedLootTable.class) {
-            return entry.call() != null || known(entry.inline());
-        }
-        return (type == AlternativesEntry.class || type == SequentialEntry.class || type == EntryGroup.class)
-                && entry.children().stream().allMatch(CatalogTopology::known);
+        return singleRoll && entry.kind() == EntryKind.ITEM ? Shape.WRAPPER : Shape.BRANCH;
     }
 
     private record Visit(ResourceLocation id, boolean fullCall, boolean external) {}

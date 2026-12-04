@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -15,7 +16,7 @@ import java.util.Set;
  * 位置改写），因此这里只能保存"本表局部语义 + 引用位置描述"，由投影层在链接期把父表的
  * 继承条件和函数链拼上去。若缓存展开结果，第二个引用位置就会拿到错误的条件与函数。
  * <p>
- * 事件按 JSON 中的出现顺序排列，物品条目与引用位置混在同一个列表里——顺序有意义：
+ * 事件按生效结构的出现顺序排列，物品条目与引用位置混在同一个列表里——顺序有意义：
  * 物品按签名去重时"先出现者胜"，获取路径的顺序也与首次出现顺序一致。
  * <p>
  * 每个事件携带两个**本表局部**快照：{@code inheritedConditions}（自本表根向下累积的
@@ -95,7 +96,7 @@ public record CompiledLootTable(ResourceLocation id, String declaredType, List<E
      * 同一子表在两个位置被引用且 conditions / functions 不同时，两条获取路径必须各自保留；
      * 图上的拓扑边可以去重，但编译产物不行。
      */
-    public record ReferenceSite(ResourceLocation target,
+    public record ReferenceSite(LootCallSite call,
                                 List<LootConditionInfo> siteConditions,
                                 List<JsonElement> siteFunctions,
                                 List<LootConditionInfo> inheritedConditions,
@@ -103,6 +104,11 @@ public record CompiledLootTable(ResourceLocation id, String declaredType, List<E
                                 boolean luckAffected,
                                 List<LuckSpec> inheritedLuckSpecs,
                            LuckSpec luckSpec) implements Event {
+        /** 返回当前具名调用的目标表。 */
+        public ResourceLocation target() {
+            return call.target();
+        }
+
         public ReferenceSite {
             siteConditions = List.copyOf(siteConditions);
             siteFunctions = List.copyOf(siteFunctions);

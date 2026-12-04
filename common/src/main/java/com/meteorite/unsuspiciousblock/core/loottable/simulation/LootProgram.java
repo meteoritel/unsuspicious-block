@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
@@ -78,9 +79,7 @@ record LootProgram(Table root, List<Modifier> modifiers) {
         }
     }
 
-    record Entry(Gate gate, Expansion mode, List<Entry> children, List<Ticket> tickets) {}
-
-    enum Expansion { LEAF, GROUP, SEQUENCE, ALTERNATIVES, OPAQUE }
+    record Entry(Gate gate, LootExpansion mode, List<Entry> children, List<Ticket> tickets) {}
 
     record Ticket(int weight, List<ItemStack> items, Call child, List<Function> functions) {}
 
