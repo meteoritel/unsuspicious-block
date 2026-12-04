@@ -43,8 +43,8 @@ public final class CatalogDisplayDerivation {
             var evidence = reading.items().get(key);
             boolean applicable = scenario.applicableSignatures().contains(key)
                     && item.acquisitionPaths().stream().anyMatch(path ->
-                            path.active(input.disabledMods()) && !path.luckImpossible() && (path.luckGate() == null
-                                    || input.params().luck() >= path.luckGate().minLuck().orElse(Double.NEGATIVE_INFINITY)));
+                            path.active(input.disabledMods())
+                                    && ScenarioConditionEvaluator.isLuckSatisfied(path.luckGate(), input.params().luck()));
             List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
@@ -67,13 +67,15 @@ public final class CatalogDisplayDerivation {
             ResourceLocation id = child.tableId();
             var conditions = child.conditions();
             var evidence = reading.children().get(id);
+            var gate = constraint.childEntryLuckGates().get(id);
             boolean applicable = scenario.applicableChildTables().contains(id)
+                    && ScenarioConditionEvaluator.isLuckSatisfied(gate, input.params().luck())
                     && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(conditions, enabled, world);
             List<PathHint> hints = applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsForChildEntry(
                             childTableConditions(raw, id),
-                            constraint.childEntryLuckGates().get(id), constraint.luckAffectedChildren().contains(id));
+                            gate, constraint.luckAffectedChildren().contains(id));
             childProbabilities.add(new ChildTableProbability(id, display(evidence, hints), conditions, hints));
         }
 

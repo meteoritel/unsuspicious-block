@@ -23,9 +23,9 @@ import java.util.OptionalDouble;
  * {@code trend} 表达提高幸运对该路径产出概率的整体方向（增率/降率/混合），独立于是否存在门槛。
  *
  * @param impossible     是否静态证明在任何可表示的幸运下都拿不到
- * @param minLuck        使权重恢复为正所需的最小幸运（已对齐网格并回验）；空表示该门槛不适用
+ * @param minLuck        路径启用所需的最小幸运，涵盖正权重与零基础抽取时所需的奖励抽取
  * @param rangeLimited   是否存在上限或多段不连续区间（因此不给具体数值）
- * @param bonusRollsGate 使奖励抽取开始生效所需的最小幸运；空表示该池没有可静态求值的额外抽取
+ * @param bonusRollsGate 使奖励抽取开始生效所需的最小幸运，用于额外抽取提示
  * @param trend          提高幸运对该路径产出的整体影响方向
  */
 public record LuckGate(boolean impossible, OptionalDouble minLuck, boolean rangeLimited,

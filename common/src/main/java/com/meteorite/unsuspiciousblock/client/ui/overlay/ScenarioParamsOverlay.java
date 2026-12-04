@@ -31,7 +31,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
@@ -96,7 +96,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         levels.putAll(current.toolEnchantments());
         Font font = Minecraft.getInstance().font;
         luckText = new UiTextInput(() -> UnsuspiciousUiTheme.PARCHMENT, font, text("params.luck"));
-        luckSlider = new UiScalarSlider(UiNumberPolicy.of(LuckGateAnalysis.MIN_LUCK, LuckGateAnalysis.MAX_LUCK, 1, 0.01));
+        luckSlider = new UiScalarSlider(UiNumberPolicy.of(LuckGrid.MIN_LUCK, LuckGrid.MAX_LUCK, 1, LuckGrid.SPACING));
         luckSlider.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiSliderRole.COMPACT);
         luckSlider.setLabel(text("params.luck"));
         luckSlider.setFormatter(ignored -> Component.empty());
@@ -182,7 +182,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     private static @Nullable Double parseLuck(String text) {
         try {
             double value = Double.parseDouble(text.trim().replace(',', '.'));
-            return Double.isFinite(value) && value >= LuckGateAnalysis.MIN_LUCK && value <= LuckGateAnalysis.MAX_LUCK ? value : null;
+            return Double.isFinite(value) && value >= LuckGrid.MIN_LUCK && value <= LuckGrid.MAX_LUCK ? value : null;
         } catch (NumberFormatException invalid) {
             return null;
         }
