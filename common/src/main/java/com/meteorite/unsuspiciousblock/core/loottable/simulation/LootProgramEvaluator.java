@@ -16,12 +16,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProject
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Query;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Atom;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Cause;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadKey;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadValues;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Source;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Stage;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Target;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.component.DataComponentPatch;
@@ -55,7 +53,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-/** 同时求所有观测的边际概率，按总权重合并候选组的随机状态。 */
+/** 在同一次抽取中求值各阶段的联合事件，按总权重合并候选组的随机状态。 */
 final class LootProgramEvaluator {
     private static final ReadKey CALL_ROUTES = new ReadKey(
             ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_observation"), "call_routes");
@@ -66,7 +64,6 @@ final class LootProgramEvaluator {
     private static final int MAX_WORK = 262_144;
     private static final int MAX_POOL_WEIGHT_WORK = MAX_WORK / 4;
     private static final int MAX_POOL_CONDITION_RANGES = 4;
-    private static final int MAX_JOINT_ATOMS = 7;
     private static final int MAX_SHARED_FACTS = 5;
     private static final Event RAW = new Event(null, null, true);
     private static final Event NONEMPTY = new Event(null, null, false);
@@ -94,10 +91,6 @@ final class LootProgramEvaluator {
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
     private Map<ConditionIdentity, Boolean> facts = Map.of();
-    private Set<Event> nativeEvents = Set.of();
-    private final Map<ResourceLocation, Set<Source>> nativeItems = new LinkedHashMap<>();
-    private final Map<LootResultSignature, Set<Source>> nativeSignatures = new LinkedHashMap<>();
-    private final Map<Atom, Set<LootObservation.Cause>> nativeCauses = new LinkedHashMap<>();
     private int weightLimits;
     private int peakWeightStates;
     private long peakStateWeightSpan;
@@ -170,25 +163,12 @@ final class LootProgramEvaluator {
                     return null;
                 }
             }
-            var outputs = new ObservedOutputs();
+            var outputs = new ObservedOutputs(List.of());
             outputs.signatures.addAll(reading.discoveries());
             reading.signatureItems().forEach(item -> outputs.items.put(item.signature(), item.item()));
+            reading.causes().forEach(target -> outputs.causes.put(target.query(), Set.copyOf(target.causes())));
             acceptHit(key);
             return new Observation(new Vector(events, reading.items(), reading.children()), outputs);
-        }
-
-        private @Nullable LootObservation.Result restoreNative(CompoundTag query, @Nullable CompoundTag key,
-                                                               ReadValues reads) {
-            var tag = lookup(key);
-            if (tag == null) return null;
-            try {
-                var result = LootObservationCodec.readNative(query, tag, reads);
-                acceptHit(key);
-                return result;
-            } catch (RuntimeException exception) {
-                invalidEvidence++;
-                return null;
-            }
         }
 
         private @Nullable CompoundTag lookup(@Nullable CompoundTag key) {
@@ -214,20 +194,14 @@ final class LootProgramEvaluator {
                     .map(entry -> new LootObservationCodec.Value(entry.getKey(), entry.getValue())).toList();
             var signatures = observed.outputs().items.entrySet().stream()
                     .map(entry -> new LootObservationCodec.SignatureItem(entry.getKey(), entry.getValue())).toList();
+            var causes = observed.outputs().causes.entrySet().stream()
+                    .map(entry -> new LootObservationCodec.TargetCauses(entry.getKey(), List.copyOf(entry.getValue()))).toList();
             var evidence = new LootObservationCodec.Evidence(values, result.items(), result.children(),
-                    List.copyOf(observed.outputs().signatures), signatures);
+                    List.copyOf(observed.outputs().signatures), signatures, causes);
             if (LootObservationCodec.Evidence.CODEC.encodeStart(NbtOps.INSTANCE, evidence).result().orElse(null)
                     instanceof CompoundTag tag) {
                 stage(key, tag);
             } else {
-                encodingFailures++;
-            }
-        }
-
-        private void stageNative(CompoundTag query, CompoundTag key, LootObservation.Result observed) {
-            try {
-                stage(key, LootObservationCodec.nativeEvidence(query, observed));
-            } catch (RuntimeException exception) {
                 encodingFailures++;
             }
         }
@@ -278,12 +252,33 @@ final class LootProgramEvaluator {
     private record Observation(Vector result, ObservedOutputs outputs) {}
 
     private static final class ObservedOutputs {
+        private final List<LootCallSite> path;
         private final Set<LootResultSignature> signatures = new LinkedHashSet<>();
         private final Map<String, Item> items = new LinkedHashMap<>();
+        private final Map<Query, Set<Cause>> causes = new LinkedHashMap<>();
 
-        void add(ObservedOutputs outputs) {
+        ObservedOutputs(List<LootCallSite> path) {
+            this.path = path;
+        }
+
+        void add(ObservedOutputs outputs, List<LootCallSite> prefix) {
             signatures.addAll(outputs.signatures);
             outputs.items.forEach(items::putIfAbsent);
+            addCauses(outputs, prefix);
+        }
+
+        void addCauses(ObservedOutputs outputs, List<LootCallSite> prefix) {
+            outputs.causes.forEach((query, reasons) -> {
+                var combined = causes.computeIfAbsent(query, ignored -> new LinkedHashSet<>());
+                for (var reason : reasons) {
+                    combined.add(new Cause(reason.reason(), reason.stage(), join(prefix, reason.path()), reason.operation()));
+                }
+            });
+        }
+
+        void component(Query query, DataComponentType<?> component, UnknownReason reason) {
+            causes.computeIfAbsent(query, ignored -> new LinkedHashSet<>())
+                    .add(new Cause(reason, Stage.RAW_CALLBACK, List.of(), component.toString()));
         }
     }
 
@@ -294,96 +289,6 @@ final class LootProgramEvaluator {
     long peakStateWeightSpan() { return peakStateWeightSpan; }
 
     boolean workLimitReached() { return workLimitReached; }
-
-    /** 对同一次抽取的原始阶段执行联合观测，列表规则由调用者以原始观测组装。 */
-    LootObservation.Result observe(LootProgram program, LootObservation.Query query) {
-        long lookupStarted = System.nanoTime();
-        var root = program.root();
-        var reads = observations.inputs.readValues(root, program.splitRoot());
-        CompoundTag name = null;
-        CompoundTag key = null;
-        if (root.address() != null && reads != ReadValues.EMPTY) {
-            var dependencies = new LinkedHashMap<>(reads.values());
-            appendRouteReads(root, Route.ROOT, dependencies);
-            reads = new ReadValues(dependencies);
-            try {
-                name = LootObservationCodec.nativeQuery(root.address().table(), program.splitRoot(), query);
-                key = LootObservationData.key(name, LootObservationCodec.reads(reads));
-            } catch (RuntimeException exception) {
-                observations.encodingFailures++;
-            }
-            if (name != null) {
-                var cached = observations.restoreNative(name, key, reads);
-                if (cached != null) {
-                    observations.lookupNanos += System.nanoTime() - lookupStarted;
-                    cached.signatures().keySet().forEach(discovered);
-                    return cached;
-                }
-            }
-        } else {
-            observations.encodingFailures++;
-        }
-        observations.lookupNanos += System.nanoTime() - lookupStarted;
-        int previousLimits = weightLimits;
-        long started = System.nanoTime();
-        observations.recursions++;
-        var result = evaluateObservation(program, query, reads);
-        observations.nativeNanos += System.nanoTime() - started;
-        if (name != null && key != null && !workLimitReached && previousLimits == weightLimits) {
-            observations.stageNative(name, key, result);
-        }
-        return result;
-    }
-
-    private LootObservation.Result evaluateObservation(LootProgram program, LootObservation.Query query,
-                                                       ReadValues reads) {
-        var atoms = List.copyOf(query.atoms());
-        var events = new LinkedHashSet<Event>();
-        for (var atom : atoms) events.add(Event.rawObservation(Set.of(atom)));
-        if (atoms.size() <= MAX_JOINT_ATOMS) {
-            for (int mask = 1; mask < 1 << atoms.size(); mask++) {
-                var subset = new LinkedHashSet<Atom>();
-                for (int index = 0; index < atoms.size(); index++) {
-                    if ((mask & 1 << index) != 0) subset.add(atoms.get(index));
-                }
-                events.add(Event.rawObservation(Set.copyOf(subset)));
-            }
-        } else {
-            events.add(Event.rawObservation(query.atoms()));
-        }
-        nativeEvents = events;
-        nativeItems.clear();
-        nativeSignatures.clear();
-        nativeCauses.clear();
-        Vector result;
-        try {
-            var root = new Checkpoint(0, List.of(), false, program.splitRoot());
-            result = withFacts(new LootProgram(program.root(), List.of(), program.splitRoot()), () -> table(program.root(),
-                    new TableUse(List.of(), program.splitRoot(), Route.ROOT, List.of(), List.of(), List.of(root))));
-        } catch (BudgetExceeded exceeded) {
-            result = Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
-        } finally {
-            nativeEvents = Set.of();
-        }
-        var probabilities = new LinkedHashMap<Set<Atom>, Bounds>();
-        for (var event : events) {
-            var atomsInEvent = event.atoms();
-            Bounds bounds = atomsInEvent.stream().anyMatch(atom -> atom.stage() == Stage.FINAL_LIST)
-                    ? Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION) : result.get(event);
-            probabilities.put(atomsInEvent, bounds);
-            if (atomsInEvent.size() == 1 && bounds.reason() != null) {
-                var atom = atomsInEvent.iterator().next();
-                var causes = nativeCauses.computeIfAbsent(atom, ignored -> new LinkedHashSet<>());
-                if (causes.isEmpty()) causes.add(new LootObservation.Cause(bounds.reason(), atom.stage(), atom.path(), "native"));
-            }
-        }
-        nativeCauses.keySet().removeIf(atom -> probabilities.get(Set.of(atom)).reason() == null);
-        return new LootObservation.Result(probabilities, nativeItems, nativeSignatures, nativeCauses, reads);
-    }
-
-    Result evaluate(LootProgram program) {
-        return evaluate(program, Map.of());
-    }
 
     Result evaluate(LootProgram program, Map<ResourceLocation, List<List<LootCallSite>>> childPaths) {
         childPaths.forEach((id, paths) -> {
@@ -789,7 +694,6 @@ final class LootProgramEvaluator {
     }
 
     private Vector table(LootProgram.Table table, TableUse use) {
-        if (!nativeEvents.isEmpty()) return evaluateTable(table, use);
         var query = new ObservationQuery(use, requestedObservations, collectSignatureItems, factReads(table, use));
         Observation cached = observations.get(table, query);
         CompoundTag durable = null;
@@ -805,15 +709,15 @@ final class LootProgramEvaluator {
             observations.lookupNanos += System.nanoTime() - started;
             if (cached != null) observations.put(table, query, cached);
         }
+        var caller = observing;
         if (cached != null) {
             var outputs = cached.outputs();
             outputs.signatures.forEach(discovered);
             outputs.items.forEach(signatureItems::putIfAbsent);
-            if (observing != null) observing.add(outputs);
+            collectObservations(caller, use, outputs);
             return cached.result();
         }
-        var caller = observing;
-        var outputs = new ObservedOutputs();
+        var outputs = new ObservedOutputs(use.path());
         int previousLimits = weightLimits;
         Vector result;
         long started = caller == null ? System.nanoTime() : 0;
@@ -828,13 +732,28 @@ final class LootProgramEvaluator {
                 observations.nativeNanos += System.nanoTime() - started - (observations.lookupNanos - previousLookup);
             }
         }
-        if (caller != null) caller.add(outputs);
+        collectObservations(caller, use, outputs);
         if (!workLimitReached && weightLimits == previousLimits) {
             var observed = new Observation(result, outputs);
             observations.put(table, query, observed);
             observations.stage(durable, observed);
         }
         return result;
+    }
+
+    private void collectObservations(@Nullable ObservedOutputs caller, TableUse use, ObservedOutputs outputs) {
+        if (caller == null) {
+            if (outputs.causes.isEmpty()) return;
+            if (use.path().isEmpty()) {
+                projectionCauses = mergeCauses(projectionCauses, outputs.causes);
+            } else {
+                var causes = new ObservedOutputs(List.of());
+                causes.addCauses(outputs, use.path());
+                projectionCauses = mergeCauses(projectionCauses, causes.causes);
+            }
+        } else {
+            caller.add(outputs, use.path().subList(caller.path.size(), use.path().size()));
+        }
     }
 
     private @Nullable CompoundTag observationKey(LootProgram.Table table, ObservationQuery query) {
@@ -849,7 +768,7 @@ final class LootProgramEvaluator {
         name.put("route", observingRoute(use.route()));
         name.putBoolean("split", use.split());
         name.putBoolean("collect_signature_items", query.collectSignatureItems());
-        name.put("observations", queryEvents(query.events()));
+        name.put("observations", LootObservationCodec.orderedEvents(query.events()));
         if (query.events().stream().anyMatch(LootProgramEvaluator::needsCallPath)) {
             name.put("path", LootObservationCodec.encodePath(use.path()));
         }
@@ -859,7 +778,7 @@ final class LootProgramEvaluator {
                 var value = new CompoundTag();
                 value.putInt("outer_functions", probe.outerFunctions());
                 value.putBoolean("split", probe.split());
-                value.put("observations", queryEvents(probe.observations()));
+                value.put("observations", LootObservationCodec.orderedEvents(probe.observations()));
                 probes.add(value);
             }
             name.put("probes", probes);
@@ -944,12 +863,6 @@ final class LootProgramEvaluator {
             value.putBoolean("group", groups.contains(route.inlineSource()));
         }
         return value;
-    }
-
-    private static ListTag queryEvents(Iterable<Event> events) {
-        var values = new ArrayList<Query>();
-        for (Event event : events) values.add(event.query());
-        return LootObservationCodec.orderedQueries(values);
     }
 
     private Vector evaluateTable(LootProgram.Table table, TableUse use) {
@@ -1211,62 +1124,36 @@ final class LootProgramEvaluator {
         var path = site == null ? use.path() : join(use.path(), List.of(site));
         var probes = use.probes();
         if (site != null) {
-            List<Event> observed = entranceObservations.getOrDefault(call.id(), Set.of()).stream()
-                    .filter(event -> Objects.requireNonNull(event.query().entrance()).matches(path, entry ? route.child() : null))
-                    .toList();
-            if (!observed.isEmpty()) probes = join(List.of(new EntranceProbe(use.functions().size(), call.split(), observed)), probes);
+            var observed = new LinkedHashSet<Event>();
+            for (var event : entranceObservations.getOrDefault(call.id(), Set.of())) {
+                if (Objects.requireNonNull(event.query().entrance()).matches(path, entry ? route.child() : null)) {
+                    observed.add(event);
+                }
+            }
+            if (entry) {
+                observed.add(new Event(null, call.id(), false));
+                observed.add(Event.projection(Query.entrance(call.id(), site)));
+            }
+            if (!observed.isEmpty()) {
+                probes = join(List.of(new EntranceProbe(use.functions().size(), call.split(), List.copyOf(observed))), probes);
+            }
         }
-        if (!nativeEvents.isEmpty()) {
-            var checkpoints = site == null ? use.checkpoints() : join(List.of(
-                    new Checkpoint(use.functions().size(), path, true, call.split())), use.checkpoints());
-            return table(call.table(), new TableUse(use.functions(), use.split() || call.split(), route, probes,
-                    path, checkpoints));
-        }
-        Vector result = table(call.table(), new TableUse(use.functions(), use.split() || call.split(), route, probes,
-                path, List.of()));
-        if (!entry) return result;
-        Vector atEntry = table(call.table(), new TableUse(List.of(), call.split(), route, null));
-        Bounds nonempty = atEntry.get(NONEMPTY);
-        var events = new LinkedHashMap<>(result.events());
-        events.put(new Event(null, call.id(), false), nonempty);
-        events.put(Event.projection(Query.entrance(call.id(), call.site())), nonempty);
-        return new Vector(events, result.items(), result.children());
+        return table(call.table(), new TableUse(use.functions(), use.split() || call.split(), route, probes, path));
     }
 
     private Vector stack(ItemStack stack, TableUse use, int index) {
-        return stack(stack, use, index, Map.of(), use.checkpoints());
-    }
-
-    private Vector stack(ItemStack stack, TableUse use, int index, Map<DataComponentType<?>, UnknownReason> unknown,
-                         List<Checkpoint> checkpoints) {
-        charge(1);
-        var functions = use.functions();
-        int remaining = functions.size() - index;
-        for (var checkpoint : checkpoints) {
-            if (remaining == checkpoint.remaining()) nativeDiscovery(stack, unknown, use);
-        }
-        var output = stackAfterCheckpoint(stack, use, index, unknown, checkpoints);
-        if (nativeEvents.isEmpty()) return output;
-        for (var checkpoint : checkpoints) {
-            if (remaining == checkpoint.remaining()) {
-                var before = checkpointEvents(stack, unknown, use, checkpoint.path(), checkpoint.child(), checkpoint.split());
-                // 在同一个栈分支内，先发生的回调和后续输出共享该栈的随机结果。
-                output = output.combine(before, Bounds::conservativeUnion);
-            }
-        }
-        return output;
+        return stack(stack, use, index, Map.of());
     }
 
     @SuppressWarnings("deprecation")
-    private Vector stackAfterCheckpoint(ItemStack stack, TableUse use, int index,
-                                        Map<DataComponentType<?>, UnknownReason> unknown, List<Checkpoint> checkpoints) {
+    private Vector stack(ItemStack stack, TableUse use, int index, Map<DataComponentType<?>, UnknownReason> unknown) {
+        charge(1);
         var functions = use.functions();
-        var source = use.route().child();
         var matching = use.probes().stream().filter(probe -> index == functions.size() - probe.outerFunctions()).toList();
         if (!matching.isEmpty()) {
             var later = use.probes().stream().filter(probe -> index != functions.size() - probe.outerFunctions()).toList();
-            var withoutProbe = new TableUse(functions, use.split(), use.route(), later, use.path(), checkpoints);
-            var output = stackAfterCheckpoint(stack, withoutProbe, index, unknown, checkpoints);
+            var withoutProbe = new TableUse(functions, use.split(), use.route(), later, use.path());
+            var output = stack(stack, withoutProbe, index, unknown);
             if (stack.isEmpty()) return output;
             var events = new LinkedHashMap<>(output.events());
             for (var probe : matching) {
@@ -1280,8 +1167,8 @@ final class LootProgramEvaluator {
 
         var function = functions.get(index);
         var gate = gate(function.gate());
-        if (gate.chance() == 0) return stack(stack, use, index + 1, unknown, checkpoints);
-        var missed = gate.equals(Gate.ALWAYS) ? Vector.ZERO : stack(stack, use, index + 1, unknown, checkpoints);
+        if (gate.chance() == 0) return stack(stack, use, index + 1, unknown);
+        var missed = gate.equals(Gate.ALWAYS) ? Vector.ZERO : stack(stack, use, index + 1, unknown);
         List<LootProgram.Outcome> outcomes;
         var reason = function.uncertainty();
         try {
@@ -1296,12 +1183,12 @@ final class LootProgramEvaluator {
             var writes = function.effect().writes();
             if (!writes.isEmpty()) {
                 // 有界组件效果保留当前物品、计数和其他组件。
-                hit = stack(stack, use, index + 1, updateUnknown(unknown, function, reason), checkpoints);
+                hit = stack(stack, use, index + 1, updateUnknown(unknown, function, reason));
             } else if (function.uncertainReplacement() == Items.AIR) {
                 var empty = LootProgram.copyForFunction(stack);
                 empty.setCount(0);
-                hit = stack(empty, use, index + 1, unknown, checkpoints)
-                        .envelope(stack(stack, use, index + 1, unknown, checkpoints), reason);
+                hit = stack(empty, use, index + 1, unknown)
+                        .envelope(stack(stack, use, index + 1, unknown), reason);
             } else {
                 hit = opaqueStack(use, index, reason);
             }
@@ -1318,7 +1205,7 @@ final class LootProgramEvaluator {
             Sum result = new Sum();
             for (var state : states.entrySet()) {
                 var weighted = state.getValue();
-                result.add(stack(weighted.stack(), use, index + 1, state.getKey().unknown(), checkpoints), weighted.mass());
+                result.add(stack(weighted.stack(), use, index + 1, state.getKey().unknown()), weighted.mass());
             }
             hit = result.finish();
         }
@@ -1333,20 +1220,6 @@ final class LootProgramEvaluator {
         for (var probe : use.probes()) {
             if (probe.outerFunctions() >= use.functions().size() - index) continue;
             for (var event : probe.observations()) values.put(event, Bounds.unknown(reason));
-        }
-        for (var event : nativeEvents) {
-            for (var atom : event.atoms()) {
-                for (var checkpoint : use.checkpoints()) {
-                    if (checkpoint.remaining() >= use.functions().size() - index
-                            || !checkpoint.path().equals(atom.path()) || atom.stage() != Stage.RAW_CALLBACK) continue;
-                    var target = atom.target();
-                    if (target.acceptsEmpty() && target.item() == null && target.signature() == null
-                            && (target.group() == null || target.group().equals(use.route().inlineSource()))
-                            && (target.source() == null || use.path().contains(target.source()))) {
-                        values.put(event, Bounds.ONE);
-                    }
-                }
-            }
         }
         return new Vector(values, Bounds.unknown(reason), Bounds.ZERO);
     }
@@ -1388,6 +1261,9 @@ final class LootProgramEvaluator {
             rememberItem(key, stack.getItem());
             values.put(new Event(key, null, false), unresolved);
             values.put(Event.projection(Query.signature(key, new Origin(source, group))), unresolved);
+            if (observing != null) {
+                unknown.forEach((component, reason) -> observing.component(Query.signature(key), component, reason));
+            }
             var additional = signatureObservations.get(key);
             if (additional == null) continue;
             for (var event : additional) {
@@ -1418,48 +1294,6 @@ final class LootProgramEvaluator {
 
     private static UnknownReason uncertainty(Map<DataComponentType<?>, UnknownReason> unknown) {
         return unknown.values().stream().reduce(UnknownReason::limitingCause).orElse(UnknownReason.UNSUPPORTED_EXECUTION);
-    }
-
-    private void nativeDiscovery(ItemStack stack, Map<DataComponentType<?>, UnknownReason> unknown, TableUse use) {
-        if (stack.isEmpty()) return;
-        var source = new Source(use.path(), use.route().inlineSource());
-        nativeItems.computeIfAbsent(BuiltInRegistries.ITEM.getKey(stack.getItem()), ignored -> new LinkedHashSet<>()).add(source);
-        var signature = provenSignature(stack, unknown);
-        if (signature != null) nativeSignatures.computeIfAbsent(signature, ignored -> new LinkedHashSet<>()).add(source);
-    }
-
-    private Vector checkpointEvents(ItemStack stack, Map<DataComponentType<?>, UnknownReason> unknown, TableUse use,
-                                    List<LootCallSite> path, boolean child, boolean split) {
-        var values = new LinkedHashMap<Event, Bounds>();
-        var signature = stack.isEmpty() ? null : provenSignature(stack, unknown);
-        for (var event : nativeEvents) {
-            for (var atom : event.atoms()) {
-                if (!atom.path().equals(path) || atom.stage() == Stage.FINAL_LIST
-                        || child && atom.stage() == Stage.NATIVE_LIST) continue;
-                if (atom.stage() != Stage.RAW_CALLBACK && split && !enabled.test(stack)) continue;
-                Bounds hit = test(atom.target(), stack, signature, unknown, use);
-                if (hit.upper() == 0) continue;
-                values.merge(event, hit, Bounds::conservativeUnion);
-                if (hit.reason() != null) {
-                    var causes = nativeCauses.computeIfAbsent(atom, ignored -> new LinkedHashSet<>());
-                    unknown.forEach((component, reason) ->
-                            causes.add(new LootObservation.Cause(reason, atom.stage(), path, component.toString())));
-                }
-            }
-        }
-        return new Vector(values, Bounds.ZERO, Bounds.ZERO);
-    }
-
-    private static Bounds test(Target target, ItemStack stack, @Nullable LootResultSignature signature,
-                               Map<DataComponentType<?>, UnknownReason> unknown, TableUse use) {
-        if (target.source() != null && !use.path().contains(target.source())) return Bounds.ZERO;
-        if (target.group() != null && !target.group().equals(use.route().inlineSource())) return Bounds.ZERO;
-        if (stack.isEmpty()) return target.acceptsEmpty() && target.item() == null && target.signature() == null
-                ? Bounds.ONE : Bounds.ZERO;
-        if (target.item() != null && !target.item().equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) return Bounds.ZERO;
-        if (target.signature() == null || target.signature().equals(signature)) return Bounds.ONE;
-        if (signature != null || !LootResultMatcher.couldMatch(stack, target.signature(), unknown.keySet())) return Bounds.ZERO;
-        return Bounds.unknown(uncertainty(unknown));
     }
 
     private record WeightedStack(ItemStack stack, double mass) {}
@@ -1664,11 +1498,8 @@ final class LootProgramEvaluator {
         }
     }
 
-    record Event(String item, ResourceLocation child, boolean raw, Query query, Set<Atom> atoms) {
-        Event(String item, ResourceLocation child, boolean raw, Query query) { this(item, child, raw, query, Set.of()); }
+    record Event(String item, ResourceLocation child, boolean raw, Query query) {
         Event(String item, ResourceLocation child, boolean raw) { this(item, child, raw, null); }
-
-        static Event rawObservation(Set<Atom> atoms) { return new Event(null, null, false, null, atoms); }
 
         static Event projection(Query query) { return new Event(null, null, false, query); }
 
@@ -1685,16 +1516,14 @@ final class LootProgramEvaluator {
     }
     private record EntranceProbe(int outerFunctions, boolean split, List<Event> observations) {}
 
-    private record Checkpoint(int remaining, List<LootCallSite> path, boolean child, boolean split) {}
-
     private record TableUse(List<LootProgram.Function> functions, boolean split, Route<LootCallSite> route,
-                            List<EntranceProbe> probes, List<LootCallSite> path, List<Checkpoint> checkpoints) {
+                            List<EntranceProbe> probes, List<LootCallSite> path) {
         TableUse(List<LootProgram.Function> functions, boolean split, Route<LootCallSite> route, @Nullable EntranceProbe probe) {
-            this(functions, split, route, probe == null ? List.of() : List.of(probe), List.of(), List.of());
+            this(functions, split, route, probe == null ? List.of() : List.of(probe), List.of());
         }
 
         TableUse withFunctions(List<LootProgram.Function> applied) {
-            return new TableUse(applied, split, route, probes, path, checkpoints);
+            return new TableUse(applied, split, route, probes, path);
         }
     }
     private record State(long weight, boolean success) {}
