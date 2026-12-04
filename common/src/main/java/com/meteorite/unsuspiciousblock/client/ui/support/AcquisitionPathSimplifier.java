@@ -357,6 +357,9 @@ public final class AcquisitionPathSimplifier {
         if (condition instanceof LootConditionInfo info) {
             return switch (info.semantics()) {
                 case ConditionSemantics.Chance ignored -> ConditionKind.CHANCE;
+                case ConditionSemantics.UniformChance ignored -> ConditionKind.CHANCE;
+                case ConditionSemantics.SurvivesExplosion ignored -> ConditionKind.CHANCE;
+                case ConditionSemantics.AttackerChance ignored -> ConditionKind.ENCHANT;
                 case ConditionSemantics.EnchantedChance ignored -> ConditionKind.ENCHANT;
                 case ConditionSemantics.ToolPredicate ignored -> ConditionKind.TOOL;
                 case ConditionSemantics.Unknown ignored -> ConditionKind.SPECIAL;
@@ -386,6 +389,9 @@ public final class AcquisitionPathSimplifier {
             if (info instanceof LootConditionInfo conditionInfo) {
                 return switch (conditionInfo.semantics()) {
                     case ConditionSemantics.Chance ignored -> TooltipBuilder.CONDITION_PROBABILISTIC;
+                    case ConditionSemantics.UniformChance ignored -> TooltipBuilder.CONDITION_PROBABILISTIC;
+                    case ConditionSemantics.SurvivesExplosion ignored -> TooltipBuilder.CONDITION_PROBABILISTIC;
+                    case ConditionSemantics.AttackerChance ignored -> TooltipBuilder.CONDITION_PROBABILISTIC;
                     case ConditionSemantics.EnchantedChance ignored -> TooltipBuilder.CONDITION_PROBABILISTIC;
                     case ConditionSemantics.Controlled ignored -> TooltipBuilder.CONDITION_RUNTIME;
                     case ConditionSemantics.ToolPredicate ignored -> TooltipBuilder.CONDITION_RUNTIME;
