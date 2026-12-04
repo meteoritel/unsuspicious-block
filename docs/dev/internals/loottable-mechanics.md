@@ -17,10 +17,10 @@ flowchart LR
     Hash --> Pub["7. 单个 volatile 原子发布"]
 ```
 
-- **快照（`LootTableSourceSnapshot.capture`）**。读取生效注册表中的表和调用结构，从生效对象反编码静态展示所需的 JSON，并缓存内容摘要。
+- **快照（`LootTableSourceSnapshot.capture`）**。从生效注册表读取表、池、条目类别和调用位点。目录、拓扑和概率编译共用这一结构，Codec 编码支持描述、依赖扫描和内容摘要。
 - **引用图（`LootTableReferenceGraph.build`）**。直接边保留生效表的原生调用位置和平台声明边。导航用的直接子表只包含存在的目标，排除自引用并按首次出现顺序去重。
 - **环排除**：在收录根的初始可达集内，沿原生表调用计算强连通分量（SCC），将闭环成员移出目录并记录一次性告警。平台注入在根表抽取结束后调用子表，其浏览边仍参与目录可达性。
-- **编译（`LootTableCompiler`）**。单表 JSON 转为上下文无关的 `CompiledLootTable`。具名调用保留为 `ReferenceSite`，标签展开为物品 ID，投影拼接函数链后派生结果签名。单表编译失败跳过静态候选，并在目录状态中列出原因。无法读取的扩展条件仍以未知语义进入静态说明。
+- **编译（`LootTableCompiler`）**。生效表结构转为上下文无关的 `CompiledLootTable`。具名调用保留为 `ReferenceSite`，投影结合调用位点的条件、幸运和函数上下文派生签名。原版备选条目按展开结果短路，候选权重随后由池处理。逐成员展开的 tag 为每个成员发出一张票并跳过 tag 条目的函数，整组展开使用一张票并应用条目函数。未知结构保留覆盖原因。 [目录预算与覆盖](journal-catalog-build.md)
 - **投影（`LootTableProjector`）**：沿引用边拼接编译产物，落地三条投影规则：
   1. 首个保留子表和内联来源归属；
   2. 条件继承顺序（外层传入 → 本表累计 → 当前条目自身）；
@@ -100,7 +100,7 @@ flowchart TD
 概率引擎从生效表提取 `all_of / any_of / inverted` 及其条件顺序，并将场景事实绑定到已捕获的条件。静态阅读和推荐沿用同一条件身份。
 
 - **逻辑与展示分离**：`LootConditionInfo` 的 `ALL / ANY / NOT / LEAF` 与 `logicChildren` 表达原树，`ConditionDisplayRow` 只负责文本。`ScenarioConditionEvaluator` 用同一份 `SimulationInput` 一次折叠整树；条件与附加门槛按顶层 AND 合并，幸运门槛独立核对。类别只用于说明可调参数。
-- **冻结叶子事实**：分析 handler 生成 `ConditionSemantics`，随 `CatalogStreamCodec` 往返并参与目录冻结摘要。环境叶子按已签发 identity 读取勾选值；工具叶子保存物品/标签集合、数量与 vanilla `ENCHANTMENTS` 子谓词的附魔集合及等级范围，并保留组件存在性要求。附魔读取与 `ScenarioParams.createToolStack` 一致：空手没有附魔，非空覆盖替换默认组件，否则沿用工具默认组件。额外组件与未覆盖子谓词保留 `Unknown` 原因；已知约束为假仍能确定阻塞。
+- **冻结叶子事实**。条件处理器签发 `ConditionSemantics`，供概率编译和场景提示读取，并经 `CatalogStreamCodec` 传输。工具叶子分别读取普通附魔和存储附魔组件，场景覆盖作用于普通附魔。固定与 uniform 门槛保留原版浮点支持集。爆炸半径和攻击者装备按代表宿主可提供的事实绑定，无法确定的事实保留原因。
 - **随机支持与未知**：`random_chance`、`tool_enchantment`、`table_bonus` 保存概率或等级曲线，正向判断 `p > 0`、反向判断 `p < 1`，超出档位的 `table_bonus` 沿用末档。求值传播极性与 Kleene 三值，已知短路保留，未解释规则只影响依赖它的路径；阅读与推荐均使用支持集，不抽签。页面据此区分阻塞、存在机会和未知，函数保留项单独展示。
 
 | 条件类型 | 实际模拟处理 |
