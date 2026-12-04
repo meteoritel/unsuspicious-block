@@ -200,8 +200,11 @@ public final class JournalProbability {
     }
 
     private static String percent(double value, RoundingMode rounding) {
-        return BigDecimal.valueOf(value).movePointRight(2).round(DENOISE)
-                .round(new MathContext(SIGNIFICANT_DIGITS, rounding)).stripTrailingZeros().toPlainString() + "%";
+        BigDecimal percent = BigDecimal.valueOf(value).movePointRight(2);
+        if (rounding == RoundingMode.HALF_UP) {
+            percent = percent.round(DENOISE);
+        }
+        return percent.round(new MathContext(SIGNIFICANT_DIGITS, rounding)).stripTrailingZeros().toPlainString() + "%";
     }
 
     private static Component text(String key, Object... args) {

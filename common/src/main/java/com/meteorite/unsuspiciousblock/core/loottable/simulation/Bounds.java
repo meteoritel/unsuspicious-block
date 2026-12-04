@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 
@@ -18,13 +19,10 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
     static Bounds unknown(UnknownReason reason) { return new Bounds(0, 1, reason); }
 
     Bounds {
-        if (lower == upper || lower > 0 && LootProbabilityMath.nearlyEqual(lower, upper)) {
-            double exact = lower == upper ? lower : LootProbabilityMath.clamp((lower + upper) * 0.5);
-            lower = exact;
-            upper = exact;
+        if (lower == upper) {
             reason = null;
             proof = IntervalProof.NONE;
-        } else if (reason == null) {
+        } else if (reason == null && proof != IntervalProof.ENVIRONMENT) {
             reason = UnknownReason.UNSUPPORTED_EXECUTION;
         }
     }
@@ -41,16 +39,26 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         return proof == other.proof ? proof : IntervalProof.ENVIRONMENT;
     }
 
-    boolean numericInterval(boolean all) {
-        return upper > lower && (lower > 0 || upper < 1)
-                && (proof == IntervalProof.CONDITION
-                || proof == IntervalProof.ENVIRONMENT
-                || proof == IntervalProof.NONE && (reason == UnknownReason.WORLD_FACT
-                || reason == UnknownReason.BOUNDED_TRIGGER || reason == UnknownReason.ENVIRONMENT_RANGE)
-                || all && proof != IntervalProof.NONE);
+    Probability.Evidence evidence(boolean all) {
+        double minimum = LootProbabilityMath.clamp(lower);
+        if (lower == upper) return new Probability.Exact(minimum);
+
+        double maximum = LootProbabilityMath.clamp(upper);
+        if (minimum < maximum && (minimum > 0 || maximum < 1) && allowsInterval(all)) {
+            return new Probability.Interval(minimum, maximum, evidenceReason());
+        }
+        return Probability.unknown(evidenceReason());
     }
 
-    UnknownReason intervalReason() {
+    private boolean allowsInterval(boolean all) {
+        return switch (proof) {
+            case CONDITION, ENVIRONMENT -> true;
+            case REMOVAL -> all;
+            case NONE -> reason == UnknownReason.WORLD_FACT || reason == UnknownReason.BOUNDED_TRIGGER;
+        };
+    }
+
+    UnknownReason evidenceReason() {
         return proof == IntervalProof.ENVIRONMENT ? UnknownReason.ENVIRONMENT_RANGE : reason;
     }
 
@@ -111,7 +119,8 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         if (differentBounds && proof != IntervalProof.REMOVAL && (bothExact || proof != IntervalProof.NONE)) {
             proof = IntervalProof.ENVIRONMENT;
         }
-        return new Bounds(low, high, UnknownReason.limitingCause(cause(other), UnknownReason.ENVIRONMENT_RANGE), proof);
+        // 地点汇总口径由 proof 标识，保留原始原因供后续合并时判断事实或执行缺口。
+        return new Bounds(low, high, cause(other), proof);
     }
 
     Bounds multiply(Gate gate) {
