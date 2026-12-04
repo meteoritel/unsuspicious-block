@@ -309,11 +309,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         // 概率/来源附注（放入柔和内衬提示条，避免紧贴底边或与上方信息混成一团）
         List<FormattedCharSequence> notes = new ArrayList<>();
         JournalTooltipSpec.Builder probNotes = JournalTooltipSpec.builder();
-        if (data.probability() != null) {
-            JournalProbability.appendValue(probNotes, JournalProbability.outputScope(), data.probability());
-            JournalProbability.appendDetails(probNotes, data.probability());
-            JournalProbability.appendCauses(probNotes, JournalProbability.causes(data.signature().toStoredKey()));
-        }
+        JournalProbability.appendItemEvidence(probNotes, data.signature(), data.probability(), data.identityProbability());
         int noteBoxW = width - CARD_PAD * 2;
         int noteTextW = Math.max(60, noteBoxW - 24);
         for (Component noteLine : probNotes.build().lines()) {
@@ -336,7 +332,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
     private static List<StatEntry> collectHeaderStats(ItemGridPanel.TooltipData data) {
         List<StatEntry> entries = new ArrayList<>();
-        if (data.probability() != null) {
+        if (data.probability() != null && data.identityProbability() == null) {
             entries.add(new StatEntry(UiAtlas.CHANCE_DICE,
                     JournalProbability.card(data.probability()),
                     JournalProbability.color(data.probability())));

@@ -6,6 +6,8 @@ import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import org.jetbrains.annotations.Nullable;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
@@ -63,6 +65,17 @@ public final class JournalProbability {
             case Probability.NeedsCondition needed -> text(ProbabilityFormat.hasUnresolvedConditions(needed.hints())
                     ? "probability_unresolved_condition" : "probability_needs_condition");
         };
+    }
+
+    /** 卡片标明当前数值覆盖该物品的全部变体。 */
+    public static Component identityCard(Probability probability) {
+        return text("probability_identity_card", card(probability));
+    }
+
+    /** 是否有可呈现的数值、区间、参考值或样本。 */
+    public static boolean hasNumericValue(Probability probability) {
+        return probability.upperBound() >= 0 || probability instanceof Probability.Baseline
+                || probability instanceof Probability.Sampled;
     }
 
     /** 羊皮纸浅底卡片的文字颜色，随概率类型区分。 */
@@ -135,9 +148,7 @@ public final class JournalProbability {
                 if (sampled.hits() == 0) {
                     spec.line(text("probability_miss_hint"), TooltipBuilder.HINT);
                 }
-                if (advanced) {
-                    spec.line(text("probability_samples_detail", sampled.hits(), sampled.draws()), TooltipBuilder.HINT);
-                }
+                spec.line(text("probability_samples_detail", sampled.hits(), sampled.draws()), TooltipBuilder.HINT);
             }
             case Probability.Unknown unknown ->
                     spec.line(advanced ? advancedReason(unknown.reason()) : playerReason(unknown.reason()),
@@ -145,6 +156,28 @@ public final class JournalProbability {
             case Probability.Excluded ignored -> spec.line(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT);
             case Probability.NeedsCondition ignored -> {
             }
+        }
+    }
+
+    /** 显示同一调用中的物品与有效签名证据，并按各自目标附上原因。 */
+    public static void appendItemEvidence(JournalTooltipSpec.Builder spec, @Nullable LootResultSignature signature,
+                                          @Nullable Probability signatureProbability,
+                                          @Nullable Probability identityProbability) {
+        if (signature == null) return;
+        if (identityProbability != null) {
+            Scope scope = outputScope();
+            if (scope != Scope.ITEM) {
+                spec.line(text("probability_output." + scope.name().toLowerCase(Locale.ROOT)), TooltipBuilder.LABEL);
+            }
+            spec.labelValue(KEY + "probability_identity", tooltipValue(identityProbability));
+            appendDetails(spec, identityProbability);
+            appendCauses(spec, causes("identity:" + signature.itemId()));
+        }
+        if (signatureProbability != null) {
+            if (identityProbability == null) appendValue(spec, outputScope(), signatureProbability);
+            else spec.labelValue(KEY + "probability_signature", tooltipValue(signatureProbability));
+            appendDetails(spec, signatureProbability);
+            appendCauses(spec, causes(signature.toStoredKey()));
         }
     }
 

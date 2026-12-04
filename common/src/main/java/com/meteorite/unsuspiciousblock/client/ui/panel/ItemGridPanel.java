@@ -748,8 +748,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 cellX + 3, cellY + NAME_Y_OFFSET, nameMaxWidth,
                 NAME_COLOR, hovered, scrollTicks, true);
 
-        PanelTextMetrics.Measured probText = this.metrics.measure(probabilityText(item, item.probability()), font);
-        int probColor = JournalProbability.color(item.probability());
+        Probability cardProbability = item.cardProbability();
+        String label = probabilityTextCache.computeIfAbsent(item, ignored -> (item.showsIdentityProbability()
+                ? JournalProbability.identityCard(cardProbability) : JournalProbability.card(cardProbability)).getString());
+        PanelTextMetrics.Measured probText = this.metrics.measure(label, font);
+        int probColor = JournalProbability.color(cardProbability);
         TextScroll.draw(guiGraphics, font, probText.text(), probText.width(),
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 probColor, hovered, scrollTicks, true);
@@ -795,9 +798,10 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private static TooltipData tooltipData(GridItem item, ItemStack stack,
                                            @Nullable String activeSourceGroup) {
-        if (!item.unlocked()) return new TooltipData(ItemStack.EMPTY, null, -1, null, List.of(), false,
+        if (!item.unlocked()) return new TooltipData(ItemStack.EMPTY, null, -1, null, null, List.of(), false,
                 false, List.of(), List.of(), null, null, null);
-        return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.acquisitionPaths(),
+        return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.identityProbability(),
+                item.acquisitionPaths(),
                 item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(),
                 item.signature(), activeSourceGroup);
     }
@@ -966,7 +970,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
      * discovered=false 时只展示未发现状态，不携带物品身份、概率或获取路径。
      */
     public record TooltipData(ItemStack stack, @Nullable Component hint, int count, @Nullable Probability probability,
-                              List<LootAcquisitionPath> acquisitionPaths,
+                              @Nullable Probability identityProbability, List<LootAcquisitionPath> acquisitionPaths,
                               boolean injected,
                               boolean discovered,
                               List<DeclaredChance> declaredChances,
@@ -976,14 +980,25 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                               @Nullable String activeSourceGroup) {
     }
 
-    // 物品网格条目；highlighted 标记搜索匹配（true = 匹配/无搜索，false = 搜索不匹配）
+    /** 物品网格保留签名与物品级测量，名称和进度由已发现签名决定。 */
     public record GridItem(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                           Probability probability, boolean unlocked, int count,
+                           Probability probability, @Nullable Probability identityProbability, boolean unlocked, int count,
                            LootResultSignature signature, boolean highlighted,
                            List<LootAcquisitionPath> acquisitionPaths,
                            boolean injected,
                            List<DeclaredChance> declaredChances,
                            List<PathHint> adjustmentHints) implements GridContent {
+
+        /** 签名证据未知时，卡片仍可显示有数值的物品概率。 */
+        public boolean showsIdentityProbability() {
+            return identityProbability != null && JournalProbability.hasNumericValue(identityProbability)
+                    && !JournalProbability.hasNumericValue(probability);
+        }
+
+        /** 网格数值和排序使用同一口径。 */
+        public Probability cardProbability() {
+            return showsIdentityProbability() ? Objects.requireNonNull(identityProbability) : probability;
+        }
 
         public ItemStack stack() {
             if (this.signature != null) {

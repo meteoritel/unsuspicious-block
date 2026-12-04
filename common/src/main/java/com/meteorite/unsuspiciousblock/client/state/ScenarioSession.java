@@ -307,18 +307,23 @@ public final class ScenarioSession {
         if (call.options().worldConflict(draft.input().enabledConditions(), draft.input().disabledMods(),
                 draft.input().environment()))
             return new CommitResult(false, text("scope.location_conflict"));
-        if (call.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
-                draft.input().params(), draft.input().environment()).isEmpty())
-            return new CommitResult(false, text("failure.rejected_input"));
+        var canonical = call.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
+                draft.input().params(), draft.input().environment());
+        if (canonical.isEmpty()) return new CommitResult(false, text("failure.rejected_input"));
         var choice = new SimulationPreferenceStore.Selection(draft.input());
-        if (!choice.equals(state.SELECTIONS.get(draft.table()))) {
+        var previous = state.SELECTIONS.get(draft.table());
+        if (!choice.equals(previous)) {
+            if (previous == null || !canonical.get().key().equals(inputKey(draft.table(), previous))) {
+                retireInputRequests(draft.table());
+            }
             state.SELECTIONS.put(draft.table(), choice);
             recoverableSelections.remove(draft.table());
             selectionRevisions.merge(draft.table(), 1L, Long::sum);
-            SimulationPreferenceStore.put(call.ref().address(), choice);
-            retireInputRequests(draft.table());
             cancelAssist();
             projectionChanged(draft.table());
+        }
+        if (!choice.equals(SimulationPreferenceStore.get(call.ref().address()))) {
+            SimulationPreferenceStore.put(call.ref().address(), choice);
         }
         discardDraft(draft);
         return new CommitResult(true, null);
@@ -591,7 +596,8 @@ public final class ScenarioSession {
         var current = selection(table);
         CacheQuery query = state.CACHE_QUERIES.get(table);
         if (!ref.equals(visibleRef) || current == null || query == null
-                || query.id() != payload.requestId() || !inputKey(table, current).equals(query.input())) return;
+                || query.id() != payload.requestId() || expired(query.started(), CACHE_QUERY_TIMEOUT_MS)
+                || !inputKey(table, current).equals(query.input())) return;
         if (!query.input().equals(payload.inputKey())
                 && !(payload.inputKey().isEmpty() && switch (payload.outcome()) {
                     case BUSY, REJECTED_INPUT, STALE_HASH -> true;
@@ -647,7 +653,8 @@ public final class ScenarioSession {
     public void receiveInvocation(SyncLootInvocationPayload payload) {
         var pending = descriptionRequest;
         if (!active || pending == null || pending.id() != payload.requestId()
-                || !pending.ref().equals(payload.ref()) || payload.ref().generation() != generation) return;
+                || !pending.ref().equals(payload.ref()) || payload.ref().generation() != generation
+                || expired(pending.started(), CACHE_QUERY_TIMEOUT_MS)) return;
         descriptionRequest = null;
         var call = payload.descriptor();
         if (call == null || !call.ref().equals(payload.ref())) {
@@ -810,7 +817,7 @@ public final class ScenarioSession {
         ResultKey key = keyOf(table, input);
         Pending start = state.PENDING.get(key);
         if (start != null) {
-            return clock.getAsLong() - start.started() <= SIMULATION_TIMEOUT_MS ? Status.PENDING : new Failed(TIMEOUT);
+            return expired(start.started(), SIMULATION_TIMEOUT_MS) ? new Failed(TIMEOUT) : Status.PENDING;
         }
         var measured = result(table, input);
         if (measured != null && measured.evaluationStatus() == EvaluationStatus.COMPLETE) {
@@ -820,7 +827,7 @@ public final class ScenarioSession {
         if (failure != null) return new Failed(failure);
         CacheQuery query = state.CACHE_QUERIES.get(table);
         if (query == null || !query.input().equals(input)) return Status.UNCOMPUTED;
-        boolean expired = clock.getAsLong() - query.started() >= CACHE_QUERY_TIMEOUT_MS;
+        boolean expired = expired(query.started(), CACHE_QUERY_TIMEOUT_MS);
         return switch (query.outcome()) {
             case null -> expired ? Status.QUERY_FAILED : Status.QUERYING;
             case HIT -> expired ? Status.QUERY_FAILED : Status.RETRIEVING;
@@ -842,11 +849,11 @@ public final class ScenarioSession {
         ResultKey key = keyOf(table, payload.inputKey());
         Pending pending = state.PENDING.get(key);
         if (payload.simulation()) {
-            if (pending == null || pending.id() != payload.requestId()) return;
+            if (pending == null || pending.id() != payload.requestId() || expired(pending.started(), SIMULATION_TIMEOUT_MS)) return;
         } else {
             CacheQuery query = state.CACHE_QUERIES.get(table);
             if (query == null || query.id() != payload.requestId() || !query.input().equals(payload.inputKey())
-                    || pending != null && pending.id() > query.id()) return;
+                    || expired(query.started(), CACHE_QUERY_TIMEOUT_MS) || pending != null && pending.id() > query.id()) return;
         }
         boolean complete = payload.table().evaluationStatus() == EvaluationStatus.COMPLETE;
         ReceivedResult previous = state.RESULTS.get(key);
@@ -873,7 +880,7 @@ public final class ScenarioSession {
         var input = inputKey(table, selected);
         var key = keyOf(table, input);
         Pending pending = state.PENDING.get(key);
-        if (pending == null || pending.id() != payload.requestId()
+        if (pending == null || pending.id() != payload.requestId() || expired(pending.started(), SIMULATION_TIMEOUT_MS)
                 || !payload.inputKey().isEmpty() && !input.equals(payload.inputKey())) return;
         state.PENDING.remove(key);
         state.FAILURES.put(key, payload.reason().name().toLowerCase(Locale.ROOT));
@@ -947,7 +954,8 @@ public final class ScenarioSession {
         var table = p.ref().address().tableId();
         var current = requestOf(table);
         var selection = selection(table);
-        if (!active || payload.requestId() != state.assistId || !payload.target().equals(state.assistTarget)
+        if (!active || !assistPending() || expired(state.assistStarted, ASSIST_TIMEOUT_MS)
+                || payload.requestId() != state.assistId || !payload.target().equals(state.assistTarget)
                 || current == null || selection == null
                 || !current.ref().equals(p.ref())
                 || !state.assistInput.equals(inputKey(table, selection))) {
@@ -1029,13 +1037,17 @@ public final class ScenarioSession {
         return state.assistStarted != 0;
     }
 
+    private boolean expired(long started, long timeout) {
+        return clock.getAsLong() - started >= timeout;
+    }
+
     /**
      * 客户端 tick 驱动超时清理。
      */
     public void tick() {
         long now = clock.getAsLong();
         state.PENDING.entrySet().removeIf(entry -> {
-            if (now - entry.getValue().started() <= SIMULATION_TIMEOUT_MS) {
+            if (now - entry.getValue().started() < SIMULATION_TIMEOUT_MS) {
                 return false;
             }
             state.FAILURES.put(entry.getKey(), TIMEOUT);
@@ -1045,7 +1057,7 @@ public final class ScenarioSession {
         while (state.FAILURES.size() > INPUT_CACHE_CAPACITY) {
             state.FAILURES.remove(state.FAILURES.keySet().iterator().next());
         }
-        if (state.assistStarted != 0 && now - state.assistStarted > ASSIST_TIMEOUT_MS) {
+        if (assistPending() && now - state.assistStarted >= ASSIST_TIMEOUT_MS) {
             ResourceLocation table = state.assistTable;
             cancelAssist();
             state.notes = List.of(text("assist_timeout"));

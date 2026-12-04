@@ -793,6 +793,7 @@ public class JournalViewModel {
                                               @Nullable CatalogTableDto measurement) {
         ResourceLocation table = definition.id();
         var progress = ArchaeologyJournalClientState.projectProgress(table, stored);
+        Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
         List<ItemGridPanel.GridItem> gridItems = new ArrayList<>();
         Set<ResourceLocation> luckAffectedChildren = new HashSet<>();
         for (ItemDefinition item : definition.items()) {
@@ -802,10 +803,10 @@ public class JournalViewModel {
                 }
             }
             if (CatalogQueryIndex.hasDirectSource(item)) {
-                gridItems.add(buildDirectGridItem(item, progress));
+                gridItems.add(buildDirectGridItem(item, progress, identities.get(item.id())));
             }
         }
-        gridItems.sort(Comparator.comparing(ItemGridPanel.GridItem::probability, JournalProbability.ORDER));
+        gridItems.sort(Comparator.comparing(ItemGridPanel.GridItem::cardProbability, JournalProbability.ORDER));
 
         List<ItemGridPanel.ChildTableEntry> childEntries = new ArrayList<>();
         var childMeasurements = new HashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
@@ -905,13 +906,13 @@ public class JournalViewModel {
     }
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
-            @Nullable ArchaeologyJournalState.TableProgress progress) {
+            @Nullable ArchaeologyJournalState.TableProgress progress, @Nullable Probability identityProbability) {
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || unlocked && currentSearch.matchesItem(item.id(), item.displayName().getString());
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
-                item.probability(), unlocked, count, item.signature(), highlighted,
+                item.probability(), identityProbability, unlocked, count, item.signature(), highlighted,
                 item.acquisitionPaths(), item.injected(),
                 DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints());
     }

@@ -57,7 +57,7 @@ public final class JournalTooltipBuilder {
         if (!data.discovered()) {
             return false;
         }
-        if (!data.adjustmentHints().isEmpty() || !data.declaredChances().isEmpty()) {
+        if (data.identityProbability() != null || !data.adjustmentHints().isEmpty() || !data.declaredChances().isEmpty()) {
             return true;
         }
         if (data.acquisitionPaths().size() > 1) {
@@ -88,7 +88,7 @@ public final class JournalTooltipBuilder {
 
         // 顶部紧凑指标芯片条：将产出概率、累计获得、单次数量与幸运方向合并呈现，取代冗长标签堆叠。
         List<Chip> stats = new ArrayList<>();
-        if (data.probability() != null) {
+        if (data.probability() != null && data.identityProbability() == null) {
             stats.add(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(data.probability()), true));
         }
         if (data.count() >= 0) {
@@ -108,11 +108,7 @@ public final class JournalTooltipBuilder {
             spec.statStrip(stats);
         }
 
-        if (data.probability() != null) {
-            JournalProbability.appendValue(spec, JournalProbability.outputScope(), data.probability());
-            JournalProbability.appendDetails(spec, data.probability());
-            JournalProbability.appendCauses(spec, JournalProbability.causes(data.signature().toStoredKey()));
-        }
+        JournalProbability.appendItemEvidence(spec, data.signature(), data.probability(), data.identityProbability());
         if (!data.declaredChances().isEmpty()) {
             spec.iconLine(UiAtlas.TT_CHANCE, Component.translatable(KEY_PREFIX + "probability_trigger",
                     ProbabilityFormat.formatDeclaredChances(data.declaredChances())
