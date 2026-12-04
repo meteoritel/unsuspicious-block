@@ -214,19 +214,11 @@ public final class ScenarioPanel implements UiInputContainer {
         }
         for (ResourceLocation ruleId : excludedRules) {
             ModifierNotice notice = noticeById.get(ruleId);
-            if (notice == null || isDegradedDiagnostic(notice.diagnostic()) || !hasHypotheticalCondition(notice.conditions())) {
+            if (notice == null || notice.incomplete() || !hasHypotheticalCondition(notice.conditions())) {
                 return false;
             }
         }
         return true;
-    }
-
-    private static boolean isDegradedDiagnostic(String diagnostic) {
-        return switch (diagnostic) {
-            case "bytecode", "bytecode: loop fixed point", "bytecode + declarative",
-                    "bytecode + declarative condition", "declarative", "built_in", "compiled" -> false;
-            default -> true;
-        };
     }
 
     private static boolean hasHypotheticalCondition(List<LootConditionInfo> conditions) {

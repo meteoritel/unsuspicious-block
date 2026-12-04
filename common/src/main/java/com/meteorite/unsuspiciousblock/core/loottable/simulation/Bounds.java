@@ -54,7 +54,8 @@ record Bounds(double lower, double upper, UnknownReason reason, IntervalProof pr
         return switch (proof) {
             case CONDITION, ENVIRONMENT -> true;
             case REMOVAL -> all;
-            case NONE -> reason == UnknownReason.WORLD_FACT || reason == UnknownReason.BOUNDED_TRIGGER;
+            case NONE -> reason == UnknownReason.WORLD_FACT || reason == UnknownReason.BOUNDED_TRIGGER
+                    || reason == UnknownReason.UNSUPPORTED_EXECUTION;
         };
     }
 
