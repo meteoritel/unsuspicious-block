@@ -11,6 +11,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
@@ -39,6 +41,7 @@ import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemConditi
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
 import net.minecraft.world.level.storage.loot.predicates.MatchTool;
+import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -61,16 +64,18 @@ final class LootProgramCompiler {
     private final SimulationProfile profile;
     private final LootTableSourceSnapshot sources;
     private final LootRuleSet rules;
-    private final ItemStack tool;
-    private final LootHost host;
+    private ItemStack tool;
+    private LootHost host;
     private final LootEnvironment environment;
     private final @Nullable Map<TableCall, LootProgram.Table> sharedTables;
     private final Set<ResourceLocation> sensitiveTables;
     private final Map<TableCall, LootProgram.Table> tables = new LinkedHashMap<>();
-    private final LootNativeFunctions nativeFunctions;
+    private LootNativeFunctions nativeFunctions;
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private int nodes;
     private @Nullable ResourceLocation queriedTable;
+    private @Nullable LootCallSite freshScope;
+    private boolean unboundFreshLuck;
     private boolean unboundQuery;
 
     LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
@@ -94,12 +99,10 @@ final class LootProgramCompiler {
         this.nativeFunctions = new LootNativeFunctions(level, profile, sources, host);
     }
 
-    LootProgram compile(ResourceLocation id, SimulationInput input) {
-        return compile(id, input, Services.PLATFORM.initialLootQueryId(), false, true, rules.forTable(id));
-    }
-
     LootProgram compile(LootInvocationPlan plan) {
         var mode = plan.address().mode();
+        this.freshScope = plan.scope().randomRoot();
+        this.unboundFreshLuck = plan.scope().freshContext() == FreshContext.UNBOUND;
         boolean split = mode == LootInvocationAddress.Mode.FULL || mode == LootInvocationAddress.Mode.MODIFIER_SPLIT_RAW;
         return compile(plan.address().tableId(), plan.input(), plan.queryId(),
                 plan.scope().querySource() == LootInvocationPlan.QuerySource.UNBOUND, split, plan.modifiers());
@@ -164,8 +167,11 @@ final class LootProgramCompiler {
                 List<LootProgram.Call> draws = new ArrayList<>(path.draws().size());
                 for (int draw = 0; draw < path.draws().size(); draw++) {
                     var site = LootRuleSet.call(id, rule.id(), index, path, draw);
-                    this.queriedTable = site.kind() == LootCallSite.Kind.MODIFIER_FRESH_RAW ? initialQuery : id;
-                    draws.add(new LootProgram.Call(site, namedTable(site.target(), 0)));
+                    this.queriedTable = id;
+                    var table = site.kind() == LootCallSite.Kind.MODIFIER_FRESH_RAW
+                            ? freshTable(site, path.draws().get(draw).freshContext(), initialQuery)
+                            : namedTable(site.target(), 0);
+                    draws.add(new LootProgram.Call(site, table));
                 }
                 this.queriedTable = id;
                 selected.add(path);
@@ -186,6 +192,32 @@ final class LootProgramCompiler {
             }
         }
         return new LootProgram(root, List.copyOf(modifiers), split);
+    }
+
+    private LootProgram.Table freshTable(LootCallSite site, @Nullable FreshContext capture,
+                                         @Nullable ResourceLocation initialQuery) {
+        LootHost previousHost = this.host;
+        ItemStack previousTool = this.tool;
+        LootNativeFunctions previousFunctions = this.nativeFunctions;
+        LootCallSite previousScope = this.freshScope;
+        boolean previousUnboundLuck = this.unboundFreshLuck;
+        try {
+            var fresh = capture == null ? FreshContext.UNBOUND : capture;
+            this.queriedTable = initialQuery;
+            this.freshScope = site;
+            this.unboundFreshLuck = fresh == FreshContext.UNBOUND;
+            this.host = LootInvocationPlan.freshHost(previousHost, fresh);
+            this.tool = this.host.tool() ? profile.tool() : ItemStack.EMPTY;
+            this.nativeFunctions = new LootNativeFunctions(this.level, this.profile, this.sources, this.host);
+            return namedTable(site.target(), 0);
+        } finally {
+            this.queriedTable = site.source();
+            this.freshScope = previousScope;
+            this.unboundFreshLuck = previousUnboundLuck;
+            this.host = previousHost;
+            this.tool = previousTool;
+            this.nativeFunctions = previousFunctions;
+        }
     }
 
     private double unchangedMass(LootModifierRule.Partition partition, ResourceLocation table,
@@ -258,7 +290,7 @@ final class LootProgramCompiler {
     }
 
     private LootProgram.Table namedTable(ResourceLocation id, int depth) {
-        var key = new TableCall(id, this.queriedTable, this.unboundQuery);
+        var key = new TableCall(id, this.queriedTable, this.unboundQuery, this.freshScope);
         boolean shareable = this.sharedTables != null && !this.sensitiveTables.contains(id);
         LootProgram.Table cached = shareable ? this.sharedTables.get(key) : this.tables.get(key);
         if (cached != null) return cached;
@@ -271,7 +303,8 @@ final class LootProgramCompiler {
         return compiled;
     }
 
-    record TableCall(ResourceLocation table, @Nullable ResourceLocation queriedTable, boolean unboundQuery) {}
+    record TableCall(ResourceLocation table, @Nullable ResourceLocation queriedTable, boolean unboundQuery,
+                     @Nullable LootCallSite freshScope) {}
 
     private LootProgram.Table table(TableShape shape, int depth) {
         LootTable table = shape.table();
@@ -290,6 +323,10 @@ final class LootProgramCompiler {
         Gate gate = all(pool.conditions);
         if (gate.chance() == 0) return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         if (pool.getClass() != LootPool.class) {
+            return new LootProgram.Pool(gate, Map.of(1, 1.0), List.of(), List.of(), true);
+        }
+        if (this.unboundFreshLuck
+                && !(pool.bonusRolls instanceof ConstantValue(var value) && value == 0)) {
             return new LootProgram.Pool(gate, Map.of(1, 1.0), List.of(), List.of(), true);
         }
         Map<Integer, Double> rolls;
@@ -320,6 +357,9 @@ final class LootProgramCompiler {
         }
 
         var leaf = (LootPoolSingletonContainer) shape.entry();
+        if (this.unboundFreshLuck && leaf.quality != 0) {
+            return new LootProgram.Entry(gate, LootExpansion.OPAQUE, List.of(), List.of());
+        }
         int weight = LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
         if (weight == 0) return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), List.of());
         if (shape.kind() == EntryKind.DYNAMIC) {
@@ -364,15 +404,21 @@ final class LootProgramCompiler {
     }
 
     private Gate condition(LootItemCondition condition) {
-        if (condition instanceof LocationCheck && !host.origin()) return Gate.NEVER;
-        if (condition instanceof LootWorldCondition world && (world.predicate() instanceof LocationCheck && !host.origin()
-                || world.entity().isPresent() && host.test(new ParameterTest(world.entity().get().getParam(), true),
-                profile).chance() == 0)) return Gate.NEVER;
+        boolean readsOrigin = condition instanceof LocationCheck
+                || condition instanceof LootWorldCondition world && world.predicate() instanceof LocationCheck;
+        if (readsOrigin && host.originFact() == Fact.ABSENT) return Gate.NEVER;
+        if (condition instanceof LootWorldCondition world && world.entity().isPresent()) {
+            var entity = world.entity().get().getParam();
+            if (host.fact(entity) == Fact.ABSENT) return Gate.NEVER;
+            if (host.test(new ParameterTest(entity, true), profile).chance() == 0) return Gate.NEVER;
+            if (host.fact(entity) == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);
+        }
+        if (readsOrigin && host.originFact() == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);
         Boolean location = environment.outcome(condition);
         if (location != null) return location ? Gate.ALWAYS : Gate.NEVER;
         ResourceLocation expected = Services.PLATFORM.lootSimulationTableCondition(condition);
         if (expected != null) return unboundQuery
-                ? Gate.fact(new ConditionIdentity("query_id:" + expected, true), UnknownReason.WORLD_FACT)
+                ? scopedFact(new ConditionIdentity("query_id:" + expected, true), UnknownReason.WORLD_FACT)
                 : expected.equals(this.queriedTable) ? Gate.ALWAYS : Gate.NEVER;
         Double config = this.rules.configurationChance(condition);
         if (config != null) return Gate.probability(config);
@@ -395,12 +441,13 @@ final class LootProgramCompiler {
             case ConditionSemantics.AttackerChance(float base) -> host.mayHaveAttacker()
                     ? new Gate(1, UnknownReason.PLAYER_STATE) : floatGate(base);
             case ConditionSemantics.EnchantedChance fact -> {
+                if (host.toolFact() == Fact.UNBOUND) yield enchantedToolChance(fact);
                 var enchantments = EnchantmentComponent.APPLIED.levels(tool);
                 int level = enchantments == null ? 0 : enchantments.getOrDefault(fact.enchantment(), 0);
                 yield floatGate(fact.threshold(level));
             }
             case ConditionSemantics.ToolPredicate fact -> {
-                if (!host.tool()) yield Gate.NEVER;
+                if (host.toolFact() != Fact.PRESENT) yield originalToolPredicate(condition);
                 yield switch (fact.matches(tool)) {
                     case TRUE -> Gate.ALWAYS;
                     case FALSE -> Gate.NEVER;
@@ -412,8 +459,7 @@ final class LootProgramCompiler {
                 if (result != null) yield result ? Gate.ALWAYS : Gate.NEVER;
                 var reason = controlled.mode() == Controlled.Control.PLAYER_CONTEXT
                         ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT;
-                var name = sources.conditionIdentity(condition);
-                yield name.semantic() ? Gate.fact(name, reason) : new Gate(1, reason);
+                yield conditionFact(condition, reason);
             }
             case ConditionSemantics.Unknown ignored -> originalToolPredicate(condition);
         };
@@ -421,7 +467,38 @@ final class LootProgramCompiler {
 
     private Gate originalToolPredicate(LootItemCondition condition) {
         if (!(condition instanceof MatchTool(var predicate))) return Gate.OPAQUE;
-        return host.tool() && predicate.map(filter -> filter.test(tool)).orElse(true) ? Gate.ALWAYS : Gate.NEVER;
+        return switch (host.toolFact()) {
+            case ABSENT -> Gate.NEVER;
+            case PRESENT -> predicate.map(filter -> filter.test(tool)).orElse(true) ? Gate.ALWAYS : Gate.NEVER;
+            case UNBOUND -> conditionFact(condition, UnknownReason.WORLD_FACT);
+        };
+    }
+
+    private Gate conditionFact(LootItemCondition condition, UnknownReason reason) {
+        return scopedFact(sources.conditionIdentity(condition), reason);
+    }
+
+    private Gate scopedFact(ConditionIdentity name, UnknownReason reason) {
+        if (!name.semantic()) return new Gate(1, reason);
+        if (this.freshScope != null) {
+            var scope = this.freshScope;
+            name = new ConditionIdentity(scope.source() + "/" + scope.position() + "/" + scope.target()
+                    + "|" + name.key(), true);
+        }
+        return Gate.fact(name, reason);
+    }
+
+    private static Gate enchantedToolChance(ConditionSemantics.EnchantedChance fact) {
+        double lower = 1;
+        double upper = 0;
+        for (float threshold : fact.probabilities()) {
+            if (!Float.isFinite(threshold)) return Gate.OPAQUE;
+            double chance = LootProbabilityMath.floatChance(threshold);
+            lower = Math.min(lower, chance);
+            upper = Math.max(upper, chance);
+        }
+        if (lower > upper) return Gate.OPAQUE;
+        return lower == upper ? Gate.probability(lower) : new Gate(lower, upper, UnknownReason.WORLD_FACT, true);
     }
 
     private static Gate floatGate(@Nullable Float threshold) {

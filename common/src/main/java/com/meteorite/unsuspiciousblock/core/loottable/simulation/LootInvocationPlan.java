@@ -50,8 +50,7 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
                 }
                 case MODIFIER_FRESH_RAW -> {
                     fresh = rules.freshContext(call);
-                    host = fresh == FreshContext.COPY_FISHING_INPUTS
-                            ? host.freshFishing() : LootHost.preview(host.parameters());
+                    host = freshHost(host, fresh);
                     query = initialQuery;
                     source = QuerySource.INITIAL;
                     randomRoot = call;
@@ -59,5 +58,12 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
             }
         }
         return new Context(host, query, new Scope(source, randomRoot, fresh));
+    }
+
+    static LootHost freshHost(LootHost parent, FreshContext fresh) {
+        return switch (fresh) {
+            case COPY_FISHING_INPUTS -> parent.freshFishing();
+            case UNBOUND -> LootHost.preview(parent.parameters());
+        };
     }
 }
