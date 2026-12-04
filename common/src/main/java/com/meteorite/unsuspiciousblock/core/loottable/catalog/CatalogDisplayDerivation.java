@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
+import com.google.gson.JsonElement;
+import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
@@ -30,7 +32,7 @@ public final class CatalogDisplayDerivation {
     /** 将当前输入的证据投影到目录，保留静态条件及该输入的发现。 */
     public static TableDefinition derive(TableDefinition raw, SimulationConstraintCatalog constraint,
                                          TableDefinition planningTable, SimulationInput input,
-                                         SimulationMeasurement reading, EvaluationStatus status) {
+                                         SimulationMeasurement reading, EvaluationStatus status, DynamicOps<JsonElement> signatureOps) {
         boolean pathsComplete = raw.projectionCoverage().pathsComplete();
         var discovery = reading.discoveredSignatures();
         SimulationScenario scenario = constraint.buildExecutionScenario(input, planningTable);
@@ -54,7 +56,7 @@ public final class CatalogDisplayDerivation {
         for (String key : remaining) {
             var signature = discovery.get(key);
             var item = LootTableCatalog.buildDiscoveredDefinition(signature, display(reading.itemProbabilities().get(key), List.of()),
-                    Set.of(LootOriginKind.UNKNOWN_RUNTIME));
+                    Set.of(LootOriginKind.UNKNOWN_RUNTIME), signatureOps);
             items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
                     item.signature(), discoveredPaths(reading, key), item.origins()));
         }

@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import java.util.Objects;
+import com.google.gson.JsonElement;
+import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
@@ -364,22 +366,19 @@ public final class LootTableCatalog {
 
     /** 为已取得签名的新增产物构建目录条目。 */
     public static ItemDefinition buildDiscoveredDefinition(LootResultSignature signature, Probability probability,
-                                                            Set<LootOriginKind> origins) {
+                                                            Set<LootOriginKind> origins, DynamicOps<JsonElement> ops) {
         ResourceLocation itemId = signature.itemId();
         var item = BuiltInRegistries.ITEM.getOptional(itemId);
         Component name = signature.type() == LootResultSignature.SignatureType.PLAIN && item.isPresent()
-                ? item.get().getDescription() : resolveMergedDisplayName(itemId, signature);
+                ? item.get().getDescription() : resolveMergedDisplayName(itemId, signature, ops);
         return new ItemDefinition(itemId, name,
                 resolveMergedTooltipHint(signature), probability, signature, List.of(), origins);
     }
 
-    // 根据签名解析合并后的展示名（取预览栈的 hoverName）
-    public static Component resolveMergedDisplayName(ResourceLocation itemId, LootResultSignature signature) {
-        return resolveMergedDisplayName(itemId, signature.createPreviewStack());
-    }
-
-    // 使用同一空栈回退与名称复制规则，供新建预览和已有预览共用。
-    private static Component resolveMergedDisplayName(ResourceLocation itemId, ItemStack previewStack) {
+    /** 根据签名预览的稳定组件选择展示名称。 */
+    public static Component resolveMergedDisplayName(ResourceLocation itemId, LootResultSignature signature,
+                                                      DynamicOps<JsonElement> ops) {
+        ItemStack previewStack = signature.createPreviewStack(ops);
         if (previewStack.isEmpty()) {
             previewStack = new ItemStack(BuiltInRegistries.ITEM.get(itemId));
         }

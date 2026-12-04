@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
@@ -8,7 +9,6 @@ import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry.Gam
 import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.MergeAcquisition;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
@@ -95,7 +95,7 @@ public final class InventoryLootTracking {
         ExcavationLogEntry source = contents.pending().current();
         if (rootTable == null || source == null) return;
         LootResultSignature signature = LootResultMatcher.resolve(original,
-                ArchaeologyLootRuntimeTracker.toSignatures(remaining()), LootResultPreviewCache.PROVIDER);
+                ArchaeologyLootRuntimeTracker.toSignatures(remaining()), ArchaeologyJournalServerCatalog::previewSignature);
         if (signature == null) return;
         if (deliveredCount > 0) {
             recordAcquisition(player, rootTable, source, Map.of(signature.toStoredKey(), deliveredCount));

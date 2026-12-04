@@ -79,7 +79,7 @@ public final class JournalFormatHelper {
         if (signature == null || count <= 0) {
             return null;
         }
-        ItemStack stack = signature.createPreviewStack();
+        ItemStack stack = JournalClientConnection.previewSignature(signature);
         if (stack.isEmpty()) {
             return null;
         }

@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.journal.state;
 
+import com.google.gson.JsonElement;
+import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalDataVersion;
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalNbtMigrator;
 
@@ -383,7 +385,7 @@ public final class ArchaeologyJournalState {
 
         /** 读取当前候选口径的进度。原始记录可在恢复精确签名后重新匹配。 */
         public TableProgress viewFor(List<ItemDefinition> candidates, Set<ResourceLocation> foldedItems,
-                                     LootSignaturePolicy exclusions) {
+                                     LootSignaturePolicy exclusions, DynamicOps<JsonElement> signatureOps) {
             if (foldedItems.isEmpty() && exclusions.itemIds().isEmpty()) return this;
             Set<LootResultSignature> current = new HashSet<>();
             candidates.forEach(candidate -> current.add(candidate.signature()));
@@ -394,7 +396,7 @@ public final class ArchaeologyJournalState {
                 LootResultSignature plain = LootResultSignature.plain(stored.itemId());
                 if (exclusions.itemIds().contains(stored.itemId()) || stored.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
                         && foldedItems.contains(stored.itemId()) && current.contains(plain) && !current.contains(stored)
-                        && hasExcludedComponents(stored, exclusions)) {
+                        && hasExcludedComponents(stored, exclusions, signatureOps)) {
                     if (projected == null) projected = copy();
                     projected.remapItemSignature(stored, plain);
                 }
@@ -402,8 +404,9 @@ public final class ArchaeologyJournalState {
             return projected == null ? this : projected;
         }
 
-        private static boolean hasExcludedComponents(LootResultSignature signature, LootSignaturePolicy exclusions) {
-            var patch = LootResultSignature.decodeComponentPatch(signature.data());
+        private static boolean hasExcludedComponents(LootResultSignature signature, LootSignaturePolicy exclusions,
+                                                     DynamicOps<JsonElement> signatureOps) {
+            var patch = LootResultSignature.decodeComponentPatch(signature.data(), signatureOps);
             return patch != null && exclusions.containsExcluded(patch);
         }
 

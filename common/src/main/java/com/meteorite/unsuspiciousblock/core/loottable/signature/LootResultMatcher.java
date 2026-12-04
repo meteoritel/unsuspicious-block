@@ -124,14 +124,15 @@ public final class LootResultMatcher {
     }
 
     /** 检查可变组件取任意值时，其他已知组件是否已排除给定候选。 */
-    public static boolean couldMatch(ItemStack stack, LootResultSignature signature, Set<DataComponentType<?>> unknown) {
+    public static boolean couldMatch(ItemStack stack, LootResultSignature signature, Set<DataComponentType<?>> unknown,
+                                     Function<LootResultSignature, ItemStack> previewStackProvider) {
         if (stack.isEmpty() || !signature.itemId().equals(BuiltInRegistries.ITEM.getKey(stack.getItem()))) return false;
         return switch (signature.type()) {
             case ENCHANTED_RANDOM, ENCHANTED_LEVEL, ENCHANTED_APPROX -> LootResultSignature.isActuallyEnchanted(stack)
                     || unknown.contains(DataComponents.ENCHANTMENTS) || unknown.contains(DataComponents.STORED_ENCHANTMENTS);
             case PLAIN, APPROX_ITEM_ONLY -> true;
             case COMPONENT_EXACT -> {
-                var preview = signature.createPreviewStack();
+                var preview = previewStackProvider.apply(signature);
                 if (preview.isEmpty()) yield false;
                 var comparable = preview.has(DataComponents.MAP_ID) ? stack : LootResultSignature.stableStack(stack);
                 var types = new HashSet<>(comparable.getComponents().keySet());

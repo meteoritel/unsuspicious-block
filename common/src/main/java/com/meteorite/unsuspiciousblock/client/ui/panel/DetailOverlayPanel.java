@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 
@@ -312,7 +313,7 @@ public final class DetailOverlayPanel implements PagePanel {
 
         /** 介绍与子表预览使用相同的签名图标。 */
         public static ItemStack previewStack(ResourceLocation id, LootResultSignature signature) {
-            ItemStack preview = signature.createPreviewStack();
+            ItemStack preview = JournalClientConnection.previewSignature(signature);
             return preview.isEmpty() ? new ItemStack(BuiltInRegistries.ITEM.get(id)) : preview;
         }
     }

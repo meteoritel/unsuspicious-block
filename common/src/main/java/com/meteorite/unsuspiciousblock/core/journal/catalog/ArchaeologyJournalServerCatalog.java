@@ -19,7 +19,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProject
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
+import com.google.gson.JsonElement;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.*;
@@ -35,12 +37,12 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import org.jetbrains.annotations.Nullable;
 
@@ -124,7 +126,6 @@ public final class ArchaeologyJournalServerCatalog {
         }
 
         if (discardMeasurements) LootObservationData.get(server.overworld()).clear();
-        LootResultPreviewCache.clear();
         applied = new Applied(settings, signatureExclusions, generation, preview);
         rebuildFailed = false;
         retireSimulations(server);
@@ -463,7 +464,19 @@ public final class ArchaeologyJournalServerCatalog {
         if (current == null) return progress;
         var folded = current.catalog().foldedItems(tableId);
         return progress.viewFor(folded.isEmpty() ? List.of() : current.catalog().completionItems(tableId),
-                folded, current.signatureExclusions());
+                folded, current.signatureExclusions(), current.catalog().signaturePreviews().ops());
+    }
+
+    /** 使用服务端已发布目录的注册表读取本代候选签名。 */
+    public static ItemStack previewSignature(LootResultSignature signature) {
+        var current = currentGeneration();
+        return current == null ? signature.createPreviewStack() : current.signaturePreviews().apply(signature);
+    }
+
+    /** 当前服务端目录的签名编解码上下文。 */
+    public static DynamicOps<JsonElement> signatureOps() {
+        var current = currentGeneration();
+        return current == null ? JsonOps.INSTANCE : current.signaturePreviews().ops();
     }
 
     /**
@@ -498,7 +511,7 @@ public final class ArchaeologyJournalServerCatalog {
                 .filter(signature -> signature.type() == LootResultSignature.SignatureType.COMPONENT_EXACT)
                 .filter(signature -> foldedItems.contains(signature.itemId())
                         && plainItems.contains(signature.itemId()) && !remaining.contains(signature))
-                .map(signature -> LootResultSignature.decodeComponentPatch(signature.data()))
+                .map(signature -> LootResultSignature.decodeComponentPatch(signature.data(), signatureOps()))
                 .anyMatch(patch -> patch != null && exclusions.containsExcluded(patch));
     }
 
@@ -768,7 +781,8 @@ public final class ArchaeologyJournalServerCatalog {
     private static ScenarioResult scenarioResult(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
                                                  SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
         var table = bound.planningTable();
-        var derived = CatalogDisplayDerivation.derive(table, bound.constraints(), table, input, reading, status);
+        var derived = CatalogDisplayDerivation.derive(table, bound.constraints(), table, input, reading, status,
+                generation.signaturePreviews().ops());
         return new ScenarioResult(bound.ref(), input.key(), generation.project(derived, bound, reading));
     }
 
@@ -781,7 +795,6 @@ public final class ArchaeologyJournalServerCatalog {
         loadAttempted = false;
         rebuildFailed = false;
         configurationRefreshRequested = false;
-        LootResultPreviewCache.clear();
     }
 
 }

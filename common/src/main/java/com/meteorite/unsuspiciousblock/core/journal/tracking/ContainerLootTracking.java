@@ -1,8 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
@@ -153,7 +153,7 @@ public final class ContainerLootTracking {
             }
 
             LootResultSignature signature = LootResultMatcher.resolve(
-                    stack, candidateList, LootResultPreviewCache.PROVIDER);
+                    stack, candidateList, ArchaeologyJournalServerCatalog::previewSignature);
             if (signature == null) {
                 continue;
             }

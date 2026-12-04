@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.signature;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
@@ -36,8 +37,9 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return new LootResultSignature(itemId, SignatureType.ENCHANTED_APPROX, null);
     }
 
-    // 构造严格组件签名；含实例态组件的物品按物品级签名收录
-    public static LootResultSignature componentExact(ItemStack stack, LootSignaturePolicy exclusions) {
+    /** 在产生物品的注册表上下文编码稳定组件。 */
+    public static LootResultSignature componentExact(ItemStack stack, LootSignaturePolicy exclusions,
+                                                      DynamicOps<JsonElement> ops) {
         ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (exclusions.itemIds().contains(itemId)) {
             return plain(itemId);
@@ -53,7 +55,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
             return plain(itemId);
         }
 
-        String patchData = encodeComponentPatch(patch);
+        String patchData = encodeComponentPatch(patch, ops);
         return patchData != null
                 ? new LootResultSignature(itemId, SignatureType.COMPONENT_EXACT, patchData)
                 : approximateItemOnly(itemId, "component_encode_failed");
@@ -72,16 +74,21 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 
     /** 对已有地图签名移除随地图实例变化的字段。 */
     public LootResultSignature withoutMapInstance() {
+        return withoutMapInstance(JsonOps.INSTANCE);
+    }
+
+    /** 使用当前注册表处理带组件的地图签名。 */
+    public LootResultSignature withoutMapInstance(DynamicOps<JsonElement> ops) {
         if (this.type != SignatureType.COMPONENT_EXACT || !this.itemId.equals(BuiltInRegistries.ITEM.getKey(Items.FILLED_MAP))) {
             return this;
         }
-        DataComponentPatch patch = decodeComponentPatch(this.data);
+        DataComponentPatch patch = decodeComponentPatch(this.data, ops);
         if (patch == null) return this;
         DataComponentPatch stable = patch.forget(type -> type == DataComponents.MAP_ID
                 || type == DataComponents.MAP_DECORATIONS);
         if (stable.equals(patch)) return this;
         if (stable.isEmpty()) return plain(this.itemId);
-        String encoded = encodeComponentPatch(stable);
+        String encoded = encodeComponentPatch(stable, ops);
         return encoded == null ? this : new LootResultSignature(this.itemId, this.type, encoded);
     }
 
@@ -154,21 +161,25 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return stored != null && !stored.isEmpty();
     }
 
-    // 根据签名重建用于 UI 展示或精确匹配的预览物品
+    /** 在无世界注册表时读取内置组件签名的预览。 */
     public ItemStack createPreviewStack() {
+        return createPreviewStack(JsonOps.INSTANCE);
+    }
+
+    /** 使用消费端的注册表重建预览，缺少精确组件时该签名无法建立预览。 */
+    public ItemStack createPreviewStack(DynamicOps<JsonElement> ops) {
         ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.get(this.itemId));
         if (stack.isEmpty()) {
             return ItemStack.EMPTY;
         }
 
         if (this.type == SignatureType.COMPONENT_EXACT) {
-            DataComponentPatch patch = decodeComponentPatch(this.data);
-            if (patch != null) {
-                try {
-                    stack.applyComponentsAndValidate(patch);
-                } catch (RuntimeException exception) {
-                    return ItemStack.EMPTY;
-                }
+            DataComponentPatch patch = decodeComponentPatch(this.data, ops);
+            if (patch == null) return ItemStack.EMPTY;
+            try {
+                stack.applyComponentsAndValidate(patch);
+            } catch (RuntimeException exception) {
+                return ItemStack.EMPTY;
             }
         } else if (this.isEnchantedVariant()) {
             stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
@@ -177,18 +188,18 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
     }
 
     @Nullable
-    private static String encodeComponentPatch(DataComponentPatch patch) {
-        return DataComponentPatch.CODEC.encodeStart(JsonOps.INSTANCE, patch).result()
+    private static String encodeComponentPatch(DataComponentPatch patch, DynamicOps<JsonElement> ops) {
+        return DataComponentPatch.CODEC.encodeStart(ops, patch).result()
                 .map(JsonElement::toString).orElse(null);
     }
 
-    @Nullable
-    public static DataComponentPatch decodeComponentPatch(@Nullable String patchData) {
+    /** 使用当前注册表解析持久化组件补丁。 */
+    public static @Nullable DataComponentPatch decodeComponentPatch(@Nullable String patchData, DynamicOps<JsonElement> ops) {
         if (patchData == null || patchData.isBlank()) {
             return null;
         }
         try {
-            return DataComponentPatch.CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(patchData))
+            return DataComponentPatch.CODEC.parse(ops, JsonParser.parseString(patchData))
                     .result()
                     .orElse(null);
         } catch (RuntimeException exception) {

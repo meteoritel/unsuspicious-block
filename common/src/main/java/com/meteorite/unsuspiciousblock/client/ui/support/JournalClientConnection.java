@@ -1,6 +1,12 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.google.gson.JsonElement;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload.Operation;
@@ -44,6 +50,18 @@ public final class JournalClientConnection {
         return scenario;
     }
 
+    /** 用当前连接的注册表还原独立的物品预览栈。 */
+    public static ItemStack previewSignature(LootResultSignature signature) {
+        var session = current;
+        return session == null ? signature.createPreviewStack() : session.signaturePreviews.apply(signature).copy();
+    }
+
+    /** 当前连接的签名编解码上下文。 */
+    public static DynamicOps<JsonElement> signatureOps() {
+        var session = current;
+        return session == null ? JsonOps.INSTANCE : session.signaturePreviews.ops();
+    }
+
     private static final List<Runnable> connectionResets = new ArrayList<>();
 
     private record Inbound(ClientPacketListener source, long epoch, Runnable apply) {
@@ -53,6 +71,7 @@ public final class JournalClientConnection {
         private final ClientPacketListener source;
         private final long epoch;
         private final JournalMirror mirror;
+        private final LootResultPreviewCache signaturePreviews;
         private final boolean supported;
         private boolean loaded;
         private @Nullable PendingEdit edit;
@@ -62,6 +81,7 @@ public final class JournalClientConnection {
             this.epoch = epoch;
             this.supported = ClientNetwork.supportsJournal();
             this.mirror = new JournalMirror();
+            this.signaturePreviews = new LootResultPreviewCache(source.registryAccess());
             if (!supported) this.mirror.unavailable();
         }
     }

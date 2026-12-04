@@ -1,9 +1,9 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.blockentity.TrackedContainerLootState;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -226,7 +226,7 @@ public final class MenuTrackingSnapshotService {
             }
 
             LootResultSignature signature = LootResultMatcher.resolve(
-                    stack, candidates, LootResultPreviewCache.PROVIDER);
+                    stack, candidates, ArchaeologyJournalServerCatalog::previewSignature);
             if (signature == null) {
                 continue;
             }
@@ -242,7 +242,7 @@ public final class MenuTrackingSnapshotService {
         }
         List<LootResultSignature> candidates = new ArrayList<>(trackedSignatures);
         LootResultSignature signature = LootResultMatcher.resolve(
-                stack, candidates, LootResultPreviewCache.PROVIDER);
+                stack, candidates, ArchaeologyJournalServerCatalog::previewSignature);
         if (signature == null) {
             return Map.of();
         }

@@ -376,7 +376,7 @@ public final class LootTableProjector {
 
         if (!signatureUncertain && signature.type() == LootResultSignature.SignatureType.PLAIN
                 && !previewStack.getComponentsPatch().isEmpty()) {
-            signature = LootResultSignature.componentExact(previewStack, this.signatureExclusions);
+            signature = LootResultSignature.componentExact(previewStack, this.signatureExclusions, this.lootOps);
             if (signature.type() == LootResultSignature.SignatureType.PLAIN) {
                 walk.foldedItems.add(signature.itemId());
             }
@@ -420,7 +420,7 @@ public final class LootTableProjector {
         accumulator.merge(displayName, tooltipHint, new LootAcquisitionPath(
                 route.child(), itemTag, path.local.conditions(), path.conditions(List.of()),
                 functionUncertainty, path.luckAffected, luckGate(path.local.luckSpec(), luckSpecs),
-                luckSpecs, resolvedFunctions, route.inlineSource(), true, null));
+                luckSpecs, resolvedFunctions, route.inlineSource(), true, null), this.lootOps);
     }
 
     // 描述依赖本次构建的注册表与条件处理器。无效果证明与预览仍读取每条路径的当前栈。

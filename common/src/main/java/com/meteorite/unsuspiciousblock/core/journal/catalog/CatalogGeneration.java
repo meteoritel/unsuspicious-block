@@ -20,6 +20,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRul
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.RegistryAccess;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import net.minecraft.server.level.ServerLevel;
 
 import java.util.ArrayList;
@@ -84,6 +85,7 @@ public final class CatalogGeneration {
     private final Map<ResourceLocation, ExpandedTable> expansions;
     private final Map<String, String> sourceNames;
     private final RegistryAccess registries;
+    private final LootResultPreviewCache signaturePreviews;
     private final @Nullable ReloadableServerRegistries.Holder runtimeRegistries;
     private CatalogReadSnapshot readSnapshot;
 
@@ -98,6 +100,7 @@ public final class CatalogGeneration {
                              @Nullable InvocationResources invocationResources) {
         this.runtimeRegistries = runtimeRegistries;
         this.registries = registries;
+        this.signaturePreviews = new LootResultPreviewCache(registries);
         this.expansions = Map.copyOf(expansions);
         this.sourceNames = Map.copyOf(sourceNames);
         this.session = session;
@@ -121,6 +124,10 @@ public final class CatalogGeneration {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
                 CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(),
                 RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), Map.of(), null);
+    }
+
+    LootResultPreviewCache signaturePreviews() {
+        return signaturePreviews;
     }
 
     boolean matchesResources(MinecraftServer server) {

@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.layout.UiNode;
 import com.meteorite.meteosuikit.api.render.UiIcon;
@@ -519,7 +520,7 @@ final class ScenarioPageBuilder {
                     if (signature == null) {
                         continue;
                     }
-                    icon = new UiIcon.Item(signature.createPreviewStack());
+                    icon = new UiIcon.Item(JournalClientConnection.previewSignature(signature));
                     name = table.items().stream()
                             .filter(item -> item.signature().equals(signature))
                             .map(CatalogTableDto.ItemEntry::displayName)

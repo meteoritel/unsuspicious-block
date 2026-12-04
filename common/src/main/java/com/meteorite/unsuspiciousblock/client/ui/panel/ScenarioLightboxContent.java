@@ -782,7 +782,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 if (signature == null) {
                     continue;
                 }
-                ItemStack stack = signature.createPreviewStack();
+                ItemStack stack = JournalClientConnection.previewSignature(signature);
                 ItemGridPanel.TooltipData richData = itemLookup.apply(branch.target());
                 JournalTooltipSpec tip;
                 UiAction action;

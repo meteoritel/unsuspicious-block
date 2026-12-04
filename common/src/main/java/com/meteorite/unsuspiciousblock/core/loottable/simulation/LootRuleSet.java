@@ -425,7 +425,7 @@ public final class LootRuleSet {
                 boolean unresolved = !quantified || path.operation().opaque();
                 for (var stack : path.items()) {
                     if (stack.isEmpty()) continue;
-                    result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                    result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
                             rule.id().getNamespace(), mode(path), declaredChance, conditions,
                             path.notes().countsForCompletion(), unresolved));
                 }
@@ -450,7 +450,7 @@ public final class LootRuleSet {
                         eligibility.addAll(LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions));
                         for (var stack : choice.items()) {
                             if (stack.isEmpty()) continue;
-                            result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                            result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
                                     rule.id().getNamespace(), mode(path), 1, eligibility, path.notes().countsForCompletion(), true));
                         }
                         for (var item : choice.identityItems()) {
@@ -486,7 +486,7 @@ public final class LootRuleSet {
                 var evidence = new ArrayList<>(conditions);
                 evidence.add(declarationNote(rule, declaration, null));
                 for (var stack : path.items()) {
-                    result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                    result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
                             rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true));
                 }
             }
@@ -497,7 +497,7 @@ public final class LootRuleSet {
                     evidence.add(declarationNote(rule, declaration, choice.weight()));
                     evidence.addAll(LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions));
                     for (var stack : choice.items()) {
-                        result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions),
+                        result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
                                 rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true));
                     }
                 }

@@ -140,7 +140,7 @@ public final class ArchaeologyJournalClientState {
         var tables = connectionState.serverCatalog;
         var folded = CatalogQueryIndex.foldedItems(tables, connectionState.foldedItems, tableId);
         return progress.viewFor(folded.isEmpty() ? List.of() : CatalogQueryIndex.completionItems(tables, tableId),
-                folded, connectionState.exclusions);
+                folded, connectionState.exclusions, JournalClientConnection.signatureOps());
     }
 
     /** 公告与场景查询共用同一在途请求。 */
@@ -465,7 +465,7 @@ public final class ArchaeologyJournalClientState {
         for (LootTableCatalog.ItemDefinition itemDef : tableDef != null ? tableDef.items() : List.<LootTableCatalog.ItemDefinition>of()) {
             if (newProgress.isItemUnlocked(itemDef.signature())
                     && !oldProgress.isItemUnlocked(itemDef.signature())) {
-                ItemStack icon = itemDef.signature().createPreviewStack();
+                ItemStack icon = JournalClientConnection.previewSignature(itemDef.signature());
                 if (icon.isEmpty()) {
                     icon = new ItemStack(BuiltInRegistries.ITEM.get(itemDef.id()));
                 }

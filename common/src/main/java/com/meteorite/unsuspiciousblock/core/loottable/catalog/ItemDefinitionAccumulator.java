@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
+import com.google.gson.JsonElement;
+import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -39,11 +41,11 @@ public final class ItemDefinitionAccumulator {
 
     // 合并一条获取路径；提示不同不代表失效，必须保留各路径的已知信息。
     public void merge(Component resolvedDisplayName, @Nullable Component resolvedTooltipHint,
-                      LootAcquisitionPath acquisitionPath) {
+                      LootAcquisitionPath acquisitionPath, DynamicOps<JsonElement> ops) {
         this.acquisitionPaths.putIfAbsent(acquisitionPath.identity(), acquisitionPath);
         this.pathSources.add(new PathSource(acquisitionPath.sourceChildTable(), acquisitionPath.inlineSource()));
         if (!this.displayName.equals(resolvedDisplayName)) {
-            this.displayName = LootTableCatalog.resolveMergedDisplayName(this.id, this.signature);
+            this.displayName = LootTableCatalog.resolveMergedDisplayName(this.id, this.signature, ops);
         }
         addTooltipHint(resolvedTooltipHint);
     }

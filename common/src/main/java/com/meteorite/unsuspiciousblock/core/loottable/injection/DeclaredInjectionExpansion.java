@@ -153,7 +153,7 @@ public final class DeclaredInjectionExpansion {
         if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
                 LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
         ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
-                Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
+                Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION), ops);
         var uncertainty = rule.unresolved() ? UncertaintyLevel.RUNTIME : UncertaintyLevel.NONE;
         item = withPaths(item, List.of(new LootAcquisitionPath(null, null, conditions, List.of(),
                 uncertainty, false)

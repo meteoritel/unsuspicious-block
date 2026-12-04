@@ -8,7 +8,6 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
@@ -125,7 +124,7 @@ public final class ArchaeologyLootRuntimeTracker {
         }
         LootResultSignature signature = pendingEntry == null ? resolveSignature(tableId, stack)
                 : LootResultMatcher.resolve(stack, toSignatures(pendingEntry.expectedLoot()),
-                        LootResultPreviewCache.PROVIDER);
+                        ArchaeologyJournalServerCatalog::previewSignature);
         if (signature == null) {
             return pendingEntry;
         }
@@ -234,7 +233,7 @@ public final class ArchaeologyLootRuntimeTracker {
         for (ItemDefinition item : table.items()) {
             candidates.add(item.signature());
         }
-        return LootResultMatcher.resolve(stack, candidates, LootResultPreviewCache.PROVIDER);
+        return LootResultMatcher.resolve(stack, candidates, ArchaeologyJournalServerCatalog::previewSignature);
     }
 
     // 获取容器物品匹配候选；目录签名优先，容器现状的普通签名用于补充运行时注入物品
@@ -252,7 +251,7 @@ public final class ArchaeologyLootRuntimeTracker {
         for (int slot = 0; slot < container.getContainerSize(); slot++) {
             ItemStack stack = container.getItem(slot);
             if (!stack.isEmpty() && catalogCandidates.stream()
-                    .noneMatch(candidate -> LootResultMatcher.matches(stack, candidate, LootResultPreviewCache.PROVIDER))) {
+                    .noneMatch(candidate -> LootResultMatcher.matches(stack, candidate, ArchaeologyJournalServerCatalog::previewSignature))) {
                 candidates.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(stack.getItem())));
             }
         }
@@ -268,7 +267,7 @@ public final class ArchaeologyLootRuntimeTracker {
         }
 
         LinkedHashSet<LootResultSignature> matchingItem = new LinkedHashSet<>();
-        LootResultSignature stableSignature = signature.withoutMapInstance();
+        LootResultSignature stableSignature = signature.withoutMapInstance(ArchaeologyJournalServerCatalog.signatureOps());
         for (ItemDefinition item : table.items()) {
             LootResultSignature candidate = item.signature();
             if (candidate.equals(stableSignature)) {

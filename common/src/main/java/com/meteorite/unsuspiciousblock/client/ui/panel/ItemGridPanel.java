@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
@@ -1003,7 +1004,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
         public ItemStack stack() {
             if (this.signature != null) {
-                ItemStack preview = this.signature.createPreviewStack();
+                ItemStack preview = JournalClientConnection.previewSignature(this.signature);
                 if (!preview.isEmpty()) {
                     return preview;
                 }
