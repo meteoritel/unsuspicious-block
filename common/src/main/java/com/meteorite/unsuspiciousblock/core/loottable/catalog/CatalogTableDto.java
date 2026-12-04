@@ -31,7 +31,8 @@ public record CatalogTableDto(
         List<ItemEntry> items,
         List<ChildTableEntry> childProbabilities,
         @Nullable SimulationOptions options,
-        List<ScenarioBranch> branches, boolean possibleUnlisted, Map<String, Probability> sourceGroups,
+        List<ScenarioBranch> branches, ProjectionCoverage projectionCoverage, boolean possibleUnlisted,
+        Map<String, Probability> sourceGroups,
         ModifierNotice.Summary modifierNotices) {
 
     public CatalogTableDto {
@@ -55,12 +56,13 @@ public record CatalogTableDto(
         if (evaluationStatus != EvaluationStatus.COMPLETE) return "";
         var probabilities = Stream.concat(sourceGroups.values().stream(), Stream.concat(items.stream().map(ItemEntry::probability),
                 childProbabilities.stream().map(ChildTableEntry::probability))).toList();
-        if (probabilities.isEmpty()) return possibleUnlisted ? "unknown" : "empty";
+        boolean candidatesUnknown = possibleUnlisted || !projectionCoverage.candidatesComplete();
+        if (probabilities.isEmpty()) return candidatesUnknown ? "unknown" : "empty";
         boolean numeric = probabilities.stream().anyMatch(value -> value.upperBound() >= 0 || value instanceof Probability.Baseline);
         if (!numeric) return "unknown";
         boolean incomplete = probabilities.stream().anyMatch(value -> value.upperBound() < 0
                 || value instanceof Probability.Interval);
-        return incomplete || possibleUnlisted ? "partial" : "full";
+        return incomplete || candidatesUnknown ? "partial" : "full";
     }
 
     /** 物品的目录证据与规则。 */
@@ -105,7 +107,7 @@ public record CatalogTableDto(
                 table.evaluationStatus(), table.childTables(), items, children,
                 constraints == null ? null : SimulationOptions.from(generation, constraints),
                 constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames),
-                table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices());
+                table.projectionCoverage(), table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices());
     }
 
     /** 还原为内部表定义。 */
@@ -123,7 +125,8 @@ public record CatalogTableDto(
         }
 
         return new TableDefinition(this.id, this.displayName, this.type(), items,
-                this.evaluationStatus, this.childTables, children, this.possibleUnlisted, this.sourceGroups, this.modifierNotices);
+                this.evaluationStatus, this.childTables, children, this.projectionCoverage, this.possibleUnlisted,
+                this.sourceGroups, this.modifierNotices);
     }
 
 }

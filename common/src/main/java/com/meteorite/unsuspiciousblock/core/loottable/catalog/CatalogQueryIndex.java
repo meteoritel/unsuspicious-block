@@ -58,27 +58,39 @@ public final class CatalogQueryIndex {
                         && item.acquisitionPaths().stream().anyMatch(LootAcquisitionPath::countsForCompletion));
     }
 
+    /** 目录子树候选齐全时，已知签名集合可用于首次完成奖励。 */
+    public static boolean completionCandidatesComplete(Map<ResourceLocation, TableDefinition> tables,
+                                                        ResourceLocation tableId) {
+        if (!tables.containsKey(tableId)) return false;
+        Set<ResourceLocation> visited = new LinkedHashSet<>();
+        ArrayDeque<ResourceLocation> pending = new ArrayDeque<>();
+        pending.add(tableId);
+        while (!pending.isEmpty()) {
+            ResourceLocation id = pending.removeLast();
+            if (!visited.add(id)) continue;
+            TableDefinition table = tables.get(id);
+            if (table == null || !table.projectionCoverage().candidatesComplete()) return false;
+            pending.addAll(table.childTables());
+        }
+        return true;
+    }
+
     private static List<ItemDefinition> subtreeItems(Map<ResourceLocation, TableDefinition> tables,
                                                      ResourceLocation tableId, Predicate<ItemDefinition> include) {
         Map<LootResultSignature, ItemDefinition> items = new LinkedHashMap<>();
-        collect(tables, tableId, include, items, new LinkedHashSet<>());
-        return List.copyOf(items.values());
-    }
-
-    private static void collect(Map<ResourceLocation, TableDefinition> tables, ResourceLocation tableId,
-                                Predicate<ItemDefinition> include, Map<LootResultSignature, ItemDefinition> items,
-                                Set<ResourceLocation> visited) {
-        TableDefinition table = tables.get(tableId);
-        if (table == null || !visited.add(tableId)) {
-            return;
-        }
-        for (ItemDefinition item : table.items()) {
-            if (include.test(item)) {
-                items.putIfAbsent(item.signature(), item);
+        Set<ResourceLocation> visited = new LinkedHashSet<>();
+        ArrayDeque<ResourceLocation> pending = new ArrayDeque<>();
+        pending.add(tableId);
+        while (!pending.isEmpty()) {
+            ResourceLocation id = pending.removeLast();
+            if (!visited.add(id)) continue;
+            TableDefinition table = tables.get(id);
+            if (table == null) continue;
+            for (ItemDefinition item : table.items()) {
+                if (include.test(item)) items.putIfAbsent(item.signature(), item);
             }
+            pending.addAll(table.childTables().reversed());
         }
-        for (ResourceLocation child : table.childTables()) {
-            collect(tables, child, include, items, visited);
-        }
+        return List.copyOf(items.values());
     }
 }

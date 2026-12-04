@@ -17,6 +17,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget.Stage;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
@@ -78,101 +82,155 @@ public final class DeclaredInjectionExpansion {
             Map<ResourceLocation, List<DeclaredLootInjection>> declarations,
             Map<ResourceLocation, List<InjectionEdge>> bySource,
             CatalogTopology topology, Map<ResourceLocation, List<ChildEntrance>> entrances,
+            Map<ResourceLocation, ProjectionBudget.Table> budgets,
+            Map<ResourceLocation, ProjectionCoverage> inputCoverage, Set<ResourceLocation> excluded,
             HolderLookup.Provider registries) {
         DynamicOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, registries);
-        Map<ResourceLocation, List<ExpandedContribution>> direct = new LinkedHashMap<>();
-        declarations.forEach((id, rules) -> {
-            List<ExpandedContribution> contributions = new ArrayList<>();
-            for (DeclaredLootInjection rule : rules) {
-                String source = CatalogTopology.modifierSource(rule.source());
-                List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
-                if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
-                        LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
-                ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
-                        Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
-                var uncertainty = rule.unresolved() ? UncertaintyLevel.RUNTIME : UncertaintyLevel.NONE;
-                item = withPaths(item, List.of(new LootAcquisitionPath(null, null, conditions, List.of(),
-                        uncertainty, false)
-                        .withInlineSource(source)
-                        .withModifierSource(source)
-                        .withCompletion(rule.countsForCompletion())));
-                contributions.add(new ExpandedContribution(id, rule.source(), rule.mode(), null,
-                        List.of(item), conditions));
-            }
-            direct.put(id, List.copyOf(contributions));
-        });
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
         tables.forEach((id, raw) -> {
             if (!topology.retains(id)) return;
-            List<ExpandedContribution> contributions = new ArrayList<>(direct.getOrDefault(id, List.of()));
+            var budget = budgets.get(id);
+            List<ExpandedContribution> contributions = new ArrayList<>();
+            for (DeclaredLootInjection rule : declarations.getOrDefault(id, List.of())) {
+                if (!budget.spend(Stage.VISIT, 1) || !budget.spend(Stage.COPY, rule.conditions().size())
+                        || !budget.spend(Stage.OUTPUT, 2)) break;
+                contributions.add(expandDeclaration(id, rule, ops));
+            }
             List<InjectionEdge> outgoing = bySource.getOrDefault(id, List.of());
             List<ChildEntrance> allEntrances = new ArrayList<>(entrances.get(id));
-            expandChildren(tables, outgoing, topology, entrances, contributions, allEntrances);
-            TableDefinition planning = merge(raw, contributions);
+            ProjectionCoverage coverage = raw.projectionCoverage();
+            for (InjectionEdge edge : outgoing) {
+                ResourceLocation target = edge.target();
+                if (target.equals(id)) continue;
+                TableDefinition child = tables.get(target);
+                if (child != null) {
+                    coverage = coverage.merge(child.projectionCoverage());
+                } else if (inputCoverage.containsKey(target)) {
+                    coverage = coverage.merge(inputCoverage.get(target));
+                } else if (!excluded.contains(target)) {
+                    coverage = coverage.merge(new ProjectionCoverage(Set.of(Gap.MISSING_REFERENCE)));
+                }
+                if (child != null && budget.spend(Stage.VISIT, 1)) {
+                    var contribution = expandChild(child, edge, topology.retains(target),
+                            entrances.get(target), allEntrances, budget);
+                    contributions.add(contribution);
+                }
+            }
+            List<ItemDefinition> items = merge(raw, contributions);
             List<ResourceLocation> childTables = raw.childTables();
+            Map<ResourceLocation, List<List<LootConditionInfo>>> conditions = new LinkedHashMap<>();
+            for (ChildEntrance entry : allEntrances) {
+                conditions.computeIfAbsent(entry.id(), ignored -> new ArrayList<>()).add(entry.conditions());
+            }
             List<ChildTableProbability> children = childTables.stream().map(child ->
                     new ChildTableProbability(child, Probability.unknown(UnknownReason.NOT_SIMULATED),
-                            CatalogProjection.commonConditions(allEntrances.stream().filter(entry -> entry.id().equals(child))
-                                    .map(ChildEntrance::conditions).toList()), List.of())).toList();
-            Map<String, Probability> sourceGroups = CatalogProjection.sourceGroups(planning.items());
-            TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), planning.items(),
-                    raw.evaluationStatus(), childTables, children, false, sourceGroups, raw.modifierNotices());
+                            CatalogProjection.commonConditions(conditions.getOrDefault(child, List.of())),
+                            List.of())).toList();
+            Map<String, Probability> sourceGroups = CatalogProjection.sourceGroups(items);
+            TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), items,
+                    raw.evaluationStatus(), childTables, children, coverage.merge(budget.coverage()),
+                    raw.possibleUnlisted(), sourceGroups, raw.modifierNotices());
             result.put(id, new ExpandedTable(raw, planned, planned, contributions, allEntrances));
         });
         return Map.copyOf(result);
     }
 
-    private static void expandChildren(Map<ResourceLocation, TableDefinition> tables,
-            List<InjectionEdge> outgoing, CatalogTopology topology, Map<ResourceLocation, List<ChildEntrance>> entrances,
-            List<ExpandedContribution> result, List<ChildEntrance> retainedEntrances) {
-        for (InjectionEdge edge : outgoing) {
-            ResourceLocation child = edge.target();
-            if (edge.source().equals(child) || !tables.containsKey(child)) continue;
-            boolean retained = topology.retains(child);
-            List<LootConditionInfo> conditions = edge.conditions();
-            String source = CatalogTopology.modifierSource(edge.owner());
-            if (retained) {
-                retainedEntrances.add(new ChildEntrance(child, conditions, LuckGate.NONE, false, source));
-            } else {
-                for (ChildEntrance entry : entrances.get(child)) {
-                    retainedEntrances.add(new ChildEntrance(entry.id(),
-                            CatalogProjection.mergeConditions(conditions, entry.conditions()),
-                            entry.luck(), entry.luckAffected(), source));
-                }
-            }
-            TableDefinition target = tables.get(child);
-            List<ItemDefinition> items = target.items().stream().map(item -> withPaths(item,
-                    item.acquisitionPaths().stream().map(path -> new LootAcquisitionPath(
-                            retained ? child : path.sourceChildTable(),
-                            path.sourceItemTag(), path.entryConditions(),
-                            CatalogProjection.mergeConditions(conditions, path.inheritedConditions()),
-                            path.functionUncertainty(), path.luckAffected(), path.luckGate(),
-                            path.luckRequirements(), path.functions(),
-                            retained || path.sourceChildTable() != null ? null
-                                    : source != null ? source : path.inlineSource(), path.countsForCompletion(), source)).toList())).toList();
-            result.add(new ExpandedContribution(edge.source(), edge.owner(), edge.mode(),
-                    retained ? child : null, items, conditions));
-        }
+    private static ExpandedContribution expandDeclaration(ResourceLocation id, DeclaredLootInjection rule,
+                                                           DynamicOps<JsonElement> ops) {
+        String source = CatalogTopology.modifierSource(rule.source());
+        List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
+        if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
+                LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
+        ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
+                Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION));
+        var uncertainty = rule.unresolved() ? UncertaintyLevel.RUNTIME : UncertaintyLevel.NONE;
+        item = withPaths(item, List.of(new LootAcquisitionPath(null, null, conditions, List.of(),
+                uncertainty, false)
+                .withInlineSource(source)
+                .withModifierSource(source)
+                .withCompletion(rule.countsForCompletion())));
+        return new ExpandedContribution(id, rule.source(), rule.mode(), null, List.of(item), conditions);
     }
 
-    private static TableDefinition merge(TableDefinition table, List<ExpandedContribution> contributions) {
-        Map<LootResultSignature, ItemDefinition> items = new LinkedHashMap<>();
-        table.items().forEach(item -> items.put(item.signature(), item));
-        for (ExpandedContribution contribution : contributions) for (ItemDefinition added : contribution.items()) {
-            ItemDefinition previous = items.get(added.signature());
-            if (previous == null) { items.put(added.signature(), added); continue; }
-            Map<LootAcquisitionPath.Identity, LootAcquisitionPath> paths = new LinkedHashMap<>();
-            previous.acquisitionPaths().forEach(path -> paths.putIfAbsent(path.identity(), path));
-            added.acquisitionPaths().forEach(path -> paths.putIfAbsent(path.identity(), path));
-            Set<LootOriginKind> origins = new LinkedHashSet<>(previous.origins());
-            origins.add(LootOriginKind.MOD_INTEGRATION);
-            items.put(previous.signature(), new ItemDefinition(previous.id(), previous.displayName(), previous.tooltipHint(),
-                    previous.probability(), previous.signature(), List.copyOf(paths.values()), origins,
-                    previous.adjustmentHints()));
+    private static ExpandedContribution expandChild(TableDefinition target, InjectionEdge edge, boolean retained,
+            List<ChildEntrance> childEntrances, List<ChildEntrance> retainedEntrances, ProjectionBudget.Table budget) {
+        ResourceLocation child = target.id();
+        List<LootConditionInfo> conditions = edge.conditions();
+        String source = CatalogTopology.modifierSource(edge.owner());
+        if (retained) {
+            if (budget.spend(Stage.COPY, conditions.size()) && budget.spend(Stage.OUTPUT, 1)) {
+                retainedEntrances.add(new ChildEntrance(child, conditions, LuckGate.NONE, false, source));
+            }
+        } else {
+            for (ChildEntrance entry : childEntrances) {
+                if (!budget.spend(Stage.COPY, (long) conditions.size() + entry.conditions().size())
+                        || !budget.spend(Stage.OUTPUT, 1)) break;
+                retainedEntrances.add(new ChildEntrance(entry.id(),
+                        CatalogProjection.mergeConditions(conditions, entry.conditions()),
+                        entry.luck(), entry.luckAffected(), source));
+            }
         }
-        return new TableDefinition(table.id(), table.displayName(), table.type(), List.copyOf(items.values()),
-                table.evaluationStatus(), table.childTables(), table.childTableProbabilities(),
-                table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices());
+        List<ItemDefinition> items = new ArrayList<>();
+        for (ItemDefinition item : target.items()) {
+            if (!budget.spend(Stage.VISIT, 1) || !budget.spend(Stage.OUTPUT, 1)) break;
+            List<LootAcquisitionPath> paths = new ArrayList<>();
+            for (LootAcquisitionPath path : item.acquisitionPaths()) {
+                long copies = (long) conditions.size() + path.inheritedConditions().size()
+                        + path.entryConditions().size() + path.luckRequirements().size() + path.functions().size();
+                if (!budget.spend(Stage.COPY, copies) || !budget.spend(Stage.OUTPUT, 1)) break;
+                paths.add(new LootAcquisitionPath(retained ? child : path.sourceChildTable(),
+                        path.sourceItemTag(), path.entryConditions(),
+                        CatalogProjection.mergeConditions(conditions, path.inheritedConditions()),
+                        path.functionUncertainty(), path.luckAffected(), path.luckGate(),
+                        path.luckRequirements(), path.functions(),
+                        retained || path.sourceChildTable() != null ? null
+                                : source != null ? source : path.inlineSource(), path.countsForCompletion(), source));
+            }
+            if (!paths.isEmpty() || item.acquisitionPaths().isEmpty()) items.add(withPaths(item, paths));
+        }
+        return new ExpandedContribution(edge.source(), edge.owner(), edge.mode(),
+                retained ? child : null, items, conditions);
+    }
+
+    private static List<ItemDefinition> merge(TableDefinition table, List<ExpandedContribution> contributions) {
+        Map<LootResultSignature, ItemDefinition> items = new LinkedHashMap<>();
+        Map<LootResultSignature, MergedItem> merged = new LinkedHashMap<>();
+        table.items().forEach(item -> items.put(item.signature(), item));
+        for (ExpandedContribution contribution : contributions) {
+            for (ItemDefinition added : contribution.items()) {
+                LootResultSignature signature = added.signature();
+                ItemDefinition previous = items.putIfAbsent(signature, added);
+                if (previous != null) {
+                    merged.computeIfAbsent(signature, ignored -> new MergedItem(previous)).add(added);
+                }
+            }
+        }
+        merged.forEach((signature, item) -> items.put(signature, item.build()));
+        return List.copyOf(items.values());
+    }
+
+    private static final class MergedItem {
+        private final ItemDefinition base;
+        private final Map<LootAcquisitionPath.Identity, LootAcquisitionPath> paths = new LinkedHashMap<>();
+        private final Set<LootOriginKind> origins = new LinkedHashSet<>();
+
+        private MergedItem(ItemDefinition base) {
+            this.base = base;
+            this.origins.addAll(base.origins());
+            this.origins.add(LootOriginKind.MOD_INTEGRATION);
+            add(base);
+        }
+
+        private void add(ItemDefinition item) {
+            for (LootAcquisitionPath path : item.acquisitionPaths()) {
+                paths.putIfAbsent(path.identity(), path);
+            }
+        }
+
+        private ItemDefinition build() {
+            return new ItemDefinition(base.id(), base.displayName(), base.tooltipHint(), base.probability(),
+                    base.signature(), List.copyOf(paths.values()), origins, base.adjustmentHints());
+        }
     }
 
     private static ItemDefinition withPaths(ItemDefinition item, List<LootAcquisitionPath> paths) {

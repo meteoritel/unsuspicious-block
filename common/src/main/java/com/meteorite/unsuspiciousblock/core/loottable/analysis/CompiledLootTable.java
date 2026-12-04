@@ -40,7 +40,8 @@ import java.util.Set;
  */
 public record CompiledLootTable(ResourceLocation id, String declaredType, List<Event> events,
                                 Set<ResourceLocation> referencedEnchantments,
-                                Map<ResourceLocation, String> referencedTools, boolean hasMatchTool) {
+                                Map<ResourceLocation, String> referencedTools, boolean hasMatchTool,
+                                boolean opaqueEntries) {
     public CompiledLootTable {
         events = List.copyOf(events);
         referencedEnchantments = Set.copyOf(referencedEnchantments);

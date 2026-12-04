@@ -2,6 +2,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget.Stage;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
 
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
@@ -38,6 +40,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,7 +77,7 @@ public final class LootTableProjector {
 
     private final Map<ResourceLocation, CompiledLootTable> compiledTables;
     private final Set<ResourceLocation> excludedReferences;
-    private final Set<ResourceLocation> failedReferences;
+    private final Map<ResourceLocation, ProjectionCoverage> inputCoverage;
     private final CatalogTopology topology;
     private final DynamicOps<JsonElement> lootOps;
     private final LootConditionDescriptions conditionDescriptions;
@@ -85,14 +88,14 @@ public final class LootTableProjector {
     // 当前服务器视图只用于预览，不参与实际掉落执行。
     public LootTableProjector(Map<ResourceLocation, CompiledLootTable> compiledTables,
                               Set<ResourceLocation> excludedReferences,
-                              Set<ResourceLocation> failedReferences,
+                              Map<ResourceLocation, ProjectionCoverage> inputCoverage,
                               CatalogTopology topology,
                               HolderLookup.Provider registries,
                               @Nullable LootFunctionPreviewContext previewContext,
                               LootSignaturePolicy signatureExclusions, LootConditionDescriptions conditionDescriptions) {
         this.compiledTables = Map.copyOf(compiledTables);
         this.excludedReferences = Set.copyOf(excludedReferences);
-        this.failedReferences = Set.copyOf(failedReferences);
+        this.inputCoverage = Map.copyOf(inputCoverage);
         this.topology = topology;
         this.lootOps = RegistryOps.create(JsonOps.INSTANCE, registries);
         this.previewContext = previewContext;
@@ -102,19 +105,19 @@ public final class LootTableProjector {
 
     /** 取该表的静态投影；表不在编译产物中时返回 {@code null}。 */
     @Nullable
-    public StaticTableProjection project(ResourceLocation tableId) {
+    public StaticTableProjection project(ResourceLocation tableId, ProjectionBudget.Table budget) {
         CompiledLootTable compiled = this.compiledTables.get(tableId);
         if (compiled == null) {
             return null;
         }
-        return project(compiled);
+        return project(compiled, budget);
     }
 
-    private StaticTableProjection project(CompiledLootTable compiled) {
-        ProjectionWalk walk = new ProjectionWalk(compiled.id());
+    private StaticTableProjection project(CompiledLootTable compiled, ProjectionBudget.Table budget) {
+        ProjectionWalk walk = new ProjectionWalk(compiled.id(), budget);
         LootFunctionDescriptions.withPreviewContext(this.previewContext,
                 () -> LootFunctionDescriptions.withConditionOps(this.lootOps, this.conditionDescriptions, () -> {
-                    expand(compiled, List.of(), List.of(), Route.begin(null), false, List.of(), walk);
+                    expand(compiled, List.of(), List.of(), Route.begin(null), false, List.of(), 0, walk);
                     return null;
                 }));
         List<ItemDefinition> definitions = walk.items.values().stream()
@@ -122,69 +125,85 @@ public final class LootTableProjector {
                 .sorted(Comparator.comparing((ItemDefinition definition) -> definition.id().toString())
                         .thenComparing(definition -> definition.signature().toStoredKey()))
                 .toList();
-        return new StaticTableProjection(compiled.declaredType(), definitions, walk.foldedItems, walk.entrances);
+        ProjectionCoverage coverage = this.inputCoverage.getOrDefault(compiled.id(), ProjectionCoverage.COMPLETE)
+                .merge(new ProjectionCoverage(walk.gaps)).merge(budget.coverage());
+        return new StaticTableProjection(compiled.declaredType(), definitions, walk.foldedItems, walk.entrances, coverage);
     }
 
-    // 按编译产物的事件顺序展开：物品条目就地解析，引用位置递归进入子表
+    // 先为本事件的继承链计费，再按编译产物的出现顺序处理。
     private void expand(CompiledLootTable table, List<LootConditionInfo> incomingConditions,
                         List<JsonElement> incomingFunctions, Route<ResourceLocation> route,
-                        boolean incomingLuckAffected, List<LuckSpec> incomingLuckSpecs,
+                        boolean incomingLuckAffected, List<LuckSpec> incomingLuckSpecs, int depth,
                         ProjectionWalk walk) {
         for (CompiledLootTable.Event event : table.events()) {
+            if (!walk.budget.spend(Stage.VISIT, 1)) return;
+            long inherited = (long) incomingConditions.size() + incomingFunctions.size() + incomingLuckSpecs.size()
+                    + event.inheritedConditions().size() + event.inheritedFunctions().size()
+                    + event.inheritedLuckSpecs().size() + 1;
+            boolean luckAffected = incomingLuckAffected || event.luckAffected();
             switch (event) {
-                case CompiledLootTable.ItemPath itemPath ->
-                        resolveItem(itemPath, incomingConditions, incomingFunctions, route,
-                                incomingLuckAffected || itemPath.luckAffected(), appendLuck(incomingLuckSpecs, itemPath), walk);
-                case CompiledLootTable.ReferenceSite site ->
-                        expandReferenceSite(table.id(), site, incomingConditions, incomingFunctions,
-                                route, incomingLuckAffected || site.luckAffected(), appendLuck(incomingLuckSpecs, site), walk);
+                case CompiledLootTable.ItemPath itemPath -> {
+                    if (!walk.budget.spend(Stage.COPY, inherited + itemPath.entryFunctions().size()
+                            + itemPath.entryConditions().size())) return;
+                    if (!walk.budget.spend(Stage.OUTPUT, 2L + incomingFunctions.size()
+                            + itemPath.entryFunctions().size() + itemPath.inheritedFunctions().size())) return;
+                    resolveItem(itemPath, incomingConditions, incomingFunctions, route, luckAffected,
+                            appendLuck(incomingLuckSpecs, itemPath), walk);
+                }
+                case CompiledLootTable.ReferenceSite site -> expandReferenceSite(table.id(), site, incomingConditions,
+                        incomingFunctions, route, luckAffected, incomingLuckSpecs, depth + 1, inherited, walk);
             }
         }
     }
 
-    // 引用位置：排除环成员、防重复进入、目标缺失即告警跳过，其余递归进入子表
     private void expandReferenceSite(ResourceLocation source, CompiledLootTable.ReferenceSite site,
                                      List<LootConditionInfo> incomingConditions,
                                      List<JsonElement> incomingFunctions,
                                      Route<ResourceLocation> route,
-                                     boolean luckAffected, List<LuckSpec> luckSpecs,
-                                     ProjectionWalk walk) {
+                                     boolean luckAffected, List<LuckSpec> incomingLuckSpecs,
+                                     int depth, long inherited, ProjectionWalk walk) {
         ResourceLocation target = site.target();
-        if (this.excludedReferences.contains(target)) {
-            return;
-        }
+        if (this.excludedReferences.contains(target)) return;
         if (walk.active.contains(target)) {
-            Constants.LOG.warn(Constants.LOG_TAG + "Skipping cyclic loot table reference {}", target);
+            walk.gaps.add(Gap.CYCLIC_REFERENCE);
             return;
         }
         CompiledLootTable child = this.compiledTables.get(target);
         if (child == null) {
-            if (this.failedReferences.contains(target)) {
-                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} references table {}, which failed to compile; its candidates are missing", source, target);
+            ProjectionCoverage known = inputCoverage.get(target);
+            if (known == null) {
+                walk.gaps.add(Gap.MISSING_REFERENCE);
             } else {
-                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} references missing table {}", source, target);
+                walk.gaps.addAll(known.gaps());
             }
             return;
         }
 
+        var next = this.topology.followNative(route, source, target);
+        boolean reachesChild = route.open() && next.child() != null;
+        boolean withinDepth = walk.budget.enterReference(depth);
+        if (!withinDepth && !reachesChild) return;
+        if (!walk.budget.spend(Stage.COPY, inherited + site.siteConditions().size() + site.siteFunctions().size())) return;
         List<LootConditionInfo> conditions = LootParseUtil.appendConditions(
                 LootParseUtil.appendConditions(incomingConditions, site.inheritedConditions()), site.siteConditions());
-        var next = this.topology.followNative(route, source, target);
-        if (route.open() && next.child() != null) {
+        var luckSpecs = appendLuck(incomingLuckSpecs, site);
+        if (reachesChild && (walk.entranceTargets.add(target)
+                || walk.budget.spendExtraPath(1L + conditions.size() + luckSpecs.size()))) {
+            if (!walk.budget.spend(Stage.OUTPUT, 1)) return;
             walk.entrances.add(new StaticTableProjection.ChildEntrance(target, conditions,
                     LuckGateAnalysis.analyzePath(luckSpecs),
                     luckAffected || luckSpecs.stream().anyMatch(spec -> !spec.luckNeutral())));
         }
+        if (!withinDepth) return;
+
         ReferencePath path = new ReferencePath(target, next, conditions,
                 concatFunctions(site.siteFunctions(), site.inheritedFunctions(), incomingFunctions),
                 luckAffected, luckSpecs);
-        if (!walk.expanded.add(path)) {
-            return;
-        }
+        if (!walk.expanded.add(path)) return;
         walk.active.add(target);
         try {
             expand(child, path.conditions(), path.functions(), path.route(),
-                    path.luckAffected(), path.luckSpecs(), walk);
+                    path.luckAffected(), path.luckSpecs(), depth, walk);
         } finally {
             walk.active.remove(target);
         }
@@ -202,8 +221,13 @@ public final class LootTableProjector {
         private final Set<ResourceLocation> foldedItems = new HashSet<>();
         private final List<StaticTableProjection.ChildEntrance> entrances = new ArrayList<>();
 
-        private ProjectionWalk(ResourceLocation root) {
+        private final Set<ResourceLocation> entranceTargets = new HashSet<>();
+        private final EnumSet<Gap> gaps = EnumSet.noneOf(Gap.class);
+        private final ProjectionBudget.Table budget;
+
+        private ProjectionWalk(ResourceLocation root, ProjectionBudget.Table budget) {
             this.active.add(root);
+            this.budget = budget;
         }
     }
 
@@ -346,6 +370,12 @@ public final class LootTableProjector {
                 && !"function".equals(signature.data())) {
             functionUncertainty = UncertaintyLevel.RUNTIME;
         }
+        String signatureKey = signature.toStoredKey();
+        ItemDefinitionAccumulator existing = walk.items.get(signatureKey);
+        if (existing != null && existing.hasPathFrom(route.child(), route.inlineSource())
+                && !walk.budget.spendExtraPath(1L + entryConditions.size() + incomingConditions.size()
+                        + path.inheritedConditions().size() + resolvedFunctions.size() + luckSpecs.size())) return;
+
         Component displayName = this.signatureExclusions.itemIds().contains(signature.itemId())
                 ? previewStack.getItem().getDescription() : resolveItemDisplayName(previewStack);
         // 提示由结构化描述派生：附魔通用摘要保留为前置摘要，但**不再覆盖**参数描述（F02/D15）
@@ -365,7 +395,7 @@ public final class LootTableProjector {
                 LootParseUtil.appendConditions(incomingConditions, path.inheritedConditions());
         ResolvedEntry resolved = new ResolvedEntry(currentItemId(previewStack), displayName, tooltipHint,
                 signature, List.copyOf(entryConditions), List.copyOf(resolvedFunctions));
-        ItemDefinitionAccumulator accumulator = walk.items.computeIfAbsent(resolved.signature().toStoredKey(),
+        ItemDefinitionAccumulator accumulator = walk.items.computeIfAbsent(signatureKey,
                 ignored -> new ItemDefinitionAccumulator(resolved.itemId(), resolved.displayName(),
                         resolved.tooltipHint(), resolved.signature()));
         accumulator.merge(resolved.displayName(), resolved.tooltipHint(), new LootAcquisitionPath(
@@ -466,11 +496,9 @@ public final class LootTableProjector {
     // 将多个 function hint 拼接为单个 Component，用中文逗号分隔
     private static Component joinFunctionHints(List<Component> hints) {
         if (hints.isEmpty()) return Component.empty();
-        Component result = hints.getFirst();
+        var result = Component.empty().append(hints.getFirst());
         for (int i = 1; i < hints.size(); i++) {
-            result = Component.literal("").append(result)
-                    .append(Component.translatable(
-                            "screen.unsuspiciousblock.archaeology_journal.item_hint.separator"))
+            result.append(Component.translatable("screen.unsuspiciousblock.archaeology_journal.item_hint.separator"))
                     .append(hints.get(i));
         }
         return result;

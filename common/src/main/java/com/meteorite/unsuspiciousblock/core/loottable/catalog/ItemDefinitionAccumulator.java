@@ -8,6 +8,7 @@ import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,7 @@ public final class ItemDefinitionAccumulator {
     private final ResourceLocation id;
     private final LootResultSignature signature;
     private final Map<LootAcquisitionPath.Identity, LootAcquisitionPath> acquisitionPaths = new LinkedHashMap<>();
+    private final Set<PathSource> pathSources = new HashSet<>();
     private Component displayName;
     private final List<Component> tooltipHints = new ArrayList<>();
 
@@ -39,11 +41,18 @@ public final class ItemDefinitionAccumulator {
     public void merge(Component resolvedDisplayName, @Nullable Component resolvedTooltipHint,
                       LootAcquisitionPath acquisitionPath) {
         this.acquisitionPaths.putIfAbsent(acquisitionPath.identity(), acquisitionPath);
+        this.pathSources.add(new PathSource(acquisitionPath.sourceChildTable(), acquisitionPath.inlineSource()));
         if (!this.displayName.equals(resolvedDisplayName)) {
             this.displayName = LootTableCatalog.resolveMergedDisplayName(this.id, this.signature);
         }
         addTooltipHint(resolvedTooltipHint);
     }
+
+    boolean hasPathFrom(@Nullable ResourceLocation child, @Nullable String inlineSource) {
+        return this.pathSources.contains(new PathSource(child, inlineSource));
+    }
+
+    private record PathSource(@Nullable ResourceLocation child, @Nullable String inlineSource) {}
 
     // 空提示没有额外信息；复制组件，避免调用方后续修改影响去重与最终目录。
     private void addTooltipHint(@Nullable Component hint) {
