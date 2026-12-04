@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
@@ -29,7 +30,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import com.meteorite.unsuspiciousblock.Constants;
 
 /** 从原始表已绑定的算子读取本次观测的输入。 */
 final class LootObservationInputs {
@@ -57,8 +57,6 @@ final class LootObservationInputs {
                 for (var call : effect.draws()) captureTable(call.table());
             }
         }
-        captureItem(Items.FILLED_MAP);
-        captureItem(Items.ENCHANTED_BOOK);
     }
 
     @Nullable Inputs table(LootProgram.Table table) {
@@ -75,15 +73,25 @@ final class LootObservationInputs {
         var values = new LinkedHashMap<ReadKey, Tag>();
         values.put(new ReadKey(TABLE_READ, table.address().table().toString()), input.rules());
         input.children().forEach((name, tag) -> values.put(new ReadKey(TABLE_READ, name), tag));
-        for (var item : input.items()) {
+        if (!appendItemReads(values, input.items(), split)) return ReadValues.EMPTY;
+        values.put(new ReadKey(SIGNATURE_READ, "excluded_components"), excludedComponents(input.components()));
+        return new ReadValues(values);
+    }
+
+    boolean appendAdditional(Map<ReadKey, Tag> values, Reads reads, boolean split) {
+        values.put(new ReadKey(SIGNATURE_READ, "excluded_components"), excludedComponents(reads.components));
+        return appendItemReads(values, reads.items, split);
+    }
+
+    private boolean appendItemReads(Map<ReadKey, Tag> values, Set<Item> used, boolean split) {
+        for (var item : used) {
             var itemInput = items.get(item);
-            if (itemInput == null) return ReadValues.EMPTY;
+            if (itemInput == null) return false;
             var properties = itemInput.properties().copy();
             if (split) properties.putBoolean("enabled", itemInput.enabled());
             values.put(new ReadKey(ITEM_READ, BuiltInRegistries.ITEM.getKey(item).toString()), properties);
         }
-        values.put(new ReadKey(SIGNATURE_READ, "excluded_components"), excludedComponents(input.components()));
-        return new ReadValues(values);
+        return true;
     }
 
     record ReadKey(ResourceLocation domain, String subject) {}
@@ -116,11 +124,7 @@ final class LootObservationInputs {
         }
     }
 
-    @Nullable ItemInput item(Item item) {
-        return items.get(item);
-    }
-
-    ListTag excludedComponents(Set<DataComponentType<?>> written) {
+    private ListTag excludedComponents(Set<DataComponentType<?>> written) {
         var values = new ListTag();
         signaturePolicy.excludedComponents(written).forEach(component -> values.add(StringTag.valueOf(component.toString())));
         return values;
@@ -138,15 +142,18 @@ final class LootObservationInputs {
             var rolls = new CompoundTag();
             pool.rolls().forEach((count, chance) -> rolls.putDouble(Integer.toString(count), chance));
             value.put("rolls", rolls);
-            value.put("entries", entries(pool.entries(), reads));
-            value.put("functions", functions(pool.functions(), reads));
+            var poolReads = new Reads();
+            value.put("entries", entries(pool.entries(), poolReads));
+            value.put("functions", functions(pool.functions(), poolReads));
+            reads.merge(poolReads);
             value.putBoolean("opaque", pool.opaque());
             pools.add(value);
         }
         rules.put("pools", pools);
         rules.put("functions", functions(table.functions(), reads));
+        reads.items.forEach(this::captureItem);
         var result = reads.complete ? new Inputs(rules, Map.copyOf(reads.children), Set.copyOf(reads.items),
-                Set.copyOf(reads.calls), Set.copyOf(reads.components)) : null;
+                Set.copyOf(reads.components)) : null;
         tables.put(table, result);
         return result;
     }
@@ -156,23 +163,28 @@ final class LootObservationInputs {
         for (var entry : entries) {
             var value = new CompoundTag();
             value.put("gate", gate(entry.gate()));
+            if (entry.gate().chance() == 0) {
+                values.add(value);
+                continue;
+            }
             value.putString("expansion", entry.mode().name());
             value.put("children", entries(entry.children(), reads));
             var tickets = new ListTag();
             for (var ticket : entry.tickets()) {
+                var ticketReads = new Reads();
                 var bound = new CompoundTag();
                 bound.putInt("weight", ticket.weight());
                 var stacks = new ListTag();
                 for (ItemStack stack : ticket.items()) {
                     Item item = stack.getItem();
-                    reads.items.add(item);
+                    ticketReads.items.add(item);
                     captureItem(item);
                     var itemInput = items.get(item);
                     var changed = stack.getComponentsPatch();
-                    changed.entrySet().forEach(component -> reads.components.add(component.getKey()));
+                    changed.entrySet().forEach(component -> ticketReads.components.add(component.getKey()));
                     var patch = DataComponentPatch.CODEC.encodeStart(ops, changed).result().orElse(null);
                     if (itemInput == null || patch == null) {
-                        reads.complete = false;
+                        ticketReads.complete = false;
                         continue;
                     }
                     var actual = new CompoundTag();
@@ -185,26 +197,25 @@ final class LootObservationInputs {
                 if (ticket.child() != null) {
                     var call = ticket.child();
                     var called = captureTable(call.table());
-                    if (called == null) reads.complete = false;
+                    if (called == null) ticketReads.complete = false;
                     else {
-                        reads.items.addAll(called.items());
-                        reads.calls.addAll(called.calls());
-                        reads.components.addAll(called.components());
-                        reads.children.putAll(called.children());
+                        ticketReads.items.addAll(called.items());
+                        ticketReads.components.addAll(called.components());
+                        ticketReads.children.putAll(called.children());
                         var address = call.table().address();
                         if (address == null) bound.put("inline_draw", called.rules());
                         else {
                             var id = address.table().toString();
                             bound.putString("draw", id);
-                            reads.children.put(id, called.rules());
+                            ticketReads.children.put(id, called.rules());
                         }
                     }
                     if (call.site() != null) {
-                        reads.calls.add(call.site());
                         bound.put("site", site(call.site()));
                     }
                 }
-                bound.put("functions", functions(ticket.functions(), reads));
+                bound.put("functions", functions(ticket.functions(), ticketReads));
+                reads.merge(ticketReads);
                 tickets.add(bound);
             }
             value.put("tickets", tickets);
@@ -216,6 +227,7 @@ final class LootObservationInputs {
     static ListTag functions(List<LootProgram.Function> functions, Reads reads) {
         var values = new ListTag();
         for (var function : functions) {
+            if (function.gate().chance() == 0) continue;
             if (function.input() == null) {
                 reads.complete = false;
                 continue;
@@ -304,8 +316,31 @@ final class LootObservationInputs {
         value.putDouble("upper", gate.chance());
         value.putBoolean("condition", gate.conditionRange());
         if (gate.reason() != null) value.putString("reason", gate.reason().name());
-        if (gate.fact() != null) value.putString("fact", gate.fact().key());
+        if (gate.fact() != null) value.put("fact", fact(gate.fact()));
         return value;
+    }
+
+    private static Tag fact(LootProgram.FactExpression fact) {
+        return switch (fact) {
+            case LootProgram.FactValue(var identity) -> {
+                var value = new CompoundTag();
+                value.putString("key", identity.key());
+                value.putBoolean("semantic", identity.semantic());
+                yield value;
+            }
+            case LootProgram.FactBinary(var before, var after, var all) -> {
+                var value = new CompoundTag();
+                value.putBoolean("all", all);
+                value.put("before", gate(before));
+                value.put("after", gate(after));
+                yield value;
+            }
+            case LootProgram.FactNot(var input) -> {
+                var value = new CompoundTag();
+                value.put("not", gate(input));
+                yield value;
+            }
+        };
     }
 
     static CompoundTag site(LootCallSite site) {
@@ -318,15 +353,21 @@ final class LootObservationInputs {
     }
 
     record Inputs(CompoundTag rules, Map<String, CompoundTag> children, Set<Item> items,
-                  Set<LootCallSite> calls, Set<DataComponentType<?>> components) {}
+                  Set<DataComponentType<?>> components) {}
 
     record ItemInput(CompoundTag properties, boolean enabled) {}
 
     static final class Reads {
         final Set<Item> items = new LinkedHashSet<>();
-        final Set<LootCallSite> calls = new LinkedHashSet<>();
         final Set<DataComponentType<?>> components = new LinkedHashSet<>();
         final Map<String, CompoundTag> children = new LinkedHashMap<>();
         boolean complete = true;
+
+        void merge(Reads other) {
+            items.addAll(other.items);
+            components.addAll(other.components);
+            children.putAll(other.children);
+            complete &= other.complete;
+        }
     }
 }
