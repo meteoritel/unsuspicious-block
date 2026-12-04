@@ -10,6 +10,7 @@ import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
@@ -65,6 +66,7 @@ final class LootObservationInputs {
 
     private static final ResourceLocation TABLE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_table");
     private static final ResourceLocation ITEM_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_item");
+    private static final ResourceLocation FEATURE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_feature");
     private static final ResourceLocation SIGNATURE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_signature");
 
     ReadValues readValues(LootProgram.Table table, boolean split) {
@@ -87,9 +89,9 @@ final class LootObservationInputs {
         for (var item : used) {
             var itemInput = items.get(item);
             if (itemInput == null) return false;
-            var properties = itemInput.properties().copy();
-            if (split) properties.putBoolean("enabled", itemInput.enabled());
-            values.put(new ReadKey(ITEM_READ, BuiltInRegistries.ITEM.getKey(item).toString()), properties);
+            String id = BuiltInRegistries.ITEM.getKey(item).toString();
+            values.put(new ReadKey(ITEM_READ, id), itemInput.properties());
+            if (split) values.put(new ReadKey(FEATURE_READ, id), ByteTag.valueOf(itemInput.enabled()));
         }
         return true;
     }

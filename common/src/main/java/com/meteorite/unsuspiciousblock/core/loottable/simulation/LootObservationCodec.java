@@ -71,10 +71,15 @@ public final class LootObservationCodec {
             Codec.STRING.optionalFieldOf("inline").forGetter(origin -> Optional.ofNullable(origin.inlineSource()))
     ).apply(instance, (site, inline) -> new Origin(site.orElse(null), inline.orElse(null))));
 
+    private static final Codec<List<LootCallSite>> PATH = SITE.listOf();
+    private static final Codec<Set<List<LootCallSite>>> PATHS = PATH.listOf().xmap(Set::copyOf, paths -> paths.stream()
+            .sorted(Comparator.comparing(path -> canonicalText(encodePath(path)))).toList());
+
     private static final Codec<Entrance> ENTRANCE = RecordCodecBuilder.create(instance -> instance.group(
             ResourceLocation.CODEC.fieldOf("target").forGetter(Entrance::target),
-            SITE.optionalFieldOf("site").forGetter(entrance -> Optional.ofNullable(entrance.site()))
-    ).apply(instance, (target, site) -> new Entrance(target, site.orElse(null))));
+            SITE.optionalFieldOf("site").forGetter(entrance -> Optional.ofNullable(entrance.site())),
+            PATHS.optionalFieldOf("paths", Set.of()).forGetter(Entrance::paths)
+    ).apply(instance, (target, site, paths) -> new Entrance(target, site.orElse(null), paths)));
 
     static final Codec<Query> QUERY = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.optionalFieldOf("signature").forGetter(query -> Optional.ofNullable(query.signature())),
@@ -83,10 +88,11 @@ public final class LootObservationCodec {
             ITEMS.optionalFieldOf("items", Set.of()).forGetter(Query::items),
             Codec.BOOL.optionalFieldOf("raw", false).forGetter(Query::raw),
             ITEMS.optionalFieldOf("excluded", Set.of()).forGetter(Query::excluded),
-            Codec.STRING.optionalFieldOf("group").forGetter(query -> Optional.ofNullable(query.group()))
-    ).apply(instance, (signature, origin, entrance, items, raw, excluded, group) ->
+            Codec.STRING.optionalFieldOf("group").forGetter(query -> Optional.ofNullable(query.group())),
+            ITEM.optionalFieldOf("identity").forGetter(query -> Optional.ofNullable(query.identity()))
+    ).apply(instance, (signature, origin, entrance, items, raw, excluded, group, identity) ->
             new Query(signature.orElse(null), origin.orElse(null), entrance.orElse(null), items, raw, excluded,
-                    group.orElse(null))));
+                    group.orElse(null), identity.orElse(null))));
 
     private static final Codec<Event> EVENT = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.optionalFieldOf("item").forGetter(event -> Optional.ofNullable(event.item())),
@@ -157,6 +163,10 @@ public final class LootObservationCodec {
             encoded.put(name, domain);
         }
         return encoded;
+    }
+
+    static Tag encodePath(List<LootCallSite> path) {
+        return PATH.encodeStart(NbtOps.INSTANCE, path).getOrThrow();
     }
 
     static ListTag orderedQueries(Iterable<Query> values) {

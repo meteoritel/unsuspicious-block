@@ -61,6 +61,8 @@ final class LootProgramEvaluator {
             ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_observation"), "call_routes");
     private static final ReadKey OUTER_FUNCTIONS = new ReadKey(
             ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_observation"), "outer_functions");
+    private static final ReadKey SHARED_FACTS = new ReadKey(
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_observation"), "shared_facts");
     private static final int MAX_WORK = 262_144;
     private static final int MAX_POOL_WEIGHT_WORK = MAX_WORK / 4;
     private static final int MAX_POOL_CONDITION_RANGES = 4;
@@ -270,7 +272,8 @@ final class LootProgramEvaluator {
         }
     }
 
-    private record ObservationQuery(TableUse use, Set<Event> events, boolean collectSignatureItems) {}
+    private record ObservationQuery(TableUse use, Set<Event> events, boolean collectSignatureItems,
+                                    Map<ConditionIdentity, Boolean> factReads) {}
 
     private record Observation(Vector result, ObservedOutputs outputs) {}
 
@@ -786,8 +789,8 @@ final class LootProgramEvaluator {
     }
 
     private Vector table(LootProgram.Table table, TableUse use) {
-        if (!nativeEvents.isEmpty() || !facts.isEmpty()) return evaluateTable(table, use);
-        var query = new ObservationQuery(use, requestedObservations, collectSignatureItems);
+        if (!nativeEvents.isEmpty()) return evaluateTable(table, use);
+        var query = new ObservationQuery(use, requestedObservations, collectSignatureItems, factReads(table, use));
         Observation cached = observations.get(table, query);
         CompoundTag durable = null;
         if (cached == null) {
@@ -842,15 +845,24 @@ final class LootProgramEvaluator {
         var name = new CompoundTag();
         name.putString("table", address.table().toString());
         var use = query.use();
-        boolean split = use.split() || use.probe() != null && use.probe().split();
+        boolean split = use.split() || use.probes().stream().anyMatch(EntranceProbe::split);
         name.put("route", observingRoute(use.route()));
         name.putBoolean("split", use.split());
         name.putBoolean("collect_signature_items", query.collectSignatureItems());
         name.put("observations", queryEvents(query.events()));
-        if (use.probe() != null) {
-            name.putInt("probe_outer_functions", use.probe().outerFunctions());
-            name.putBoolean("probe_split", use.probe().split());
-            name.put("probe_observations", queryEvents(use.probe().observations()));
+        if (query.events().stream().anyMatch(LootProgramEvaluator::needsCallPath)) {
+            name.put("path", LootObservationCodec.encodePath(use.path()));
+        }
+        if (!use.probes().isEmpty()) {
+            var probes = new ListTag();
+            for (var probe : use.probes()) {
+                var value = new CompoundTag();
+                value.putInt("outer_functions", probe.outerFunctions());
+                value.putBoolean("split", probe.split());
+                value.put("observations", queryEvents(probe.observations()));
+                probes.add(value);
+            }
+            name.put("probes", probes);
         }
 
         var additional = new LootObservationInputs.Reads();
@@ -863,8 +875,29 @@ final class LootProgramEvaluator {
         var combined = new LinkedHashMap<>(captured.values());
         if (!observations.inputs.appendAdditional(combined, additional, split)) return null;
         if (!outer.isEmpty()) combined.put(OUTER_FUNCTIONS, outer);
+        if (!query.factReads().isEmpty()) {
+            var values = new CompoundTag();
+            query.factReads().forEach((identity, selected) ->
+                    values.putBoolean((identity.semantic() ? "semantic:" : "opaque:") + identity.key(), selected));
+            combined.put(SHARED_FACTS, values);
+        }
         appendRouteReads(table, use.route(), combined);
         return LootObservationData.key(name, LootObservationCodec.reads(new ReadValues(combined)));
+    }
+
+    private Map<ConditionIdentity, Boolean> factReads(LootProgram.Table table, TableUse use) {
+        if (facts.isEmpty()) return Map.of();
+        var names = new LinkedHashSet<ConditionIdentity>();
+        collectFacts(table, names, Collections.newSetFromMap(new IdentityHashMap<>()));
+        use.functions().forEach(function -> names.addAll(function.gate().facts()));
+        var reads = new LinkedHashMap<ConditionIdentity, Boolean>();
+        for (var name : names) reads.put(name, Boolean.TRUE.equals(facts.get(name)));
+        return Map.copyOf(reads);
+    }
+
+    private static boolean needsCallPath(Event event) {
+        var query = event.query();
+        return query != null && query.entrance() != null && !query.entrance().paths().isEmpty();
     }
 
     private void appendRouteReads(LootProgram.Table table, Route<LootCallSite> parent, Map<ReadKey, Tag> dependencies) {
@@ -1658,10 +1691,6 @@ final class LootProgramEvaluator {
                             List<EntranceProbe> probes, List<LootCallSite> path, List<Checkpoint> checkpoints) {
         TableUse(List<LootProgram.Function> functions, boolean split, Route<LootCallSite> route, @Nullable EntranceProbe probe) {
             this(functions, split, route, probe == null ? List.of() : List.of(probe), List.of(), List.of());
-        }
-
-        @Nullable EntranceProbe probe() {
-            return probes.isEmpty() ? null : probes.getFirst();
         }
 
         TableUse withFunctions(List<LootProgram.Function> applied) {
