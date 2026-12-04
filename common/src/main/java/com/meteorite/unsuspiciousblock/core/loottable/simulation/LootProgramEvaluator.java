@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 
@@ -59,6 +60,10 @@ final class LootProgramEvaluator {
     private final @Nullable RootCache rootCache;
     private boolean collectSignatureItems;
     private int work = MAX_WORK;
+    private int weightLimits;
+    private int peakWeightStates;
+    private long peakStateWeightSpan;
+    private boolean workLimitReached;
 
     LootProgramEvaluator(Function<ItemStack, LootResultSignature> classify,
                          Function<Item, List<LootResultSignature>> known, Predicate<ItemStack> enabled,
@@ -95,6 +100,14 @@ final class LootProgramEvaluator {
 
     private record RootKey(boolean collectSignatureItems, Set<Event> additionalObservations) {}
     private record CachedRoot(Vector result, Map<String, Item> signatureItems) {}
+
+    int weightLimits() { return weightLimits; }
+
+    int peakWeightStates() { return peakWeightStates; }
+
+    long peakStateWeightSpan() { return peakStateWeightSpan; }
+
+    boolean workLimitReached() { return workLimitReached; }
 
     Result evaluate(LootProgram program) {
         Vector actual;
@@ -437,6 +450,7 @@ final class LootProgramEvaluator {
             try {
                 perRoll = pool(pool, current);
             } catch (WeightWorkLimit exceeded) {
+                weightLimits++;
                 perRoll = Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
             }
             Vector repeated = perRoll.map(value -> value.repeat(pool.rolls()));
@@ -517,13 +531,21 @@ final class LootProgramEvaluator {
         prefixes.add(weights);
         for (Expansion group : groups) {
             Map<Long, Double> next = new LinkedHashMap<>();
+            long minimum = Long.MAX_VALUE;
+            long maximum = 0;
             for (var state : weights.entrySet()) {
                 for (Branch branch : group.branches()) {
                     if (branch.chance() == 0) continue;
                     weightWork.charge(1);
                     long weight = state.getKey() + branch.state().weight();
                     next.merge(weight, state.getValue() * branch.chance(), Double::sum);
+                    minimum = Math.min(minimum, weight);
+                    maximum = Math.max(maximum, weight);
                 }
+            }
+            if (next.size() > peakWeightStates) {
+                peakWeightStates = next.size();
+                peakStateWeightSpan = maximum - minimum;
             }
             weights = next;
             prefixes.add(weights);
@@ -627,17 +649,15 @@ final class LootProgramEvaluator {
     }
 
     private Expansion composite(LootProgram.Entry entry, TableUse use, WeightWork weightWork) {
-        boolean sequence = entry.mode() == LootProgram.Expansion.SEQUENCE;
-        boolean alternatives = entry.mode() == LootProgram.Expansion.ALTERNATIVES;
-        boolean forceSuccess = entry.mode() == LootProgram.Expansion.GROUP && entry.children().size() != 1;
-        List<Branch> branches = List.of(alternatives ? Branch.FAILED : Branch.PASSED);
+        LootExpansion mode = entry.mode();
+        List<Branch> branches = List.of(mode == LootExpansion.ALTERNATIVES ? Branch.FAILED : Branch.PASSED);
         UnknownReason reason = null;
         for (var child : entry.children()) {
             Map<State, Mass> next = new LinkedHashMap<>();
             Expansion childBranches = null;
             for (Branch branch : branches) {
                 State state = branch.state();
-                if (alternatives && state.success() || sequence && !state.success()) {
+                if (!mode.continuesAfter(state.success())) {
                     weightWork.charge(branch.hits().size() + 1);
                     var mass = next.computeIfAbsent(state, ignored -> new Mass());
                     mass.chance += branch.chance();
@@ -655,7 +675,7 @@ final class LootProgramEvaluator {
             branches = next.entrySet().stream().map(value -> new Branch(value.getKey(), value.getValue().chance,
                     value.getValue().hits.finish())).toList();
         }
-        if (forceSuccess) branches = branches.stream().map(branch -> new Branch(new State(branch.state().weight(), true),
+        if (mode == LootExpansion.GROUP) branches = branches.stream().map(branch -> new Branch(new State(branch.state().weight(), true),
                 branch.chance(), branch.hits())).toList();
         return new Expansion(branches, reason);
     }
@@ -777,7 +797,10 @@ final class LootProgramEvaluator {
     private void charge(int amount) {
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
         work -= amount;
-        if (work < 0) throw new BudgetExceeded();
+        if (work < 0) {
+            workLimitReached = true;
+            throw new BudgetExceeded();
+        }
     }
 
     private static <T> List<T> join(List<T> first, List<T> second) {

@@ -45,7 +45,8 @@ public record ProjectionCoverage(Set<Gap> gaps) {
         TABLE_OUTPUT_BUDGET(true),
         GENERATION_OUTPUT_BUDGET(true),
         TABLE_PATH_BUDGET(false),
-        GENERATION_PATH_BUDGET(false);
+        GENERATION_PATH_BUDGET(false),
+        ENTRY_DEPTH(true);
 
         private final boolean affectsCandidates;
 

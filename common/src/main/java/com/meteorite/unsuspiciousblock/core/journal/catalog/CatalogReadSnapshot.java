@@ -30,6 +30,10 @@ public final class CatalogReadSnapshot {
 
     public CatalogIdentity identity() { return identity; }
 
+    int wireBytes() {
+        return wire == null ? 0 : wire.length;
+    }
+
     static CatalogReadSnapshot freeze(long generation, long revision, List<CatalogTableDto> tables,
                                        CatalogStructure structure, RegistryAccess registries, List<String> exclusions,
                                        Set<ResourceLocation> itemIdentities,

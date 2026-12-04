@@ -18,7 +18,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRul
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.ParameterTest;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
@@ -40,15 +42,8 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
-import net.minecraft.world.level.storage.loot.entries.AlternativesEntry;
-import net.minecraft.world.level.storage.loot.entries.EmptyLootItem;
-import net.minecraft.world.level.storage.loot.entries.EntryGroup;
 import net.minecraft.world.level.storage.loot.entries.LootItem;
-import net.minecraft.world.level.storage.loot.entries.LootPoolEntryContainer;
 import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer;
-import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
-import net.minecraft.world.level.storage.loot.entries.SequentialEntry;
-import net.minecraft.world.level.storage.loot.entries.TagEntry;
 import net.minecraft.world.level.storage.loot.functions.EnchantRandomlyFunction;
 import net.minecraft.world.level.storage.loot.functions.EnchantWithLevelsFunction;
 import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
@@ -74,7 +69,6 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import org.jetbrains.annotations.Nullable;
@@ -279,12 +273,12 @@ final class LootProgramCompiler {
     record TableCall(ResourceLocation table, ResourceLocation queriedTable) {}
 
     private LootProgram.Table table(TableShape shape, int depth) {
-        checkBudget(depth);
         LootTable table = shape.table();
-        if (table.getClass() != LootTable.class) {
+        if (shape.depthCutoff() || table.getClass() != LootTable.class) {
             return new LootProgram.Table(List.of(new LootProgram.Pool(Gate.OPAQUE, Map.of(1, 1.0),
                     List.of(), List.of(), true)), List.of());
         }
+        checkBudget(depth);
         return new LootProgram.Table(shape.pools().stream().map(pool -> pool(pool, depth + 1)).toList(),
                 functions(table.functions));
     }
@@ -313,46 +307,42 @@ final class LootProgramCompiler {
 
     private LootProgram.Entry entry(EntryShape shape, int depth) {
         checkBudget(depth);
-        LootPoolEntryContainer entry = shape.entry();
-        Gate gate = all(entry.conditions);
-        if (gate.chance() == 0) return new LootProgram.Entry(Gate.NEVER, LootProgram.Expansion.LEAF, List.of(), List.of());
-        Class<?> type = entry.getClass();
-        if (type == EntryGroup.class || type == SequentialEntry.class || type == AlternativesEntry.class) {
-            var mode = type == EntryGroup.class ? LootProgram.Expansion.GROUP
-                    : type == SequentialEntry.class ? LootProgram.Expansion.SEQUENCE : LootProgram.Expansion.ALTERNATIVES;
-            return new LootProgram.Entry(gate, mode, shape.children().stream().map(child -> entry(child, depth + 1)).toList(), List.of());
+        Gate gate = all(shape.entry().conditions);
+        if (gate.chance() == 0) return new LootProgram.Entry(Gate.NEVER, LootExpansion.LEAF, List.of(), List.of());
+        LootExpansion expansion = shape.expansion();
+        if (expansion == LootExpansion.OPAQUE) {
+            return new LootProgram.Entry(gate, expansion, List.of(), List.of());
         }
-        if (!(entry instanceof LootPoolSingletonContainer leaf))
-            return new LootProgram.Entry(gate, LootProgram.Expansion.OPAQUE, List.of(), List.of());
-        int weight = LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
-        if (weight == 0) return new LootProgram.Entry(gate, LootProgram.Expansion.LEAF, List.of(), List.of());
-        if (type == TagEntry.class && ((TagEntry) leaf).expand) {
-            var tag = (TagEntry) leaf;
-            List<LootProgram.Ticket> tickets = tagItems(tag).stream()
-                    .map(item -> new LootProgram.Ticket(weight, List.of(item), null, List.of())).toList();
-            return new LootProgram.Entry(gate, LootProgram.Expansion.LEAF, List.of(), tickets);
+        if (expansion != LootExpansion.LEAF) {
+            return new LootProgram.Entry(gate, expansion,
+                    shape.children().stream().map(child -> entry(child, depth + 1)).toList(), List.of());
         }
-        LootProgram.Call child = null;
-        List<ItemStack> items = List.of();
-        if (type == LootItem.class) {
-            items = List.of(new ItemStack(((LootItem) leaf).item));
-        } else if (type == TagEntry.class) {
-            items = tagItems((TagEntry) leaf);
-        } else if (type == NestedLootTable.class) {
-            var site = shape.call();
-            child = site == null ? new LootProgram.Call(null, table(Objects.requireNonNull(shape.inline()), depth + 1))
-                    : new LootProgram.Call(site, namedTable(site.target(), depth + 1));
-        } else if (type != EmptyLootItem.class) {
-            return new LootProgram.Entry(gate, LootProgram.Expansion.OPAQUE, List.of(), List.of());
-        }
-        return new LootProgram.Entry(gate, LootProgram.Expansion.LEAF, List.of(),
-                List.of(new LootProgram.Ticket(weight, items, child, functions(leaf.functions))));
-    }
 
-    private List<ItemStack> tagItems(TagEntry tag) {
-        List<ItemStack> items = new ArrayList<>();
-        BuiltInRegistries.ITEM.getTagOrEmpty(tag.tag).forEach(item -> items.add(new ItemStack(item)));
-        return List.copyOf(items);
+        var leaf = (LootPoolSingletonContainer) shape.entry();
+        int weight = LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
+        if (weight == 0) return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), List.of());
+        if (shape.kind() == EntryKind.DYNAMIC) {
+            return new LootProgram.Entry(gate, LootExpansion.OPAQUE, List.of(), List.of());
+        }
+        List<LootProgram.Ticket> tickets = switch (shape.kind()) {
+            case TAG_MEMBERS -> this.sources.tagMembers(shape.tag()).stream()
+                    .map(item -> new LootProgram.Ticket(weight, List.of(new ItemStack(item)), null, List.of())).toList();
+            case TAG_CONTENTS -> List.of(new LootProgram.Ticket(weight,
+                    this.sources.tagMembers(shape.tag()).stream().map(ItemStack::new).toList(),
+                    null, functions(shape.functions())));
+            case ITEM -> List.of(new LootProgram.Ticket(weight, List.of(new ItemStack(((LootItem) leaf).item)),
+                    null, functions(shape.functions())));
+            case EMPTY -> List.of(new LootProgram.Ticket(weight, List.of(), null, List.of()));
+            case NAMED_TABLE -> {
+                var site = shape.call();
+                yield List.of(new LootProgram.Ticket(weight, List.of(),
+                        new LootProgram.Call(site, namedTable(site.target(), depth + 1)), functions(shape.functions())));
+            }
+            case INLINE_TABLE -> List.of(new LootProgram.Ticket(weight, List.of(),
+                    new LootProgram.Call(null, table(shape.inline(), depth + 1)), functions(shape.functions())));
+            default -> throw new IllegalStateException("Expected a vanilla singleton entry");
+        };
+        return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), tickets);
     }
 
     private List<LootProgram.Function> functions(List<LootItemFunction> functions) {

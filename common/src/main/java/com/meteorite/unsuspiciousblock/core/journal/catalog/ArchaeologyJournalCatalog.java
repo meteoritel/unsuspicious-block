@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescriptions;
@@ -31,6 +32,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -96,6 +98,7 @@ public final class ArchaeologyJournalCatalog {
         List<ResourceLocation> orderedTables = new ArrayList<>(validClosure);
         orderedTables.sort(Comparator.comparing(ResourceLocation::toString));
 
+        long projectionStart = System.nanoTime();
         LinkedHashMap<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
         Map<ResourceLocation, Set<ResourceLocation>> foldedItems = new LinkedHashMap<>();
         var generationBudget = new ProjectionBudget(limits);
@@ -122,6 +125,15 @@ public final class ArchaeologyJournalCatalog {
                 tables, declarations, resources.injectionsBySource(), topology, entrances, budgets, inputCoverage, excluded, registries);
         Map<ResourceLocation, TableDefinition> collected = new LinkedHashMap<>();
         expansions.forEach((id, expansion) -> collected.put(id, expansion.display()));
+        if (Constants.LOG.isDebugEnabled()) {
+            Map<Gap, Integer> coverage = new EnumMap<>(Gap.class);
+            for (var table : collected.values()) {
+                table.projectionCoverage().gaps().forEach(gap -> coverage.merge(gap, 1, Integer::sum));
+            }
+            Constants.LOG.debug("{}Loot catalog projection: generation={} work={} extra_path_work={} elapsed_us={} coverage={}",
+                    Constants.LOG_TAG, generation, generationBudget.workSpent(), generationBudget.pathsSpent(),
+                    (System.nanoTime() - projectionStart) / 1_000, coverage);
+        }
 
         JournalCategoryLoader.CategorySet categories = resources.categories();
         Map<ResourceLocation, List<ResourceLocation>> parents = new LinkedHashMap<>();
@@ -157,6 +169,7 @@ public final class ArchaeologyJournalCatalog {
             var local = gaps.computeIfAbsent(id, ignored -> EnumSet.noneOf(Gap.class));
             if (sources.hasPartialEncoding(id)) local.add(Gap.PARTIAL_ENCODING);
             if (table.opaqueEntries()) local.add(Gap.OPAQUE_ENTRY);
+            if (sources.shape(id).depthLimited()) local.add(Gap.ENTRY_DEPTH);
             for (LootCallSite edge : graph.directEdges(id)) {
                 if (edge.kind() != LootCallSite.Kind.NATIVE_RAW) continue;
                 ResourceLocation target = edge.target();

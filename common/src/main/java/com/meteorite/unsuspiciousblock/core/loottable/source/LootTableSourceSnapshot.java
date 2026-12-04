@@ -9,7 +9,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootTableContextPrior;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.FileToIdConverter;
 import net.minecraft.resources.RegistryOps;
@@ -19,11 +21,21 @@ import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.entries.AlternativesEntry;
 import net.minecraft.world.level.storage.loot.entries.CompositeEntryBase;
+import net.minecraft.world.level.storage.loot.entries.DynamicLoot;
+import net.minecraft.world.level.storage.loot.entries.EmptyLootItem;
+import net.minecraft.world.level.storage.loot.entries.EntryGroup;
+import net.minecraft.world.level.storage.loot.entries.LootItem;
 import net.minecraft.world.level.storage.loot.entries.LootPoolEntryContainer;
+import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer;
 import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
+import net.minecraft.world.level.storage.loot.entries.SequentialEntry;
+import net.minecraft.world.level.storage.loot.entries.TagEntry;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -46,6 +58,8 @@ import org.jetbrains.annotations.Nullable;
 
 /** 已注册的生效战利品表及其目录语义，在同一资源代次内共享。 */
 public final class LootTableSourceSnapshot {
+    private static final int MAX_ENTRY_DEPTH = 48;
+    private static final int TABLE_TO_ENTRY_DEPTH = 2;
     private static final FileToIdConverter LOOT_TABLES = FileToIdConverter.json("loot_table");
 
     private final Map<ResourceLocation, Resource> resources;
@@ -58,6 +72,7 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> biomes;
     private final String environmentFingerprint;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
+    private final Map<TagKey<Item>, List<Holder<Item>>> itemTags = new HashMap<>();
     private final Map<LootItemCondition, ConditionIdentity> conditionIdentities =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemFunction, Object> functionMetadata =
@@ -132,7 +147,7 @@ public final class LootTableSourceSnapshot {
 
     /** 编译当前代的只读表结构。具名调用的目标表按自己的 ID 独立编译。 */
     public TableShape shape(ResourceLocation tableId) {
-        return shapes.computeIfAbsent(tableId, id -> shape(id, table(id), ""));
+        return shapes.computeIfAbsent(tableId, id -> shape(id, table(id), "", 0));
     }
 
     /** 缓存同代次条件对象的语义身份，避免多区域编译重复执行 Codec 编码与摘要计算。 */
@@ -154,51 +169,145 @@ public final class LootTableSourceSnapshot {
         }
     }
 
-    private static TableShape shape(ResourceLocation id, LootTable table, String position) {
+    private static TableShape shape(ResourceLocation id, LootTable table, String position, int depth) {
         List<PoolShape> pools = new ArrayList<>(table.pools.size());
         List<LootCallSite> calls = new ArrayList<>();
         for (int index = 0; index < table.pools.size(); index++) {
             LootPool pool = table.pools.get(index);
-            pools.add(new PoolShape(pool, entries(id, pool.entries, position + "/pools/" + index + "/entries", calls)));
+            pools.add(new PoolShape(pool,
+                    entries(id, pool.entries, position + "/pools/" + index + "/entries", calls,
+                            depth + TABLE_TO_ENTRY_DEPTH)));
         }
-        return new TableShape(table, List.copyOf(pools), List.copyOf(calls));
+        return new TableShape(table, List.copyOf(pools), List.copyOf(calls), false);
     }
 
     private static List<EntryShape> entries(ResourceLocation id, List<LootPoolEntryContainer> entries,
-                                            String parent, List<LootCallSite> calls) {
+                                            String parent, List<LootCallSite> calls, int depth) {
         List<EntryShape> result = new ArrayList<>(entries.size());
         for (int index = 0; index < entries.size(); index++) {
             LootPoolEntryContainer entry = entries.get(index);
             String position = parent + "/" + index;
-            if (entry instanceof NestedLootTable nested) {
-                result.add(nested.contents.map(key -> {
-                    var call = new LootCallSite(id, key.location(), position, LootCallSite.Kind.NATIVE_RAW);
-                    calls.add(call);
-                    return new EntryShape(entry, List.of(), call, null);
-                }, table -> {
-                    var inline = shape(id, table, position + "/value");
-                    calls.addAll(inline.calls());
-                    return new EntryShape(entry, List.of(), null, inline);
-                }));
-            } else if (entry instanceof CompositeEntryBase composite) {
-                result.add(new EntryShape(entry, entries(id, composite.children, position + "/children", calls),
-                        null, null));
+            EntryKind kind = entryKind(entry);
+            if (kind == EntryKind.NAMED_TABLE) {
+                var key = ((NestedLootTable) entry).contents.left().orElseThrow();
+                var call = new LootCallSite(id, key.location(), position, LootCallSite.Kind.NATIVE_RAW);
+                calls.add(call);
+                result.add(new EntryShape(entry, kind, position, List.of(), call, null));
+            } else if (kind == EntryKind.INLINE_TABLE) {
+                LootTable table = ((NestedLootTable) entry).contents.right().orElseThrow();
+                TableShape inline = depth + 1 + TABLE_TO_ENTRY_DEPTH > MAX_ENTRY_DEPTH
+                        ? new TableShape(table, List.of(), List.of(), true)
+                        : shape(id, table, position + "/value", depth + 1);
+                calls.addAll(inline.calls());
+                result.add(new EntryShape(entry, kind, position, List.of(), null, inline));
+            } else if (entry instanceof CompositeEntryBase composite && !composite.children.isEmpty()) {
+                if (depth >= MAX_ENTRY_DEPTH) {
+                    result.add(new EntryShape(entry, EntryKind.DEPTH_LIMIT, position, List.of(), null, null));
+                } else {
+                    result.add(new EntryShape(entry, kind, position,
+                            entries(id, composite.children, position + "/children", calls, depth + 1), null, null));
+                }
             } else {
-                result.add(new EntryShape(entry, List.of(), null, null));
+                result.add(new EntryShape(entry, kind, position, List.of(), null, null));
             }
         }
         return List.copyOf(result);
     }
 
+    private static EntryKind entryKind(LootPoolEntryContainer entry) {
+        Class<?> type = entry.getClass();
+        if (type == LootItem.class) return EntryKind.ITEM;
+        if (type == EmptyLootItem.class) return EntryKind.EMPTY;
+        if (type == TagEntry.class) return ((TagEntry) entry).expand ? EntryKind.TAG_MEMBERS : EntryKind.TAG_CONTENTS;
+        if (type == NestedLootTable.class) {
+            return ((NestedLootTable) entry).contents.left().isPresent() ? EntryKind.NAMED_TABLE : EntryKind.INLINE_TABLE;
+        }
+        if (type == DynamicLoot.class) return EntryKind.DYNAMIC;
+        if (type == EntryGroup.class) return EntryKind.GROUP;
+        if (type == SequentialEntry.class) return EntryKind.SEQUENCE;
+        if (type == AlternativesEntry.class) return EntryKind.ALTERNATIVES;
+        return EntryKind.OPAQUE;
+    }
+
+    /** 同一资源代次按原版顺序复用 tag 的成员，目录与概率都使用此顺序。 */
+    public List<Holder<Item>> tagMembers(TagKey<Item> tag) {
+        return this.itemTags.computeIfAbsent(tag, key -> {
+            List<Holder<Item>> members = new ArrayList<>();
+            BuiltInRegistries.ITEM.getTagOrEmpty(key).forEach(members::add);
+            return List.copyOf(members);
+        });
+    }
+
     /** 生效表的池及其本地具名调用，内联表的调用保留出现顺序。 */
-    public record TableShape(LootTable table, List<PoolShape> pools, List<LootCallSite> calls) {}
+    public record TableShape(LootTable table, List<PoolShape> pools, List<LootCallSite> calls,
+                             boolean depthCutoff) {
+        /** 表的运行时实现是否由共用结构描述。 */
+        public boolean known() {
+            return !depthCutoff && table.getClass() == LootTable.class && pools.stream().allMatch(PoolShape::known);
+        }
+
+        /** 本表结构是否因组合或内联调用深度被截断。 */
+        public boolean depthLimited() {
+            return depthCutoff || pools.stream().anyMatch(PoolShape::depthLimited);
+        }
+    }
 
     /** 生效池及其条目形状。 */
-    public record PoolShape(LootPool pool, List<EntryShape> entries) {}
+    public record PoolShape(LootPool pool, List<EntryShape> entries) {
+        private boolean known() {
+            return pool.getClass() == LootPool.class && entries.stream().allMatch(EntryShape::known);
+        }
+
+        private boolean depthLimited() {
+            return entries.stream().anyMatch(EntryShape::depthLimited);
+        }
+    }
+
+    /** 分析能够识别的原版条目结构。 */
+    public enum EntryKind {
+        ITEM, TAG_MEMBERS, TAG_CONTENTS, EMPTY, NAMED_TABLE, INLINE_TABLE,
+        GROUP, SEQUENCE, ALTERNATIVES, DYNAMIC, OPAQUE, DEPTH_LIMIT
+    }
 
     /** 生效条目及其组合、具名或内联子调用。 */
-    public record EntryShape(LootPoolEntryContainer entry, List<EntryShape> children,
-                             @Nullable LootCallSite call, @Nullable TableShape inline) {}
+    public record EntryShape(LootPoolEntryContainer entry, EntryKind kind, String position, List<EntryShape> children,
+                             @Nullable LootCallSite call, @Nullable TableShape inline) {
+        /** 返回组合的展开方式。原版只有一个子项的 group 沿用该子项的结果。 */
+        public LootExpansion expansion() {
+            return switch (kind) {
+                case GROUP -> children.size() == 1 ? LootExpansion.SEQUENCE : LootExpansion.GROUP;
+                case SEQUENCE -> LootExpansion.SEQUENCE;
+                case ALTERNATIVES -> LootExpansion.ALTERNATIVES;
+                case OPAQUE, DEPTH_LIMIT -> LootExpansion.OPAQUE;
+                default -> LootExpansion.LEAF;
+            };
+        }
+
+        /** 返回叶子候选的条目函数。逐成员 tag 直接发出票据，跳过条目自身的函数。 */
+        public List<LootItemFunction> functions() {
+            return kind != EntryKind.TAG_MEMBERS && entry instanceof LootPoolSingletonContainer singleton
+                    ? singleton.functions : List.of();
+        }
+
+        /** 获取已识别的物品标签。 */
+        public TagKey<Item> tag() {
+            return ((TagEntry) entry).tag;
+        }
+
+        private boolean known() {
+            return switch (kind) {
+                case OPAQUE, DYNAMIC, DEPTH_LIMIT -> false;
+                case INLINE_TABLE -> inline.known();
+                case GROUP, SEQUENCE, ALTERNATIVES -> children.stream().allMatch(EntryShape::known);
+                default -> true;
+            };
+        }
+
+        private boolean depthLimited() {
+            return kind == EntryKind.DEPTH_LIMIT || inline != null && inline.depthLimited()
+                    || children.stream().anyMatch(EntryShape::depthLimited);
+        }
+    }
 
     /** 将生效原文与来源数据包的摘要纳入调用方的内容指纹。 */
     public void updateSourceDigest(ResourceLocation tableId, MessageDigest digest) {
@@ -216,24 +325,29 @@ public final class LootTableSourceSnapshot {
 
     private Source readSource(ResourceLocation tableId) {
         Resource resource = this.resources.get(tableId);
-        var ops = RegistryOps.create(JsonOps.INSTANCE, this.registries.get());
-        LootTable table = table(tableId);
-        var encoded = LootTable.DIRECT_CODEC.encodeStart(ops, table);
-        JsonElement effective = encoded.result().orElse(null);
+        TableShape shape = shape(tableId);
+        LootTable table = shape.table();
+        JsonElement effective = null;
+        if (!shape.depthLimited()) {
+            var encoded = LootTable.DIRECT_CODEC.encodeStart(this.ops, table);
+            effective = encoded.result().orElse(null);
+            encoded.error().ifPresent(error -> Constants.LOG.warn(
+                    "{}Runtime loot table {} has a partial source encoding: {}", Constants.LOG_TAG, tableId, error.message()));
+        }
         MessageDigest digest = newDigest();
         if (resource != null) updateDigest(digest, resource.sourcePackId());
         boolean partial = effective == null;
         if (partial) {
-            Constants.LOG.warn("{}Runtime loot table {} could only be partially projected into the catalog: {}", Constants.LOG_TAG, tableId,
-                    encoded.error().orElseThrow().message());
             JsonObject projection = new JsonObject();
-            LootContextParamSets.CODEC.encodeStart(ops, table.getParamSet()).result()
+            LootContextParamSets.CODEC.encodeStart(this.ops, table.getParamSet()).result()
                     .ifPresent(value -> projection.add("type", value));
-            LootItemFunctions.ROOT_CODEC.listOf().encodeStart(ops, table.functions).result()
+            LootItemFunctions.ROOT_CODEC.listOf().encodeStart(this.ops, table.functions).result()
                     .ifPresent(value -> projection.add("functions", value));
             JsonArray pools = new JsonArray();
-            for (PoolShape pool : shape(tableId).pools()) {
-                LootPool.CODEC.encodeStart(ops, pool.pool()).result().ifPresent(pools::add);
+            for (PoolShape pool : shape.pools()) {
+                if (!pool.depthLimited()) {
+                    LootPool.CODEC.encodeStart(this.ops, pool.pool()).result().ifPresent(pools::add);
+                }
             }
             projection.add("pools", pools);
             effective = projection;

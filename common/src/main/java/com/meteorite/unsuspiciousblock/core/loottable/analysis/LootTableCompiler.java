@@ -1,10 +1,15 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
-import com.google.gson.JsonArray;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonNull;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
@@ -18,6 +23,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.storage.loot.LootPool;
+import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.entries.LootItem;
+import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer;
+import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
+import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
+import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
+import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
+import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -31,7 +46,6 @@ import java.util.Set;
 /** 将单张表编译为带权重、条件及函数链的物品路径与具名引用。 */
 public final class LootTableCompiler {
 
-    private static final String NESTED_TABLE = "loot_table";
     private static final String CONDITION_KEY = "screen.unsuspiciousblock.archaeology_journal.condition.";
     private static final LootConditionInfo ALWAYS = conjunction(List.of());
     private static final LootConditionInfo NEVER = controlFlow(ConditionTree.Kind.ANY, ConditionTree.ANY,
@@ -78,20 +92,20 @@ public final class LootTableCompiler {
 
     private Compilation compileSource(ResourceLocation tableId) {
         try {
-            return new Product(compileTable(tableId, this.sources.effectiveJson(tableId)));
+            return new Product(compileTable(tableId));
         } catch (RuntimeException exception) {
             Constants.LOG.warn(Constants.LOG_TAG + "Skipping loot table {} after compilation failed", tableId, exception);
             return new Failure(exception);
         }
     }
 
-    /** 编译单张表；表声明的 {@code type} 一并记入产物，供模拟上下文判定使用。 */
-    public CompiledLootTable compileTable(ResourceLocation tableId, JsonElement element) {
+    private CompiledLootTable compileTable(ResourceLocation tableId) {
+        JsonElement element = this.sources.effectiveJson(tableId);
         MetadataScan metadata = new MetadataScan();
         collectMetadata(element, metadata);
         CompileState state = new CompileState(tableId);
         state.referencedEnchantments.addAll(metadata.enchantments);
-        walkTable(element, state);
+        walkTable(this.sources.shape(tableId), state);
         if (!metadata.unknownConditions.isEmpty()) {
             Set<ResourceLocation> resolved = collectResolvedConditionTypes(state.events);
             for (ResourceLocation type : metadata.unknownConditions) {
@@ -248,7 +262,6 @@ public final class LootTableCompiler {
     /** 遍历当前表时临时持有的继承上下文，各池处理后恢复。 */
     private static final class CompileState {
         final ResourceLocation tableId;
-        int entryPosition;
         final List<CompiledLootTable.Event> events = new ArrayList<>();
         /** 本表 JSON 引用到的附魔（id 去重、保持出现顺序）。 */
         final Set<ResourceLocation> referencedEnchantments = new LinkedHashSet<>();
@@ -267,178 +280,145 @@ public final class LootTableCompiler {
         }
     }
 
-    private void walkTable(JsonElement element, CompileState state) {
-        if (element == null || !element.isJsonObject()) {
-            throw new IllegalArgumentException("Expected a loot table object");
-        }
-        JsonObject object = element.getAsJsonObject();
-        if (!object.has("pools")) return;
+    private void walkTable(TableShape shape, CompileState state) {
+        if (shape.table().getClass() != LootTable.class) state.opaqueEntries = true;
         List<JsonElement> previousFunctions = state.inheritedFunctions;
         try {
-            state.inheritedFunctions = LootParseUtil.prependFunctions(previousFunctions, object);
-            walkArray(object.getAsJsonArray("pools"), state);
+            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.table().functions), previousFunctions);
+            for (PoolShape pool : shape.pools()) {
+                walkPool(pool, state);
+            }
         } finally {
             state.inheritedFunctions = previousFunctions;
         }
     }
 
-    private void walkNode(JsonElement element, CompileState state) {
-        if (element == null || element.isJsonNull()) {
-            return;
-        }
-        if (element.isJsonArray()) {
-            for (JsonElement child : element.getAsJsonArray()) {
-                walkNode(child, state);
+    private void walkPool(PoolShape shape, CompileState state) {
+        LootPool pool = shape.pool();
+        if (pool.getClass() != LootPool.class) state.opaqueEntries = true;
+        List<LootConditionInfo> previousConditions = state.inheritedConditions;
+        List<JsonElement> previousFunctions = state.inheritedFunctions;
+        boolean previousLuckAffected = state.luckAffected;
+        Double previousRolls = state.poolRolls;
+        Double previousBonusRolls = state.poolBonusRolls;
+        try {
+            state.luckAffected = previousLuckAffected || mayBeNonZero(pool.bonusRolls) || hasQuality(shape.entries());
+            state.poolRolls = knownNumber(pool.rolls);
+            state.poolBonusRolls = knownNumber(pool.bonusRolls);
+            state.inheritedConditions = LootParseUtil.appendConditions(previousConditions, conditions(pool.conditions));
+            state.inheritedFunctions = prependFunctions(encodeFunctions(pool.functions), previousFunctions);
+            for (EntryShape entry : shape.entries()) {
+                walkEntry(entry, state);
             }
-            return;
-        }
-        if (!element.isJsonObject()) {
-            return;
-        }
-
-        JsonObject object = element.getAsJsonObject();
-        // 处理 entries：先捕获 pool 级别的 conditions，临时合并到继承链
-        if (object.has("entries") && object.get("entries").isJsonArray()) {
-            List<LootConditionInfo> poolConditions = LootParseUtil.parseConditions(object, this.lootOps, this.conditionDescriptions);
-            List<LootConditionInfo> previousConditions = state.inheritedConditions;
-            List<JsonElement> previousFunctions = state.inheritedFunctions;
-            boolean previousLuckAffected = state.luckAffected;
-            Double previousRolls = state.poolRolls;
-            Double previousBonusRolls = state.poolBonusRolls;
-            try {
-                state.luckAffected = previousLuckAffected
-                        || mayBeNonZero(object.get("bonus_rolls"))
-                        || hasQuality(object.getAsJsonArray("entries"));
-                // 池级别的 rolls / bonus_rolls 是"幸运能不能改变抽取次数"的唯一入口，原样记下常量值。
-                // bonus_rolls 缺省在原版是 constant 0（**不是**"未知"）——把它当未知会让每条路径都进门槛分析，
-                // 也让"没有额外抽取"的陈述失去依据；写成 Double 而不是 double 是因为"有该字段但值动态"
-                // 必须保留为 null（未装箱的 0.0 分支会把 null 拆箱成 NPE）。rolls 缺省则无效 JSON
-                // （表根本不会加载），保守记未知。
-                state.poolRolls = object.has("rolls") ? LootParseUtil.knownNumber(object.get("rolls")) : null;
-                state.poolBonusRolls = object.has("bonus_rolls")
-                        ? LootParseUtil.knownNumber(object.get("bonus_rolls")) : Double.valueOf(0.0);
-                state.inheritedConditions = LootParseUtil.appendConditions(previousConditions, poolConditions);
-                state.inheritedFunctions = LootParseUtil.prependFunctions(previousFunctions, object);
-                walkArray(object.getAsJsonArray("entries"), state);
-            } finally {
-                state.inheritedConditions = previousConditions;
-                state.inheritedFunctions = previousFunctions;
-                state.luckAffected = previousLuckAffected;
-                state.poolRolls = previousRolls;
-                state.poolBonusRolls = previousBonusRolls;
-            }
-            return;
-        }
-
-        walkEntry(object, state);
-    }
-
-    private void walkArray(JsonArray array, CompileState state) {
-        for (JsonElement child : array) {
-            walkNode(child, state);
+        } finally {
+            state.inheritedConditions = previousConditions;
+            state.inheritedFunctions = previousFunctions;
+            state.luckAffected = previousLuckAffected;
+            state.poolRolls = previousRolls;
+            state.poolBonusRolls = previousBonusRolls;
         }
     }
 
-    // 任一候选权重随幸运变化，同池其他候选也受竞争影响；组合 entry 的叶节点同样参与。
-    private static boolean hasQuality(JsonArray entries) {
-        for (JsonElement entry : entries) {
-            if (!entry.isJsonObject()) continue;
-            JsonObject object = entry.getAsJsonObject();
-            if (object.has("quality") && object.get("quality").getAsInt() != 0) return true;
-            if (object.has("children") && object.get("children").isJsonArray()
-                    && hasQuality(object.getAsJsonArray("children"))) return true;
+    // 一张候选票的有效权重会影响同池其他候选，内联表则使用独立的池。
+    private static boolean hasQuality(List<EntryShape> entries) {
+        for (EntryShape shape : entries) {
+            if (shape.entry() instanceof LootPoolSingletonContainer leaf && leaf.quality != 0
+                    || hasQuality(shape.children())) return true;
         }
         return false;
     }
 
-    // 能证明恒零的 bonus_rolls 不标记，其余 provider 保守视为可能影响幸运抽取。
-    private static boolean mayBeNonZero(JsonElement value) {
-        if (value == null || value.isJsonNull()) return false;
-        if (value.isJsonPrimitive()) return value.getAsDouble() != 0.0;
-        if (!value.isJsonObject()) return true;
-        JsonObject object = value.getAsJsonObject();
-        return switch (LootParseUtil.getString(object, "type", "")) {
-            case "minecraft:constant", "constant" -> !object.has("value") || mayBeNonZero(object.get("value"));
-            case "minecraft:uniform", "uniform" -> !object.has("min") || !object.has("max")
-                    || mayBeNonZero(object.get("min")) || mayBeNonZero(object.get("max"));
+    private static boolean mayBeNonZero(NumberProvider value) {
+        return switch (value) {
+            case ConstantValue(float amount) -> amount != 0;
+            case UniformGenerator(var min, var max) -> mayBeNonZero(min) || mayBeNonZero(max);
             default -> true;
         };
     }
 
-    // 返回条目是否成功展开。权重只在池选择候选时生效，不能控制组合短路。
-    private LootConditionInfo walkEntry(JsonObject object, CompileState state) {
-        int position = state.entryPosition++;
-        String type = entryType(object);
-        List<LootConditionInfo> conditions = LootParseUtil.parseConditions(object, this.lootOps, this.conditionDescriptions);
-        LootConditionInfo canRun = allOf(conditions);
-        return switch (type) {
-            case "item" -> {
-                recordItem(object, state, conditions);
-                yield canRun;
+    private static @Nullable Double knownNumber(NumberProvider value) {
+        return switch (value) {
+            case ConstantValue(float amount) -> (double) amount;
+            case UniformGenerator(var min, var max) -> {
+                Double low = knownNumber(min);
+                yield low != null && low.equals(knownNumber(max)) ? low : null;
             }
-            case "tag" -> {
-                recordTag(object, state, conditions);
-                yield canRun;
-            }
-            case "empty" -> canRun;
-            case "dynamic" -> {
-                state.opaqueEntries = true;
-                yield canRun;
-            }
-            case NESTED_TABLE -> {
-                recordNestedTable(object, state, conditions);
-                yield canRun;
-            }
-            case "group", "alternatives", "sequence" ->
-                    and(canRun, walkChildren(object, state, conditions, type));
-            default -> {
-                state.opaqueEntries = true;
-                if (object.has("children")) {
-                    walkChildren(object, state, conditions, "group");
-                }
-                ResourceLocation id = ResourceLocation.tryParse(LootParseUtil.getString(object, "type", ""));
-                ResourceLocation conditionId = id == null
-                        ? ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "unreadable_entry") : id;
-                var unknown = new LootConditionInfo(conditionId,
-                        Component.translatable(CONDITION_KEY + "unreadable_entry", type), null)
-                        .withIdentity(ConditionIdentity.controlFlow(state.tableId + "/entry/" + position));
-                yield and(canRun, LootConditionHandlers.unreadable(unknown));
-            }
+            default -> null;
         };
     }
 
-    private LootConditionInfo walkChildren(JsonObject object, CompileState state,
-            List<LootConditionInfo> conditions, String type) {
-        JsonElement children = object.get("children");
-        if (children == null || !children.isJsonArray()) {
-            return "alternatives".equals(type) ? NEVER : ALWAYS;
-        }
+    private List<LootConditionInfo> conditions(List<LootItemCondition> conditions) {
+        return LootConditionHandlers.analyzeAll(conditions, this.lootOps, this.conditionDescriptions);
+    }
 
-        JsonArray entries = children.getAsJsonArray();
+    // 组合短路使用展开结果。有效权重只决定池能否选中已发出的候选。
+    private LootConditionInfo walkEntry(EntryShape shape, CompileState state) {
+        List<LootConditionInfo> conditions = conditions(shape.entry().conditions);
+        LootConditionInfo canRun = allOf(conditions);
+        switch (shape.kind()) {
+            case ITEM -> {
+                Item item = ((LootItem) shape.entry()).item.value();
+                if (item != Items.AIR && mayBeSelected(shape)) {
+                    recordItem(BuiltInRegistries.ITEM.getKey(item), null, shape, state, conditions);
+                }
+            }
+            case TAG_MEMBERS, TAG_CONTENTS -> {
+                if (mayBeSelected(shape)) recordTag(shape, state, conditions);
+            }
+            case NAMED_TABLE -> {
+                if (mayBeSelected(shape)) {
+                    state.events.add(new CompiledLootTable.ReferenceSite(shape.call(), conditions,
+                            encodeFunctions(shape.functions()), state.inheritedConditions, state.inheritedFunctions,
+                            state.luckAffected, state.inheritedLuckSpecs, luckSpec(shape, state)));
+                }
+            }
+            case INLINE_TABLE -> {
+                if (mayBeSelected(shape)) recordInlineTable(shape, state, conditions);
+            }
+            case EMPTY -> { }
+            case DYNAMIC -> state.opaqueEntries = true;
+            case GROUP, ALTERNATIVES, SEQUENCE -> {
+                return and(canRun, walkChildren(shape, state, conditions, shape.expansion()));
+            }
+            case OPAQUE, DEPTH_LIMIT -> {
+                if (shape.kind() == EntryKind.OPAQUE) {
+                    state.opaqueEntries = true;
+                }
+                walkChildren(shape, state, conditions, LootExpansion.GROUP);
+                ResourceLocation type = BuiltInRegistries.LOOT_POOL_ENTRY_TYPE.getKey(shape.entry().getType());
+                ResourceLocation conditionId = type != null ? type
+                        : ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "unreadable_entry");
+                var unknown = new LootConditionInfo(conditionId,
+                        Component.translatable(CONDITION_KEY + "unreadable_entry", conditionId.toString()), null)
+                        .withIdentity(ConditionIdentity.controlFlow(state.tableId + shape.position()));
+                return and(canRun, LootConditionHandlers.unreadable(unknown));
+            }
+        }
+        return canRun;
+    }
+
+    private LootConditionInfo walkChildren(EntryShape shape, CompileState state,
+            List<LootConditionInfo> conditions, LootExpansion mode) {
         List<LootConditionInfo> outer = state.inheritedConditions;
         List<LootConditionInfo> inherited = LootParseUtil.appendConditions(outer, conditions);
         LootConditionInfo next = ALWAYS;
         try {
-            for (JsonElement child : entries) {
-                if (!child.isJsonObject() || next == NEVER) {
-                    continue;
-                }
+            for (EntryShape child : shape.children()) {
+                if (next == NEVER) break;
                 state.inheritedConditions = next == ALWAYS ? inherited
                         : LootParseUtil.appendConditions(inherited, List.of(next));
-                LootConditionInfo succeeded = walkEntry(child.getAsJsonObject(), state);
-                if (entries.size() == 1) {
-                    return succeeded;
-                }
-                next = switch (type) {
-                    case "alternatives" -> and(next, negate(succeeded));
-                    case "sequence" -> and(next, succeeded);
-                    default -> next;
+                LootConditionInfo succeeded = walkEntry(child, state);
+                next = switch (mode) {
+                    case ALTERNATIVES -> and(next, negate(succeeded));
+                    case SEQUENCE -> and(next, succeeded);
+                    case GROUP -> next;
+                    default -> throw new IllegalStateException("Expected a composite entry");
                 };
             }
         } finally {
             state.inheritedConditions = outer;
         }
-        return "alternatives".equals(type) ? negate(next) : next;
+        return mode == LootExpansion.ALTERNATIVES ? negate(next) : next;
     }
 
     private static LootConditionInfo allOf(List<LootConditionInfo> conditions) {
@@ -482,111 +462,64 @@ public final class LootTableCompiler {
         return LootConditionInfo.branch(kind, type, text, terms).withIdentity(identity);
     }
 
-    private void recordItem(JsonObject object, CompileState state, List<LootConditionInfo> entryConditions) {
-        ResourceLocation itemId = ResourceLocation.tryParse(LootParseUtil.getString(object, "name", ""));
-        if (itemId == null || BuiltInRegistries.ITEM.get(itemId) == Items.AIR) {
-            return;
-        }
-        state.events.add(new CompiledLootTable.ItemPath(itemId, null, entryConditions,
-                ownFunctions(object), state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
-                state.inheritedLuckSpecs, luckSpec(object, state)));
+    private static boolean mayBeSelected(EntryShape shape) {
+        var leaf = (LootPoolSingletonContainer) shape.entry();
+        return leaf.weight > 0 || leaf.quality != 0;
     }
 
-    // 物品 tag 在编译期展开为具体物品；展开顺序与注册表遍历顺序一致
-    private void recordTag(JsonObject object, CompileState state, List<LootConditionInfo> entryConditions) {
-        ResourceLocation tagId = ResourceLocation.tryParse(LootParseUtil.getString(object, "name", ""));
-        if (tagId == null) {
-            return;
-        }
+    private void recordItem(ResourceLocation itemId, @Nullable ResourceLocation tag, EntryShape shape,
+                            CompileState state, List<LootConditionInfo> conditions) {
+        state.events.add(new CompiledLootTable.ItemPath(itemId, tag, conditions, encodeFunctions(shape.functions()),
+                state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
+                state.inheritedLuckSpecs, luckSpec(shape, state)));
+    }
 
-        LinkedHashSet<ResourceLocation> itemIds = new LinkedHashSet<>();
-        TagKey<Item> tagKey = TagKey.create(Registries.ITEM, tagId);
-        for (Holder<Item> holder : BuiltInRegistries.ITEM.getTagOrEmpty(tagKey)) {
+    private void recordTag(EntryShape shape, CompileState state, List<LootConditionInfo> conditions) {
+        var tag = shape.tag();
+        var functions = encodeFunctions(shape.functions());
+        var luck = luckSpec(shape, state);
+        for (Holder<Item> holder : this.sources.tagMembers(tag)) {
             Item item = holder.value();
-            if (item == Items.AIR) {
-                continue;
-            }
-            itemIds.add(BuiltInRegistries.ITEM.getKey(item));
-        }
-        if (itemIds.isEmpty()) {
-            return;
-        }
-
-        List<JsonElement> ownFunctions = ownFunctions(object);
-        LuckSpec luckSpec = luckSpec(object, state);
-        for (ResourceLocation itemId : itemIds) {
-            state.events.add(new CompiledLootTable.ItemPath(itemId, tagId, entryConditions,
-                    ownFunctions, state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
-                    state.inheritedLuckSpecs, luckSpec));
+            if (item == Items.AIR) continue;
+            state.events.add(new CompiledLootTable.ItemPath(BuiltInRegistries.ITEM.getKey(item), tag.location(),
+                    conditions, functions, state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
+                    state.inheritedLuckSpecs, luck));
         }
     }
 
-    private void recordNestedTable(JsonObject object, CompileState state, List<LootConditionInfo> conditions) {
-        JsonElement value = nestedValue(object);
-        if (value != null && value.isJsonObject()) {
-            List<LootConditionInfo> outerConditions = state.inheritedConditions;
-            List<JsonElement> outerFunctions = state.inheritedFunctions;
-            List<LuckSpec> outerLuck = state.inheritedLuckSpecs;
-            try {
-                state.inheritedConditions = LootParseUtil.appendConditions(outerConditions, conditions);
-                state.inheritedFunctions = LootParseUtil.prependFunctions(outerFunctions, object);
-                List<LuckSpec> luck = new ArrayList<>(outerLuck);
-                luck.add(luckSpec(object, state));
-                state.inheritedLuckSpecs = List.copyOf(luck);
-                walkTable(value, state);
-            } finally {
-                state.inheritedConditions = outerConditions;
-                state.inheritedFunctions = outerFunctions;
-                state.inheritedLuckSpecs = outerLuck;
-            }
-            return;
-        }
-
-        ResourceLocation target = namedReference(value);
-        if (target != null) {
-            state.events.add(new CompiledLootTable.ReferenceSite(target, conditions, ownFunctions(object),
-                    state.inheritedConditions, state.inheritedFunctions, state.luckAffected,
-                    state.inheritedLuckSpecs, luckSpec(object, state)));
+    private void recordInlineTable(EntryShape shape, CompileState state, List<LootConditionInfo> conditions) {
+        List<LootConditionInfo> outerConditions = state.inheritedConditions;
+        List<JsonElement> outerFunctions = state.inheritedFunctions;
+        List<LuckSpec> outerLuck = state.inheritedLuckSpecs;
+        try {
+            state.inheritedConditions = LootParseUtil.appendConditions(outerConditions, conditions);
+            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.functions()), outerFunctions);
+            List<LuckSpec> luck = new ArrayList<>(outerLuck);
+            luck.add(luckSpec(shape, state));
+            state.inheritedLuckSpecs = List.copyOf(luck);
+            walkTable(shape.inline(), state);
+        } finally {
+            state.inheritedConditions = outerConditions;
+            state.inheritedFunctions = outerFunctions;
+            state.inheritedLuckSpecs = outerLuck;
         }
     }
 
-    private static String entryType(JsonObject object) {
-        String name = LootParseUtil.getString(object, "type", "");
-        ResourceLocation id = ResourceLocation.tryParse(name);
-        return id != null && ResourceLocation.DEFAULT_NAMESPACE.equals(id.getNamespace()) ? id.getPath() : name;
+    private static LuckSpec luckSpec(EntryShape shape, CompileState state) {
+        var leaf = (LootPoolSingletonContainer) shape.entry();
+        return new LuckSpec(leaf.weight, leaf.quality, state.poolRolls, state.poolBonusRolls);
     }
 
-    private static @Nullable JsonElement nestedValue(JsonObject entry) {
-        return entry.has("value") ? entry.get("value") : entry.get("name");
+    private List<JsonElement> encodeFunctions(List<LootItemFunction> functions) {
+        return functions.stream().map(function -> LootItemFunctions.ROOT_CODEC.encodeStart(this.lootOps, function)
+                .result().orElse(JsonNull.INSTANCE)).toList();
     }
 
-    private static @Nullable ResourceLocation namedReference(@Nullable JsonElement value) {
-        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
-                ? ResourceLocation.tryParse(value.getAsString()) : null;
-    }
-
-    private static LuckSpec luckSpec(JsonObject entry, CompileState state) {
-        return new LuckSpec(intField(entry, "weight", 1), intField(entry, "quality", 0),
-                state.poolRolls, state.poolBonusRolls);
-    }
-
-    // 读取可静态求值的整数字段；缺失或非数字时用原版缺省值
-    private static int intField(JsonObject object, String key, int fallback) {
-        JsonElement value = object.get(key);
-        if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber()) {
-            return fallback;
-        }
-        return value.getAsInt();
-    }
-
-    // 该 JSON 对象自身的 functions 列表；缺失时为空列表
-    private static List<JsonElement> ownFunctions(JsonObject object) {
-        if (!object.has("functions") || !object.get("functions").isJsonArray()) {
-            return List.of();
-        }
-        JsonArray array = object.getAsJsonArray("functions");
-        List<JsonElement> functions = new ArrayList<>(array.size());
-        array.forEach(functions::add);
+    private static List<JsonElement> prependFunctions(List<JsonElement> local, List<JsonElement> inherited) {
+        if (local.isEmpty()) return inherited;
+        List<JsonElement> functions = new ArrayList<>(local.size() + inherited.size());
+        functions.addAll(local);
+        functions.addAll(inherited);
         return List.copyOf(functions);
     }
 }

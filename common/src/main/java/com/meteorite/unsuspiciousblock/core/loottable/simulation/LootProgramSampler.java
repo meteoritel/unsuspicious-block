@@ -184,7 +184,6 @@ final class LootProgramSampler {
             case ALTERNATIVES -> entry.children().stream().anyMatch(child -> expand(child, output));
             case SEQUENCE -> entry.children().stream().allMatch(child -> expand(child, output));
             case GROUP -> {
-                if (entry.children().size() == 1) yield expand(entry.children().getFirst(), output);
                 entry.children().forEach(child -> expand(child, output));
                 yield true;
             }
