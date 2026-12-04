@@ -50,7 +50,8 @@ public final class ScenarioConditionEvaluator {
             if (leaf.semantics() instanceof ConditionSemantics.Controlled) {
                 return scenarioTruth(leaf, enabled, negated, world);
             }
-            return ConditionSemantics.evaluate(leaf.semantics(), input.params(), negated);
+            return ConditionSemantics.evaluate(leaf.semantics(), input.params(), negated,
+                    world.hasTool(), world.mayHaveExplosionRadius(), world.mayHaveAttacker());
         });
     }
 
@@ -126,13 +127,14 @@ public final class ScenarioConditionEvaluator {
      * 判断单个条件是否需要随机触发。附魔概率档只有落在 0 和 1 之间才存在随机结果。
      */
     public static boolean isRandomCondition(LootConditionInfo condition) {
-        if (!LootConditionHandlers.supports(condition.conditionType(), ConditionTypeDescriptor.Capability.RANDOM)) {
-            return false;
-        }
-        if (condition.semantics() instanceof ConditionSemantics.EnchantedChance chance) {
-            return chance.probabilities().stream().anyMatch(probability -> probability > 0F && probability < 1F);
-        }
-        return true;
+        return switch (condition.semantics()) {
+            case ConditionSemantics.Chance(float threshold) -> threshold > 0F && threshold < 1F;
+            case ConditionSemantics.UniformChance fact -> fact.lastThreshold() > 0F && fact.min() < 1F;
+            case ConditionSemantics.EnchantedChance fact -> fact.probabilities().stream()
+                    .anyMatch(probability -> probability > 0F && probability < 1F);
+            case ConditionSemantics.AttackerChance ignored -> true;
+            default -> LootConditionHandlers.supports(condition.conditionType(), ConditionTypeDescriptor.Capability.RANDOM);
+        };
     }
 
     private static boolean hasRandomCondition(List<LootConditionInfo> conditions) {

@@ -1,12 +1,14 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.EnchantmentComponent;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.ToolPredicate;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 
 import com.google.gson.JsonElement;
@@ -332,69 +334,21 @@ public final class LootConditionHandlers {
                                                             LootItemCondition condition) {
         Analysis analysis = ANALYSIS.get();
         DynamicOps<JsonElement> ops = analysis == null ? null : analysis.ops();
-        ConditionSemantics semantics;
-        try {
-            semantics = scenarioSemantics(condition, info, ops);
-        } catch (RuntimeException exception) {
-            Constants.LOG.warn("{}Failed to derive semantics for loot condition {}", Constants.LOG_TAG, info.conditionType(), exception);
-            semantics = new ConditionSemantics.Unknown("analysis_failed");
+        ConditionSemantics semantics = info.semantics();
+        if (semantics instanceof ConditionSemantics.Unknown(String reason) && info.kind() == ConditionTree.Kind.LEAF) {
+            if (reason.equals("world_fact")) {
+                semantics = new Controlled(Controlled.Control.HYPOTHETICAL);
+            } else if (reason.equals("unsupported") && supports(info.conditionType(), SCENARIO)) {
+                if (condition instanceof WeatherCheck
+                        || condition instanceof LootWorldCondition world && world.predicate() instanceof WeatherCheck) {
+                    semantics = new Controlled(Controlled.Control.WORLD);
+                } else {
+                    semantics = new Controlled(condition instanceof LocationCheck || condition instanceof LootWorldCondition);
+                }
+            }
         }
         return info.withSource(condition).withSemantics(semantics)
-                .withIdentity(ConditionIdentity.ofRaw(condition,
-                        ops != null ? ops : JsonOps.INSTANCE));
-    }
-
-    private static ConditionSemantics scenarioSemantics(LootItemCondition condition, LootConditionInfo info,
-                                                        DynamicOps<JsonElement> ops) {
-        if (info.kind() != ConditionTree.Kind.LEAF) return new ConditionSemantics.Unknown("composite");
-        if (supports(info.conditionType(), SCENARIO)) {
-            if (condition instanceof WeatherCheck
-                    || condition instanceof LootWorldCondition world && world.predicate() instanceof WeatherCheck) {
-                return new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.WORLD);
-            }
-            return new ConditionSemantics.Controlled(condition instanceof LocationCheck || condition instanceof LootWorldCondition);
-        }
-        if (condition instanceof BonusLevelTableCondition(var enchantment, var probabilities)) {
-            var key = enchantment.unwrapKey();
-            if (key.isPresent()) return new ConditionSemantics.EnchantedChance(key.get().location(), probabilities);
-        }
-        if (condition instanceof MatchTool(var itemPredicate)) {
-            if (itemPredicate.isEmpty()) return new ConditionSemantics.Chance(1);
-            ItemPredicate predicate = itemPredicate.get();
-            Set<ResourceLocation> items = new LinkedHashSet<>();
-            predicate.items().ifPresent(holders -> holders.forEach(holder ->
-                    items.add(BuiltInRegistries.ITEM.getKey(holder.value()))));
-            List<ConditionSemantics.EnchantmentRequirement> requirements = new ArrayList<>();
-            boolean partial = !predicate.components().alwaysMatches();
-            boolean requiresEnchantmentsComponent = false;
-            for (var subPredicate : predicate.subPredicates().values()) {
-                if (subPredicate instanceof ItemEnchantmentsPredicate.Enchantments enchantments && ops != null) {
-                    requiresEnchantmentsComponent = true;
-                    JsonElement encoded = ItemEnchantmentsPredicate.Enchantments.CODEC.encodeStart(ops, enchantments)
-                            .getOrThrow();
-                    for (JsonElement element : encoded.getAsJsonArray()) {
-                        EnchantmentPredicate requirement = EnchantmentPredicate.CODEC.parse(ops, element).getOrThrow();
-                        Set<ResourceLocation> ids = new LinkedHashSet<>();
-                        requirement.enchantments().ifPresent(holders -> holders.forEach(holder ->
-                                holder.unwrapKey().ifPresent(key -> ids.add(key.location()))));
-                        requirements.add(new ConditionSemantics.EnchantmentRequirement(ids,
-                                requirement.enchantments().isEmpty(), Math.max(1, requirement.level().min().orElse(1)),
-                                requirement.level().max().orElse(Integer.MAX_VALUE)));
-                    }
-                } else partial = true;
-            }
-            return new ConditionSemantics.ToolPredicate(items, predicate.items().isEmpty(),
-                    predicate.count().min().orElse(0), predicate.count().max().orElse(Integer.MAX_VALUE),
-                    requirements, requiresEnchantmentsComponent, partial);
-        }
-        if (info.conditionType().equals(ResourceLocation.withDefaultNamespace("survives_explosion")))
-            return new ConditionSemantics.Chance(1);
-        if (info.conditionType().equals(ResourceLocation.withDefaultNamespace("random_chance"))
-                && info.probability() != null) return new ConditionSemantics.Chance(info.probability());
-        if (info.semantics() instanceof ConditionSemantics.Unknown(var reason) && reason.equals("world_fact")) {
-            return new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL);
-        }
-        return info.semantics();
+                .withIdentity(ConditionIdentity.ofRaw(condition, ops != null ? ops : JsonOps.INSTANCE));
     }
 
     // ==================== 共享工具方法 ====================
@@ -655,7 +609,9 @@ public final class LootConditionHandlers {
                                     Integer.toString(firstNonZero));
                 }
             }
-            return info;
+            return info.withSemantics(enchantmentId == null
+                    ? new ConditionSemantics.Unknown("table_bonus:unregistered_enchantment")
+                    : new ConditionSemantics.EnchantedChance(ResourceLocation.parse(enchantmentId), values));
         }
 
         @Override
@@ -724,47 +680,42 @@ public final class LootConditionHandlers {
     private static final class RandomChanceHandler implements LootConditionHandler {
         @Override
         public LootConditionInfo analyze(LootItemCondition condition) {
-            NumberProvider provider = condition instanceof LootItemRandomChanceCondition(NumberProvider chance)
-                    ? chance
-                    : null;
-            if (provider instanceof ConstantValue(float value)) {
-                return new LootConditionInfo(keyOf(condition),
+            if (!(condition instanceof LootItemRandomChanceCondition(NumberProvider provider))) return null;
+            ResourceLocation id = keyOf(condition);
+            if (provider instanceof ConstantValue(float value) && Float.isFinite(value)) {
+                return withDeclaredChance(new LootConditionInfo(id,
                         Component.translatable(I18N_PREFIX + "random_chance",
-                                LootReadableFormat.exactPercentNumber(value)),
-                        value)
-                        .withMetadata(DeclaredChance.MIN_KEY,
-                                Float.toString(value))
-                        .withMetadata(DeclaredChance.MAX_KEY,
-                                Float.toString(value));
+                                LootReadableFormat.exactPercentNumber(value)), value), value, value)
+                        .withSemantics(new ConditionSemantics.Chance(value));
             }
             if (provider instanceof UniformGenerator(NumberProvider min, NumberProvider max)) {
-                boolean minConstant = min instanceof ConstantValue;
-                boolean maxConstant = max instanceof ConstantValue;
-                if (minConstant && maxConstant) {
-                    return new LootConditionInfo(keyOf(condition),
+                Float first = finiteValue(min);
+                Float last = finiteValue(max);
+                if (first != null || last != null) {
+                    LootConditionInfo info = new LootConditionInfo(id,
                             Component.translatable(I18N_PREFIX + "random_chance_range",
-                                    percentOf(min), percentOf(max)), null)
-                            .withMetadata(DeclaredChance.MIN_KEY,
-                                    Float.toString(((ConstantValue) min).value()))
-                            .withMetadata(DeclaredChance.MAX_KEY,
-                                    Float.toString(((ConstantValue) max).value()));
-                }
-                if (minConstant || maxConstant) {
-                    return partial(new LootConditionInfo(keyOf(condition),
-                            Component.translatable(I18N_PREFIX + "random_chance_range",
-                                    minConstant ? percentOf(min) : "?",
-                                    maxConstant ? percentOf(max) : "?"), null));
+                                    first == null ? "?" : ProbabilityFormat.exactPercent(first),
+                                    last == null ? "?" : ProbabilityFormat.exactPercent(last)), null);
+                    if (first != null && last != null && (first >= last || Float.isFinite(last - first))) {
+                        var fact = new ConditionSemantics.UniformChance(first, last);
+                        return withDeclaredChance(info, first, Math.max(first, last)).withSemantics(fact);
+                    }
+                    String reason = first == null ? "uniform_min" : last == null ? "uniform_max" : "uniform_range";
+                    return partial(info.withSemantics(new ConditionSemantics.Unknown(reason)));
                 }
             }
-            // 两端皆动态的 uniform，以及 binomial / score 等 provider：只能承认是动态值
-            return partial(new LootConditionInfo(keyOf(condition),
-                    Component.translatable(I18N_PREFIX + "random_chance_dynamic"), null));
+            return partial(new LootConditionInfo(id,
+                    Component.translatable(I18N_PREFIX + "random_chance_dynamic"), null)
+                    .withSemantics(new ConditionSemantics.Unknown("chance_provider:" + provider.getClass().getName())));
         }
 
-        private String percentOf(NumberProvider provider) {
-            return provider instanceof ConstantValue(float value)
-                    ? ProbabilityFormat.exactPercent(value)
-                    : "?";
+        private static @Nullable Float finiteValue(NumberProvider provider) {
+            return provider instanceof ConstantValue(float value) && Float.isFinite(value) ? value : null;
+        }
+
+        private static LootConditionInfo withDeclaredChance(LootConditionInfo info, float min, float max) {
+            return info.withMetadata(DeclaredChance.MIN_KEY, Float.toString(min))
+                    .withMetadata(DeclaredChance.MAX_KEY, Float.toString(max));
         }
 
         @Override
@@ -803,12 +754,7 @@ public final class LootConditionHandlers {
             if (formatted.partial()) {
                 info = partial(info);
             }
-            String enchantmentId = enchantment.unwrapKey().map(key -> key.location().toString()).orElse(null);
-            if (enchantmentId != null && baseChance <= 0.0F) {
-                info = info.withMetadata(ScenarioConditionEvaluator.METADATA_ENCHANTMENT, enchantmentId)
-                        .withMetadata(ScenarioConditionEvaluator.METADATA_MIN_LEVEL, "1");
-            }
-            return info;
+            return info.withSemantics(new ConditionSemantics.AttackerChance(baseChance));
         }
 
         @Override
@@ -825,14 +771,14 @@ public final class LootConditionHandlers {
     // ==================== 类别 B：可静态描述，无概率值 ====================
 
     /**
-     * 处理 survives_explosion：考古模拟中爆炸半径为 0，始终满足
+     * 处理 survives_explosion：宿主缺少爆炸半径时直接通过。
      */
     private static final class SurvivesExplosionHandler implements LootConditionHandler {
         @Override
         public LootConditionInfo analyze(LootItemCondition condition) {
             return new LootConditionInfo(keyOf(condition),
                     Component.translatable(I18N_PREFIX + "survives_explosion"),
-                    null);
+                    null).withSemantics(new ConditionSemantics.SurvivesExplosion());
         }
 
         @Override
@@ -851,16 +797,22 @@ public final class LootConditionHandlers {
     private static final class MatchToolHandler implements LootConditionHandler {
         @Override
         public LootConditionInfo analyze(LootItemCondition condition) {
-            if (!(condition instanceof MatchTool(Optional<ItemPredicate> itemPredicate))
-                    || itemPredicate.isEmpty()) {
-                return new LootConditionInfo(keyOf(condition),
-                        Component.translatable(I18N_PREFIX + "match_tool"), null);
+            if (!(condition instanceof MatchTool(Optional<ItemPredicate> itemPredicate))) return null;
+            ResourceLocation id = keyOf(condition);
+            if (itemPredicate.isEmpty()) {
+                return new LootConditionInfo(id, Component.translatable(I18N_PREFIX + "match_tool"), null)
+                        .withSemantics(new ToolPredicate(Set.of(), true, 0, Integer.MAX_VALUE, List.of(), Set.of()));
             }
             ItemPredicate predicate = itemPredicate.get();
-            ResourceLocation id = keyOf(condition);
-            Component head = describeItemTitle(predicate);
-            PredicateDetails details = describeItemSubConstraints(id, predicate);
-            LootConditionInfo info = new LootConditionInfo(id, head, null, details.children());
+            Set<ResourceLocation> items = new LinkedHashSet<>();
+            predicate.items().ifPresent(holders -> holders.forEach(holder ->
+                    items.add(BuiltInRegistries.ITEM.getKey(holder.value()))));
+            var details = describeItemSubConstraints(id, predicate);
+            var fact = new ToolPredicate(items, predicate.items().isEmpty(),
+                    predicate.count().min().orElse(0), predicate.count().max().orElse(Integer.MAX_VALUE),
+                    details.enchantments(), details.unboundConstraints());
+            var info = new LootConditionInfo(id, describeItemTitle(predicate), null, details.children())
+                    .withSemantics(fact);
             return details.partial() ? partial(info) : info;
         }
 
@@ -891,26 +843,33 @@ public final class LootConditionHandlers {
         return LootReadableFormat.joinList(names);
     }
 
-    private static PredicateDetails describeItemSubConstraints(ResourceLocation ownerId, ItemPredicate predicate) {
+    private record ItemPredicateDetails(List<LootConditionInfo> children, boolean partial,
+                                        List<ConditionSemantics.EnchantmentPredicate> enchantments,
+                                        Set<String> unboundConstraints) {
+    }
+
+    private static ItemPredicateDetails describeItemSubConstraints(ResourceLocation ownerId, ItemPredicate predicate) {
         List<LootConditionInfo> children = new ArrayList<>();
-        boolean hasPartial = !predicate.components().alwaysMatches();
+        List<ConditionSemantics.EnchantmentPredicate> enchantmentFacts = new ArrayList<>();
+        Set<String> unbound = new LinkedHashSet<>();
+        if (!predicate.components().alwaysMatches()) unbound.add("item_components");
         String countText = LootReadableFormat.intBounds(predicate.count());
         if (countText != null) {
             children.add(new LootConditionInfo(ownerId,
                     Component.translatable(I18N_PREFIX + "match_tool_count", countText), null));
         }
         Analysis analysis = ANALYSIS.get();
-        DynamicOps<JsonElement> ops = analysis == null ? null : analysis.ops();
+        DynamicOps<JsonElement> ops = analysis == null ? JsonOps.INSTANCE : analysis.ops();
+        boolean hasDurability = false;
         for (var subPredicate : predicate.subPredicates().values()) {
-            if (subPredicate instanceof ItemEnchantmentsPredicate.Enchantments enchantments && ops != null) {
-                hasPartial |= appendEnchantmentRequirements(ownerId, children,
-                        ItemEnchantmentsPredicate.Enchantments.CODEC.encodeStart(ops, enchantments).result().orElse(null),
-                        ops, false);
-            } else if (subPredicate instanceof ItemEnchantmentsPredicate.StoredEnchantments stored && ops != null) {
-                hasPartial |= appendEnchantmentRequirements(ownerId, children,
-                        ItemEnchantmentsPredicate.StoredEnchantments.CODEC.encodeStart(ops, stored).result().orElse(null),
-                        ops, true);
+            if (subPredicate instanceof ItemEnchantmentsPredicate.Enchantments enchantments) {
+                addEnchantmentPredicate(ownerId, children, enchantmentFacts, unbound, EnchantmentComponent.APPLIED,
+                        ItemEnchantmentsPredicate.Enchantments.CODEC.encodeStart(ops, enchantments).result().orElse(null), ops);
+            } else if (subPredicate instanceof ItemEnchantmentsPredicate.StoredEnchantments stored) {
+                addEnchantmentPredicate(ownerId, children, enchantmentFacts, unbound, EnchantmentComponent.STORED,
+                        ItemEnchantmentsPredicate.StoredEnchantments.CODEC.encodeStart(ops, stored).result().orElse(null), ops);
             } else if (subPredicate instanceof ItemDamagePredicate(var durability, var damage)) {
+                hasDurability = true;
                 String durabilityText = LootReadableFormat.intBounds(durability);
                 if (durabilityText != null) {
                     children.add(new LootConditionInfo(ownerId,
@@ -922,44 +881,57 @@ public final class LootConditionHandlers {
                             Component.translatable(I18N_PREFIX + "match_tool_damage", damageText), null));
                 }
             } else {
-                hasPartial = true;
+                unbound.add("item_sub_predicate:" + subPredicate.getClass().getName());
             }
         }
-        return new PredicateDetails(children, hasPartial);
+        boolean partialDescription = !unbound.isEmpty();
+        if (hasDurability) unbound.add("item_durability");
+        return new ItemPredicateDetails(children, partialDescription, enchantmentFacts, unbound);
     }
 
-    private static boolean appendEnchantmentRequirements(ResourceLocation ownerId, List<LootConditionInfo> children,
-                                                         @Nullable JsonElement encoded, DynamicOps<JsonElement> ops,
-                                                         boolean stored) {
+    private static void addEnchantmentPredicate(ResourceLocation ownerId, List<LootConditionInfo> children,
+                                                 List<ConditionSemantics.EnchantmentPredicate> facts,
+                                                 Set<String> unbound, EnchantmentComponent component,
+                                                 @Nullable JsonElement encoded, DynamicOps<JsonElement> ops) {
+        String key = component == EnchantmentComponent.STORED
+                ? "match_tool_stored_enchantment" : "match_tool_enchantment";
+        String decodeReason = key + ":decode";
+        List<ConditionSemantics.EnchantmentRequirement> requirements = new ArrayList<>();
         if (encoded == null || !encoded.isJsonArray()) {
-            return true;
-        }
-        String key = stored ? "match_tool_stored_enchantment" : "match_tool_enchantment";
-        boolean anyFailed = false;
-        for (JsonElement element : encoded.getAsJsonArray()) {
-            EnchantmentPredicate requirement = EnchantmentPredicate.CODEC.parse(ops, element).result().orElse(null);
-            if (requirement == null) {
-                anyFailed = true;
-                continue;
+            unbound.add(decodeReason);
+        } else {
+            for (JsonElement element : encoded.getAsJsonArray()) {
+                EnchantmentPredicate requirement = EnchantmentPredicate.CODEC.parse(ops, element).result().orElse(null);
+                if (requirement == null) {
+                    unbound.add(decodeReason);
+                    continue;
+                }
+                Component enchantText = Component.translatable(I18N_PREFIX + "match_tool_any_enchantment");
+                Set<ResourceLocation> ids = new LinkedHashSet<>();
+                if (requirement.enchantments().isPresent()) {
+                    HolderSet<Enchantment> holders = requirement.enchantments().get();
+                    List<Component> names = new ArrayList<>();
+                    holders.unwrap().ifLeft(tag -> names.add(LootReadableFormat.tagDisplay("enchantment", tag.location())))
+                            .ifRight(entries -> entries.forEach(holder -> names.add(holder.value().description())));
+                    enchantText = LootReadableFormat.joinList(names);
+                    holders.forEach(holder -> holder.unwrapKey().ifPresent(id -> ids.add(id.location())));
+                }
+                Component levelPart = formatEnchantmentBounds(requirement.level());
+                Component full = levelPart != null
+                        ? Component.empty().append(enchantText).append(" ").append(levelPart) : enchantText;
+                children.add(new LootConditionInfo(ownerId,
+                        Component.translatable(I18N_PREFIX + key, full), null));
+                if (requirement.enchantments().stream().flatMap(HolderSet::stream).anyMatch(holder -> !holder.isBound()
+                        || holder.unwrapKey().isEmpty())) {
+                    unbound.add(key + ":unregistered_enchantment");
+                    continue;
+                }
+                requirements.add(new ConditionSemantics.EnchantmentRequirement(ids, requirement.enchantments().isEmpty(),
+                        requirement.level().min().orElse(Integer.MIN_VALUE),
+                        requirement.level().max().orElse(Integer.MAX_VALUE)));
             }
-            Component enchantText;
-            if (requirement.enchantments().isEmpty()) {
-                enchantText = Component.translatable(I18N_PREFIX + "match_tool_any_enchantment");
-            } else {
-                List<Component> names = new ArrayList<>();
-                requirement.enchantments().get().unwrap()
-                        .ifLeft(tag -> names.add(LootReadableFormat.tagDisplay("enchantment", tag.location())))
-                        .ifRight(holders -> holders.forEach(holder -> names.add(holder.value().description())));
-                enchantText = LootReadableFormat.joinList(names);
-            }
-            Component levelPart = formatEnchantmentBounds(requirement.level());
-            Component full = levelPart != null
-                    ? Component.empty().append(enchantText).append(" ").append(levelPart)
-                    : enchantText;
-            children.add(new LootConditionInfo(ownerId,
-                    Component.translatable(I18N_PREFIX + key, full), null));
         }
-        return anyFailed;
+        facts.add(new ConditionSemantics.EnchantmentPredicate(component, requirements));
     }
 
     private static @Nullable Component formatEnchantmentBounds(MinMaxBounds.Ints bounds) {
@@ -1449,7 +1421,7 @@ public final class LootConditionHandlers {
         Component itemText = predicate.items().isPresent()
                 ? describeItemNames(predicate.items().get())
                 : Component.translatable(I18N_PREFIX + "match_tool");
-        PredicateDetails sub = describeItemSubConstraints(ownerId, predicate);
+        ItemPredicateDetails sub = describeItemSubConstraints(ownerId, predicate);
         LootConditionInfo info = new LootConditionInfo(ownerId,
                 Component.translatable(I18N_PREFIX + "entity_properties_equipment", slotName, itemText),
                 null, sub.children());
@@ -1682,8 +1654,8 @@ public final class LootConditionHandlers {
             }
             String display = refId != null ? LootReadableFormat.humanizePath(refId.getPath()) : "?";
             return partial(new LootConditionInfo(keyOf(condition),
-                    Component.translatable(I18N_PREFIX + "reference", display),
-                    null));
+                    Component.translatable(I18N_PREFIX + "reference", display), null)
+                    .withSemantics(new ConditionSemantics.Unknown("condition_reference")));
         }
 
         @Override

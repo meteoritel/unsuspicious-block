@@ -90,6 +90,7 @@ public final class LootRuleSet {
     private final Map<Path, Fingerprint> weightedPathFingerprints = new IdentityHashMap<>();
     private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, Optional<Double>> configuration = Collections.synchronizedMap(new IdentityHashMap<>());
+    private final Map<LootItemCondition, ConditionSemantics> conditionSemantics = new IdentityHashMap<>();
     private final Map<LootTable, List<String>> tableConfiguration = new IdentityHashMap<>();
 
     public LootRuleSet(List<LootModifierRule> rules, HolderLookup.Provider registries, LootConditionDescriptions descriptions,
@@ -387,12 +388,9 @@ public final class LootRuleSet {
                 : ConditionIdentity.canonicalJson(ItemStack.CODEC.encodeStart(ops, stack).getOrThrow()).toString();
     }
 
-    /** 自定义描述可标记世界依赖，绑定失败保留普通未知。 */
-    boolean worldFact(LootItemCondition condition) {
-        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        if (LootConditionHandlers.get(id) != null) return false;
-        var description = descriptions.describe(condition, ops);
-        return description != null && requiresWorld(description);
+    ConditionSemantics conditionSemantics(LootItemCondition condition) {
+        return conditionSemantics.computeIfAbsent(condition, key ->
+                LootConditionHandlers.analyzeAll(List.of(key), ops, descriptions).getFirst().semantics());
     }
 
     /** 冻结代次内求值与缓存共用的生效配置（后台模拟线程可安全并发读取）。 */
@@ -552,7 +550,8 @@ public final class LootRuleSet {
     }
 
     private static boolean isPureEnvironmentOrChance(LootConditionInfo info) {
-        if (info.semantics() instanceof ConditionSemantics.Chance) return true;
+        if (info.semantics() instanceof ConditionSemantics.Chance
+                || info.semantics() instanceof ConditionSemantics.UniformChance) return true;
         if (info.semantics() instanceof ConditionSemantics.Controlled(var control)) {
             return control != ConditionSemantics.Controlled.Control.HYPOTHETICAL;
         }

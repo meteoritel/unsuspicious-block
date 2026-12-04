@@ -367,7 +367,7 @@ public final class ArchaeologyJournalServerCatalog {
                 }));
         semanticEnchantments.forEach(id -> enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, id))
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
-        return SimulationConstraintCatalog.build(plan, baseProfile, tools, toolSelectionAllowed,
+        return SimulationConstraintCatalog.build(tableId, table.type(), plan, baseProfile, tools, toolSelectionAllowed,
                 enchantmentLevels, resources.sources().contextPrior(tableId), resources.sources(),
                 collectChildEntryLuckGates(expansion), Set.copyOf(expansion.entrances().stream()
                         .filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));

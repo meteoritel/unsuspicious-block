@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.UniformChance;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.storage.loot.providers.number.BinomialDistributionGenerator;
@@ -35,15 +36,16 @@ final class LootNumberDistribution {
         throw unsupported(provider);
     }
 
-    static LootProgram.Gate uniformChance(float min, float max, NumberProvider provider) {
-        float range = max - min;
-        if (min >= max) return LootProgram.Gate.probability(LootProbabilityMath.floatChance(min));
+    static LootProgram.Gate uniformChance(UniformChance fact) {
+        float min = fact.min();
+        float range = fact.max() - min;
         double lower = LootProbabilityMath.floatChance(min);
-        double upper = LootProbabilityMath.floatChance(min + range);
+        double upper = LootProbabilityMath.floatChance(fact.lastThreshold());
+        if (lower == upper) return LootProgram.Gate.probability(lower);
         try {
             var thresholds = uniformFloat(min, range, value ->
                     (int) (LootProbabilityMath.floatChance((float) value) * LootProbabilityMath.FLOAT_RANDOM_STEPS),
-                    MAX_VALUES, provider);
+                    MAX_VALUES, "uniform chance");
             double chance = 0;
             for (var threshold : thresholds.entrySet()) {
                 chance += threshold.getKey() * threshold.getValue();
@@ -101,7 +103,7 @@ final class LootNumberDistribution {
         if (!Float.isFinite(range) || outsideFloorRange(min * luck) || outsideFloorRange((min + range) * luck)) {
             throw unsupported(provider);
         }
-        return uniformFloat(min, range, value -> LootLuck.bonusRolls((float) value, luck), MAX_VALUES, provider);
+        return uniformFloat(min, range, value -> LootLuck.bonusRolls((float) value, luck), MAX_VALUES, provider.getClass().getName());
     }
 
     static Map<Integer, Double> damage(NumberProvider provider, DoubleToIntFunction result, int maximum) {
@@ -109,7 +111,7 @@ final class LootNumberDistribution {
         if (provider instanceof UniformGenerator(ConstantValue(var min), ConstantValue(var max))) {
             if (min >= max) return Map.of(result.applyAsInt(min), 1.0);
             if (!Float.isFinite(max - min)) throw unsupported(provider);
-            return uniformFloat(min, max - min, result, maximum, provider);
+            return uniformFloat(min, max - min, result, maximum, provider.getClass().getName());
         }
         Map<Integer, Double> values = new LinkedHashMap<>();
         integers(provider).forEach((value, mass) -> values.merge(result.applyAsInt(value), mass, Double::sum));
@@ -117,7 +119,7 @@ final class LootNumberDistribution {
     }
 
     private static Map<Integer, Double> uniformFloat(float min, float range, DoubleToIntFunction result,
-                                                     int maximum, NumberProvider provider) {
+                                                     int maximum, String source) {
         int steps = LootProbabilityMath.FLOAT_RANDOM_STEPS;
         IntUnaryOperator bucket = step -> result.applyAsInt((float) step / steps * range + min);
         Map<Integer, Double> masses = new LinkedHashMap<>();
@@ -132,7 +134,7 @@ final class LootNumberDistribution {
                 else end = mid;
             }
             masses.put(value, (double) (end - start) / steps);
-            if (masses.size() > maximum) throw unsupported(provider);
+            if (masses.size() > maximum) throw new LootProgramCompiler.UnsupportedRule(source);
             start = end;
         }
         return masses;

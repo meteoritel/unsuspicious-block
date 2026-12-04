@@ -209,7 +209,7 @@ public final class RecommendationSolver {
                 for (int level = 0; level < probabilities.size(); level++)
                     boundary(boundaries, catalog, enchantment, level);
             } else if (leaf.condition().semantics() instanceof ConditionSemantics.ToolPredicate tool) {
-                for (var enchantment : tool.enchantments()) {
+                for (var enchantment : tool.appliedEnchantments()) {
                     Set<ResourceLocation> ids = enchantment.anyEnchantment() ? catalog.enchantmentMaxLevels().keySet() : enchantment.ids();
                     for (ResourceLocation id : ids) {
                         boundary(boundaries, catalog, id, 0);

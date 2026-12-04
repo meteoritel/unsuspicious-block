@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.EnchantmentComponent;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
@@ -118,20 +119,23 @@ public record ScenarioParams(float luck, ResourceLocation toolId,
     public Map<ResourceLocation, Integer> effectiveToolEnchantments() {
         if (toolId.equals(ResourceLocation.withDefaultNamespace("air"))) return Map.of();
         if (!toolEnchantments.isEmpty()) return toolEnchantments;
-        ItemEnchantments defaults = new ItemStack(BuiltInRegistries.ITEM.get(toolId)).get(DataComponents.ENCHANTMENTS);
-        if (defaults == null) return Map.of();
-        Map<ResourceLocation, Integer> levels = new LinkedHashMap<>();
-        defaults.entrySet().forEach(entry -> entry.getKey().unwrapKey().ifPresent(key ->
-                levels.put(key.location(), entry.getIntValue())));
-        return Map.copyOf(levels);
+        Map<ResourceLocation, Integer> defaults = EnchantmentComponent.APPLIED.levels(
+                new ItemStack(BuiltInRegistries.ITEM.get(toolId)));
+        return defaults == null ? Map.of() : defaults;
     }
 
-    /**
-     * ENCHANTMENTS 子谓词要求组件存在，空规则列表也遵循该要求。
-     */
+    /** 普通附魔子谓词所需的工具组件是否存在。 */
     public boolean hasToolEnchantmentsComponent() {
-        return !toolId.equals(ResourceLocation.withDefaultNamespace("air")) && (!toolEnchantments.isEmpty()
-                || new ItemStack(BuiltInRegistries.ITEM.get(toolId)).has(DataComponents.ENCHANTMENTS));
+        ItemStack base = new ItemStack(BuiltInRegistries.ITEM.get(toolId));
+        return toolEnchantmentComponent(EnchantmentComponent.APPLIED, base) != null;
+    }
+
+    /** 读取普通附魔覆盖或工具的默认组件。存储附魔始终取物品本身。 */
+    public @Nullable Map<ResourceLocation, Integer> toolEnchantmentComponent(EnchantmentComponent component,
+                                                                             ItemStack base) {
+        if (base.isEmpty()) return null;
+        return component == EnchantmentComponent.APPLIED && !toolEnchantments.isEmpty()
+                ? toolEnchantments : component.levels(base);
     }
 
     /**

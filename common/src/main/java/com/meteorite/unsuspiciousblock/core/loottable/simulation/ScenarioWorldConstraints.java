@@ -32,19 +32,26 @@ public final class ScenarioWorldConstraints {
             StreamCodec.of(ScenarioWorldConstraints::write, ScenarioWorldConstraints::read);
     private static final int SEARCH_BUDGET = 256;
 
+    private final boolean hasTool;
+    private final boolean mayHaveExplosionRadius;
+    private final boolean mayHaveAttacker;
     private final Map<String, List<Test>> choices;
     private final List<Test> natural;
     private final Map<Kind, Set<ResourceLocation>> domains;
 
     private ScenarioWorldConstraints(Map<String, List<Test>> choices, List<Test> natural,
-                                     Map<Kind, Set<ResourceLocation>> domains) {
+                                     Map<Kind, Set<ResourceLocation>> domains, boolean hasTool,
+                                     boolean mayHaveExplosionRadius, boolean mayHaveAttacker) {
+        this.hasTool = hasTool;
+        this.mayHaveExplosionRadius = mayHaveExplosionRadius;
+        this.mayHaveAttacker = mayHaveAttacker;
         this.choices = Map.copyOf(choices);
         this.natural = List.copyOf(natural);
         this.domains = Map.copyOf(domains);
     }
 
     static ScenarioWorldConstraints capture(ScenarioControls controls, @Nullable LootTableContextPrior prior,
-                                            LootTableSourceSnapshot sources) {
+                                            LootTableSourceSnapshot sources, LootHost host) {
         Map<String, List<Test>> choices = new LinkedHashMap<>();
         Map<Kind, Set<ResourceLocation>> domains = new EnumMap<>(Kind.class);
         for (var option : controls.conditions()) {
@@ -59,7 +66,8 @@ public final class ScenarioWorldConstraints {
         Map<Read, Set<ResourceLocation>> natural = new LinkedHashMap<>();
         if (prior != null) LootEnvironment.applyPrior(prior, natural);
         return new ScenarioWorldConstraints(choices, natural.entrySet().stream()
-                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), domains);
+                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), domains,
+                host.tool(), host.mayHaveExplosionRadius(), host.mayHaveAttacker());
     }
 
     /** 返回此表是否签发了自然生成环境。 */
@@ -126,6 +134,18 @@ public final class ScenarioWorldConstraints {
         private Selection(Map<Read, Set<ResourceLocation>> allowed, List<List<Test>> excluded) {
             this.allowed = allowed;
             this.excluded = excluded;
+        }
+
+        boolean hasTool() {
+            return hasTool;
+        }
+
+        boolean mayHaveExplosionRadius() {
+            return mayHaveExplosionRadius;
+        }
+
+        boolean mayHaveAttacker() {
+            return mayHaveAttacker;
         }
 
         private boolean possible() {
@@ -218,6 +238,9 @@ public final class ScenarioWorldConstraints {
     }
 
     private static void write(RegistryFriendlyByteBuf buf, ScenarioWorldConstraints constraints) {
+        buf.writeBoolean(constraints.hasTool);
+        buf.writeBoolean(constraints.mayHaveExplosionRadius);
+        buf.writeBoolean(constraints.mayHaveAttacker);
         buf.writeVarInt(constraints.choices.size());
         constraints.choices.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             buf.writeUtf(entry.getKey());
@@ -234,6 +257,9 @@ public final class ScenarioWorldConstraints {
     }
 
     private static ScenarioWorldConstraints read(RegistryFriendlyByteBuf buf) {
+        boolean hasTool = buf.readBoolean();
+        boolean mayHaveExplosionRadius = buf.readBoolean();
+        boolean mayHaveAttacker = buf.readBoolean();
         int count = SimulationInputCodec.count(buf, SimulationScenarioPlanner.MAX_CONDITIONS);
         Map<String, List<Test>> choices = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) choices.put(buf.readUtf(), readTests(buf));
@@ -241,7 +267,8 @@ public final class ScenarioWorldConstraints {
         Map<Kind, Set<ResourceLocation>> domains = new EnumMap<>(Kind.class);
         int domainCount = SimulationInputCodec.count(buf, Kind.values().length);
         for (int i = 0; i < domainCount; i++) domains.put(buf.readEnum(Kind.class), readIds(buf));
-        return new ScenarioWorldConstraints(choices, natural, domains);
+        return new ScenarioWorldConstraints(choices, natural, domains,
+                hasTool, mayHaveExplosionRadius, mayHaveAttacker);
     }
 
     private static void writeTests(RegistryFriendlyByteBuf buf, List<Test> tests) {

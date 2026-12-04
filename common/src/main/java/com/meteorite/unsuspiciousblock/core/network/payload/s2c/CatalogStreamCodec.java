@@ -692,7 +692,7 @@ final class CatalogStreamCodec {
                 readConditionMetadata(buf), null, identity, readSemantics(buf));
     }
 
-    private enum SemanticKind {UNKNOWN, CONTROLLED, CHANCE, ENCHANTED, TOOL}
+    private enum SemanticKind {UNKNOWN, CONTROLLED, CHANCE, ENCHANTED, TOOL, UNIFORM, SURVIVES_EXPLOSION, ATTACKER_CHANCE}
 
     private static void writeSemantics(RegistryFriendlyByteBuf buf, ConditionSemantics semantics) {
         switch (semantics) {
@@ -708,6 +708,16 @@ final class CatalogStreamCodec {
                 buf.writeEnum(SemanticKind.CHANCE);
                 buf.writeFloat(chance.probability());
             }
+            case ConditionSemantics.UniformChance fact -> {
+                buf.writeEnum(SemanticKind.UNIFORM);
+                buf.writeFloat(fact.min());
+                buf.writeFloat(fact.max());
+            }
+            case ConditionSemantics.SurvivesExplosion ignored -> buf.writeEnum(SemanticKind.SURVIVES_EXPLOSION);
+            case ConditionSemantics.AttackerChance chance -> {
+                buf.writeEnum(SemanticKind.ATTACKER_CHANCE);
+                buf.writeFloat(chance.unenchantedChance());
+            }
             case ConditionSemantics.EnchantedChance chance -> {
                 buf.writeEnum(SemanticKind.ENCHANTED);
                 buf.writeResourceLocation(chance.enchantment());
@@ -720,15 +730,19 @@ final class CatalogStreamCodec {
                 buf.writeBoolean(tool.anyItem());
                 buf.writeVarInt(tool.minCount());
                 buf.writeVarInt(tool.maxCount());
-                buf.writeBoolean(tool.requiresEnchantmentsComponent());
-                buf.writeBoolean(tool.partial());
-                buf.writeVarInt(tool.enchantments().size());
-                for (var requirement : tool.enchantments()) {
-                    writeSemanticIds(buf, requirement.ids());
-                    buf.writeBoolean(requirement.anyEnchantment());
-                    buf.writeVarInt(requirement.min());
-                    buf.writeVarInt(requirement.max());
+                buf.writeVarInt(tool.components().size());
+                for (var component : tool.components()) {
+                    buf.writeEnum(component.component());
+                    buf.writeVarInt(component.requirements().size());
+                    for (var requirement : component.requirements()) {
+                        writeSemanticIds(buf, requirement.ids());
+                        buf.writeBoolean(requirement.anyEnchantment());
+                        buf.writeVarInt(requirement.min());
+                        buf.writeVarInt(requirement.max());
+                    }
                 }
+                buf.writeVarInt(tool.unboundConstraints().size());
+                tool.unboundConstraints().stream().sorted().forEach(buf::writeUtf);
             }
         }
     }
@@ -739,6 +753,9 @@ final class CatalogStreamCodec {
             case CONTROLLED ->
                     new ConditionSemantics.Controlled(buf.readEnum(ConditionSemantics.Controlled.Control.class));
             case CHANCE -> new ConditionSemantics.Chance(buf.readFloat());
+            case UNIFORM -> new ConditionSemantics.UniformChance(buf.readFloat(), buf.readFloat());
+            case SURVIVES_EXPLOSION -> new ConditionSemantics.SurvivesExplosion();
+            case ATTACKER_CHANCE -> new ConditionSemantics.AttackerChance(buf.readFloat());
             case ENCHANTED -> {
                 ResourceLocation id = buf.readResourceLocation();
                 int count = SimulationInputCodec.count(buf, 4096);
@@ -751,14 +768,22 @@ final class CatalogStreamCodec {
                 boolean any = buf.readBoolean();
                 int min = buf.readVarInt();
                 int max = buf.readVarInt();
-                boolean requiresEnchantmentsComponent = buf.readBoolean();
-                boolean partial = buf.readBoolean();
-                int count = SimulationInputCodec.count(buf, 256);
-                List<ConditionSemantics.EnchantmentRequirement> requirements = new ArrayList<>(count);
-                for (int i = 0; i < count; i++)
-                    requirements.add(new ConditionSemantics.EnchantmentRequirement(
-                            readSemanticIds(buf), buf.readBoolean(), buf.readVarInt(), buf.readVarInt()));
-                yield new ConditionSemantics.ToolPredicate(items, any, min, max, requirements, requiresEnchantmentsComponent, partial);
+                int count = SimulationInputCodec.count(buf, ConditionSemantics.EnchantmentComponent.values().length);
+                List<ConditionSemantics.EnchantmentPredicate> components = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    var component = buf.readEnum(ConditionSemantics.EnchantmentComponent.class);
+                    int size = SimulationInputCodec.count(buf, 256);
+                    List<ConditionSemantics.EnchantmentRequirement> requirements = new ArrayList<>(size);
+                    for (int j = 0; j < size; j++) {
+                        requirements.add(new ConditionSemantics.EnchantmentRequirement(
+                                readSemanticIds(buf), buf.readBoolean(), buf.readVarInt(), buf.readVarInt()));
+                    }
+                    components.add(new ConditionSemantics.EnchantmentPredicate(component, requirements));
+                }
+                int residualCount = SimulationInputCodec.count(buf, buf.readableBytes());
+                Set<String> unboundConstraints = new LinkedHashSet<>();
+                for (int i = 0; i < residualCount; i++) unboundConstraints.add(buf.readUtf());
+                yield new ConditionSemantics.ToolPredicate(items, any, min, max, components, unboundConstraints);
             }
         };
     }
