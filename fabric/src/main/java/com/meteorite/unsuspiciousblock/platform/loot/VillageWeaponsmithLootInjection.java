@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.platform.loot;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import net.fabricmc.fabric.api.loot.v3.LootTableEvents;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.entries.LootItem;
 import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCondition;
@@ -15,7 +16,7 @@ public final class VillageWeaponsmithLootInjection {
 
     // 原版村庄武器匠战利品表
     public static final ResourceLocation VILLAGE_WEAPONSMITH_ID =
-            ResourceLocation.parse("minecraft:chests/village/village_weaponsmith");
+            BuiltInLootTables.VILLAGE_WEAPONSMITH.location();
 
     private VillageWeaponsmithLootInjection() {
     }
