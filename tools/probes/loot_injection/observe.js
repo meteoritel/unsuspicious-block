@@ -3,16 +3,70 @@ function lootProbePlayer() {
     return fakePlayers.getMinecraft(Probe.server().overworld());
 }
 
+function lootRunCommand(command) {
+    var server = Probe.server();
+    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
+}
+
+function lootBestChestSeeds(tableId, player, xyz, seeds, multiSeed) {
+    var server = Probe.server(), level = server.overworld();
+    var registries = Probe.type('net.minecraft.core.registries.Registries');
+    var key = Probe.type('net.minecraft.resources.ResourceKey').create(registries.LOOT_TABLE, Probe.id(tableId));
+    var table = server.reloadableRegistries().getLootTable(key);
+    var params = Probe.type('net.minecraft.world.level.storage.loot.parameters.LootContextParams');
+    var sets = Probe.type('net.minecraft.world.level.storage.loot.parameters.LootContextParamSets');
+    var Builder = Probe.type('net.minecraft.world.level.storage.loot.LootParams$Builder');
+    var items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
+    var origin = new (Probe.type('net.minecraft.world.phys.Vec3'))(xyz[0], xyz[1], xyz[2]);
+    var built = new Builder(level).withParameter(params.ORIGIN, origin)
+        .withParameter(params.THIS_ENTITY, player).withLuck(player.getLuck()).create(sets.CHEST);
+    var seen = {}, picked = [];
+    for (var i = 0; i < seeds.length; i++) {
+        var seed = seeds[i], drops = table.getRandomItems(built, seed), added = false;
+        drops.forEach(function (stack) {
+            if (stack.isEmpty()) return;
+            var id = String(items.getKey(stack.getItem()));
+            if (!seen[id]) {
+                seen[id] = true;
+                added = true;
+            }
+        });
+        if (added) {
+            picked.push(seed);
+            if (!multiSeed) return picked;
+        }
+    }
+    return picked.length ? picked : [seeds[0]];
+}
+
+Probe.lootInjectionChestSeeds = function (tableId, seeds) {
+    return lootBestChestSeeds(tableId, this.player(), [0.5, 100.5, 1.5], seeds, true);
+};
+
 Probe.lootInjectionUnlock = function (tableIds, player) {
     var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var holder = Probe.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder');
     if (player === undefined) player = lootProbePlayer();
     var state = holder.getState(player);
+    var level = Probe.server().overworld();
+    var pos = new (Probe.type('net.minecraft.core.BlockPos'))(0, 100, 0);
+    level.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true);
     var tables = new (Probe.type('java.util.ArrayList'))();
+    var seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     tableIds.forEach(function (tableId) {
         var id = Probe.id(tableId);
-        state.unlockTable(id);
-        tables.add(id);
+        if (!state.isTableUnlocked(id)) {
+            var seed = lootBestChestSeeds(tableId, player, [0.5, 100.5, 0.5], seeds, false)[0];
+            lootRunCommand('setblock 0 100 0 minecraft:air');
+            lootRunCommand('setblock 0 100 0 minecraft:chest{LootTable:"' + tableId + '",LootTableSeed:' + seed + 'L}');
+            var chest = level.getBlockEntity(pos);
+            if (chest !== null) {
+                chest.unpackLootTable(player);
+                chest.clearContent();
+            }
+            lootRunCommand('setblock 0 100 0 minecraft:air');
+        }
+        if (state.isTableUnlocked(id)) tables.add(id);
     });
     catalog.demandBaseline(player, tables);
 };

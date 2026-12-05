@@ -89,3 +89,23 @@ Probe.observationEditNumber = function (label, value, actionLabel) {
     this.text(value);
     return String(editor.value());
 };
+
+Probe.observationQuickTakeChest = function () {
+    var client = this.client(), player = client.player, menu = player.containerMenu;
+    var ClickType = this.type('net.minecraft.world.inventory.ClickType');
+    var took = 0;
+    for (var i = 0; i < 27 && i < menu.slots.size(); i++) {
+        if (menu.getSlot(i).hasItem()) {
+            client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.QUICK_MOVE, player);
+            took++;
+        }
+    }
+    return took;
+};
+
+Probe.observationBlockTarget = function (x, y, z) {
+    var client = this.client(), hit = client.hitResult;
+    var type = this.type('net.minecraft.world.phys.BlockHitResult');
+    var pos = this.type('net.minecraft.core.BlockPos');
+    return client.screen === null && hit instanceof type && hit.getBlockPos().equals(new pos(x, y, z));
+};

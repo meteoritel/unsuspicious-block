@@ -1,5 +1,59 @@
 // 读取复合 Debug 战利品表与活动界面的实际状态。
 
+Probe.lootUiBlockTarget = function(x, y, z) {
+    var client = this.client();
+    var hit = client.hitResult;
+    var type = this.type('net.minecraft.world.phys.BlockHitResult');
+    var pos = this.type('net.minecraft.core.BlockPos');
+    return client.screen === null && hit instanceof type && hit.getBlockPos().equals(new pos(x, y, z));
+};
+
+Probe.lootUiBrushState = function(x, y, z) {
+    var level = this.player().serverLevel();
+    var pos = new (this.type('net.minecraft.core.BlockPos'))(x, y, z);
+    var state = level.getBlockState(pos);
+    var blockId = String(this.type('net.minecraft.core.registries.BuiltInRegistries').BLOCK.getKey(state.getBlock()));
+    var be = level.getBlockEntity(pos);
+    var Brushable = this.type('net.minecraft.world.level.block.entity.BrushableBlockEntity');
+    if (!(be instanceof Brushable)) {
+        return {brushable: false, block: blockId, pending: false, lootTable: null, item: null};
+    }
+    var loot = be.unsuspiciousblock$getLootTableName();
+    var stack = be.unsuspiciousblock$getItem();
+    return {
+        brushable: true,
+        block: blockId,
+        pending: be.unsuspiciousblock$pendingJournal().current() !== null,
+        lootTable: loot === null ? null : String(loot),
+        item: stack.isEmpty() ? null : String(this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(stack.getItem()))
+    };
+};
+
+Probe.lootUiGiveBrushAndJournal = function() {
+    var player = this.player();
+    var modItems = this.type('com.meteorite.unsuspiciousblock.core.item.ModItems');
+    var vanillaItems = this.type('net.minecraft.world.item.Items');
+    var ItemStack = this.type('net.minecraft.world.item.ItemStack');
+    player.getInventory().setItem(0, new ItemStack(vanillaItems.BRUSH));
+    player.getInventory().setItem(1, new ItemStack(modItems.ARCHAEOLOGY_JOURNAL));
+    player.getInventory().selected = 0;
+    player.inventoryMenu.broadcastChanges();
+    return true;
+};
+
+Probe.lootUiDroppedItems = function(x, y, z) {
+    var level = this.player().serverLevel();
+    var box = new (this.type('net.minecraft.world.phys.AABB'))(x - 1.5, y - 1, z - 1.5, x + 2.5, y + 3, z + 2.5);
+    var entities = level.getEntitiesOfClass(this.type('net.minecraft.world.entity.item.ItemEntity'), box);
+    var items = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
+    var found = [];
+    entities.forEach(function(entity) {
+        var stack = entity.getItem();
+        if (!stack.isEmpty()) found.push(String(items.getKey(stack.getItem())) + ':' + Number(stack.getCount()));
+    });
+    return found;
+};
+
 Probe.lootUiProbMeta = function(prob) {
     if (prob === null || prob === undefined) return {kind: 'NONE'};
     if (prob instanceof this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact')) {
@@ -137,41 +191,6 @@ Probe.lootUiGiveJournal = function() {
     player.getInventory().selected = 0;
     player.inventoryMenu.broadcastChanges();
     return true;
-};
-
-Probe.lootUiUnlockPartial = function(tableIds, excludedItemIds) {
-    var server = this.server();
-    var player = this.player();
-    var Catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var Query = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex');
-    var Handler = this.type('com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler');
-    var ArrayList = this.type('java.util.ArrayList');
-    Catalog.ensureLoaded(server);
-    var displayMap = Catalog.displayTables();
-    var state = player.unsuspiciousblock$getArchaeologyJournalState();
-    var excluded = {};
-    excludedItemIds.forEach(function(id) { excluded[id] = true; });
-    var self = this;
-    var summary = {};
-    tableIds.forEach(function(raw) {
-        var tid = self.id(raw);
-        var defs = Query.subtreeItems(displayMap, tid);
-        var toUnlock = new ArrayList();
-        var keptLocked = 0;
-        defs.forEach(function(item) {
-            if (excluded[String(item.id())]) {
-                keptLocked++;
-            } else {
-                toUnlock.add(item.signature());
-            }
-        });
-        state.unlockTable(tid);
-        if (!toUnlock.isEmpty()) state.unlockItems(tid, toUnlock);
-        summary[raw] = {unlockedCount: Number(toUnlock.size()), keptLocked: keptLocked};
-    });
-    Handler.syncStateFull(player);
-    this.lootUiGiveJournal();
-    return summary;
 };
 
 Probe.lootUiSampleBatch = function(tableId, options, seeds) {
@@ -589,15 +608,6 @@ Probe.lootUiReadControlTooltip = function(selector) {
     return measured;
 };
 
-Probe.lootUiToggleModifierInScenario = function(tableId, modSource, disable) {
-    var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
-    var id = this.id(tableId);
-    var selection = session.selection(id);
-    if (selection === null) return false;
-    var currentlyDisabled = selection.disabledMods().contains(String(modSource));
-    if (Boolean(disable) !== Boolean(currentlyDisabled)) {
-        session.toggleMod(id, String(modSource));
-    }
-    session.request(id, true);
-    return true;
+Probe.lootUiEditNumber = function(label, value, actionLabel) {
+    return this.editNumber(label, value, actionLabel);
 };

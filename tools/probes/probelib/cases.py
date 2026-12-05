@@ -374,7 +374,7 @@ def write_graph_fixtures(pack):
         for side in ('a', 'b'):
             graph(f'{layer}_{side}', below)
     graph('different', [
-        reference('leaf', conditions=[{'condition': 'minecraft:random_chance', 'chance': 0}]),
+        reference('leaf', conditions=[{'condition': 'minecraft:random_chance', 'chance': 0.5}]),
         reference('leaf', functions=[{'function': 'minecraft:set_count', 'count': 2}]),
     ])
     graph('different_root', [reference('different')])
@@ -409,10 +409,24 @@ def _write_architecture_fixtures(case):
     ]
     write_json(pack / 'loot_table/archaeology/architecture_ordered.json',
                {'type': 'minecraft:archaeology', 'pools': [{'rolls': 1, 'entries': [entry]} for entry in ordered]})
+    gated = [{'condition': 'minecraft:weather_check', 'raining': True}]
+    loot('archaeology/architecture_conditional', [
+        composite('alternatives', item('iron_ingot', conditions=gated), item('apple')),
+        composite('sequence', item('book'), item('emerald', conditions=gated), item('gold_ingot')),
+    ], 'minecraft:archaeology')
 
     write_graph_fixtures(pack)
+    config = case.runtime.directory / 'server/world/serverconfig/unsuspiciousblock-loot-tracking.json'
+    config.parent.mkdir(parents=True, exist_ok=True)
+    settings = json.loads(config.read_text(encoding='utf-8')) if config.exists() else {'schema_version': 1}
+    rules = settings.get('additional_tracking_rules', [])
+    extra_roots = [f'usb_probe:architecture_graph/{entry}' for entry in ('leaf', '4_a', '9_a', '12_a', 'different_root')]
+    settings['additional_tracking_rules'] = list(dict.fromkeys([*rules, *extra_roots]))
+    write_json(config, settings)
 
 def core_architecture_catalog(case):
+    from .journal_cases import ensure_discovered_table
+
     _write_architecture_fixtures(case)
     expr = 'Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog").currentGenerationId())'
     before = case.server.evaluate(expr)
@@ -421,19 +435,31 @@ def core_architecture_catalog(case):
                 expected={'generationGreaterThan': before}, timeout=90)
     case.runtime.install('server')
     case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
+    ensure_discovered_table(case, 'usb_probe:archaeology/architecture_ordered')
+    case.expect('基准测量已缓存', lambda: case.server.evaluate('Probe.archCatalogState()'),
+                lambda state: state['cached'] and not state['busy'],
+                expected={'cached': True, 'busy': False})
     result = case.action('server', 'Probe.archCatalogTable("usb_probe:archaeology/architecture_ordered")')
     case.check('ordered-loot', result['drops'],
                ['minecraft:apple', 'minecraft:book', 'minecraft:coal', 'minecraft:diamond'],
                actions=(case.last_action,))
     case.equal('内联表中的具名引用成为目录子表', result['child'], True)
-    case.equal('零权重组内物品不可产出', result['staticItems']['minecraft:feather']['blockedByWeight'], True)
-    case.equal('回退分支继承前项失败条件',
-               'NOT' in result['staticItems']['minecraft:apple']['gating'], True)
-    case.equal('序列后项继承前项成功条件',
-               'LEAF' in result['staticItems']['minecraft:gold_ingot']['gating'], True)
+    case.equal('零权重零质量条目被静态剔除', 'minecraft:feather' not in result['staticItems'], True)
+    case.equal('常量失败前项折叠后回退分支无需否定条件',
+               'minecraft:iron_ingot' not in result['staticItems']
+               and 'NOT' not in result['staticItems']['minecraft:apple']['gating'], True)
+    case.equal('序列遇到常量失败条件即短路停止并剪除后项',
+               'minecraft:emerald' not in result['staticItems']
+               and 'minecraft:gold_ingot' not in result['staticItems'], True)
     for dropped in ('minecraft:apple', 'minecraft:book', 'minecraft:coal', 'minecraft:diamond'):
         case.equal(f'真实掉落项 {dropped} 具备有效正概率',
                    result['staticItems'][dropped]['upper'] > 0, True)
+
+    conditional = case.action('server', 'Probe.archCatalogTable("usb_probe:archaeology/architecture_conditional")')
+    case.equal('动态条件回退分支继承前项否定条件',
+               'NOT' in conditional['staticItems']['minecraft:apple']['gating'], True)
+    case.equal('动态条件序列后项继承前项成功条件',
+               'LEAF' in conditional['staticItems']['minecraft:gold_ingot']['gating'], True)
 
     for name in ('leaf', '4_a', '9_a', '12_a'):
         result = case.server.evaluate(f'Probe.archProjectGraph("usb_probe:architecture_graph/{name}")')
@@ -481,7 +507,9 @@ def _verify_catalog_rebuild_failure(case, generation_expression):
     case.action('server', 'Probe.command("reload")')
     case.expect('移除坏资源后恢复目录', lambda: case.server.evaluate(generation_expression),
                 lambda value: value > healthy['generation'], expected={'generationGreaterThan': healthy['generation']})
-    case.runtime.install('server')
+    for side in ('server', 'client'):
+        case.runtime.install(side)
+    case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
 
 
 def core_architecture_storage(case):

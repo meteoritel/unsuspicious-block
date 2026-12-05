@@ -107,3 +107,62 @@ Probe.observationActiveOrder = function (ids) {
     });
     return order;
 };
+
+Probe.observationEquipTools = function () {
+    var player = this.player();
+    var modItems = this.type('com.meteorite.unsuspiciousblock.core.item.ModItems');
+    var vanillaItems = this.type('net.minecraft.world.item.Items');
+    var ItemStack = this.type('net.minecraft.world.item.ItemStack');
+    player.getInventory().setItem(0, new ItemStack(vanillaItems.BRUSH));
+    player.getInventory().setItem(1, new ItemStack(modItems.ARCHAEOLOGY_JOURNAL));
+    player.getInventory().selected = 0;
+    player.inventoryMenu.broadcastChanges();
+    return true;
+};
+
+Probe.observationBrushState = function (x, y, z) {
+    var level = this.player().serverLevel();
+    var pos = new (this.type('net.minecraft.core.BlockPos'))(x, y, z);
+    var be = level.getBlockEntity(pos);
+    var Brushable = this.type('net.minecraft.world.level.block.entity.BrushableBlockEntity');
+    return be instanceof Brushable;
+};
+
+Probe.observationDropsNear = function (x, y, z) {
+    var level = this.player().serverLevel();
+    var box = new (this.type('net.minecraft.world.phys.AABB'))(x - 1.5, y - 1, z - 1.5, x + 2.5, y + 3, z + 2.5);
+    var entities = level.getEntitiesOfClass(this.type('net.minecraft.world.entity.item.ItemEntity'), box);
+    return Number(entities.size());
+};
+
+Probe.observationChestSeedMatch = function (tableId, seeds) {
+    var player = this.player(), level = player.serverLevel();
+    var registries = this.type('net.minecraft.core.registries.Registries');
+    var key = this.type('net.minecraft.resources.ResourceKey').create(registries.LOOT_TABLE, this.id(tableId));
+    var table = this.server().reloadableRegistries().getLootTable(key);
+    var params = this.type('net.minecraft.world.level.storage.loot.parameters.LootContextParams');
+    var sets = this.type('net.minecraft.world.level.storage.loot.parameters.LootContextParamSets');
+    var Builder = this.type('net.minecraft.world.level.storage.loot.LootParams$Builder');
+    var items = this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
+    var components = this.type('net.minecraft.core.component.DataComponents');
+    var bound = new Builder(level).withParameter(params.ORIGIN, player.position())
+        .withParameter(params.THIS_ENTITY, player).withLuck(player.getLuck()).create(sets.CHEST);
+    var seen = {}, picked = [];
+    for (var i = 0; i < seeds.length; i++) {
+        var seed = seeds[i], drops = table.getRandomItems(bound, seed);
+        var added = false;
+        drops.forEach(function (stack) {
+            if (stack.isEmpty()) return;
+            var itemId = String(items.getKey(stack.getItem()));
+            var instrument = stack.get(components.INSTRUMENT);
+            var keyId = itemId + '|' + (instrument === null ? '' : String(instrument.getRegisteredName()));
+            if ((itemId === 'minecraft:goat_horn' || itemId === 'minecraft:suspicious_stew'
+                 || itemId === 'minecraft:enchanted_book' || itemId === 'minecraft:book') && !seen[keyId]) {
+                seen[keyId] = true;
+                added = true;
+            }
+        });
+        if (added) picked.push(seed);
+    }
+    return picked;
+};

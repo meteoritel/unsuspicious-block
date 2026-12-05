@@ -2,14 +2,63 @@ Probe.lootSourceName = function (source) {
     return String(this.type('com.meteorite.unsuspiciousblock.platform.Services').PLATFORM.getModDisplayName(source));
 };
 
+Probe.lootClientQuickTakeChest = function () {
+    var client = this.client(), player = client.player, menu = player.containerMenu;
+    var ClickType = this.type('net.minecraft.world.inventory.ClickType');
+    var took = 0;
+    for (var i = 0; i < 27 && i < menu.slots.size(); i++) {
+        if (menu.getSlot(i).hasItem()) {
+            client.gameMode.handleInventoryMouseClick(menu.containerId, i, 0, ClickType.QUICK_MOVE, player);
+            took++;
+        }
+    }
+    return took;
+};
+
+Probe.lootClientBlockTarget = function (x, y, z) {
+    var client = this.client(), hit = client.hitResult;
+    var type = this.type('net.minecraft.world.phys.BlockHitResult');
+    var pos = this.type('net.minecraft.core.BlockPos');
+    return client.screen === null && client.getOverlay() === null
+        && hit instanceof type && hit.getBlockPos().equals(new pos(x, y, z));
+};
+
+function findLayoutRow(nodes, label) {
+    for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (node.kind === 'ROW' && node.visible && (node.text === label || node.text.indexOf(label + ' · ') === 0)
+                && node.clip.width > 0 && node.clip.height > 0) {
+            return node;
+        }
+    }
+    return null;
+}
+
 Probe.lootSelectScenario = function (table, conditions) {
     var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
-    var id = this.id(table), issued = new (this.type('java.util.ArrayList'))();
-    conditions.forEach(function (value) { issued.add(value); });
-    var environment = this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput$Environment');
-    session.selectEnvironment(id, environment.SPECIFIC);
-    session.select(id, issued, session.selection(id).params());
-    session.request(id, true);
+    var id = this.id(table), specific = this.label('screen.unsuspiciousblock.archaeology_journal.simulation.environment.specific');
+    var specRow = findLayoutRow(this.layout().nodes, specific);
+    if (specRow === null) throw new Error('场景页未显示自选地点选项: ' + specific);
+    var point = {x: specRow.clip.x + specRow.clip.width / 2, y: specRow.clip.y + specRow.clip.height / 2};
+    try { this.pointer('press', point); }
+    finally { this.pointer('release', point); }
+    var descriptor = session.descriptor(id);
+    if (conditions && conditions.length && descriptor !== null && descriptor.options() !== null) {
+        var labelsById = {};
+        descriptor.options().conditions().forEach(function (option) {
+            labelsById[String(option.id())] = String(option.condition().description().getString());
+        });
+        conditions.forEach(function (condId) {
+            var targetLabel = labelsById[condId];
+            if (!targetLabel) throw new Error('场景页缺少条件描述: ' + condId);
+            var row = findLayoutRow(Probe.layout().nodes, targetLabel);
+            if (row === null) throw new Error('场景页未命中条件行: ' + targetLabel);
+            var pt = {x: row.clip.x + row.clip.width / 2, y: row.clip.y + row.clip.height / 2};
+            try { Probe.pointer('press', pt); }
+            finally { Probe.pointer('release', pt); }
+        });
+    }
+    return true;
 };
 
 Probe.lootScenarioCards = function (table) {

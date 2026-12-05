@@ -16,6 +16,7 @@ from diagnostics.loot_simulation_profile import COMPLETION
 from probelib.autojs import ProbeError
 from probelib.cases import Case
 from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
+from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 from probelib.verdicts import wait_for
 
@@ -146,6 +147,39 @@ def rebuild_tables(runtime, control, command, tables, previous):
     return observe(control, tables)
 
 
+def discover_client_tables(case, expected):
+    """通过真实放置宝箱、交互开箱与快捷取物触发客户端发现解锁，替代后台 unlock 命令。"""
+    client = case.client
+    case.own_scene()
+    load_area(case, -2, -2, 2, 2)
+    build_scene(case, 'fill -2 99 -2 2 102 2 minecraft:air',
+                'setblock 0 99 -2 minecraft:stone',
+                'gamemode survival UsbProbe')
+    for table in expected:
+        case.commands('clear UsbProbe',
+                      'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
+        wait_for(lambda: client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
+                 lambda name: 'archaeology_journal' in name)
+        seeds = case.server.evaluate(expression('lootInjectionChestSeeds', table, list(range(1, 65))))
+        for seed in seeds:
+            build_scene(case, 'setblock 0 100 1 minecraft:air',
+                        f'setblock 0 100 1 minecraft:chest{{LootTable:"{table}",LootTableSeed:{int(seed)}L}}')
+            require_blocks(case, ((0, 100, 1), 'minecraft:chest'))
+            move_player(case, ARENA_POSITION, ARENA_ROTATION)
+            case.action('client', 'Probe.closeScreen()')
+            wait_for(lambda: client.evaluate('Probe.lootClientBlockTarget(0, 100, 1)'), bool)
+            case.action('client', 'Probe.use()')
+            wait_for(lambda: client.evaluate('Probe.ready()'),
+                     lambda state: (state['screen'] or '').endswith('ContainerScreen'))
+            case.action('client', 'Probe.lootClientQuickTakeChest()')
+            case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
+        build_scene(case, 'setblock 0 100 1 minecraft:air')
+        wait_for(lambda target=table: client.evaluate(f'Probe.journal({json.dumps(target)})'),
+                 lambda value: value['unlocked'])
+    case.server.evaluate(f'Probe.restorePlayerState({json.dumps(case.player_baseline)})')
+    build_scene(case, 'fill -2 99 -2 2 102 2 minecraft:air')
+
+
 def observe_client(runtime, expected, result, frequency_specs):
     client = runtime.start('client')
     client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
@@ -155,24 +189,18 @@ def observe_client(runtime, expected, result, frequency_specs):
         client.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
     wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
     runtime.console.command(
-        'op UsbProbe',
         'gamerule doDaylightCycle false',
         'gamerule doWeatherCycle false',
         'gamerule doMobSpawning false',
         'weather clear',
         'time set 6000',
-        'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal',
     )
-    for table in expected:
-        runtime.console.command(f'execute as UsbProbe run usb journal unlock tables {table}',
-                                f'execute as UsbProbe run usb journal unlock items {table}')
-    wait_for(lambda: client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
-             lambda name: 'archaeology_journal' in name)
     result['screenshots'] = []
     record = dict(name='loot-injection-ui', phase='assert', actions=[], assertions=[], screenshots=result['screenshots'])
     case = Case(runtime, record)
     result['clientCase'] = record
     try:
+        discover_client_tables(case, expected)
         observe_client_tables(case, expected, result, frequency_specs)
     finally:
         case.cleanup()
@@ -227,12 +255,14 @@ def observe_client_tables(case, expected, result, frequency_specs):
             frequency = result.setdefault('frequency', {})
             frequency[table] = {}
             conditions = observe_frequency(case, table, frequency_specs[table], frequency[table])
+            case.click('journal/tab/scenario')
             case.action('client', expression('lootSelectScenario', table, conditions))
             view['scenario'] = wait_for(lambda: client.evaluate(expression('lootScenarioCards', table)), bool, timeout=100)
             for item, kind in frequency_specs[table].get('cards', {}).items():
                 card = view['scenario']['items'][item]
                 if card['kind'] != kind or card['signatures'] != 1:
                     raise AssertionError(f'客户端 {item} 应有一张 {kind} 卡片，实际 {card}')
+            case.click('journal/tab/archaeology')
         if 'gridSources' in wanted:
             back = client.evaluate(expression('label', 'screen.unsuspiciousblock.archaeology_journal.tag_group_back_tooltip'))
             view['gridSources'] = {}

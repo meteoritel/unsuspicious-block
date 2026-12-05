@@ -4,7 +4,7 @@ from random import Random
 import re
 
 from .autojs import ProbeError
-from .scenes import ARENA_POSITION, move_player, stage_loot_ui_arena
+from .scenes import ARENA_POSITION, build_scene, move_player, require_blocks, stage_loot_ui_arena
 from .verdicts import wait_for
 
 
@@ -236,6 +236,47 @@ def _observe_section(case, name, action):
             case.screenshot(f'{name}-interrupted')
 
 
+def _open_and_take_chest(case, block_pos, player_pos, rotation=(0, 22), screenshot_name=None):
+    bx, by, bz = block_pos
+    move_player(case, player_pos, rotation)
+    case.action('server', 'Probe.lootUiGiveJournal()')
+    case.action('client', 'Probe.closeScreen()')
+    wait_for(lambda: case.client.evaluate(f'Probe.lootUiBlockTarget({bx},{by},{bz})'), bool, timeout=20)
+    case.action('client', 'Probe.use()')
+    wait_for(lambda: case.client.evaluate('Probe.ready()'),
+             lambda r: r['screen'] is not None and 'ContainerScreen' in r['screen'], timeout=20)
+    stacks = case.client.evaluate('Probe.lootUiChestStacks()')
+    if screenshot_name:
+        case.screenshot(screenshot_name)
+    taken = case.action('client', 'Probe.lootUiQuickTakeOpenChest()')
+    case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
+    return stacks, taken
+
+
+def _brush_suspicious_block(case, block_pos, player_pos, rotation=(0, 22)):
+    bx, by, bz = block_pos
+    move_player(case, player_pos, rotation)
+    case.action('server', 'Probe.lootUiGiveBrushAndJournal()')
+    case.action('client', 'Probe.closeScreen()')
+    wait_for(lambda: case.client.evaluate(f'Probe.lootUiBlockTarget({bx},{by},{bz})'), bool, timeout=20)
+    case.action('client', 'Probe.holdUse()')
+    try:
+        wait_for(
+            lambda: case.server.evaluate(f'Probe.lootUiBrushState({bx},{by},{bz})'),
+            lambda s: not s['brushable'],
+            timeout=25,
+        )
+    finally:
+        case.action('client', 'Probe.releaseInput()')
+    move_player(case, (bx + 0.5, by, bz - 0.5), rotation)
+    wait_for(
+        lambda: case.server.evaluate(f'Probe.lootUiDroppedItems({bx},{by},{bz})'),
+        lambda items: len(items) == 0,
+        timeout=15,
+    )
+    return case.server.evaluate(f'Probe.lootUiBrushState({bx},{by},{bz})')
+
+
 def _inspect_scenario(case, observations):
     case.click('journal/tab/scenario')
     observations['scenarioInitial'] = _settle(case)
@@ -244,17 +285,19 @@ def _inspect_scenario(case, observations):
     case.screenshot('08-scenario-parameters')
     layout = case.stable_layout()
     luck_name = _label(case, 'params.luck')
+    apply_label = _label(case, 'params.apply_calculate')
     inputs = [n for n in layout['nodes'] if n['kind'] == 'TEXT_INPUT' and n['visible']]
-    if any(node['name'] == luck_name for node in inputs):
+    luck_in_layout = any(node['name'] == luck_name for node in inputs)
+    observations['luckNodeInLayout'] = luck_in_layout
+    observations['parameterInputs'] = inputs
+    if luck_in_layout:
         case.click({'kind': 'TEXT_INPUT', 'name': luck_name})
         case.action('client', 'Probe.replaceText("2")')
     else:
-        observations['parameterInputs'] = inputs
-        search = next(node['clip'] for node in inputs)
-        position = json.dumps({'x': search['x'] + search['width'] - 20, 'y': search['y'] - 32})
-        case.action('client', f'(Probe.pointer("press", {position}), Probe.pointer("release", {position}))')
-        case.action('client', '(Probe.key(269,0), Probe.key(259,0), Probe.key(259,0), Probe.key(259,0), Probe.text("2"))')
-    case.click({'name': _label(case, 'params.apply_calculate')})
+        observations['luckInputValue'] = case.action(
+            'client', f'Probe.lootUiEditNumber({json.dumps(luck_name)}, "2", {json.dumps(apply_label)})'
+        )
+    case.click({'name': apply_label})
     observations['scenarioLuck2'] = wait_for(
         lambda: _snapshot(case),
         lambda snap: snap and snap['luck'] == 2 and snap['status'] not in SCENARIO_IN_FLIGHT,
@@ -274,10 +317,29 @@ def _inspect_glm(case, observations):
     case.click('invocation:entry:1')
     full = observations['glmBefore'] = _settle(case, UI_GLM_MATRIX)
     case.screenshot('11-glm-before')
-    for source in full['controllableMods']:
-        case.action('client',
-                    f'Probe.lootUiToggleModifierInScenario({json.dumps(UI_GLM_MATRIX)}, {json.dumps(source)}, true)')
-    observations['glmAfter'] = _settle(case, UI_GLM_MATRIX)
+    layout = case.stable_layout()
+    mod_btn_names = {
+        _label(case, 'modifiers.baseline_button'),
+        _label(case, 'modifiers.conditional_baseline_button'),
+        _label(case, 'modifiers.affected_button'),
+    }
+    mod_btn = next(
+        n for n in layout['nodes']
+        if n['visible'] and n['enabled'] and n['kind'] == 'CONTROL' and n['name'] in mod_btn_names
+    )
+    case.click({'kind': 'CONTROL', 'name': mod_btn['name']})
+    case.stable_layout()
+    for mod_name in full['controllableMods'].values():
+        case.click({'kind': 'CONTROL', 'name': mod_name})
+    case.click({'name': _label(case, 'params.apply_calculate')})
+    observations['glmAfter'] = wait_for(
+        lambda: _snapshot(case, UI_GLM_MATRIX),
+        lambda snap: snap and len(snap['disabledMods']) == len(full['controllableMods'])
+        and snap['status'] not in SCENARIO_IN_FLIGHT,
+        timeout=45,
+    )
+    case.click('journal/tab/archaeology')
+    case.stable_layout()
     case.screenshot('12-glm-after')
 
 
@@ -306,19 +368,24 @@ def loot_parsing_ui(case):
         'enchantments': {'minecraft:fortune': 3, 'minecraft:efficiency': 4},
     })
 
-    case.action('server', 'Probe.lootUiGiveJournal()')
-    case.action('client', 'Probe.use()')
-    wait_for(lambda: case.client.evaluate('Probe.ready()'), lambda r: r['screen'] is not None, timeout=20)
-    observations['chestBeforeTake'] = case.client.evaluate('Probe.lootUiChestStacks()')
-    case.screenshot('01-real-chest')
-    observations['takenSlots'] = case.action('client', 'Probe.lootUiQuickTakeOpenChest()')
-    case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
+    build_scene(
+        case,
+        f'setblock -2 100 1 minecraft:chest[facing=north]{{LootTable:"{UI_GLM_SAMPLED}",LootTableSeed:4L}}',
+        f'setblock -3 100 1 minecraft:chest[facing=north]{{LootTable:"{UI_GLM_WORLD}",LootTableSeed:5L}}',
+    )
+    require_blocks(case, ([-2, 100, 1], 'minecraft:chest'), ([-3, 100, 1], 'minecraft:chest'))
+
+    observations['chestBeforeTake'], observations['takenSlots'] = _open_and_take_chest(
+        case, (0, 100, 1), ARENA_POSITION, screenshot_name='01-real-chest',
+    )
     observations['realChestJournal'] = case.server.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
     observations['inventoryRedstone'] = case.server.evaluate('Probe.inventoryCount("minecraft:redstone")')
     observations['realChestClient'] = case.client.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
-    observations['unlockForInspection'] = case.action(
-        'server', f'Probe.lootUiUnlockPartial({json.dumps(ALL_TABLES)},{json.dumps(["minecraft:nether_star"])})'
-    )
+
+    observations['glmMatrixChest'], _ = _open_and_take_chest(case, (-1, 100, 1), (-0.5, 100, -1.5))
+    observations['glmSampledChest'], _ = _open_and_take_chest(case, (-2, 100, 1), (-1.5, 100, -1.5))
+    observations['glmWorldChest'], _ = _open_and_take_chest(case, (-3, 100, 1), (-2.5, 100, -1.5))
+    observations['toolMatrixBrush'] = _brush_suspicious_block(case, (1, 100, 1), (1.5, 100, -1.5))
     observations['warmCatalog'] = wait_for(
         lambda: _catalog(case), lambda snap: not snap['busy'], timeout=90,
     )
@@ -329,11 +396,19 @@ def loot_parsing_ui(case):
     def inspect_matrix():
         case.screenshot('02-matrix-grid')
         issues = observations['textAndLayoutIssues'] = []
-        observations['gridPages'] = _collect_all_grid_pages(case, issues)
+        pages = observations['gridPages'] = _collect_all_grid_pages(case, issues)
+        unlocked_keys = [
+            entry['slot']['key']
+            for page in pages for entry in page['entries']
+            if entry['slot']['unlocked'] and entry['slot']['key'].startswith('item:')
+        ]
         _capture_item(case, 'minecraft:redstone', '03-redstone-tooltip-default', observations)
         _capture_item(case, 'minecraft:potion', '04-potion-tooltip', observations)
         _detail(case, 'minecraft:redstone', '05-redstone-paths', observations)
-        _detail(case, 'minecraft:lapis_lazuli', '06-lapis-paths', observations)
+        detail_target = 'minecraft:lapis_lazuli' if any('minecraft:lapis_lazuli' in k for k in unlocked_keys) else (
+            next((k for k in unlocked_keys if 'minecraft:redstone' not in k and 'minecraft:potion' not in k), 'minecraft:potion')
+        )
+        _detail(case, detail_target, '06-pool-item-paths', observations)
 
     _observe_section(case, 'matrix-grid', inspect_matrix)
 

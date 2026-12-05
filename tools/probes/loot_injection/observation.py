@@ -32,13 +32,45 @@ def install_observers(case):
     case.client.install((SOURCE / 'observation-client.js').read_text(encoding='utf-8'))
 
 
-def catalog_input(case, tables=TABLES):
-    case.commands('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
-    for table in tables:
-        case.commands(f'execute as UsbProbe run usb journal unlock tables {table}',
-                      f'execute as UsbProbe run usb journal unlock items {table}')
+def discover_via_gameplay(case):
+    """通过真实开箱取物与真实刷扫可疑方块解锁观测目标表与物品变体。"""
+    case.own_scene()
+    load_area(case, -2, -3, 2, 2)
+    case.action('server', 'Probe.observationEquipTools()')
     wait_for(lambda: case.client.evaluate('String(Probe.client().player.getInventory().getItem(1).getItem())'),
              lambda item: 'archaeology_journal' in item, timeout=60)
+    # 先拾取已打开过的 PARENT 宝箱或再开一轮 CHILD 宝箱以真实解锁各变体
+    candidate_seeds = list(range(1, 80))
+    chest_seeds = case.server.evaluate(expression('observationChestSeedMatch', CHILD, candidate_seeds))
+    for seed in chest_seeds:
+        build_scene(case, 'setblock 0 100 1 minecraft:air',
+                    f'setblock 0 100 1 minecraft:chest{{LootTable:"{CHILD}",LootTableSeed:{int(seed)}L}}')
+        move_player(case, ARENA_POSITION, ARENA_ROTATION)
+        case.action('client', 'Probe.closeScreen()')
+        wait_for(lambda: case.client.evaluate('Probe.observationChestTarget(0, 100, 1)'), bool)
+        case.action('client', 'Probe.use()')
+        wait_for(lambda: case.client.evaluate('Probe.ready()'),
+                 lambda state: (state['screen'] or '').endswith('ContainerScreen'))
+        case.action('client', 'Probe.observationQuickTakeChest()')
+        case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
+    # 放置并真实刷扫可疑沙子（BRUSH 表）
+    build_scene(case, 'setblock 0 100 1 minecraft:air',
+                f'setblock 0 100 1 minecraft:suspicious_sand{{LootTable:"{BRUSH}",LootTableSeed:{SEED}L}}')
+    move_player(case, ARENA_POSITION, ARENA_ROTATION)
+    case.action('server', 'Probe.observationEquipTools()')
+    case.action('client', 'Probe.closeScreen()')
+    wait_for(lambda: case.client.evaluate('Probe.observationBlockTarget(0, 100, 1)'), bool)
+    case.action('client', 'Probe.holdUse()')
+    try:
+        wait_for(lambda: case.server.evaluate('Probe.observationBrushState(0, 100, 1)'), lambda b: not b, timeout=25)
+    finally:
+        case.action('client', 'Probe.releaseInput()')
+    move_player(case, (0.5, 100, 0.2), ARENA_ROTATION)
+    wait_for(lambda: case.server.evaluate('Probe.observationDropsNear(0, 100, 1)'), lambda n: n == 0, timeout=15)
+    move_player(case, ARENA_POSITION, (180, 0))
+    for table in TABLES:
+        wait_for(lambda t=table: case.client.evaluate(f'Probe.journal({json.dumps(t)})'),
+                 lambda value: value['unlocked'], timeout=30)
 
 
 def open_table(case, table, *, search='@' + NAMESPACE):
@@ -97,7 +129,8 @@ def open_chest(case, table=PARENT):
     capture = capture_frame(case, path)
     case.equal('截图显示原版容器', capture['screen'].endswith('ContainerScreen'), True)
     case.record['screenshots'].append(capture | {'relative': path.name})
-    case.action('client', 'Probe.closeScreen()')
+    case.action('client', 'Probe.observationQuickTakeChest()')
+    case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
     move_player(case, ARENA_POSITION, (180, 0))
     return {'before': before, 'opened': opened}
 
@@ -126,11 +159,18 @@ def capture_pages(case, record):
     selected_entry(case, 1)
     case.click(f'table:{CHILD}')
     record['brush'] = read_selected(case, CHILD, 'NATIVE_RAW')
+    unlocked_sigs = set(case.client.evaluate(f'Object.keys(Probe.journal({json.dumps(CHILD)}).items)'))
     for item, name in ((INSTRUMENT_ITEM, 'goat-horn'), (STEW_ITEM, 'stew')):
-        row = next(row for row in record['brush']['variants'] if row['item'] == item)
+        row = next((r for r in record['brush']['variants']
+                    if r['item'] == item and r['signature'] in unlocked_sigs), None)
+        if row is None:
+            row = next(r for r in record['brush']['variants'] if r['item'] == item)
         case.hover(f"item:{row['signature']}")
         case.screenshot(f'{name}-tooltip')
-    book = next(row for row in record['brush']['variants'] if row['item'] == ENCHANTED_BOOK)
+    book = next((r for r in record['brush']['variants']
+                 if r['item'] == ENCHANTED_BOOK and r['signature'] in unlocked_sigs), None)
+    if book is None:
+        book = next(r for r in record['brush']['variants'] if r['item'] == ENCHANTED_BOOK)
     case.click(f"item:{book['signature']}")
     case.screenshot('enchantment-detail')
     case.action('client', 'Probe.key(256)')
@@ -322,7 +362,7 @@ def observation_counter(logs, counter):
 def run(case, pack, record):
     install_observers(case)
     record['chest'] = open_chest(case)
-    catalog_input(case)
+    discover_via_gameplay(case)
     pages = record['pages'] = {}
     capture_pages(case, pages)
     draws = record['draws'] = draw_counts(case, parent=(PARENT, False), nativeChild=(CHILD, True), standalone=(CHILD, False))

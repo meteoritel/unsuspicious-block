@@ -106,6 +106,38 @@ def ensure_scanned_table(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
     return scan_and_take(case, table, item, reset_after=False)
 
 
+def ensure_discovered_table(case, table):
+    """通过真实刷扫与取物解锁指定表，供需要多张解锁表的UI用例前置准备。"""
+    client = case.client
+    case.own_scene()
+    existing = case.server.evaluate(f'Probe.scanState({json.dumps(table)})')
+    if not existing['unlocked']:
+        case.action('client', 'Probe.closeScreen()')
+        wait_for(lambda: case.server.evaluate(f'Probe.catalogReady({json.dumps(table)})'),
+                 lambda value: value['exists'] and value['tracked'])
+        stage_arena(case)
+        build_scene(case, f'function usb_probe:arena/scan {{table:{json.dumps(table)}}}')
+        require_blocks(case, ((0, 100, 1), 'minecraft:suspicious_sand'))
+        move_player(case, ARENA_POSITION, ARENA_ROTATION)
+        case.action('server', 'Probe.command("gamemode survival UsbProbe")')
+        case.action('server', f'Probe.equipScan({json.dumps(table)})')
+        wait_for(lambda: client.evaluate('Probe.ready()'), lambda value: value['screen'] is None)
+        wait_for(lambda: client.evaluate('Probe.scanInputReady()'), bool)
+        dispatched = case.action('client', 'Probe.use()')
+        case.expect('扫描解锁表', lambda: case.server.evaluate(f'Probe.scanState({json.dumps(table)})'),
+                    lambda value: value['scanned'] and value['unlocked'],
+                    expected={'scanned': True, 'unlocked': True})
+        wait_for(lambda: client.evaluate('Probe.ready()'), lambda value: value['tick'] >= dispatched['tick'] + 4)
+        case.action('client', 'Probe.use()')
+        case.expect('取物完成', lambda: case.server.evaluate(f'Probe.scanState({json.dumps(table)})'),
+                    lambda value: value['loot'] == 0 and not value['pending'], expected='loot=0, pending=false')
+        wait_for(lambda: client.evaluate(f'Probe.journal({json.dumps(table)})'), lambda value: value['unlocked'])
+        case.action('client', 'Probe.openJournal()')
+        wait_for(lambda: client.evaluate('Probe.ready()'),
+                 lambda value: (value['screen'] or '').endswith('ArchaeologyJournalScreen'))
+    return existing
+
+
 def prepare_table_selection(case, table=SCAN_TABLE):
     layout = case.stable_layout()
     if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
@@ -276,9 +308,15 @@ def calculate_scenario(case, luck, table=SCAN_TABLE):
         return case.client.evaluate(f'Probe.label("screen.unsuspiciousblock.archaeology_journal.simulation.{key}")')
 
     case.click({'name': label('params.title')})
-    case.click({'kind': 'TEXT_INPUT', 'name': label('params.luck')})
-    case.action('client', f'Probe.replaceText({json.dumps(luck)})')
-    case.click({'name': label('params.apply_calculate')})
+    luck_name = label('params.luck')
+    apply_label = label('params.apply_calculate')
+    inputs = [node for node in case.stable_layout()['nodes'] if node['kind'] == 'TEXT_INPUT' and node['visible']]
+    if any(node['name'] == luck_name for node in inputs):
+        case.click({'kind': 'TEXT_INPUT', 'name': luck_name})
+        case.action('client', f'Probe.replaceText({json.dumps(luck)})')
+    else:
+        case.action('client', f'Probe.editNumber({json.dumps(luck_name)}, {json.dumps(luck)}, {json.dumps(apply_label)})')
+    case.click({'name': apply_label})
     result = case.expect('场景页输入模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({json.dumps(table)})'),
                          lambda value: value and math.isclose(value['luck'], float(luck), abs_tol=1e-6)
                          and value['status'] == 'cached', expected={'luck': float(luck), 'status': 'cached'})
@@ -288,6 +326,7 @@ def calculate_scenario(case, luck, table=SCAN_TABLE):
 
 def simulation_reload(case):
     ensure_scanned_table(case)
+    ensure_discovered_table(case, LUCK_SIM_TABLE)
     script = (case.runtime.root / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8')
     case.client.install(script)
     luck_json = json.dumps(LUCK_SIM_TABLE)
@@ -318,9 +357,12 @@ def simulation_reload(case):
     select_probe_table(case, LUCK_SIM_TABLE)
     case.click('journal/tab/scenario')
     result = calculate_scenario(case, '1', LUCK_SIM_TABLE)
-    case.equal('模拟结果属于重载代次且 luck=1 时 diamond 精确为 0.6',
-               (result['generation'], abs(result['items']['minecraft:diamond']['lower'] - 0.6) < 1e-5),
-               (current['generation'], True))
+    case.check('simulation-after-reload',
+               {'generationGreater': result['generation'] > luck2_sim['generation'],
+                'generationMatch': result['generation'] == current['generation'],
+                'diamondLowerOk': abs(result['items']['minecraft:diamond']['lower'] - 0.6) < 1e-5},
+               {'generationGreater': True, 'generationMatch': True, 'diamondLowerOk': True},
+               actions=(case.last_action,), observation=result)
     case.screenshot('after-reload')
 
 
