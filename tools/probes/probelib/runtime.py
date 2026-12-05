@@ -32,6 +32,8 @@ class LaunchNeeds:
     own_world: bool = False
     autojs: tuple[str, ...] | None = None
     language: str = 'en_us'
+    loot_debug: bool = False
+    loot_fixture: bool = False
 
     @property
     def script_sides(self):
@@ -39,7 +41,8 @@ class LaunchNeeds:
 
     def describe(self):
         return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
-                    recipeCards=self.recipe_cards, ownWorld=self.own_world, language=self.language)
+                    recipeCards=self.recipe_cards, ownWorld=self.own_world, language=self.language,
+                    lootDebug=self.loot_debug, lootFixture=self.loot_fixture)
 
 
 def write_json(path: Path, value):
@@ -209,7 +212,15 @@ class Runtime:
         if self.needs.script_sides:
             scripts = [Path(self.config['autojsJar']), Path(self.config['rhinoJar'])]
         jars = [host_jar, *scripts]
-        extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in extra_mods]
+        resolved_extras = list(extra_mods)
+        if self.needs.loot_fixture:
+            fixture_dir = self.root / 'tools/probes/loot_injection/fixture'
+            build = ['-p', str(fixture_dir), f'-Pprobe_neoforge_version={launch_version}', 'jar']
+            if offline:
+                build.append('--offline')
+            gradle(self.root, build, self.directory / 'fixture-build.log')
+            resolved_extras.append(fixture_dir / 'build/libs/loot-injection-fixture.jar')
+        extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]
         filenames = [jar.name for jar in jars] + [Path(entry['path']).name for entry in extras]
         if len(set(filenames)) != len(filenames):
             raise ProbeError('宿主、脚本依赖和附加模组的文件名须互异')
@@ -305,8 +316,13 @@ class Runtime:
         if side in self.needs.script_sides:
             argv.append(f'-Dautojs.port={self.config[f"{side}McpPort"]}')
         argv.extend(self.launch[side])
+        extra_jvm = []
         if self.loot_profile is not None:
-            argv[1:1] = ['-Xlog:gc=info', '-Dusb.loot.profile=' + self.loot_profile]
+            extra_jvm.extend(['-Xlog:gc=info', '-Dusb.loot.profile=' + self.loot_profile])
+        if self.needs.loot_debug:
+            extra_jvm.append('-Dusb.loot.debug=true')
+        if extra_jvm:
+            argv[1:1] = extra_jvm
         if side == 'client':
             argv += ['--username', 'UsbProbe', '--uuid', 'b9c5a31d4c87383899d08bb059420281',
                      '--accessToken', '0', '--quickPlayMultiplayer', f'127.0.0.1:{self.config["gamePort"]}',

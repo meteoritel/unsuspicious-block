@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import groupby
 
-from . import cases, command_cases, journal_cases, recipe_cards, wiki_scenes, world_cases
+from . import cases, command_cases, journal_cases, loot_ui_cases, recipe_cards, wiki_scenes, world_cases
 from .runtime import LaunchNeeds, WITH_CLIENT
 from .scenes import ARENA_FIXTURES
 from .verdicts import Check
@@ -12,6 +12,8 @@ from .verdicts import Check
 PACK = 'pack.mcmeta'
 SCAN = 'data/usb_probe/loot_table/archaeology/scan.json'
 SCAN_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/scan.json'
+LUCK_SIM = 'data/usb_probe/loot_table/archaeology/luck_sim.json'
+LUCK_SIM_ENTRY = 'data/usb_probe/unsuspiciousblock/loot_invocation_entries/luck_sim.json'
 COMPLETE = 'data/usb_probe/loot_table/archaeology/complete.json'
 FORMS = 'data/usb_probe/loot_table/archaeology/ui_forms.json'
 RIVER = 'data/unsuspiciousblock/loot_table/gameplay/panning/river.json'
@@ -23,6 +25,32 @@ CATALOG_FIXTURES = (
     SCAN_ENTRY,
     'data/usb_probe/loot_table/archaeology/loading_parent.json',
     'data/usb_probe/loot_table/loading_child.json',
+)
+LOOT_UI_FIXTURES = (
+    *ARENA_FIXTURES,
+    'data/usb_probe/function/arena/loot_ui_matrix.mcfunction',
+    'data/usb_probe/tags/item/debug_matrix_gems.json',
+    'data/usb_probe/loot_table/debug/matrix_child.json',
+    'data/usb_probe/loot_table/debug/glm_bonus.json',
+    'data/usb_probe/loot_table/archaeology/debug/matrix_cycle_a.json',
+    'data/usb_probe/loot_table/archaeology/debug/matrix_cycle_b.json',
+    'data/usb_probe/loot_table/archaeology/debug/ui_matrix.json',
+    'data/usb_probe/loot_table/archaeology/debug/ui_glm_matrix.json',
+    'data/usb_probe/loot_table/archaeology/debug/ui_glm_sampled.json',
+    'data/usb_probe/loot_table/archaeology/debug/ui_glm_world.json',
+    'data/usb_probe/loot_table/archaeology/debug/ui_tool_matrix.json',
+    'data/neoforge/loot_modifiers/global_loot_modifiers.json',
+    'data/usb_probe/loot_modifiers/debug_ui_direct.json',
+    'data/usb_probe/loot_modifiers/debug_ui_filter.json',
+    'data/usb_probe/loot_modifiers/debug_ui_piece.json',
+    'data/usb_probe/loot_modifiers/debug_ui_unknown_append.json',
+    'data/usb_probe/loot_modifiers/debug_ui_world_replace.json',
+    'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_ui_matrix.json',
+    'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_ui_glm_matrix.json',
+    'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_ui_glm_sampled.json',
+    'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_ui_glm_world.json',
+    'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_ui_tool_matrix.json',
+    'data/usb_probe/unsuspiciousblock/loot_invocation_entries/debug_matrix_cycle_a.json',
 )
 
 
@@ -78,7 +106,7 @@ CASES = {
                                   LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, COMPLETE), own_world=True)),
     'simulation-reload': ProbeSpec(journal_cases.simulation_reload, 'gui', '场景提交与目录重载',
                                     (Check('simulation-rejection', '客户端使用未签发工具', '服务端拒绝回执'),),
-                                    LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY))),
+                                    LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY, LUCK_SIM, LUCK_SIM_ENTRY))),
     'journal-catalog-loading': ProbeSpec(journal_cases.journal_catalog_loading, 'gui', '静态目录、概率与阅读位置',
                                          (Check('static-server', '固定根表、子表及分类夹具', '服务端发布目录'),
                                           Check('static-client', '固定根表、子表及分类夹具', '客户端同步目录'),
@@ -124,6 +152,14 @@ CASES = {
         wiki_scenes.scan_screenshot, 'gui', '可疑读取器范围扫描 HUD 截图',
         (Check('scan-targets', '场景中固定坐标、物品和数量', '客户端实际范围扫描结果'),),
         LaunchNeeds(WITH_CLIENT, wiki_scenes.SCAN_FIXTURES, own_world=True), manual=True, asset=True),
+    'loot-parsing-ui': ProbeSpec(
+        loot_ui_cases.loot_parsing_ui, 'gui', '战利品表全维度解析、S2C 同步、UI 渲染与视觉体验',
+        (Check('matrix-catalog-sync', '复合 Debug 表独立解析预期与目录加载', '服务端真实目录与客户端同步视图'),
+         Check('matrix-native-draws', '受控环境下 /loot 与 getRandomItems 批量抽取', '服务端真实掉落分布与 Wilson 置信区间'),
+         Check('grid-tooltip-fidelity', '网格卡片、保真度分层、防剧透与 F3+H / Shift Tooltip', '真实渲染 Screen 的像素测量与结构节点'),
+         Check('scenario-glm-interaction', '场景计算切换、Probe 同步自身、参数模拟与 GLM 规则联动', '客户端动态重算后的实时 UI 渲染与截图'),
+         Check('lightbox-bilingual-ux', '宽屏灯箱全展开、zh_cn/en_us 双语与窄窗排版体验', '实时语言切换后的真实屏幕状态与截图')),
+        LaunchNeeds(WITH_CLIENT, LOOT_UI_FIXTURES, language='zh_cn', loot_debug=True, loot_fixture=True)),
 }
 
 SUITES = {

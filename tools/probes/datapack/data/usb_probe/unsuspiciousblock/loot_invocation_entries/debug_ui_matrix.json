@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "table": "usb_probe:archaeology/debug/ui_matrix",
+  "host": "minecraft:chest"
+}

@@ -5,14 +5,15 @@ Probe.observationScenario = function (id) {
     if (ref === null || !ref.address().tableId().equals(table)) return null;
     var snapshot = session.snapshot(table);
     if (snapshot === null) return null;
-    var notes = [], conditions = [];
+    var notes = [], noteKeys = [], conditions = [];
     var translatable = this.type('net.minecraft.network.chat.contents.TranslatableContents');
     snapshot.notes().forEach(function (component) {
         var content = component.getContents();
-        notes.push(content instanceof translatable ? String(content.getKey()) : String(component.getString()));
+        notes.push(String(component.getString()));
+        noteKeys.push(content instanceof translatable ? String(content.getKey()) : String(component.getString()));
     });
     snapshot.choice().conditions().forEach(function (condition) { conditions.push(String(condition)); });
-    return {notes: notes, conditions: conditions, pending: snapshot.assistPending(),
+    return {notes: notes, noteKeys: noteKeys, conditions: conditions, pending: snapshot.assistPending(),
         environment: String(snapshot.choice().environment()), status: String(snapshot.status()),
         input: String(snapshot.inputKey())};
 };

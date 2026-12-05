@@ -1,0 +1,10 @@
+{
+  "type": "usb_loot_probe:direct",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_probe:archaeology/debug/ui_glm_matrix"
+    }
+  ],
+  "source": "usb_probe:debug/glm_bonus"
+}

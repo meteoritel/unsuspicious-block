@@ -382,6 +382,9 @@ def write_graph_fixtures(pack):
         reference('leaf', functions=[{'function': 'minecraft:set_count', 'count': 2}]),
     ])
     graph('different_root', [reference('different')])
+    for entry in ('leaf', '4_a', '9_a', '12_a', 'different_root'):
+        write_json(pack / f'unsuspiciousblock/loot_invocation_entries/arch_graph_{entry}.json',
+                   {'schema_version': 1, 'table': f'usb_probe:architecture_graph/{entry}', 'host': 'minecraft:chest'})
 
 
 def _write_architecture_fixtures(case):
@@ -432,6 +435,9 @@ def core_architecture_catalog(case):
                'NOT' in result['staticItems']['minecraft:apple']['gating'], True)
     case.equal('序列后项继承前项成功条件',
                'LEAF' in result['staticItems']['minecraft:gold_ingot']['gating'], True)
+    for dropped in ('minecraft:apple', 'minecraft:book', 'minecraft:coal', 'minecraft:diamond'):
+        case.equal(f'真实掉落项 {dropped} 具备有效正概率',
+                   result['staticItems'][dropped]['upper'] > 0, True)
 
     for name in ('leaf', '4_a', '9_a', '12_a'):
         result = case.server.evaluate(f'Probe.archProjectGraph("usb_probe:architecture_graph/{name}")')

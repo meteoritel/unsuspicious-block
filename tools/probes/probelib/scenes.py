@@ -102,3 +102,23 @@ def move_player(case, position, rotation=(0, 0)):
 
         wait_for(lambda: case.client.evaluate('Probe.clientSceneState()'), synced, timeout=30)
     return server
+
+
+def stage_loot_ui_arena(case, position=ARENA_POSITION, rotation=ARENA_ROTATION):
+    """Build the composite loot-UI debug arena via mcfunction and stabilize player pose."""
+    case.own_scene()
+    load_area(case, -8, -8, 11, 8)
+    case.defer('server', 'Probe.command("fill -8 100 -8 11 106 8 minecraft:air")')
+    case.defer('server', 'Probe.command("gamerule doDaylightCycle true")')
+    case.defer('server', 'Probe.command("gamerule doWeatherCycle true")')
+    case.defer('server', 'Probe.command("weather clear")')
+    build_scene(case, 'function usb_probe:arena/loot_ui_matrix')
+    require_blocks(
+        case,
+        ([0, 100, 1], 'minecraft:chest'),
+        ([-1, 100, 1], 'minecraft:chest'),
+        ([1, 100, 1], 'minecraft:suspicious_sand'),
+        ([6, 100, 1], 'minecraft:sandstone'),
+    )
+    return move_player(case, position, rotation)
+

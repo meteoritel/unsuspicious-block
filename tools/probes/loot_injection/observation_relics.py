@@ -38,7 +38,9 @@ def observe_greed(case, record, table, swords):
     # Use a new scenario before syncing equipment so there is no prior Greed assumption.
     current, equipped_page = sync_actor(case, table)
     case.equal('服务端回报实际装备和剩余触发条件',
-               LABEL + 'probe_equipped_needed' in current['notes'], True)
+               LABEL + 'probe_equipped_needed' in current['noteKeys'], True)
+    case.equal('提示文案实际完成本地化且无占位符泄漏',
+               all(note and 'screen.' not in note and '%s' not in note for note in current['notes']), True)
     case.equal('装备读取未替代 Greed 触发判定',
                any('|assumption|greed|' in condition for condition in current['conditions']), False)
     case.equal('装备读取保留父表的剑子表入口', equipped_page['children'], absent['children'])

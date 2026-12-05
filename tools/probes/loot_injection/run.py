@@ -62,12 +62,16 @@ def declare_fixture_invocations(server, tables):
     ]
     if not fixtures:
         return
-    pack = server / 'world/datapacks/probe-loot-invocations'
-    write_json(pack / 'pack.mcmeta', {'pack': {'pack_format': 48, 'description': 'Probe chest invocations'}})
+    datapacks = server / 'world/datapacks'
+    pack = datapacks / 'pli'
     for table in fixtures:
         namespace, path = table.split(':', 1)
-        write_json(pack / 'data' / namespace / 'unsuspiciousblock' / 'loot_invocation_entries' / f'{path}.json',
-                   {'schema_version': 1, 'table': table, 'host': 'minecraft:chest'})
+        rel = Path('data') / namespace / 'unsuspiciousblock' / 'loot_invocation_entries' / f'{path}.json'
+        if datapacks.exists() and any((existing / rel).exists() for existing in datapacks.iterdir() if existing.is_dir()):
+            continue
+        if not (pack / 'pack.mcmeta').exists():
+            write_json(pack / 'pack.mcmeta', {'pack': {'pack_format': 48, 'description': 'Probe chest invocations'}})
+        write_json(pack / rel, {'schema_version': 1, 'table': table, 'host': 'minecraft:chest'})
 
 
 def observe(control, tables):
@@ -150,7 +154,15 @@ def observe_client(runtime, expected, result, frequency_specs):
         client.install((ROOT / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8'))
         client.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
     wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
-    runtime.console.command('op UsbProbe', 'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal')
+    runtime.console.command(
+        'op UsbProbe',
+        'gamerule doDaylightCycle false',
+        'gamerule doWeatherCycle false',
+        'gamerule doMobSpawning false',
+        'weather clear',
+        'time set 6000',
+        'item replace entity UsbProbe hotbar.1 with unsuspiciousblock:archaeology_journal',
+    )
     for table in expected:
         runtime.console.command(f'execute as UsbProbe run usb journal unlock tables {table}',
                                 f'execute as UsbProbe run usb journal unlock items {table}')
@@ -183,12 +195,25 @@ def observe_client_tables(case, expected, result, frequency_specs):
             case.action('client', expression('replaceText', wanted['search']))
             case.click(f'table/{table}')
             case.click('journal/tab/archaeology')
+        else:
+            # 优先尝试真实 UI 目录检索打开表；仅非根节点才允许通过调用视图切换。
+            query_text = table.split(':', 1)[1].split('/')[-1]
+            layout = case.stable_layout()
+            if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
+                case.click('journal/search-toggle')
+            case.click('journal/search')
+            case.action('client', expression('replaceText', query_text))
+            search_layout = case.stable_layout()
+            if any(node['key'] == f'table/{table}' and node['visible'] for node in search_layout['nodes']):
+                case.click(f'table/{table}')
+                case.click('journal/tab/archaeology')
+                wanted = dict(wanted, search=query_text)
         query = lambda: client.evaluate(expression('catalogView', table))
         view = wait_for(query, lambda row: row and ('search' not in wanted or row['described']))
         select_default = 'search' in wanted and view['entryIndex'] > 0
         if select_default:
             case.click('invocation:select')
-            case.click(f'invocation:entry:{view["entryIndex"]}')
+            case.click(f'invocation:entry:{int(view["entryIndex"])}')
         view = wait_for(query, lambda row: row and (
             'search' not in wanted or row['measured'] == 'COMPLETE' and (not select_default or row['preferred'])))
         if 'search' not in wanted:

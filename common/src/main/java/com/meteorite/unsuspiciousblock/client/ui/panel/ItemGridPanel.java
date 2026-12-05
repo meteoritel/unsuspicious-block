@@ -81,6 +81,32 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         onInspectItem = inspectItem;
     }
 
+    /** 网格单格实际渲染后的只读快照，供外部诊断工具与探针读取真实显示文本与概率。 */
+    public record VisibleCellSnapshot(int index, String key, boolean unlocked,
+                                      @Nullable String renderedName, @Nullable String renderedProbability) {
+    }
+
+    /** 返回当前页实际装配单元格的只读渲染快照，按网格序排列。 */
+    public List<VisibleCellSnapshot> visibleCellSnapshots() {
+        List<VisibleCellSnapshot> result = new ArrayList<>(visibleCells.size());
+        for (GridCell cell : visibleCells) {
+            boolean unlocked = switch (cell.content()) {
+                case GroupBack ignored -> true;
+                case GridGroup group -> group.unlocked();
+                case ChildTableEntry child -> child.unlocked();
+                case GridItem item -> item.unlocked();
+            };
+            result.add(new VisibleCellSnapshot(
+                    cell.index(),
+                    cell.key(),
+                    unlocked,
+                    displayNameTextCache.get(cell.content()),
+                    probabilityTextCache.get(cell.content())
+            ));
+        }
+        return List.copyOf(result);
+    }
+
     /** 按已存储签名键查找当前表中已解锁物品的完整展示数据（未解锁时返回 {@code null}，遵守防剧透契约）。 */
     public @Nullable TooltipData findItemTooltipData(String storedSignatureKey) {
         for (GridItem item : items) {

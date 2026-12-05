@@ -1,0 +1,9 @@
+{
+  "type": "usb_loot_probe:world_replacement",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_probe:archaeology/debug/ui_glm_world"
+    }
+  ]
+}

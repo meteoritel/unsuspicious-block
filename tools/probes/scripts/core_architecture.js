@@ -167,6 +167,7 @@ Probe.archCatalogTable = function(path) {
     var id = this.id(path);
     var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
     var definition = catalog.staticTable(id);
+    var Exact = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
     var staticItems = {};
     var items = definition.items().iterator();
     while (items.hasNext()) {
@@ -175,8 +176,15 @@ Probe.archCatalogTable = function(path) {
         var gating = route.allConditions().stream().map(function(condition) {
             return String(condition.kind().name());
         }).toList();
-        staticItems[String(item.id())] = {blockedByWeight: route.luckImpossible(),
-                                        gating: String(gating)};
+        var prob = item.probability();
+        staticItems[String(item.id())] = {
+            blockedByWeight: route.luckImpossible(),
+            gating: String(gating),
+            probabilityKind: String(prob).split('[')[0],
+            lower: Number(prob.lowerBound()),
+            upper: Number(prob.upperBound()),
+            exact: prob instanceof Exact
+        };
     }
     var server = this.server();
     var keys = this.type('net.minecraft.core.registries.Registries');
@@ -241,7 +249,11 @@ Probe.graphFacts = function(result) {
 };
 
 Probe.archProjectGraph = function(path) {
-    return this.graphFacts(this.graphProjection(path)());
+    var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    var id = this.id(path);
+    var table = catalog.displayTable(id) || catalog.staticTable(id);
+    if (table === null) throw new Error('真实服务端目录缺少已追踪表: ' + path);
+    return this.graphFacts(table);
 };
 
 Probe.archTradeOffers = function() {

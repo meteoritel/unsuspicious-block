@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "entries": [
+    "usb_probe:debug_ui_direct",
+    "usb_probe:debug_ui_filter",
+    "usb_probe:debug_ui_piece",
+    "usb_probe:debug_ui_unknown_append",
+    "usb_probe:debug_ui_world_replace"
+  ]
+}

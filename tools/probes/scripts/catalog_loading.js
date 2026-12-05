@@ -62,8 +62,8 @@ Probe.catalogView = function(table) {
         var item = iterator.next(), probability = item.probability();
         var kind = probability instanceof Unknown ? String(probability.reason())
                 : probability instanceof Exact ? 'EXACT' : probability instanceof Baseline ? 'BASELINE' : String(probability);
-        var view = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
-        items.push({id: String(item.id()), state: kind, card: String(view.card(probability).getString())});
+        items.push({id: String(item.id()), state: kind,
+                    lower: Number(probability.lowerBound()), upper: Number(probability.upperBound())});
     }
     var branches = [], children = [];
     if (descriptor !== null) descriptor.branches().forEach(function (branch) {
@@ -99,37 +99,6 @@ Probe.catalogView = function(table) {
             shared: String(dto.evaluationStatus()), items: items,
             branches: branches, children: children,
             fixtures: this.fixtureCatalog(tables.values(), state.getCatalogStructure()), logs: this.journalMirror().totals().count()};
-};
-
-Probe.legacyMapProgress = function() {
-    var Progress = this.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState$TableProgress');
-    var Signature = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature');
-    var Kind = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature$SignatureType');
-    var Tag = this.type('net.minecraft.nbt.CompoundTag');
-    var Patch = this.type('net.minecraft.core.component.DataComponentPatch');
-    var Components = this.type('net.minecraft.core.component.DataComponents');
-    var Component = this.type('net.minecraft.network.chat.Component');
-    var MapId = this.type('net.minecraft.world.level.saveddata.maps.MapId');
-    var JsonOps = this.type('com.mojang.serialization.JsonOps');
-    var table = new Tag(), items = new Tag();
-    var map = this.id('minecraft:filled_map');
-    function signature(name, id) {
-        var patch = Patch.builder().set(Components.CUSTOM_NAME, Component.literal(name))
-                .set(Components.MAP_ID, new MapId(id)).build();
-        var encoded = Patch.CODEC.encodeStart(JsonOps.INSTANCE, patch).getOrThrow();
-        return new Signature(map, Kind.COMPONENT_EXACT, String(encoded));
-    }
-    [['Keep', 1, 2], ['Keep', 2, 3], ['Tower', 3, 7]].forEach(function(row) {
-        var entry = new Tag();
-        entry.putBoolean('unlocked', true);
-        entry.putInt('count', row[2]);
-        items.put(signature(row[0], row[1]).toStoredKey(), entry);
-    });
-    table.put('items', items);
-    var loaded = Progress.fromTag(table), keys = loaded.getItemSignatures();
-    var counts = [];
-    for (var i = 0; i < keys.size(); i++) counts.push(Number(loaded.getItemCount(keys.get(i))));
-    return counts.sort(function(left, right) { return left - right; });
 };
 
 Probe.viewProbeInvocation = function(table) {

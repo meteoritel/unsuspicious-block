@@ -18,21 +18,53 @@ Probe.lootScenarioCards = function (table) {
     if (input === null) return null;
     var result = session.result(id, input.key());
     if (result === null || String(result.evaluationStatus()) !== 'COMPLETE') return null;
-    var format = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability');
-    function card(probability) {
-        return {kind: Probe.lootEvidenceKind(probability), text: String(format.card(probability).getString())};
+    // 读取真实界面 ItemGridPanel 已缓存的渲染文案，不再直接调用 JournalProbability.card 自证。
+    var renderedByKey = {};
+    var screen = this.client().screen;
+    var JournalScreenClass = this.type('com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen');
+    var GridPanelClass = this.type('com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel');
+    if (screen !== null && screen instanceof JournalScreenClass) {
+        var layoutNodes = this.layout().nodes;
+        for (var i = 0; i < layoutNodes.length; i++) {
+            var n = layoutNodes[i];
+            if (!n.visible || n.key.indexOf('item:') !== 0) continue;
+            var hit = screen.inspectPointerHit(n.clip.x + n.clip.width / 2, n.clip.y + n.clip.height / 2);
+            if (hit === null) continue;
+            hit.rows().forEach(function (row) {
+                if (row.owner() instanceof GridPanelClass) {
+                    row.owner().visibleCellSnapshots().forEach(function (cell) {
+                        var txt = cell.renderedProbability();
+                        if (txt !== null) renderedByKey[String(cell.key())] = String(txt);
+                    });
+                }
+            });
+            break;
+        }
     }
     var cards = {items: {}, groups: {}};
     result.items().forEach(function (item) {
-        var id = String(item.id()), entry = cards.items[id];
+        var itemId = String(item.id()), entry = cards.items[itemId];
+        var sigKey = 'item:' + String(item.signature().toStoredKey());
+        var prob = item.probability();
         if (entry === undefined) {
-            entry = card(item.probability());
-            entry.signatures = 0;
-            cards.items[id] = entry;
+            entry = {
+                kind: Probe.lootEvidenceKind(prob),
+                text: renderedByKey[sigKey] !== undefined ? renderedByKey[sigKey] : null,
+                lower: Number(prob.lowerBound()),
+                upper: Number(prob.upperBound()),
+                signatures: 0
+            };
+            cards.items[itemId] = entry;
         }
         entry.signatures++;
     });
-    result.sourceGroups().forEach(function (source, probability) { cards.groups[String(source)] = card(probability); });
+    result.sourceGroups().forEach(function (source, probability) {
+        cards.groups[String(source)] = {
+            kind: Probe.lootEvidenceKind(probability),
+            lower: Number(probability.lowerBound()),
+            upper: Number(probability.upperBound())
+        };
+    });
     return cards;
 };
 

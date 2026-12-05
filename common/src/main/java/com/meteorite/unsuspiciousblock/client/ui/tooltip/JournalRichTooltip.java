@@ -52,12 +52,66 @@ public final class JournalRichTooltip {
     private static final String DEFAULT_OVERFLOW_KEY =
             "screen.unsuspiciousblock.archaeology_journal.tooltip.overflow_more";
 
+    /** 绑定至命中结果的富文本 Tooltip 载体，保留原始模型以便只读诊断读取。 */
+    private record SpecTooltip(JournalTooltipSpec spec) implements UiPointerHit.Tooltip {
+        @Override
+        public void render(GuiGraphics graphics, Font font, int x, int y) {
+            JournalRichTooltip.render(graphics, font, spec, x, y);
+        }
+    }
+
+    /** 测量后单行类型，与渲染模型保持一一对应。 */
+    public enum RowKind {
+        TEXT,
+        ICON,
+        CHIP_FLOW,
+        PATH_HEADER,
+        DIVIDER,
+        BLANK,
+        IMAGE
+    }
+
+    /** 流式芯片的只读排版快照。 */
+    public record ChipSnapshot(String text, boolean pill, int width, int height) {
+    }
+
+    /** 单行 Tooltip 的只读测量快照。 */
+    public record RowSnapshot(RowKind kind, @Nullable FormattedCharSequence sequence, boolean hasIcon,
+                              String badge, @Nullable Component subtitle, List<ChipSnapshot> chips,
+                              int width, int height) {
+    }
+
+    /** Tooltip 排版与自适应预算决策的完整只读快照。 */
+    public record LayoutSnapshot(int guiWidth, int guiHeight, int budget, int defaultBudget, int wideBudget,
+                                 boolean widened, boolean clipped, int contentWidth, int contentHeight,
+                                 int maxContentHeight, List<RowSnapshot> rows) {
+    }
+
+    private record PreparedLayout(UiTooltipSkin skin, UiRect host, int budget, int defaultBudget, int wideBudget,
+                                  boolean widened, boolean clipped, int contentWidth, int contentHeight,
+                                  int maxContentHeight, List<MeasuredEntry> entries) {
+    }
+
     private JournalRichTooltip() {
     }
 
     /** 将 {@link JournalTooltipSpec} 绑定为 {@link UiPointerHit.Tooltip} 呈现回调。 */
     public static UiPointerHit.Tooltip presentation(JournalTooltipSpec spec) {
-        return (graphics, font, px, py) -> render(graphics, font, spec, px, py);
+        return new SpecTooltip(spec);
+    }
+
+    /** 从指针命中结果提取实际生效的富文本 Tooltip 规格；若无可用内容则返回 {@code null}。 */
+    public static @Nullable JournalTooltipSpec extractSpec(@Nullable UiPointerHit hit) {
+        if (hit == null) {
+            return null;
+        }
+        if (hit.presentation() instanceof SpecTooltip(JournalTooltipSpec spec)) {
+            return spec.isEmpty() ? null : spec;
+        }
+        if (hit.tooltip() != null && hit.tooltip().tooltip() != null && !hit.tooltip().tooltip().isEmpty()) {
+            return JournalTooltipSpec.of(hit.tooltip().tooltip());
+        }
+        return null;
     }
 
     /** 若 {@code spec} 非空，将其统一呈现回调附加到命中结果上。 */
@@ -76,36 +130,73 @@ public final class JournalRichTooltip {
         return hit.withPresentation(presentation(JournalTooltipSpec.of(hit.tooltip().tooltip())));
     }
 
+    /** 仅计算指定屏幕尺寸下的富文本 Tooltip 排版快照，不执行绘制。 */
+    public static @Nullable LayoutSnapshot inspect(Font font, JournalTooltipSpec spec, int guiWidth, int guiHeight) {
+        PreparedLayout prepared = prepare(font, spec, guiWidth, guiHeight);
+        if (prepared == null) {
+            return null;
+        }
+        List<RowSnapshot> rows = prepared.entries().stream().map(JournalRichTooltip::snapshotOf).toList();
+        return new LayoutSnapshot(guiWidth, guiHeight, prepared.budget(), prepared.defaultBudget(),
+                prepared.wideBudget(), prepared.widened(), prepared.clipped(), prepared.contentWidth(),
+                prepared.contentHeight(), prepared.maxContentHeight(), rows);
+    }
+
     /** 在原版 GUI 坐标系中测量、防截断并绘制考古笔记 Tooltip。 */
     public static void render(GuiGraphics graphics, Font font, JournalTooltipSpec spec, int mouseX, int mouseY) {
-        if (spec.isEmpty()) {
+        PreparedLayout prepared = prepare(font, spec, graphics.guiWidth(), graphics.guiHeight());
+        if (prepared == null) {
             return;
+        }
+        List<MeasuredEntry> finalEntries = prepared.entries();
+        int finalWidth = prepared.contentWidth();
+        UiTooltipPanel panel = UiTooltipPanel.layout(prepared.host(), finalWidth, prepared.contentHeight(),
+                prepared.skin().padding(), mouseX, mouseY);
+        panel.render(graphics, rect -> prepared.skin().paint(graphics, rect), content -> {
+            int y = content.y();
+            for (int i = 0; i < finalEntries.size(); i++) {
+                MeasuredEntry entry = finalEntries.get(i);
+                int gap = i + 1 < finalEntries.size() ? gapBetween(entry, finalEntries.get(i + 1)) : 0;
+                entry.render(graphics, font, content.x(), y, finalWidth, gap);
+                y += entry.height() + gap;
+            }
+        });
+    }
+
+    private static @Nullable PreparedLayout prepare(Font font, JournalTooltipSpec spec, int guiWidth, int guiHeight) {
+        if (spec.isEmpty()) {
+            return null;
         }
         UiTooltipSkin skin = UnsuspiciousUiTheme.PARCHMENT.tooltipSkin();
-        UiRect host = new UiRect(0, 0, graphics.guiWidth(), graphics.guiHeight());
-        int budget = UiTooltipPanel.contentWidth(host, DEFAULT_CONTENT_WIDTH, skin.padding(), UiTooltipPanel.SCREEN_MARGIN);
+        UiRect host = new UiRect(0, 0, guiWidth, guiHeight);
+        int defaultBudget = UiTooltipPanel.contentWidth(host, DEFAULT_CONTENT_WIDTH, skin.padding(),
+                UiTooltipPanel.SCREEN_MARGIN);
+        int budget = defaultBudget;
         if (budget <= 0) {
-            return;
+            return null;
         }
+        int wideBudget = UiTooltipPanel.contentWidth(host, WIDE_CONTENT_WIDTH, skin.padding(),
+                UiTooltipPanel.SCREEN_MARGIN);
         int maxContentHeight = Math.max(font.lineHeight * 3,
                 host.height() - skin.padding() * 2 - UiTooltipPanel.SCREEN_MARGIN * 2);
 
         List<MeasuredEntry> entries = measureEntries(font, spec, budget);
         if (entries.isEmpty()) {
-            return;
+            return null;
         }
 
+        boolean widened = false;
         // 高度超出当前屏幕可用区时，先放宽宽度预算重排以减少长行折行消耗。
-        if (totalHeight(entries) > maxContentHeight) {
-            int wideBudget = UiTooltipPanel.contentWidth(host, WIDE_CONTENT_WIDTH, skin.padding(), UiTooltipPanel.SCREEN_MARGIN);
-            if (wideBudget > budget) {
-                budget = wideBudget;
-                entries = measureEntries(font, spec, budget);
-            }
+        if (totalHeight(entries) > maxContentHeight && wideBudget > budget) {
+            budget = wideBudget;
+            widened = true;
+            entries = measureEntries(font, spec, budget);
         }
 
+        boolean clipped = false;
         // 若放宽后仍超出屏幕，按高度预算安全裁剪并追加醒目尾注，避免底部被无声硬切。
         if (totalHeight(entries) > maxContentHeight) {
+            clipped = true;
             entries = applyHeightBudget(font, spec, entries, budget, maxContentHeight);
         }
 
@@ -115,19 +206,31 @@ public final class JournalRichTooltip {
             contentWidth = Math.max(contentWidth, entry.width());
         }
         contentWidth = Math.min(budget, contentWidth);
+        return new PreparedLayout(skin, host, budget, defaultBudget, wideBudget, widened, clipped,
+                contentWidth, contentHeight, maxContentHeight, List.copyOf(entries));
+    }
 
-        List<MeasuredEntry> finalEntries = entries;
-        int finalWidth = contentWidth;
-        UiTooltipPanel panel = UiTooltipPanel.layout(host, contentWidth, contentHeight, skin.padding(), mouseX, mouseY);
-        panel.render(graphics, rect -> skin.paint(graphics, rect), content -> {
-            int y = content.y();
-            for (int i = 0; i < finalEntries.size(); i++) {
-                MeasuredEntry entry = finalEntries.get(i);
-                int gap = i + 1 < finalEntries.size() ? gapBetween(entry, finalEntries.get(i + 1)) : 0;
-                entry.render(graphics, font, content.x(), y, finalWidth, gap);
-                y += entry.height() + gap;
-            }
-        });
+    private static RowSnapshot snapshotOf(MeasuredEntry entry) {
+        return switch (entry) {
+            case TextRow row -> new RowSnapshot(RowKind.TEXT, row.sequence(), false, "", null, List.of(),
+                    row.width(), row.height());
+            case IconRow row -> new RowSnapshot(RowKind.ICON, row.sequence(), true, "", null, List.of(),
+                    row.width(), row.height());
+            case ChipFlowRow row -> new RowSnapshot(RowKind.CHIP_FLOW, null, false, "", null,
+                    row.chips().stream()
+                            .map(chip -> new ChipSnapshot(chip.text().getString(), chip.pill(),
+                                    chip.width(), chip.height()))
+                            .toList(),
+                    row.width(), row.height());
+            case PathHeaderRow row -> new RowSnapshot(RowKind.PATH_HEADER, null, false, row.badge(),
+                    row.subtitle(), List.of(), row.width(), row.height());
+            case DividerRow ignored -> new RowSnapshot(RowKind.DIVIDER, null, false, "", null, List.of(),
+                    entry.width(), entry.height());
+            case BlankGap ignored -> new RowSnapshot(RowKind.BLANK, null, false, "", null, List.of(),
+                    entry.width(), entry.height());
+            case ImageBlock row -> new RowSnapshot(RowKind.IMAGE, null, false, "", null, List.of(),
+                    row.width(), row.height());
+        };
     }
 
     private static List<MeasuredEntry> measureEntries(Font font, JournalTooltipSpec spec, int budget) {

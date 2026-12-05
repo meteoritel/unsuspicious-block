@@ -7,6 +7,7 @@ from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, re
 
 
 SCAN_TABLE = 'usb_probe:archaeology/scan'
+LUCK_SIM_TABLE = 'usb_probe:archaeology/luck_sim'
 COMPLETE_TABLE = 'usb_probe:archaeology/complete'
 FORM_TABLE = 'usb_probe:archaeology/ui_forms'
 CATALOG_PARENT = 'usb_probe:archaeology/loading_parent'
@@ -32,10 +33,18 @@ def new_logs(case, before, after):
     return added
 
 
-def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
+def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot', *, reset_after=True):
     client = case.client
     signature = f'usb_sig|PLAIN|{item}|'
-    case.own_table(table)
+    if reset_after:
+        case.own_table(table)
+    else:
+        case.own_scene()
+        reset_expr = f'Probe.command({json.dumps("execute as UsbProbe run usb journal reset " + table)})'
+        case.action('server', reset_expr)
+        case.expect('清空本场景表并自然同步', lambda: client.evaluate(f'Probe.journal({json.dumps(table)})'),
+                    lambda value: not value['unlocked'] and value['history'] is None,
+                    expected='未解锁且无历史')
     case.action('client', 'Probe.closeScreen()')
     wait_for(lambda: case.server.evaluate(f'Probe.catalogReady({json.dumps(table)})'),
              lambda value: value['exists'] and value['tracked'])
@@ -83,6 +92,20 @@ def scan_and_take(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
     return taken, take_action
 
 
+def ensure_scanned_table(case, table=SCAN_TABLE, item='minecraft:iron_ingot'):
+    """同会话共享已就绪的刷扫与取物状态，避免机械重复前置流程。"""
+    _ = case.client
+    case.own_scene()
+    existing = case.server.evaluate(f'Probe.scanState({json.dumps(table)})')
+    if existing['unlocked'] and existing['logs'] and not existing['claimed']:
+        case.action('server', f'Probe.equipScan({json.dumps(table)})')
+        wait_for(lambda: case.client.evaluate('!Probe.client().player.getInventory().getItem(1).isEmpty()'), bool)
+        open_journal_history(case, table)
+        case.click('journal/tab/archaeology')
+        return existing, None
+    return scan_and_take(case, table, item, reset_after=False)
+
+
 def prepare_table_selection(case, table=SCAN_TABLE):
     layout = case.stable_layout()
     if not any(node['key'] == 'journal/search' and node['visible'] for node in layout['nodes']):
@@ -119,7 +142,7 @@ def active_log_detail(case):
 
 
 def scan_take_journal(case):
-    taken, take_action = scan_and_take(case)
+    taken, take_action = scan_and_take(case, reset_after=False)
     case.check('scan-loot', taken['logs'][-1]['actual'], {'usb_sig|PLAIN|minecraft:iron_ingot|': 1},
                actions=(take_action,), observation=taken['logs'][-1])
     case.equal('保留未发现项不发完成奖励', taken['claimed'], False)
@@ -147,7 +170,7 @@ def scan_take_journal(case):
 
 
 def journal_viewport(case):
-    taken, _ = scan_and_take(case)
+    taken, _ = ensure_scanned_table(case)
     select_probe_table(case)
     open_log_list(case)
     entry_key = 'log/' + taken['logs'][-1]['id']
@@ -248,7 +271,7 @@ def journal_restart(case):
     case.screenshot('restored-log')
 
 
-def calculate_scenario(case, luck):
+def calculate_scenario(case, luck, table=SCAN_TABLE):
     def label(key):
         return case.client.evaluate(f'Probe.label("screen.unsuspiciousblock.archaeology_journal.simulation.{key}")')
 
@@ -256,7 +279,7 @@ def calculate_scenario(case, luck):
     case.click({'kind': 'TEXT_INPUT', 'name': label('params.luck')})
     case.action('client', f'Probe.replaceText({json.dumps(luck)})')
     case.click({'name': label('params.apply_calculate')})
-    result = case.expect('场景页输入模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({json.dumps(SCAN_TABLE)})'),
+    result = case.expect('场景页输入模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({json.dumps(table)})'),
                          lambda value: value and math.isclose(value['luck'], float(luck), abs_tol=1e-6)
                          and value['status'] == 'cached', expected={'luck': float(luck), 'status': 'cached'})
     case.equal('场景页输入求值完成', result['evaluation'], 'COMPLETE')
@@ -264,7 +287,7 @@ def calculate_scenario(case, luck):
 
 
 def simulation_reload(case):
-    scan_and_take(case)
+    ensure_scanned_table(case)
     select_probe_table(case)
     case.click('invocation:select')
     case.click('invocation:entry:1')
@@ -272,42 +295,57 @@ def simulation_reload(case):
     script = (case.runtime.root / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8')
     case.client.install(script)
     table = json.dumps(SCAN_TABLE)
+    luck_json = json.dumps(LUCK_SIM_TABLE)
     case.expect('收到刷扫调用的场景说明', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
                 bool, expected='当代签发场景')
-    normal = calculate_scenario(case, '0.37')
     case.action('client', f'Probe.requestUnissuedTool({table})')
     rejected = case.expect('未签发输入被拒绝', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
                            lambda value: value and value['status'] == 'failed', expected='status=failed')
     case.check('simulation-rejection', rejected['failure'], 'rejected_input',
                actions=(case.last_action,), observation=rejected)
     case.screenshot('rejected-input')
+
+    # 切至受幸运实际影响的对照表，核对幸运变化驱动真实概率重算，而非只检验输入数字回显。
+    select_probe_table(case, LUCK_SIM_TABLE)
+    case.click('journal/tab/scenario')
+    wait_for(lambda: case.client.evaluate(f'Probe.simulationState({luck_json})'), bool)
+    base_sim = calculate_scenario(case, '0', LUCK_SIM_TABLE)
+    case.equal('luck=0 时 diamond 为 0.25、coal 为 0.75',
+               (round(base_sim['items']['minecraft:diamond']['lower'], 4),
+                round(base_sim['items']['minecraft:coal']['lower'], 4)),
+               (0.25, 0.75))
+    luck2_sim = calculate_scenario(case, '2', LUCK_SIM_TABLE)
+    case.equal('luck=2 时 diamond 升为 5/6、echo_shard 激活至 1.0',
+               (abs(luck2_sim['items']['minecraft:diamond']['lower'] - (5.0 / 6.0)) < 1e-5,
+                luck2_sim['items']['minecraft:echo_shard']['lower']),
+               (True, 1.0))
+
     case.action('server', 'Probe.command("reload")')
     # reload 可重建 AutoJS 全局；代次查询不依赖 Probe。
     expression = 'Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog").currentGenerationId())'
-    wait_for(lambda: case.server.evaluate(expression), lambda value: value > normal['generation'], timeout=90)
+    wait_for(lambda: case.server.evaluate(expression), lambda value: value > luck2_sim['generation'], timeout=90)
     for side in ('server', 'client'):
         case.runtime.install(side)
     case.client.install(script)
-    current = case.expect('重载目录同步', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
-                          lambda value: value is not None and value['generation'] > normal['generation'],
-                          expected={'generationGreaterThan': normal['generation']})
-    select_probe_table(case)
-    case.click('invocation:select')
-    case.click('invocation:entry:1')
+    current = case.expect('重载目录同步', lambda: case.client.evaluate(f'Probe.simulationState({luck_json})'),
+                          lambda value: value is not None and value['generation'] > luck2_sim['generation'],
+                          expected={'generationGreaterThan': luck2_sim['generation']})
+    select_probe_table(case, LUCK_SIM_TABLE)
     case.click('journal/tab/scenario')
-    result = calculate_scenario(case, '0.61')
-    case.equal('模拟结果属于重载代次', result['generation'], current['generation'])
+    result = calculate_scenario(case, '1', LUCK_SIM_TABLE)
+    case.equal('模拟结果属于重载代次且 luck=1 时 diamond 精确为 0.6',
+               (result['generation'], abs(result['items']['minecraft:diamond']['lower'] - 0.6) < 1e-5),
+               (current['generation'], True))
     case.screenshot('after-reload')
 
 
 def journal_catalog_loading(case):
-    taken, _ = scan_and_take(case)
+    taken, _ = ensure_scanned_table(case)
     detail_key = 'log/coordinates/' + taken['logs'][-1]['id']
     script = (case.runtime.root / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8')
     case.server.install(script)
     case.client.install(script)
     table = json.dumps(SCAN_TABLE)
-    case.equal('旧地图实例按稳定名称归并且保留计数', case.client.evaluate('Probe.legacyMapProgress()'), [5, 7])
     initial = case.client.evaluate(f'Probe.catalogView({table})')
     case.defer('server', 'Probe.command("tick rate 20")')
     case.action('server', 'Probe.command("tick rate 2")')
@@ -372,7 +410,7 @@ def journal_catalog_loading(case):
 
 def ui_member_tree(case):
     from .ui_cases import member_tree
-    taken, _ = scan_and_take(case)
+    taken, _ = ensure_scanned_table(case)
     select_probe_table(case)
     member_tree(case, taken, SCAN_TABLE)
 

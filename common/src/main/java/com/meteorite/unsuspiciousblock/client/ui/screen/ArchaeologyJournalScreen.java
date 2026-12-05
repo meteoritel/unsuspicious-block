@@ -8,6 +8,7 @@ import com.meteorite.meteosuikit.api.control.UiModal;
 import com.meteorite.meteosuikit.api.control.UiModalStack;
 import com.meteorite.meteosuikit.api.control.UiScreen;
 import com.meteorite.meteosuikit.api.control.UiWidget;
+import com.meteorite.meteosuikit.api.geometry.UiViewport;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputContext;
@@ -1301,6 +1302,18 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 this.viewModel.expandedRoots(),
                 this.categoryFocusIndex
         );
+    }
+
+    /**
+     * 供只读诊断读取原版 GUI 坐标处当前活动层的真实指针命中结果。
+     */
+    public @Nullable UiPointerHit inspectPointerHit(double mouseX, double mouseY) {
+        if (this.rightPage == null) {
+            return null;
+        }
+        prepareUi();
+        UiViewport viewport = viewport();
+        return inputScope().content().hitTest(viewport.toLogical(mouseX), viewport.toLogical(mouseY));
     }
 
     // 将原版 GUI 坐标转换为手册逻辑坐标，并返回当前悬停的已解锁物品。

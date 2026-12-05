@@ -1,0 +1,27 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {"type": "minecraft:item", "name": "minecraft:copper_ingot", "weight": 65536},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 1, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 2, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 4, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 8, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 16, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 32, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 64, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 128, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 256, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 512, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 1024, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 2048, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 4096, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 8192, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 16384, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]},
+        {"type": "minecraft:item", "name": "minecraft:amethyst_shard", "weight": 32768, "conditions": [{"condition": "minecraft:random_chance", "chance": 0.5}]}
+      ]
+    }
+  ]
+}
