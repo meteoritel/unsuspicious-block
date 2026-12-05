@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.ArchaeologyLootRuntimeTracker;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -24,8 +23,8 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -94,9 +93,8 @@ public class FishingLootModifier extends LootModifier {
             capture.roll(() -> { lootTable.getRandomItemsRaw(mudParams, consumer); return null; });
             Map<String, Integer> counts = new HashMap<>();
             for (ItemStack stack : captured) {
-                LootResultSignature signature = ArchaeologyLootRuntimeTracker.resolveSignature(
-                        RuntimeLootLinks.MUD_DREDGING_TABLE_KEY.location(), stack);
-                if (signature != null) counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
+                var signature = ArchaeologyLootRuntimeTracker.identify(stack);
+                counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
             }
             capture.complete(counts, LootSettlementTarget.IMMEDIATE);
         }

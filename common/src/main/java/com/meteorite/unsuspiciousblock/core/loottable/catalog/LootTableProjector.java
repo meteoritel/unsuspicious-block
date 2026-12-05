@@ -361,7 +361,8 @@ public final class LootTableProjector {
         }
 
         LootResultSignature signature = LootResultSignature.componentExact(previewStack, this.signatureExclusions, this.lootOps);
-        if (!signatureExclusions.itemIds().contains(signature.itemId()) && signatureUncertain) {
+        if (previewStack.getItem() == Items.AIR) return;
+        if (!signatureExclusions.components(signature.itemId()).isEmpty() && signatureUncertain) {
             signature = LootResultSignature.approximateItemOnly(signature.itemId(), uncertaintyReason);
         }
         String signatureKey = signature.toStoredKey();
@@ -371,7 +372,7 @@ public final class LootTableProjector {
                 && !walk.budget.spendExtraPath(pathSize)) return;
         if (!walk.budget.spend(Stage.COPY, path.conditionCount)) return;
 
-        Component displayName = this.signatureExclusions.itemIds().contains(signature.itemId())
+        Component displayName = signature.type() == LootResultSignature.SignatureType.PLAIN
                 ? previewStack.getItem().getDescription() : resolveItemDisplayName(previewStack);
         Component tooltipHint = functionHints.isEmpty()
                 ? resolveItemTooltipHint(signatureUncertain) : joinFunctionHints(functionHints);

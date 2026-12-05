@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 import com.google.gson.JsonElement;
 import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
@@ -14,7 +15,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConst
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenario;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature.SignatureType;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -22,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** 只消费固定读快照的展示派生，不访问当代全局状态和 LRU。 */
@@ -42,6 +46,11 @@ public final class CatalogDisplayDerivation {
             String key = item.signature().toStoredKey();
             remaining.remove(key);
             var evidence = reading.itemProbabilities().get(key);
+            if (status == EvaluationStatus.COMPLETE && item.signature().type() == SignatureType.APPROX_ITEM_ONLY
+                    && evidence instanceof Probability.Exact(var probability) && probability == 0
+                    && discovery.values().stream().anyMatch(candidate -> item.id().equals(candidate.itemId()))) {
+                continue;
+            }
             boolean applicable = scenario.applicableSignatures().contains(key)
                     && item.acquisitionPaths().stream().anyMatch(path ->
                             path.active(input.disabledMods())
@@ -49,8 +58,15 @@ public final class CatalogDisplayDerivation {
             List<PathHint> hints = !pathsComplete || applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
+            var activePaths = item.acquisitionPaths().stream().filter(path -> path.active(input.disabledMods())).toList();
+            boolean inactive = activePaths.isEmpty() && !item.acquisitionPaths().isEmpty() && pathsComplete
+                    && (evidence == null || evidence.upperBound() == 0);
+            var paths = new LinkedHashMap<LootAcquisitionPath.Identity, LootAcquisitionPath>();
+            activePaths.forEach(path -> paths.put(path.identity(), path));
+            appendNewSources(paths, discoveredPaths(reading, key));
             items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
-                    display(evidence, hints), item.signature(), item.acquisitionPaths(), item.origins(), hints));
+                    inactive ? new Probability.Excluded() : display(evidence, hints),
+                    item.signature(), List.copyOf(paths.values()), item.origins(), inactive ? List.of() : hints));
         }
 
         for (String key : remaining) {
@@ -101,9 +117,12 @@ public final class CatalogDisplayDerivation {
         var excluded = new Probability.Excluded();
         List<ItemDefinition> items = table.items().stream().map(item -> {
             var paths = item.acquisitionPaths();
-            if (paths.isEmpty() || paths.stream().anyMatch(path -> path.active(disabledMods))) return item;
-            return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), excluded,
-                    item.signature(), paths, item.origins(), List.of());
+            if (paths.isEmpty()) return item;
+            var active = paths.stream().filter(path -> path.active(disabledMods)).toList();
+            if (active.size() == paths.size()) return item;
+            return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
+                    active.isEmpty() ? excluded : item.probability(), item.signature(), active, item.origins(),
+                    active.isEmpty() ? List.of() : item.adjustmentHints());
         }).toList();
         Map<String, Boolean> activeChildren = new LinkedHashMap<>();
         for (ScenarioBranch branch : branches) {
@@ -123,15 +142,31 @@ public final class CatalogDisplayDerivation {
     private static List<LootAcquisitionPath> discoveredPaths(SimulationMeasurement reading, String signature) {
         List<LootAcquisitionPath> paths = new ArrayList<>();
         if (reading.discoveredDirectly().contains(signature)) {
-            paths.add(new LootAcquisitionPath(null, List.of(), List.of()));
+            paths.add(discoveredPath(null, null));
         }
         for (ResourceLocation childSource : reading.discoveredChildSources().getOrDefault(signature, List.of())) {
-            paths.add(new LootAcquisitionPath(childSource, List.of(), List.of()));
+            paths.add(discoveredPath(childSource, null));
         }
         for (String source : reading.discoveredInlineSources().getOrDefault(signature, List.of())) {
-            paths.add(new LootAcquisitionPath(null, List.of(), List.of()).withInlineSource(source).withModifierSource(source));
+            paths.add(discoveredPath(null, source));
         }
         return List.copyOf(paths);
+    }
+
+    private static LootAcquisitionPath discoveredPath(@Nullable ResourceLocation child,
+                                                      @Nullable String source) {
+        return new LootAcquisitionPath(child, null, List.of(), List.of(), UncertaintyLevel.RUNTIME,
+                false, null, List.of(), List.of(), source, false, source);
+    }
+
+    private static void appendNewSources(Map<LootAcquisitionPath.Identity, LootAcquisitionPath> paths,
+                                         List<LootAcquisitionPath> observed) {
+        for (var source : observed) {
+            if (paths.values().stream().noneMatch(path -> Objects.equals(path.sourceChildTable(), source.sourceChildTable())
+                    && Objects.equals(path.inlineSource(), source.inlineSource()))) {
+                paths.put(source.identity(), source);
+            }
+        }
     }
 
     private static List<LootConditionInfo> childTableConditions(TableDefinition parent, ResourceLocation childTable) {

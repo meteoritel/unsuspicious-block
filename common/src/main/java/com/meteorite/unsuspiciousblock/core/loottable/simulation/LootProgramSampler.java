@@ -212,6 +212,11 @@ final class LootProgramSampler {
         for (var function : functions) {
             charge();
             if (fails(function.gate())) continue;
+            var group = function.group();
+            if (group != null) {
+                if (group.predicate() == null || group.predicate().test(stack)) stack = apply(stack, group.steps());
+                continue;
+            }
             if (function.uncertainty() != null) throw new Unavailable("opaque_function");
             List<LootProgram.Outcome> outcomes;
             try {

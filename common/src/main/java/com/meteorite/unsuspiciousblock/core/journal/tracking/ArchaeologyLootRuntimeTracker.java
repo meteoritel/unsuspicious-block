@@ -12,7 +12,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -20,7 +19,6 @@ import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -122,7 +120,7 @@ public final class ArchaeologyLootRuntimeTracker {
         if (stack.isEmpty()) {
             return pendingEntry;
         }
-        LootResultSignature signature = pendingEntry == null ? resolveSignature(tableId, stack)
+        LootResultSignature signature = pendingEntry == null ? identify(stack)
                 : LootResultMatcher.resolve(stack, toSignatures(pendingEntry.expectedLoot()),
                         ArchaeologyJournalServerCatalog::previewSignature,
                         ArchaeologyJournalServerCatalog.signatureExclusions());
@@ -218,45 +216,17 @@ public final class ArchaeologyLootRuntimeTracker {
         return List.copyOf(tables);
     }
 
-    @Nullable
-    // 解析物品栈在指定战利品表中匹配的签名
-    public static LootResultSignature resolveSignature(ResourceLocation tableId, ItemStack stack) {
-        if (stack.isEmpty()) {
-            return null;
-        }
-
-        TableDefinition table = resolveTableDefinition(tableId);
-        if (table == null || table.items().isEmpty()) {
-            return LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-        }
-
-        List<LootResultSignature> candidates = new ArrayList<>();
-        for (ItemDefinition item : table.items()) {
-            candidates.add(item.signature());
-        }
-        return LootResultMatcher.resolve(stack, candidates, ArchaeologyJournalServerCatalog::previewSignature,
-                        ArchaeologyJournalServerCatalog.signatureExclusions());
+    /** 记录最终实物的身份，即使该变体尚未被目录求值发现。 */
+    public static LootResultSignature identify(ItemStack stack) {
+        return ArchaeologyJournalServerCatalog.signatureExclusions().identify(stack, ArchaeologyJournalServerCatalog.signatureOps());
     }
 
-    // 获取容器物品匹配候选；目录签名优先，容器现状的普通签名用于补充运行时注入物品
-    public static List<LootResultSignature> resolveCandidateSignatures(ResourceLocation tableId, Container container) {
+    /** 从生成完成的容器库存提取本次可领取的物品身份。 */
+    public static List<LootResultSignature> resolveCandidateSignatures(Container container) {
         LinkedHashSet<LootResultSignature> candidates = new LinkedHashSet<>();
-        List<LootResultSignature> catalogCandidates = new ArrayList<>();
-        TableDefinition table = resolveTableDefinition(tableId);
-        if (table != null && !table.items().isEmpty()) {
-            for (ItemDefinition item : table.items()) {
-                catalogCandidates.add(item.signature());
-            }
-            candidates.addAll(catalogCandidates);
-        }
-
         for (int slot = 0; slot < container.getContainerSize(); slot++) {
             ItemStack stack = container.getItem(slot);
-            if (!stack.isEmpty() && catalogCandidates.stream()
-                    .noneMatch(candidate -> LootResultMatcher.matches(stack, candidate, ArchaeologyJournalServerCatalog::previewSignature,
-                       ArchaeologyJournalServerCatalog.signatureExclusions()))) {
-                candidates.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(stack.getItem())));
-            }
+            if (!stack.isEmpty()) candidates.add(identify(stack));
         }
         return List.copyOf(candidates);
     }
@@ -264,6 +234,11 @@ public final class ArchaeologyLootRuntimeTracker {
     // 将历史或其他表产生的签名安全映射为指定表的规范签名；存在歧义时保留原签名
     public static LootResultSignature canonicalizeSignature(ResourceLocation tableId,
                                                               LootResultSignature signature) {
+        if (!ArchaeologyJournalServerCatalog.signatureExclusions().components(signature.itemId()).isEmpty()
+                && (signature.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
+                || signature.type() == LootResultSignature.SignatureType.PLAIN)) {
+            return ArchaeologyJournalServerCatalog.signatureExclusions().project(signature, ArchaeologyJournalServerCatalog.signatureOps());
+        }
         TableDefinition table = resolveTableDefinition(tableId);
         if (table == null || table.items().isEmpty()) {
             return signature;

@@ -1,21 +1,19 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
-
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.EnchantmentComponent;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
-
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
-import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
@@ -23,7 +21,12 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.advancements.critereon.ItemPredicate;
+import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
@@ -31,30 +34,17 @@ import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.LootItem;
 import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer;
-import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
-import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
-import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
-import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
-import net.minecraft.world.level.storage.loot.predicates.CompositeLootItemCondition;
-import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
-import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
-import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
-import net.minecraft.world.level.storage.loot.predicates.MatchTool;
+import net.minecraft.world.level.storage.loot.functions.*;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import net.minecraft.world.level.storage.loot.predicates.*;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
-
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 import org.jetbrains.annotations.Nullable;
 
-/** 从正在生效的表中提取可有界计算的规则，保留引用和条件短路。 */
+import java.util.*;
+
+/**
+ * 从正在生效的表中提取可有界计算的规则，保留引用和条件短路。
+ */
 final class LootProgramCompiler {
     private static final int MAX_DEPTH = 48;
     private static final int MAX_NODES = 4096;
@@ -240,7 +230,8 @@ final class LootProgramCompiler {
             if (!gate.known() || gate.chance() != 1) continue;
 
             boolean independent = effectsRanks.stream().allMatch(spans -> randomDisjoint(terminal.random(), spans));
-            if (!independent || noOps.stream().anyMatch(other -> !randomDisjoint(terminal.random(), other.random()))) continue;
+            if (!independent || noOps.stream().anyMatch(other -> !randomDisjoint(terminal.random(), other.random())))
+                continue;
             noOps.add(terminal);
             double mass = 1;
             for (var span : terminal.random()) mass *= (double) (span.end() - span.start()) / span.size();
@@ -272,7 +263,8 @@ final class LootProgramCompiler {
                 choices.add(new LootProgram.WeightedChoice(choice.weight(), outputs));
                 weight += choice.weight();
             }
-            if (!choices.isEmpty()) draws.add(new LootProgram.WeightedDraw(List.copyOf(choices), weight, fixed, draw.rankCount()));
+            if (!choices.isEmpty())
+                draws.add(new LootProgram.WeightedDraw(List.copyOf(choices), weight, fixed, draw.rankCount()));
         }
         return List.copyOf(draws);
     }
@@ -311,7 +303,8 @@ final class LootProgramCompiler {
     }
 
     record TableCall(ResourceLocation table, @Nullable ResourceLocation queriedTable, boolean unboundQuery,
-                     @Nullable LootCallSite freshScope) {}
+                     @Nullable LootCallSite freshScope) {
+    }
 
     private LootProgram.Table table(TableShape shape, int depth) {
         LootTable table = shape.table();
@@ -395,10 +388,46 @@ final class LootProgramCompiler {
     }
 
     private List<LootProgram.Function> functions(List<LootItemFunction> functions) {
-        return functions.stream().map(function -> nativeFunctions.compile(function,
-                function instanceof LootItemConditionalFunction conditional ? all(conditional.predicates) : Gate.ALWAYS))
-                .filter(function -> function.gate().chance() != 0)
-                .toList();
+        List<LootProgram.Function> compiled = new ArrayList<>();
+        compileFunctions(functions, compiled, new LinkedHashSet<>(), 0);
+        return List.copyOf(compiled);
+    }
+
+    private void compileFunctions(List<LootItemFunction> functions, List<LootProgram.Function> compiled,
+                                  Set<ResourceKey<LootItemFunction>> active, int depth) {
+        for (var function : functions) {
+            checkBudget(depth);
+            if (function.getClass() == SequenceFunction.class) {
+                compileFunctions(((SequenceFunction) function).functions, compiled, active, depth + 1);
+                continue;
+            }
+            var gate = function instanceof LootItemConditionalFunction conditional ? all(conditional.predicates) : Gate.ALWAYS;
+            if (gate.chance() == 0) continue;
+            if (function.getClass() == FilteredFunction.class) {
+                var filtered = (FilteredFunction) function;
+                List<LootProgram.Function> steps = new ArrayList<>();
+                compileFunctions(List.of(filtered.modifier), steps, active, depth + 1);
+                if (!steps.isEmpty()) compiled.add(LootProgram.Function.group(gate, List.copyOf(steps), filtered.filter,
+                        nativeFunctions.encode(ItemPredicate.CODEC, filtered.filter)));
+                continue;
+            }
+            if (function.getClass() == FunctionReference.class) {
+                var name = ((FunctionReference) function).name;
+                if (!active.add(name)) continue;
+                var referenced = level.getServer().reloadableRegistries().get().lookup(Registries.ITEM_MODIFIER)
+                        .flatMap(registry -> registry.get(name)).map(Holder::value).orElse(null);
+                if (referenced != null) {
+                    List<LootProgram.Function> steps = new ArrayList<>();
+                    compileFunctions(List.of(referenced), steps, active, depth + 1);
+                    if (gate.equals(Gate.ALWAYS)) compiled.addAll(steps);
+                    else if (!steps.isEmpty()) compiled.add(LootProgram.Function.group(gate, List.copyOf(steps), null,
+                            StringTag.valueOf(name.location().toString())));
+                }
+                active.remove(name);
+                continue;
+            }
+            compiled.add(nativeFunctions.compile(function, gate));
+        }
     }
 
     private Gate all(List<LootItemCondition> conditions) {
@@ -420,6 +449,15 @@ final class LootProgramCompiler {
             if (host.fact(entity) == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);
         }
         if (readsOrigin && host.originFact() == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);
+        if (condition instanceof LocationCheck(var location, var offset)
+                && location.map(LootEnvironment::unrestrictedLocation).orElse(true)) return Gate.ALWAYS;
+        if (condition.getClass() == LootItemKilledByPlayerCondition.class) {
+            return switch (host.fact(LootContextParams.LAST_DAMAGE_PLAYER)) {
+                case PRESENT -> Gate.ALWAYS;
+                case ABSENT -> Gate.NEVER;
+                case UNBOUND -> conditionFact(condition, UnknownReason.PLAYER_STATE);
+            };
+        }
         Boolean location = environment.outcome(condition);
         if (location != null) return location ? Gate.ALWAYS : Gate.NEVER;
         ResourceLocation expected = Services.PLATFORM.lootSimulationTableCondition(condition);
@@ -438,7 +476,8 @@ final class LootProgramCompiler {
             }
             return result;
         }
-        if (type == InvertedLootItemCondition.class) return condition(((InvertedLootItemCondition) condition).term()).not();
+        if (type == InvertedLootItemCondition.class)
+            return condition(((InvertedLootItemCondition) condition).term()).not();
         return switch (rules.conditionSemantics(condition)) {
             case ConditionSemantics.Chance(float threshold) -> floatGate(threshold);
             case ConditionSemantics.UniformChance fact -> LootNumberDistribution.uniformChance(fact);
@@ -513,7 +552,8 @@ final class LootProgramCompiler {
     }
 
     private void checkBudget(int depth) {
-        if (depth > MAX_DEPTH || ++this.nodes > MAX_NODES) throw new UnsupportedRule("The rule exceeds the evaluation budget");
+        if (depth > MAX_DEPTH || ++this.nodes > MAX_NODES)
+            throw new UnsupportedRule("The rule exceeds the evaluation budget");
     }
 
     static final class UnsupportedRule extends RuntimeException {

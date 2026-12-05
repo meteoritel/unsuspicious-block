@@ -25,6 +25,15 @@ accessible field net/minecraft/world/level/storage/loot/entries/TagEntry expand 
 accessible field net/minecraft/world/level/storage/loot/entries/NestedLootTable contents Lcom/mojang/datafixers/util/Either;
 accessible field net/minecraft/world/level/storage/loot/predicates/CompositeLootItemCondition terms Ljava/util/List;
 accessible field net/minecraft/world/level/storage/loot/functions/LootItemConditionalFunction predicates Ljava/util/List;
+accessible field net/minecraft/world/level/storage/loot/functions/FilteredFunction filter Lnet/minecraft/advancements/critereon/ItemPredicate;
+accessible field net/minecraft/world/level/storage/loot/functions/FilteredFunction modifier Lnet/minecraft/world/level/storage/loot/functions/LootItemFunction;
+accessible field net/minecraft/world/level/storage/loot/functions/SequenceFunction functions Ljava/util/List;
+accessible field net/minecraft/world/level/storage/loot/functions/FunctionReference name Lnet/minecraft/resources/ResourceKey;
+accessible field net/minecraft/world/level/storage/loot/functions/SetCustomModelDataFunction valueProvider Lnet/minecraft/world/level/storage/loot/providers/number/NumberProvider;
+accessible field net/minecraft/world/level/storage/loot/functions/SetContainerContents component Lnet/minecraft/world/level/storage/loot/ContainerComponentManipulator;
+accessible field net/minecraft/world/level/storage/loot/functions/ModifyContainerContents component Lnet/minecraft/world/level/storage/loot/ContainerComponentManipulator;
+accessible method net/minecraft/world/level/storage/loot/functions/ToggleTooltips run (Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/level/storage/loot/LootContext;)Lnet/minecraft/world/item/ItemStack;
+accessible class net/minecraft/advancements/critereon/LocationPredicate$PositionPredicate
 accessible field net/minecraft/world/level/storage/loot/functions/SetItemCountFunction value Lnet/minecraft/world/level/storage/loot/providers/number/NumberProvider;
 accessible field net/minecraft/world/level/storage/loot/functions/SetItemCountFunction add Z
 accessible field net/minecraft/world/level/storage/loot/functions/SetNameFunction name Ljava/util/Optional;

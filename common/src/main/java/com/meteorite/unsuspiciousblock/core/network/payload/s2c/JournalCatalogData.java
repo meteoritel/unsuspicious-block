@@ -9,18 +9,16 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /** 共享目录完整事务的内容，复用场景线路的表定义 codec。 */
 public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure structure,
-                                 List<String> signatureExclusions,
-                                 Set<ResourceLocation> itemIdentities) {
+                                 Map<ResourceLocation, List<ResourceLocation>> itemVariants) {
 
     public JournalCatalogData {
         catalog = List.copyOf(catalog);
-        signatureExclusions = List.copyOf(signatureExclusions);
-        itemIdentities = Set.copyOf(itemIdentities);
+        itemVariants = Map.copyOf(itemVariants);
     }
 
     public static final StreamCodec<RegistryFriendlyByteBuf, JournalCatalogData> STREAM_CODEC =
@@ -32,8 +30,11 @@ public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure
             CatalogStreamCodec.writeTable(buf, table);
         }
         CatalogStreamCodec.writeStructure(buf, payload.structure());
-        buf.writeCollection(payload.signatureExclusions, FriendlyByteBuf::writeUtf);
-        buf.writeCollection(payload.itemIdentities.stream().sorted().toList(), FriendlyByteBuf::writeResourceLocation);
+        buf.writeVarInt(payload.itemVariants.size());
+        for (var item : payload.itemVariants.keySet().stream().sorted().toList()) {
+            buf.writeResourceLocation(item);
+            buf.writeCollection(payload.itemVariants.get(item), FriendlyByteBuf::writeResourceLocation);
+        }
     }
 
     private static JournalCatalogData decode(RegistryFriendlyByteBuf buf) {
@@ -43,12 +44,15 @@ public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure
             catalog.add(CatalogStreamCodec.readTable(buf));
         }
         CatalogStructure structure = CatalogStreamCodec.readStructure(buf);
-        int exclusionCount = CatalogStreamCodec.readCount(buf);
-        List<String> exclusions = new ArrayList<>(exclusionCount);
-        for (int index = 0; index < exclusionCount; index++) exclusions.add(buf.readUtf());
-        int identityCount = CatalogStreamCodec.readCount(buf);
-        Set<ResourceLocation> itemIdentities = new HashSet<>();
-        for (int index = 0; index < identityCount; index++) itemIdentities.add(buf.readResourceLocation());
-        return new JournalCatalogData(catalog, structure, exclusions, itemIdentities);
+        int itemCount = CatalogStreamCodec.readCount(buf);
+        Map<ResourceLocation, List<ResourceLocation>> itemVariants = new LinkedHashMap<>();
+        for (int index = 0; index < itemCount; index++) {
+            var item = buf.readResourceLocation();
+            int count = CatalogStreamCodec.readCount(buf);
+            List<ResourceLocation> components = new ArrayList<>(count);
+            for (int component = 0; component < count; component++) components.add(buf.readResourceLocation());
+            itemVariants.put(item, List.copyOf(components));
+        }
+        return new JournalCatalogData(catalog, structure, itemVariants);
     }
 }

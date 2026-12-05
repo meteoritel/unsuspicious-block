@@ -49,8 +49,7 @@ public final class ContainerTrackingService {
         try (capture) {
             var context = capture.context();
             if (context == null) return;
-            List<LootResultSignature> candidates = ArchaeologyLootRuntimeTracker.resolveCandidateSignatures(
-                    context.rootTableId(), container);
+            List<LootResultSignature> candidates = ArchaeologyLootRuntimeTracker.resolveCandidateSignatures(container);
             onContainerLootResolved(context.player(), container, capture,
                     container.unsuspiciousblock$collectContainerItemCounts(candidates));
         }

@@ -123,7 +123,7 @@ public final class ArchaeologyJournalClientState {
         JournalClientConnection.scenario().catalog(payload.catalog());
         connectionState.serverCatalog = Collections.unmodifiableMap(tables);
         connectionState.catalogStructure = payload.structure();
-        connectionState.exclusions = LootSignaturePolicy.resolve(payload.signatureExclusions(), payload.itemIdentities());
+        connectionState.exclusions = LootSignaturePolicy.fromDeclarations(payload.itemVariants());
         connectionState.catalogInitialized = true;
         catalogRevision.incrementAndGet();
         flushUnlocks(connectionState);

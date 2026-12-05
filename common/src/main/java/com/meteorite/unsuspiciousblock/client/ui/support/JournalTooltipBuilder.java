@@ -11,6 +11,8 @@ import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
@@ -44,7 +46,6 @@ public final class JournalTooltipBuilder {
     private static final int MAX_FUNCTION_RULE_DEPTH = 8;
     private static final int INLINE_RULE_MAX_ITEMS = 3;
     private static final int MAX_TOOLTIP_PATHS = 5;
-    private static final ResourceLocation SET_COUNT_ID = ResourceLocation.withDefaultNamespace("set_count");
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
 
     private JournalTooltipBuilder() {
@@ -138,7 +139,8 @@ public final class JournalTooltipBuilder {
             spec.line(data.hint().copy().withStyle(TooltipBuilder.HINT, ChatFormatting.ITALIC));
         }
 
-        boolean hidePromotedSingleCount = countSummarized && data.acquisitionPaths().size() == 1;
+        boolean hidePromotedSingleCount = countSummarized && data.acquisitionPaths().size() == 1
+                && simpleCountRule(data.acquisitionPaths().getFirst());
         SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), hidePromotedSingleCount);
         boolean canOpenLightbox = hasLightboxDetail(data);
         if (canOpenLightbox) {
@@ -381,6 +383,8 @@ public final class JournalTooltipBuilder {
                     ? Component.translatable(KEY_PREFIX + "acquisition_path_unconditional").withStyle(TooltipBuilder.POSITIVE)
                     : null;
             spec.pathHeader(path.index(), subtitle);
+            Component quantity = describePathQuantity(path.rawPaths());
+            if (quantity != null) spec.iconLine(UiAtlas.TT_STACK, quantity, 4, true);
             for (DisplayCondition cond : path.conditions()) {
                 appendDisplayCondition(spec, cond, 4, true, listLimit);
             }
@@ -492,39 +496,36 @@ public final class JournalTooltipBuilder {
         }
     }
 
-    /** 提取路径中无条件、非累加的简单 {@code set_count} 数量摘要。 */
     private static @Nullable String extractDropCountSummary(List<LootAcquisitionPath> paths) {
-        Set<String> counts = new LinkedHashSet<>();
-        for (LootAcquisitionPath path : paths) {
-            String value = simpleStaticCountOf(path);
-            if (value != null) {
-                counts.add(value);
-            }
-        }
-        if (counts.isEmpty()) {
-            return null;
-        }
-        return String.join(" / ", counts);
+        var quantity = sharedQuantity(paths);
+        if (quantity == null || quantity.min() == 1 && quantity.max() == 1) return null;
+        return quantity.min() == quantity.max() ? Integer.toString(quantity.min())
+                : quantity.min() + "–" + quantity.max();
     }
 
-    private static @Nullable String simpleStaticCountOf(LootAcquisitionPath path) {
+    private static boolean simpleCountRule(LootAcquisitionPath path) {
         List<LootFunctionInfo> visible = AcquisitionPathSimplifier.visibleFunctions(path.functions(), false);
-        String found = null;
-        for (LootFunctionInfo fn : visible) {
-            if (!SET_COUNT_ID.equals(fn.functionType())) {
-                continue;
-            }
-            var count = fn.staticCount();
-            if (fn.hasConditions() || count == null || count.add()) return null;
-            found = formatCount(count.min());
-            if (count.min() != count.max()) found += "–" + formatCount(count.max());
-        }
-        return found;
+        return visible.size() == 1 && visible.getFirst().staticCount() != null
+                && !visible.getFirst().hasConditions() && !visible.getFirst().staticCount().add();
     }
 
-    private static String formatCount(double value) {
-        return value >= Long.MIN_VALUE && value < -(double) Long.MIN_VALUE && value == Math.rint(value)
-                ? Long.toString((long) value) : Double.toString(value);
+    private static @Nullable LootPathQuantity sharedQuantity(List<LootAcquisitionPath> paths) {
+        if (paths.isEmpty()) return null;
+        if (paths.stream().anyMatch(path -> path.functions().isEmpty()
+                && path.functionUncertainty() == UncertaintyLevel.RUNTIME)) return null;
+        var quantity = LootPathQuantity.of(paths.getFirst().functions());
+        return quantity != null && paths.stream().allMatch(path -> quantity.equals(LootPathQuantity.of(path.functions())))
+                ? quantity : null;
+    }
+
+    /** 返回获取路径的最终数量说明，供 Tooltip 与物品详情共用。 */
+    public static @Nullable Component describePathQuantity(List<LootAcquisitionPath> paths) {
+        var quantity = sharedQuantity(paths);
+        if (quantity == null) return paths.size() == 1
+                ? Component.translatable(KEY_PREFIX + "item_hint.path_quantity_unknown") : null;
+        return quantity.min() == quantity.max()
+                ? Component.translatable(KEY_PREFIX + "item_hint.set_count", quantity.min())
+                : Component.translatable(KEY_PREFIX + "item_hint.set_count_range", quantity.min(), quantity.max());
     }
 
     private static List<String> appendLuckChip(List<Chip> stats, List<LootAcquisitionPath> paths,

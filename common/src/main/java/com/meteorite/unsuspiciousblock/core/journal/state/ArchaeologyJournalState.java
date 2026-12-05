@@ -372,11 +372,18 @@ public final class ArchaeologyJournalState {
         }
 
         public boolean isItemUnlocked(LootResultSignature signature) {
+            if (signature != null && signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY) {
+                return hasCollectedItem(signature.itemId());
+            }
             ItemProgress item = this.getItemProgress(signature);
             return item != null && item.isUnlocked();
         }
 
         public int getItemCount(LootResultSignature signature) {
+            if (signature != null && signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY) {
+                return getItemSignatures().stream().filter(candidate -> candidate.itemId().equals(signature.itemId()))
+                        .map(this::getItemProgress).filter(ItemProgress::isUnlocked).mapToInt(ItemProgress::getCount).sum();
+            }
             ItemProgress item = this.getItemProgress(signature);
             return item != null && item.isUnlocked() ? item.getCount() : 0;
         }
@@ -399,7 +406,7 @@ public final class ArchaeologyJournalState {
         /** 检查历史中是否有该物品的收集证据，用于物品级成就。 */
         public boolean hasCollectedItem(ResourceLocation itemId) {
             return getItemSignatures().stream()
-                    .anyMatch(signature -> signature.itemId().equals(itemId) && isItemUnlocked(signature));
+                    .anyMatch(signature -> signature.itemId().equals(itemId) && getItemProgress(signature).isUnlocked());
         }
 
         // 返回当前表已保存的全部物品签名快照，供目录迁移与一致性检查使用
@@ -522,7 +529,7 @@ public final class ArchaeologyJournalState {
                         continue;
                     }
 
-                    String stableKey = signature.withoutMapInstance().toStoredKey();
+                    String stableKey = signature.toStoredKey();
                     progress.items.merge(stableKey, ItemProgress.fromTag(itemsTag.getCompound(key)), (present, loaded) -> {
                         present.mergeFrom(loaded);
                         return present;

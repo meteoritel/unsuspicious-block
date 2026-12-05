@@ -153,7 +153,7 @@ public final class ScenarioPanel implements UiInputContainer {
         var current = result == null ? structure : result;
         var projectionCoverage = current.projectionCoverage();
         List<Component> projectionHints = new ArrayList<>();
-        if (!ready && current.possibleUnlisted()) {
+        if (current.possibleUnlisted()) {
             projectionHints.add(text("projection.runtime_outputs").copy().withStyle(TooltipBuilder.HINT));
         }
         if (!projectionCoverage.pathsComplete()) {

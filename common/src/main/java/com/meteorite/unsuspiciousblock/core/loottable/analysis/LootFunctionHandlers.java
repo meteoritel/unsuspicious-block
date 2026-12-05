@@ -1,7 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -23,7 +22,6 @@ import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.Instrument;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.CustomModelData;
@@ -38,6 +36,7 @@ import net.minecraft.world.level.storage.loot.functions.SetCustomModelDataFuncti
 import net.minecraft.world.level.storage.loot.functions.SetItemCountFunction;
 import net.minecraft.world.level.storage.loot.functions.SetItemDamageFunction;
 import net.minecraft.world.level.storage.loot.functions.SetItemFunction;
+import net.minecraft.world.level.storage.loot.functions.FilteredFunction;
 import net.minecraft.world.level.storage.loot.functions.SetLoreFunction;
 import net.minecraft.world.level.storage.loot.functions.SetNameFunction;
 import net.minecraft.world.level.storage.loot.functions.SetOminousBottleAmplifierFunction;
@@ -309,18 +308,10 @@ public final class LootFunctionHandlers {
     private static final class SetItemHandler implements LootFunctionDescription, LootFunctionPreview {
         @Override
         public FunctionPreviewResult apply(ItemStack previewStack, LootItemFunction function, LootFunctionInfo description) {
-            if (!(function instanceof SetItemFunction)) {
+            if (!(function instanceof SetItemFunction setter)) {
                 return FunctionPreviewResult.Unsupported.INSTANCE;
             }
-            Object itemHolderRaw = reflectField(function, "item");
-            if (!(itemHolderRaw instanceof Holder<?> itemHolder)) {
-                return FunctionPreviewResult.Unsupported.INSTANCE;
-            }
-            ResourceLocation itemId = itemHolder.unwrapKey().map(ResourceKey::location).orElse(null);
-            if (itemId != null && BuiltInRegistries.ITEM.get(itemId) != Items.AIR) {
-                return new FunctionPreviewResult.Applied(previewStack.transmuteCopy(BuiltInRegistries.ITEM.get(itemId)));
-            }
-            return FunctionPreviewResult.Unsupported.INSTANCE;
+            return new FunctionPreviewResult.Applied(setter.run(previewStack, null));
         }
 
         // 描述：写出被替换成的目标物品；取不到目标物品时降级为部分解析
@@ -374,10 +365,7 @@ public final class LootFunctionHandlers {
             }
             var described = FunctionSemantics.deterministic(result);
             if (patch == null) return FunctionSemantics.unknownIdentity(described);
-            boolean hasIdentityComponent = patch.entrySet().stream()
-                    .anyMatch(entry -> LootSignaturePolicy.EMPTY.keepsComponent(entry.getKey()));
-            return hasIdentityComponent ? FunctionSemantics.identityComponent(described)
-                    : FunctionSemantics.details(described);
+            return FunctionSemantics.identityComponent(described);
         }
 
         private static List<Component> componentDetails(DataComponentPatch patch) {
@@ -502,15 +490,10 @@ public final class LootFunctionHandlers {
     private static final class SetPotionHandler implements LootFunctionDescription, LootFunctionPreview {
         @Override
         public FunctionPreviewResult apply(ItemStack previewStack, LootItemFunction function, LootFunctionInfo description) {
-            if (!(function instanceof SetPotionFunction)) {
+            if (!(function instanceof SetPotionFunction setter)) {
                 return FunctionPreviewResult.Unsupported.INSTANCE;
             }
-            Holder<Potion> potionHolder = reflectField(function, "potion");
-            if (potionHolder == null) {
-                return FunctionPreviewResult.Unsupported.INSTANCE;
-            }
-            previewStack.set(DataComponents.POTION_CONTENTS, new PotionContents(potionHolder));
-            return new FunctionPreviewResult.Applied(previewStack);
+            return new FunctionPreviewResult.Applied(setter.run(previewStack, null));
         }
 
         // 描述：按原版药水名本地化展示，不再直接裸露注册 ID
@@ -1306,9 +1289,11 @@ public final class LootFunctionHandlers {
         // 描述：上限/下限/固定值复用既有文案；动态限制不猜成固定值
         @Override
         public LootFunctionInfo describe(LootItemFunction function, JsonObject source) {
-            JsonObject limit = objectOf(field(source, "limit"));
-            Double min = limit != null ? numberOrNull(limit.get("min")) : null;
-            Double max = limit != null ? numberOrNull(limit.get("max")) : null;
+            JsonElement raw = field(source, "limit");
+            JsonObject limit = objectOf(raw);
+            Double exact = numberOrNull(raw);
+            Double min = limit != null ? numberOrNull(limit.get("min")) : exact;
+            Double max = limit != null ? numberOrNull(limit.get("max")) : exact;
             Component description;
             if (min != null && max != null) {
                 description = Math.round(min) == Math.round(max)
@@ -1325,8 +1310,10 @@ public final class LootFunctionHandlers {
             return FunctionSemantics.deterministic(info(typeId(function, "limit_count"), description,
                     known ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
                     FunctionEffectKind.COUNT,
-                    "min", min != null ? trimNumber(min) : "dynamic",
-                    "max", max != null ? trimNumber(max) : "dynamic"));
+                    LootPathQuantity.MINIMUM, min != null ? trimNumber(min)
+                            : limit != null && !limit.has("min") ? "" : "dynamic",
+                    LootPathQuantity.MAXIMUM, max != null ? trimNumber(max)
+                            : limit != null && !limit.has("max") ? "" : "dynamic"));
         }
 
     }
@@ -1468,8 +1455,16 @@ public final class LootFunctionHandlers {
     // ==================== 类别 F：包装函数 ====================
 
     /** 处理 filtered：仅当物品匹配过滤器时才应用内层 modifier */
-    private static final class FilteredHandler implements LootFunctionDescription {
-
+    private static final class FilteredHandler implements LootFunctionDescription, LootFunctionPreview {
+        @Override
+        public FunctionPreviewResult apply(ItemStack previewStack, LootItemFunction function, LootFunctionInfo description) {
+            if (!(function instanceof FilteredFunction filtered) || !filtered.filter.count().isAny()
+                    || !filtered.filter.components().alwaysMatches() || !filtered.filter.subPredicates().isEmpty()) {
+                return new FunctionPreviewResult.NeedsContext(description.semantics().failureUncertainty());
+            }
+            return filtered.filter.test(previewStack) ? LootFunctionDescriptions.preview(previewStack, filtered.modifier)
+                    : new FunctionPreviewResult.Applied(previewStack);
+        }
 
         // 描述：包装效果 + item_filter 元数据（键名固定）+ 内层 modifier 子节点；
         // 静态展开不代表无条件应用，运行时只报告实际进入的节点（§4.4）

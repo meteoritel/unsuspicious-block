@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import net.minecraft.advancements.critereon.ItemPredicate;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
@@ -182,33 +183,38 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     record Function(Gate gate, List<Outcome> outcomes,
                     @Nullable StackOutcomes stackOutcomes, int maximumOutcomes,
                     @Nullable UnknownReason uncertainty, @Nullable Item uncertainReplacement,
-                    @Nullable Tag input, StackEffect effect) {
+                    @Nullable Tag input, StackEffect effect, @Nullable FunctionGroup group) {
         Function(Gate gate, List<Outcome> outcomes) {
-            this(gate, outcomes, null, outcomes.size(), null, null, null, StackEffect.NONE);
+            this(gate, outcomes, null, outcomes.size(), null, null, null, StackEffect.NONE, null);
         }
 
         static Function dynamic(Gate gate, int maximumOutcomes, StackOutcomes outcomes) {
-            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null, null, StackEffect.NONE);
+            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null, null, StackEffect.NONE, null);
         }
 
         static Function uncertain(Gate gate, @Nullable Item replacement) {
-            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement, null, StackEffect.NONE);
+            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement, null, StackEffect.NONE, null);
         }
 
         static Function levelEnchantments(Gate gate, StackOutcomes outcomes, UnknownReason reason) {
-            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK, null, StackEffect.NONE);
+            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK, null, StackEffect.NONE, null);
+        }
+
+        static Function group(Gate gate, List<Function> steps, @Nullable ItemPredicate predicate, @Nullable Tag input) {
+            return new Function(gate, List.of(), null, 0, null, null, input, StackEffect.NONE,
+                    new FunctionGroup(steps, predicate));
         }
 
         Function withInput(Tag value) {
-            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, value, effect);
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, value, effect, group);
         }
 
         Function withEffect(StackEffect value) {
-            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, input, value);
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, input, value, group);
         }
 
         Function withUncertainty(UnknownReason reason) {
-            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, reason, uncertainReplacement, input, effect);
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, reason, uncertainReplacement, input, effect, group);
         }
 
         List<Outcome> outcomes(ItemStack stack) {
@@ -216,9 +222,20 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
     }
 
+    record FunctionGroup(List<Function> steps, @Nullable ItemPredicate predicate) {}
+
     record StackEffect(Set<DataComponentType<?>> reads, Set<DataComponentType<?>> writes,
-                       Set<DataComponentType<?>> overwrites) {
+                       Set<DataComponentType<?>> overwrites, @Nullable Item transfer) {
         static final StackEffect NONE = new StackEffect(Set.of(), Set.of(), Set.of());
+
+        StackEffect(Set<DataComponentType<?>> reads, Set<DataComponentType<?>> writes,
+                    Set<DataComponentType<?>> overwrites) {
+            this(reads, writes, overwrites, null);
+        }
+
+        StackEffect withTransfer(Item item) {
+            return new StackEffect(reads, writes, overwrites, item);
+        }
 
         static StackEffect replace(DataComponentType<?> component) {
             return new StackEffect(Set.of(), Set.of(component), Set.of(component));

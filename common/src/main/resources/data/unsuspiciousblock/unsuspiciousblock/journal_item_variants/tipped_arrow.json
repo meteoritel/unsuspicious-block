@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "item": "minecraft:tipped_arrow",
+  "components": ["minecraft:potion_contents"]
+}

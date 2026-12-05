@@ -106,7 +106,7 @@ public final class ArchaeologyJournalServerCatalog {
         CatalogGeneration generation;
         ResourceAnalysis previousResources = resourceAnalysis;
         boolean replacingCatalog = applied != null;
-        LootSignaturePolicy signatureExclusions = LootSignaturePolicy.resolve(
+        LootSignaturePolicy signatureExclusions = LootSignaturePolicy.load(server.getResourceManager(),
                 settings.settings().signatureExclusions());
         var preview = new LootFunctionPreviewContext(server.overworld());
         long buildStart = System.nanoTime();
@@ -261,7 +261,7 @@ public final class ArchaeologyJournalServerCatalog {
     public static ArchaeologyJournalCatalog.LoadResult preview(MinecraftServer server, Snapshot config) {
         return ArchaeologyJournalCatalog.load(0, resources(server), server.registryAccess(),
                 new LootFunctionPreviewContext(server.overworld()), config.rules(),
-                LootSignaturePolicy.resolve(config.settings().signatureExclusions()));
+                LootSignaturePolicy.load(server.getResourceManager(), config.settings().signatureExclusions()));
     }
 
     private static CatalogGeneration buildGeneration(MinecraftServer server, Snapshot config,
@@ -302,7 +302,7 @@ public final class ArchaeologyJournalServerCatalog {
         CatalogGeneration catalogGeneration = new CatalogGeneration(
                 loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables,
                 expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
-                config.settings().signatureExclusions(), signatureExclusions.itemIds(),
+                signatureExclusions,
                 new CatalogGeneration.InvocationResources(resources, level, loadResult.defaultTools()));
 
         Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={}", generation, staticTables.size());
@@ -623,7 +623,7 @@ public final class ArchaeologyJournalServerCatalog {
             groups.put(group.tableId(), group.calls().stream().map(LootInvocationRef::address).toList());
         }
         return new LootProbabilitySimulationWorker.SimulationRequest(ref, bound.planningTable(),
-                generation.topology().view(ref.address().tableId()), bound.plan(input), groups, player, ticket);
+                generation.topology().view(ref.address().tableId()), bound.plan(input), groups, generation.ruleInputs(), player, ticket);
     }
 
     /**

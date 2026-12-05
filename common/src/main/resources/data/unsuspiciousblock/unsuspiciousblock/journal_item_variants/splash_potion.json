@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "item": "minecraft:splash_potion",
+  "components": ["minecraft:potion_contents"]
+}

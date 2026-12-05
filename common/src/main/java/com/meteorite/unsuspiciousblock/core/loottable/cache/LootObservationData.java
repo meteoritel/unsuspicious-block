@@ -29,7 +29,7 @@ public final class LootObservationData extends SavedData {
     private static final String READS = "reads";
     private static final String QUERY = "query";
     private static final String EVIDENCE = "evidence";
-    private static final int FORMAT = 16;
+    private static final int FORMAT = 18;
     private static final int MAX_RECORDS = 4096;
     private static final int MAX_RECORD_BYTES = 96 * 1024;
     private static final int MAX_CACHE_BYTES = 16 * 1024 * 1024;
@@ -52,6 +52,7 @@ public final class LootObservationData extends SavedData {
         if (tag.getInt(FORMAT_KEY) != FORMAT) {
             Constants.LOG.debug("{}Loot observations format_mismatch stored={} current={}",
                     Constants.LOG_TAG, tag.getInt(FORMAT_KEY), FORMAT);
+            data.setDirty();
             return data;
         }
         var dictionary = readDictionary(tag.getList(READS, Tag.TAG_COMPOUND));

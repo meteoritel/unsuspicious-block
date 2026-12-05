@@ -442,9 +442,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         }
         if (!(condition instanceof LocationCheck(var location, var offset)) || location.isEmpty()) return List.of();
         LocationPredicate predicate = location.get();
-        if (predicate.position().isPresent() || predicate.structures().isPresent() || predicate.smokey().isPresent()
-                || predicate.light().isPresent() || predicate.block().isPresent() || predicate.fluid().isPresent()
-                || predicate.canSeeSky().isPresent()) return List.of();
+        if (hasLocalRestrictions(predicate)) return List.of();
         List<Test> result = new ArrayList<>(2);
         if (predicate.dimension().isPresent()) {
             result.add(new Test(new Read(entity, Kind.DIMENSION, false, BlockPos.ZERO),
@@ -460,6 +458,17 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
             result.add(new Test(new Read(entity, Kind.BIOME, truncate, offset), Set.copyOf(ids)));
         }
         return result;
+    }
+
+    static boolean unrestrictedLocation(LocationPredicate predicate) {
+        return predicate.dimension().isEmpty() && predicate.biomes().isEmpty() && !hasLocalRestrictions(predicate);
+    }
+
+    private static boolean hasLocalRestrictions(LocationPredicate predicate) {
+        return predicate.position().filter(position -> !(position.x().isAny() && position.y().isAny() && position.z().isAny())).isPresent()
+                || predicate.structures().isPresent() || predicate.smokey().isPresent()
+                || predicate.light().isPresent() || predicate.block().isPresent() || predicate.fluid().isPresent()
+                || predicate.canSeeSky().isPresent();
     }
 
     private static void scan(TableShape shape, Consumer<List<LootItemCondition>> collect, ShapeWork work) {

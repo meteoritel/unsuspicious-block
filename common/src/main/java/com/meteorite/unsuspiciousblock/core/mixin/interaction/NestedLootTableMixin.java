@@ -20,9 +20,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -86,10 +84,11 @@ public abstract class NestedLootTableMixin {
             }
             return;
         }
-        List<ItemStack> captured = new ArrayList<>();
+        Map<String, Integer> itemCounts = new HashMap<>();
         Consumer<ItemStack> wrappedConsumer = stack -> {
             if (!stack.isEmpty()) {
-                captured.add(stack);
+                LootResultSignature signature = ArchaeologyLootRuntimeTracker.identify(stack);
+                itemCounts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
             }
             consumer.accept(stack);
         };
@@ -97,18 +96,6 @@ public abstract class NestedLootTableMixin {
             original.call(lootTable, lootContext, wrappedConsumer);
         }
 
-        if (captured.isEmpty()) {
-            return;
-        }
-        // 将本次子表收集的所有物品按签名合并后追加到当前会话
-        Map<String, Integer> itemCounts = new HashMap<>();
-        for (ItemStack stack : captured) {
-            LootResultSignature signature = ArchaeologyLootRuntimeTracker.resolveSignature(
-                    childCtx.currentTableId(), stack);
-            if (signature != null) {
-                itemCounts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
-            }
-        }
         if (!itemCounts.isEmpty()) {
             session.capture(childCtx, itemCounts);
         }

@@ -1,56 +1,42 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.google.gson.JsonElement;
-import com.mojang.serialization.DynamicOps;
-import com.mojang.serialization.JsonOps;
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
-import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executor;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
-/** 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。 */
+/**
+ * 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。
+ */
 final class LootProbabilitySimulationJob {
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
@@ -59,6 +45,7 @@ final class LootProbabilitySimulationJob {
     private final TableDefinition rawTable;
     private final CatalogTopology.View catalogView;
     private final ServerLevel level;
+    private final LootProbabilitySimulationWorker.RuleInputs ruleInputs;
     private final LootInvocationPlan invocation;
     private final Map<ResourceLocation, List<LootInvocationAddress>> callGroups;
     private final SimulationInput input;
@@ -79,16 +66,16 @@ final class LootProbabilitySimulationJob {
     private int evaluationLimits;
     private String samplingStatus = "not_requested";
 
-    LootProbabilitySimulationJob(TableDefinition rawTable, CatalogTopology.View catalogView,
-                                 ServerLevel level, LootInvocationPlan invocation,
-                                 Map<ResourceLocation, List<LootInvocationAddress>> callGroups) {
+    LootProbabilitySimulationJob(ServerLevel level, LootProbabilitySimulationWorker.SimulationRequest request) {
+        var invocation = request.plan();
         this.tableId = invocation.address().tableId();
-        this.rawTable = rawTable;
-        this.catalogView = catalogView;
+        this.rawTable = request.rawTable();
+        this.catalogView = request.catalogView();
         this.level = level;
+        this.ruleInputs = request.rules();
         this.invocation = invocation;
         this.input = invocation.input();
-        this.callGroups = callGroups;
+        this.callGroups = request.callGroups();
     }
 
     boolean advance(Executor executor, long deadlineNanos) {
@@ -174,13 +161,12 @@ final class LootProbabilitySimulationJob {
 
     private boolean prepareStep(long deadlineNanos) {
         if (this.preparation == null) {
-            var server = this.level.getServer();
-            var tables = ArchaeologyJournalServerCatalog.effectiveTables(server);
-            var rules = ArchaeologyJournalServerCatalog.effectiveRules(server);
+            var tables = ruleInputs.tables();
+            var rules = ruleInputs.modifiers();
             var profile = this.input.params().applyTo(this.invocation.scenario().profile(), this.level.registryAccess());
             var host = this.invocation.host();
             var plan = LootEnvironment.plan(this.invocation, profile, tables, rules);
-            LootSignaturePolicy exclusions = ArchaeologyJournalServerCatalog.signatureExclusions();
+            LootSignaturePolicy exclusions = ruleInputs.identity();
             FeatureFlagSet features = level.enabledFeatures();
             Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
             for (ItemDefinition item : rawTable.items()) {
@@ -282,13 +268,7 @@ final class LootProbabilitySimulationJob {
             String key = signature.toStoredKey();
             if (!signatures.containsKey(key)) discovered.putIfAbsent(key, signature);
         };
-        Function<ItemStack, LootResultSignature> classify = stack -> {
-            var options = candidates.getOrDefault(stack.getItem(), List.of());
-            LootResultSignature known = LootResultMatcher.resolve(stack, options, preview, exclusions);
-            if (known != null && known.type() == LootResultSignature.SignatureType.COMPONENT_EXACT) return known;
-            var identity = LootResultSignature.componentExact(stack, exclusions, signatureOps);
-            return known != null && identity.type() == LootResultSignature.SignatureType.PLAIN ? known : identity;
-        };
+        Function<ItemStack, LootResultSignature> classify = stack -> exclusions.identify(stack, signatureOps);
         var relativeGroups = new LinkedHashMap<ResourceLocation, List<List<LootCallSite>>>();
         int parentDepth = invocation.address().path().size();
         callGroups.forEach((table, calls) -> relativeGroups.put(table, calls.stream()
@@ -320,9 +300,10 @@ final class LootProbabilitySimulationJob {
         Map<String, List<ResourceLocation>> sources = new LinkedHashMap<>();
         Map<String, List<String>> inlineSources = new LinkedHashMap<>();
         var origins = result.survivingOrigins();
-        discovered.keySet().forEach(key -> {
+        items.keySet().forEach(key -> {
             var known = origins.getOrDefault(key, Set.of());
-            if (known.stream().anyMatch(origin -> origin.site() == null && origin.inlineSource() == null)) direct.add(key);
+            if (known.stream().anyMatch(origin -> origin.site() == null && origin.inlineSource() == null))
+                direct.add(key);
             var ids = known.stream().filter(origin -> origin.site() != null)
                     .map(origin -> origin.site().target()).distinct().sorted().toList();
             if (!ids.isEmpty()) sources.put(key, ids);
@@ -432,7 +413,8 @@ final class LootProbabilitySimulationJob {
                     }
                     if (discovered.containsKey(key)) {
                         if (source != null) inline.computeIfAbsent(key, ignored -> new HashSet<>()).add(source);
-                        else if (drop.child() != null) childSources.computeIfAbsent(key, ignored -> new HashSet<>()).add(drop.child());
+                        else if (drop.child() != null)
+                            childSources.computeIfAbsent(key, ignored -> new HashSet<>()).add(drop.child());
                         else direct.add(key);
                     }
                     if (seen.add(key)) hits.merge(key, 1, Integer::sum);
@@ -542,7 +524,8 @@ final class LootProbabilitySimulationJob {
                 + " peak_weight_states=" + peakWeightStates + " peak_state_weight_span=" + peakStateWeightSpan;
     }
 
-    private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {}
+    private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {
+    }
 
     void commitObservations(boolean baseline) {
         if (observations != null) observations.commit(LootObservationData.get(level), baseline);

@@ -57,7 +57,8 @@ public final class LootResultMatcher {
                                    Set<DataComponentType<?>> unknown) {
         if (!signature.itemId().equals(itemId)) return false;
         return switch (signature.type()) {
-            case PLAIN, APPROX_ITEM_ONLY -> true;
+            case PLAIN -> policy.identityPatch(itemId, stack.getComponentsPatch()).forget(unknown::contains).isEmpty();
+            case APPROX_ITEM_ONLY -> true;
             case ENCHANTED_RANDOM, ENCHANTED_LEVEL, ENCHANTED_APPROX -> LootResultSignature.isActuallyEnchanted(stack)
                     || unknown.contains(DataComponents.ENCHANTMENTS) || unknown.contains(DataComponents.STORED_ENCHANTMENTS);
             case COMPONENT_EXACT -> matchesComponents(stack, signature, preview, policy, unknown);

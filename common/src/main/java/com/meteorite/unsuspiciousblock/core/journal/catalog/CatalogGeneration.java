@@ -21,6 +21,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScena
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.RegistryAccess;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import net.minecraft.server.level.ServerLevel;
 
 import java.util.ArrayList;
@@ -65,8 +67,7 @@ public final class CatalogGeneration {
     private final CatalogTopology topology;
     private final CatalogStructure structure;
     private final Map<ResourceLocation, List<ResourceLocation>> parents;
-    private final List<String> signatureExclusions;
-    private final Set<ResourceLocation> itemIdentities;
+    private final LootSignaturePolicy itemIdentity;
     /**
      * 解析态视图（概率为 "?" 占位符），由本代静态投影转换而来，供模拟与无需概率的查询使用。
      */
@@ -94,7 +95,7 @@ public final class CatalogGeneration {
                              Map<String, String> sourceNames, RegistryAccess registries,
                              @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
-                             List<String> signatureExclusions, Set<ResourceLocation> itemIdentities,
+                             LootSignaturePolicy itemIdentity,
                              @Nullable InvocationResources invocationResources) {
         this.runtimeRegistries = runtimeRegistries;
         this.registries = registries;
@@ -105,8 +106,7 @@ public final class CatalogGeneration {
         this.topology = topology;
         this.structure = structure;
         this.parents = Map.copyOf(parents);
-        this.signatureExclusions = List.copyOf(signatureExclusions);
-        this.itemIdentities = Set.copyOf(itemIdentities);
+        this.itemIdentity = itemIdentity;
         this.staticTables = Map.copyOf(staticTables);
         this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
         this.invocationResources = invocationResources;
@@ -120,11 +120,16 @@ public final class CatalogGeneration {
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
                 CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(),
-                RegistryAccess.EMPTY, null, Map.of(), List.of(), Set.of(), null);
+                RegistryAccess.EMPTY, null, Map.of(), LootSignaturePolicy.EMPTY, null);
     }
 
     LootResultPreviewCache signaturePreviews() {
         return signaturePreviews;
+    }
+
+    LootProbabilitySimulationWorker.RuleInputs ruleInputs() {
+        var resources = Objects.requireNonNull(invocationResources).analysis();
+        return new LootProbabilitySimulationWorker.RuleInputs(resources.sources(), resources.rules(), itemIdentity);
     }
 
     boolean matchesResources(MinecraftServer server) {
@@ -377,7 +382,7 @@ public final class CatalogGeneration {
                     .map(this::staticTable)
                     .map(this::project).toList();
             this.readSnapshot = CatalogReadSnapshot.freeze(generation(), 0,
-                    tables, this.structure, this.registries, this.signatureExclusions, this.itemIdentities);
+                    tables, this.structure, this.registries, this.itemIdentity.declarations());
         }
         return this.readSnapshot;
     }

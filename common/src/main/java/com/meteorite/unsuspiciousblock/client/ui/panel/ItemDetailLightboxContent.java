@@ -27,6 +27,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresenta
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -467,6 +468,12 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         }
 
         List<TextBlock> extras = new ArrayList<>();
+        Component quantity = JournalTooltipBuilder.describePathQuantity(path.rawPaths());
+        if (quantity != null) {
+            var lines = font.split(quantity, Math.max(30, innerW - 13));
+            extras.add(new TextBlock(innerX, curY, UiAtlas.TT_STACK, lines, UiTextScheme.PARCHMENT.body()));
+            curY += Math.max(10, lines.size() * (font.lineHeight + 1)) + 2;
+        }
         curY = layoutExtras(font, path.luckLines(), path.sources(), path.functions(),
                 innerX, curY, innerW, extras);
 

@@ -9,6 +9,8 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSub
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission.Publication;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
 import net.minecraft.resources.ResourceLocation;
@@ -153,6 +155,7 @@ public final class LootProbabilitySimulationWorker {
     public record SimulationRequest(LootInvocationRef ref, TableDefinition rawTable,
                                     CatalogTopology.View catalogView, LootInvocationPlan plan,
                                     Map<ResourceLocation, List<LootInvocationAddress>> callGroups,
+                                    RuleInputs rules,
                                     @Nullable UUID requester, @Nullable SimulationTicket ticket) {
         public SimulationRequest {
             callGroups = Map.copyOf(callGroups);
@@ -171,6 +174,9 @@ public final class LootProbabilitySimulationWorker {
             return new WorkKey(ref.generation(), ref.address(), input());
         }
     }
+
+    /** 一次概率请求使用的同代资源、规则与物品身份。 */
+    public record RuleInputs(LootTableSourceSnapshot tables, LootRuleSet modifiers, LootSignaturePolicy identity) {}
 
     private record WorkKey(long generation, LootInvocationAddress address, SimulationInput input) {}
 
@@ -335,8 +341,7 @@ public final class LootProbabilitySimulationWorker {
         LootProbabilitySimulator.SimResult completedResult;
         try {
             if (item.job == null) {
-                item.job = new LootProbabilitySimulationJob(item.request.rawTable(), item.request.catalogView(),
-                        level, item.request.plan(), item.request.callGroups());
+                item.job = new LootProbabilitySimulationJob(level, item.request);
             }
             if (!item.job.advance(this.computation, deadlineNanos)) {
                 var preview = item.job.takePreview();

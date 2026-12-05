@@ -423,6 +423,22 @@ def loot_parsing_ui(case):
         timeout=90,
     )
     case.record['catalogSnapshot'] = catalog
+    matrix = catalog['tables'][UI_MATRIX]
+    case.equal('原版矩阵的最终物品候选已闭合', matrix['possibleUnlisted'], False)
+    for item_id, expected in {
+        'minecraft:emerald': 2 / 7,
+        'minecraft:coal': 3 / 7,
+        'minecraft:diamond': 1 / 7,
+        'minecraft:clay_ball': 3 / 8,
+    }.items():
+        readings = [item['probability'] for item in matrix['items'] if item['id'] == item_id]
+        case.equal(f'{item_id} 在完成目录中只有一个产出条目', len(readings), 1)
+        prob = readings[0]
+        case.equal(f'{item_id} 的两端点均为精确概率',
+                   prob['kind'] == 'Exact' and abs(prob['lower'] - expected) < 1e-5
+                   and abs(prob['upper'] - expected) < 1e-5, True)
+    case.equal('不同掉落数量的 lapis_lazuli 归并为一项',
+               sum(item['id'] == 'minecraft:lapis_lazuli' for item in matrix['items']), 1)
     glm_def = catalog['tables'][UI_GLM_MATRIX]
     glm_by_id = {e['id']: e for e in glm_def['items']}
     case.equal('GLM 基线表启用 possibleUnlisted 标牌', glm_def['possibleUnlisted'], True)
@@ -582,8 +598,10 @@ def loot_parsing_ui(case):
         timeout=30,
     )
     diam_luck2_prob = next(v['probability'] for v in luck2_snap['items'].values() if v['id'] == 'minecraft:diamond')
-    case.equal('UI 参数重算后 diamond 幸运=2 概率精确升为 5/9',
-               abs(diam_luck2_prob['lower'] - (5.0 / 9.0)) < 1e-5, True)
+    luck2_diamond_exact = diam_luck2_prob['kind'] == 'Exact' and all(
+        abs(diam_luck2_prob[bound] - (5.0 / 9.0)) < 1e-5 for bound in ('lower', 'upper')
+    )
+    case.equal('UI 参数重算后 diamond 幸运=2 概率精确升为 5/9', luck2_diamond_exact, True)
     case.screenshot('10-zh-params-luck2-scenario')
 
     # 打开宽屏灯箱（ScenarioLightboxContent & ItemDetailLightboxContent）
@@ -663,7 +681,7 @@ def loot_parsing_ui(case):
 
     case.check('scenario-glm-interaction', {
         'probeCaughtDesertOrRain': bool(after_probe),
-        'luck2DiamondExact': abs(diam_luck2_prob['lower'] - (5.0 / 9.0)) < 1e-5,
+        'luck2DiamondExact': luck2_diamond_exact,
         'glmExcludedWorked': glm_excluded_ok,
     }, {
         'probeCaughtDesertOrRain': True,

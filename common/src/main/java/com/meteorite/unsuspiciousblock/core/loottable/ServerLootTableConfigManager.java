@@ -97,16 +97,16 @@ public final class ServerLootTableConfigManager {
         Set<ResourceLocation> available = result.session().referenceGraph().nodes();
         List<String> unmatched = candidate.rules().unmatchedSelectors(available);
         List<ResourceLocation> merged = settings.signatureExclusions().equals(effectiveSettings().signatureExclusions())
-                ? List.of() : mergedVariants(settings, currentTables, nextTables);
+                ? List.of() : mergedVariants(server, settings, currentTables, nextTables);
         return new Preview(difference(nextTables.keySet(), currentTables.keySet()),
                 difference(currentTables.keySet(), nextTables.keySet()), changedPositions, unmatched, merged,
                 selected == null ? List.of() : result.parents().getOrDefault(selected, List.of()),
                 selected == null ? List.of() : result.topology().hosts(selected));
     }
 
-    private static List<ResourceLocation> mergedVariants(LootTrackingSettings settings,
+    private static List<ResourceLocation> mergedVariants(MinecraftServer server, LootTrackingSettings settings,
             Map<ResourceLocation, TableDefinition> current, Map<ResourceLocation, TableDefinition> next) {
-        LootSignaturePolicy exclusions = LootSignaturePolicy.resolve(settings.signatureExclusions());
+        LootSignaturePolicy exclusions = LootSignaturePolicy.load(server.getResourceManager(), settings.signatureExclusions());
         return next.keySet().stream()
                 .filter(id -> ArchaeologyJournalServerCatalog.hasMergedVariants(
                         current.get(id), next.get(id), exclusions))

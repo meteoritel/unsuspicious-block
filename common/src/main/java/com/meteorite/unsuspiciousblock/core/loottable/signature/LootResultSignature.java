@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.signature;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
@@ -40,8 +42,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
     /** 使用目录签名策略和当前注册表编码物品身份。 */
     public static LootResultSignature componentExact(ItemStack stack, LootSignaturePolicy exclusions,
                                                       DynamicOps<JsonElement> ops) {
-        ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        return ofIdentity(itemId, exclusions.identityPatch(itemId, stack.getComponentsPatch()), ops);
+        return exclusions.identify(stack, ops);
     }
 
     static LootResultSignature ofIdentity(ResourceLocation itemId, DataComponentPatch identity, DynamicOps<JsonElement> ops) {
@@ -170,7 +171,21 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
     @Nullable
     private static String encodeComponentPatch(DataComponentPatch patch, DynamicOps<JsonElement> ops) {
         return DataComponentPatch.CODEC.encodeStart(ops, patch).result()
-                .map(JsonElement::toString).orElse(null);
+                .map(LootResultSignature::orderedComponentValue).map(JsonElement::toString).orElse(null);
+    }
+
+    private static JsonElement orderedComponentValue(JsonElement value) {
+        if (value instanceof JsonObject object) {
+            var ordered = new JsonObject();
+            object.keySet().stream().sorted().forEach(key -> ordered.add(key, orderedComponentValue(object.get(key))));
+            return ordered;
+        }
+        if (value instanceof JsonArray array) {
+            var ordered = new JsonArray(array.size());
+            for (var element : array) ordered.add(orderedComponentValue(element));
+            return ordered;
+        }
+        return value;
     }
 
     /** 使用当前注册表解析持久化组件补丁。 */

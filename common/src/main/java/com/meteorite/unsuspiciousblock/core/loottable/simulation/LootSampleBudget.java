@@ -112,6 +112,13 @@ final class LootSampleBudget {
         for (var function : functions) {
             LootProgramSampler.requireKnown(function.gate());
             if (function.gate().chance() == 0) continue;
+            var group = function.group();
+            if (group != null) {
+                var nested = functions(new Shape(0, 1, count), group.steps());
+                count = Math.max(count, nested.count());
+                perStack = bounded(perStack + nested.work() + 1);
+                continue;
+            }
             if (function.uncertainty() != null) throw new LootProgramSampler.Unavailable("opaque_function");
             int next = function.gate().chance() == 1 && function.stackOutcomes() == null ? 0 : count;
             for (var outcome : function.outcomes()) next = Math.max(next, outcome.count().upperBound(count));

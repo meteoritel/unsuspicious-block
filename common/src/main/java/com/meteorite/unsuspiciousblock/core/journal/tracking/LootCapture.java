@@ -7,7 +7,6 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.event.LootTrackingE
 import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -132,7 +131,7 @@ public final class LootCapture {
                     && (active.root() || ArchaeologyJournalServerCatalog.tracked(active.context().currentTableId()))) {
                 for (ItemStack stack : stacks) {
                     if (stack.isEmpty()) continue;
-                    LootResultSignature signature = resolveSignature(active, stack);
+                    LootResultSignature signature = ArchaeologyLootRuntimeTracker.identify(stack);
                     counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
                 }
             }
@@ -149,18 +148,6 @@ public final class LootCapture {
             else active.session().capture(active.context(), counts);
         }
 
-        private static LootResultSignature resolveSignature(ActiveCapture capture, ItemStack stack) {
-            if (!capture.root()) {
-                LootResultSignature local = ArchaeologyLootRuntimeTracker.resolveSignature(
-                        capture.context().currentTableId(), stack);
-                if (local != null) return local;
-            }
-            for (ResourceLocation table : capture.session().discoveredTableIds()) {
-                LootResultSignature signature = ArchaeologyLootRuntimeTracker.resolveSignature(table, stack);
-                if (signature != null) return signature;
-            }
-            return LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(stack.getItem()));
-        }
 
         private void requireOpen() {
             if (closed || completed) throw new IllegalStateException("Loot capture has already ended");

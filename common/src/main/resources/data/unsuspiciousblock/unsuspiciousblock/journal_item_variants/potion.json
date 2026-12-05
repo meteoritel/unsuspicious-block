@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "item": "minecraft:potion",
+  "components": ["minecraft:potion_contents"]
+}

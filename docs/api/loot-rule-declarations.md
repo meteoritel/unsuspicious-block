@@ -149,9 +149,21 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 | `conditions` | 可选的原版 `minecraft:location_check` 列表。记录的条件随获取路径显示。 |
 | `counts_for_completion` | 默认 `false`。已知候选仍可显示、搜索和追踪。为经确认的常规产物显式启用时，该路径计入完成度。 |
 
-## 合并物品签名
+## 物品变体声明
 
-将物品 ID 或物品标签添加到原版物品标签 `#unsuspiciousblock:journal_item_identity`，资源路径为 `data/unsuspiciousblock/tags/item/journal_item_identity.json`。考古笔记把选中物品的随机品质、附魔等签名合并为同一收集条目，保留获取路径及真实产物组件。该条目的概率是本次掉落中任一变体至少出现一次的机会。内置标签可选引用 `#relics:relic`。标签用于选择收集身份，表的候选来源仍由生效规则及候选声明确定。 [物品标签](../../common/src/main/resources/data/unsuspiciousblock/tags/item/journal_item_identity.json)
+考古笔记默认把同一物品 ID 的产物合并为一张卡。出现概率按一次抽取的最终列表至少包含一份该物品计算。各路径的数量、生成效果与来源继续显示在获取说明里。
+
+Fabric 和 NeoForge 从 `data/<namespace>/unsuspiciousblock/journal_item_variants/<path>.json` 读取逐物品声明。声明列出用于区分可收集变体的组件。优先级高的数据包按物品 ID 覆盖整条声明。同一优先级的数据包内有互相竞争的有效文件时，服务器日志列出冲突，目标使用默认物品 ID 合并。
+
+```json
+{
+  "schema_version": 1,
+  "item": "example:relic",
+  "components": ["example:engraving"]
+}
+```
+
+`item` 是服务端已注册的物品 ID，`components` 由该端注册且支持持久化的组件 ID 组成。选择玩家可以辨认且值稳定的组件。空数组让同一物品回到按 ID 合并。服务器配置的组件排除项与 `#unsuspiciousblock:journal_item_identity` 仍可收窄声明结果。名称未变化的变体可以在预览栈的提示中查看组件提供的说明。 [内置药水声明](../../common/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/journal_item_variants/potion.json) · [物品标签](../../common/src/main/resources/data/unsuspiciousblock/tags/item/journal_item_identity.json)
 
 ## 表的自然生成环境
 
