@@ -456,9 +456,8 @@ public final class ScenarioSession {
             descriptionRequest = null;
         }
         if (hosts.contains(visibleTable)) {
-            descriptor = null;
-            cancelAssist();
-            projectionChanged(visibleTable);
+            // 已提交输入依赖签发描述，刷新期间一起退役，再按原地址恢复选择。
+            setVisibleRef(null);
         }
         updateVisibleTable();
     }
