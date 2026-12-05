@@ -205,6 +205,10 @@ final class NeoForgeLootRuleDeclarations {
                 if (binding.completesTrigger() && ambiguous(candidates, selector, tables, ops, rule.partition(), originals))
                     throw new IllegalArgumentException("The inline condition matches multiple intersecting unresolved branches");
                 var requirement = binding.equipment();
+                if (requirement != null && BuiltInRegistries.ITEM.getOptional(requirement.item())
+                        .map(ItemStack::new).filter(stack -> !stack.isEmpty()).isEmpty()) {
+                    throw new IllegalArgumentException("Unknown equipment item: " + requirement.item());
+                }
                 var equipment = requirement;
                 if (requirement != null && candidates.stream().filter(candidate -> tables.stream()
                         .anyMatch(table -> inScope(selector, table) && inScope(candidate, table)))
@@ -909,9 +913,6 @@ final class NeoForgeLootRuleDeclarations {
         var raw = binding.getAsJsonObject("necessary_equipped_item");
         if (raw.size() != 3) throw new IllegalArgumentException("Invalid required equipment fields");
         var item = ResourceLocation.parse(string(raw, "item"));
-        if (BuiltInRegistries.ITEM.getOptional(item).map(ItemStack::new).filter(stack -> !stack.isEmpty()).isEmpty()) {
-            throw new IllegalArgumentException("Unknown equipment item: " + item);
-        }
         String provider = string(raw, "provider");
         if (!provider.equals(EquipmentRequirement.CURIOS)) throw new IllegalArgumentException("Unknown equipment provider");
         var role = switch (string(raw, "player")) {
