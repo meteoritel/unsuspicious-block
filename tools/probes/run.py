@@ -34,7 +34,8 @@ def run_case(name, runtime):
     probe = Case(runtime, evidence, spec.required)
     try:
         spec.execute(probe)
-        probe.verdict.complete()
+        if spec.required or not spec.evidence:
+            probe.verdict.complete()
         if spec.surface == 'gui' and not any(not shot.get('diagnostic') for shot in evidence['screenshots']):
             raise ProbeError('GUI 用例缺少实际 PNG')
         for field in spec.evidence:

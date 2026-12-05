@@ -1,4 +1,4 @@
-// 复合 Debug 战利品表与真实 UI 渲染巡检探针（严禁自问自答式调用格式化器自测）。
+// 读取复合 Debug 战利品表与活动界面的实际状态。
 
 Probe.lootUiProbMeta = function(prob) {
     if (prob === null || prob === undefined) return {kind: 'NONE'};
@@ -50,6 +50,8 @@ Probe.lootUiStackSignature = function(stack) {
         id: id,
         name: customName,
         potion: potion,
+        customModelData: stack.has(Components.CUSTOM_MODEL_DATA)
+            ? Number(stack.get(Components.CUSTOM_MODEL_DATA).value()) : null,
         enchants: enchants,
         smeltedOrInstrument: stack.has(Components.INSTRUMENT) || stack.has(Components.SUSPICIOUS_STEW_EFFECTS) || stack.has(Components.CONTAINER)
     };
@@ -215,20 +217,28 @@ Probe.lootUiSampleBatch = function(tableId, options, seeds) {
     var params = builder.create(paramSet);
     var byItem = {};
     var byCustomName = {};
-    var totalStacks = 0;
     var self = this;
     seeds.forEach(function(seed) {
+        var counts = {};
         loot.getRandomItems(params, seed).forEach(function(stack) {
             if (stack.isEmpty()) return;
             var cnt = Number(stack.getCount());
             var info = self.lootUiStackSignature(stack);
-            totalStacks++;
-            if (!byItem[info.id]) byItem[info.id] = {drops: 0, count: 0};
+            if (!byItem[info.id]) byItem[info.id] = {draws: 0, drops: 0, count: 0, quantities: {}, variants: {}};
             byItem[info.id].drops += 1;
             byItem[info.id].count += cnt;
+            var variant = JSON.stringify(info);
+            byItem[info.id].variants[variant] = (byItem[info.id].variants[variant] || 0) + cnt;
+            counts[info.id] = (counts[info.id] || 0) + cnt;
             if (info.name) {
                 byCustomName[info.name] = (byCustomName[info.name] || 0) + cnt;
             }
+        });
+        Object.keys(counts).forEach(function(id) {
+            var item = byItem[id];
+            var quantity = counts[id];
+            item.draws++;
+            item.quantities[quantity] = (item.quantities[quantity] || 0) + 1;
         });
     });
     return {
@@ -295,6 +305,21 @@ Probe.lootUiSwitchLanguage = function(langCode) {
     client.options.save();
     this.lootUiLangFuture = client.reloadResourcePacks();
     return true;
+};
+
+Probe.lootUiChestStacks = function() {
+    var menu = this.client().player.containerMenu;
+    var stacks = [];
+    for (var i = 0; i < 27 && i < menu.slots.size(); i++) {
+        var stack = menu.getSlot(i).getItem();
+        if (!stack.isEmpty()) {
+            var info = this.lootUiStackSignature(stack);
+            info.slot = i;
+            info.count = Number(stack.getCount());
+            stacks.push(info);
+        }
+    }
+    return stacks;
 };
 
 Probe.lootUiQuickTakeOpenChest = function() {

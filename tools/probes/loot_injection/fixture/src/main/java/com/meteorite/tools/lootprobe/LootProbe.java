@@ -1,6 +1,10 @@
 package com.meteorite.tools.lootprobe;
 
+import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.loot.LootPool;
@@ -24,6 +28,13 @@ public final class LootProbe {
     static final String ID = "usb_loot_probe";
 
     public LootProbe(IEventBus bus) {
+        var components = DeferredRegister.create(Registries.DATA_COMPONENT_TYPE, ID);
+        components.register("field_mark", () -> DataComponentType.<String>builder()
+                .persistent(Codec.STRING)
+                .networkSynchronized(ByteBufCodecs.STRING_UTF8)
+                .build());
+        components.register(bus);
+
         var modifiers = DeferredRegister.<MapCodec<? extends IGlobalLootModifier>>create(
                 NeoForgeRegistries.Keys.GLOBAL_LOOT_MODIFIER_SERIALIZERS, ID);
         modifiers.register("roll", () -> RenamedDraw.CODEC);

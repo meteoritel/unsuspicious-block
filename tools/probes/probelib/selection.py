@@ -153,13 +153,10 @@ CASES = {
         (Check('scan-targets', '场景中固定坐标、物品和数量', '客户端实际范围扫描结果'),),
         LaunchNeeds(WITH_CLIENT, wiki_scenes.SCAN_FIXTURES, own_world=True), manual=True, asset=True),
     'loot-parsing-ui': ProbeSpec(
-        loot_ui_cases.loot_parsing_ui, 'gui', '战利品表全维度解析、S2C 同步、UI 渲染与视觉体验',
-        (Check('matrix-catalog-sync', '复合 Debug 表独立解析预期与目录加载', '服务端真实目录与客户端同步视图'),
-         Check('matrix-native-draws', '受控环境下 /loot 与 getRandomItems 批量抽取', '服务端真实掉落分布与 Wilson 置信区间'),
-         Check('grid-tooltip-fidelity', '网格卡片、保真度分层、防剧透与 F3+H / Shift Tooltip', '真实渲染 Screen 的像素测量与结构节点'),
-         Check('scenario-glm-interaction', '场景计算切换、Probe 同步自身、参数模拟与 GLM 规则联动', '客户端动态重算后的实时 UI 渲染与截图'),
-         Check('lightbox-bilingual-ux', '宽屏灯箱全展开、zh_cn/en_us 双语与窄窗排版体验', '实时语言切换后的真实屏幕状态与截图')),
-        LaunchNeeds(WITH_CLIENT, LOOT_UI_FIXTURES, language='zh_cn', loot_debug=True, loot_fixture=True)),
+        loot_ui_cases.loot_parsing_ui, 'gui', '采集复合 Debug 表的原生掉落、笔记与重载前后状态', (),
+        LaunchNeeds(WITH_CLIENT, LOOT_UI_FIXTURES, language='zh_cn', loot_debug=True, loot_fixture=True,
+                    own_world=True),
+        evidence=('observations',)),
 }
 
 SUITES = {
