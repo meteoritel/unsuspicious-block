@@ -25,13 +25,13 @@
       "itemKinds": {
         "minecraft:bread": "Exact",
         "minecraft:redstone": "Exact",
-        "minecraft:copper_ingot": "Sampled",
+        "minecraft:copper_ingot": "Exact",
         "minecraft:amethyst_shard": "Unknown"
       },
       "groupKinds": {
         "usb_probe_a": "Exact",
         "usb_probe_b": "Exact",
-        "usb_probe_c": "Sampled",
+        "usb_probe_c": "Exact",
         "usb_probe_d": "Unknown"
       },
       "reload": [
@@ -53,7 +53,7 @@
         "minecraft:bread": "Exact",
         "minecraft:carrot": "Exact",
         "minecraft:redstone": "Exact",
-        "minecraft:copper_ingot": "Sampled",
+        "minecraft:copper_ingot": "Exact",
         "minecraft:amethyst_shard": "Unknown"
       }
     }

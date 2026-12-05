@@ -17,11 +17,14 @@
       ]
     },
     "usb_loot_probe:archaeology/resilience_bounded": {
-      "items": {
-        "minecraft:stone": [
-          0.16249999403953552,
-          0.5125000178813934
-        ]
+      "evidence": {
+        "minecraft:stone": {
+          "kind": "Baseline",
+          "lower": 0.25,
+          "upper": 0.25,
+          "reason": "UNSUPPORTED_EXECUTION",
+          "excludedRules": ["usb_loot_probe:resilience_bounded"]
+        }
       },
       "possibleUnlisted": true,
       "notices": [
@@ -73,15 +76,15 @@
       "rules": [
         {"id": "usb_loot_probe:resilience_clear", "operation": "REPLACE"}
       ],
+      "items": {
+        "minecraft:apple": [0.0, 0.25]
+      },
       "evidence": {
         "minecraft:apple": {
-          "kind": "Baseline",
-          "lower": 0.25,
-          "upper": 0.25,
-          "reason": "WORLD_FACT",
-          "excludedRules": ["usb_loot_probe:resilience_clear"]
+          "kind": "Interval",
+          "reason": "ENVIRONMENT_RANGE"
         },
-        "minecraft:diamond": {"kind": "Unknown", "reason": "WORLD_FACT"}
+        "minecraft:diamond": {"kind": "Unknown", "reason": "ENVIRONMENT_RANGE"}
       }
     }
   },
@@ -92,7 +95,7 @@
     "usb_loot_probe:archaeology/resilience_piece": {
       "search": "resilience_piece",
       "gridSources": {
-        "usb_loot_probe": {"slot": 0, "opens": true}
+        "usb_loot_probe": {"slot": -1, "opens": false}
       }
     }
   }

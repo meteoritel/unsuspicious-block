@@ -77,6 +77,8 @@ def swap_parent_modifiers(pack):
 def install(world: Path):
     pack = world / 'datapacks' / 'loot-observation'
     write_json(pack / 'pack.mcmeta', {'pack': {'pack_format': 48, 'description': 'Loot observation fixtures'}})
+    write_json(pack / 'data' / NAMESPACE / 'unsuspiciousblock' / 'journal_item_variants' / 'observation_sword.json',
+               {'schema_version': 1, 'item': VARIANT_ITEM, 'components': ['minecraft:custom_name']})
     write_json(table_file(pack, PARENT), {'type': 'minecraft:chest', 'pools': [
         pool(call(CHILD), conditions=[chance(0.625)]),
         pool(call(CHILD, functions=[count(0)]), conditions=[chance(0.375)]),
