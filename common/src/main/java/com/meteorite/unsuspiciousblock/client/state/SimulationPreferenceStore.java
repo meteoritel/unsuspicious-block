@@ -36,11 +36,21 @@ public final class SimulationPreferenceStore {
         public Selection(SimulationInput input) {
             this(input.enabledConditions(), input.disabledMods(), input.params(), input.environment());
         }
+
+        /** 保留场景的原始选择，包括关闭来源的条件。 */
+        public SimulationInput input() {
+            return new SimulationInput(conditions, disabledMods, params, environment);
+        }
     }
 
     /** 读取指定地址保存的选择。 */
     public static @Nullable Selection get(LootInvocationAddress address) {
         return parseSelection(JournalUiPreferencesStore.getSimulationPreference(addressKey(address)), false);
+    }
+
+    /** 旧表级偏好的缺省环境依赖服务端签发说明。 */
+    public static boolean hasLegacy(ResourceLocation table) {
+        return JournalUiPreferencesStore.getSimulationPreference(table.toString()) != null;
     }
 
     /** 旧表级数据只由默认入口消费一次。 */

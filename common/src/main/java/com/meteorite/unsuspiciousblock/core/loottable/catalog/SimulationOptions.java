@@ -12,6 +12,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -107,5 +108,47 @@ public record SimulationOptions(long generation,
         return controls.resolve(enabled, disabledMods, params)
                 .filter(input -> !worldConflict(input.enabledConditions(), input.disabledMods(), environment))
                 .map(input -> new SimulationInput(input.enabledConditions(), input.disabledMods(), params, environment));
+    }
+
+    /** 恢复的原始选择保留停用条件，执行输入只包含当代生效的选项。 */
+    public record RestoredSelection(SimulationInput selection, SimulationInput input) {}
+
+    /** 按当代签发域恢复偏好。失效的选择先修复，仍无法执行时回到默认场景。 */
+    public @Nullable RestoredSelection restore(@Nullable SimulationInput preferred) {
+        if (tools.isEmpty()) return null;
+        if (preferred != null) {
+            var input = resolve(preferred.enabledConditions(), preferred.disabledMods(), preferred.params(), preferred.environment());
+            if (input.isPresent()) return new RestoredSelection(preferred, input.get());
+
+            var repaired = repair(preferred);
+            input = resolve(repaired.enabledConditions(), repaired.disabledMods(), repaired.params(), repaired.environment());
+            if (input.isPresent()) return new RestoredSelection(repaired, input.get());
+        }
+        var fallback = new SimulationInput(List.of(), List.of(), ScenarioParams.baseline(tools.getFirst().id()),
+                naturalEnvironment() ? Environment.NATURAL : Environment.ALL);
+        return resolve(fallback.enabledConditions(), fallback.disabledMods(), fallback.params(), fallback.environment())
+                .map(input -> new RestoredSelection(fallback, input)).orElse(null);
+    }
+
+    private SimulationInput repair(SimulationInput preferred) {
+        var mods = preferred.disabledMods().stream().filter(controls.mods()::containsKey).toList();
+        var environment = preferred.environment() == Environment.NATURAL && !naturalEnvironment()
+                ? Environment.ALL : preferred.environment();
+        var conditions = new LinkedHashSet<String>();
+        for (ConditionOption option : conditions()) {
+            if (!preferred.enabledConditions().contains(option.id())
+                    || conditions.contains(ConditionOption.oppositeId(option.id()))) continue;
+            conditions.add(option.id());
+            if (worldConflict(conditions, mods, environment)) conditions.remove(option.id());
+        }
+        var params = preferred.params();
+        if (tools.stream().noneMatch(tool -> tool.id().equals(preferred.params().toolId()))) {
+            params = new ScenarioParams(params.luck(), tools.getFirst().id(), Map.of());
+        } else {
+            var levels = new LinkedHashMap<>(params.toolEnchantments());
+            levels.entrySet().removeIf(entry -> entry.getValue() > enchantments.getOrDefault(entry.getKey(), -1));
+            params = new ScenarioParams(params.luck(), params.toolId(), levels);
+        }
+        return new SimulationInput(List.copyOf(conditions), mods, params, environment);
     }
 }

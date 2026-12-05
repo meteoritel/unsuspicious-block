@@ -49,6 +49,7 @@ import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -404,6 +405,26 @@ public final class ArchaeologyJournalServerCatalog {
                 : current.describe(ref, id -> canReadProbability(player, id));
     }
 
+    /** 在同一服务端调用中签发说明、恢复场景并读取或受理测量。 */
+    public static @Nullable InvocationOpening openInvocation(ServerPlayer player, SimulationTicket ticket,
+                                                             @Nullable SimulationInput preferred) {
+        var generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(player.server)) return null;
+        Predicate<ResourceLocation> visible = id -> canReadProbability(player, id);
+        var bound = generation.resolve(ticket.ref(), visible);
+        if (bound == null) return null;
+        var descriptor = generation.describe(bound, visible);
+        var restored = Objects.requireNonNull(descriptor.options()).restore(preferred);
+        if (restored == null) return new InvocationOpening(descriptor, null);
+        var input = restored.input();
+        var result = capturedInputsChanged() ? new OnDemandResult(OnDemandOutcome.STALE_HASH, input)
+                : requestMeasurement(player, generation, bound, input, ticket);
+        return new InvocationOpening(descriptor, result);
+    }
+
+    /** 同份签发说明和对应的测量受理结果。 */
+    public record InvocationOpening(Descriptor descriptor, @Nullable OnDemandResult result) {}
+
     /** 查找实际调用的场景约束以及构建计划所需的数据。 */
     public static CatalogGeneration.@Nullable BoundInvocation simulationContext(ServerPlayer player, LootInvocationRef ref) {
         return resolveInvocation(currentGeneration(), player, ref);
@@ -610,8 +631,13 @@ public final class ArchaeologyJournalServerCatalog {
         if (bound == null) return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
         var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
         if (resolved.isEmpty()) return new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null);
-        var input = resolved.get();
-        var reading = generation.measurement(ref.address(), input);
+        return requestMeasurement(player, generation, bound, resolved.get(), ticket);
+    }
+
+    private static OnDemandResult requestMeasurement(ServerPlayer player, CatalogGeneration generation,
+                                                     CatalogGeneration.BoundInvocation bound,
+                                                     SimulationInput input, SimulationTicket ticket) {
+        var reading = generation.measurement(bound.ref().address(), input);
         if (reading != null) {
             return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input,
                     scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
@@ -683,14 +709,6 @@ public final class ArchaeologyJournalServerCatalog {
      * 完整且归属于一份签发输入的展示结果。
      */
     public record ScenarioResult(LootInvocationRef ref, String inputKey, CatalogTableDto table) {
-    }
-
-    /** 从共享测量取出当前玩家获准读取的同一调用及子观测。 */
-    public static @Nullable ScenarioResult visibleResult(ServerPlayer player, ScenarioResult result) {
-        var descriptor = describe(player, result.ref());
-        if (descriptor == null) return null;
-        var measured = result.table().visibleCalls(descriptor);
-        return new ScenarioResult(result.ref(), result.inputKey(), measured);
     }
 
     /**

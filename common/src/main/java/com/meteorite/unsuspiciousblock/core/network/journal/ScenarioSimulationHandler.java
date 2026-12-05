@@ -2,7 +2,10 @@ package com.meteorite.unsuspiciousblock.core.network.journal;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.OnDemandResult;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioCachePayload;
@@ -13,6 +16,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCach
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload.CacheOutcome;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.server.level.ServerPlayer;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
 import java.util.Objects;
@@ -28,10 +32,34 @@ public final class ScenarioSimulationHandler {
     private ScenarioSimulationHandler() {
     }
 
-    /** 读取仅对当前玩家可用的当代调用说明。 */
+    /** 先下发签发说明，再用同一票据交付首开测量。 */
     public static void handleInvocation(ServerPlayer player, RequestLootInvocationPayload payload) {
-        Services.NETWORK.sendToPlayer(player, new SyncLootInvocationPayload(payload.requestId(), payload.ref(),
-                ArchaeologyJournalServerCatalog.describe(player, payload.ref())));
+        var initial = payload.initialScenario();
+        if (initial == null) {
+            replyInvocation(player, payload, ArchaeologyJournalServerCatalog.describe(player, payload.ref()), null);
+            return;
+        }
+        SimulationInput preferred;
+        try {
+            preferred = initial.preference() == null ? null : initial.preference().input();
+        } catch (IllegalArgumentException exception) {
+            replyInvocation(player, payload, ArchaeologyJournalServerCatalog.describe(player, payload.ref()), null);
+            return;
+        }
+        var ticket = new SimulationTicket(payload.requestId(), payload.ref());
+        var opening = ArchaeologyJournalServerCatalog.openInvocation(player, ticket, preferred);
+        if (opening == null) {
+            replyInvocation(player, payload, null, null);
+            return;
+        }
+        var result = opening.result();
+        replyInvocation(player, payload, opening.descriptor(), result == null ? null : Objects.requireNonNull(result.input()).key());
+        if (result != null) deliverRequestResult(player, ticket, result, opening.descriptor());
+    }
+
+    private static void replyInvocation(ServerPlayer player, RequestLootInvocationPayload payload,
+                                        @Nullable Descriptor descriptor, @Nullable String inputKey) {
+        Services.NETWORK.sendToPlayer(player, new SyncLootInvocationPayload(payload.requestId(), payload.ref(), descriptor, inputKey));
     }
 
     /**
@@ -73,8 +101,9 @@ public final class ScenarioSimulationHandler {
      */
     public static void handleRequest(ServerPlayer player, RequestScenarioSimulationPayload payload) {
         var request = payload.selection();
+        var ticket = new SimulationTicket(payload.requestId(), request.ref());
         if (request.ref().generation() != ArchaeologyJournalServerCatalog.currentGenerationId()) {
-            reject(player, payload, "", ScenarioRequestRejectedPayload.Reason.STALE_HASH);
+            reject(player, ticket, "", ScenarioRequestRejectedPayload.Reason.STALE_HASH);
             return;
         }
 
@@ -85,39 +114,43 @@ public final class ScenarioSimulationHandler {
         } catch (IllegalArgumentException exception) {
             Constants.LOG.debug(Constants.LOG_TAG + "Rejected invalid loot simulation parameters for {}: {}",
                     player.getGameProfile().getName(), exception.getMessage());
-            reject(player, payload, "", ScenarioRequestRejectedPayload.Reason.REJECTED_INPUT);
+            reject(player, ticket, "", ScenarioRequestRejectedPayload.Reason.REJECTED_INPUT);
             return;
         }
 
         ArchaeologyJournalServerCatalog.OnDemandResult result =
                 ArchaeologyJournalServerCatalog.requestSimulation(player, request.ref(), request.enabledConditions(), request.disabledMods(), params, request.environment(),
-                        new SimulationTicket(payload.requestId(), request.ref()));
+                        ticket);
+        deliverRequestResult(player, ticket, result, null);
+    }
+
+    private static void deliverRequestResult(ServerPlayer player, SimulationTicket ticket, OnDemandResult result,
+                                             @Nullable Descriptor descriptor) {
         String inputKey = result.input() == null ? "" : result.input().key();
         switch (result.outcome()) {
             case QUEUED -> {
             }
             case CACHE_HIT -> CatalogSimulationDelivery.deliverSimulation(
-                    player, Objects.requireNonNull(result.scenario()), payload.requestId());
-            case UNKNOWN_TABLE -> reject(player, payload, inputKey,
+                    player, Objects.requireNonNull(result.scenario()), ticket.requestId(), descriptor);
+            case UNKNOWN_TABLE -> reject(player, ticket, inputKey,
                     ScenarioRequestRejectedPayload.Reason.UNKNOWN_TABLE);
-            case STALE_HASH -> reject(player, payload, inputKey,
+            case STALE_HASH -> reject(player, ticket, inputKey,
                     ScenarioRequestRejectedPayload.Reason.STALE_HASH);
-            case REJECTED_INPUT -> reject(player, payload, inputKey,
+            case REJECTED_INPUT -> reject(player, ticket, inputKey,
                     ScenarioRequestRejectedPayload.Reason.REJECTED_INPUT);
-            case REJECTED_QUEUE_FULL -> reject(player, payload, inputKey,
+            case REJECTED_QUEUE_FULL -> reject(player, ticket, inputKey,
                     ScenarioRequestRejectedPayload.Reason.QUEUE_FULL);
-            case PLAYER_LIMIT -> reject(player, payload, inputKey,
+            case PLAYER_LIMIT -> reject(player, ticket, inputKey,
                     ScenarioRequestRejectedPayload.Reason.PLAYER_LIMIT);
-            case SIMULATION_FAILED -> reject(player, payload, inputKey,
+            case SIMULATION_FAILED -> reject(player, ticket, inputKey,
                     ScenarioRequestRejectedPayload.Reason.SIMULATION_FAILED);
         }
     }
 
-    private static void reject(ServerPlayer player, RequestScenarioSimulationPayload payload,
+    private static void reject(ServerPlayer player, SimulationTicket ticket,
                                String inputKey, ScenarioRequestRejectedPayload.Reason reason) {
-        var request = payload.selection();
         Services.NETWORK.sendToPlayer(player, new ScenarioRequestRejectedPayload(
-                payload.requestId(), request.ref(), inputKey,
+                ticket.requestId(), ticket.ref(), inputKey,
                 ArchaeologyJournalServerCatalog.currentGenerationId(), reason));
     }
 }

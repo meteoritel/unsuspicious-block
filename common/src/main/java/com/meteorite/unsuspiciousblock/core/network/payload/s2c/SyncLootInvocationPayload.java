@@ -14,11 +14,11 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 
-/** 返回单个签发调用的场景选项和可见子调用。 */
+/** 返回调用说明及已受理的场景输入键，测量沿同一票据交付。 */
 public record SyncLootInvocationPayload(long requestId, LootInvocationRef ref,
-                                        @Nullable Descriptor descriptor) implements CustomPacketPayload {
+                                        @Nullable Descriptor descriptor, @Nullable String inputKey) implements CustomPacketPayload {
     public static final Type<SyncLootInvocationPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_loot_invocation"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_loot_invocation_v2"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SyncLootInvocationPayload> STREAM_CODEC =
             StreamCodec.of(SyncLootInvocationPayload::write, SyncLootInvocationPayload::read);
 
@@ -42,12 +42,14 @@ public record SyncLootInvocationPayload(long requestId, LootInvocationRef ref,
             buffer.writeVarInt(group.calls().size());
             group.calls().forEach(ref -> LootInvocationCodec.REFERENCE.encode(buffer, ref));
         }
+        buffer.writeBoolean(payload.inputKey() != null);
+        if (payload.inputKey() != null) buffer.writeUtf(payload.inputKey());
     }
 
     private static SyncLootInvocationPayload read(RegistryFriendlyByteBuf buffer) {
         long requestId = buffer.readVarLong();
         var ref = LootInvocationCodec.REFERENCE.decode(buffer);
-        if (!buffer.readBoolean()) return new SyncLootInvocationPayload(requestId, ref, null);
+        if (!buffer.readBoolean()) return new SyncLootInvocationPayload(requestId, ref, null, null);
         var options = CatalogStreamCodec.readOptions(buffer);
         var branches = CatalogStreamCodec.readBranches(buffer);
         var entries = CatalogStreamCodec.readInvocations(buffer);
@@ -61,6 +63,7 @@ public record SyncLootInvocationPayload(long requestId, LootInvocationRef ref,
             for (int j = 0; j < callCount; j++) calls.add(LootInvocationCodec.REFERENCE.decode(buffer));
             children.add(new ChildGroup(table, calls));
         }
-        return new SyncLootInvocationPayload(requestId, ref, new Descriptor(ref, options, branches, children, entries));
+        String inputKey = buffer.readBoolean() ? buffer.readUtf() : null;
+        return new SyncLootInvocationPayload(requestId, ref, new Descriptor(ref, options, branches, children, entries), inputKey);
     }
 }

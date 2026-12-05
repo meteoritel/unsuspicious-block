@@ -170,7 +170,11 @@ public final class CatalogGeneration {
     /** 读取经过当代令牌和可见性校验的场景描述。 */
     public @Nullable Descriptor describe(LootInvocationRef ref, Predicate<ResourceLocation> visible) {
         BoundInvocation bound = resolve(ref, visible);
-        if (bound == null) return null;
+        return bound == null ? null : describe(bound, visible);
+    }
+
+    Descriptor describe(BoundInvocation bound, Predicate<ResourceLocation> visible) {
+        var ref = bound.ref();
         var children = invocations.children(ref.address(), visible);
         var targets = new LinkedHashSet<ResourceLocation>();
         children.forEach(child -> targets.add(child.tableId()));

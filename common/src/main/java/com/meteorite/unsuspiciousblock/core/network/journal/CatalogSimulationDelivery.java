@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.network.journal;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.ScenarioResult;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.SubmissionResult;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.ScenarioRequestRejectedPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
 
@@ -11,6 +12,7 @@ import java.util.Objects;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 同步与异步模拟结果共用的传输 adapter。
@@ -20,18 +22,23 @@ public final class CatalogSimulationDelivery {
     }
 
     public static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId) {
-        deliverResult(player, result, requestId, true);
+        deliverSimulation(player, result, requestId, null);
+    }
+
+    static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId, @Nullable Descriptor descriptor) {
+        deliverResult(player, result, requestId, true, descriptor);
     }
 
     public static void deliverCached(ServerPlayer player, ScenarioResult result, long requestId) {
-        deliverResult(player, result, requestId, false);
+        deliverResult(player, result, requestId, false, null);
     }
 
-    private static void deliverResult(ServerPlayer player, ScenarioResult result, long requestId, boolean simulation) {
-        var visible = ArchaeologyJournalServerCatalog.visibleResult(player, result);
+    private static void deliverResult(ServerPlayer player, ScenarioResult result, long requestId, boolean simulation,
+                                      @Nullable Descriptor descriptor) {
+        var visible = descriptor == null ? ArchaeologyJournalServerCatalog.describe(player, result.ref()) : descriptor;
         if (visible != null) {
             Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, simulation,
-                    visible.ref(), visible.inputKey(), visible.table()));
+                    result.ref(), result.inputKey(), result.table().visibleCalls(visible)));
         }
     }
 

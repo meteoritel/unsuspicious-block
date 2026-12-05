@@ -13,7 +13,7 @@ import org.jetbrains.annotations.Nullable;
 /** 请求一个已经公告的目录，或重新获取当前目录公告。 */
 public record RequestCatalogPayload(long ticket, @Nullable CatalogIdentity expected) implements CustomPacketPayload {
     public static final Type<RequestCatalogPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_catalog_v4"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_catalog_v5"));
     public static final StreamCodec<RegistryFriendlyByteBuf, RequestCatalogPayload> STREAM_CODEC =
             StreamCodec.of((buf, payload) -> {
                 buf.writeVarLong(payload.ticket());
