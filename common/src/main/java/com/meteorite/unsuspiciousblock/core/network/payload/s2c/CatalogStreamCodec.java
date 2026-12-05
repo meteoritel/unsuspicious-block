@@ -14,6 +14,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionSemantics
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo.StaticCount;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
@@ -432,6 +433,12 @@ final class CatalogStreamCodec {
         writeNullableUtf(buf, path.inlineSource());
         buf.writeBoolean(path.countsForCompletion());
         writeNullableUtf(buf, path.modifierSource());
+        var quantity = path.quantity();
+        buf.writeBoolean(quantity != null);
+        if (quantity != null) {
+            buf.writeVarInt(quantity.min());
+            buf.writeVarInt(quantity.max());
+        }
     }
 
     private static LootAcquisitionPath readPath(RegistryFriendlyByteBuf buf) {
@@ -442,7 +449,8 @@ final class CatalogStreamCodec {
         return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions,
                 inheritedConditions, buf.readEnum(UncertaintyLevel.class), buf.readBoolean(),
                 readLuckGate(buf), List.of(), readFunctionList(buf), buf.readNullable(FriendlyByteBuf::readUtf),
-                buf.readBoolean(), buf.readNullable(FriendlyByteBuf::readUtf));
+                buf.readBoolean(), buf.readNullable(FriendlyByteBuf::readUtf),
+                buf.readNullable(in -> new LootPathQuantity(in.readVarInt(), in.readVarInt())));
     }
 
     private static void writeNullableUtf(RegistryFriendlyByteBuf buf, @Nullable String value) {

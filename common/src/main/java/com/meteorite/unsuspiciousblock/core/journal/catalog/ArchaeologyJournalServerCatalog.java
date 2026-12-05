@@ -677,7 +677,7 @@ public final class ArchaeologyJournalServerCatalog {
     public static @Nullable ScenarioResult visibleResult(ServerPlayer player, ScenarioResult result) {
         var descriptor = describe(player, result.ref());
         if (descriptor == null) return null;
-        var measured = result.table().visibleCalls(descriptor.children());
+        var measured = result.table().visibleCalls(descriptor);
         return new ScenarioResult(result.ref(), result.inputKey(), measured);
     }
 

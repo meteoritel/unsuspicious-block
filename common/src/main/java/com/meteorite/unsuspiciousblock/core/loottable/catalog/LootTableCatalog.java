@@ -11,6 +11,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionEffectKind;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckSpec;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -109,7 +110,8 @@ public final class LootTableCatalog {
                                       boolean luckAffected,
                                       @Nullable LuckGate luckGate, List<LuckSpec> luckRequirements,
                                       List<LootFunctionInfo> functions, @Nullable String inlineSource,
-                                      boolean countsForCompletion, @Nullable String modifierSource) {
+                                      boolean countsForCompletion, @Nullable String modifierSource,
+                                      @Nullable LootPathQuantity quantity) {
         public LootAcquisitionPath {
             entryConditions = List.copyOf(entryConditions);
             inheritedConditions = List.copyOf(inheritedConditions);
@@ -122,7 +124,7 @@ public final class LootTableCatalog {
         public Identity identity() {
             return new Identity(sourceChildTable, sourceItemTag, inlineSource, modifierSource, countsForCompletion,
                     identities(entryConditions), identities(inheritedConditions), functionUncertainty,
-                    luckAffected, luckGate, luckRequirements, functions.stream().map(FunctionIdentity::of).toList());
+                    luckAffected, luckGate, luckRequirements, functions.stream().map(FunctionIdentity::of).toList(), quantity);
         }
 
         private static List<ConditionIdentity> identities(List<LootConditionInfo> conditions) {
@@ -134,7 +136,8 @@ public final class LootTableCatalog {
                                @Nullable String modifierSource,
                                boolean countsForCompletion, List<ConditionIdentity> entry, List<ConditionIdentity> inherited,
                                LootConditionHandler.UncertaintyLevel uncertainty, boolean luckAffected,
-                               @Nullable LuckGate gate, List<LuckSpec> luck, List<FunctionIdentity> functions) {}
+                               @Nullable LuckGate gate, List<LuckSpec> luck, List<FunctionIdentity> functions,
+                               @Nullable LootPathQuantity quantity) {}
 
         private record FunctionIdentity(ResourceLocation type, Component description, FunctionEffectKind effect,
                                         FunctionFidelity fidelity, List<ConditionIdentity> conditions,
@@ -156,7 +159,7 @@ public final class LootTableCatalog {
                                    boolean luckAffected, @Nullable LuckGate luckGate,
                                    List<LuckSpec> luckRequirements) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of(), null, true, null);
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, List.of(), null, true, null, null);
         }
 
         // 完整数值约束只在服务端保留；网络读模型不参与证明。
@@ -167,7 +170,7 @@ public final class LootTableCatalog {
                                    LootConditionHandler.UncertaintyLevel functionUncertainty,
                                    boolean luckAffected, @Nullable LuckGate luckGate) {
             this(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, List.of(), List.of(), null, true, null);
+                    functionUncertainty, luckAffected, luckGate, List.of(), List.of(), null, true, null, null);
         }
 
         /** 未经投影器分析的路径保守标记；仅在条目签名近似时使用该兜底。 */
@@ -199,30 +202,23 @@ public final class LootTableCatalog {
             return !this.entryConditions.isEmpty() || !this.inheritedConditions.isEmpty();
         }
 
-        /** 保留获取路径并附加内联来源。 */
-        public LootAcquisitionPath withInlineSource(@Nullable String source) {
-            return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, source, countsForCompletion,
-                    modifierSource);
+        /** 玩家从父入口读取这条路径时，可直接定位父表里的产物。 */
+        public LootAcquisitionPath atParent() {
+            return new LootAcquisitionPath(null, sourceItemTag, entryConditions, inheritedConditions,
+                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, inlineSource,
+                    countsForCompletion, modifierSource, quantity);
         }
 
         /** 绑定控制此路径的修改器命名空间，保留原有展示位置。 */
         public LootAcquisitionPath withModifierSource(@Nullable String source) {
             return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
                     functionUncertainty, luckAffected, luckGate, luckRequirements, functions, inlineSource,
-                    countsForCompletion, source);
+                    countsForCompletion, source, quantity);
         }
 
         /** 当前输入是否保留这条获取路径。 */
         public boolean active(Collection<String> disabledMods) {
             return modifierSource == null || !disabledMods.contains(modifierSource);
-        }
-
-        /** 为声明注入设置此获取路径的完成度资格。 */
-        public LootAcquisitionPath withCompletion(boolean counts) {
-            return new LootAcquisitionPath(sourceChildTable, sourceItemTag, entryConditions, inheritedConditions,
-                    functionUncertainty, luckAffected, luckGate, luckRequirements, functions, inlineSource, counts,
-                    modifierSource);
         }
 
         /** 该路径是否被静态证明在任何可表示的幸运下都拿不到。 */

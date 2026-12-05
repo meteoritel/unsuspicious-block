@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 展示分支与完整候选在同一派生过程中绑定，引用只在所属内容版本内有效。
@@ -39,6 +40,24 @@ public final class ScenarioBranchCatalog {
         public Plan {
             branches = List.copyOf(branches);
             candidates = Collections.unmodifiableMap(new LinkedHashMap<>(candidates));
+        }
+
+        /** 以可访问的子调用为准，父表获取路径与场景目标共用同一展示位置。 */
+        public List<ScenarioBranch> visibleBranches(Set<ResourceLocation> visibleChildren) {
+            var result = new ArrayList<ScenarioBranch>();
+            for (var branch : branches) {
+                if (!branch.kind().equals("table") || visibleChildren.contains(ResourceLocation.parse(branch.target()))) {
+                    result.add(branch);
+                    continue;
+                }
+                candidates.getOrDefault(branch.reference(), List.of()).stream()
+                        .map(Candidate::itemSignature).filter(signature -> !signature.isEmpty()).distinct()
+                        .map(signature -> new ScenarioBranch("item", signature, branch.conditions(),
+                                branch.requirements(), branch.luck(), branch.uncertain(), branch.injectionSource(),
+                                branch.injectionMode(), branch.reference(), false, branch.sourceKey()))
+                        .forEach(result::add);
+            }
+            return List.copyOf(result);
         }
     }
 

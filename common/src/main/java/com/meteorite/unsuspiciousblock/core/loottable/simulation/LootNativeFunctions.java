@@ -12,12 +12,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Sta
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramCompiler.UnsupportedRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootSmelting;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.Holder;
 import net.minecraft.world.item.component.CustomModelData;
-import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.RecipeType;
-import net.minecraft.world.item.crafting.SmeltingRecipe;
 import net.minecraft.world.level.storage.loot.ContainerComponentManipulators;
 import net.minecraft.world.level.storage.loot.functions.ModifyContainerContents;
 import net.minecraft.world.level.storage.loot.functions.SetCustomDataFunction;
@@ -130,7 +128,9 @@ final class LootNativeFunctions {
     private final LootTableSourceSnapshot sources;
     private final LootHost host;
     private final RegistryOps<Tag> observationOps;
-    private SmeltingOutputs smelting;
+    static final String SMELTING = "smelting";
+    static final String SMELTING_YIELD = "max_yield";
+    private LootSmelting.Matches smelting;
 
     LootNativeFunctions(ServerLevel level, SimulationProfile profile, LootTableSourceSnapshot sources, LootHost host) {
         this.level = level;
@@ -368,76 +368,38 @@ final class LootNativeFunctions {
     }
 
     private LootProgram.Function smelt(Gate gate) {
-        if (smelting == null) smelting = captureSmelting();
+        if (smelting == null) smelting = LootSmelting.capture(level);
         var captured = smelting;
-        if (captured.custom().isEmpty()) {
-            return transform(gate, stack -> {
-                var match = captured.outputs().get(stack.getItem());
-                return match == null || match.stack().isEmpty() ? stack : match.stack().copyWithCount(stack.getCount());
-            }).withInput(captured.input());
-        }
-        return LootProgram.Function.dynamic(gate, 1 + captured.custom().size(), stack -> {
-            if (stack.isEmpty()) return UNCHANGED;
-            var match = captured.outputs().get(stack.getItem());
-            List<LootProgram.Outcome> outcomes = new ArrayList<>();
-            for (var candidate : captured.custom()) {
-                if (match != null && candidate.position() > match.position()) break;
-                outcomes.add(smeltingOutcome(candidate.stack()));
+        if (captured.conditional().isEmpty()) {
+            var outputs = new CompoundTag();
+            int maxYield = 1;
+            for (var entry : captured.first().entrySet()) {
+                var result = entry.getValue().result();
+                Tag encoded = result.isEmpty() ? new CompoundTag() : encode(ItemStack.CODEC, result);
+                if (encoded != null) outputs.put(BuiltInRegistries.ITEM.getKey(entry.getKey()).toString(), encoded);
+                maxYield = Math.max(maxYield, LootSmelting.yieldPerInput(result));
             }
-            outcomes.add(match == null ? UNCHANGED.getFirst() : smeltingOutcome(match.stack()));
-            return outcomes;
+            var input = new CompoundTag();
+            input.putString("kind", SMELTING);
+            input.put("outputs", outputs);
+            input.putInt(SMELTING_YIELD, maxYield);
+            return transform(gate, stack -> {
+                var match = captured.first().get(stack.getItem());
+                return match == null ? stack : smeltStack(stack, match.result());
+            }).withInput(outputs.size() == captured.first().size() ? input : null);
+        }
+
+        return LootProgram.Function.dynamic(gate, 1 + captured.conditional().size(), stack -> {
+            if (stack.isEmpty()) return UNCHANGED;
+            return captured.results(stack.getItem()).stream().map(result ->
+                    new LootProgram.Outcome(1, input -> smeltStack(input, result))).toList();
         }).withUncertainty(UnknownReason.UNSUPPORTED_EXECUTION);
     }
 
-    private static LootProgram.Outcome smeltingOutcome(ItemStack result) {
-        return result.isEmpty() ? UNCHANGED.getFirst() : new LootProgram.Outcome(1,
-                stack -> result.copyWithCount(stack.getCount()));
+    private static ItemStack smeltStack(ItemStack input, ItemStack result) {
+        return input.isEmpty() || result.isEmpty() ? input
+                : result.copyWithCount(input.getCount() * LootSmelting.yieldPerInput(result));
     }
-
-    private SmeltingOutputs captureSmelting() {
-        Map<Item, SmeltingOutput> outputs = new LinkedHashMap<>();
-        List<SmeltingOutput> custom = new ArrayList<>();
-        var recipes = level.getRecipeManager().getAllRecipesFor(RecipeType.SMELTING);
-        for (int position = 0; position < recipes.size(); position++) {
-            var recipe = recipes.get(position).value();
-            var result = new SmeltingOutput(position, recipe.getResultItem(level.registryAccess()).copy());
-            if (recipe.getClass() != SmeltingRecipe.class) {
-                custom.add(result);
-                continue;
-            }
-            var ingredient = recipe.getIngredients().getFirst();
-            var rule = encode(Ingredient.CODEC, ingredient);
-            if (!plainIngredient(rule)) {
-                custom.add(result);
-                continue;
-            }
-            for (var input : ingredient.getItems()) outputs.putIfAbsent(input.getItem(), result);
-        }
-        var values = new CompoundTag();
-        outputs.forEach((item, output) -> {
-            var stack = output.stack();
-            Tag encoded = stack.isEmpty() ? new CompoundTag() : encode(ItemStack.CODEC, stack);
-            if (encoded != null) values.put(BuiltInRegistries.ITEM.getKey(item).toString(), encoded);
-        });
-        var input = new CompoundTag();
-        input.putString("kind", "smelting");
-        input.put("outputs", values);
-        return new SmeltingOutputs(Map.copyOf(outputs), List.copyOf(custom),
-                values.size() == outputs.size() ? input : null);
-    }
-
-    private static boolean plainIngredient(@Nullable Tag value) {
-        return switch (value) {
-            case CompoundTag tag -> tag.size() == 1 && (tag.contains("item", Tag.TAG_STRING) || tag.contains("tag", Tag.TAG_STRING));
-            case ListTag list -> list.stream().allMatch(LootNativeFunctions::plainIngredient);
-            case null, default -> false;
-        };
-    }
-
-    private record SmeltingOutput(int position, ItemStack stack) {}
-
-    private record SmeltingOutputs(Map<Item, SmeltingOutput> outputs, List<SmeltingOutput> custom,
-                                   @Nullable Tag input) {}
 
     private LootProgram.Function name(Gate gate, SetNameFunction function) {
         if (function.name.isEmpty()) return new LootProgram.Function(gate, UNCHANGED);

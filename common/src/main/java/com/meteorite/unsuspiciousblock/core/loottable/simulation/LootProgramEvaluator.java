@@ -1355,7 +1355,8 @@ final class LootProgramEvaluator {
                     || group.steps().stream().anyMatch(LootProgramEvaluator::readsCount);
         return function.input() == null && function.effect().writes().isEmpty()
                 || function.outcomes().stream().anyMatch(outcome -> outcome.count().add() && outcome.count().value() != 0)
-                || isCountLimit(function) || componentValidationReadsCount(function);
+                || isCountLimit(function) || componentValidationReadsCount(function)
+                || function.input() instanceof CompoundTag tag && LootNativeFunctions.SMELTING.equals(tag.getString("kind"));
     }
 
     private static boolean isCountLimit(LootProgram.Function function) {

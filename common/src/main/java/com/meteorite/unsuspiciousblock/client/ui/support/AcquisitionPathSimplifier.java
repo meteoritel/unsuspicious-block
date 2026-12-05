@@ -210,7 +210,7 @@ public final class AcquisitionPathSimplifier {
             StringBuilder sb = new StringBuilder();
             for (Component src : sources) sb.append("S:").append(src.getString()).append('|');
             for (Component luck : luckLines) sb.append("L:").append(luck.getString()).append('|');
-            sb.append("F:").append(functionSignature);
+            sb.append("F:").append(functionSignature).append("|Q:").append(rawPaths.getFirst().quantity());
             return sb.toString();
         }
 

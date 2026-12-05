@@ -11,7 +11,6 @@ import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
@@ -511,10 +510,8 @@ public final class JournalTooltipBuilder {
 
     private static @Nullable LootPathQuantity sharedQuantity(List<LootAcquisitionPath> paths) {
         if (paths.isEmpty()) return null;
-        if (paths.stream().anyMatch(path -> path.functions().isEmpty()
-                && path.functionUncertainty() == UncertaintyLevel.RUNTIME)) return null;
-        var quantity = LootPathQuantity.of(paths.getFirst().functions());
-        return quantity != null && paths.stream().allMatch(path -> quantity.equals(LootPathQuantity.of(path.functions())))
+        var quantity = paths.getFirst().quantity();
+        return quantity != null && paths.stream().allMatch(path -> quantity.equals(path.quantity()))
                 ? quantity : null;
     }
 

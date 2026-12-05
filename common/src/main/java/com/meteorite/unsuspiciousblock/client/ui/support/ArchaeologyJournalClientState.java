@@ -35,6 +35,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -271,6 +272,19 @@ public final class ArchaeologyJournalClientState {
             state.waitingProgress = false;
             state.progressRetried = false;
             stateRevision.incrementAndGet();
+            var visibilityChanged = new LinkedHashSet<ResourceLocation>();
+            for (var id : previous.keySet()) {
+                var before = previous.get(id);
+                if ((before != null && before.isUnlocked()) != state.journalState.isTableUnlocked(id)) {
+                    visibilityChanged.add(id);
+                }
+            }
+            if (baseline) {
+                for (var id : state.journalState.getTables().keySet()) {
+                    if (!previous.containsKey(id) && state.journalState.isTableUnlocked(id)) visibilityChanged.add(id);
+                }
+            }
+            JournalClientConnection.scenario().progressVisibilityChanged(visibilityChanged);
             if (!first) {
                 Iterable<ResourceLocation> updated = baseline ? state.journalState.getTables().keySet() : previous.keySet();
                 for (ResourceLocation id : updated) {

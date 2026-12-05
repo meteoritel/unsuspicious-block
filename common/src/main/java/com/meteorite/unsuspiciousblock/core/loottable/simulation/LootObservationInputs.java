@@ -274,7 +274,7 @@ final class LootObservationInputs {
             value.put("gate", gate(function.gate()));
             value.put("effect", restrictEnchantments(function.input(), reads.items));
             if (function.group() != null) value.put("steps", functions(function.group().steps(), reads));
-            if (function.input() instanceof CompoundTag input && input.getString("kind").equals("smelting")) {
+            if (function.input() instanceof CompoundTag input && LootNativeFunctions.SMELTING.equals(input.getString("kind"))) {
                 var outputs = input.getCompound("outputs");
                 for (String id : outputs.getAllKeys()) {
                     if (reads.items.contains(BuiltInRegistries.ITEM.get(ResourceLocation.parse(id)))) {

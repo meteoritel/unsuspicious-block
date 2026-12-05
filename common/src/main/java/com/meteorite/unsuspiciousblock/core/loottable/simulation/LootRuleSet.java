@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescrip
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice.Impact;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
@@ -427,21 +428,22 @@ public final class LootRuleSet {
                     if (stack.isEmpty()) continue;
                     result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
                             rule.id().getNamespace(), mode(path), declaredChance, conditions,
-                            path.notes().countsForCompletion(), unresolved));
+                            path.notes().countsForCompletion(), unresolved,
+                            path.operation().opaque() ? null : LootPathQuantity.exact(stack.getCount())));
                 }
                 for (var item : path.identityItems()) {
                     result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
-                            mode(path), declaredChance, conditions, path.notes().countsForCompletion(), true));
+                            mode(path), declaredChance, conditions, path.notes().countsForCompletion(), true, null));
                 }
                 var indexedItems = new LinkedHashSet<ResourceLocation>();
                 for (var draw : path.indexedDraws()) indexedItems.addAll(draw.choices());
                 for (var item : indexedItems) {
                     result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
-                            mode(path), 1, conditions, path.notes().countsForCompletion(), true));
+                            mode(path), 1, conditions, path.notes().countsForCompletion(), true, null));
                 }
                 for (var item : path.possibleItems()) {
                     result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
-                            mode(path), 1, conditions, path.notes().countsForCompletion(), true));
+                            mode(path), 1, conditions, path.notes().countsForCompletion(), true, null));
                 }
                 for (var draw : path.weightedDraws()) {
                     for (var choice : draw.choices()) {
@@ -451,11 +453,12 @@ public final class LootRuleSet {
                         for (var stack : choice.items()) {
                             if (stack.isEmpty()) continue;
                             result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
-                                    rule.id().getNamespace(), mode(path), 1, eligibility, path.notes().countsForCompletion(), true));
+                                    rule.id().getNamespace(), mode(path), 1, eligibility, path.notes().countsForCompletion(), true,
+                                    LootPathQuantity.exact(stack.getCount())));
                         }
                         for (var item : choice.identityItems()) {
                             result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
-                                    mode(path), 1, eligibility, path.notes().countsForCompletion(), true));
+                                    mode(path), 1, eligibility, path.notes().countsForCompletion(), true, null));
                         }
                     }
                 }
@@ -467,7 +470,7 @@ public final class LootRuleSet {
                     candidateConditions.addAll(LootConditionHandlers.analyzeAll(candidate.conditions(), ops, descriptions));
                     for (var item : candidate.items()) {
                         result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
-                                mode(path), 1, candidateConditions, candidate.countsForCompletion(), true));
+                                mode(path), 1, candidateConditions, candidate.countsForCompletion(), true, null));
                     }
                 }
             }
@@ -487,7 +490,8 @@ public final class LootRuleSet {
                 evidence.add(declarationNote(rule, declaration, null));
                 for (var stack : path.items()) {
                     result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
-                            rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true));
+                            rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true,
+                            LootPathQuantity.exact(stack.getCount())));
                 }
             }
             for (var draw : path.weightedDraws()) {
@@ -498,7 +502,8 @@ public final class LootRuleSet {
                     evidence.addAll(LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions));
                     for (var stack : choice.items()) {
                         result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
-                                rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true));
+                                rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true,
+                                LootPathQuantity.exact(stack.getCount())));
                     }
                 }
             }

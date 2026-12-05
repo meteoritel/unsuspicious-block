@@ -7,8 +7,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.RecipeType;
-import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
@@ -21,6 +19,7 @@ import java.util.Map;
 /** 本代目录的只读预览上下文；配方、物品修饰器与战利品条件引用均取服务器当前加载结果。 */
 public final class LootFunctionPreviewContext {
     private final ServerLevel level;
+    private @Nullable LootSmelting.Matches smeltingMatches;
     private final Map<Item, List<SmeltingPreview>> smelting = new IdentityHashMap<>();
 
     public LootFunctionPreviewContext(ServerLevel level) {
@@ -43,13 +42,13 @@ public final class LootFunctionPreviewContext {
                 .map(Holder::value).orElse(null);
     }
 
-    /** 记住实际预览的首个匹配产物，数量沿用输入栈。 */
+    /** 记住实际预览的首个匹配产物及宿主数量。 */
     public ItemStack smelt(ItemStack stack) {
         var previews = smelting.computeIfAbsent(stack.getItem(), ignored -> new ArrayList<>());
         for (var preview : previews) {
             if (ItemStack.matches(stack, preview.input())) return preview.display();
         }
-        var preview = new SmeltingPreview(stack.copy(), smeltingResult(stack));
+        var preview = new SmeltingPreview(stack.copy(), LootSmelting.preview(level, stack));
         previews.add(preview);
         return preview.display();
     }
@@ -58,17 +57,16 @@ public final class LootFunctionPreviewContext {
     public boolean smeltingChanged() {
         for (var previews : smelting.values()) {
             for (var preview : previews) {
-                if (!ItemStack.matches(preview.output(), smeltingResult(preview.input()))) return true;
+                if (!ItemStack.matches(preview.output(), LootSmelting.preview(level, preview.input()))) return true;
             }
         }
         return false;
     }
 
-    private ItemStack smeltingResult(ItemStack stack) {
-        return level.getRecipeManager().getRecipeFor(RecipeType.SMELTING, new SingleRecipeInput(stack), level)
-                .map(recipe -> recipe.value().getResultItem(level.registryAccess()))
-                .filter(result -> !result.isEmpty())
-                .map(result -> result.copyWithCount(stack.getCount())).orElse(ItemStack.EMPTY);
+    /** 路径数量仅采用本代配方可证明的产量。 */
+    public LootSmelting.Matches smeltingMatches() {
+        if (smeltingMatches == null) smeltingMatches = LootSmelting.capture(level);
+        return smeltingMatches;
     }
 
     private record SmeltingPreview(ItemStack input, ItemStack output) {

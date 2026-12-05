@@ -16,6 +16,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionHandl
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
@@ -282,7 +283,8 @@ public final class LootTableProjector {
         if (!walk.budget.spend(Stage.COPY, 1L + path.functionCount + path.luckCount)) return;
         if (!walk.budget.spend(Stage.OUTPUT, 2L + path.functionCount)) return;
 
-        ItemStack previewStack = new ItemStack(BuiltInRegistries.ITEM.get(itemId));
+        var item = BuiltInRegistries.ITEM.get(itemId);
+        ItemStack previewStack = new ItemStack(item);
         String uncertaintyReason = "function";
         boolean signatureUncertain = false;
         UncertaintyLevel functionUncertainty = UncertaintyLevel.NONE;
@@ -290,8 +292,9 @@ public final class LootTableProjector {
         List<LootFunctionInfo> resolvedFunctions = new ArrayList<>();
         List<Component> functionHints = new ArrayList<>();
 
-        for (JsonElement rawFunction : path.functions()) {
-            FunctionMetadata meta = this.functionMetadata.computeIfAbsent(rawFunction, this::describeFunction);
+        var functionChain = path.functions().stream()
+                .map(raw -> this.functionMetadata.computeIfAbsent(raw, this::describeFunction)).toList();
+        for (FunctionMetadata meta : functionChain) {
             LootItemFunction function = meta.function();
             ResourceLocation functionId = meta.id();
             LootFunctionInfo described = meta.description();
@@ -385,7 +388,9 @@ public final class LootTableProjector {
         accumulator.merge(displayName, tooltipHint, new LootAcquisitionPath(
                 route.child(), itemTag, path.local.conditions(), path.conditions(List.of()),
                 functionUncertainty, path.luckAffected, luckGate(path.local.luckSpec(), luckSpecs),
-                luckSpecs, resolvedFunctions, route.inlineSource(), true, null), this.lootOps);
+                luckSpecs, resolvedFunctions, route.inlineSource(), true, null,
+                LootPathQuantity.evaluate(item, functionChain.stream().map(FunctionMetadata::function).toList(),
+                        this.lootOps, this.previewContext)), this.lootOps);
     }
 
     // 描述依赖本次构建的注册表与条件处理器。无效果证明与预览仍读取每条路径的当前栈。

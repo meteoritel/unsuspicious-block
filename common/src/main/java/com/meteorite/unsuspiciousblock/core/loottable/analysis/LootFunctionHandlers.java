@@ -1310,9 +1310,9 @@ public final class LootFunctionHandlers {
             return FunctionSemantics.deterministic(info(typeId(function, "limit_count"), description,
                     known ? FunctionFidelity.FULL : FunctionFidelity.PARTIAL,
                     FunctionEffectKind.COUNT,
-                    LootPathQuantity.MINIMUM, min != null ? trimNumber(min)
+                    "min", min != null ? trimNumber(min)
                             : limit != null && !limit.has("min") ? "" : "dynamic",
-                    LootPathQuantity.MAXIMUM, max != null ? trimNumber(max)
+                    "max", max != null ? trimNumber(max)
                             : limit != null && !limit.has("max") ? "" : "dynamic"));
         }
 

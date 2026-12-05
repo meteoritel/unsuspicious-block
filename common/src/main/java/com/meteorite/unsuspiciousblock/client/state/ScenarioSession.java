@@ -35,7 +35,9 @@ import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -434,6 +436,30 @@ public final class ScenarioSession {
             entries.entryRefs().forEach(this::index);
         }
         projectionChanged(visibleTable);
+        updateVisibleTable();
+    }
+
+    /** 子表解锁变化后刷新受影响入口的玩家可读结果。 */
+    public void progressVisibilityChanged(Set<ResourceLocation> changed) {
+        if (!active || changed.isEmpty()) return;
+        var hosts = new HashSet<>(changed);
+        for (var table : state.TABLES.values()) {
+            if (!Collections.disjoint(table.childTables(), changed)) hosts.add(table.id());
+        }
+        descriptions.keySet().removeIf(ref -> hosts.contains(ref.address().tableId()));
+        unavailableDescriptors.removeIf(ref -> hosts.contains(ref.address().tableId()));
+        state.RESULTS.keySet().removeIf(key -> hosts.contains(key.ref().address().tableId()));
+        state.PENDING.keySet().removeIf(key -> hosts.contains(key.ref().address().tableId()));
+        state.FAILURES.keySet().removeIf(key -> hosts.contains(key.ref().address().tableId()));
+        state.CACHE_QUERIES.keySet().removeAll(hosts);
+        if (descriptionRequest != null && hosts.contains(descriptionRequest.ref().address().tableId())) {
+            descriptionRequest = null;
+        }
+        if (hosts.contains(visibleTable)) {
+            descriptor = null;
+            cancelAssist();
+            projectionChanged(visibleTable);
+        }
         updateVisibleTable();
     }
 
@@ -907,8 +933,10 @@ public final class ScenarioSession {
         if (projection == null) {
             var choice = selection(id);
             CatalogTableDto measured = choice == null ? null : result(id, inputKey(id, choice));
-            var reading = measured == null ? base.get(id).withEvaluationStatus(EvaluationStatus.PENDING,
-                    UnknownReason.NOT_SIMULATED) : measured.toTableDefinition();
+            var table = measured == null ? Objects.requireNonNull(table(id)) : measured;
+            if (measured == null && descriptor != null) table = table.visibleCalls(descriptor);
+            var reading = table.toTableDefinition();
+            if (measured == null) reading = reading.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED);
             projection = choice == null ? reading
                     : CatalogDisplayDerivation.excludeSources(reading, Objects.requireNonNull(descriptor).branches(),
                     choice.disabledMods());

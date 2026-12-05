@@ -5,6 +5,7 @@ import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import java.nio.file.Path;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 import net.minecraft.server.MinecraftServer;
@@ -31,6 +32,16 @@ public interface IPlatformHelper {
      */
     default boolean canShearBlock(ItemStack stack) {
         return false;
+    }
+
+    /** 原料的物品列表是否完整描述匹配条件。 */
+    default boolean ingredientMatchesByItem(Ingredient ingredient) {
+        return true;
+    }
+
+    /** 战利品熔炼每份输入保留的配方产量。 */
+    default int lootSmeltingYield(int recipeCount) {
+        return 1;
     }
 
     /** 取得本次重载实际启用的修改器，保留执行次序。 */

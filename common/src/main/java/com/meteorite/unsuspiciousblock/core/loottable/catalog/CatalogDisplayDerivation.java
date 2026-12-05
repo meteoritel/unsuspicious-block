@@ -156,7 +156,7 @@ public final class CatalogDisplayDerivation {
     private static LootAcquisitionPath discoveredPath(@Nullable ResourceLocation child,
                                                       @Nullable String source) {
         return new LootAcquisitionPath(child, null, List.of(), List.of(), UncertaintyLevel.RUNTIME,
-                false, null, List.of(), List.of(), source, false, source);
+                false, null, List.of(), List.of(), source, false, source, null);
     }
 
     private static void appendNewSources(Map<LootAcquisitionPath.Identity, LootAcquisitionPath> paths,

@@ -14,6 +14,7 @@ import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.Ingredient;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -25,6 +26,11 @@ public class FabricPlatformHelper implements IPlatformHelper {
     @Override
     public String getPlatformName() {
         return "Fabric";
+    }
+
+    @Override
+    public boolean ingredientMatchesByItem(Ingredient ingredient) {
+        return !ingredient.requiresTesting();
     }
 
     @Override

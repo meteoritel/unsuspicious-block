@@ -156,10 +156,8 @@ public final class DeclaredInjectionExpansion {
                 Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION), ops);
         var uncertainty = rule.unresolved() ? UncertaintyLevel.RUNTIME : UncertaintyLevel.NONE;
         item = withPaths(item, List.of(new LootAcquisitionPath(null, null, conditions, List.of(),
-                uncertainty, false)
-                .withInlineSource(source)
-                .withModifierSource(source)
-                .withCompletion(rule.countsForCompletion())));
+                uncertainty, false, null, List.of(), List.of(), source,
+                rule.countsForCompletion(), source, rule.quantity())));
         return new ExpandedContribution(id, rule.source(), rule.mode(), null, List.of(item), conditions);
     }
 
@@ -208,7 +206,7 @@ public final class DeclaredInjectionExpansion {
                 paths.add(new LootAcquisitionPath(childSource, path.sourceItemTag(), path.entryConditions(),
                         CatalogProjection.mergeConditions(conditions, path.inheritedConditions()),
                         path.functionUncertainty(), path.luckAffected(), path.luckGate(),
-                        path.luckRequirements(), path.functions(), inlineSource, path.countsForCompletion(), source));
+                        path.luckRequirements(), path.functions(), inlineSource, path.countsForCompletion(), source, path.quantity()));
             }
             if (!paths.isEmpty()) items.add(withPaths(item, paths));
         }

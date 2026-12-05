@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectio
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import net.minecraft.network.chat.Component;
@@ -63,10 +64,10 @@ public record CatalogTableDto(
         return options != null && !options.tools().isEmpty();
     }
 
-    /** 交付时保留玩家当前可读的子调用测量。 */
-    public CatalogTableDto visibleCalls(List<ChildGroup> groups) {
-        var visibleTables = groups.stream().map(ChildGroup::tableId).collect(Collectors.toSet());
-        var visibleAddresses = groups.stream().flatMap(group -> group.calls().stream()).map(LootInvocationRef::address)
+    /** 子表卡对应可读调用，其余产出沿原路径留在父表。 */
+    public CatalogTableDto visibleCalls(Descriptor descriptor) {
+        var visibleTables = descriptor.children().stream().map(ChildGroup::tableId).collect(Collectors.toSet());
+        var visibleAddresses = descriptor.children().stream().flatMap(group -> group.calls().stream()).map(LootInvocationRef::address)
                 .collect(Collectors.toSet());
         var children = childProbabilities.stream().filter(child -> visibleTables.contains(child.tableId())).map(child -> {
             var calls = new LinkedHashMap<>(child.calls());
@@ -75,9 +76,28 @@ public record CatalogTableDto(
         }).toList();
         var visibleCauses = new LinkedHashMap<>(causes);
         childTables.stream().filter(child -> !visibleTables.contains(child)).forEach(child -> visibleCauses.remove(child.toString()));
+        var visibleItems = items.stream().map(item -> {
+            var paths = atVisibleSource(item.acquisitionPaths(), visibleTables);
+            return paths == item.acquisitionPaths() ? item : new ItemEntry(item.id(), item.displayName(),
+                    item.tooltipHint(), item.probability(), item.signature(), paths, item.origins(), item.adjustmentHints());
+        }).toList();
         return new CatalogTableDto(id, hash, displayName, type, evaluationStatus,
-                childTables.stream().filter(visibleTables::contains).toList(), items, children, options, branches,
+                childTables.stream().filter(visibleTables::contains).toList(), visibleItems, children, options,
+                options == null ? List.of() : descriptor.branches(),
                 projectionCoverage, possibleUnlisted, sourceGroups, modifierNotices, invocations, visibleCauses, identities);
+    }
+
+    private static List<LootAcquisitionPath> atVisibleSource(List<LootAcquisitionPath> paths,
+                                                              Set<ResourceLocation> visibleChildren) {
+        if (paths.stream().noneMatch(path -> path.sourceChildTable() != null
+                && !visibleChildren.contains(path.sourceChildTable()))) return paths;
+        var projected = new LinkedHashMap<LootAcquisitionPath.Identity, LootAcquisitionPath>();
+        for (var path : paths) {
+            var visible = path.sourceChildTable() == null || visibleChildren.contains(path.sourceChildTable())
+                    ? path : path.atParent();
+            projected.putIfAbsent(visible.identity(), visible);
+        }
+        return List.copyOf(projected.values());
     }
 
     /** 已发布输入中的证据覆盖，独立于请求和计算状态。 */

@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.IdentityHashMap;
@@ -122,6 +123,9 @@ final class LootSampleBudget {
             if (function.uncertainty() != null) throw new LootProgramSampler.Unavailable("opaque_function");
             int next = function.gate().chance() == 1 && function.stackOutcomes() == null ? 0 : count;
             for (var outcome : function.outcomes()) next = Math.max(next, outcome.count().upperBound(count));
+            if (function.input() instanceof CompoundTag tag && LootNativeFunctions.SMELTING.equals(tag.getString("kind"))) {
+                next = Math.clamp((long) count * tag.getInt(LootNativeFunctions.SMELTING_YIELD), 0, Integer.MAX_VALUE);
+            }
             count = next;
             perStack = bounded(perStack + 3L * function.maximumOutcomes() + 1);
         }

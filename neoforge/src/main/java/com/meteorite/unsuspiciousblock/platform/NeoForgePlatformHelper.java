@@ -7,6 +7,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.Ingredient;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
@@ -17,6 +18,16 @@ import java.nio.file.Path;
 
 /** NeoForge 平台实现 */
 public class NeoForgePlatformHelper implements IPlatformHelper {
+
+    @Override
+    public boolean ingredientMatchesByItem(Ingredient ingredient) {
+        return ingredient.isSimple();
+    }
+
+    @Override
+    public int lootSmeltingYield(int recipeCount) {
+        return recipeCount;
+    }
 
     @Override
     public LootRuleCapture captureLootRules(MinecraftServer server) {

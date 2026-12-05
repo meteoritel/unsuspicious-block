@@ -50,6 +50,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -170,8 +171,11 @@ public final class CatalogGeneration {
     public @Nullable Descriptor describe(LootInvocationRef ref, Predicate<ResourceLocation> visible) {
         BoundInvocation bound = resolve(ref, visible);
         if (bound == null) return null;
+        var children = invocations.children(ref.address(), visible);
+        var targets = new LinkedHashSet<ResourceLocation>();
+        children.forEach(child -> targets.add(child.tableId()));
         return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()),
-                bound.branches().branches(), invocations.children(ref.address(), visible),
+                bound.branches().visibleBranches(targets), children,
                 Objects.requireNonNull(invocations.entries(ref.address().tableId(), visible)));
     }
 
