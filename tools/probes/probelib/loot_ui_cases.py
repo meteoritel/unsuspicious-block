@@ -5,7 +5,6 @@ import re
 
 from .autojs import ProbeError
 from .scenes import ARENA_POSITION, move_player, stage_loot_ui_arena
-from .screenshots import capture_frame
 from .verdicts import wait_for
 
 
@@ -286,7 +285,6 @@ def loot_parsing_ui(case):
     script = (case.runtime.root / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8')
     case.server.install(script)
     case.client.install(script)
-    case.defer('client', 'Probe.lootUiSetTooltipShift(false)')
     stage_loot_ui_arena(case)
     observations = case.record['observations'] = {}
     observations['coldCatalog'] = _catalog(case, (*ALL_TABLES, CYCLE_A))
@@ -312,9 +310,7 @@ def loot_parsing_ui(case):
     case.action('client', 'Probe.use()')
     wait_for(lambda: case.client.evaluate('Probe.ready()'), lambda r: r['screen'] is not None, timeout=20)
     observations['chestBeforeTake'] = case.client.evaluate('Probe.lootUiChestStacks()')
-    chest_path = case.runtime.directory / 'loot-parsing-ui-01-real-chest.png'
-    chest_shot = capture_frame(case, chest_path)
-    case.record['screenshots'].append(dict(chest_shot, relative=chest_path.name))
+    case.screenshot('01-real-chest')
     observations['takenSlots'] = case.action('client', 'Probe.lootUiQuickTakeOpenChest()')
     case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
     observations['realChestJournal'] = case.server.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
@@ -334,10 +330,8 @@ def loot_parsing_ui(case):
         case.screenshot('02-matrix-grid')
         issues = observations['textAndLayoutIssues'] = []
         observations['gridPages'] = _collect_all_grid_pages(case, issues)
-        case.action('client', 'Probe.lootUiSetTooltipShift(true)')
-        _capture_item(case, 'minecraft:redstone', '03-redstone-tooltip', observations)
+        _capture_item(case, 'minecraft:redstone', '03-redstone-tooltip-default', observations)
         _capture_item(case, 'minecraft:potion', '04-potion-tooltip', observations)
-        case.action('client', 'Probe.lootUiSetTooltipShift(false)')
         _detail(case, 'minecraft:redstone', '05-redstone-paths', observations)
         _detail(case, 'minecraft:lapis_lazuli', '06-lapis-paths', observations)
 

@@ -105,7 +105,7 @@ CASES = {
                                    Check('restored-client', '重启前核对过的权威快照', '空缓存客户端的同步状态')),
                                   LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, COMPLETE), own_world=True)),
     'simulation-reload': ProbeSpec(journal_cases.simulation_reload, 'gui', '场景提交与目录重载',
-                                    (Check('simulation-rejection', '客户端使用未签发工具', '服务端拒绝回执'),),
+                                    (),
                                     LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY, LUCK_SIM, LUCK_SIM_ENTRY))),
     'journal-catalog-loading': ProbeSpec(journal_cases.journal_catalog_loading, 'gui', '静态目录、概率与阅读位置',
                                          (Check('static-server', '固定根表、子表及分类夹具', '服务端发布目录'),

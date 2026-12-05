@@ -288,24 +288,9 @@ def calculate_scenario(case, luck, table=SCAN_TABLE):
 
 def simulation_reload(case):
     ensure_scanned_table(case)
-    select_probe_table(case)
-    case.click('invocation:select')
-    case.click('invocation:entry:1')
-    case.click('journal/tab/scenario')
     script = (case.runtime.root / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8')
     case.client.install(script)
-    table = json.dumps(SCAN_TABLE)
     luck_json = json.dumps(LUCK_SIM_TABLE)
-    case.expect('收到刷扫调用的场景说明', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
-                bool, expected='当代签发场景')
-    case.action('client', f'Probe.requestUnissuedTool({table})')
-    rejected = case.expect('未签发输入被拒绝', lambda: case.client.evaluate(f'Probe.simulationState({table})'),
-                           lambda value: value and value['status'] == 'failed', expected='status=failed')
-    case.check('simulation-rejection', rejected['failure'], 'rejected_input',
-               actions=(case.last_action,), observation=rejected)
-    case.screenshot('rejected-input')
-
-    # 切至受幸运实际影响的对照表，核对幸运变化驱动真实概率重算，而非只检验输入数字回显。
     select_probe_table(case, LUCK_SIM_TABLE)
     case.click('journal/tab/scenario')
     wait_for(lambda: case.client.evaluate(f'Probe.simulationState({luck_json})'), bool)

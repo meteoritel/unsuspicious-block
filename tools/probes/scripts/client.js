@@ -80,6 +80,14 @@ Probe.journal = function(table) {
 Probe.journalMirror = function() {
     return this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').log();
 };
+Probe.pressF2 = function() {
+    var client = this.client(), window = client.getWindow().getWindow();
+    var glfw = this.type('org.lwjgl.glfw.GLFW');
+    var screen = this.screenName();
+    client.keyboardHandler.keyPress(window, glfw.GLFW_KEY_F2, 0, glfw.GLFW_PRESS, 0);
+    client.keyboardHandler.keyPress(window, glfw.GLFW_KEY_F2, 0, glfw.GLFW_RELEASE, 0);
+    return {screen: screen, tick: client.player === null ? null : Number(client.player.tickCount)};
+};
 Probe.capture = function(path) {
     this.captureFuture = this.type('com.meteorite.meteosuikit.api.render.UiFrameCapture').capture(
             this.type('java.nio.file.Path').of(path));

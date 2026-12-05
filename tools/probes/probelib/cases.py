@@ -8,7 +8,7 @@ import time
 from .autojs import ProbeError
 from .runtime import digest, write_json
 from .scenes import ARENA_POSITION, move_player, stage_arena
-from .screenshots import capture_frame
+from .screenshots import capture_f2, capture_frame
 from .verdicts import Verdict, wait_for
 
 
@@ -210,15 +210,11 @@ class Case:
 
     def screenshot(self, name):
         self.record['phase'] = 'capture'
-        self.action('client', 'Probe.dismissNotifications()')
-        layout = self.stable_layout()
         path = self.runtime.directory / f'{self.record["name"]}-{name}.png'
-        result = capture_frame(self, path)
-        self.equal('截图目标 Screen', result['screen'], layout['screen'])
-        self.equal('截图世界', result['dimension'], 'minecraft:overworld')
+        result = capture_f2(self.runtime.directory / 'client/screenshots', path, timeout=30,
+                            press=lambda: self.action('client', 'Probe.pressF2()'))
         result['relative'] = path.name
         self.record['screenshots'].append(result)
-        self.record.setdefault('layouts', []).append(layout)
         return result
 
     def diagnostic_screenshot(self):

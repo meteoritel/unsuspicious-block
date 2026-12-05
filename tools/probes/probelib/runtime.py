@@ -135,6 +135,7 @@ def check_script_contracts(root: Path):
     if result.returncode:
         detail = '\n'.join(output.strip() for output in (result.stdout, result.stderr) if output.strip())
         raise ProbeError(f'探针静态门禁退出 {result.returncode}\n{detail}')
+    return result.stdout, result.stderr
 
 
 class Runtime:
@@ -161,7 +162,8 @@ class Runtime:
                 installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (),
                 offline: bool = False, world: Path | None = None):
         if self.needs.script_sides:
-            check_script_contracts(self.root)
+            stdout, stderr = check_script_contracts(self.root)
+            write_json(self.directory / 'probe-contracts.json', dict(stdout=stdout, stderr=stderr))
         host = read_artifact(artifact)
         host_jar = Path(host['jar']).resolve(strict=True)
         with zipfile.ZipFile(host_jar) as archive:
@@ -356,7 +358,7 @@ class Runtime:
                                   timeout=150, description='等待首个可用的服务端 tick')
         if side not in self.needs.script_sides:
             return
-        control = AutoJS(self.config[f'{side}McpPort'], side)
+        control = AutoJS(self.config[f'{side}McpPort'], side, self.directory / f'{side}-rpc-{process.pid}.jsonl')
         self.controls[side] = control
         control.connect(process)
         self.install(side)

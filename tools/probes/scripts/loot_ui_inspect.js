@@ -267,31 +267,6 @@ Probe.lootUiWorldEnvironment = function() {
 
 /* ===== 客户端真实 UI 渲染与排版度量 ===== */
 
-Probe.lootUiShiftState = false;
-Probe.lootUiBridgeInstalled = false;
-
-Probe.lootUiSetTooltipShift = function(down) {
-    if (!this.lootUiBridgeInstalled) {
-        var Bridge = this.type('com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge');
-        var HooksImpl = this.type('com.meteorite.unsuspiciousblock.client.tooltip.ClientTooltipHooks');
-        var HooksIf = this.type('com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge$Hooks');
-        var delegate = new HooksImpl();
-        var self = this;
-        var proxy = new HooksIf({
-            isExpandKeyDown: function() { return Boolean(self.lootUiShiftState); },
-            splitLines: function(text, maxWidth) { return delegate.splitLines(text, maxWidth); },
-            openJournal: function() { delegate.openJournal(); },
-            handOfCatFavor: function() { return delegate.handOfCatFavor(); },
-            handOfCatLives: function() { return delegate.handOfCatLives(); },
-            isLocalPlayer: function(uuid) { return delegate.isLocalPlayer(uuid); }
-        });
-        Bridge.install(proxy);
-        this.lootUiBridgeInstalled = true;
-    }
-    this.lootUiShiftState = Boolean(down);
-    return this.lootUiShiftState;
-};
-
 Probe.lootUiSetAdvancedTooltips = function(enabled) {
     var client = this.client();
     client.options.advancedItemTooltips = Boolean(enabled);

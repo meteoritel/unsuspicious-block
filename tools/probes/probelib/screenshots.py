@@ -16,9 +16,13 @@ def capture_frame(case, path, *, timeout=45):
     return dict(result, source='ui-kit')
 
 
-def capture_f2(directory, path, *, timeout=180):
+def capture_f2(directory, path, *, timeout=180, press=None):
     previous = set(directory.glob('*.png'))
-    print('请在游戏窗口按 F2 截取当前画面。', flush=True)
+    if press is None:
+        print('请在游戏窗口按 F2 截取当前画面。', flush=True)
+        receipt = {}
+    else:
+        receipt = press()
 
     def read_new_png():
         new = set(directory.glob('*.png')) - previous
@@ -35,7 +39,7 @@ def capture_f2(directory, path, *, timeout=180):
 
     source, (width, height) = wait_for(read_new_png, lambda value: isinstance(value, tuple), timeout)
     shutil.copyfile(source, path)
-    return dict(source='minecraft-f2', path=str(path), width=width, height=height)
+    return dict(receipt, source='minecraft-f2', path=str(path), width=width, height=height)
 
 
 def verify_png(path, result):
