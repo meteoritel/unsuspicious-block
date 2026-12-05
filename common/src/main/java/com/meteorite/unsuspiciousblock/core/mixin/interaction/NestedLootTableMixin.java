@@ -2,15 +2,11 @@ package com.meteorite.unsuspiciousblock.core.mixin.interaction;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.ArchaeologyLootRuntimeTracker;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootSession;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.LootTrackingContext;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootTrackingContextHolder;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.mojang.datafixers.util.Either;
 import net.minecraft.resources.ResourceKey;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -20,9 +16,6 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -55,49 +48,12 @@ public abstract class NestedLootTableMixin {
     private void unsuspiciousblock$trackNestedLoot(
             LootTable lootTable, LootContext lootContext, Consumer<ItemStack> consumer,
             Operation<Void> original) {
-        // 仅处理 ResourceKey 引用的子表；内联表无独立 ID 不参与追踪
-        Optional<ResourceKey<LootTable>> leftOpt = this.contents.left();
-        if (leftOpt.isEmpty()) {
+        var key = this.contents.left();
+        if (key.isEmpty()) {
             original.call(lootTable, lootContext, consumer);
             return;
         }
-        ResourceLocation childTableId = leftOpt.get().location();
-
-        // 读取追踪上下文；为空直接透传
-        LootTrackingContext ctx = LootTrackingContextHolder.current();
-        LootSession session = LootTrackingContextHolder.currentSession();
-        if (ctx == null || session == null) {
-            original.call(lootTable, lootContext, consumer);
-            return;
-        }
-
-        if (ArchaeologyJournalServerCatalog.blocksTraversal(ctx.player().server, ctx.tableStack(), childTableId)) {
-            original.call(lootTable, lootContext, consumer);
-            return;
-        }
-
-        // 派生子上下文并压栈；包装 Consumer 收集子表物品
-        LootTrackingContext childCtx = ctx.descend(childTableId);
-        if (!ArchaeologyJournalServerCatalog.tracked(childTableId)) {
-            try (LootTrackingContextHolder.Scope ignored = LootTrackingContextHolder.open(childCtx)) {
-                original.call(lootTable, lootContext, consumer);
-            }
-            return;
-        }
-        Map<String, Integer> itemCounts = new HashMap<>();
-        Consumer<ItemStack> wrappedConsumer = stack -> {
-            if (!stack.isEmpty()) {
-                LootResultSignature signature = ArchaeologyLootRuntimeTracker.identify(stack);
-                itemCounts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
-            }
-            consumer.accept(stack);
-        };
-        try (LootTrackingContextHolder.Scope ignored = LootTrackingContextHolder.open(childCtx)) {
-            original.call(lootTable, lootContext, wrappedConsumer);
-        }
-
-        if (!itemCounts.isEmpty()) {
-            session.capture(childCtx, itemCounts);
-        }
+        LootCapture.captureChildItems(key.get().location(), consumer,
+                output -> original.call(lootTable, lootContext, output));
     }
 }

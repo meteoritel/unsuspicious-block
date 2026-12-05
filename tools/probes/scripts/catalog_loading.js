@@ -81,9 +81,12 @@ Probe.catalogView = function(table) {
     });
     var childEntries = measurement === null ? entry.childTableProbabilities() : measurement.childProbabilities();
     childEntries.forEach(function (child) {
-        var conditions = [];
+        var conditions = [], calls = [];
         child.conditions().forEach(function (condition) { conditions.push(String(condition.description().getString())); });
-        children.push({target: String(child.tableId()), conditions: conditions,
+        if (measurement !== null) child.calls().forEach(function (address) {
+            calls.push(String(address.path().getLast().kind()));
+        });
+        children.push({target: String(child.tableId()), conditions: conditions, calls: calls.sort(),
                        lower: Number(child.probability().lowerBound()), upper: Number(child.probability().upperBound())});
     });
     var notices = [];

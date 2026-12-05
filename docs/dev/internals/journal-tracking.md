@@ -17,7 +17,7 @@
 | `pos` | 触发坐标（鱼漂、容器或方块位置） |
 | `sourceBlockId` | 源方块 ID（刷拭等场景使用） |
 
-当父表调用嵌套子表时，`NestedLootTableMixin` 沿活动上下文派生物理子表栈。调用穿过折叠表继续捕获保留后代。会话按开始时的目录成员记录发现，根表以实际生成的最终物品为准。
+当父表调用原生嵌套表或 NeoForge 修饰器执行生效规则已识别的具名原始抽取时，`LootCapture.captureChildItems` 沿活动上下文派生物理子表栈。调用穿过折叠表继续捕获保留后代。会话按开始时的目录成员记录发现，子表计数按根表的最终物品核对。 [原生入口](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/interaction/NestedLootTableMixin.java) · [NeoForge 追踪适配](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootTracking.java)
 
 ## 2. 捕获入口与宿主服务
 

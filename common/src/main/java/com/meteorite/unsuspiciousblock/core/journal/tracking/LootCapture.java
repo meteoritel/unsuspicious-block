@@ -16,6 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** 拥有根生成的会话与作用域；未跟踪时仍执行生成，异常时不提交半成品。 */
@@ -65,15 +66,33 @@ public final class LootCapture {
         return beginIndependent(source);
     }
 
-    /** 平台注入只在已有根会话中追加子表，根表资格决定本次追踪。 */
-    public static CaptureHandle beginInjectedChild(ServerPlayer player, ResourceLocation tableId) {
+    /** 在根会话中记录一次具名子表生成，并沿折叠表继续传递调用上下文。 */
+    public static void captureChildItems(ResourceLocation tableId, Consumer<ItemStack> output,
+                                         Consumer<Consumer<ItemStack>> roll) {
         LootTrackingContext parent = LootTrackingContextHolder.current();
         LootSession session = LootTrackingContextHolder.currentSession();
-        if (session == null || parent == null || parent.player() != player
-                || ArchaeologyJournalServerCatalog.blocksTraversal(player.server, parent.tableStack(), tableId)) {
-            return new CaptureHandle(null);
+        if (parent == null || session == null
+                || ArchaeologyJournalServerCatalog.blocksTraversal(parent.player().server, parent.tableStack(), tableId)) {
+            roll.accept(output);
+            return;
         }
-        return new CaptureHandle(new ActiveCapture(session, parent.descend(tableId), false));
+
+        var child = parent.descend(tableId);
+        try (var ignored = LootTrackingContextHolder.open(session, child)) {
+            if (!ArchaeologyJournalServerCatalog.tracked(tableId)) {
+                roll.accept(output);
+                return;
+            }
+            Map<String, Integer> counts = new LinkedHashMap<>();
+            roll.accept(stack -> {
+                if (!stack.isEmpty()) {
+                    var signature = ArchaeologyLootRuntimeTracker.identify(stack);
+                    counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
+                }
+                output.accept(stack);
+            });
+            session.capture(child, counts);
+        }
     }
 
     /** 每份新库存独立提交，即使生成发生在另一份库存的回调中。 */

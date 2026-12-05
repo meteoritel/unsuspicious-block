@@ -1,15 +1,10 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
-import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.ArchaeologyLootRuntimeTracker;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootParams;
@@ -20,12 +15,6 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.common.loot.LootModifier;
 import org.jetbrains.annotations.NotNull;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.List;
-import java.util.function.Consumer;
 
 /**
  * NeoForge 钓鱼注入器，只负责执行泥地打捞父表。
@@ -71,33 +60,7 @@ public class FishingLootModifier extends LootModifier {
         LootTable lootTable = context.getLevel().getServer().reloadableRegistries()
                 .getLootTable(RuntimeLootLinks.MUD_DREDGING_TABLE_KEY);
 
-        ServerPlayer player = entity instanceof FishingHook hook
-                && hook.getPlayerOwner() instanceof ServerPlayer serverPlayer ? serverPlayer : null;
-        if (player == null) {
-            lootTable.getRandomItemsRaw(mudParams, generatedLoot::add);
-            return generatedLoot;
-        }
-
-        try (var capture = LootCapture.beginInjectedChild(player, RuntimeLootLinks.MUD_DREDGING_TABLE)) {
-            if (capture.context() == null) {
-                return capture.roll(() -> {
-                    lootTable.getRandomItemsRaw(mudParams, generatedLoot::add);
-                    return generatedLoot;
-                });
-            }
-            List<ItemStack> captured = new ArrayList<>();
-            Consumer<ItemStack> consumer = stack -> {
-                if (!stack.isEmpty()) captured.add(stack.copy());
-                generatedLoot.add(stack);
-            };
-            capture.roll(() -> { lootTable.getRandomItemsRaw(mudParams, consumer); return null; });
-            Map<String, Integer> counts = new HashMap<>();
-            for (ItemStack stack : captured) {
-                var signature = ArchaeologyLootRuntimeTracker.identify(stack);
-                counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
-            }
-            capture.complete(counts, LootSettlementTarget.IMMEDIATE);
-        }
+        lootTable.getRandomItemsRaw(mudParams, generatedLoot::add);
         return generatedLoot;
     }
 

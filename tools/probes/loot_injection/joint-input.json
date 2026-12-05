@@ -342,8 +342,8 @@
     "usb_loot_probe:archaeology/joint_call_sites": {
       "search": "joint_call_sites",
       "items": {
-        "minecraft:stone": {"state": "EXACT", "card": "34.4%"},
-        "minecraft:apple": {"state": "EXACT", "card": "34.4%"}
+        "minecraft:stone": {"state": "EXACT", "lower": 0.34375, "upper": 0.34375},
+        "minecraft:apple": {"state": "EXACT", "lower": 0.34375, "upper": 0.34375}
       },
       "branches": [
         {
@@ -362,7 +362,8 @@
           "target": "usb_loot_probe:extra/stone_or_apple",
           "conditions": [],
           "lower": 0.625,
-          "upper": 0.625
+          "upper": 0.625,
+          "calls": ["MODIFIER_RAW", "NATIVE_RAW"]
         }
       ]
     }

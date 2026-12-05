@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite.Kind;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
@@ -552,6 +553,17 @@ public final class ArchaeologyJournalServerCatalog {
             return !view.children().contains(child) && !view.folded().contains(child);
         }
         return true;
+    }
+
+    /**
+     * 检查生效资源是否声明了从当前宿主到目标表的修饰器调用。
+     * 实际抽取仍需通过目录的追踪路径检查。
+     */
+    public static boolean hasModifierCall(MinecraftServer server, ResourceLocation source, ResourceLocation target) {
+        CatalogGeneration generation = currentGeneration();
+        return generation != null && generation.matchesResources(server)
+                && generation.session().referenceGraph().directEdges(source).stream()
+                .anyMatch(call -> call.kind() != Kind.NATIVE_RAW && call.target().equals(target));
     }
 
     /**
