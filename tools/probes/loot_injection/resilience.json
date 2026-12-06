@@ -1,13 +1,9 @@
 {
   "tables": {
     "usb_loot_probe:archaeology/resilience_append": {
-      "evidence": {
-        "minecraft:stone": {
-          "kind": "Baseline",
-          "lower": 0.25,
-          "upper": 0.25
-        }
-      },
+      "items": {"minecraft:stone": [0.25, 0.25]},
+      "evidence": {"minecraft:stone": {"kind": "Exact"}},
+      "excludedEntries": true,
       "possibleUnlisted": true,
       "notices": [
         {
@@ -17,15 +13,9 @@
       ]
     },
     "usb_loot_probe:archaeology/resilience_bounded": {
-      "evidence": {
-        "minecraft:stone": {
-          "kind": "Baseline",
-          "lower": 0.25,
-          "upper": 0.25,
-          "reason": "UNSUPPORTED_EXECUTION",
-          "excludedRules": ["usb_loot_probe:resilience_bounded"]
-        }
-      },
+      "items": {"minecraft:stone": [0.25, 0.25]},
+      "evidence": {"minecraft:stone": {"kind": "Exact"}},
+      "excludedEntries": true,
       "possibleUnlisted": true,
       "notices": [
         {
@@ -35,13 +25,9 @@
       ]
     },
     "usb_loot_probe:archaeology/resilience_baseline": {
-      "evidence": {
-        "minecraft:stone": {
-          "kind": "Baseline",
-          "lower": 0.25,
-          "upper": 0.25
-        }
-      },
+      "items": {"minecraft:stone": [0.25, 0.25]},
+      "evidence": {"minecraft:stone": {"kind": "Exact"}},
+      "excludedEntries": true,
       "possibleUnlisted": true
     },
     "usb_loot_probe:archaeology/resilience_piece": {
@@ -77,14 +63,12 @@
         {"id": "usb_loot_probe:resilience_clear", "operation": "REPLACE"}
       ],
       "items": {
-        "minecraft:apple": [0.0, 0.25]
+        "minecraft:apple": [0.0, 0.0],
+        "minecraft:diamond": [1.0, 1.0]
       },
       "evidence": {
-        "minecraft:apple": {
-          "kind": "Interval",
-          "reason": "ENVIRONMENT_RANGE"
-        },
-        "minecraft:diamond": {"kind": "Unknown", "reason": "ENVIRONMENT_RANGE"}
+        "minecraft:apple": {"kind": "Exact"},
+        "minecraft:diamond": {"kind": "Exact"}
       }
     }
   },

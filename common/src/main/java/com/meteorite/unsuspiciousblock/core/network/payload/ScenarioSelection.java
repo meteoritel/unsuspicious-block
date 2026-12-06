@@ -1,7 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.payload;
 
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
@@ -46,7 +45,7 @@ public record ScenarioSelection(LootInvocationRef ref,
 
     /** 磁盘偏好跨数据版本读取，发送前按当前集合预算判断是否可随首开提交。 */
     public boolean fitsCollectionLimits() {
-        return enabledConditions.size() <= SimulationScenarioPlanner.MAX_CONDITIONS
+        return enabledConditions.size() <= ScenarioControls.MAX_SELECTIONS
                 && disabledMods.size() <= ScenarioControls.MAX_MODS && toolEnchantments.size() <= MAX_ENCHANTMENTS;
     }
 
@@ -82,7 +81,7 @@ public record ScenarioSelection(LootInvocationRef ref,
 
     /** 读取一份有界的选择并绑定外层提供的调用引用。 */
     public static ScenarioSelection readChoice(FriendlyByteBuf buf, LootInvocationRef ref) {
-        int conditionCount = SimulationInputCodec.count(buf, SimulationScenarioPlanner.MAX_CONDITIONS);
+        int conditionCount = SimulationInputCodec.conditionCount(buf);
         List<String> enabledConditions = new ArrayList<>(conditionCount);
         for (int i = 0; i < conditionCount; i++) {
             enabledConditions.add(buf.readUtf());

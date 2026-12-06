@@ -3,15 +3,13 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import org.jetbrains.annotations.Nullable;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
@@ -103,6 +101,21 @@ public final class JournalProbability {
         };
     }
 
+    /** 当前输入已经计算完成，但有未知条目未参与其余掉落的概率计算。 */
+    public static boolean hasExcludedEntries(@Nullable CatalogTableDto result) {
+        return result != null && result.excludedEntries();
+    }
+
+    /** 紧凑的表级状态标签。 */
+    public static Component excludedEntriesLabel() {
+        return text("simulation.results.excluded_entries");
+    }
+
+    /** 表级状态只补充一行排除说明。 */
+    public static Component excludedEntriesHint() {
+        return text("simulation.results.excluded_entries_hint").copy().withStyle(TooltipBuilder.LABEL);
+    }
+
     /** 暗底 Tooltip 中按概率类型着色的数值文本（以颜色与样式区分精确、估算、区间、参考基线与状态）。 */
     public static MutableComponent tooltipValue(Probability probability) {
         return switch (probability) {
@@ -187,7 +200,7 @@ public final class JournalProbability {
                 out.add(new Detail(baselineSummary(baseline.reason()), TooltipBuilder.HINT));
                 if (advanced && !baseline.excludedRules().isEmpty()) {
                     out.add(new Detail(text("probability_baseline_rules", baseline.excludedRules().stream()
-                            .map(rule -> LootRuleSet.ruleSourceLabel(rule).getString())
+                            .map(ResourceLocation::toString)
                             .collect(Collectors.joining(", "))), TooltipBuilder.HINT));
                 }
             }
@@ -198,9 +211,10 @@ public final class JournalProbability {
                 out.add(new Detail(text("probability_samples_detail", sampled.hits(), sampled.draws()),
                         TooltipBuilder.HINT));
             }
-            case Probability.Unknown unknown -> out.add(new Detail(
-                    advanced ? advancedReason(unknown.reason()) : playerReason(unknown.reason()),
-                    TooltipBuilder.HINT));
+            case Probability.Unknown unknown -> {
+                out.add(new Detail(playerReason(unknown.reason()), TooltipBuilder.HINT));
+                if (advanced) out.add(new Detail(advancedReason(unknown.reason()), TooltipBuilder.HINT));
+            }
             case Probability.Excluded ignored ->
                     out.add(new Detail(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT));
             case Probability.NeedsCondition ignored -> {
@@ -237,6 +251,17 @@ public final class JournalProbability {
         }
     }
 
+    /** 未知卡片只显示一条原因，细节绑定到当前物品签名。 */
+    public static void appendUnknownItem(JournalTooltipSpec.Builder spec, LootResultSignature signature,
+                                         Probability.Unknown unknown) {
+        spec.line(playerReason(unknown.reason()), TooltipBuilder.LABEL);
+        if (JournalTooltipSpec.showAdvancedIds()) {
+            var details = causes(signature.toStoredKey());
+            if (details.isEmpty()) spec.line(advancedReason(unknown.reason()), TooltipBuilder.HINT);
+            else appendCauses(spec, details);
+        }
+    }
+
     /** 用测量目标身份读取与结果一起发布的原因。 */
     public static List<ObservationCause> causes(String target) {
         var session = JournalClientConnection.scenario();
@@ -251,37 +276,12 @@ public final class JournalProbability {
         if (!JournalTooltipSpec.showAdvancedIds()) return;
         for (ObservationCause cause : causes) {
             var stage = text("probability_stage." + cause.stage().toLowerCase(Locale.ROOT));
-            List<Component> parts = new ArrayList<>();
-            parts.add(readableOperation(cause.operation()));
-            for (LootCallSite site : cause.path()) {
-                parts.add(LootTableNames.resolveDisplayName(site.target()));
+            var operation = Component.literal(cause.operation());
+            for (var site : cause.path()) {
+                operation.append(" / ").append(site.target().toString()).append(" ").append(site.position());
             }
-            if (!cause.path().isEmpty()) {
-                parts.add(Component.literal(cause.path().getLast().position()));
-            }
-            spec.line(text("probability_operation", stage, playerReason(cause.reason()),
-                    joinReadable(parts)), TooltipBuilder.HINT);
+            spec.line(text("probability_operation", stage, advancedReason(cause.reason()), operation), TooltipBuilder.HINT);
         }
-    }
-
-    /** 内部运算标记转玩家可读文本；已知阶段与规则 ID 走本地化，未知标记不进入渲染。 */
-    private static @Nullable Component readableOperation(String operation) {
-        if (operation == null || operation.isBlank()) {
-            return null;
-        }
-        return switch (operation) {
-            case "output" -> text("probability_stage.final_list");
-            case "call" -> text("probability_stage.call_output");
-            default -> {
-                ResourceLocation ruleId = ResourceLocation.tryParse(operation);
-                yield ruleId == null ? null : LootRuleSet.ruleSourceLabel(ruleId);
-            }
-        };
-    }
-
-    private static String joinReadable(List<Component> parts) {
-        return parts.stream().filter(Objects::nonNull).map(Component::getString)
-                .filter(part -> !part.isBlank()).distinct().collect(Collectors.joining(" / "));
     }
 
     /** 当前页面的物品和来源概率口径。 */

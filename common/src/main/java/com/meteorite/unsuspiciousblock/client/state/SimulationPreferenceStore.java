@@ -21,6 +21,8 @@ import java.util.Map;
 
 /** 按存档、玩家与调用地址保存场景选择，由当代描述重新校验。 */
 public final class SimulationPreferenceStore {
+    private static final String EXPLICIT_SCOPE = "explicit_scope";
+
     private SimulationPreferenceStore() {
     }
 
@@ -76,7 +78,9 @@ public final class SimulationPreferenceStore {
                 object.getAsJsonObject("enchantments").entrySet().forEach(entry ->
                         levels.put(ResourceLocation.parse(entry.getKey()), entry.getValue().getAsInt()));
             }
-            Environment environment = Environment.valueOf(object.get("environment").getAsString());
+            Environment environment = object.has("environment")
+                    ? Environment.valueOf(object.get("environment").getAsString()) : Environment.CONCRETE;
+            if (environment == Environment.ALL && !object.has(EXPLICIT_SCOPE)) environment = Environment.CONCRETE;
             return new Selection(conditions, disabledMods, new ScenarioParams(
                     object.get("luck").getAsFloat(),
                     ResourceLocation.parse(object.get("tool").getAsString()),
@@ -96,6 +100,7 @@ public final class SimulationPreferenceStore {
         object.add("conditions", writeStrings(selection.conditions()));
         object.add("disabled_mods", writeStrings(selection.disabledMods()));
         object.addProperty("environment", selection.environment().name());
+        object.addProperty(EXPLICIT_SCOPE, true);
         object.addProperty("luck", selection.params().luck());
         object.addProperty("tool", selection.params().toolId().toString());
         JsonObject levels = new JsonObject();

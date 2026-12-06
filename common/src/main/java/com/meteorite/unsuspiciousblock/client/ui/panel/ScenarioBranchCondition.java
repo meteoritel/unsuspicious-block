@@ -21,6 +21,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.network.chat.Component;
@@ -33,7 +34,7 @@ import java.util.List;
 
 /** 将分支条件的显示行、外层真值和可编辑原子条件对应起来，供书页和灯箱复用。 */
 record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @Nullable Truth truth,
-                               @Nullable LootConditionInfo atom) {
+                               @Nullable LootConditionInfo atom, Environment environment) {
     static ScenarioBranchCondition evaluate(ConditionPresentation node, SimulationInput input, Selection world) {
         ConditionPresentation detail = node;
         LootConditionInfo atom = null;
@@ -51,7 +52,7 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
                 atom = core;
             }
         }
-        return new ScenarioBranchCondition(displayDetail(detail), negated, truth, atom);
+        return new ScenarioBranchCondition(displayDetail(detail), negated, truth, atom, input.environment());
     }
 
     static boolean fitsSingleRow(LootConditionInfo condition) {
@@ -102,10 +103,11 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
 
     void edit(ScenarioSession session, ResourceLocation table, ConditionOption option) {
         if (negated) {
-            session.setCondition(table, option.id(), truth == Truth.TRUE ? null : Boolean.FALSE);
+            Boolean value = truth != Truth.TRUE ? Boolean.FALSE : threeState(option) ? null : Boolean.TRUE;
+            session.setCondition(table, option.id(), value);
         } else if (truth != Truth.TRUE) {
             session.setCondition(table, option.id(), Boolean.TRUE);
-        } else if (isExplicit(option)) {
+        } else if (threeState(option)) {
             session.setCondition(table, option.id(), Boolean.FALSE);
         } else {
             session.toggleCondition(table, option.id());
@@ -119,7 +121,7 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
         if (!negated && option != null) {
             return switch (truth) {
                 case TRUE -> UiAtlas.icon(UiAtlas.Icon.CHECKBOX_CHECKED);
-                case FALSE -> isExplicit(option) ? UiAtlas.TRISTATE_FALSE : UiAtlas.icon(UiAtlas.Icon.CHECKBOX_UNCHECKED);
+                case FALSE -> threeState(option) ? UiAtlas.TRISTATE_FALSE : UiAtlas.icon(UiAtlas.Icon.CHECKBOX_UNCHECKED);
                 case UNKNOWN -> UiAtlas.TRISTATE_UNSET;
             };
         }
@@ -156,7 +158,8 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
         return lines;
     }
 
-    static boolean isExplicit(ConditionOption option) {
-        return option.condition().semantics() instanceof Controlled controlled && controlled.explicit();
+    boolean threeState(ConditionOption option) {
+        return option.condition().semantics() instanceof Controlled controlled && controlled.explicit()
+                && (option.location() || environment != Environment.CONCRETE);
     }
 }

@@ -158,6 +158,7 @@ final class LootProgramSampler {
                 pool.entries().forEach(entry -> expand(entry, candidates));
                 if (candidates.isEmpty()) continue;
                 var selected = choose(candidates, LootProgram.Ticket::weight);
+                if (selected.opaqueOutput() != null) throw new Unavailable("opaque_entry_output");
                 for (ItemStack stack : selected.items()) {
                     consumer.accept(new Drop(apply(LootProgram.copyForFunction(stack), selected.functions()), route));
                 }

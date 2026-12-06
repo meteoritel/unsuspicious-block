@@ -3,6 +3,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootParseUtil;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.SimulationContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,7 +17,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 当前物理调用的参数存在性及实体角色。预览只持有表声明作为类型提示。 */
+/** 当前物理调用的参数存在性及实体角色，供场景条件和函数读取同一份上下文。 */
 public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, Fact> facts,
                        Actor actor, boolean bound) {
     static final ConditionIdentity PLAYER_CONTEXT = new ConditionIdentity("host:player", true);
@@ -28,11 +30,6 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
 
     public LootHost {
         facts = Map.copyOf(facts);
-    }
-
-    private LootHost(LootContextParamSet parameters, boolean tool, boolean origin, Actor actor) {
-        this(parameters, Map.of(LootContextParams.TOOL, tool ? Fact.PRESENT : Fact.ABSENT,
-                LootContextParams.ORIGIN, origin ? Fact.PRESENT : Fact.ABSENT), actor, true);
     }
 
     /** 刷扫或容器抽取使用 CHEST 参数。无玩家开启容器时，该实体参数可缺省。 */
@@ -95,18 +92,18 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         return originFact() == Fact.PRESENT;
     }
 
-    /** 读取表声明的代表场景，供静态目录说明使用。 */
+    /** 表声明可确定玩法或必要原点时，预览使用与其匹配的代表宿主。 */
     public static LootHost representative(ResourceLocation table, String type, LootContextParamSet parameters) {
         String declared = LootParseUtil.normalizeType(type);
-        if (parameters == LootContextParamSets.FISHING) return new LootHost(parameters, true, true, Actor.FISHING_HOOK);
-        if (declared.equals("archaeology") || table.getPath().startsWith("archaeology/")) {
-            // 刷拭用 CHEST 参数集，刷子参与玩家操作但不进入 LootParams。
-            return new LootHost(LootContextParamSets.CHEST, false, true, Actor.PLAYER);
+        if (parameters == LootContextParamSets.FISHING
+                || RuntimeLootLinks.contextKind(type) == SimulationContext.FISHING) return fishing();
+        if (declared.equals("archaeology") || table.getPath().startsWith("archaeology/")) return chest(true);
+        if (declared.equals("panning") || table.getPath().startsWith("gameplay/panning/")) return panning();
+        if (parameters == LootContextParamSets.CHEST || declared.equals("chest")) return chest(false);
+        if (parameters.getRequired().contains(LootContextParams.ORIGIN)) {
+            return new LootHost(parameters, Map.of(), Actor.UNRESOLVED, true);
         }
-        if (table.getPath().startsWith("gameplay/panning/")) return new LootHost(LootContextParamSets.BLOCK, true, true, Actor.PLAYER);
-        if (parameters == LootContextParamSets.CHEST) return new LootHost(parameters, false, true, Actor.PLAYER);
-        return new LootHost(parameters, parameters.isAllowed(LootContextParams.TOOL), parameters.isAllowed(LootContextParams.ORIGIN),
-                parameters.isAllowed(LootContextParams.THIS_ENTITY) ? Actor.UNRESOLVED : Actor.OTHER);
+        return preview(parameters);
     }
 
     boolean mayHaveExplosionRadius() {

@@ -64,13 +64,16 @@ public final class RecommendationSolver {
                                int maxAttempts, long duration, LongSupplier clock) {
         Budget budget = new Budget(maxAttempts, duration, clock);
         Set<String> unknown = new LinkedHashSet<>();
+        var issued = new LinkedHashSet<String>();
+        catalog.conditions().forEach(option -> issued.add(option.id()));
         var currentWorld = catalog.worldSelection(current);
         for (Candidate candidate : candidates) {
             if (!budget.take()) break;
             LootAcquisitionPath path = candidate.path();
             if (!path.active(current.disabledMods())) continue;
             boolean knownLuck = path.luckRequirements().isEmpty()
-                    ? !path.luckAffected() && (path.luckGate() == null || path.luckGate().isTrivial())
+                    ? knownEntranceLuck(candidate, current.params().luck())
+                        || !path.luckAffected() && (path.luckGate() == null || path.luckGate().isTrivial())
                     : path.luckRequirements().stream().allMatch(spec -> spec.rolls() != null && spec.bonusRolls() != null)
                     && numericPath(path, current.params().luck());
             if (!path.luckImpossible() && knownLuck
@@ -84,7 +87,7 @@ public final class RecommendationSolver {
             LootAcquisitionPath path = candidate.path();
             List<String> disabled = path.active(current.disabledMods()) ? current.disabledMods()
                     : current.disabledMods().stream().filter(mod -> !mod.equals(path.modifierSource())).toList();
-            Float luck = jointLuck(path, current.params().luck(), budget, unknown);
+            Float luck = jointLuck(candidate, current.params().luck(), budget, unknown);
             if (luck == null) continue;
             var preferred = catalog.resolve(current.enabledConditions(), disabled, new ScenarioParams(luck,
                     current.params().toolId(), current.params().toolEnchantments()), current.environment());
@@ -96,14 +99,15 @@ public final class RecommendationSolver {
             Iterator<Requirement> iterator = alternatives.get().iterator();
             while (!budget.exhausted() && iterator.hasNext()) {
                 Requirement requirement = iterator.next();
-                List<String> enabled = requirement.apply(current.enabledConditions());
+                List<String> enabled = requirement.apply(current.enabledConditions(), issued);
+                var groups = catalog.worldConstraints().groupsFor(catalog.controls(), requirement.environment().keySet());
                 List<ToolOption> tools = new ArrayList<>(catalog.tools());
                 tools.sort(Comparator.comparing(tool -> !tool.id().equals(current.params().toolId())));
                 if (!requirement.equipment()) tools.removeIf(tool -> !tool.id().equals(current.params().toolId()));
                 Map<ResourceLocation, List<Integer>> domains = levelDomains(requirement, catalog, current.params());
                 for (ToolOption tool : tools) {
                     Search search = new Search(path, catalog, enabled, disabled, current.environment(), luck, tool.id(),
-                            List.copyOf(domains.entrySet()), budget, unknown);
+                            groups, List.copyOf(domains.entrySet()), budget, unknown);
                     SimulationInput found = search.levels(0, new LinkedHashMap<>(current.params().toolEnchantments()));
                     if (found != null) return found(candidate, found, unknown);
                     if (budget.exhausted()) break;
@@ -140,11 +144,11 @@ public final class RecommendationSolver {
             return new Requirement(values, combined);
         }
 
-        List<String> apply(List<String> preferred) {
+        List<String> apply(List<String> preferred, Set<String> issued) {
             Set<String> enabled = new LinkedHashSet<>(preferred);
             environment.forEach((id, value) -> {
-                if (value) enabled.add(id);
-                else enabled.remove(id);
+                if (!value) enabled.remove(id);
+                else if (issued.contains(id)) enabled.add(id);
             });
             return SimulationInput.canonicalize(List.copyOf(enabled));
         }
@@ -240,6 +244,7 @@ public final class RecommendationSolver {
     private record Search(LootAcquisitionPath path, SimulationConstraintCatalog catalog, List<String> enabled,
                           List<String> disabled,
                           SimulationInput.Environment environment, float luck, ResourceLocation tool,
+                          List<ExclusiveScenarioGroup> groups,
                           List<Map.Entry<ResourceLocation, List<Integer>>> domains, Budget budget,
                           Set<String> unknown) {
         @Nullable SimulationInput levels(int index, Map<ResourceLocation, Integer> values) {
@@ -258,11 +263,41 @@ public final class RecommendationSolver {
                 else values.put(domain.getKey(), previous);
                 return null;
             }
-            var input = catalog.resolve(enabled, disabled, new ScenarioParams(luck, tool, values), environment);
-            if (input.isEmpty() && environment == SimulationInput.Environment.NATURAL) {
-                input = catalog.resolve(enabled, disabled, new ScenarioParams(luck, tool, values),
-                        SimulationInput.Environment.ALL);
+            var params = new ScenarioParams(luck, tool, values);
+            if (environment != SimulationInput.Environment.CONCRETE) {
+                var inScope = evaluate(enabled, params, environment);
+                if (inScope != null) return inScope;
             }
+            return groups(0, new LinkedHashSet<>(enabled), params);
+        }
+
+        private @Nullable SimulationInput groups(int index, Set<String> selected, ScenarioParams params) {
+            if (!budget.take()) return null;
+            if (index == groups.size()) {
+                return evaluate(List.copyOf(selected), params, SimulationInput.Environment.CONCRETE);
+            }
+            var group = groups.get(index);
+            var preferred = group.options().stream().map(ExclusiveScenarioGroup.Option::id)
+                    .filter(selected::contains).findFirst().orElse(group.defaultOptionId());
+            var ordered = new LinkedHashSet<String>();
+            ordered.add(preferred);
+            group.options().forEach(option -> ordered.add(option.id()));
+
+            var next = new LinkedHashSet<>(selected);
+            next.removeAll(ordered);
+            for (String id : ordered) {
+                next.add(id);
+                var found = groups(index + 1, next, params);
+                if (found != null) return found;
+                next.remove(id);
+                if (budget.exhausted()) break;
+            }
+            return null;
+        }
+
+        private @Nullable SimulationInput evaluate(List<String> selected, ScenarioParams params,
+                                                   SimulationInput.Environment scope) {
+            var input = catalog.resolve(selected, disabled, params, scope);
             if (input.isEmpty()) return null;
             var valid = input.get();
             var world = catalog.worldSelection(valid);
@@ -278,8 +313,23 @@ public final class RecommendationSolver {
         }
     }
 
-    private static @Nullable Float jointLuck(LootAcquisitionPath path, float current, Budget budget, Set<String> unknown) {
+    private static boolean knownEntranceLuck(Candidate candidate, float luck) {
+        var gate = candidate.path().luckGate();
+        return candidate.kind().equals("table") && candidate.itemSignature().isEmpty()
+                && gate != null && !gate.rangeLimited()
+                && ScenarioConditionEvaluator.isLuckSatisfied(gate, luck);
+    }
+
+    private static @Nullable Float jointLuck(Candidate candidate, float current, Budget budget, Set<String> unknown) {
+        var path = candidate.path();
         if (path.luckImpossible()) return null;
+        if (candidate.kind().equals("table") && candidate.itemSignature().isEmpty()) {
+            var gate = path.luckGate();
+            if (knownEntranceLuck(candidate, current)) return current;
+            if (gate != null && !gate.rangeLimited() && gate.minLuck().isPresent()) {
+                return LuckGrid.quantize((float) gate.minLuck().getAsDouble());
+            }
+        }
         if (path.luckRequirements().isEmpty()) {
             if (!path.luckAffected() && (path.luckGate() == null || path.luckGate().isTrivial())) return current;
             unknown.add("luck_requirements");

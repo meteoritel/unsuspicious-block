@@ -39,6 +39,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignat
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
@@ -59,6 +63,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 
@@ -114,6 +119,7 @@ final class CatalogStreamCodec {
         buf.writeUtf(table.type());
         buf.writeEnum(table.evaluationStatus());
         buf.writeBoolean(table.possibleUnlisted());
+        buf.writeBoolean(table.excludedEntries());
         buf.writeCollection(table.projectionCoverage().gaps().stream().sorted().toList(), FriendlyByteBuf::writeEnum);
 
         buf.writeVarInt(table.childTables().size());
@@ -211,6 +217,7 @@ final class CatalogStreamCodec {
         String type = buf.readUtf();
         EvaluationStatus evaluationStatus = buf.readEnum(EvaluationStatus.class);
         boolean possibleUnlisted = buf.readBoolean();
+        boolean excludedEntries = buf.readBoolean();
         var gaps = EnumSet.noneOf(ProjectionCoverage.Gap.class);
         int gapCount = readCount(buf);
         if (gapCount > ProjectionCoverage.Gap.values().length) {
@@ -293,7 +300,7 @@ final class CatalogStreamCodec {
         }
         return new CatalogTableDto(tableId, hash, displayName, type, evaluationStatus,
                 childTables, items, childProbabilities, options, branches, new ProjectionCoverage(gaps), possibleUnlisted, sourceGroups,
-                new ModifierNotice.Summary(notices, omitted), invocations, causes, identities);
+                new ModifierNotice.Summary(notices, omitted), invocations, causes, identities, excludedEntries);
     }
 
     private static Map<String, List<ObservationCause>> readObservationCauses(RegistryFriendlyByteBuf buf) {
@@ -361,6 +368,23 @@ final class CatalogStreamCodec {
             buf.writeVarInt(option.owners().size());
             option.owners().stream().sorted().forEach(buf::writeUtf);
         }
+        buf.writeVarInt(options.groups().size());
+        for (var group : options.groups()) {
+            buf.writeUtf(group.id());
+            buf.writeEnum(group.axis());
+            buf.writeBoolean(group.entity().isPresent());
+            group.entity().ifPresent(buf::writeEnum);
+            buf.writeBoolean(group.truncate());
+            buf.writeInt(group.offset().getX());
+            buf.writeInt(group.offset().getY());
+            buf.writeInt(group.offset().getZ());
+            buf.writeUtf(group.defaultOptionId());
+            buf.writeVarInt(group.options().size());
+            for (var option : group.options()) {
+                buf.writeUtf(option.id());
+                buf.writeResourceLocation(option.representative());
+            }
+        }
         buf.writeVarInt(options.tools().size());
         for (var tool : options.tools()) {
             buf.writeResourceLocation(tool.id());
@@ -399,6 +423,20 @@ final class CatalogStreamCodec {
             for (int owner = 0; owner < ownerCount; owner++) owners.add(buf.readUtf());
             conditions.add(new ConditionOption(id, condition, owners));
         }
+        count = SimulationInputCodec.count(buf, ScenarioControls.MAX_GROUPS);
+        List<ExclusiveScenarioGroup> groups = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            String id = buf.readUtf();
+            Axis axis = buf.readEnum(Axis.class);
+            var entity = buf.readBoolean() ? Optional.of(buf.readEnum(EntityTarget.class)) : Optional.<EntityTarget>empty();
+            boolean truncate = buf.readBoolean();
+            var offset = new BlockPos(buf.readInt(), buf.readInt(), buf.readInt());
+            String defaultId = buf.readUtf();
+            int size = SimulationInputCodec.count(buf, ScenarioControls.MAX_GROUP_OPTIONS);
+            List<ExclusiveScenarioGroup.Option> options = new ArrayList<>(size);
+            for (int j = 0; j < size; j++) options.add(new ExclusiveScenarioGroup.Option(buf.readUtf(), buf.readResourceLocation()));
+            groups.add(new ExclusiveScenarioGroup(id, axis, entity, truncate, offset, options, defaultId));
+        }
         count = SimulationInputCodec.count(buf, 4096);
         List<ToolOption> tools = new ArrayList<>();
         for (int i = 0; i < count; i++) {
@@ -411,7 +449,7 @@ final class CatalogStreamCodec {
         count = SimulationInputCodec.count(buf, 256);
         Map<ResourceLocation, Integer> enchantments = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) enchantments.put(buf.readResourceLocation(), buf.readVarInt());
-        return new SimulationOptions(generation, new ScenarioControls(conditions, mods), tools, enchantments,
+        return new SimulationOptions(generation, new ScenarioControls(conditions, mods, groups), tools, enchantments,
                 buf.readBoolean(), buf.readBoolean(), ScenarioWorldConstraints.STREAM_CODEC.decode(buf));
     }
 

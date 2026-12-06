@@ -2,16 +2,24 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootEnvironment.Kind;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Option;
+import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootEnvironment.Read;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootEnvironment.Test;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import org.jetbrains.annotations.Nullable;
 
@@ -23,51 +31,229 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /** 签发可比较的世界读取域，供两端校验场景及推导分支中的条件真值。 */
 public final class ScenarioWorldConstraints {
     public static final StreamCodec<RegistryFriendlyByteBuf, ScenarioWorldConstraints> STREAM_CODEC =
             StreamCodec.of(ScenarioWorldConstraints::write, ScenarioWorldConstraints::read);
     private static final int SEARCH_BUDGET = 256;
+    private static final int MAX_TIME_POINTS = 512;
 
     private final boolean hasTool;
     private final boolean mayHaveExplosionRadius;
     private final boolean mayHaveAttacker;
     private final Map<String, List<Test>> choices;
     private final List<Test> natural;
-    private final Map<Kind, Set<ResourceLocation>> domains;
+    private final Map<String, Test> partitions;
+    private final Map<Read, TimeDomain> times;
+    private final Map<Axis, Set<ResourceLocation>> domains;
 
     private ScenarioWorldConstraints(Map<String, List<Test>> choices, List<Test> natural,
-                                     Map<Kind, Set<ResourceLocation>> domains, boolean hasTool,
+                                     Map<String, Test> partitions, Map<Read, TimeDomain> times,
+                                     Map<Axis, Set<ResourceLocation>> domains, boolean hasTool,
                                      boolean mayHaveExplosionRadius, boolean mayHaveAttacker) {
         this.hasTool = hasTool;
         this.mayHaveExplosionRadius = mayHaveExplosionRadius;
         this.mayHaveAttacker = mayHaveAttacker;
         this.choices = Map.copyOf(choices);
         this.natural = List.copyOf(natural);
+        this.partitions = Map.copyOf(partitions);
+        this.times = Map.copyOf(times);
         this.domains = Map.copyOf(domains);
     }
 
-    static ScenarioWorldConstraints capture(ScenarioControls controls, @Nullable LootTableContextPrior prior,
-                                            LootTableSourceSnapshot sources, LootHost host) {
+    record Captured(ScenarioControls controls, ScenarioWorldConstraints world) {}
+
+    private record TimeDomain(long period, Set<ResourceLocation> points) {}
+
+    static Captured capture(ScenarioControls controls, @Nullable LootTableContextPrior prior,
+                            LootTableSourceSnapshot sources, LootHost host) {
         Map<String, List<Test>> choices = new LinkedHashMap<>();
-        Map<Kind, Set<ResourceLocation>> domains = new EnumMap<>(Kind.class);
+        Map<Axis, Set<ResourceLocation>> domains = new EnumMap<>(Axis.class);
+        Map<Read, List<Test>> axes = new LinkedHashMap<>();
+        Map<Read, Map<String, ScenarioTime>> times = new LinkedHashMap<>();
         for (var option : controls.conditions()) {
-            if (option.inverted() || option.condition().source() == null) continue;
-            var tests = LootEnvironment.facts(option.condition().source());
-            if (tests.isEmpty()) continue;
-            choices.put(option.id(), List.copyOf(tests));
-            for (Test test : tests) {
-                domains.computeIfAbsent(test.read().kind(), kind -> test.read().domain(sources));
+            var source = option.condition().source();
+            if (option.inverted() || source == null) continue;
+            var tests = LootEnvironment.facts(source);
+            if (!tests.isEmpty() && tests.stream().allMatch(test -> LootEnvironment.available(test.read(), host))) {
+                choices.put(option.id(), tests);
+                for (Test test : tests) {
+                    axes.computeIfAbsent(test.read(), ignored -> new ArrayList<>()).add(test);
+                    domains.computeIfAbsent(test.read().kind(), kind -> test.read().domain(sources));
+                }
+            }
+            ScenarioTime time = ScenarioTime.read(source);
+            if (time != null) {
+                var role = source instanceof LootWorldCondition world ? world.entity() : Optional.<EntityTarget>empty();
+                var read = new Read(role, Axis.TIME, false, BlockPos.ZERO);
+                if (LootEnvironment.available(read, host)) {
+                    times.computeIfAbsent(read, ignored -> new LinkedHashMap<>()).put(option.id(), time);
+                }
             }
         }
+
+        Map<String, Test> partitions = new LinkedHashMap<>();
+        List<ExclusiveScenarioGroup> groups = new ArrayList<>();
+        Set<Read> grouped = new LinkedHashSet<>();
+        for (var entry : axes.entrySet()) {
+            if (addGroup(entry.getKey(), domains.get(entry.getKey().kind()), entry.getValue(), groups, partitions, "")) {
+                grouped.add(entry.getKey());
+            }
+        }
+        // 多轴谓词降级为原子开关时，同一连通读取域仍使用一致的控制方式。
+        int previousSize;
+        do {
+            previousSize = grouped.size();
+            for (var tests : choices.values()) {
+                if (tests.stream().anyMatch(test -> !grouped.contains(test.read()))) {
+                    tests.forEach(test -> grouped.remove(test.read()));
+                }
+            }
+        } while (grouped.size() != previousSize);
+        groups.removeIf(group -> !grouped.contains(partitions.get(group.defaultOptionId()).read()));
+        partitions.values().removeIf(test -> !grouped.contains(test.read()));
+
+        Map<Read, TimeDomain> timeDomains = new LinkedHashMap<>();
+        Set<String> unpartitionedTime = new LinkedHashSet<>();
+        for (var entry : times.entrySet()) {
+            Read read = entry.getKey();
+            var conditions = entry.getValue();
+            long period = ScenarioTime.commonPeriod(conditions.values());
+            var points = timePoints(conditions.values(), period);
+            if (points.isEmpty()) {
+                unpartitionedTime.addAll(conditions.keySet());
+                continue;
+            }
+
+            var domain = points.stream().map(ScenarioTime::id).collect(Collectors.toUnmodifiableSet());
+            timeDomains.put(read, new TimeDomain(period, domain));
+            var tests = new ArrayList<Test>();
+            conditions.forEach((id, time) -> {
+                var test = new Test(read, points.stream().filter(time::matches).map(ScenarioTime::id)
+                        .collect(Collectors.toUnmodifiableSet()));
+                choices.put(id, List.of(test));
+                tests.add(test);
+            });
+            if (addGroup(read, domain, tests, groups, partitions, "/" + period)) grouped.add(read);
+        }
+
+        var independent = controls.conditions().stream().filter(option -> {
+            String id = option.inverted() ? ConditionOption.oppositeId(option.id()) : option.id();
+            var tests = choices.get(id);
+            return !unpartitionedTime.contains(id)
+                    && (tests == null || tests.stream().anyMatch(test -> !grouped.contains(test.read())));
+        }).toList();
         Map<Read, Set<ResourceLocation>> natural = new LinkedHashMap<>();
         if (prior != null) LootEnvironment.applyPrior(prior, natural);
-        return new ScenarioWorldConstraints(choices, natural.entrySet().stream()
-                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), domains,
+        var world = new ScenarioWorldConstraints(choices, natural.entrySet().stream()
+                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), partitions, timeDomains, domains,
                 host.tool(), host.mayHaveExplosionRadius(), host.mayHaveAttacker());
+        return new Captured(new ScenarioControls(independent, controls.mods(), groups), world);
+    }
+
+    private static Set<Long> timePoints(Collection<ScenarioTime> conditions, long period) {
+        if (period < 0) return Set.of();
+        Set<Long> points = new TreeSet<>();
+        points.add(0L);
+        for (var condition : conditions) {
+            var boundaries = new TreeSet<Long>();
+            condition.addBoundaries(boundaries);
+            if (condition.period() == 0) {
+                points.addAll(boundaries);
+                if (points.size() > MAX_TIME_POINTS) return Set.of();
+                continue;
+            }
+            // 周期对齐处也可能改变谓词真值。
+            boundaries.add(0L);
+            if (period / condition.period() > MAX_TIME_POINTS) return Set.of();
+            for (long offset = 0; offset < period; offset += condition.period()) {
+                for (long boundary : boundaries) points.add(offset + boundary);
+                if (points.size() > MAX_TIME_POINTS) return Set.of();
+            }
+        }
+        return points;
+    }
+
+    private static boolean addGroup(Read read, Set<ResourceLocation> domain, List<Test> tests,
+                                    List<ExclusiveScenarioGroup> groups, Map<String, Test> partitions, String suffix) {
+        if (groups.size() == ScenarioControls.MAX_GROUPS || domain.isEmpty()) return false;
+        var buckets = LootEnvironment.partitionBySignature(domain, tests);
+        if (buckets.size() > ScenarioControls.MAX_GROUP_OPTIONS) return false;
+        String id = "axis/" + read.kind().name().toLowerCase(Locale.ROOT) + "/"
+                + read.entity().map(Enum::ordinal).orElse(-1) + "/" + read.truncate()
+                + "/" + read.offset().getX() + "/" + read.offset().getY() + "/" + read.offset().getZ();
+        ResourceLocation defaultValue = LootEnvironment.representative(read.kind(), domain);
+        String defaultId = null;
+        List<Option> options = new ArrayList<>();
+        for (var bucket : buckets) {
+            var representative = LootEnvironment.representative(read.kind(), bucket);
+            String key = bucket.stream().sorted().map(ResourceLocation::toString).collect(Collectors.joining(","));
+            String optionId = id + "/" + SimulationInputKey.shortSha256(key + suffix);
+            partitions.put(optionId, new Test(read, bucket));
+            options.add(new Option(optionId, representative));
+            if (bucket.contains(defaultValue)) defaultId = optionId;
+        }
+        groups.add(new ExclusiveScenarioGroup(id, read.kind(), read.entity(), read.truncate(), read.offset(),
+                options, Objects.requireNonNull(defaultId)));
+        return true;
+    }
+
+    /** 判断遗留开关能否改变世界读取约束。 */
+    public boolean constrains(ConditionOption option) {
+        return choices.containsKey(option.inverted() ? ConditionOption.oppositeId(option.id()) : option.id());
+    }
+
+    // 仅搜索能改变当前推荐条件真值的读取轴。
+    List<ExclusiveScenarioGroup> groupsFor(ScenarioControls controls, Set<String> conditions) {
+        var reads = new LinkedHashSet<Read>();
+        for (String id : conditions) {
+            var tests = choices.get(id);
+            if (tests != null) tests.forEach(test -> reads.add(test.read()));
+        }
+        return controls.groups().stream().filter(group -> reads.contains(partitions.get(group.defaultOptionId()).read())).toList();
+    }
+
+    @Nullable String probeChoice(ExclusiveScenarioGroup group, LootContext context) {
+        Read read = partitions.get(group.defaultOptionId()).read();
+        ServerLevel level = context.getLevel();
+        if (read.entity().isPresent()) {
+            var entity = context.getParamOrNull(read.entity().get().getParam());
+            if (entity == null || !(entity.level() instanceof ServerLevel actual)) return null;
+            level = actual;
+        }
+        ResourceLocation value = switch (read.kind()) {
+            case DIMENSION -> level.dimension().location();
+            case WEATHER -> level.isThundering() ? LootEnvironment.THUNDER
+                    : level.isRaining() ? LootEnvironment.RAIN : LootEnvironment.NO_RAIN;
+            case TIME -> {
+                var time = times.get(read);
+                long actual = time.period() == 0 ? Integer.toUnsignedLong((int) level.getDayTime()) : level.getDayTime() % time.period();
+                if (actual < 0) yield null;
+                long point = time.points().stream().mapToLong(ScenarioTime::tick).filter(tick -> tick <= actual).max().orElseThrow();
+                yield ScenarioTime.id(point);
+            }
+            case BIOME -> {
+                var origin = context.getParamOrNull(LootContextParams.ORIGIN);
+                if (origin == null) yield null;
+                if (read.truncate()) origin = new Vec3((int) origin.x, (int) origin.y, (int) origin.z);
+                var offset = read.offset();
+                BlockPos pos = BlockPos.containing(origin.add(offset.getX(), offset.getY(), offset.getZ()));
+                var chunk = level.getChunkSource().getChunkNow(SectionPos.blockToSectionCoord(pos.getX()),
+                        SectionPos.blockToSectionCoord(pos.getZ()));
+                if (chunk == null || !level.isInWorldBounds(pos)) yield null;
+                yield level.getBiome(pos).unwrapKey().map(ResourceKey::location).orElse(null);
+            }
+        };
+        if (value == null) return null;
+        return group.options().stream().map(Option::id).filter(id -> partitions.get(id).matches().contains(value))
+                .findFirst().orElse(null);
     }
 
     /** 返回此表是否签发了自然生成环境。 */
@@ -79,7 +265,7 @@ public final class ScenarioWorldConstraints {
     public List<ResourceLocation> naturalDimensions() {
         Set<ResourceLocation> dimensions = new LinkedHashSet<>();
         for (var test : natural) {
-            if (test.read().kind() == Kind.DIMENSION) {
+            if (test.read().kind() == Axis.DIMENSION) {
                 dimensions.addAll(test.matches());
             }
         }
@@ -90,7 +276,7 @@ public final class ScenarioWorldConstraints {
     public List<ResourceLocation> naturalBiomes() {
         Set<ResourceLocation> biomes = new LinkedHashSet<>();
         for (var test : natural) {
-            if (test.read().kind() == Kind.BIOME) {
+            if (test.read().kind() == Axis.BIOME) {
                 biomes.addAll(test.matches());
             }
         }
@@ -111,29 +297,54 @@ public final class ScenarioWorldConstraints {
         if (environment == Environment.NATURAL) {
             natural.forEach(test -> allowed.put(test.read(), test.matches()));
         }
+        for (var group : controls.groups()) {
+            var selected = group.options().stream().map(Option::id).filter(enabled::contains).findFirst();
+            if (selected.isEmpty() && environment == Environment.CONCRETE) selected = Optional.of(group.defaultOptionId());
+            selected.ifPresent(id -> restrict(allowed, partitions.get(id), true));
+        }
         for (var option : controls.conditions()) {
             if (!enabled.contains(option.id()) || !option.active(disabledMods)) continue;
             var tests = choices.get(option.inverted() ? ConditionOption.oppositeId(option.id()) : option.id());
             if (tests == null) continue;
             if (option.inverted()) {
-                if (tests.size() == 1) restrict(allowed, domains, tests.getFirst(), false);
+                if (tests.size() == 1) restrict(allowed, tests.getFirst(), false);
                 else excluded.add(tests);
             } else {
-                for (var test : tests) restrict(allowed, domains, test, true);
+                for (var test : tests) restrict(allowed, test, true);
             }
         }
-        return new Selection(allowed, List.copyOf(excluded));
+        if (environment == Environment.CONCRETE) {
+            // 遗留大域选项仍然可选。先找到满足已选正反事实的分支，再固定每个读取。
+            choices.values().stream().flatMap(List::stream)
+                    .forEach(test -> allowed.putIfAbsent(test.read(), domain(allowed, test.read())));
+            var witness = new Search().find(allowed, excluded, 0);
+            if (witness != null) {
+                allowed.clear();
+                witness.forEach((read, domain) -> allowed.put(read, Set.of(LootEnvironment.representative(read.kind(), domain))));
+            }
+        }
+        return new Selection(allowed, List.copyOf(excluded), environment);
     }
 
     /** 同一个有效场景的有限域约束，可复用于多条展示分支。 */
     public final class Selection {
         private final Map<Read, Set<ResourceLocation>> allowed;
         private final List<List<Test>> excluded;
+        private final Environment environment;
         private final Map<String, Optional<Boolean>> outcomes = new HashMap<>();
 
-        private Selection(Map<Read, Set<ResourceLocation>> allowed, List<List<Test>> excluded) {
+        private Selection(Map<Read, Set<ResourceLocation>> allowed, List<List<Test>> excluded, Environment environment) {
             this.allowed = allowed;
             this.excluded = excluded;
+            this.environment = environment;
+        }
+
+        Map<Read, Set<ResourceLocation>> executionDomains() {
+            return allowed;
+        }
+
+        Environment environment() {
+            return environment;
         }
 
         boolean hasTool() {
@@ -149,7 +360,7 @@ public final class ScenarioWorldConstraints {
         }
 
         private boolean possible() {
-            return new Search().possible(allowed, excluded, 0);
+            return new Search().possible(allowed, excluded);
         }
 
         /** 返回签发事实可推出的条件真值。其他条件沿用其场景语义。 */
@@ -169,7 +380,7 @@ public final class ScenarioWorldConstraints {
             for (var condition : conditions) {
                 constrained |= require(condition, false, narrowed, negatives);
             }
-            return constrained && !new Search().possible(narrowed, negatives, 0);
+            return constrained && !new Search().possible(narrowed, negatives);
         }
 
         private boolean require(LootConditionInfo condition, boolean negated,
@@ -186,7 +397,7 @@ public final class ScenarioWorldConstraints {
                     var tests = choices.get(condition.identity().key());
                     if (tests == null) yield false;
                     if (negated) negatives.add(tests);
-                    else for (var test : tests) restrict(narrowed, domains, test, true);
+                    else for (var test : tests) restrict(narrowed, test, true);
                     yield true;
                 }
             };
@@ -194,17 +405,22 @@ public final class ScenarioWorldConstraints {
 
         private @Nullable Boolean derive(List<Test> tests) {
             var narrowed = new LinkedHashMap<>(allowed);
-            for (var test : tests) restrict(narrowed, domains, test, true);
-            if (!new Search().possible(narrowed, excluded, 0)) return false;
+            for (var test : tests) restrict(narrowed, test, true);
+            if (!new Search().possible(narrowed, excluded)) return false;
             var withNegation = new ArrayList<>(excluded);
             withNegation.add(tests);
-            return !new Search().possible(allowed, withNegation, 0) ? Boolean.TRUE : null;
+            return !new Search().possible(allowed, withNegation) ? Boolean.TRUE : null;
         }
     }
 
-    private static void restrict(Map<Read, Set<ResourceLocation>> allowed, Map<Kind, Set<ResourceLocation>> domains,
-                                 Test test, boolean matches) {
-        var next = new LinkedHashSet<>(allowed.getOrDefault(test.read(), domains.get(test.read().kind())));
+    private Set<ResourceLocation> domain(Map<Read, Set<ResourceLocation>> allowed, Read read) {
+        Set<ResourceLocation> selected = allowed.get(read);
+        if (selected != null) return selected;
+        return read.kind() == Axis.TIME ? times.get(read).points() : domains.get(read.kind());
+    }
+
+    private void restrict(Map<Read, Set<ResourceLocation>> allowed, Test test, boolean matches) {
+        var next = new LinkedHashSet<>(domain(allowed, test.read()));
         if (matches) next.retainAll(test.matches());
         else next.removeAll(test.matches());
         allowed.put(test.read(), next);
@@ -213,27 +429,30 @@ public final class ScenarioWorldConstraints {
     private final class Search {
         private int remaining = SEARCH_BUDGET;
 
-        boolean possible(Map<Read, Set<ResourceLocation>> allowed, List<List<Test>> excluded, int index) {
-            if (allowed.values().stream().anyMatch(Set::isEmpty)) return false;
+        boolean possible(Map<Read, Set<ResourceLocation>> allowed, List<List<Test>> excluded) {
+            return find(allowed, excluded, 0) != null || remaining == 0;
+        }
+
+        @Nullable Map<Read, Set<ResourceLocation>> find(Map<Read, Set<ResourceLocation>> allowed,
+                                                       List<List<Test>> excluded, int index) {
+            if (allowed.values().stream().anyMatch(Set::isEmpty)) return null;
             while (index < excluded.size()) {
                 var conjunction = excluded.get(index++);
-                if (conjunction.stream().anyMatch(test -> domain(allowed, test).stream().noneMatch(test.matches()::contains)))
+                if (conjunction.stream().anyMatch(test -> domain(allowed, test.read()).stream().noneMatch(test.matches()::contains)))
                     continue;
                 // 否定一个合取只需让其中一个读取落在匹配集合之外。
                 for (var test : conjunction) {
-                    if (test.matches().containsAll(domain(allowed, test))) continue;
-                    if (remaining-- == 0) return true;
+                    if (test.matches().containsAll(domain(allowed, test.read()))) continue;
+                    if (remaining == 0) return null;
+                    remaining--;
                     var branch = new LinkedHashMap<>(allowed);
-                    restrict(branch, domains, test, false);
-                    if (possible(branch, excluded, index)) return true;
+                    restrict(branch, test, false);
+                    var witness = find(branch, excluded, index);
+                    if (witness != null) return witness;
                 }
-                return false;
+                return null;
             }
-            return true;
-        }
-
-        private Set<ResourceLocation> domain(Map<Read, Set<ResourceLocation>> allowed, Test test) {
-            return allowed.getOrDefault(test.read(), domains.get(test.read().kind()));
+            return new LinkedHashMap<>(allowed);
         }
     }
 
@@ -247,8 +466,18 @@ public final class ScenarioWorldConstraints {
             writeTests(buf, entry.getValue());
         });
         writeTests(buf, constraints.natural);
+        buf.writeVarInt(constraints.partitions.size());
+        constraints.partitions.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+            buf.writeUtf(entry.getKey());
+            writeTest(buf, entry.getValue());
+        });
+        buf.writeVarInt(constraints.times.size());
+        constraints.times.forEach((read, time) -> {
+            writeTest(buf, new Test(read, time.points()));
+            buf.writeVarLong(time.period());
+        });
         buf.writeVarInt(constraints.domains.size());
-        for (Kind kind : Kind.values()) {
+        for (Axis kind : Axis.values()) {
             var domain = constraints.domains.get(kind);
             if (domain == null) continue;
             buf.writeEnum(kind);
@@ -264,39 +493,58 @@ public final class ScenarioWorldConstraints {
         Map<String, List<Test>> choices = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) choices.put(buf.readUtf(), readTests(buf));
         var natural = readTests(buf);
-        Map<Kind, Set<ResourceLocation>> domains = new EnumMap<>(Kind.class);
-        int domainCount = SimulationInputCodec.count(buf, Kind.values().length);
-        for (int i = 0; i < domainCount; i++) domains.put(buf.readEnum(Kind.class), readIds(buf));
-        return new ScenarioWorldConstraints(choices, natural, domains,
+        int partitionCount = SimulationInputCodec.count(buf, ScenarioControls.MAX_GROUPS * ScenarioControls.MAX_GROUP_OPTIONS);
+        Map<String, Test> partitions = new LinkedHashMap<>();
+        for (int i = 0; i < partitionCount; i++) partitions.put(buf.readUtf(), readTest(buf));
+        int timeCount = SimulationInputCodec.count(buf, EntityTarget.values().length + 1);
+        Map<Read, TimeDomain> timeDomains = new LinkedHashMap<>();
+        for (int i = 0; i < timeCount; i++) {
+            var test = readTest(buf);
+            timeDomains.put(test.read(), new TimeDomain(buf.readVarLong(), test.matches()));
+        }
+        Map<Axis, Set<ResourceLocation>> domains = new EnumMap<>(Axis.class);
+        int domainCount = SimulationInputCodec.count(buf, Axis.values().length);
+        for (int i = 0; i < domainCount; i++) domains.put(buf.readEnum(Axis.class), readIds(buf));
+        return new ScenarioWorldConstraints(choices, natural, partitions, timeDomains, domains,
                 hasTool, mayHaveExplosionRadius, mayHaveAttacker);
     }
 
     private static void writeTests(RegistryFriendlyByteBuf buf, List<Test> tests) {
         buf.writeVarInt(tests.size());
-        for (var test : tests) {
-            var read = test.read();
-            buf.writeBoolean(read.entity().isPresent());
-            read.entity().ifPresent(buf::writeEnum);
-            buf.writeEnum(read.kind());
-            buf.writeBoolean(read.truncate());
-            buf.writeInt(read.offset().getX());
-            buf.writeInt(read.offset().getY());
-            buf.writeInt(read.offset().getZ());
-            writeIds(buf, test.matches());
-        }
+        tests.forEach(test -> writeTest(buf, test));
+    }
+
+    private static void writeTest(RegistryFriendlyByteBuf buf, Test test) {
+        writeRead(buf, test.read());
+        writeIds(buf, test.matches());
+    }
+
+    private static void writeRead(RegistryFriendlyByteBuf buf, Read read) {
+        buf.writeBoolean(read.entity().isPresent());
+        read.entity().ifPresent(buf::writeEnum);
+        buf.writeEnum(read.kind());
+        buf.writeBoolean(read.truncate());
+        buf.writeInt(read.offset().getX());
+        buf.writeInt(read.offset().getY());
+        buf.writeInt(read.offset().getZ());
     }
 
     private static List<Test> readTests(RegistryFriendlyByteBuf buf) {
         int count = SimulationInputCodec.count(buf, buf.readableBytes());
         List<Test> tests = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            var entity = buf.readBoolean() ? Optional.of(buf.readEnum(EntityTarget.class)) : Optional.<EntityTarget>empty();
-            Kind kind = buf.readEnum(Kind.class);
-            boolean truncate = buf.readBoolean();
-            var read = new Read(entity, kind, truncate, new BlockPos(buf.readInt(), buf.readInt(), buf.readInt()));
-            tests.add(new Test(read, readIds(buf)));
-        }
+        for (int i = 0; i < count; i++) tests.add(readTest(buf));
         return List.copyOf(tests);
+    }
+
+    private static Test readTest(RegistryFriendlyByteBuf buf) {
+        return new Test(readRead(buf), readIds(buf));
+    }
+
+    private static Read readRead(RegistryFriendlyByteBuf buf) {
+        var entity = buf.readBoolean() ? Optional.of(buf.readEnum(EntityTarget.class)) : Optional.<EntityTarget>empty();
+        Axis axis = buf.readEnum(Axis.class);
+        boolean truncate = buf.readBoolean();
+        return new Read(entity, axis, truncate, new BlockPos(buf.readInt(), buf.readInt(), buf.readInt()));
     }
 
     private static void writeIds(RegistryFriendlyByteBuf buf, Set<ResourceLocation> ids) {

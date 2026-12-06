@@ -13,7 +13,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
@@ -64,16 +63,9 @@ public final class SimulationScenarioPlanner {
      */
     public record ConditionPlan(ScenarioControls controls, boolean budgetExhausted) {}
 
-    /**
-     * 线性扫描整张表的获取路径、函数条件与子表入口条件，提取所有可勾选原子环境条件。
-     */
-    public static ConditionPlan planConditions(ResourceLocation tableId, ExpandedTable table, LootRuleSet rules) {
-        return planConditions(table.planning(), table.entrances(), rules, null);
-    }
-
     /** 提取当前调用表体和适用修改器实际可读取的场景条件。 */
     public static ConditionPlan planConditions(TableDefinition table, List<ChildEntrance> entrances,
-                                                @Nullable LootRuleSet rules, @Nullable LootHost host) {
+                                                Set<ResourceLocation> retainedChildren, @Nullable LootRuleSet rules, @Nullable LootHost host) {
         ResourceLocation tableId = table.id();
         Map<String, OwnedCondition> collected = new LinkedHashMap<>();
         Map<String, Component> mods = new LinkedHashMap<>();
@@ -81,6 +73,7 @@ public final class SimulationScenarioPlanner {
 
         for (ItemDefinition item : table.items()) {
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
+                if (path.sourceChildTable() != null && retainedChildren.contains(path.sourceChildTable())) continue;
                 String owner = owner(path.modifierSource());
                 collectConditions(path.allConditions(), owner, collected, budget);
                 collectFunctions(path.functions(), owner, collected, budget);
@@ -134,9 +127,9 @@ public final class SimulationScenarioPlanner {
      */
     public static SimulationScenario buildScenario(SimulationInput input,
                                                    List<ConditionOption> issuedConditions,
-                                                   TableDefinition table,
+                                                   TableDefinition table, List<ChildEntrance> entrances,
                                                     SimulationProfile baseProfile,
-                                                    ScenarioWorldConstraints.Selection world) {
+                                                    ScenarioWorldConstraints.Selection world, boolean baseline) {
         Set<String> enabledSet = Set.copyOf(input.enabledConditions());
         Map<ConditionIdentity, Boolean> outcomes = new LinkedHashMap<>(issuedConditions.size());
         List<LootConditionInfo> assumptions = new ArrayList<>();
@@ -144,8 +137,8 @@ public final class SimulationScenarioPlanner {
             if (!option.active(input.disabledMods())) continue;
             boolean enabled = enabledSet.contains(option.id());
             if (!option.inverted()) {
-                var controlled = (ConditionSemantics.Controlled) option.condition().semantics();
-                Boolean outcome = controlled.outcome(enabled, enabledSet.contains(ConditionOption.negativeId(option.id())));
+                Boolean outcome = world.outcome(option.condition());
+                if (outcome == null) outcome = option.outcome(enabledSet, input.environment());
                 if (outcome != null) outcomes.put(option.condition().identity(), outcome);
             }
             if (enabled) {
@@ -155,7 +148,15 @@ public final class SimulationScenarioPlanner {
 
         Set<String> applicableSignatures = new LinkedHashSet<>();
         Set<ResourceLocation> applicableChildren = new LinkedHashSet<>();
-        Set<ResourceLocation> childrenWithStaticPath = new LinkedHashSet<>();
+        Set<ResourceLocation> childrenWithEntrances = new LinkedHashSet<>();
+        for (var entrance : entrances) {
+            childrenWithEntrances.add(entrance.id());
+            if ((entrance.modifierSource() == null || !input.disabledMods().contains(entrance.modifierSource()))
+                    && ScenarioConditionEvaluator.isLuckSatisfied(entrance.luck(), input.params().luck())
+                    && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(entrance.conditions(), enabledSet, world)) {
+                applicableChildren.add(entrance.id());
+            }
+        }
 
         for (ItemDefinition item : table.items()) {
             String storedKey = item.signature().toStoredKey();
@@ -164,20 +165,14 @@ public final class SimulationScenarioPlanner {
                 continue;
             }
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
-                if (path.sourceChildTable() != null) {
-                    childrenWithStaticPath.add(path.sourceChildTable());
-                }
                 if (!path.active(input.disabledMods())) continue;
                 if (ScenarioConditionEvaluator.areScenarioConditionsSatisfied(path.allConditions(), enabledSet, world)) {
                     applicableSignatures.add(storedKey);
-                    if (path.sourceChildTable() != null) {
-                        applicableChildren.add(path.sourceChildTable());
-                    }
                 }
             }
         }
         for (ResourceLocation childTable : table.childTables()) {
-            if (!childrenWithStaticPath.contains(childTable)) {
+            if (!childrenWithEntrances.contains(childTable)) {
                 applicableChildren.add(childTable);
             }
         }
@@ -187,7 +182,7 @@ public final class SimulationScenarioPlanner {
                 assumptions,
                 applicableSignatures,
                 applicableChildren,
-                input.isBaseline());
+                baseline);
     }
 
     private static void collectConditions(List<LootConditionInfo> conditions, String owner,

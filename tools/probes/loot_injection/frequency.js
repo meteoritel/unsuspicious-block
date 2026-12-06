@@ -78,6 +78,7 @@ Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
     var probe = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe');
     var optionType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption');
     var captured = probe.probe(player, constraints, previous, context.context().host()).input();
+    if (String(captured.environment()) !== 'CONCRETE') throw new Error('当前位置未签发具体场景: ' + table);
     var conditions = new (Probe.type('java.util.ArrayList'))(captured.enabledConditions());
     var disabledMods = new (Probe.type('java.util.ArrayList'))();
     excluded.forEach(function (source) { disabledMods.add(source); });
@@ -99,8 +100,12 @@ Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
             disabledMods, captured.params(), captured.environment(),
             new Ticket(1, ref)).outcome())};
     }
-    var result = {generation: Number(ref.generation()), input: [], items: {}, groups: {}};
-    conditions.forEach(function (condition) { result.input.push(String(condition)); });
+    // @java method SimulationConstraintCatalog#resolve(List,List,ScenarioParams,Environment) -> Optional
+    var input = constraints.resolve(conditions, disabledMods, captured.params(), captured.environment()).orElseThrow();
+    var result = {generation: Number(ref.generation()),
+        input: {key: String(selected.inputKey()), environment: String(input.environment()), conditions: []},
+        items: {}, groups: {}};
+    input.enabledConditions().forEach(function (condition) { result.input.conditions.push(String(condition)); });
     function evidence(probability) {
         return {kind: Probe.lootEvidenceKind(probability), value: Number(probability.lowerBound()),
                 upper: Number(probability.upperBound())};
@@ -115,6 +120,7 @@ Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
         return value;
     }
     var definition = selected.selected().table();
+    result.excludedEntries = Boolean(definition.excludedEntries());
     definition.items().forEach(function (item) { result.items[String(item.id())] = measured(item.probability()); });
     definition.sourceGroups().forEach(function (source, probability) { result.groups[String(source)] = measured(probability); });
     return result;

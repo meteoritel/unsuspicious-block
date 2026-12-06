@@ -330,8 +330,8 @@ final class LootProbabilitySimulationJob {
             addCauses(causes, target.toString(), affected);
         });
         var exact = new SimulationMeasurement(items, children, groups, discovered, direct, sources, inlineSources,
-                result.unlisted(), identities, calls, causes);
-        if (!samplingAllowed) return new Evaluation(exact, null);
+                result.unlisted(), identities, calls, causes, result.excludedEntries());
+        if (!samplingAllowed || exact.excludedEntries()) return new Evaluation(exact, null);
         var projection = LootListProjection.sampling(programs.getFirst());
         var itemTargets = new HashSet<String>();
         items.forEach((key, evidence) -> {
@@ -440,7 +440,7 @@ final class LootProbabilitySimulationJob {
         childSources.forEach((key, sources) -> discoveredChildren.put(key, sources.stream().sorted().toList()));
         return new SimulationMeasurement(items, partial.childProbabilities(), groups, discovered, direct, discoveredChildren,
                 discoveredSources, partial.possibleUnlisted(), partial.identityProbabilities(),
-                partial.callProbabilities(), partial.causes());
+                partial.callProbabilities(), partial.causes(), partial.excludedEntries());
     }
 
     private SimulationMeasurement sampleCalls(LootProgramSampler sampler, SimulationMeasurement partial, int parentDepth) {
@@ -487,7 +487,7 @@ final class LootProbabilitySimulationJob {
         return new SimulationMeasurement(partial.itemProbabilities(), children, partial.groupProbabilities(),
                 partial.discoveredSignatures(), partial.discoveredDirectly(), partial.discoveredChildSources(),
                 partial.discoveredInlineSources(), partial.possibleUnlisted(), partial.identityProbabilities(),
-                calls, partial.causes());
+                calls, partial.causes(), partial.excludedEntries());
     }
 
     private SimulationMeasurement unknownMeasurement() {
@@ -497,7 +497,8 @@ final class LootProbabilitySimulationJob {
         for (var child : this.rawTable.childTables()) children.put(child, UNKNOWN);
         Map<String, Evidence> groups = new LinkedHashMap<>();
         this.rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, UNKNOWN));
-        return new SimulationMeasurement(items, children, groups, Map.of(), Set.of(), Map.of(), Map.of(), true, Map.of(), Map.of(), Map.of());
+        return new SimulationMeasurement(items, children, groups, Map.of(), Set.of(), Map.of(), Map.of(), true,
+                Map.of(), Map.of(), Map.of(), false);
     }
 
     void cancel() {

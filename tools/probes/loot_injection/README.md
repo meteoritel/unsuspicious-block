@@ -39,7 +39,7 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 | `deepening.json` | `--fixture --rebuild-tables` | 栈别名与复制、继承辅助方法、重复子表调用、声明余集、字段漂移和生效集合原地更新 |
 | `collection-weights.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/collection-weights` | 循环与 Stream 表筛选、同物品权重合计、原地权重变更与缓存失效、开放候选的生效范围及真实掉落 |
 | `weighted-scale.json` | `--fixture --datapack tools/probes/loot_injection/weighted-scale` | 大规模权重累计、字段写后读、两种多路分支和无动作概率。比对原生开奖频数、独立手算值及配置刷新 |
-| `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知追加、触发上界、世界条件替换的参考值及真实掉落、未知来源组的首格与下钻 |
+| `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知修改器隔离、默认天气下的条件替换及真实掉落、未知来源组的首格与下钻 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 世界条件后的表范围与可空参数、未知列表变换、固定种子真实掉落 |
 | `glm-fallback.json` | `--fixture --datapack tools/probes/loot_injection/glm-fallback --include-table usb_loot_probe:chests/glm_fallback` | 同一张表的通用解析、数据包条件、抽样和未知。对照真实开箱、批量开奖及笔记首屏 |
 | `relics-frequency.json` | Relics、Curios、OctoLib、Architectury | 远古城市开箱与角色缺席对照。比较实际掉落频率、给定场景下的概率及客户端卡片 |

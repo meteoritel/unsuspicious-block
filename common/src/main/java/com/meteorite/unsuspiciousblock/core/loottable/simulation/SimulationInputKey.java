@@ -68,7 +68,7 @@ public final class SimulationInputKey {
         }
     }
 
-    private static String shortSha256(String source) {
+    static String shortSha256(String source) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(source.getBytes(StandardCharsets.UTF_8));

@@ -10,6 +10,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
+import org.jetbrains.annotations.Nullable;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.Collections;
@@ -44,72 +46,44 @@ public final class ScenarioBranchCatalog {
 
         /** 以可访问的子调用为准，父表获取路径与场景目标共用同一展示位置。 */
         public List<ScenarioBranch> visibleBranches(Set<ResourceLocation> visibleChildren) {
-            var result = new ArrayList<ScenarioBranch>();
-            for (var branch : branches) {
-                if (!branch.kind().equals("table") || visibleChildren.contains(ResourceLocation.parse(branch.target()))) {
-                    result.add(branch);
-                    continue;
-                }
-                candidates.getOrDefault(branch.reference(), List.of()).stream()
-                        .map(Candidate::itemSignature).filter(signature -> !signature.isEmpty()).distinct()
-                        .map(signature -> new ScenarioBranch("item", signature, branch.conditions(),
-                                branch.requirements(), branch.luck(), branch.uncertain(), branch.injectionSource(),
-                                branch.injectionMode(), branch.reference(), false, branch.sourceKey()))
-                        .forEach(result::add);
-            }
-            return List.copyOf(result);
+            return branches.stream().filter(branch -> !branch.kind().equals("table")
+                    || visibleChildren.contains(ResourceLocation.parse(branch.target()))).toList();
         }
     }
 
-    /**
-     * 派生与路径签发同源的只读展示分支。
-     */
-    public static List<ScenarioBranch> build(TableDefinition table, ExpandedTable expansion, Map<String, String> names) {
-        return plan(table, expansion, names).branches();
-    }
-
-    /**
-     * 在同代内容中绑定展示分支、原始来源与完整候选路径集合。
-     */
-    public static Plan plan(TableDefinition table, ExpandedTable expansion, Map<String, String> names) {
-        return plan(table, expansion, names, "");
-    }
-
-    /** 将分支引用签发至当前调用的命名范围。 */
-    public static Plan plan(TableDefinition table, ExpandedTable expansion, Map<String, String> names, String scope) {
+    /** 派生来自拍平路径的物品分支和来自入口的保留子表分支。 */
+    public static Plan plan(TableDefinition table, @Nullable ExpandedTable expansion, Map<String, String> names,
+                            String scope, Set<ResourceLocation> retainedChildren, List<ChildEntrance> entrances) {
         Map<ScenarioBranch, List<Candidate>> grouped = new LinkedHashMap<>();
         TableDefinition nativeTable = expansion == null ? table : expansion.nativeTable();
         int pathId = 1;
-        for (var item : nativeTable.items())
+        for (var item : nativeTable.items()) {
             for (var path : item.acquisitionPaths()) {
-                if (!path.luckImpossible()) {
-                    String source = path.inlineSource() == null ? "" : path.inlineSource();
-                    addPath(grouped, item.signature().toStoredKey(), path,
-                            names.getOrDefault(source, source), "", source, pathId++);
+                if (path.luckImpossible() || retained(path, retainedChildren)) continue;
+                String source = path.inlineSource() == null ? "" : path.inlineSource();
+                addPath(grouped, item.signature().toStoredKey(), path,
+                        names.getOrDefault(source, source), "", source, pathId++);
+            }
+        }
+        if (expansion != null) {
+            for (var contribution : expansion.contributions()) {
+                for (var item : contribution.items()) {
+                    for (var path : item.acquisitionPaths()) {
+                        if (path.luckImpossible() || retained(path, retainedChildren)) continue;
+                        addPath(grouped, item.signature().toStoredKey(), path,
+                                names.getOrDefault(contribution.source(), contribution.source()),
+                                contribution.mode(), contribution.source(), pathId++);
+                    }
                 }
             }
-        if (expansion != null) for (var contribution : expansion.contributions()) {
-            for (var item : contribution.items())
-                for (var path : item.acquisitionPaths()) {
-                    if (!path.luckImpossible()) addPath(grouped, item.signature().toStoredKey(), path,
-                            names.getOrDefault(contribution.source(), contribution.source()), contribution.mode(), contribution.source(), pathId++);
-                }
-            if (contribution.childTable() != null && contribution.items().isEmpty()) addPath(grouped, "",
-                    entryPath(contribution.childTable(), contribution.entryConditions())
-                            .withModifierSource(CatalogTopology.modifierSource(contribution.source())),
-                    names.getOrDefault(contribution.source(), contribution.source()), contribution.mode(), contribution.source(), pathId++);
         }
-        if (expansion == null) for (var child : table.childTableProbabilities()) {
-            if (grouped.keySet().stream().anyMatch(branch -> branch.kind().equals("table")
-                    && branch.target().equals(child.tableId().toString()))) continue;
-            addPath(grouped, "", entryPath(child.tableId(), child.conditions()), "", "", "", pathId++);
-        }
-        if (expansion != null) for (var child : expansion.entrances()) {
+        for (var child : entrances) {
+            if (child.luck().impossible()) continue;
             String source = child.modifierSource() == null ? "" : child.modifierSource();
-            if (grouped.keySet().stream().anyMatch(branch -> branch.kind().equals("table")
-                    && branch.sourceKey().equals(source) && branch.target().equals(child.id().toString()))) continue;
-            addPath(grouped, "", entryPath(child.id(), child.conditions()).withModifierSource(child.modifierSource()),
-                    names.getOrDefault(source, source), "", source, pathId++);
+            var path = new LootAcquisitionPath(child.id(), null, List.of(), child.conditions(),
+                    LootConditionHandler.UncertaintyLevel.NONE, child.luckAffected(), child.luck(), List.of())
+                    .withModifierSource(child.modifierSource());
+            addPath(grouped, "", path, names.getOrDefault(source, source), "", source, pathId++);
         }
         for (var item : table.items()) {
             if (item.origins().contains(LootOriginKind.UNKNOWN_RUNTIME)) grouped.putIfAbsent(new ScenarioBranch(
@@ -132,8 +106,9 @@ public final class ScenarioBranchCatalog {
     private static void addPath(Map<ScenarioBranch, List<Candidate>> grouped, String signature,
                                 LootAcquisitionPath path, String source, String mode, String sourceKey, int pathId) {
         boolean tag = path.sourceItemTag() != null && path.inlineSource() == null;
-        String kind = path.sourceChildTable() != null ? "table" : tag ? "tag" : "item";
-        String target = path.sourceChildTable() != null ? path.sourceChildTable().toString()
+        ResourceLocation child = signature.isEmpty() ? path.sourceChildTable() : null;
+        String kind = child != null ? "table" : tag ? "tag" : "item";
+        String target = child != null ? child.toString()
                 : tag ? path.sourceItemTag().toString() : signature;
         List<LootConditionInfo> conditions = new ArrayList<>();
         List<LootConditionInfo> extras = new ArrayList<>();
@@ -144,13 +119,11 @@ public final class ScenarioBranchCatalog {
                         || path.functionUncertainty() == LootConditionHandler.UncertaintyLevel.RUNTIME,
                 source, mode, "", false, sourceKey);
         grouped.computeIfAbsent(branch, ignored -> new ArrayList<>()).add(new Candidate(signature,
-                path.sourceChildTable() == null ? "item" : "table",
-                path.sourceChildTable() == null ? signature : path.sourceChildTable().toString(), Integer.toString(pathId), path, ""));
+                child != null ? "table" : "item", child != null ? target : signature, Integer.toString(pathId), path, ""));
     }
 
-    private static LootAcquisitionPath entryPath(ResourceLocation child, List<LootConditionInfo> conditions) {
-        return new LootAcquisitionPath(child, null, List.of(), conditions,
-                LootConditionHandler.UncertaintyLevel.NONE, false, LuckGate.NONE, List.of());
+    private static boolean retained(LootAcquisitionPath path, Set<ResourceLocation> retainedChildren) {
+        return path.sourceChildTable() != null && retainedChildren.contains(path.sourceChildTable());
     }
 
     private static void split(List<LootConditionInfo> source, List<LootConditionInfo> main,

@@ -11,10 +11,15 @@ import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Option;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
@@ -30,10 +35,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.LinkedHashSet;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
+import java.util.Locale;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -44,6 +48,9 @@ public final class ScenarioLabel {
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
     private static final String LIST_SEPARATOR_KEY = KEY_PREFIX + "function.param.list_separator";
     private static final int COMPACT_LIST_PREVIEW_LIMIT = 2;
+    private static final long TICKS_PER_DAY = 24_000;
+    private static final long SECONDS_PER_DAY = 86_400;
+    private static final long DAWN_TICKS = 6_000;
 
     private ScenarioLabel() {
     }
@@ -79,148 +86,157 @@ public final class ScenarioLabel {
         return joined;
     }
 
-    /**
-     * 网格顶栏或页头的简洁状态摘要（按唯一逻辑条件与偏离默认项计数，并纳入环境范围与已排除模组数）。
-     */
-    public static Component selectionSummary(SimulationOptions options, List<String> enabledConditions,
-                                             Collection<String> disabledMods, Environment environment) {
-        int modified = ScenarioControlsView.modifiedConditionCount(options, enabledConditions, disabledMods);
-        int excludedMods = disabledMods.size();
-        if (modified == 0 && excludedMods == 0) {
-            return switch (environment) {
-                case NATURAL -> ScenarioSession.text("environment.natural_short");
-                case ALL -> ScenarioControlsView.hasEnvironmentSelector(options)
-                        ? ScenarioSession.text("environment.all")
-                        : ScenarioSession.text("default_setup");
-            };
+    /** 网格顶栏优先展示有改动的地点与前提，再回落到代表地点。 */
+    public static Component selectionSummary(SimulationOptions options, SimulationInput input) {
+        List<Component> selected = new ArrayList<>();
+        if (input.environment() == Environment.NATURAL) {
+            selected.add(ScenarioControlsView.environmentLabel(Environment.NATURAL));
         }
-        if (modified == 0) {
-            return ScenarioSession.text("scope.excluded_count", excludedMods);
+        var groups = ScenarioControlsView.groups(options).stream()
+                .sorted(Comparator.comparing(group -> group.axis() != Axis.BIOME)).toList();
+        for (var group : groups) {
+            var option = selectedOption(group, input);
+            if (option != null && !option.id().equals(group.defaultOptionId())) {
+                selected.add(groupOptionLabel(group, option));
+            }
         }
-        Component conditionPart;
-        if (modified == 1) {
-            Component single = ScenarioControlsView.singleModifiedLabel(options, enabledConditions, disabledMods);
-            conditionPart = single != null ? single : ScenarioSession.text("conditions.modified_count", 1);
-        } else {
-            conditionPart = ScenarioSession.text("conditions.modified_count", modified);
+        for (ConditionOption option : options.conditions()) {
+            if (ScenarioControlsView.isModified(option, input)) {
+                selected.add(activeConditionLabel(option, input));
+            }
         }
-        return excludedMods == 0
-                ? conditionPart
-                : ScenarioSession.text("scope.summary", conditionPart, excludedMods);
+        if (selected.isEmpty()) {
+            for (var group : groups) {
+                var option = selectedOption(group, input);
+                if (option != null) {
+                    selected.add(groupOptionLabel(group, option));
+                    break;
+                }
+            }
+        }
+        if (selected.isEmpty()) {
+            selected.add(input.environment() == Environment.ALL && options.naturalEnvironment()
+                    ? ScenarioControlsView.environmentLabel(Environment.ALL) : ScenarioSession.text("default_setup"));
+        }
+        return joined(selected);
     }
 
-    /**
-     * 网格顶栏场景选择按钮的图标化富文本 Tooltip 规格。
-     */
-    public static JournalTooltipSpec selectionTooltipSpec(SimulationOptions options, List<String> enabledConditions,
-                                                          Collection<String> disabledMods, ScenarioParams params,
-                                                          Environment environment) {
+    /** 按地点、天气、时段、前提与模组范围列出此场景的生效选择。 */
+    public static JournalTooltipSpec selectionTooltipSpec(SimulationOptions options, SimulationInput input) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
-        boolean hasLocationControls = ScenarioControlsView.hasEnvironmentSelector(options);
-        if (hasLocationControls) {
-            Component envLabel = ScenarioSession.text(switch (environment) {
-                case ALL -> ScenarioControlsView.hasSelectedLocationCondition(options, enabledConditions, disabledMods)
-                        ? "environment.all_or_custom" : "environment.all";
-                case NATURAL -> "environment.natural";
-            });
-            ChatFormatting envColor = environment == Environment.NATURAL ? TooltipBuilder.POSITIVE : TooltipBuilder.ACCENT;
-            Component naturalPlace = environment == Environment.NATURAL ? naturalLocationLabel(options, true) : null;
-            MutableComponent line = envLabel.copy().withStyle(envColor);
-            if (naturalPlace != null) {
-                line.append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                        .append(naturalPlace.copy().withStyle(TooltipBuilder.BODY));
-            }
-            spec.iconLine(UiAtlas.TT_LOCATION, line);
+        if (input.environment() == Environment.NATURAL) {
+            Component place = naturalLocationLabel(options, true);
+            Component name = ScenarioControlsView.environmentLabel(Environment.NATURAL);
+            spec.iconLine(UiAtlas.TT_LOCATION, place == null ? name : joined(List.of(name, place)), TooltipBuilder.BODY);
         }
-
-        int total = ScenarioControlsView.uniqueConditionCount(options);
-        int modified = ScenarioControlsView.modifiedConditionCount(options, enabledConditions, disabledMods);
-        boolean hasMods = !options.controls().mods().isEmpty();
-        if (total == 0 && !hasMods) {
-            spec.line(ScenarioSession.text("no_assumptions"), TooltipBuilder.LABEL);
-        } else if (modified == 0) {
-            if (!hasLocationControls) {
-                spec.line(total == 0
-                        ? ScenarioSession.text("conditions.default_no_env")
-                        : ScenarioSession.text("conditions.none_checked", total), TooltipBuilder.LABEL);
-            }
-        } else {
-            spec.divider();
-            spec.section(ScenarioSession.text("scene.tooltip.assumptions"));
-            for (ConditionOption option : options.conditions()) {
-                if (!ScenarioControlsView.isModified(option, enabledConditions, disabledMods)) {
-                    continue;
-                }
-                Boolean outcome = option.outcome(enabledConditions);
-                UiIcon icon = iconForOption(option);
-                Component name = shortOptionLabel(option);
-                if (Boolean.FALSE.equals(outcome)) {
-                    spec.iconLine(icon, name.copy().withStyle(TooltipBuilder.BODY)
-                            .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                            .append(ScenarioControlsView.state(false).copy().withStyle(TooltipBuilder.NEGATIVE)));
-                } else if (outcome == null) {
-                    spec.iconLine(icon, name.copy().withStyle(TooltipBuilder.BODY)
-                            .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                            .append(ScenarioControlsView.state(null).copy().withStyle(TooltipBuilder.LABEL)));
-                } else {
-                    spec.iconLine(icon, name.copy().withStyle(TooltipBuilder.POSITIVE));
-                }
+        for (var group : ScenarioControlsView.groups(options)) {
+            var option = selectedOption(group, input);
+            if (option == null) continue;
+            spec.line(ScenarioSession.text("groups.selection", groupTitle(group),
+                    groupOptionLabel(group, option).copy().withStyle(TooltipBuilder.POSITIVE)), TooltipBuilder.LABEL);
+        }
+        for (ConditionOption option : options.conditions()) {
+            if (option.inverted() || !option.active(input.disabledMods())) continue;
+            if (Boolean.TRUE.equals(option.outcome(input.enabledConditions(), input.environment()))
+                    || ScenarioControlsView.isModified(option, input)) {
+                spec.iconLine(iconForOption(option), activeConditionLabel(option, input), TooltipBuilder.BODY);
             }
         }
-
-        // 模组联动与模拟装备状态合并为紧凑芯片条，避免默认状态下多行铺开
-        boolean showTool = options.toolSelectionAllowed() || !params.toolId().getPath().equals("air");
-        boolean hasEnchants = !params.toolEnchantments().isEmpty();
-        List<Chip> summaryChips = new ArrayList<>();
-        if (hasMods && disabledMods.isEmpty()) {
-            summaryChips.add(new Chip(UiAtlas.TT_MOD,
-                    ScenarioSession.text("scope.all_included_value").copy().withStyle(TooltipBuilder.POSITIVE), true));
-        }
-        if (!showTool && !hasEnchants) {
-            ChatFormatting luckColor = Float.compare(params.luck(), ScenarioParams.DEFAULT_LUCK) == 0
-                    ? TooltipBuilder.BODY : TooltipBuilder.ACCENT;
-            summaryChips.add(new Chip(UiAtlas.TT_LUCK_UP,
-                    ScenarioSession.text("params.luck_short", ProbabilityFormat.formatLuck(params.luck()))
-                            .copy().withStyle(luckColor), true));
-        }
-        if (!summaryChips.isEmpty()) {
+        if (!options.controls().mods().isEmpty()) {
             spec.divider();
-            spec.statStrip(summaryChips);
-        }
-
-        if (hasMods && !disabledMods.isEmpty()) {
-            spec.divider();
-            spec.section(ScenarioSession.text("scope.heading"));
-            Set<String> disabledSet = new LinkedHashSet<>(disabledMods);
-            options.controls().mods().forEach((modId, modName) -> {
-                boolean excluded = disabledSet.contains(modId);
-                spec.iconLine(UiAtlas.TT_MOD, modName.copy().withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.BODY)
-                        .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                        .append(ScenarioSession.text(excluded ? "scope.state_excluded" : "scope.state_included")
-                                .copy().withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.POSITIVE)));
-            });
-        }
-
-        if (showTool || hasEnchants) {
-            spec.divider();
-            List<Chip> gearChips = new ArrayList<>();
-            if (showTool) {
-                gearChips.add(new Chip(UiAtlas.TT_TOOL, toolDisplayName(options, params).copy().withStyle(TooltipBuilder.BODY), true));
+            if (input.disabledMods().isEmpty()) {
+                spec.iconLine(UiAtlas.TT_MOD, ScenarioSession.text("scope.all_included_value"), TooltipBuilder.POSITIVE);
+            } else {
+                options.controls().mods().forEach((modId, modName) -> {
+                    if (input.disabledMods().contains(modId)) {
+                        spec.iconLine(UiAtlas.TT_MOD, joined(List.of(modName, ScenarioSession.text("scope.state_excluded"))),
+                                TooltipBuilder.LABEL);
+                    }
+                });
             }
-            gearChips.add(new Chip(UiAtlas.TT_LUCK_UP,
+        }
+        ScenarioParams params = input.params();
+        boolean showTool = options.toolSelectionAllowed() || !params.toolId().equals(ResourceLocation.withDefaultNamespace("air"));
+        boolean showLuck = Float.compare(params.luck(), ScenarioParams.DEFAULT_LUCK) != 0;
+        List<Chip> gear = new ArrayList<>();
+        if (showTool) {
+            gear.add(new Chip(UiAtlas.TT_TOOL, toolDisplayName(options, params).copy().withStyle(TooltipBuilder.BODY), true));
+        }
+        if (showLuck) {
+            gear.add(new Chip(UiAtlas.TT_LUCK_UP,
                     ScenarioSession.text("params.luck_short", ProbabilityFormat.formatLuck(params.luck()))
                             .copy().withStyle(TooltipBuilder.ACCENT), true));
-            spec.statStrip(gearChips);
-            if (hasEnchants) {
-                params.toolEnchantments().forEach((id, level) -> spec.iconLine(UiAtlas.TT_ENCHANT,
-                        ScenarioSession.text("params.enchant_level",
-                                ScenarioParamsOverlay.enchantmentName(id), level).copy().withStyle(TooltipBuilder.ACCENT)));
-            }
         }
-
-        spec.divider();
-        spec.line(ScenarioSession.text(hasMods ? "scope.tooltip_open" : "conditions.tooltip_open"), TooltipBuilder.HINT);
+        if (!gear.isEmpty() || !params.toolEnchantments().isEmpty()) {
+            spec.divider();
+            if (!gear.isEmpty()) spec.statStrip(gear);
+            params.toolEnchantments().forEach((id, level) -> spec.iconLine(UiAtlas.TT_ENCHANT,
+                    ScenarioSession.text("params.enchant_level", ScenarioParamsOverlay.enchantmentName(id), level),
+                    TooltipBuilder.ACCENT));
+        }
+        spec.line(ScenarioSession.text("conditions.tooltip_open"), TooltipBuilder.HINT);
         return spec.build();
+    }
+
+    /** 单选区标题，带有实际作用对象和偏移时补充简短方位。 */
+    public static Component groupTitle(ExclusiveScenarioGroup group) {
+        List<Component> parts = new ArrayList<>();
+        parts.add(Component.translatable(groupKey(group.axis())));
+        group.entity().ifPresent(target -> parts.add(
+                Component.translatable(CONDITION_PREFIX + "entity_target." + target.getSerializedName())));
+        if (group.offset().getX() != 0 || group.offset().getY() != 0 || group.offset().getZ() != 0) {
+            parts.add(LootReadableFormat.offsetDescription(group.offset()));
+        }
+        return joined(parts);
+    }
+
+    /** 用代表地点、天气或时刻给互斥选项命名。 */
+    public static Component groupOptionLabel(ExclusiveScenarioGroup group, Option option) {
+        ResourceLocation value = option.representative();
+        return switch (group.axis()) {
+            case DIMENSION, BIOME -> Component.translatableWithFallback(
+                    value.toLanguageKey(group.axis().name().toLowerCase(Locale.ROOT)).replace('/', '.'),
+                    LootReadableFormat.humanizePath(value.getPath()));
+            case WEATHER -> switch (value.getPath()) {
+                case "rain" -> Component.translatable(CONDITION_PREFIX + "weather_check_raining");
+                case "thunder" -> Component.translatable(CONDITION_PREFIX + "weather_check_thundering");
+                default -> ScenarioSession.text("groups.clear_weather");
+            };
+            case TIME -> clockLabel(Long.parseLong(value.getPath()));
+        };
+    }
+
+    private static String groupKey(Axis axis) {
+        return KEY_PREFIX + "simulation.groups." + axis.name().toLowerCase(Locale.ROOT);
+    }
+
+    private static Component clockLabel(long ticks) {
+        long seconds = (ticks + DAWN_TICKS) % TICKS_PER_DAY * SECONDS_PER_DAY / TICKS_PER_DAY;
+        long day = ticks / TICKS_PER_DAY;
+        String clock = seconds % 60 == 0
+                ? String.format(Locale.ROOT, "%02d:%02d", seconds / 3600, seconds / 60 % 60)
+                : String.format(Locale.ROOT, "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        return day == 0 ? Component.literal(clock) : ScenarioSession.text("groups.clock_day", day + 1, clock);
+    }
+
+    private static @Nullable Option selectedOption(ExclusiveScenarioGroup group, SimulationInput input) {
+        return ScenarioControlsView.selectedGroupOptionId(group, input).flatMap(id -> group.options().stream()
+                .filter(option -> option.id().equals(id)).findFirst()).orElse(null);
+    }
+
+    private static Component activeConditionLabel(ConditionOption option, SimulationInput input) {
+        Component name = shortOptionLabel(option);
+        return Boolean.FALSE.equals(option.outcome(input.enabledConditions(), input.environment()))
+                ? Component.translatable(CONDITION_PREFIX + "op.not").append(name) : name;
+    }
+
+    private static Component joined(List<Component> parts) {
+        MutableComponent line = Component.empty();
+        for (Component part : parts) {
+            if (!line.getSiblings().isEmpty()) line.append(" · ");
+            line.append(part);
+        }
+        return line;
     }
 
     private static UiIcon iconForOption(ConditionOption option) {
@@ -229,7 +245,7 @@ public final class ScenarioLabel {
         return AcquisitionPathSimplifier.classifyCondition(target).icon();
     }
 
-    /** 返回用于摘要和替换提示的条件短名，保留显式否定的含义。 */
+    /** 返回用于场景摘要的条件短名，保留显式否定的含义。 */
     public static Component shortOptionLabel(ConditionOption option) {
         ConditionPresentation target = option.condition().displayChildren().size() == 1
                 ? option.condition().displayChildren().getFirst() : option.condition();
@@ -258,11 +274,11 @@ public final class ScenarioLabel {
     }
 
     /**
-     * 单个环境条件选项复选框的暗底 Tooltip（区分二态勾选、三态假设与地点互斥冲突，并对展开的长列表自动折行）。
+     * 单个环境条件选项复选框的暗底 Tooltip（区分二态和三态前提，并对长列表自动折行）。
      */
     public static List<Component> conditionTooltipLines(ConditionOption option, @Nullable Boolean outcome,
-                                                        boolean explicit, boolean conflict) {
-        return conditionTooltipLines(option.condition(), option.inverted(), outcome, explicit, conflict);
+                                                        boolean explicit) {
+        return conditionTooltipLines(option.condition(), option.inverted(), outcome, explicit);
     }
 
     /** 返回三态条件的鼠标右键复位提示。 */
@@ -270,29 +286,17 @@ public final class ScenarioLabel {
         return ScenarioSession.text("scope.right_click_reset").copy().withStyle(TooltipBuilder.HINT);
     }
 
-    /**
-     * 单个原子条件复选框的暗底 Tooltip（仅补充行内未呈现的完整描述、复合子条件与 F3+H ID，不复现图标与药丸）。
-     */
-    public static List<Component> conditionTooltipLines(ConditionPresentation condition, boolean checked) {
-        return conditionTooltipLines(condition, false, checked, false, false);
-    }
-
     private static List<Component> conditionTooltipLines(ConditionPresentation condition, boolean inverted,
-                                                         @Nullable Boolean outcome, boolean explicit, boolean conflict) {
+                                                         @Nullable Boolean outcome, boolean explicit) {
         JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
         Component baseShort = plainShortLabel(condition);
         Component shortLabel = inverted
                 ? Component.translatable(CONDITION_PREFIX + "op.not").append(baseShort)
                 : baseShort;
-        var titleStyle = conflict ? TooltipBuilder.LABEL
-                : Boolean.TRUE.equals(outcome) ? TooltipBuilder.POSITIVE
+        var titleStyle = Boolean.TRUE.equals(outcome) ? TooltipBuilder.POSITIVE
                 : explicit && Boolean.FALSE.equals(outcome) ? TooltipBuilder.NEGATIVE : TooltipBuilder.BODY;
         spec.line(shortLabel, titleStyle);
-        if (conflict) {
-            spec.line(ScenarioSession.text("scope.current_state",
-                    ScenarioSession.text("scope.location_conflict_state").copy().withStyle(TooltipBuilder.NEGATIVE)),
-                    TooltipBuilder.LABEL);
-        } else if (explicit) {
+        if (explicit) {
             var stateStyle = outcome == null ? TooltipBuilder.LABEL
                     : outcome ? TooltipBuilder.POSITIVE : TooltipBuilder.NEGATIVE;
             spec.line(ScenarioSession.text("scope.current_state",
@@ -324,7 +328,7 @@ public final class ScenarioLabel {
             spec.line(Component.literal(condition.conditionType().toString()), TooltipBuilder.HINT);
         }
 
-        if (!explicit && !conflict) {
+        if (!explicit) {
             spec.line(ScenarioSession.text(Boolean.TRUE.equals(outcome) ? "conditions.click_uncheck" : "conditions.click_check"),
                     TooltipBuilder.HINT);
         }
@@ -343,16 +347,6 @@ public final class ScenarioLabel {
     public static Component optionLabel(ConditionOption option) {
         Component label = shortConditionLabel(option.condition());
         return option.inverted() ? operator("op.not").append(label) : label;
-    }
-
-    /**
-     * 从暗底上下文安全提取纯文本条件选项标签（保留反向“非”前缀并剥离羊皮纸文字着色）。
-     */
-    public static Component plainOptionLabel(ConditionOption option) {
-        Component label = plainShortLabel(option.condition());
-        return option.inverted()
-                ? Component.translatable(CONDITION_PREFIX + "op.not").append(label)
-                : label;
     }
 
     public static Component symbol(String value) {

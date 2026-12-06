@@ -58,7 +58,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
 
         static Gate fact(ConditionIdentity name, UnknownReason reason) {
-            return new Gate(0, 1, reason, false, new FactValue(name));
+            return new Gate(0, 1, reason, false, new FactValue(name, reason));
         }
 
         Gate resolve(Map<ConditionIdentity, Boolean> known) {
@@ -122,12 +122,15 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         String key();
     }
 
-    record FactValue(ConditionIdentity name) implements FactExpression {
-        public Gate resolve(Map<ConditionIdentity, Boolean> facts) { return Boolean.TRUE.equals(facts.get(name)) ? Gate.ALWAYS : Gate.NEVER; }
+    record FactValue(ConditionIdentity name, UnknownReason reason) implements FactExpression {
+        public Gate resolve(Map<ConditionIdentity, Boolean> facts) {
+            Boolean value = facts.get(name);
+            return value == null ? Gate.fact(name, reason) : value ? Gate.ALWAYS : Gate.NEVER;
+        }
 
         public void collect(Set<ConditionIdentity> facts) { facts.add(name); }
 
-        public String key() { return name.key(); }
+        public String key() { return name.key() + ":" + reason; }
     }
 
     record FactBinary(Gate before, Gate after, boolean all) implements FactExpression {
@@ -168,7 +171,12 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
     record Entry(Gate gate, LootExpansion mode, List<Entry> children, List<Ticket> tickets) {}
 
-    record Ticket(int weight, List<ItemStack> items, Call child, List<Function> functions) {}
+    record Ticket(int weight, List<ItemStack> items, @Nullable Call child, List<Function> functions,
+                  @Nullable UnknownReason opaqueOutput) {
+        Ticket(int weight, List<ItemStack> items, @Nullable Call child, List<Function> functions) {
+            this(weight, items, child, functions, null);
+        }
+    }
 
     record Call(@Nullable LootCallSite site, Table table) {
         @Nullable ResourceLocation id() {

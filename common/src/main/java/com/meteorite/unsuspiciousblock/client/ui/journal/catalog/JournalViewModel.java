@@ -789,6 +789,7 @@ public class JournalViewModel {
         ResourceLocation table = definition.id();
         var progress = ArchaeologyJournalClientState.projectProgress(stored);
         Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
+        boolean excludedEntries = JournalProbability.hasExcludedEntries(measurement);
         List<ItemGridPanel.GridItem> gridItems = new ArrayList<>();
         Set<ResourceLocation> luckAffectedChildren = new HashSet<>();
         for (ItemDefinition item : definition.items()) {
@@ -798,7 +799,7 @@ public class JournalViewModel {
                 }
             }
             if (CatalogQueryIndex.hasDirectSource(item)) {
-                gridItems.add(buildDirectGridItem(item, progress, identities.get(item.id())));
+                gridItems.add(buildDirectGridItem(item, progress, identities.get(item.id()), excludedEntries));
             }
         }
         gridItems.sort(Comparator.comparing(ItemGridPanel.GridItem::cardProbability, JournalProbability.ORDER));
@@ -901,7 +902,8 @@ public class JournalViewModel {
     }
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
-            @Nullable ArchaeologyJournalState.TableProgress progress, @Nullable Probability identityProbability) {
+            @Nullable ArchaeologyJournalState.TableProgress progress, @Nullable Probability identityProbability,
+            boolean excludedEntries) {
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || unlocked && currentSearch.matchesItem(item.id(), item.displayName().getString());
@@ -909,7 +911,9 @@ public class JournalViewModel {
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
                 item.probability(), identityProbability, unlocked, count, item.signature(), highlighted,
                 item.acquisitionPaths(), item.injected(),
-                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints());
+                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(),
+                excludedEntries && item.probability() instanceof Probability.Unknown(var reason)
+                        && reason != UnknownReason.NOT_SIMULATED);
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

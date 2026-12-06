@@ -45,7 +45,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -281,11 +280,8 @@ public final class ScenarioSession {
         if (call == null || call.options() == null) return base;
         var saved = SimulationPreferenceStore.getDraft(call.ref().address());
         if (saved == null) return base;
-        if (call.options().resolve(saved.conditions(), saved.disabledMods(), saved.params(), saved.environment()).isEmpty()) {
-            SimulationPreferenceStore.discardDraft(call.ref().address());
-            return base;
-        }
-        return base.withInput(new SimulationInput(saved.conditions(), saved.disabledMods(), saved.params(), saved.environment()));
+        var restored = call.options().restore(saved.input());
+        return restored == null ? base : base.withInput(restored.selection());
     }
 
     /** 关闭编辑面时保存有效输入，按原调用地址写入。 */
@@ -499,7 +495,10 @@ public final class ScenarioSession {
         var restored = options.restore(saved == null ? null : saved.input());
         if (restored == null) return null;
         var choice = new SimulationPreferenceStore.Selection(restored.selection());
-        if (saved != null && saved.equals(choice)) recoverableSelections.add(address.tableId());
+        if (saved != null) {
+            if (saved.equals(choice)) recoverableSelections.add(address.tableId());
+            else SimulationPreferenceStore.put(address, choice);
+        }
         state.SELECTIONS.put(address.tableId(), choice);
         return restored.input();
     }
@@ -544,11 +543,19 @@ public final class ScenarioSession {
                     : options.setCondition(option, current.conditions(), current.disabledMods(), current.environment(), value);
             if (change == null || change.enabled().size() == current.conditions().size()
                     && change.enabled().containsAll(current.conditions())) return;
-            var environment = option.location() ? Environment.ALL : current.environment();
+            var environment = options.conditionEnvironment(option, current.environment());
             applyDraft(draft(table, new SimulationInput(List.copyOf(change.enabled()), current.disabledMods(),
                     current.params(), environment)));
             return;
         }
+    }
+
+    /** 选择已签发的单选组成员，并查询该具体场景的缓存。 */
+    public void selectGroup(ResourceLocation table, String groupId, String optionId) {
+        var current = selection(table);
+        if (current == null) return;
+        signedOptions(table).selectGroup(current.input(), groupId, optionId)
+                .ifPresent(input -> applyDraft(draft(table, input)));
     }
 
     /** 按有限的 {@code delta} 增减当前幸运，裁剪至幸运范围后查询对应缓存。 */
@@ -565,13 +572,7 @@ public final class ScenarioSession {
     public void selectEnvironment(ResourceLocation table, Environment environment) {
         var current = selection(table);
         if (current == null || current.environment() == environment) return;
-        List<String> conditions = current.conditions();
-        if (environment == Environment.NATURAL) {
-            var scoped = signedOptions(table).conditions().stream().filter(ConditionOption::location)
-                    .map(ConditionOption::id).collect(Collectors.toSet());
-            conditions = conditions.stream().filter(id -> !scoped.contains(id)).toList();
-        }
-        var next = draft(table, new SimulationInput(conditions, current.disabledMods(), current.params(), environment));
+        var next = draft(table, signedOptions(table).withEnvironment(current.input(), environment));
         if (environment == Environment.NATURAL) applyDraftAndSimulate(next);
         else applyDraft(next);
     }
@@ -589,8 +590,7 @@ public final class ScenarioSession {
     public void resetControls(ResourceLocation table) {
         var current = selection(table);
         if (current == null) return;
-        applyDraft(draft(table, new SimulationInput(List.of(), List.of(), current.params(),
-                signedOptions(table).naturalEnvironment() ? Environment.NATURAL : Environment.ALL)));
+        applyDraft(draft(table, signedOptions(table).defaultInput(current.params())));
     }
 
     private void ensureCacheQuery(ResourceLocation table) {

@@ -10,8 +10,8 @@ import java.util.Objects;
  */
 public record SimulationInput(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
                               Environment environment) {
-    /** 自由环境由勾选条件限定范围，自然生成地还采用表签发的环境预设。 */
-    public enum Environment { ALL, NATURAL }
+    /** 汇总场景按选择限定范围，自然场景使用生成地，具体场景绑定代表世界与前提。 */
+    public enum Environment { ALL, NATURAL, CONCRETE }
 
     /** 未指定环境口径时，仅由勾选条件限定范围。 */
     public SimulationInput(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params) {
@@ -31,17 +31,13 @@ public record SimulationInput(List<String> enabledConditions, List<String> disab
         this(enabledConditions, List.of(), params);
     }
 
-    /** 是否在全部地点范围内使用默认条件与模组选择。 */
-    public boolean isBaseline() {
-        return environment == Environment.ALL && enabledConditions.isEmpty() && disabledMods.isEmpty();
-    }
-
     /** 生成稳定的场景段落，自然生成地另加后缀以区分预设。 */
     public String scenarioKey() {
         String segment = SimulationInputKey.scenarioSegment(enabledConditions, disabledMods);
         return switch (environment) {
             case ALL -> segment;
             case NATURAL -> segment + "+natural";
+            case CONCRETE -> segment + "+concrete";
         };
     }
 

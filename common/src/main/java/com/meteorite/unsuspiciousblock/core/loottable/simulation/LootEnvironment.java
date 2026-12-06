@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import net.minecraft.advancements.critereon.LocationPredicate;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
@@ -21,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -34,21 +37,24 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** 场景约束下的有限世界读取域。每个区域贯穿一次完整的表和规则链求值。 */
-record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
+record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concrete) {
     private static final int MAX_REGIONS = 128;
     private static final int MAX_SHAPES = 4096;
-    private static final ResourceLocation NO_RAIN = ResourceLocation.withDefaultNamespace("no_rain");
-    private static final ResourceLocation RAIN = ResourceLocation.withDefaultNamespace("rain");
-    private static final ResourceLocation THUNDER = ResourceLocation.withDefaultNamespace("thunder");
+    static final ResourceLocation NO_RAIN = ResourceLocation.withDefaultNamespace("no_rain");
+    static final ResourceLocation RAIN = ResourceLocation.withDefaultNamespace("rain");
+    static final ResourceLocation THUNDER = ResourceLocation.withDefaultNamespace("thunder");
     private static final Set<ResourceLocation> WEATHER = Set.of(NO_RAIN, RAIN, THUNDER);
 
-    enum Kind { DIMENSION, BIOME, WEATHER }
-    record Read(Optional<EntityTarget> entity, Kind kind, boolean truncate, BlockPos offset) {
+    private static final ResourceLocation OVERWORLD = ResourceLocation.withDefaultNamespace("overworld");
+    private static final ResourceLocation PLAINS = ResourceLocation.withDefaultNamespace("plains");
+
+    record Read(Optional<EntityTarget> entity, Axis kind, boolean truncate, BlockPos offset) {
         Set<ResourceLocation> domain(LootTableSourceSnapshot sources) {
             return switch (kind) {
                 case DIMENSION -> sources.environmentDomain(false);
                 case BIOME -> sources.environmentDomain(true);
                 case WEATHER -> WEATHER;
+                case TIME -> throw new IllegalStateException("Time domain requires table predicates");
             };
         }
     }
@@ -132,18 +138,13 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
             }
         }
 
-        Map<Read, Set<ResourceLocation>> domains = new LinkedHashMap<>();
-        LootTableContextPrior prior = input.environment() == SimulationInput.Environment.NATURAL
-                ? sources.contextPrior(invocation.address().rootTable()) : null;
-        if (prior != null) {
-            applyPrior(prior, domains);
-        }
+        var bound = invocation.worldSelection().executionDomains();
+        Map<Read, Set<ResourceLocation>> domains = new LinkedHashMap<>(bound);
+        boolean concrete = input.environment() == Environment.CONCRETE;
         domains.keySet().removeIf(read -> !available(read, host));
         for (var test : allTests) {
             var read = test.read();
-            if (available(read, host)) {
-                domains.computeIfAbsent(read, key -> key.domain(sources));
-            }
+            if (available(read, host)) domains.computeIfAbsent(read, key -> key.domain(sources));
         }
         for (var entry : fixed.entrySet()) {
             var constraints = facts(entry.getKey());
@@ -152,17 +153,21 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
                 domains.computeIfPresent(test.read(), (read, domain) -> subset(domain, test.matches(), entry.getValue()));
             }
         }
+        if (concrete) {
+            domains.replaceAll((read, domain) -> bound.containsKey(read) || domain.isEmpty()
+                    ? domain : Set.of(representative(read.kind(), domain)));
+        }
         Set<ResourceLocation> sensitiveTables = propagateSensitiveTables(directTableReads, callers, domains.keySet());
         if (work.remaining <= 0) sensitiveTables = Set.copyOf(visited);
         if (domains.values().stream().anyMatch(Set::isEmpty)) return new Plan(List.of(), sensitiveTables, true);
 
         // 先切分维度与天气，已排除的分支无需继续按群系切分。
         List<LootEnvironment> regions = new ArrayList<>();
-        regions.add(new LootEnvironment(Map.copyOf(domains)));
+        regions.add(new LootEnvironment(Map.copyOf(domains), concrete));
         boolean complete = work.remaining > 0;
 
         List<Test> worldTests = allTests.stream()
-                .filter(test -> test.read().kind() != Kind.BIOME && domains.containsKey(test.read())).toList();
+                .filter(test -> test.read().kind() != Axis.BIOME && domains.containsKey(test.read())).toList();
         var worldResult = splitRegions(regions, region -> worldTests);
         regions = worldResult.regions();
         complete &= worldResult.complete();
@@ -185,7 +190,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         for (var group : groups) {
             if (isFalsified(region, group.guards())) continue;
             for (var test : group.tests()) {
-                if (test.read().kind() == Kind.BIOME && activeReads.contains(test.read())) {
+                if (test.read().kind() == Axis.BIOME && activeReads.contains(test.read())) {
                     active.add(test);
                 }
             }
@@ -272,10 +277,10 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         return new SplitOutcome(next, complete);
     }
 
-    private static List<Set<ResourceLocation>> partitionBySignature(Set<ResourceLocation> domain, List<Test> tests) {
+    static List<Set<ResourceLocation>> partitionBySignature(Set<ResourceLocation> domain, List<Test> tests) {
         if (domain.size() <= 1 || tests.isEmpty()) return List.of(domain);
         Map<BitSet, Set<ResourceLocation>> buckets = new LinkedHashMap<>();
-        for (var id : domain) {
+        for (var id : domain.stream().sorted().toList()) {
             BitSet signature = new BitSet(tests.size());
             for (int index = 0; index < tests.size(); index++) {
                 if (tests.get(index).matches().contains(id)) signature.set(index);
@@ -283,6 +288,18 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
             buckets.computeIfAbsent(signature, ignored -> new LinkedHashSet<>()).add(id);
         }
         return buckets.values().stream().map(Set::copyOf).toList();
+    }
+
+    static ResourceLocation representative(Axis axis, Set<ResourceLocation> domain) {
+        var preferred = switch (axis) {
+            case DIMENSION -> List.of(OVERWORLD);
+            case BIOME -> List.of(PLAINS);
+            case WEATHER -> List.of(NO_RAIN, RAIN, THUNDER);
+            case TIME -> List.of(ScenarioTime.id(0));
+        };
+        return preferred.stream().filter(domain::contains).findFirst().orElseGet(() -> axis == Axis.TIME
+                ? domain.stream().min(Comparator.comparingLong(ScenarioTime::tick)).orElseThrow()
+                : domain.stream().min(ResourceLocation::compareTo).orElseThrow());
     }
 
     private static Set<ResourceLocation> propagateSensitiveTables(Map<ResourceLocation, Set<Read>> directReads,
@@ -312,13 +329,13 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         Set<ResourceLocation> dimSet = Set.of(prior.dimension());
         Set<ResourceLocation> biomeSet = prior.biomes().isEmpty() ? Set.of() : Set.copyOf(prior.biomes());
         for (var entity : entities) {
-            target.put(new Read(entity, Kind.DIMENSION, false, BlockPos.ZERO), dimSet);
+            target.put(new Read(entity, Axis.DIMENSION, false, BlockPos.ZERO), dimSet);
             if (!biomeSet.isEmpty()) {
                 if (prior.entity().equals(Optional.of(EntityTarget.ATTACKER))) {
-                    target.put(new Read(entity, Kind.BIOME, prior.truncate(), BlockPos.ZERO), biomeSet);
+                    target.put(new Read(entity, Axis.BIOME, prior.truncate(), BlockPos.ZERO), biomeSet);
                 } else {
-                    target.put(new Read(entity, Kind.BIOME, false, BlockPos.ZERO), biomeSet);
-                    target.put(new Read(entity, Kind.BIOME, true, BlockPos.ZERO), biomeSet);
+                    target.put(new Read(entity, Axis.BIOME, false, BlockPos.ZERO), biomeSet);
+                    target.put(new Read(entity, Axis.BIOME, true, BlockPos.ZERO), biomeSet);
                 }
             }
         }
@@ -336,12 +353,20 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
     private LootEnvironment with(Read read, Set<ResourceLocation> domain) {
         var copy = new LinkedHashMap<>(domains);
         copy.put(read, domain);
-        return new LootEnvironment(Map.copyOf(copy));
+        return new LootEnvironment(Map.copyOf(copy), concrete);
     }
 
     @Nullable Boolean outcome(LootItemCondition condition) {
         var facts = facts(condition);
-        if (facts.isEmpty()) return null;
+        if (facts.isEmpty()) {
+            ScenarioTime time = ScenarioTime.read(condition);
+            if (time == null) return null;
+            var role = condition instanceof LootWorldCondition world ? world.entity() : Optional.<EntityTarget>empty();
+            var ticks = domains.get(new Read(role, Axis.TIME, false, BlockPos.ZERO));
+            if (ticks == null) return concrete ? time.matches(0) : null;
+            boolean first = time.matches(ScenarioTime.tick(ticks.iterator().next()));
+            return ticks.stream().allMatch(tick -> time.matches(ScenarioTime.tick(tick)) == first) ? first : null;
+        }
         boolean unknown = false;
         for (var test : facts) {
             var domain = domains.get(test.read());
@@ -385,8 +410,8 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
         };
     }
 
-    private static boolean available(Read read, LootHost host) {
-        if (read.kind() == Kind.BIOME && !host.origin()) return false;
+    static boolean available(Read read, LootHost host) {
+        if ((read.kind() == Axis.BIOME || read.kind() == Axis.DIMENSION) && !host.origin()) return false;
         return read.entity().isEmpty()
                 || host.fact(read.entity().get().getParam()) == LootHost.Fact.PRESENT;
     }
@@ -438,14 +463,14 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
                     .filter(state -> raining.isEmpty() || raining.get() != state.equals(NO_RAIN))
                     .filter(state -> thundering.isEmpty() || thundering.get() == state.equals(THUNDER))
                     .collect(Collectors.toUnmodifiableSet());
-            return List.of(new Test(new Read(entity, Kind.WEATHER, false, BlockPos.ZERO), matches));
+            return List.of(new Test(new Read(entity, Axis.WEATHER, false, BlockPos.ZERO), matches));
         }
         if (!(condition instanceof LocationCheck(var location, var offset)) || location.isEmpty()) return List.of();
         LocationPredicate predicate = location.get();
         if (hasLocalRestrictions(predicate)) return List.of();
         List<Test> result = new ArrayList<>(2);
         if (predicate.dimension().isPresent()) {
-            result.add(new Test(new Read(entity, Kind.DIMENSION, false, BlockPos.ZERO),
+            result.add(new Test(new Read(entity, Axis.DIMENSION, false, BlockPos.ZERO),
                     Set.of(predicate.dimension().get().location())));
         }
         if (predicate.biomes().isPresent()) {
@@ -455,7 +480,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains) {
                 if (key.isEmpty()) return List.of();
                 ids.add(key.get().location());
             }
-            result.add(new Test(new Read(entity, Kind.BIOME, truncate, offset), Set.copyOf(ids)));
+            result.add(new Test(new Read(entity, Axis.BIOME, truncate, offset), Set.copyOf(ids)));
         }
         return result;
     }

@@ -13,6 +13,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Option;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
@@ -32,6 +36,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /** 浮层、顶栏与场景文档共用的来源分组、稳定排序、图标状态、模组影响聚合与操作提示。 */
@@ -83,11 +88,6 @@ public final class ScenarioControlsView {
             }
             return ScenarioSession.text("modifiers.impact_short.may_change");
         }
-
-        /** 带模组名的单行影响摘要（如「Relics：可能增减掉落」）。 */
-        public Component namedImpact() {
-            return ScenarioSession.text("modifiers.named_impact", displayName, impactText());
-        }
     }
 
     /**
@@ -96,51 +96,45 @@ public final class ScenarioControlsView {
      * @param source      来源键（{@link ConditionOption#TABLE} 或模组命名空间）
      * @param title       分组或条件主名称
      * @param condition   关联的原子条件；分组标题与模组开关行为 {@code null}
-     * @param lastInGroup 是否为所属分组内的最后一条子条件（供浮层绘制树形连接线）
      */
-    public record Row(String source, Component title, @Nullable ConditionOption condition, boolean lastInGroup) {
+    public record Row(String source, Component title, @Nullable ConditionOption condition) {
+        /** 判断本行是否属于原表。 */
         public boolean base() {
             return source.equals(ConditionOption.TABLE);
         }
 
+        /** 判断当前模组范围是否计入本行。 */
         public boolean active(Collection<String> disabled) {
             return condition == null ? !disabled.contains(source) : condition.active(disabled);
         }
 
-        public boolean explicit() {
+        private boolean explicit() {
             return condition != null && ((Controlled) condition.condition().semantics()).explicit();
         }
 
-        /** 判断这行的下一步操作是否无法通过替换已选地点执行。 */
-        public boolean conflicts(SimulationOptions options, Collection<String> enabled, Collection<String> disabled,
-                                 Environment environment) {
-            if (condition == null) return options.modConflict(source, enabled, disabled, environment);
-            return active(disabled) && options.cycleConditionChange(condition, enabled, disabled, environment) == null;
+        /** 判断当前前提是否还有可选的下一状态。 */
+        public boolean conflicts(SimulationOptions options, SimulationInput input) {
+            if (condition == null) return false;
+            return active(input.disabledMods()) && options.cycleConditionChange(condition,
+                    input.enabledConditions(), input.disabledMods(), input.environment()) == null;
         }
 
         /** 返回分组的启用状态或条件真值，未指定的条件保留 {@code null}。 */
-        public @Nullable Boolean outcome(Collection<String> enabled, Collection<String> disabled) {
+        public @Nullable Boolean outcome(SimulationInput input) {
             if (condition == null) {
-                return active(disabled);
+                return active(input.disabledMods());
             }
-            return condition.outcome(enabled);
-        }
-
-        /** 返回该行的状态图标（互斥冲突时统一回落为闭合锁）；原表标题行无图标返回 {@code null}。 */
-        public @Nullable UiIcon displayIcon(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
-            if (conflict) {
-                return UiAtlas.icon(UiAtlas.Icon.DISABLED);
-            }
-            return icon(enabled, disabled);
+            return condition.location() ? condition.outcome(input.enabledConditions())
+                    : condition.outcome(input.enabledConditions(), input.environment());
         }
 
         /** 返回该行的常态交互图标；原表标题行无图标返回 {@code null}。 */
-        public @Nullable UiIcon icon(Collection<String> enabled, Collection<String> disabled) {
+        public @Nullable UiIcon icon(SimulationInput input) {
             if (condition == null) {
-                return base() ? null : active(disabled) ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
+                return base() ? null : active(input.disabledMods()) ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
             }
-            Boolean value = outcome(enabled, disabled);
-            if (!explicit()) {
+            Boolean value = outcome(input);
+            if (!threeState(input)) {
                 return UiAtlas.icon(Boolean.TRUE.equals(value)
                         ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
             }
@@ -151,28 +145,29 @@ public final class ScenarioControlsView {
         }
 
         /** 返回右侧/尾部的紧凑状态短词；原表标题与二态环境条件无需后缀返回 {@code null}。 */
-        public @Nullable Component statusBadge(Collection<String> enabled, Collection<String> disabled) {
+        public @Nullable Component statusBadge(SimulationInput input) {
             if (condition == null) {
-                return base() ? null : ScenarioSession.text(active(disabled) ? "scope.state_included" : "scope.state_excluded");
+                return base() ? null : ScenarioSession.text(active(input.disabledMods())
+                        ? "scope.state_included" : "scope.state_excluded");
             }
-            return explicit() ? state(outcome(enabled, disabled)) : null;
+            return threeState(input) ? state(outcome(input)) : null;
         }
 
         /** 羊皮纸浅底下的主名称文字色。 */
-        public int nameColor(Collection<String> enabled, Collection<String> disabled) {
-            if (!active(disabled)) return UiTextScheme.PARCHMENT.hint();
+        public int nameColor(SimulationInput input, boolean conflict) {
+            if (conflict || !active(input.disabledMods())) return UiTextScheme.PARCHMENT.hint();
             if (condition == null) return UiTextScheme.PARCHMENT.title();
-            Boolean value = outcome(enabled, disabled);
+            Boolean value = outcome(input);
             if (Boolean.TRUE.equals(value)) return JournalTextColors.COMPLETED;
-            if (explicit() && Boolean.FALSE.equals(value)) return JournalTextColors.SEVERE;
+            if (threeState(input) && Boolean.FALSE.equals(value)) return JournalTextColors.SEVERE;
             return UiTextScheme.PARCHMENT.body();
         }
 
         /** 羊皮纸浅底下的右侧状态短词语义色。 */
-        public int statusColor(Collection<String> enabled, Collection<String> disabled) {
-            if (!active(disabled)) return UiTextScheme.PARCHMENT.hint();
+        public int statusColor(SimulationInput input) {
+            if (!active(input.disabledMods())) return UiTextScheme.PARCHMENT.hint();
             if (condition == null) return JournalTextColors.COMPLETED;
-            Boolean value = outcome(enabled, disabled);
+            Boolean value = outcome(input);
             if (value == null) return UiTextScheme.PARCHMENT.label();
             return value ? JournalTextColors.COMPLETED : JournalTextColors.SEVERE;
         }
@@ -181,69 +176,62 @@ public final class ScenarioControlsView {
          * 场景文档行使用的分段着色标签：默认「不限」、已满足条件与已启用模组仅使用图标和颜色，
          * 依靠行首统一图标与颜色表达，减少狭窄书页上的不必要折行。
          */
-        public Component styledLabel(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
-            int nameColor = conflict ? UiTextScheme.PARCHMENT.hint() : nameColor(enabled, disabled);
+        public Component styledLabel(SimulationInput input, boolean conflict) {
+            int nameColor = nameColor(input, conflict);
             MutableComponent result = title.copy().withStyle(style -> style.withColor(nameColor));
-            Component badge = compactDocumentBadge(enabled, disabled, conflict);
-            if (badge != null) {
-                int statusColor = conflict ? UiTextScheme.PARCHMENT.hint() : statusColor(enabled, disabled);
+            if (!conflict && threeState(input) && Boolean.FALSE.equals(outcome(input))) {
                 result.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
-                        .append(badge.copy().withStyle(style -> style.withColor(statusColor)));
+                        .append(state(false).copy().withStyle(style -> style.withColor(statusColor(input))));
             }
             return result;
         }
 
-        private @Nullable Component compactDocumentBadge(Collection<String> enabled, Collection<String> disabled,
-                                                         boolean conflict) {
-            if (conflict) {
-                return ScenarioSession.text("scope.location_conflict_short");
-            }
-            if (condition == null) {
-                return base() || active(disabled) ? null : ScenarioSession.text("scope.state_excluded");
-            }
-            if (!explicit()) {
-                return null;
-            }
-            return Boolean.FALSE.equals(outcome(enabled, disabled)) ? state(Boolean.FALSE) : null;
+        /** 具体场景下的独立前提只有开关两态，地点范围仍可留空。 */
+        public boolean threeState(SimulationInput input) {
+            return condition != null && explicit()
+                    && (condition.location() || input.environment() != Environment.CONCRETE);
         }
 
-        /** 返回行提示，包含下一次点击将替换的地点短名。 */
-        public List<Component> tooltip(SimulationOptions options, Collection<String> enabled,
-                                       Collection<String> disabled, Environment environment, boolean conflict) {
-            if (condition == null) {
-                if (base()) return List.of();
-                return modToggleTooltip(title, active(disabled), conflict, null, false);
-            }
-            boolean isActive = active(disabled);
-            Boolean value = outcome(enabled, disabled);
-            List<Component> lines = new ArrayList<>(ScenarioLabel.conditionTooltipLines(condition, value, explicit(), conflict));
+        /** 独立前提的短提示，三态时附上复位操作。 */
+        public List<Component> tooltip(SimulationInput input, boolean conflict) {
+            if (condition == null) return List.of();
             if (conflict) {
-                lines.add(ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.HINT));
-            } else if (!isActive) {
-                lines.add(ScenarioSession.text("scope.retained").copy().withStyle(TooltipBuilder.HINT));
-            } else if (explicit()) {
-                lines.add(ScenarioSession.text("scope.cycle").copy().withStyle(TooltipBuilder.HINT));
+                return List.of(ScenarioSession.text("scope.location_conflict_state")
+                        .copy().withStyle(TooltipBuilder.LABEL));
             }
-            if (isActive && !conflict && condition.location()) {
-                var change = options.cycleConditionChange(condition, enabled, disabled, environment);
-                if (change != null && !change.replacedLocations().isEmpty()) {
-                    MutableComponent names = Component.empty();
-                    for (ConditionOption replaced : change.replacedLocations()) {
-                        if (!names.getSiblings().isEmpty()) names.append(" · ");
-                        names.append(ScenarioLabel.shortOptionLabel(replaced));
-                    }
-                    lines.addAll(ClientTooltipBridge.splitLines(
-                            ScenarioSession.text("scope.replace_conflict", names).copy().withStyle(TooltipBuilder.HINT),
-                            TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
-                }
-                if (environment == Environment.NATURAL) {
-                    lines.addAll(ClientTooltipBridge.splitLines(
-                            ScenarioSession.text("environment.natural_switch_hint").copy().withStyle(TooltipBuilder.HINT),
-                            TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
-                }
-            }
+            boolean threeState = threeState(input);
+            List<Component> lines = new ArrayList<>(ScenarioLabel.conditionTooltipLines(condition, outcome(input), threeState));
+            if (threeState && active(input.disabledMods())) lines.add(ScenarioLabel.rightClickResetHint());
             return List.copyOf(lines);
         }
+    }
+
+    /** 按物理轴排列单选组，每组内优先展示默认成员。 */
+    public static List<ExclusiveScenarioGroup> groups(SimulationOptions options) {
+        return options.groups().stream().sorted(Comparator.comparing(ExclusiveScenarioGroup::axis)).toList();
+    }
+
+    /** 供滚动列表、书页和侧栏共用的单选顺序。 */
+    public static List<Option> groupChoices(ExclusiveScenarioGroup group) {
+        return group.options().stream().sorted(Comparator.comparing(option -> !option.id().equals(group.defaultOptionId())))
+                .toList();
+    }
+
+    /** 自然生成地的维度与群系由只读摘要呈现。 */
+    public static Optional<String> selectedGroupOptionId(ExclusiveScenarioGroup group, SimulationInput input) {
+        boolean location = group.axis() == Axis.DIMENSION || group.axis() == Axis.BIOME;
+        return location && input.environment() == Environment.NATURAL
+                ? Optional.empty() : group.selectedOptionId(input);
+    }
+
+    /** 判断选项是否为当前组的生效成员。 */
+    public static boolean selected(ExclusiveScenarioGroup group, Option option, SimulationInput input) {
+        return selectedGroupOptionId(group, input).filter(option.id()::equals).isPresent();
+    }
+
+    /** 选项的暗底提示在文字裁剪时保留完整名称。 */
+    public static List<Component> groupTooltip(ExclusiveScenarioGroup group, Option option) {
+        return List.of(ScenarioLabel.groupOptionLabel(group, option).copy().withStyle(TooltipBuilder.BODY));
     }
 
     /**
@@ -413,6 +401,7 @@ public final class ScenarioControlsView {
         };
     }
 
+    /** 格式化三态前提的简短状态。 */
     public static Component state(@Nullable Boolean value) {
         return ScenarioSession.text(value == null ? "scope.unspecified" : value ? "scope.true" : "scope.false");
     }
@@ -426,123 +415,51 @@ public final class ScenarioControlsView {
         return count;
     }
 
-    /** 统计当前活跃且结果偏离默认值的唯一逻辑条件数。 */
-    public static int modifiedConditionCount(SimulationOptions options, Collection<String> enabled,
-                                             Collection<String> disabled) {
-        int count = 0;
-        for (ConditionOption option : options.conditions()) {
-            if (isModified(option, enabled, disabled)) count++;
-        }
-        return count;
+    /** 判断是否偏离默认环境、单选项、独立条件或模组范围。 */
+    public static boolean hasCustomSelection(SimulationOptions options, SimulationInput input) {
+        var defaults = options.defaultInput(input.params());
+        return input.environment() != defaults.environment()
+                || !input.disabledMods().isEmpty()
+                || !input.enabledConditions().equals(defaults.enabledConditions());
     }
 
-    /** 判断当前是否偏离默认场景（含修改条件或排除外部模组）。 */
-    public static boolean hasCustomSelection(SimulationOptions options, Collection<String> enabled,
-                                             Collection<String> disabled) {
-        return !disabled.isEmpty() || modifiedConditionCount(options, enabled, disabled) > 0;
+    /** 单条活跃前提的值是否偏离当前环境的默认设置。 */
+    public static boolean isModified(ConditionOption option, SimulationInput input) {
+        if (option.inverted() || !option.active(input.disabledMods())) return false;
+        return !Objects.equals(option.outcome(input.enabledConditions(), input.environment()),
+                option.outcome(List.of(), input.environment()));
     }
 
-    /** 判断当前是否偏离表默认环境范围、条件勾选或模组范围。 */
-    public static boolean hasCustomSelection(SimulationOptions options, Collection<String> enabled,
-                                             Collection<String> disabled, Environment environment) {
-        Environment defaultEnvironment = options.naturalEnvironment() ? Environment.NATURAL : Environment.ALL;
-        return environment != defaultEnvironment || hasCustomSelection(options, enabled, disabled);
-    }
-
-    /** 判断单条正向逻辑条件是否活跃且偏离默认真值。 */
-    public static boolean isModified(ConditionOption option, Collection<String> enabled, Collection<String> disabled) {
-        if (option.inverted() || !option.active(disabled)) return false;
-        Controlled controlled = (Controlled) option.condition().semantics();
-        return !Objects.equals(option.outcome(enabled), controlled.outcome(false, false));
-    }
-
-    /** 返回唯一一条偏离默认条件的紧凑短标签；不存在或超过一条时返回 {@code null}。 */
-    public static @Nullable Component singleModifiedLabel(SimulationOptions options, Collection<String> enabled,
-                                                          Collection<String> disabled) {
-        ConditionOption found = null;
-        for (ConditionOption option : options.conditions()) {
-            if (!isModified(option, enabled, disabled)) continue;
-            if (found != null) return null;
-            found = option;
-        }
-        if (found == null) return null;
-        Boolean value = found.outcome(enabled);
-        Component base = ScenarioLabel.plainOptionLabel(found);
-        if (Boolean.FALSE.equals(value)) {
-            return Component.translatable(CONDITION_PREFIX + "op.not").append(base);
-        }
-        if (value == null) {
-            return ScenarioSession.text("scope.condition_state", base, state(null));
-        }
-        return base;
-    }
-
-    /** 仅在有自然生成预设时提供切换入口，地点条件由下方列表直接编辑。 */
+    /** 仅在有自然生成预设时提供切换入口。 */
     public static boolean hasEnvironmentSelector(SimulationOptions options) {
         return options.naturalEnvironment();
     }
 
     /** 自然生成地优先展示，便于定位表的默认预设。 */
-    public static List<Environment> environmentOrder(SimulationOptions options) {
-        return options.naturalEnvironment()
-                ? List.of(Environment.NATURAL, Environment.ALL)
-                : List.of(Environment.ALL);
+    public static List<Environment> environmentOrder() {
+        return List.of(Environment.NATURAL, Environment.CONCRETE);
     }
 
-    /** 返回地点选项名称，自由环境的名称同时体现汇总和手选两种用法。 */
+    /** 返回环境模式的玩家短名。 */
     public static MutableComponent environmentLabel(Environment environment) {
         return ScenarioSession.text(switch (environment) {
             case NATURAL -> "environment.natural";
-            case ALL -> "environment.all_or_custom";
+            case CONCRETE -> "environment.concrete";
+            case ALL -> "environment.all";
         }).copy();
     }
 
-    /** 判断当前是否已手动选定任意一条活跃的地点条件（维度、群系或结构）。 */
-    public static boolean hasSelectedLocationCondition(SimulationOptions options, Collection<String> enabled,
-                                                       Collection<String> disabled) {
-        for (ConditionOption option : options.conditions()) {
-            if (!option.inverted() && option.location() && option.active(disabled) && option.outcome(enabled) != null) {
-                return true;
-            }
-        }
-        return false;
+    /** 自然生成模式在界面上用只读地点摘要展示。 */
+    public static @Nullable Component environmentCaption(SimulationOptions options, Environment environment) {
+        return environment == Environment.NATURAL ? ScenarioLabel.naturalLocationLabel(options, true) : null;
     }
 
-    /** 返回计算地点的实时说明；已选具体地点时返回 {@code null}，用勾选项呈现范围。 */
-    public static @Nullable Component environmentCaption(SimulationOptions options, Collection<String> enabled,
-                                               Collection<String> disabled, Environment environment,
-                                               boolean includeNaturalPlace) {
-        return switch (environment) {
-            case NATURAL -> {
-                Component place = includeNaturalPlace ? ScenarioLabel.naturalLocationLabel(options, true) : null;
-                yield place != null
-                        ? ScenarioSession.text("environment.natural_active_detail", place)
-                        : ScenarioSession.text(includeNaturalPlace ? "environment.natural_hint" : "environment.natural_active");
-            }
-            case ALL -> hasSelectedLocationCondition(options, enabled, disabled)
-                    ? null : ScenarioSession.text("environment.all_active");
-        };
-    }
-
-    /** 返回计算地点选项的统一暗底 Tooltip（自然生成地附带完整折行维度/群系清单）。 */
+    /** 暗底提示保留自然生成地的完整维度与群系名称。 */
     public static List<Component> environmentTooltip(SimulationOptions options, Environment environment) {
-        Component hint = ScenarioSession.text(switch (environment) {
-            case NATURAL -> "environment.natural_hint";
-            case ALL -> "environment.all_hint";
-        });
-        List<Component> lines = new ArrayList<>();
-        lines.add(environmentLabel(environment).withStyle(TooltipBuilder.TITLE));
-        if (environment == Environment.NATURAL) {
-            Component place = ScenarioLabel.naturalLocationLabel(options, false);
-            if (place != null) {
-                Component presetLine = ScenarioSession.text("environment.natural_preset",
-                        place.copy().withStyle(TooltipBuilder.POSITIVE)).copy().withStyle(TooltipBuilder.LABEL);
-                lines.addAll(ClientTooltipBridge.splitLines(presetLine, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
-            }
-        }
-        lines.addAll(ClientTooltipBridge.splitLines(hint.copy().withStyle(TooltipBuilder.LABEL),
-                TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
-        return List.copyOf(lines);
+        Component place = environment == Environment.NATURAL ? ScenarioLabel.naturalLocationLabel(options, false) : null;
+        if (place == null) return List.of(environmentLabel(environment).withStyle(TooltipBuilder.TITLE));
+        return ClientTooltipBridge.splitLines(place.copy().withStyle(TooltipBuilder.BODY),
+                TooltipBuilder.DEFAULT_MAX_LINE_WIDTH);
     }
 
     /** 按来源分组返回完整行模型（含模组开关行与组内稳定排序的条件行），供场景详情页使用。 */
@@ -553,7 +470,7 @@ public final class ScenarioControlsView {
         groups.forEach((source, choices) -> {
             if (source.equals(ConditionOption.TABLE) && choices.isEmpty()) return;
             Component title = source.equals(ConditionOption.TABLE) ? ScenarioSession.text("scope.table") : mods.get(source);
-            rows.add(new Row(source, title, null, choices.isEmpty()));
+            rows.add(new Row(source, title, null));
             appendSortedConditions(rows, source, choices);
         });
         return List.copyOf(rows);
@@ -571,13 +488,13 @@ public final class ScenarioControlsView {
             if (choices.isEmpty()) return;
             visibleGroups.put(source, choices);
         });
-        boolean showHeaders = visibleGroups.size() > 1 || !mods.isEmpty();
+        boolean showHeaders = !options.groups().isEmpty() || !mods.isEmpty();
         List<Row> rows = new ArrayList<>();
         visibleGroups.forEach((source, choices) -> {
             if (showHeaders) {
                 Component title = source.equals(ConditionOption.TABLE)
                         ? ScenarioSession.text("scope.table") : mods.get(source);
-                rows.add(new Row(source, title, null, false));
+                rows.add(new Row(source, title, null));
             }
             appendSortedConditions(rows, source, choices);
         });
@@ -601,9 +518,8 @@ public final class ScenarioControlsView {
     private static void appendSortedConditions(List<Row> target, String source, List<ConditionOption> choices) {
         List<ConditionOption> sorted = new ArrayList<>(choices);
         sorted.sort(Comparator.comparingInt(ScenarioControlsView::conditionSortBucket));
-        for (int index = 0; index < sorted.size(); index++) {
-            ConditionOption option = sorted.get(index);
-            target.add(new Row(source, ScenarioLabel.optionLabel(option), option, index == sorted.size() - 1));
+        for (ConditionOption option : sorted) {
+            target.add(new Row(source, ScenarioLabel.optionLabel(option), option));
         }
     }
 

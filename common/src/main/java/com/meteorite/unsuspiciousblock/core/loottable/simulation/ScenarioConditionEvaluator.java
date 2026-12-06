@@ -91,7 +91,8 @@ public final class ScenarioConditionEvaluator {
         String id = leaf.identity().key();
         Boolean outcome = world.outcome(leaf);
         if (outcome == null) {
-            outcome = controlled.outcome(enabled.contains(id), enabled.contains(ConditionOption.negativeId(id)));
+            outcome = ConditionOption.scenarioOutcome(controlled, enabled.contains(id),
+                    enabled.contains(ConditionOption.negativeId(id)), world.environment());
         }
         return outcome == null ? ConditionTree.Truth.UNKNOWN : ConditionTree.Truth.of(outcome != negated);
     }

@@ -25,7 +25,9 @@ import java.util.stream.Stream;
 import java.util.stream.Collectors;
 
 /**
- * 目录的网络传输形态——承载表级静态结构、物品/子表展示概率、可勾选条件约束与条件分支清单。
+ * 目录的网络传输形态，承载表级结构、概率与场景约束。
+ *
+ * @param excludedEntries 是否有规则因资格、权重或产出无法确定而从当前输入的概率计算中省略
  */
 public record CatalogTableDto(
         ResourceLocation id,
@@ -42,7 +44,8 @@ public record CatalogTableDto(
         ModifierNotice.Summary modifierNotices,
         @Nullable LootInvocationCatalog.Entries invocations,
         Map<String, List<ObservationCause>> causes,
-        Map<ResourceLocation, Probability> identities) {
+        Map<ResourceLocation, Probability> identities,
+        boolean excludedEntries) {
 
     public CatalogTableDto {
         if (options == null && !branches.isEmpty()) {
@@ -84,7 +87,8 @@ public record CatalogTableDto(
         return new CatalogTableDto(id, hash, displayName, type, evaluationStatus,
                 childTables.stream().filter(visibleTables::contains).toList(), visibleItems, children, options,
                 options == null ? List.of() : descriptor.branches(),
-                projectionCoverage, possibleUnlisted, sourceGroups, modifierNotices, invocations, visibleCauses, identities);
+                projectionCoverage, possibleUnlisted, sourceGroups, modifierNotices, invocations, visibleCauses, identities,
+                excludedEntries);
     }
 
     private static List<LootAcquisitionPath> atVisibleSource(List<LootAcquisitionPath> paths,
@@ -105,7 +109,7 @@ public record CatalogTableDto(
         if (evaluationStatus != EvaluationStatus.COMPLETE) return "";
         var probabilities = Stream.concat(sourceGroups.values().stream(), Stream.concat(items.stream().map(ItemEntry::probability),
                 childProbabilities.stream().map(ChildTableEntry::probability))).toList();
-        boolean candidatesUnknown = possibleUnlisted || !projectionCoverage.candidatesComplete();
+        boolean candidatesUnknown = excludedEntries || possibleUnlisted || !projectionCoverage.candidatesComplete();
         if (probabilities.isEmpty()) return candidatesUnknown ? "unknown" : "empty";
         boolean numeric = probabilities.stream().anyMatch(value -> value.upperBound() >= 0 || value instanceof Probability.Baseline);
         if (!numeric) return "unknown";
@@ -145,7 +149,8 @@ public record CatalogTableDto(
                                            @Nullable LootInvocationCatalog.Entries invocations,
                                            Map<ResourceLocation, Map<LootInvocationAddress, Probability>> callReadings,
                                            Map<String, List<ObservationCause>> causes,
-                                           Map<ResourceLocation, Probability> identities) {
+                                           Map<ResourceLocation, Probability> identities,
+                                           boolean excludedEntries) {
         List<ItemEntry> items = new ArrayList<>(table.items().size());
         for (ItemDefinition item : table.items()) {
             items.add(new ItemEntry(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
@@ -161,9 +166,10 @@ public record CatalogTableDto(
         return new CatalogTableDto(table.id(), hash, table.displayName(), table.type(),
                 table.evaluationStatus(), table.childTables(), items, children,
                 constraints == null ? null : SimulationOptions.from(generation, constraints),
-                constraints == null ? List.of() : ScenarioBranchCatalog.build(table, expansion, sourceNames),
+                constraints == null ? List.of() : ScenarioBranchCatalog.plan(table, expansion, sourceNames, "",
+                        Set.copyOf(table.childTables()), constraints.entrances()).branches(),
                 table.projectionCoverage(), table.possibleUnlisted(), table.sourceGroups(), table.modifierNotices(), invocations, causes,
-                identities);
+                identities, excludedEntries);
     }
 
     /** 还原为内部表定义。 */

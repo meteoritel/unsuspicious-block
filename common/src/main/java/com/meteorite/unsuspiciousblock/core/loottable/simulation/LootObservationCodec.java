@@ -190,15 +190,25 @@ public final class LootObservationCodec {
     }
 
     record Evidence(List<Value> values, Bounds items, Bounds children, List<LootResultSignature> discoveries,
-                    List<SignatureItem> signatureItems, List<TargetCauses> causes) {
+                    List<SignatureItem> signatureItems, List<TargetCauses> causes,
+                    List<UnavailableTarget> unavailable, boolean excludedEntries) {
         static final Codec<Evidence> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Value.CODEC.listOf().fieldOf("values").forGetter(Evidence::values),
                 BOUNDS.fieldOf("items").forGetter(Evidence::items),
                 BOUNDS.fieldOf("children").forGetter(Evidence::children),
                 SIGNATURE.listOf().fieldOf("discoveries").forGetter(Evidence::discoveries),
                 SignatureItem.CODEC.listOf().fieldOf("signature_items").forGetter(Evidence::signatureItems),
-                TargetCauses.CODEC.listOf().fieldOf("causes").forGetter(Evidence::causes)
+                TargetCauses.CODEC.listOf().fieldOf("causes").forGetter(Evidence::causes),
+                UnavailableTarget.CODEC.listOf().fieldOf("unavailable").forGetter(Evidence::unavailable),
+                Codec.BOOL.fieldOf("excluded_entries").forGetter(Evidence::excludedEntries)
         ).apply(instance, Evidence::new));
+    }
+
+    record UnavailableTarget(Event event, UnknownReason reason) {
+        private static final Codec<UnavailableTarget> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                EVENT.fieldOf("event").forGetter(UnavailableTarget::event),
+                REASON.fieldOf("reason").forGetter(UnavailableTarget::reason)
+        ).apply(instance, UnavailableTarget::new));
     }
 
     record TargetCauses(Query query, List<Cause> causes) {

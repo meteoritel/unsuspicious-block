@@ -87,15 +87,16 @@ Probe.lootInjectionScenario = function (tableId, luck, request) {
     var context = Probe.lootInjectionContext(player, id);
     if (context === null) throw new Error('目录未签发默认调用 ' + id);
     var ref = context.ref();
-    var params = new paramsType(luck, context.constraints().baselineParams().toolId(), Probe.type('java.util.Map').of());
-    var conditions = Probe.type('java.util.List').of();
-    var environment = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput$Environment').ALL;
+    var baseline = context.constraints().baselineInput();
+    var params = new paramsType(luck, baseline.params().toolId(), baseline.params().toolEnchantments());
+    var conditions = baseline.enabledConditions(), disabledMods = baseline.disabledMods();
+    var environment = baseline.environment();
     if (request) {
         var ticketType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker$SimulationTicket');
         var ticket = new ticketType(1, ref);
-        return String(catalog.requestSimulation(player, ref, conditions, conditions, params, environment, ticket).outcome());
+        return String(catalog.requestSimulation(player, ref, conditions, disabledMods, params, environment, ticket).outcome());
     }
-    var status = catalog.cachedStatus(player, ref, conditions, conditions, params, environment, true);
+    var status = catalog.cachedStatus(player, ref, conditions, disabledMods, params, environment, true);
     if (status.selected() === null) return null;
     var apple = status.selected().table().items().stream().filter(function (item) {
         return String(item.id()) === 'minecraft:apple';
@@ -136,6 +137,7 @@ Probe.lootInjection = function (tableId) {
         };
         result.notices = [];
         result.possibleUnlisted = Boolean(table.possibleUnlisted());
+        result.excludedEntries = Boolean(table.excludedEntries());
         table.modifierNotices().notices().forEach(function (notice) {
             result.notices.push({id: String(notice.id()), impact: String(notice.impact()),
                 worldDependent: Boolean(notice.worldDependent()), diagnostic: String(notice.diagnostic()),

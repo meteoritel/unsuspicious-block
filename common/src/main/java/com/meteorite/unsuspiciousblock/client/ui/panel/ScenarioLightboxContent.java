@@ -448,8 +448,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
 
         // 2. 快捷操作条（同步自身 / 参数 / 复位；空间紧凑时切换短词，杜绝省略号截断）
-        boolean hasMods = !options.controls().mods().isEmpty();
-        boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.conditions(), disabled, choice.environment());
+        boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.input());
         int btnW = (innerW - 6) / 3;
         UiRect probeRect = new UiRect(innerX, curY, btnW, 16);
         boolean probeEnabled = !session.assistPending();
@@ -472,15 +471,15 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 ScenarioSession.text("params.tooltip_open").copy().withStyle(TooltipBuilder.LABEL))), openParams);
 
         UiRect resetRect = new UiRect(innerX + (btnW + 3) * 2, curY, innerW - (btnW + 3) * 2, 16);
-        Component resetPreferred = ScenarioSession.text(hasMods ? "scope.reset_default" : "conditions.clear");
-        Component resetCompact = ScenarioSession.text(hasMods ? "scope.reset_compact" : "conditions.clear_compact");
+        Component resetPreferred = ScenarioSession.text("scope.reset_default");
+        Component resetCompact = ScenarioSession.text("scope.reset_compact");
         sidebarButtons.add(new MiniButton("sb_reset", resetRect, UiAtlas.icon(UiAtlas.Icon.RESET),
                 fitCompactLabel(font, resetPreferred, resetCompact, resetRect.width() - 18),
                 false, hasCustom, false,
                 hasCustom ? UiTextScheme.PARCHMENT.body() : UiTextScheme.PARCHMENT.hint(),
                 JournalPalette.BORDER_WARM, null));
         registerHotspot("sb_reset", resetRect, JournalTooltipSpec.of(List.of(
-                ScenarioSession.text(hasMods ? "scope.reset_default_hint" : "conditions.clear_hint")
+                ScenarioSession.text("scope.reset_default_hint")
                         .copy().withStyle(TooltipBuilder.LABEL))),
                 hasCustom ? () -> session.resetControls(tableId) : null);
         curY += 20;
@@ -515,7 +514,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         if (ScenarioControlsView.hasEnvironmentSelector(options)) {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioSession.text("environment.heading"));
             Component naturalPlace = ScenarioLabel.naturalLocationLabel(options, true);
-            for (Environment env : ScenarioControlsView.environmentOrder(options)) {
+            for (Environment env : ScenarioControlsView.environmentOrder()) {
                 boolean selected = choice.environment() == env;
                 int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
                 MutableComponent label = ScenarioControlsView.environmentLabel(env);
@@ -532,6 +531,20 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             curY += 4;
         }
 
+        SimulationInput input = choice.input();
+        for (var group : ScenarioControlsView.groups(options)) {
+            curY = addSidebarSection(font, innerX, curY, innerW, ScenarioLabel.groupTitle(group));
+            for (var option : ScenarioControlsView.groupChoices(group)) {
+                boolean selected = ScenarioControlsView.selected(group, option, input);
+                UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
+                int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
+                UiAction action = selected ? null : () -> session.selectGroup(tableId, group.id(), option.id());
+                curY = addSidebarRow(font, "sb_group_" + option.id(), innerX, curY, innerW, icon,
+                        ScenarioLabel.groupOptionLabel(group, option), color,
+                        JournalTooltipSpec.of(ScenarioControlsView.groupTooltip(group, option)), action);
+            }
+        }
+
         // 5. 原表条件区
         List<Row> allRows = ScenarioControlsView.rows(options);
         List<Row> baseRows = allRows.stream()
@@ -540,8 +553,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         if (!baseRows.isEmpty()) {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioSession.text("scope.table"));
             for (Row row : baseRows) {
-                curY = addSidebarConditionRow(font, row, options, choice.conditions(), disabled,
-                        choice.environment(), innerX, curY, innerW, 0, 0, false, false);
+                curY = addSidebarConditionRow(font, row, options, input, innerX, curY, innerW, 0, 0, false, false);
             }
             curY += 4;
         }
@@ -591,8 +603,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                     List<Row> modConds = byMod.getOrDefault(modId, List.of());
                     int guideX = innerX + 6;
                     for (int i = 0; i < modConds.size(); i++) {
-                        curY = addSidebarConditionRow(font, modConds.get(i), options, choice.conditions(), disabled,
-                                choice.environment(), innerX, curY, innerW, CHILD_INDENT,
+                        curY = addSidebarConditionRow(font, modConds.get(i), options, input, innerX, curY, innerW, CHILD_INDENT,
                                 guideX, true, i == modConds.size() - 1);
                     }
                     if (!modConds.isEmpty()) {
@@ -634,26 +645,22 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     }
 
     private int addSidebarConditionRow(Font font, Row row, SimulationOptions options,
-                                       List<String> enabled, Set<String> disabled, Environment env,
-                                       int x, int y, int width, int indent,
+                                       SimulationInput input, int x, int y, int width, int indent,
                                        int guideX, boolean hasGuide, boolean lastChild) {
         ConditionOption condition = row.condition();
         if (condition == null) {
             return y;
         }
-        boolean active = row.active(disabled);
-        boolean conflict = row.conflicts(options, enabled, disabled, env);
-        UiIcon icon = row.displayIcon(enabled, disabled, conflict);
-        int color = conflict ? UiTextScheme.PARCHMENT.hint() : row.nameColor(enabled, disabled);
+        boolean active = row.active(input.disabledMods());
+        boolean conflict = row.conflicts(options, input);
+        UiIcon icon = row.icon(input);
+        int color = row.nameColor(input, conflict);
         UiAction action = conflict || !active ? null
                 : () -> JournalClientConnection.scenario().toggleCondition(tableId, condition.id());
-        Component label = row.styledLabel(enabled, disabled, conflict);
-        List<Component> lines = new ArrayList<>(row.tooltip(options, enabled, disabled, env, conflict));
-        UiAction reset = null;
-        if (active && row.explicit()) {
-            lines.add(ScenarioLabel.rightClickResetHint());
-            reset = () -> JournalClientConnection.scenario().resetCondition(tableId, condition.id());
-        }
+        Component label = row.styledLabel(input, conflict);
+        List<Component> lines = row.tooltip(input, conflict);
+        UiAction reset = active && row.threeState(input)
+                ? () -> JournalClientConnection.scenario().resetCondition(tableId, condition.id()) : null;
         return addSidebarRow(font, "sb_cond_" + condition.id(), x, y, width, indent, guideX, hasGuide, lastChild,
                 icon, label, color, JournalTooltipSpec.of(lines), action, reset);
     }
@@ -685,7 +692,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                                 int x, int width) {
         var choice = snapshot.choice();
         Set<String> disabled = Set.copyOf(choice.disabledMods());
-        var effective = options.controls().resolve(choice.conditions(), choice.disabledMods(), choice.params()).orElseThrow();
+        var effective = options.resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).orElseThrow();
         SimulationInput input = new SimulationInput(
                 effective.enabledConditions(), effective.disabledMods(), choice.params(), choice.environment());
         Selection world = options.worldSelection(input);
@@ -1129,7 +1136,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         ConditionOption option = controls.editable()
                 ? row.editableOption(controls.options(), controls.input().disabledMods()) : null;
         UiAction edit = option == null ? null : () -> row.edit(JournalClientConnection.scenario(), tableId, option);
-        UiAction reset = option != null && ScenarioBranchCondition.isExplicit(option)
+        UiAction reset = option != null && row.threeState(option)
                 ? () -> JournalClientConnection.scenario().resetCondition(tableId, option.id()) : null;
         List<Component> listItems = ScenarioLabel.expandableLocationItems(row.detail());
         boolean expandable = !listItems.isEmpty();

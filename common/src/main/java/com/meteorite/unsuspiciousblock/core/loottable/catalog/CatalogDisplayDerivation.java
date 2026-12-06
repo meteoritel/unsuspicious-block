@@ -2,9 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.DynamicOps;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
@@ -77,21 +75,17 @@ public final class CatalogDisplayDerivation {
                     item.signature(), discoveredPaths(reading, key), item.origins()));
         }
 
-        var world = constraint.worldSelection(input);
-        Set<String> enabled = Set.copyOf(input.enabledConditions());
         List<ChildTableProbability> childProbabilities = new ArrayList<>();
         for (ChildTableProbability child : raw.childTableProbabilities()) {
             ResourceLocation id = child.tableId();
             var conditions = child.conditions();
             var evidence = reading.childProbabilities().get(id);
             var gate = constraint.childEntryLuckGates().get(id);
-            boolean applicable = scenario.applicableChildTables().contains(id)
-                    && ScenarioConditionEvaluator.isLuckSatisfied(gate, input.params().luck())
-                    && ScenarioConditionEvaluator.areScenarioConditionsSatisfied(conditions, enabled, world);
+            boolean applicable = scenario.applicableChildTables().contains(id);
             List<PathHint> hints = !pathsComplete || applicable || evidence instanceof Probability.Unknown || evidence instanceof Probability.Baseline
                     || evidence != null && !evidence.isZeroHit() && evidence.upperBound() > 0
                     ? List.of() : PathHintAnalyzer.hintsForChildEntry(
-                            childTableConditions(raw, id),
+                            conditions,
                             gate, constraint.luckAffectedChildren().contains(id));
             childProbabilities.add(new ChildTableProbability(id, display(evidence, hints), conditions, hints));
         }
@@ -169,18 +163,4 @@ public final class CatalogDisplayDerivation {
         }
     }
 
-    private static List<LootConditionInfo> childTableConditions(TableDefinition parent, ResourceLocation childTable) {
-        LinkedHashMap<ConditionIdentity, LootConditionInfo> conditions = new LinkedHashMap<>();
-        for (ItemDefinition item : parent.items()) {
-            for (LootAcquisitionPath path : item.acquisitionPaths()) {
-                if (!childTable.equals(path.sourceChildTable())) {
-                    continue;
-                }
-                for (LootConditionInfo condition : path.allConditions()) {
-                    conditions.putIfAbsent(ConditionIdentity.of(condition), condition);
-                }
-            }
-        }
-        return List.copyOf(conditions.values());
-    }
 }

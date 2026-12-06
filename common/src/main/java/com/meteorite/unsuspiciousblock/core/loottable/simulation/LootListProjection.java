@@ -166,7 +166,7 @@ final class LootListProjection {
     private static LootProgram.Entry historyEntry(LootProgram.Entry entry, Set<List<LootCallSite>> paths) {
         var entries = entry.children().stream().map(child -> historyEntry(child, paths)).toList();
         var tickets = entry.tickets().stream().map(ticket -> new LootProgram.Ticket(ticket.weight(), List.of(),
-                historyCall(ticket.child(), paths), List.of())).toList();
+                historyCall(ticket.child(), paths), List.of(), ticket.opaqueOutput())).toList();
         return new LootProgram.Entry(entry.gate(), entry.mode(), entries, tickets);
     }
 

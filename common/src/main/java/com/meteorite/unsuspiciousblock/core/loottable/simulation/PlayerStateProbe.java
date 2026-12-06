@@ -27,7 +27,7 @@ import java.util.Set;
 
 /**
  * 玩家主动触发的当前状态快照：读取手持工具、附魔、幸运以及当前所处世界条件并转为可勾选条件集合；
- * 读取失败的地点与天气保持未指定，其他缺失条件沿用原勾选并逐项报告。
+ * 缺失的组内读取沿用当前选项或签发默认值，独立前提可保留原勾选。
  */
 public final class PlayerStateProbe {
     private static final Set<String> READABLE_SCENARIO_TYPES = Set.of(
@@ -76,6 +76,14 @@ public final class PlayerStateProbe {
 
         Set<String> previousEnabled = Set.copyOf(previous.enabledConditions());
         Set<String> desired = new LinkedHashSet<>();
+        for (var group : catalog.controls().groups()) {
+            String selected = catalog.worldConstraints().probeChoice(group, context);
+            if (selected == null) {
+                selected = group.options().stream().map(ExclusiveScenarioGroup.Option::id)
+                        .filter(previousEnabled::contains).findFirst().orElse(group.defaultOptionId());
+            }
+            desired.add(selected);
+        }
         boolean opening = host.actor() == LootHost.Actor.PLAYER
                 && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
         Map<EquipmentRequirement, Equipped> equipment = new LinkedHashMap<>();
@@ -95,12 +103,13 @@ public final class PlayerStateProbe {
                                 : Equipped.UNAVAILABLE);
                 if (result == Equipped.ABSENT) {
                     desired.add(ConditionOption.negativeId(option.id()));
+                } else if (result == Equipped.PRESENT) {
+                    desired.add(option.id());
                 } else if (previousEnabled.contains(previousChoice)) {
                     desired.add(previousChoice);
                 }
-                if (requirement != null && result != Equipped.ABSENT) {
-                    notes.add(note(result == Equipped.PRESENT ? "probe_equipped_needed" : "probe_equipment_unavailable",
-                            info.description()));
+                if (requirement != null && result == Equipped.UNAVAILABLE) {
+                    notes.add(note("probe_equipment_unavailable", info.description()));
                 }
                 continue;
             }
@@ -125,7 +134,7 @@ public final class PlayerStateProbe {
         }
         var params = new ScenarioParams(luck, tool, levels);
         var resolved = catalog.resolve(List.copyOf(desired), previous.disabledMods(), params,
-                SimulationInput.Environment.ALL);
+                SimulationInput.Environment.CONCRETE);
         if (resolved.isEmpty()) notes.add(note("assist_invalid"));
         return new Result(resolved.orElse(previous), List.copyOf(notes));
     }

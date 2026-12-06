@@ -352,6 +352,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 conditionId -> JournalClientConnection.scenario().toggleCondition(currentTable, conditionId),
                 source -> JournalClientConnection.scenario().toggleMod(currentTable, source),
                 environment -> JournalClientConnection.scenario().selectEnvironment(currentTable, environment),
+                (group, option) -> JournalClientConnection.scenario().selectGroup(currentTable, group, option),
                 locateTarget, recommendTarget);
         conditionView.setContent(conditionTree);
 

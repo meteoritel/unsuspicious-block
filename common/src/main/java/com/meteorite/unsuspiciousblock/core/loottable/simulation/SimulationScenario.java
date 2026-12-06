@@ -14,7 +14,7 @@ import java.util.Set;
  * @param assumptions 签发的场景假设
  * @param applicableSignatures 场景下静态判定可达的物品签名存储键
  * @param applicableChildTables 场景下静态判定可达的直接子表
- * @param baseline 无条件覆盖且模组全开的全部环境汇总
+ * @param baseline 该调用签发的共享默认输入
  */
 public record SimulationScenario(String key, SimulationProfile profile,
                                  List<LootConditionInfo> assumptions,

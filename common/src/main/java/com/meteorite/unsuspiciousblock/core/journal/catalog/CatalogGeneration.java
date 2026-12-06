@@ -17,7 +17,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.RegistryAccess;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
@@ -139,14 +138,14 @@ public final class CatalogGeneration {
 
     public CatalogTableDto project(TableDefinition table) {
         return CatalogTableDto.assemble(table, token, null, null, this.sourceNames, generation(),
-                invocations.bootstrap(table.id()), Map.of(), Map.of(), Map.of());
+                invocations.bootstrap(table.id()), Map.of(), Map.of(), Map.of(), false);
     }
 
     CatalogTableDto project(TableDefinition table, BoundInvocation bound, SimulationMeasurement reading) {
         var expansion = bound.ref().address().mode() == Mode.FULL ? this.expansions.get(table.id()) : null;
         return CatalogTableDto.assemble(table, bound.ref().token(), bound.constraints(), expansion, this.sourceNames,
                 generation(), null, reading.callProbabilities(), reading.causes(),
-                new LinkedHashMap<>(reading.identityProbabilities()));
+                new LinkedHashMap<>(reading.identityProbabilities()), reading.excludedEntries());
     }
 
     /**
@@ -199,29 +198,37 @@ public final class CatalogGeneration {
         var address = ref.address();
         var tableId = address.tableId();
         var sources = session.sourceSnapshot();
-        var entry = invocations.entry(address.entryId());
-        boolean established = address.kind() == Kind.ENTRY;
-        LootHost rootHost = established ? entry.host() : LootHost.preview(sources.table(address.rootTable()).getParamSet());
-        ResourceLocation defaultTool = established ? entry.tool() : resources.defaultTools().get(address.rootTable());
+        ResourceLocation root = address.rootTable();
+        LootHost rootHost;
+        ResourceLocation defaultTool;
+        if (address.kind() == Kind.ENTRY) {
+            var entry = Objects.requireNonNull(invocations.entry(address.entryId()));
+            rootHost = entry.host();
+            defaultTool = entry.tool();
+        } else {
+            rootHost = LootHost.representative(root, staticTables.get(root).type(), sources.table(root).getParamSet());
+            defaultTool = resources.defaultTools().get(root);
+        }
         var rules = resources.analysis().rules();
         var context = LootInvocationPlan.bind(address, rootHost, rules, Services.PLATFORM.initialLootQueryId());
         boolean full = address.mode() == Mode.FULL;
         var expansion = expansions.get(tableId);
-        Set<ResourceLocation> children = invocations.children(tableId, address.mode());
+        Set<ResourceLocation> children = new LinkedHashSet<>();
+        callGroups(address).forEach(group -> children.add(group.tableId()));
         var entrances = (full ? expansion.entrances() : expansion.nativeEntrances()).stream()
                 .filter(entrance -> children.contains(entrance.id())).toList();
-        var planning = full ? expansion.planning() : rawPlanningTable(expansion.nativeTable(), entrances, children);
-        var prior = established ? sources.contextPrior(address.rootTable()) : null;
+        var planning = planningTable(full ? expansion.planning() : expansion.nativeTable(), entrances, children, full);
+        var prior = sources.contextPrior(root);
         var constraint = ArchaeologyJournalServerCatalog.buildConstraintCatalog(resources.analysis(), session,
-                planning, entrances, resources.level(), defaultTool, context.host(), prior, full);
+                planning, entrances, children, resources.level(), defaultTool, context.host(), prior, full);
         String branchScope = Integer.toUnsignedString(invocationBindings.size(), Character.MAX_RADIX) + ".";
-        var branchPlan = ScenarioBranchCatalog.plan(planning, full ? expansion : null, sourceNames, branchScope);
+        var branchPlan = ScenarioBranchCatalog.plan(planning, full ? expansion : null, sourceNames, branchScope, children, entrances);
         var modifiers = full ? rules.forTable(tableId) : List.<LootModifierRule>of();
         return new BoundInvocation(ref, constraint, planning, branchPlan, context, modifiers, registries);
     }
 
-    private static TableDefinition rawPlanningTable(TableDefinition table, List<ChildEntrance> entrances,
-                                                    Set<ResourceLocation> children) {
+    private static TableDefinition planningTable(TableDefinition table, List<ChildEntrance> entrances,
+                                                  Set<ResourceLocation> children, boolean full) {
         var childConditions = new LinkedHashMap<ResourceLocation, List<List<LootConditionInfo>>>();
         for (var entrance : entrances) {
             childConditions.computeIfAbsent(entrance.id(), ignored -> new ArrayList<>()).add(entrance.conditions());
@@ -230,8 +237,9 @@ public final class CatalogGeneration {
                 Probability.unknown(UnknownReason.NOT_SIMULATED),
                 CatalogProjection.commonConditions(childConditions.getOrDefault(child, List.of())), List.of())).toList();
         return new TableDefinition(table.id(), table.displayName(), table.type(), table.items(), table.evaluationStatus(),
-                List.copyOf(children), probabilities, table.projectionCoverage(), false,
-                CatalogProjection.sourceGroups(table.items()), new ModifierNotice.Summary(List.of(), 0));
+                List.copyOf(children), probabilities, table.projectionCoverage(), full && table.possibleUnlisted(),
+                full ? table.sourceGroups() : CatalogProjection.sourceGroups(table.items()),
+                full ? table.modifierNotices() : new ModifierNotice.Summary(List.of(), 0));
     }
 
     /** 同一已签发调用的约束、规划视图和分支都使用已绑定的宿主上下文。 */
@@ -247,7 +255,7 @@ public final class CatalogGeneration {
         public LootInvocationPlan plan(SimulationInput input) {
             var world = constraints.worldSelection(input);
             var profile = input.params().applyTo(constraints.baseProfile(), registries);
-            var scenario = SimulationScenarioPlanner.buildScenario(input, constraints.conditions(), planningTable, profile, world);
+            var scenario = constraints.buildExecutionScenario(input, planningTable, profile, world);
             var active = modifiers.stream().filter(rule -> !input.disabledMods().contains(rule.id().getNamespace())).toList();
             return new LootInvocationPlan(ref.address(), input, scenario, context.host(), world, context.queryId(),
                     active, context.scope());

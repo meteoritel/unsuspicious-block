@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
@@ -53,6 +54,46 @@ public record SimulationOptions(long generation,
         return worldConstraints.naturalEnvironment();
     }
 
+    /** 本表的独立单选轴，含每轴签发的默认选项。 */
+    public List<ExclusiveScenarioGroup> groups() {
+        return controls.groups();
+    }
+
+    /** 使用当前参数构造表的默认场景。 */
+    public SimulationInput defaultInput(ScenarioParams params) {
+        return controls.defaultInput(params, naturalEnvironment());
+    }
+
+    /** 替换一组的选择，保留其余轴及独立开关，返回可提交的草稿输入。 */
+    public Optional<SimulationInput> selectGroup(SimulationInput input, String groupId, String optionId) {
+        for (var group : groups()) {
+            if (!group.id().equals(groupId) || group.options().stream().noneMatch(option -> option.id().equals(optionId))) continue;
+            var ids = new LinkedHashSet<>(input.enabledConditions());
+            group.options().forEach(option -> ids.remove(option.id()));
+            ids.add(optionId);
+            var edited = new SimulationInput(List.copyOf(ids), input.disabledMods(), input.params(), Environment.CONCRETE);
+            return resolve(edited.enabledConditions(), edited.disabledMods(), edited.params(), edited.environment())
+                    .map(effective -> withGroups(edited, effective));
+        }
+        return Optional.empty();
+    }
+
+    /** 切换环境口径，归还前一具体场景的组内约束或补齐新场景的默认成员。 */
+    public SimulationInput withEnvironment(SimulationInput input, Environment environment) {
+        var ids = new LinkedHashSet<>(input.enabledConditions());
+        if (environment == Environment.CONCRETE) {
+            for (var group : groups()) {
+                ids.add(group.selectedOptionId(input).orElse(group.defaultOptionId()));
+            }
+        } else {
+            groups().forEach(group -> group.options().forEach(option -> ids.remove(option.id())));
+            if (environment == Environment.NATURAL) {
+                conditions().stream().filter(ConditionOption::location).map(ConditionOption::id).forEach(ids::remove);
+            }
+        }
+        return new SimulationInput(List.copyOf(ids), input.disabledMods(), input.params(), environment);
+    }
+
     /** 检查当前参与计算的世界事实是否互斥。 */
     public boolean worldConflict(Collection<String> enabled, Collection<String> disabled, Environment environment) {
         return worldConstraints.conflicts(controls, enabled, disabled, environment);
@@ -83,6 +124,10 @@ public record SimulationOptions(long generation,
     public @Nullable ConditionChange cycleConditionChange(ConditionOption option, Collection<String> enabled,
                                                           Collection<String> disabled, Environment environment) {
         if (option.inverted() || !option.active(disabled)) return null;
+        if (environment == Environment.CONCRETE && !worldConstraints.constrains(option)) {
+            return setCondition(option, enabled, disabled, environment,
+                    !Boolean.TRUE.equals(option.outcome(enabled, environment)));
+        }
         Set<String> next = new LinkedHashSet<>(enabled);
         option.cycle(next);
         var change = resolveConditionChange(option, enabled, disabled, environment, next);
@@ -103,7 +148,9 @@ public record SimulationOptions(long generation,
         Set<String> next = new LinkedHashSet<>(enabled);
         next.remove(option.id());
         next.remove(ConditionOption.negativeId(option.id()));
-        if (value != null && !value.equals(controlled.outcome(false, false))) {
+        Boolean preset = environment == Environment.CONCRETE && !worldConstraints.constrains(option)
+                ? option.outcome(Set.of(), environment) : controlled.outcome(false, false);
+        if (value != null && !value.equals(preset)) {
             String id = value ? option.id() : ConditionOption.negativeId(option.id());
             if (!value && !controlled.explicit()) return null;
             next.add(id);
@@ -114,16 +161,16 @@ public record SimulationOptions(long generation,
     private @Nullable ConditionChange resolveConditionChange(ConditionOption target, Collection<String> enabled,
                                                              Collection<String> disabled, Environment environment,
                                                              Set<String> next) {
-        Environment scope = target.location() ? Environment.ALL : environment;
+        Environment scope = conditionEnvironment(target, environment);
         if (enabled.containsAll(next) || !worldConflict(next, disabled, scope)) {
             return new ConditionChange(next, List.of());
         }
-        if (!target.location()) return null;
+        if (!worldConstraints.constrains(target)) return null;
 
         List<ConditionOption> otherLocations = new ArrayList<>();
         String opposite = ConditionOption.negativeId(target.id());
         for (ConditionOption option : conditions()) {
-            if (option.location() && option.active(disabled)
+            if (worldConstraints.constrains(option) && option.active(disabled)
                     && !option.id().equals(target.id()) && !option.id().equals(opposite)
                     && next.remove(option.id())) {
                 otherLocations.add(option);
@@ -141,6 +188,11 @@ public record SimulationOptions(long generation,
             }
         }
         return new ConditionChange(next, replaced);
+    }
+
+    /** 编辑地点条件时从自然生成口径切入具体场景。 */
+    public Environment conditionEnvironment(ConditionOption option, Environment environment) {
+        return option.location() && environment == Environment.NATURAL ? Environment.CONCRETE : environment;
     }
 
     /** 判断重新计入模组后，保留的勾选是否会造成世界事实冲突。 */
@@ -169,9 +221,8 @@ public record SimulationOptions(long generation,
         if (tools.stream().noneMatch(tool -> tool.id().equals(params.toolId()))
                 || params.toolEnchantments().entrySet().stream()
                 .anyMatch(entry -> entry.getValue() > enchantments.getOrDefault(entry.getKey(), -1))) return Optional.empty();
-        return controls.resolve(enabled, disabledMods, params)
-                .filter(input -> !worldConflict(input.enabledConditions(), input.disabledMods(), environment))
-                .map(input -> new SimulationInput(input.enabledConditions(), input.disabledMods(), params, environment));
+        return controls.resolve(enabled, disabledMods, params, environment)
+                .filter(input -> !worldConflict(input.enabledConditions(), input.disabledMods(), environment));
     }
 
     /** 恢复的原始选择保留停用条件，执行输入只包含当代生效的选项。 */
@@ -182,23 +233,35 @@ public record SimulationOptions(long generation,
         if (tools.isEmpty()) return null;
         if (preferred != null) {
             var input = resolve(preferred.enabledConditions(), preferred.disabledMods(), preferred.params(), preferred.environment());
-            if (input.isPresent()) return new RestoredSelection(preferred, input.get());
+            if (input.isPresent()) return new RestoredSelection(withGroups(preferred, input.get()), input.get());
 
             var repaired = repair(preferred);
             input = resolve(repaired.enabledConditions(), repaired.disabledMods(), repaired.params(), repaired.environment());
-            if (input.isPresent()) return new RestoredSelection(repaired, input.get());
+            if (input.isPresent()) return new RestoredSelection(withGroups(repaired, input.get()), input.get());
         }
-        var fallback = new SimulationInput(List.of(), List.of(), ScenarioParams.baseline(tools.getFirst().id()),
-                naturalEnvironment() ? Environment.NATURAL : Environment.ALL);
+        var fallback = defaultInput(ScenarioParams.baseline(tools.getFirst().id()));
         return resolve(fallback.enabledConditions(), fallback.disabledMods(), fallback.params(), fallback.environment())
                 .map(input -> new RestoredSelection(fallback, input)).orElse(null);
+    }
+
+    private SimulationInput withGroups(SimulationInput selection, SimulationInput effective) {
+        var ids = new LinkedHashSet<>(selection.enabledConditions());
+        for (var group : groups()) {
+            group.options().stream().map(ExclusiveScenarioGroup.Option::id)
+                    .filter(effective.enabledConditions()::contains).forEach(ids::add);
+        }
+        return new SimulationInput(List.copyOf(ids), selection.disabledMods(), selection.params(), selection.environment());
     }
 
     private SimulationInput repair(SimulationInput preferred) {
         var mods = preferred.disabledMods().stream().filter(controls.mods()::containsKey).toList();
         var environment = preferred.environment() == Environment.NATURAL && !naturalEnvironment()
-                ? Environment.ALL : preferred.environment();
+                ? Environment.CONCRETE : preferred.environment();
         var conditions = new LinkedHashSet<String>();
+        for (var group : groups()) {
+            group.options().stream().map(ExclusiveScenarioGroup.Option::id)
+                    .filter(preferred.enabledConditions()::contains).findFirst().ifPresent(conditions::add);
+        }
         for (ConditionOption option : conditions()) {
             if (!preferred.enabledConditions().contains(option.id())
                     || conditions.contains(ConditionOption.oppositeId(option.id()))) continue;

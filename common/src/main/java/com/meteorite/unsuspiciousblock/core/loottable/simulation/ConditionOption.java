@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 
 import java.util.Objects;
 import java.util.Collection;
@@ -46,6 +47,17 @@ public record ConditionOption(String id, LootConditionInfo condition, Set<String
     /** 返回当前场景在该前提下的赋值。 */
     public Boolean outcome(Collection<String> enabled) {
         return ((Controlled) condition.semantics()).outcome(enabled.contains(id), enabled.contains(negativeId(id)));
+    }
+
+    /** 返回场景赋值，具体场景中的独立前提默认关闭。 */
+    public Boolean outcome(Collection<String> enabled, Environment environment) {
+        return scenarioOutcome((Controlled) condition.semantics(), enabled.contains(id),
+                enabled.contains(negativeId(id)), environment);
+    }
+
+    static Boolean scenarioOutcome(Controlled controlled, boolean positive, boolean negative, Environment environment) {
+        Boolean outcome = controlled.outcome(positive, negative);
+        return outcome == null && environment == Environment.CONCRETE ? Boolean.FALSE : outcome;
     }
 
     /** 切换复选框，三态前提按默认、满足、不满足轮换。 */

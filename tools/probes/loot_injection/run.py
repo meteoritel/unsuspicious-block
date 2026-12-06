@@ -254,15 +254,19 @@ def observe_client_tables(case, expected, result, frequency_specs):
 
             frequency = result.setdefault('frequency', {})
             frequency[table] = {}
-            conditions = observe_frequency(case, table, frequency_specs[table], frequency[table])
+            scenario_input = observe_frequency(case, table, frequency_specs[table], frequency[table])
             case.click('journal/tab/scenario')
-            case.action('client', expression('lootSelectScenario', table, conditions))
-            view['scenario'] = wait_for(lambda: client.evaluate(expression('lootScenarioCards', table)), bool, timeout=100)
+            case.stable_layout()
+            case.action('client', expression('lootSelectScenario', table, scenario_input))
+            case.click('journal/tab/archaeology')
+            view['scenario'] = wait_for(
+                lambda: client.evaluate(expression('lootScenarioCards', table, scenario_input['key'])), bool, timeout=100)
+            if view['scenario']['excludedEntries'] != frequency[table]['measured']['excludedEntries']:
+                raise AssertionError(f'{table} 客户端与服务端的未知项排除状态不同')
             for item, kind in frequency_specs[table].get('cards', {}).items():
                 card = view['scenario']['items'][item]
                 if card['kind'] != kind or card['signatures'] != 1:
                     raise AssertionError(f'客户端 {item} 应有一张 {kind} 卡片，实际 {card}')
-            case.click('journal/tab/archaeology')
         if 'gridSources' in wanted:
             back = client.evaluate(expression('label', 'screen.unsuspiciousblock.archaeology_journal.tag_group_back_tooltip'))
             view['gridSources'] = {}

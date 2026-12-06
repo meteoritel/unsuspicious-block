@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -32,6 +33,7 @@ public record SimulationConstraintCatalog(
         List<ToolOption> tools,
         boolean toolSelectionAllowed,
         Map<ResourceLocation, Integer> enchantmentMaxLevels,
+        List<ChildEntrance> entrances,
         Map<ResourceLocation, LuckGate> childEntryLuckGates,
         Set<ResourceLocation> luckAffectedChildren,
         SimulationProfile baseProfile,
@@ -39,6 +41,7 @@ public record SimulationConstraintCatalog(
         ScenarioWorldConstraints worldConstraints) {
 
     public SimulationConstraintCatalog {
+        entrances = List.copyOf(entrances);
         childEntryLuckGates = childEntryLuckGates == null ? Map.of() : Map.copyOf(childEntryLuckGates);
         luckAffectedChildren = luckAffectedChildren == null ? Set.of() : Set.copyOf(luckAffectedChildren);
         tools = List.copyOf(tools);
@@ -73,6 +76,7 @@ public record SimulationConstraintCatalog(
                                                     Map<ResourceLocation, Integer> enchantmentMaxLevels,
                                                     @Nullable LootTableContextPrior contextPrior,
                                                     LootTableSourceSnapshot sources,
+                                                    List<ChildEntrance> entrances,
                                                     Map<ResourceLocation, LuckGate> childEntryLuckGates,
                                                     Set<ResourceLocation> luckAffectedChildren) {
         List<ToolOption> tools = new ArrayList<>(subtreeTools.size() + 1);
@@ -91,10 +95,10 @@ public record SimulationConstraintCatalog(
                     Component.literal(entry.getValue()));
             tools.add(option);
         }
-        return new SimulationConstraintCatalog(plan.controls(), plan.budgetExhausted(),
-                tools, toolSelectionAllowed, enchantmentMaxLevels,
-                childEntryLuckGates, luckAffectedChildren, baseProfile, contextPrior,
-                ScenarioWorldConstraints.capture(plan.controls(), contextPrior, sources, host));
+        var captured = ScenarioWorldConstraints.capture(plan.controls(), contextPrior, sources, host);
+        return new SimulationConstraintCatalog(captured.controls(), plan.budgetExhausted(),
+                tools, toolSelectionAllowed, enchantmentMaxLevels, entrances,
+                childEntryLuckGates, luckAffectedChildren, baseProfile, contextPrior, captured.world());
     }
 
     /**
@@ -115,10 +119,10 @@ public record SimulationConstraintCatalog(
     }
 
     /**
-     * 共享基准使用空勾选集合及基准参数。
+     * 服务端共享基准与客户端首开使用相同的签发默认场景。
      */
     public SimulationInput baselineInput() {
-        return new SimulationInput(List.of(), baselineParams());
+        return controls.defaultInput(baselineParams(), contextPrior != null);
     }
 
     /**
@@ -132,7 +136,14 @@ public record SimulationConstraintCatalog(
      * 根据校验后的勾选条件列表即时构建模拟执行场景。
      */
     public SimulationScenario buildExecutionScenario(SimulationInput input, TableDefinition planningTable) {
-        return SimulationScenarioPlanner.buildScenario(input, conditions(), planningTable, baseProfile, worldSelection(input));
+        return buildExecutionScenario(input, planningTable, baseProfile, worldSelection(input));
+    }
+
+    /** 将执行参数与已绑定的世界选择合并到当前调用场景。 */
+    public SimulationScenario buildExecutionScenario(SimulationInput input, TableDefinition planningTable,
+                                                     SimulationProfile profile, ScenarioWorldConstraints.Selection world) {
+        return SimulationScenarioPlanner.buildScenario(input, conditions(), planningTable, entrances,
+                profile, world, input.equals(baselineInput()));
     }
 
     /** 绑定已校验场景的世界读取约束，供目录派生与推荐复用。 */
@@ -194,9 +205,8 @@ public record SimulationConstraintCatalog(
                 return Optional.empty();
             }
         }
-        return controls.resolve(enabledConditions, disabledMods, params)
-                .filter(input -> !worldConstraints.conflicts(controls, input.enabledConditions(), input.disabledMods(), environment))
-                .map(input -> new SimulationInput(input.enabledConditions(), input.disabledMods(), params, environment));
+        return controls.resolve(enabledConditions, disabledMods, params, environment)
+                .filter(input -> !worldConstraints.conflicts(controls, input.enabledConditions(), input.disabledMods(), environment));
     }
 
     /** 返回本表签发的条件。 */

@@ -213,6 +213,7 @@ final class LootObservationInputs {
                 var ticketReads = new Reads();
                 var bound = new CompoundTag();
                 bound.putInt("weight", ticket.weight());
+                if (ticket.opaqueOutput() != null) bound.putString("opaque_output", ticket.opaqueOutput().name());
                 var stacks = new ListTag();
                 for (ItemStack stack : ticket.items()) {
                     Item item = stack.getItem();
@@ -386,10 +387,11 @@ final class LootObservationInputs {
 
     private static Tag fact(LootProgram.FactExpression fact) {
         return switch (fact) {
-            case LootProgram.FactValue(var identity) -> {
+            case LootProgram.FactValue(var identity, var reason) -> {
                 var value = new CompoundTag();
                 value.putString("key", identity.key());
                 value.putBoolean("semantic", identity.semantic());
+                value.putString("reason", reason.name());
                 yield value;
             }
             case LootProgram.FactBinary(var before, var after, var all) -> {

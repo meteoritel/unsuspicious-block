@@ -30,6 +30,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.LootItem;
@@ -41,6 +42,7 @@ import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * 从正在生效的表中提取可有界计算的规则，保留引用和条件短路。
@@ -128,7 +130,8 @@ final class LootProgramCompiler {
                     if (!(note.semantics() instanceof Controlled)) continue;
                     boolean equipment = EquipmentRequirement.from(note) != null;
                     requiresEquipment |= equipment;
-                    Boolean outcome = profile.conditionOutcome(note.identity());
+                    Boolean outcome = note.source() == null ? null : environment.outcome(note.source());
+                    if (outcome == null) outcome = profile.conditionOutcome(note.identity());
                     if (Boolean.FALSE.equals(outcome)) {
                         gate = Gate.NEVER;
                         break;
@@ -349,7 +352,12 @@ final class LootProgramCompiler {
         if (gate.chance() == 0) return new LootProgram.Entry(Gate.NEVER, LootExpansion.LEAF, List.of(), List.of());
         LootExpansion expansion = shape.expansion();
         if (expansion == LootExpansion.OPAQUE) {
-            return new LootProgram.Entry(gate, expansion, List.of(), List.of());
+            if (shape.entry() instanceof LootPoolSingletonContainer leaf && inheritsSingletonExpansion(leaf)) {
+                return opaqueOutput(gate, leaf);
+            }
+            var reason = shape.kind() == EntryKind.DEPTH_LIMIT
+                    ? UnknownReason.BUDGET_EXHAUSTED : UnknownReason.UNSUPPORTED_EXECUTION;
+            return new LootProgram.Entry(gate.and(new Gate(1, reason)), expansion, List.of(), List.of());
         }
         if (expansion != LootExpansion.LEAF) {
             return new LootProgram.Entry(gate, expansion,
@@ -357,14 +365,11 @@ final class LootProgramCompiler {
         }
 
         var leaf = (LootPoolSingletonContainer) shape.entry();
-        if (this.unboundFreshLuck && leaf.quality != 0) {
-            return new LootProgram.Entry(gate, LootExpansion.OPAQUE, List.of(), List.of());
-        }
-        int weight = LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
-        if (weight == 0) return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), List.of());
-        if (shape.kind() == EntryKind.DYNAMIC) {
-            return new LootProgram.Entry(gate, LootExpansion.OPAQUE, List.of(), List.of());
-        }
+        if (shape.kind() == EntryKind.DYNAMIC) return opaqueOutput(gate, leaf);
+        boolean unboundWeight = this.unboundFreshLuck && leaf.quality != 0;
+        if (unboundWeight) gate = gate.and(new Gate(1, UnknownReason.WORLD_FACT));
+        int weight = unboundWeight ? 0 : LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
+        if (weight == 0 && !unboundWeight) return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), List.of());
         List<LootProgram.Ticket> tickets = switch (shape.kind()) {
             case TAG_MEMBERS -> this.sources.tagMembers(shape.tag()).stream()
                     .sorted(Comparator.comparing(item -> BuiltInRegistries.ITEM.getKey(item.value())))
@@ -385,6 +390,29 @@ final class LootProgramCompiler {
             default -> throw new IllegalStateException("Expected a vanilla singleton entry");
         };
         return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), tickets);
+    }
+
+    private LootProgram.Entry opaqueOutput(Gate gate, LootPoolSingletonContainer leaf) {
+        if (this.unboundFreshLuck && leaf.quality != 0) {
+            return new LootProgram.Entry(gate, LootExpansion.OPAQUE, List.of(), List.of());
+        }
+        int weight = LootLuck.weight(leaf.weight, leaf.quality, this.profile.luck());
+        var tickets = weight == 0 ? List.<LootProgram.Ticket>of()
+                : List.of(new LootProgram.Ticket(weight, List.of(), null, List.of(), UnknownReason.UNSUPPORTED_EXECUTION));
+        return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), tickets);
+    }
+
+    private static boolean inheritsSingletonExpansion(LootPoolSingletonContainer leaf) {
+        // 展开方法在运行时可能已重映射。签名可识别自行决定候选资格的实现。
+        for (Class<?> type = leaf.getClass(); type != LootPoolSingletonContainer.class; type = type.getSuperclass()) {
+            for (var method : type.getDeclaredMethods()) {
+                if (method.getReturnType() == boolean.class && method.getParameterCount() == 2) {
+                    var parameters = method.getParameterTypes();
+                    if (parameters[0] == LootContext.class && parameters[1] == Consumer.class) return false;
+                }
+            }
+        }
+        return true;
     }
 
     private List<LootProgram.Function> functions(List<LootItemFunction> functions) {
@@ -502,6 +530,11 @@ final class LootProgramCompiler {
             case Controlled controlled -> {
                 Boolean result = profile.conditionOutcome(condition, sources);
                 if (result != null) yield result ? Gate.ALWAYS : Gate.NEVER;
+                if (environment.concrete() && sources.conditionIdentity(condition).semantic()) {
+                    boolean baseline = Boolean.TRUE.equals(ConditionOption.scenarioOutcome(controlled,
+                            false, false, SimulationInput.Environment.CONCRETE));
+                    yield baseline ? Gate.ALWAYS : Gate.NEVER;
+                }
                 var reason = controlled.mode() == Controlled.Control.PLAYER_CONTEXT
                         ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT;
                 yield conditionFact(condition, reason);
@@ -543,7 +576,7 @@ final class LootProgramCompiler {
             upper = Math.max(upper, chance);
         }
         if (lower > upper) return Gate.OPAQUE;
-        return lower == upper ? Gate.probability(lower) : new Gate(lower, upper, UnknownReason.WORLD_FACT, true);
+        return lower == upper ? Gate.probability(lower) : new Gate(lower, upper, UnknownReason.WORLD_FACT, false);
     }
 
     private static Gate floatGate(@Nullable Float threshold) {

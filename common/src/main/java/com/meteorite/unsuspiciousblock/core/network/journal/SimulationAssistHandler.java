@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog.Candidate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RecommendationSolver;
@@ -19,6 +20,7 @@ import net.minecraft.server.level.ServerPlayer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.WeakHashMap;
 
 /**
@@ -62,10 +64,15 @@ public final class SimulationAssistHandler {
                                 .anyMatch(child -> child.toString().equals(request.target().value()));
                     };
                     if (previous.isPresent() && validTarget) {
-                        var table = bound.planningTable();
                         SimulationInput result = null;
                         if (recommendation) {
+                            var visibleChildren = raw.childTables().stream()
+                                    .filter(id -> ArchaeologyJournalServerCatalog.canReadProbability(player, id))
+                                    .collect(Collectors.toSet());
+                            var visibleReferences = branches.visibleBranches(visibleChildren).stream()
+                                    .map(ScenarioBranch::reference).collect(Collectors.toSet());
                             List<Candidate> candidates = branches.candidates().entrySet().stream()
+                                    .filter(entry -> visibleReferences.contains(entry.getKey()))
                                     .filter(entry -> request.target().kind() != SimulationAssistTarget.Kind.BRANCH
                                             || entry.getKey().equals(request.target().value()))
                                     .flatMap(entry -> entry.getValue().stream())

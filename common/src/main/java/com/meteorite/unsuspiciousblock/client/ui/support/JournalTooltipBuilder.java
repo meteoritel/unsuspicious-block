@@ -79,6 +79,11 @@ public final class JournalTooltipBuilder {
 
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
         spec.line(title, TooltipBuilder.BODY);
+        if (data.unknownInExcludedTable() && data.probability() instanceof Probability.Unknown unknown) {
+            spec.statStrip(List.of(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(unknown), true)));
+            JournalProbability.appendUnknownItem(spec, data.signature(), unknown);
+            return spec.build();
+        }
 
         List<Component> details = new ArrayList<>();
         JournalItemDetailAppender.append(details, data.stack());

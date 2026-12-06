@@ -77,7 +77,7 @@ flowchart TD
 | `CatalogQueryIndex` | 子树物品集合等跨表聚合查询的唯一入口 |
 | `LootResultSignature` | 玩家进度匹配与存档持久化的物品身份核心 |
 | `LootProbabilitySimulationWorker` | 双优先级调度、后台规则求值、主线程发布与代次校验 |
-| `SimulationConstraintCatalog` | 签发单表可选约束（原子条件选项 `ConditionOption`、工具、附魔上限），不预先枚举组合 |
+| `SimulationConstraintCatalog` | 为当前调用签发独立条件、互斥场景组 `ExclusiveScenarioGroup`、工具与附魔上限，按需校验完整输入 |
 | `ConditionSemantics` / `ScenarioConditionEvaluator` | 冻结叶子事实并解释完整条件树，供场景阅读与推荐回验使用 |
 | `ScenarioBranchCatalog` | 同源派生展示分支与完整候选路径，绑定内容版本内的分支引用及原始注入来源 |
 | `RecommendationSolver` | 在请求范围内沿树构造需求，搜索相关工具/附魔与幸运，返回输入及路径见证或明确终态 |
@@ -135,7 +135,7 @@ classDiagram
 
 `Probability.Evidence` 表示精确值、保守区间、已知规则基准、抽样命中与完成次数，以及带原因的未知结果。SavedData、目录快照与单表回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
 
-场景栏显示结果覆盖。部分可算的表保留精确值和区间，全未知的表引导查看条目原因。卡片与 Tooltip 共用当前输入的证据，物品 Tooltip 可显示参与最终产出的多个来源。
+目录按调用提供默认场景和已签发选项。场景栏摘要使用当前选择，网格卡片与 Tooltip 读取同一输入的证据。测量包含隔离条目时，`CatalogTableDto.excludedEntries` 驱动表级提示，受影响的目标保留未知证据。[场景签发](../internals/loottable-mechanics.md#32-条件组合模型与按需规划-simulationscenarioplanner) · [呈现规则](../internals/loottable-functions-and-display.md)
 
 ## 5. 收录范围与自定义表名
 

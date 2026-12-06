@@ -131,6 +131,7 @@ final class ScenarioPageBuilder {
                                         Consumer<String> toggleCondition,
                                         Consumer<String> toggleMod,
                                         Consumer<Environment> selectEnvironment,
+                                        BiConsumer<String, String> selectGroup,
                                         BiConsumer<String, String> locate,
                                         Consumer<SimulationAssistTarget> recommendTarget) {
         CatalogTableDto structure = snapshot.structure();
@@ -138,7 +139,7 @@ final class ScenarioPageBuilder {
         ScenarioParams params = choice.params();
         List<Component> notes = snapshot.notes();
         Set<String> disabled = Set.copyOf(choice.disabledMods());
-        var effective = options.controls().resolve(choice.conditions(), choice.disabledMods(), params).orElseThrow();
+        var effective = options.resolve(choice.conditions(), choice.disabledMods(), params, choice.environment()).orElseThrow();
         var input = new SimulationInput(effective.enabledConditions(), effective.disabledMods(), params, choice.environment());
         var world = options.worldSelection(input);
         List<UiNode> content = new ArrayList<>();
@@ -157,19 +158,17 @@ final class ScenarioPageBuilder {
             content.add(new UiNode.Gap(6));
         }
 
-        boolean hasMods = !options.controls().mods().isEmpty();
-        boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.conditions(), disabled, choice.environment());
+        boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.input());
         List<UiNode.InlineIcon> resetIcons = hasCustom ? List.of(
                 new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.RESET),
-                        List.of(text(hasMods ? "scope.reset_default" : "conditions.clear").withStyle(TooltipBuilder.BODY)),
+                        List.of(text("scope.reset_default").withStyle(TooltipBuilder.BODY)),
                         null, clearConditions::run)) : List.of();
 
         if (ScenarioControlsView.hasEnvironmentSelector(options)) {
-            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("environment.heading"), resetIcons,
-                    List.of(text("environment.heading_hint").withStyle(TooltipBuilder.LABEL))));
+            content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("environment.heading"), resetIcons, List.of()));
             resetIcons = List.of();
             Component naturalPlace = ScenarioLabel.naturalLocationLabel(options, true);
-            for (Environment environment : ScenarioControlsView.environmentOrder(options)) {
+            for (Environment environment : ScenarioControlsView.environmentOrder()) {
                 boolean selected = choice.environment() == environment;
                 int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
                 MutableComponent label = ScenarioControlsView.environmentLabel(environment)
@@ -184,13 +183,21 @@ final class ScenarioPageBuilder {
                         new UiNode.InlineIcon(icon, tip, null, action),
                         label, color, List.of(), tip, null, action));
             }
-            Component envCaption = ScenarioControlsView.environmentCaption(
-                    options, choice.conditions(), disabled, choice.environment(), naturalPlace == null);
-            if (envCaption != null) {
-                content.add(new UiNode.Row(10, UiNode.NO_PARENT, envCaption, UiTextScheme.PARCHMENT.label(),
-                        List.of(), ScenarioControlsView.environmentTooltip(options, choice.environment()), null, null));
+        }
+
+        for (var group : ScenarioControlsView.groups(options)) {
+            content.add(new UiNode.Row(4, UiNode.NO_PARENT, ScenarioLabel.groupTitle(group),
+                    UiTextScheme.PARCHMENT.title(), resetIcons, List.of(), null, null));
+            resetIcons = List.of();
+            for (var option : ScenarioControlsView.groupChoices(group)) {
+                boolean selected = ScenarioControlsView.selected(group, option, input);
+                int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
+                UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
+                UiAction action = selected ? null : () -> selectGroup.accept(group.id(), option.id());
+                List<Component> tip = ScenarioControlsView.groupTooltip(group, option);
+                content.add(new UiNode.Row(6, UiNode.NO_PARENT, new UiNode.InlineIcon(icon, tip, null, action),
+                        ScenarioLabel.groupOptionLabel(group, option), color, List.of(), tip, null, action));
             }
-            content.add(new UiNode.Gap(6));
         }
 
         List<Row> rows = ScenarioControlsView.rows(options);
@@ -201,8 +208,7 @@ final class ScenarioPageBuilder {
             content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("scope.table"), resetIcons, List.of()));
             resetIcons = List.of();
             for (Row row : baseConditionRows) {
-                appendControlConditionRow(content, row, options, choice.conditions(), disabled,
-                        choice.environment(), 6, toggleCondition);
+                appendControlConditionRow(content, row, options, choice.input(), 6, toggleCondition);
             }
             content.add(new UiNode.Gap(6));
         }
@@ -228,7 +234,7 @@ final class ScenarioPageBuilder {
         }
 
         if (groups.isEmpty()) {
-            if (structure.modifierNotices().isEmpty() && !hasMods) {
+            if (structure.modifierNotices().isEmpty() && options.controls().mods().isEmpty()) {
                 content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.branches"), resetIcons, List.of()));
                 content.add(new UiNode.Gap(4));
                 content.add(new UiNode.Row(6, UiNode.NO_PARENT,
@@ -350,8 +356,7 @@ final class ScenarioPageBuilder {
             if (active) {
                 List<Row> modConditions = conditionsByMod.getOrDefault(modId, List.of());
                 for (Row condRow : modConditions) {
-                    appendControlConditionRow(content, condRow, options, choice.conditions(), disabled,
-                            choice.environment(), 14, toggleCondition);
+                    appendControlConditionRow(content, condRow, options, choice.input(), 14, toggleCondition);
                 }
             }
         }
@@ -381,22 +386,19 @@ final class ScenarioPageBuilder {
     private static void appendControlConditionRow(List<UiNode> content,
                                                   Row row,
                                                   SimulationOptions options,
-                                                  List<String> enabledConditions,
-                                                  Set<String> disabled,
-                                                  Environment environment,
+                                                  SimulationInput input,
                                                   int indent,
                                                   Consumer<String> toggleCondition) {
         ConditionOption condition = row.condition();
         if (condition == null) return;
-        boolean active = row.active(disabled);
-        boolean conflict = row.conflicts(options, enabledConditions, disabled, environment);
-        UiIcon icon = row.displayIcon(enabledConditions, disabled, conflict);
-        List<Component> tip = row.tooltip(options, enabledConditions, disabled, environment, conflict);
+        boolean active = row.active(input.disabledMods());
+        boolean conflict = row.conflicts(options, input);
+        UiIcon icon = row.icon(input);
+        List<Component> tip = row.tooltip(input, conflict);
         UiAction action = conflict || !active ? null : () -> toggleCondition.accept(condition.id());
         content.add(new UiNode.Row(indent, UiNode.NO_PARENT,
                 icon == null ? null : new UiNode.InlineIcon(icon, tip, null, action),
-                row.styledLabel(enabledConditions, disabled, conflict),
-                conflict ? UiTextScheme.PARCHMENT.hint() : row.nameColor(enabledConditions, disabled),
+                row.styledLabel(input, conflict), row.nameColor(input, conflict),
                 List.of(), tip, null, action));
     }
 

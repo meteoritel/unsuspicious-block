@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
@@ -42,12 +43,14 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
@@ -384,14 +387,24 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     static SimulationConstraintCatalog buildConstraintCatalog(ResourceAnalysis resources, LootTableAnalysisSession session,
-            TableDefinition table, List<ChildEntrance> entrances, ServerLevel level, ResourceLocation defaultToolId,
+            TableDefinition table, List<ChildEntrance> entrances, Set<ResourceLocation> retainedChildren,
+            ServerLevel level, ResourceLocation defaultToolId,
             LootHost host, @Nullable LootTableContextPrior prior, boolean full) {
         ResourceLocation tableId = table.id();
-        SimulationScenarioPlanner.ConditionPlan plan = SimulationScenarioPlanner.planConditions(table, entrances,
+        SimulationScenarioPlanner.ConditionPlan plan = SimulationScenarioPlanner.planConditions(table, entrances, retainedChildren,
                 full ? resources.rules() : null, host);
-        SimulationProfile baseProfile = SimulationProfile.eligibleConditions(level,
-                        host.actor() == LootHost.Actor.FISHING_HOOK ? "fishing" : "")
-                .withTool(new ItemStack(BuiltInRegistries.ITEM.get(defaultToolId)));
+        boolean fishing = host.actor() == LootHost.Actor.FISHING_HOOK;
+        SimulationProfile baseProfile = SimulationProfile.eligibleConditions(level, fishing ? "fishing" : "");
+        var defaultTool = BuiltInRegistries.ITEM.get(defaultToolId);
+        if (host.toolFact() == LootHost.Fact.ABSENT) {
+            defaultTool = Items.AIR;
+        } else if (defaultTool == Items.AIR) {
+            if (fishing) defaultTool = Items.FISHING_ROD;
+            else if (host.parameters() == LootContextParamSets.BLOCK && host.actor() == LootHost.Actor.PLAYER) {
+                defaultTool = ModItems.COPPER_PAN;
+            }
+        }
+        baseProfile = baseProfile.withTool(new ItemStack(defaultTool));
 
         Map<ResourceLocation, String> tools = new LinkedHashMap<>();
         boolean toolSelectionAllowed = false;
@@ -434,7 +447,7 @@ public final class ArchaeologyJournalServerCatalog {
             enchantmentLevels.clear();
         }
         return SimulationConstraintCatalog.build(host, plan, baseProfile, tools, toolSelectionAllowed,
-                enchantmentLevels, prior, resources.sources(), collectChildEntryLuckGates(entrances),
+                enchantmentLevels, prior, resources.sources(), entrances, collectChildEntryLuckGates(entrances),
                 Set.copyOf(entrances.stream().filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));
     }
 
