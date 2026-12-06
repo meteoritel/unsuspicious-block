@@ -13,6 +13,8 @@ import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
@@ -36,10 +38,14 @@ import java.util.Objects;
 /** 可搜索的模拟附魔列表，等级动作跟随所属行滚动。 */
 final class ScenarioEnchantmentEditor implements UiInputContainer {
     private static final int ROW_HEIGHT = 22;
+    private static final int HEADING_HEIGHT = 16;
     private static final int SEARCH_HEIGHT = 19;
     private static final int ROW_GAP = 4;
     private static final int STEPPER_SIZE = 16;
     private static final int STEPPER_GAP = 3;
+    private static final int CHIP_PADDING = 3;
+    private static final int CLEAR_BUTTON_PADDING = 4;
+    private static final int ACCENT_STRIPE_WIDTH = 2;
 
     private record Steppers(UiControl decrease, UiControl increase) {
         void setVisible(boolean visible) {
@@ -52,6 +58,7 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
     private final Map<ResourceLocation, Integer> levels;
     private final Map<ResourceLocation, Steppers> steppers = new LinkedHashMap<>();
     private final Runnable changed;
+    private final UiControl clearButton;
     private final UiTextInput search;
     private final UiListView<ResourceLocation> list;
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
@@ -79,6 +86,15 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
             rowActions.add(decrease);
             rowActions.add(increase);
         }
+        clearButton = new UiControl();
+        clearButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
+        clearButton.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
+        clearButton.setFocusable(true);
+        Component clearLabel = ScenarioSession.text("params.clear_enchantments");
+        clearButton.configure(font, Component.empty(), UiAtlas.icon(UiAtlas.Icon.RESET), List.of(clearLabel), this::clear);
+        clearButton.setAccessibleName(clearLabel);
+
+        children.add(clearButton);
         children.add(search);
         children.add(list);
         children.add(rowActions);
@@ -103,15 +119,44 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
         return levels;
     }
 
+    /** 当前已选附魔数量，用于分区标题的计数胶囊。 */
+    int selectedCount() {
+        return levels.size();
+    }
+
+    /** 静默回填等级（同步玩家状态时使用），不触发宿主变更通知。 */
+    void setLevels(Map<ResourceLocation, Integer> next) {
+        levels.clear();
+        next.forEach((id, level) -> {
+            if (id != null && level != null && level > 0) {
+                levels.put(id, Math.clamp(level, 0, maxLevels.getOrDefault(id, level)));
+            }
+        });
+        maxLevels.keySet().forEach(this::updateAvailability);
+    }
+
+    /** 清空全部已选等级并通知宿主。 */
+    void clear() {
+        if (levels.isEmpty()) return;
+        levels.clear();
+        maxLevels.keySet().forEach(this::updateAvailability);
+        changed.run();
+    }
+
     int preferredHeight() {
         // 以完整清单预留列表高度，避免搜索过程中输入框随过滤结果移动。
-        return SEARCH_HEIGHT + ROW_GAP + maxLevels.size() * ROW_HEIGHT + list.viewportInset();
+        return HEADING_HEIGHT + ROW_GAP + SEARCH_HEIGHT + ROW_GAP
+                + maxLevels.size() * ROW_HEIGHT + list.viewportInset();
     }
 
     void setBounds(Font font, int x, int y, int width, int height) {
         readoutWidth = font.width(widestLevel);
-        search.setBounds(x, y, width, SEARCH_HEIGHT);
-        list.setBounds(x, search.bounds().bottom() + ROW_GAP, width, Math.max(0, height - SEARCH_HEIGHT - ROW_GAP));
+        int clearWidth = clearButton.preferredWidth(font, CLEAR_BUTTON_PADDING);
+        clearButton.setBounds(x + width - clearWidth, y, clearWidth, HEADING_HEIGHT);
+        int searchTop = y + HEADING_HEIGHT + ROW_GAP;
+        search.setBounds(x, searchTop, width, SEARCH_HEIGHT);
+        list.setBounds(x, search.bounds().bottom() + ROW_GAP, width,
+                Math.max(0, height - HEADING_HEIGHT - ROW_GAP - SEARCH_HEIGHT - ROW_GAP));
         layoutSteppers();
     }
 
@@ -148,6 +193,7 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
     }
 
     private void layoutSteppers() {
+        clearButton.setEnabled(!levels.isEmpty());
         List<ResourceLocation> visibleItems = list.items();
         for (int index = 0; index < visibleItems.size(); index++) {
             Steppers pair = steppers.get(visibleItems.get(index));
@@ -175,24 +221,58 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
 
     private void renderRow(GuiGraphics graphics, Font font, ResourceLocation id, int index, UiRect row,
                            boolean selected, boolean hovered, boolean focused) {
+        int level = levels.getOrDefault(id, 0);
+        var colors = UiTextScheme.PARCHMENT;
+        // 已选行整行提亮并带左侧强调条，让「哪些附魔已生效」在长列表里一眼可辨。
+        if (level > 0) {
+            graphics.fill(row.x() + 1, row.y() + 1, row.right() - 1, row.bottom() - 1, JournalPalette.CARD_SUBTLE_LIGHT);
+            graphics.fill(row.x() + 1, row.y() + 2, row.x() + 1 + ACCENT_STRIPE_WIDTH, row.bottom() - 2,
+                    JournalPalette.SELECTED_BAR);
+        }
         int textY = row.y() + (row.height() - font.lineHeight) / 2;
-        int nameX = row.x() + ROW_GAP;
+        int nameX = row.x() + ROW_GAP + ACCENT_STRIPE_WIDTH;
         int steppersX = steppersLeft(row);
         int nameWidth = Math.max(0, steppersX - nameX - ROW_GAP);
-        String name = font.plainSubstrByWidth(ScenarioParamsOverlay.enchantmentName(id), nameWidth);
-        var colors = UiTextScheme.PARCHMENT;
-        graphics.drawString(font, name, nameX, textY, selected ? JournalTextColors.SELECTED : colors.body(), false);
+        String name = ScenarioLabel.clipWithEllipsis(font, ScenarioParamsOverlay.enchantmentName(id), nameWidth);
+        graphics.drawString(font, name, nameX, textY, selected || level > 0 ? JournalTextColors.SELECTED : colors.body(), false);
 
-        int level = levels.getOrDefault(id, 0);
         String readout = levelLabel(level, maxLevels.get(id));
-        int readoutX = steppersX + STEPPER_SIZE + STEPPER_GAP + (readoutWidth - font.width(readout)) / 2;
+        int readoutLeft = steppersX + STEPPER_SIZE + STEPPER_GAP;
+        if (level > 0) {
+            int chipWidth = Math.max(readoutWidth, font.width(readout)) + CHIP_PADDING * 2;
+            int chipX = readoutLeft + (readoutWidth - font.width(readout)) / 2 - CHIP_PADDING;
+            JournalPalette.drawTagChip(graphics, new UiRect(chipX, textY - 1, chipWidth, font.lineHeight + 1),
+                    JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
+        }
+        int readoutX = readoutLeft + (readoutWidth - font.width(readout)) / 2;
         graphics.drawString(font, readout, readoutX, textY, level > 0 ? JournalTextColors.SELECTED : colors.label(), false);
     }
 
     void render(GuiGraphics graphics, Font font, UiPointer pointer) {
+        drawHeading(graphics, font);
+        clearButton.render(graphics, font, pointer);
         search.render(graphics, font, pointer);
         list.render(graphics, font, pointer);
         for (UiControl action : rowActions) action.render(graphics, font, pointer);
+    }
+
+    /** 分区标题与「已选 n」计数胶囊；清空按钮由控件自身绘制在标题行右端。 */
+    private void drawHeading(GuiGraphics graphics, Font font) {
+        UiRect heading = clearButton.bounds();
+        int textY = heading.y() + (heading.height() - font.lineHeight) / 2;
+        int left = search.bounds().x();
+        Component title = ScenarioSession.text("params.attribute.enchantments");
+        graphics.drawString(font, title, left, textY, UiTextScheme.PARCHMENT.label(), false);
+        Component count = ScenarioSession.text("params.enchantments_selected", selectedCount());
+        int countWidth = font.width(count) + CHIP_PADDING * 2;
+        int chipX = heading.x() - ROW_GAP - countWidth;
+        if (chipX > left + font.width(title) + ROW_GAP) {
+            JournalPalette.drawTagChip(graphics, new UiRect(chipX, textY - 1, countWidth, font.lineHeight + 1),
+                    levels.isEmpty() ? JournalPalette.BADGE_NEUTRAL_BG : JournalPalette.CHIP_BG,
+                    levels.isEmpty() ? JournalPalette.BADGE_NEUTRAL_BORDER : JournalPalette.CHIP_BORDER);
+            graphics.drawString(font, count, chipX + CHIP_PADDING, textY,
+                    levels.isEmpty() ? UiTextScheme.PARCHMENT.label() : JournalTextColors.SELECTED, false);
+        }
     }
 
     @Override

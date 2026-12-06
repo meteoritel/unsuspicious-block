@@ -24,9 +24,11 @@ import com.meteorite.meteosuikit.api.style.UiSliderRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
+import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
@@ -50,6 +52,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -57,28 +60,48 @@ import java.util.function.Function;
 /** 编辑模拟幸运与表签发的装备选项，确认时提交或回传场景参数。 */
 public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiInputContainer {
     private static final List<Integer> LUCK_PRESETS = List.of(0, 1, 2, 3);
-    private static final int LUCK_ONLY_WIDTH = 258;
-    private static final int SINGLE_COLUMN_WIDTH = 288;
-    private static final int TWO_COLUMN_WIDTH = 370;
-    private static final int MAX_HEIGHT = 232;
+    private static final int LUCK_ONLY_WIDTH = 280;
+    private static final int SINGLE_COLUMN_WIDTH = 300;
+    private static final int TWO_COLUMN_WIDTH = 400;
+    private static final int MAX_HEIGHT = 268;
     private static final int VIEWPORT_MARGIN = 20;
     private static final int PADDING = 8;
     private static final int COLUMN_GAP = 8;
-    private static final int LUCK_TOP = 27;
+    private static final int CARD_PADDING = 6;
+    private static final int CARD_GAP = 6;
+    private static final int SECTION_GAP = 6;
+    private static final int HEADING_GAP = 1;
+    private static final int HEADER_DIVIDER_GAP = 4;
+    private static final int HINT_GAP = 2;
+    private static final int STATUS_GAP = 4;
+    private static final int FOOTER_GAP = 4;
+    private static final int LINE_GAP = 1;
+    private static final int STATUS_MAX_LINES = 2;
     private static final int LUCK_HEIGHT = 24;
     private static final int CHIP_HEIGHT = 16;
     private static final int CHIP_GAP = 4;
     private static final int CHIP_PADDING = 6;
     private static final int TOOL_ROW_HEIGHT = 22;
     private static final int FOOTER_BUTTON_HEIGHT = 20;
+    private static final int HEADER_BUTTON_HEIGHT = 16;
+    private static final int HEADER_BUTTON_PADDING = 4;
+    private static final int SUMMARY_HEIGHT = 26;
+    private static final int SUMMARY_SLOT = 18;
+    private static final int ACCENT_STRIPE_WIDTH = 2;
     private static final UiTextScheme TEXT = UiTextScheme.PARCHMENT;
+
+    /** 摘要卡图标缓存键：幸运不参与构栈，拖动滑条时不必重建物品。 */
+    private record SummaryKey(ResourceLocation tool, Map<ResourceLocation, Integer> enchantments) {
+    }
 
     private final JournalOverlays owner;
     private final ScenarioSession session;
+    private final SimulationOptions options;
     private final ScenarioSession.Draft baseDraft;
     private final @Nullable Consumer<ScenarioParams> onConfirm;
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private final UiLayer layer;
+    private final UiControl probeButton;
     private final UiControl primaryButton;
     private final @Nullable UiControl applyOnlyButton;
     private final UiWidgetRow confirmationRow = new UiWidgetRow(CHIP_GAP, UiWidgetRow.Alignment.START);
@@ -91,12 +114,22 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     private final @Nullable UiListView<ToolOption> tools;
     private final @Nullable ScenarioEnchantmentEditor enchantments;
     private UiRect bounds = new UiRect(0, 0, 1, 1);
+    private UiRect luckCardBounds = new UiRect(0, 0, 0, 0);
+    private UiRect summaryBounds = new UiRect(0, 0, 0, 0);
+    private int headerDividerY;
+    private int luckHintY;
     private int equipmentDividerY;
     private int footerDividerY;
+    private int statusTop;
     private @Nullable Component error;
+    private List<Component> probeNotes = List.of();
+    private @Nullable Runnable cancelProbe;
+    private boolean probePending;
     private @Nullable Double playerLuck;
     private boolean discardOnClose;
     private boolean cached;
+    private @Nullable SummaryKey summaryKey;
+    private @Nullable UiIcon summaryIcon;
 
     /** 以当前表与最近保留的草稿打开独立参数编辑。 */
     public ScenarioParamsOverlay(JournalOverlays owner, ResourceLocation table, List<String> conditions,
@@ -113,11 +146,19 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     public ScenarioParamsOverlay(JournalOverlays owner, SimulationOptions options, ScenarioSession.Draft draft,
                                  @Nullable Consumer<ScenarioParams> onConfirm) {
         this.owner = owner;
+        this.options = options;
         this.onConfirm = onConfirm;
         session = JournalClientConnection.scenario();
         baseDraft = draft;
         ScenarioParams current = draft.input().params();
         Font font = Minecraft.getInstance().font;
+
+        probeButton = button(font, text("probe.short"), UiControlRole.SECONDARY, this::syncPlayer);
+        probeButton.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
+        probeButton.configure(font, text("probe.short"), UiAtlas.SYNC_PLAYER, List.of(text("probe.hint")),
+                this::syncPlayer);
+        probeButton.setAccessibleName(text("probe.short"));
+        children.add(probeButton);
 
         luckText = new UiTextInput(() -> UnsuspiciousUiTheme.PARCHMENT, font, text("params.luck"));
         UiScalarSlider slider = new UiScalarSlider(UiNumberPolicy.of(
@@ -129,7 +170,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         luck = new UiNumberField(slider, luckText, ScenarioParamsOverlay::parseLuck,
                 ProbabilityFormat::formatLuck, () -> error = null, () -> { },
                 null, null, new UiNumberField.Metrics(6, 50));
-        luck.setInputWidth(62);
+        luck.setInputWidth(56);
         luck.setText(ProbabilityFormat.formatLuck(current.luck()));
         luck.acceptText();
         luckMarkers = new ScenarioLuckMarkers(slider, this::setLuck);
@@ -139,8 +180,10 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         int presetsWidth = 0;
         for (int value : LUCK_PRESETS) {
             Component label = Component.literal(value > 0 ? "+" + value : Integer.toString(value));
+            Component hint = text("params.luck_short", ProbabilityFormat.formatLuck(value));
             UiControl preset = button(font, label, UiControlRole.SECONDARY, () -> setLuck(value));
             preset.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
+            preset.configure(font, label, null, List.of(hint), () -> setLuck(value));
             int chipWidth = preset.preferredWidth(font, CHIP_PADDING);
             presets.add(preset, UiLinearLayout.Child.fixed(chipWidth));
             presetsWidth += chipWidth + CHIP_GAP;
@@ -188,11 +231,15 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
                                                         boolean canSelect) {
         UiListView<ToolOption> list = new UiListView<>(() -> UnsuspiciousUiTheme.PARCHMENT,
                 (graphics, font, tool, index, row, selected, hovered, focused) -> {
+                    if (selected) {
+                        JournalPalette.drawCardAccentStripe(graphics, row, ACCENT_STRIPE_WIDTH, JournalPalette.SELECTED_BAR);
+                    }
                     JournalPalette.drawSlot(graphics, row.x() + 2, row.y() + 2, 18, hovered || selected);
                     new UiIcon.Item(new ItemStack(BuiltInRegistries.ITEM.get(tool.id())))
                             .render(graphics, row.x() + 3, row.y() + 3);
                     int color = selected ? JournalTextColors.SELECTED : TEXT.body();
-                    String name = font.plainSubstrByWidth(tool.displayName().getString(), Math.max(0, row.width() - 26));
+                    String name = ScenarioLabel.clipWithEllipsis(font, tool.displayName().getString(),
+                            Math.max(0, row.width() - 26));
                     graphics.drawString(font, name, row.x() + 24, row.y() + 7, color, false);
                 });
         List<ToolOption> displayed = canSelect ? options
@@ -230,14 +277,52 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         luck.commitText(ProbabilityFormat.formatLuck(value));
     }
 
-    private @Nullable ScenarioSession.Draft currentDraft() {
+    /** 当前界面的参数快照；幸运输入非法时返回 {@code null}。 */
+    private @Nullable ScenarioParams currentParams() {
         Double value = parseLuck(luckText.value());
         if (value == null) return null;
         ScenarioParams original = baseDraft.input().params();
         ToolOption tool = tools == null ? null : tools.selectedItem();
         var levels = enchantments == null ? original.toolEnchantments() : enchantments.levels();
-        ScenarioParams params = new ScenarioParams(value.floatValue(), tool == null ? original.toolId() : tool.id(), levels);
-        return baseDraft.withChoices(baseDraft.input().enabledConditions(), params);
+        return new ScenarioParams(value.floatValue(), tool == null ? original.toolId() : tool.id(), levels);
+    }
+
+    private @Nullable ScenarioSession.Draft currentDraft() {
+        ScenarioParams params = currentParams();
+        return params == null ? null : baseDraft.withChoices(baseDraft.input().enabledConditions(), params);
+    }
+
+    /** 以玩家自身状态回填幸运、工具与附魔；只改本层参数，不触碰父层条件。 */
+    private void syncPlayer() {
+        error = null;
+        probeNotes = List.of();
+        var draft = currentDraft();
+        if (draft == null) {
+            probeNotes = List.of(text("luck_invalid"));
+            return;
+        }
+        cancelProbe = session.requestPlayerProbeForDraft(draft, result -> {
+            cancelProbe = null;
+            probeNotes = result.notes();
+            var input = result.input();
+            if (input == null) return;
+            applyParams(input.params());
+        });
+    }
+
+    private void applyParams(ScenarioParams params) {
+        setLuck(params.luck());
+        if (tools != null) {
+            var items = tools.items();
+            for (int index = 0; index < items.size(); index++) {
+                if (items.get(index).id().equals(params.toolId())) {
+                    tools.setSelectedIndex(index);
+                    break;
+                }
+            }
+        }
+        if (enchantments != null) enchantments.setLevels(params.toolEnchantments());
+        error = null;
     }
 
     private void confirm() {
@@ -271,6 +356,10 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
 
     @Override
     public void closed() {
+        if (cancelProbe != null) {
+            cancelProbe.run();
+            cancelProbe = null;
+        }
         if (onConfirm != null || discardOnClose) return;
         var draft = currentDraft();
         if (draft != null && !draft.input().equals(baseDraft.input())) session.preserveDraft(draft);
@@ -300,36 +389,64 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         int innerWidth = Math.max(0, width - PADDING * 2);
         int columnWidth = twoColumns ? Math.max(0, (innerWidth - COLUMN_GAP) / 2) : innerWidth;
 
+        int lineHeight = font.lineHeight;
         int markerHeight = ScenarioLuckMarkers.height(font);
-        int presetsTop = LUCK_TOP + LUCK_HEIGHT + markerHeight + 2;
-        int equipmentTop = presetsTop + CHIP_HEIGHT + PADDING;
+        int contentTop = PADDING + lineHeight * 2 + HEADING_GAP + HEADER_DIVIDER_GAP + SECTION_GAP;
+        int luckCardHeight = CARD_PADDING * 2 + lineHeight + SECTION_GAP + LUCK_HEIGHT
+                + markerHeight + HINT_GAP + lineHeight + SECTION_GAP + CHIP_HEIGHT;
+        int summaryHeight = showEquipment ? SUMMARY_HEIGHT : 0;
+        int equipmentTop = showEquipment
+                ? contentTop + luckCardHeight + CARD_GAP + summaryHeight + SECTION_GAP
+                : contentTop + luckCardHeight;
+
         int toolsHeight = tools == null ? 0 : tools.contentHeight() + tools.viewportInset();
-        int toolHeadingHeight = font.lineHeight + CHIP_GAP;
-        int toolSectionHeight = tools == null ? 0 : toolHeadingHeight + toolsHeight;
+        int toolSectionHeight = tools == null ? 0 : lineHeight + SECTION_GAP + toolsHeight;
         int enchantmentSectionHeight = enchantments == null ? 0 : enchantments.preferredHeight();
         int equipmentHeight = Math.max(toolSectionHeight, enchantmentSectionHeight);
-        int footerHeight = PADDING * 2 + font.lineHeight + CHIP_GAP + FOOTER_BUTTON_HEIGHT;
+
+        int statusLines = statusLineCount(font, innerWidth);
+        int statusHeight = statusLines * lineHeight + (statusLines - 1) * LINE_GAP;
+        int footerHeight = STATUS_GAP + statusHeight + FOOTER_GAP + FOOTER_BUTTON_HEIGHT + PADDING;
+
         int height = Math.clamp(owner.height() - VIEWPORT_MARGIN, 0,
-                Math.min(MAX_HEIGHT, equipmentTop + equipmentHeight + footerHeight));
-
+                Math.min(MAX_HEIGHT, equipmentTop + equipmentHeight + SECTION_GAP + footerHeight));
         bounds = new UiRect((owner.width() - width) / 2, (owner.height() - height) / 2, width, height);
-        int left = bounds.x() + PADDING;
-        int equipmentY = bounds.y() + equipmentTop;
-        equipmentDividerY = equipmentY - CHIP_GAP;
-        footerDividerY = bounds.bottom() - footerHeight + CHIP_GAP;
-        int availableHeight = Math.max(0, footerDividerY - CHIP_GAP - equipmentY);
 
-        luck.setBounds(left, bounds.y() + LUCK_TOP, innerWidth, LUCK_HEIGHT);
+        int left = bounds.x() + PADDING;
+        headerDividerY = bounds.y() + contentTop - SECTION_GAP - HEADER_DIVIDER_GAP / 2;
+        int probeWidth = Math.min(innerWidth / 2, probeButton.preferredWidth(font, HEADER_BUTTON_PADDING));
+        probeButton.setBounds(bounds.right() - PADDING - probeWidth, bounds.y() + PADDING,
+                probeWidth, HEADER_BUTTON_HEIGHT);
+        updateProbe(font);
+
+        luckCardBounds = new UiRect(left, bounds.y() + contentTop, innerWidth, luckCardHeight);
+        int cardLeft = luckCardBounds.x() + CARD_PADDING;
+        int cardWidth = Math.max(0, innerWidth - CARD_PADDING * 2);
+        int luckTop = luckCardBounds.y() + CARD_PADDING + lineHeight + SECTION_GAP;
+        luck.setBounds(cardLeft, luckTop, cardWidth, LUCK_HEIGHT);
         updatePlayerLuck(font);
         luckMarkers.prepare(session.snapshot(baseDraft.table()), playerLuck, markerHeight);
+        luckHintY = luckTop + LUCK_HEIGHT + markerHeight + HINT_GAP;
+        int presetsTop = luckHintY + lineHeight + SECTION_GAP;
         int preferredPlayerWidth = playerPreset.preferredWidth(font, CHIP_PADDING);
-        int playerWidth = Math.clamp(innerWidth - fixedPresetsWidth, 0, preferredPlayerWidth);
+        int playerWidth = Math.clamp(cardWidth - fixedPresetsWidth, 0, preferredPlayerWidth);
         presets.add(playerPreset, UiLinearLayout.Child.fixed(playerWidth));
-        presets.setBounds(left, bounds.y() + presetsTop, innerWidth, CHIP_HEIGHT);
+        presets.setBounds(cardLeft, presetsTop, cardWidth, CHIP_HEIGHT);
+
+        summaryBounds = showEquipment
+                ? new UiRect(left, luckCardBounds.bottom() + CARD_GAP, innerWidth, summaryHeight)
+                : new UiRect(0, 0, 0, 0);
+
+        int equipmentY = bounds.y() + equipmentTop;
+        equipmentDividerY = equipmentY - SECTION_GAP / 2;
+        footerDividerY = bounds.bottom() - footerHeight;
+        statusTop = footerDividerY + STATUS_GAP;
+        int availableHeight = Math.max(0, footerDividerY - SECTION_GAP - equipmentY);
 
         if (tools != null) {
-            tools.setBounds(left, equipmentY + toolHeadingHeight, columnWidth,
-                    Math.clamp(availableHeight - toolHeadingHeight, 0, toolsHeight));
+            int heading = lineHeight + SECTION_GAP;
+            tools.setBounds(left, equipmentY + heading, columnWidth,
+                    Math.clamp(availableHeight - heading, 0, toolsHeight));
         }
         if (enchantments != null) {
             int enchantmentX = twoColumns ? left + columnWidth + COLUMN_GAP : left;
@@ -339,6 +456,16 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         updateConfirmation(font, innerWidth);
         confirmationRow.setBounds(left, bounds.bottom() - PADDING - FOOTER_BUTTON_HEIGHT,
                 innerWidth, FOOTER_BUTTON_HEIGHT);
+    }
+
+    private void updateProbe(Font font) {
+        boolean pending = cancelProbe != null;
+        if (pending == probePending) return;
+        probePending = pending;
+        Component label = text(pending ? "probe.syncing" : "probe.short");
+        probeButton.configure(font, label, UiAtlas.SYNC_PLAYER, List.of(text("probe.hint")), this::syncPlayer);
+        probeButton.setAccessibleName(label);
+        probeButton.setEnabled(!pending);
     }
 
     private void updatePlayerLuck(Font font) {
@@ -373,30 +500,141 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         confirmationRow.add(primaryButton, cached ? UiLinearLayout.Child.remain() : UiLinearLayout.Child.fixed(primaryWidth));
     }
 
+    /** 状态区当前要展示的文案：提交错误优先，其次是同步玩家状态的回包提示。 */
+    private @Nullable Component statusMessage() {
+        if (error != null) return error;
+        return probeNotes.isEmpty() ? null : probeNotes.getFirst();
+    }
+
+    private int statusLineCount(Font font, int width) {
+        Component message = statusMessage();
+        if (message == null) return 1;
+        return Math.clamp(font.split(message, Math.max(1, width)).size(), 1, STATUS_MAX_LINES);
+    }
+
     private void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         ScenarioUi.renderPage(graphics, bounds);
         int left = bounds.x() + PADDING;
-        graphics.drawString(font, text("params.title"), left, bounds.y() + 9, TEXT.title(), false);
-        drawDivider(graphics, bounds.y() + 23);
-        luck.render(graphics, font, pointer);
-        luckMarkers.render(graphics, font, pointer);
-        presets.render(graphics, font, pointer);
+        graphics.drawString(font, text("params.title"), left, bounds.y() + PADDING, TEXT.title(), false);
+        graphics.drawString(font, text("params.simulation_only"), left,
+                bounds.y() + PADDING + font.lineHeight + HEADING_GAP, TEXT.hint(), false);
+        drawDivider(graphics, headerDividerY);
+        probeButton.render(graphics, font, pointer);
+
+        renderLuckCard(graphics, font, pointer);
+        renderSummary(graphics, font);
         if (tools != null || enchantments != null) drawDivider(graphics, equipmentDividerY);
         if (tools != null) {
-            graphics.drawString(font, text("params.tool"), left,
-                    tools.bounds().y() - font.lineHeight - CHIP_GAP, TEXT.label(), false);
+            int headingY = tools.bounds().y() - font.lineHeight - SECTION_GAP;
+            graphics.drawString(font, text("params.tool"), left, headingY, TEXT.label(), false);
+            if (tools.contentHeight() > tools.bounds().height()) {
+                Component hint = text("params.scroll_hint");
+                graphics.drawString(font, hint, tools.bounds().right() - font.width(hint), headingY, TEXT.hint(), false);
+            }
             tools.render(graphics, font, pointer);
         }
         if (enchantments != null) enchantments.render(graphics, font, pointer);
         drawDivider(graphics, footerDividerY);
-        if (error != null) {
-            String message = font.plainSubstrByWidth(error.getString(), Math.max(0, bounds.width() - PADDING * 2));
-            graphics.drawString(font, message, left, footerDividerY + CHIP_GAP, TEXT.negative(), false);
-        }
+        renderStatus(graphics, font, left, bounds.width() - PADDING * 2);
         confirmationRow.render(graphics, font, pointer);
         if (pointer.allowsTooltip() && pointer.hit() != null) {
             UiTooltipPresenter.render(graphics, font, pointer.hit(), UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(),
                     (int) pointer.x(), (int) pointer.y());
+        }
+    }
+
+    private void renderLuckCard(GuiGraphics graphics, Font font, UiPointer pointer) {
+        if (luckCardBounds.width() <= 0) return;
+        ScenarioAtlas.CARD.render(graphics, luckCardBounds);
+        int cardLeft = luckCardBounds.x() + CARD_PADDING;
+        int headingY = luckCardBounds.y() + CARD_PADDING;
+        UiAtlas.LUCK_ICON.render(graphics, cardLeft, headingY + (font.lineHeight - UiAtlas.ICON_SIZE) / 2);
+        graphics.drawString(font, text("params.luck"), cardLeft + UiAtlas.ICON_SIZE + 3, headingY, TEXT.label(), false);
+        Component range = text("params.luck_range", ProbabilityFormat.formatLuck(LuckGrid.MIN_LUCK),
+                ProbabilityFormat.formatLuck(LuckGrid.MAX_LUCK));
+        graphics.drawString(font, range, luckCardBounds.right() - CARD_PADDING - font.width(range), headingY,
+                TEXT.hint(), false);
+
+        luck.render(graphics, font, pointer);
+        luckMarkers.render(graphics, font, pointer);
+        renderGateHint(graphics, font, cardLeft);
+        presets.render(graphics, font, pointer);
+    }
+
+    /** 门槛文字提示：告诉玩家再往上调多少幸运会跨过下一个已发现门槛。 */
+    private void renderGateHint(GuiGraphics graphics, Font font, int left) {
+        if (luckMarkers.gateCount() == 0) return;
+        Double value = parseLuck(luckText.value());
+        if (value == null) return;
+        Double next = luckMarkers.nextGateAbove(value);
+        Component hint = next == null ? text("params.luck_hint.all_met")
+                : text("params.luck_hint.next", ProbabilityFormat.formatLuck(next));
+        graphics.drawString(font, hint, left, luckHintY, next == null ? TEXT.positive() : TEXT.hint(), false);
+    }
+
+    private void renderSummary(GuiGraphics graphics, Font font) {
+        if (summaryBounds.width() <= 0) return;
+        ScenarioParams params = currentParams();
+        if (params == null) params = baseDraft.input().params();
+        ScenarioAtlas.CARD_HERO.render(graphics, summaryBounds);
+        int slotY = summaryBounds.y() + (summaryBounds.height() - SUMMARY_SLOT) / 2;
+        int slotX = summaryBounds.x() + CARD_PADDING;
+        JournalPalette.drawSlot(graphics, slotX, slotY, SUMMARY_SLOT, false);
+        summaryIcon(params).render(graphics, slotX + 1, slotY + 1);
+
+        int textY = summaryBounds.y() + (summaryBounds.height() - font.lineHeight) / 2;
+        int right = summaryBounds.right() - CARD_PADDING;
+        int chipY = textY - 1;
+        right = drawChip(graphics, font, text("params.enchantments_short", params.toolEnchantments().size()),
+                right, chipY);
+        drawChip(graphics, font, text("params.luck_short", ProbabilityFormat.formatLuck(params.luck())),
+                right, chipY);
+        String name = ScenarioLabel.clipWithEllipsis(font, toolName(params.toolId()).getString(),
+                Math.max(0, right - (slotX + SUMMARY_SLOT + CARD_PADDING)));
+        graphics.drawString(font, name, slotX + SUMMARY_SLOT + CARD_PADDING, textY, TEXT.title(), false);
+    }
+
+    /** 右对齐绘制一枚标签芯片，返回其左边界（供下一枚芯片继续向左排）。 */
+    private static int drawChip(GuiGraphics graphics, Font font, Component label, int right, int y) {
+        int width = font.width(label) + CHIP_PADDING * 2;
+        int x = right - width;
+        JournalPalette.drawTagChip(graphics, new UiRect(x, y, width, font.lineHeight + 1),
+                JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
+        graphics.drawString(font, label, x + CHIP_PADDING, y, JournalTextColors.SELECTED, false);
+        return x - CHIP_GAP;
+    }
+
+    private Component toolName(ResourceLocation toolId) {
+        for (ToolOption tool : options.tools()) {
+            if (tool.id().equals(toolId)) return tool.displayName();
+        }
+        if (toolId.equals(BuiltInRegistries.ITEM.getKey(Items.AIR))) return text("params.empty_hand");
+        return Component.literal(toolId.toString());
+    }
+
+    /** 摘要卡图标按工具与附魔缓存，避免每帧重造带附魔组件的物品栈。 */
+    private UiIcon summaryIcon(ScenarioParams params) {
+        SummaryKey key = new SummaryKey(params.toolId(), params.toolEnchantments());
+        if (summaryIcon != null && key.equals(summaryKey)) return summaryIcon;
+        var level = Minecraft.getInstance().level;
+        ItemStack stack = level == null
+                ? new ScenarioParams(params.luck(), params.toolId(), Map.of()).createToolStack(null)
+                : params.createToolStack(level.registryAccess());
+        summaryKey = key;
+        summaryIcon = new UiIcon.Item(stack);
+        return summaryIcon;
+    }
+
+    private void renderStatus(GuiGraphics graphics, Font font, int left, int width) {
+        Component message = statusMessage();
+        if (message == null) return;
+        int color = error != null ? TEXT.negative() : TEXT.hint();
+        int y = statusTop;
+        int limit = bounds.bottom() - PADDING - FOOTER_BUTTON_HEIGHT;
+        for (var line : font.split(message, Math.max(1, width))) {
+            if (y + font.lineHeight > limit) break;
+            graphics.drawString(font, line, left, y, color, false);
+            y += font.lineHeight + LINE_GAP;
         }
     }
 
@@ -407,7 +645,11 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     @Override
     public @Nullable UiPointerHit hitTest(double x, double y) {
         UiPointerHit hit = UiInputContainer.super.hitTest(x, y);
-        if (hit == null) return null;
+        if (hit == null) {
+            if (summaryBounds.width() <= 0 || !summaryBounds.contains(x, y)) return null;
+            return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y)
+                    .withTextTooltip(summaryTooltip(), summaryBounds));
+        }
         if (tools != null && hit.rowIndex(tools) >= 0) {
             ToolOption tool = tools.items().get(hit.rowIndex(tools));
             List<Component> lines = new ArrayList<>();
@@ -424,6 +666,17 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
                     text("params.luck_slider").copy().withStyle(TooltipBuilder.HINT)), luck.bounds());
         }
         return JournalRichTooltip.attachText(hit);
+    }
+
+    private List<Component> summaryTooltip() {
+        ScenarioParams params = currentParams();
+        if (params == null) params = baseDraft.input().params();
+        List<Component> lines = new ArrayList<>();
+        lines.add(text("params.simulation_only").copy().withStyle(TooltipBuilder.LABEL));
+        if (JournalTooltipSpec.showAdvancedIds()) {
+            lines.add(Component.literal(params.toolId().toString()).withStyle(TooltipBuilder.HINT));
+        }
+        return lines;
     }
 
     /** 读取客户端注册表中附魔的本地化名称，注册表未就绪时显示资源 ID。 */

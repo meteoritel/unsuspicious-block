@@ -101,6 +101,17 @@ final class ScenarioLuckMarkers implements UiInteractionSession.Target {
         marks = List.copyOf(updated);
     }
 
+    /** 已发现的可见门槛数量；0 刻度与玩家标记不计入。 */
+    int gateCount() {
+        return (int) marks.stream().filter(Mark::gold).count();
+    }
+
+    /** 高于给定幸运的最近门槛；没有更高门槛时返回 {@code null}。 */
+    @Nullable Double nextGateAbove(double value) {
+        return marks.stream().filter(Mark::gold).map(Mark::value)
+                .filter(gate -> gate > value).min(Double::compareTo).orElse(null);
+    }
+
     private static void add(TreeMap<Double, EnumSet<Kind>> byValue, double value, Kind kind) {
         if (value >= LuckGrid.MIN_LUCK && value <= LuckGrid.MAX_LUCK) {
             byValue.computeIfAbsent(value == ZERO ? ZERO : value, ignored -> EnumSet.noneOf(Kind.class)).add(kind);
