@@ -100,7 +100,7 @@ Probe.lootFrequencyInput = function (table, assumptions, excluded, prepare) {
             disabledMods, captured.params(), captured.environment(),
             new Ticket(1, ref)).outcome())};
     }
-    // @java method SimulationConstraintCatalog#resolve(List,List,ScenarioParams,Environment) -> Optional
+    // @java method SimulationConstraintCatalog#resolve(List,List,ScenarioParams,SimulationInput.Environment) -> Optional
     var input = constraints.resolve(conditions, disabledMods, captured.params(), captured.environment()).orElseThrow();
     var result = {generation: Number(ref.generation()),
         input: {key: String(selected.inputKey()), environment: String(input.environment()), conditions: []},
