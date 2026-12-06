@@ -1,9 +1,11 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
+import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
@@ -21,7 +23,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.network.chat.Component;
@@ -30,11 +31,48 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 
 /** 将分支条件的显示行、外层真值和可编辑原子条件对应起来，供书页和灯箱复用。 */
 record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @Nullable Truth truth,
-                               @Nullable LootConditionInfo atom, Environment environment) {
+                               @Nullable LootConditionInfo atom) {
+    private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
+
+    record IndexedCondition(int index, LootConditionInfo condition, Truth truth) {
+    }
+
+    record Uncertainty(UiIcon sourceIcon, Component label, Component hint) {
+        static Uncertainty forBranch(boolean probabilityUnknown, String source) {
+            boolean observed = "observed".equals(source);
+            UiAtlas.Icon icon = observed ? UiAtlas.Icon.NOTE_BADGE
+                    : source.isEmpty() ? UiAtlas.Icon.BRANCH_ARROW : UiAtlas.Icon.CHILD_BADGE;
+            String labelKey = probabilityUnknown ? "branch.probability_unknown" : "branch.condition_pending";
+            String hintKey = !probabilityUnknown ? "branch.condition_pending_hint"
+                    : observed ? "injection.observed_hint" : "branch.probability_unknown_hint";
+            return new Uncertainty(UiAtlas.icon(icon), ScenarioSession.text(labelKey),
+                    ScenarioSession.text(hintKey).copy().withStyle(TooltipBuilder.LABEL));
+        }
+    }
+
+    static List<IndexedCondition> sortByTruth(List<LootConditionInfo> conditions, SimulationInput input, Selection world) {
+        List<IndexedCondition> sorted = new ArrayList<>(conditions.size());
+        int index = 0;
+        for (LootConditionInfo condition : conditions) {
+            sorted.add(new IndexedCondition(index++, condition, ScenarioConditionEvaluator.evaluate(condition, input, world)));
+        }
+        sorted.sort(Comparator.comparingInt(entry -> truthOrder(entry.truth())));
+        return sorted;
+    }
+
+    static int truthOrder(Truth truth) {
+        return switch (truth) {
+            case FALSE -> 0;
+            case UNKNOWN -> 1;
+            case TRUE -> 2;
+        };
+    }
+
     static ScenarioBranchCondition evaluate(ConditionPresentation node, SimulationInput input, Selection world) {
         ConditionPresentation detail = node;
         LootConditionInfo atom = null;
@@ -52,7 +90,7 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
                 atom = core;
             }
         }
-        return new ScenarioBranchCondition(displayDetail(detail), negated, truth, atom, input.environment());
+        return new ScenarioBranchCondition(displayDetail(detail), negated, truth, atom);
     }
 
     static boolean fitsSingleRow(LootConditionInfo condition) {
@@ -102,27 +140,22 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
     }
 
     void edit(ScenarioSession session, ResourceLocation table, ConditionOption option) {
-        if (negated) {
-            Boolean value = truth != Truth.TRUE ? Boolean.FALSE : threeState(option) ? null : Boolean.TRUE;
-            session.setCondition(table, option.id(), value);
-        } else if (truth != Truth.TRUE) {
-            session.setCondition(table, option.id(), Boolean.TRUE);
-        } else if (threeState(option)) {
+        if (negated && truth == Truth.UNKNOWN) {
             session.setCondition(table, option.id(), Boolean.FALSE);
         } else {
             session.toggleCondition(table, option.id());
         }
     }
 
-    UiIcon icon(@Nullable ConditionOption option) {
+    UiIcon icon(@Nullable ConditionOption option, boolean threeState) {
         if (truth == null) {
             return UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW);
         }
         if (!negated && option != null) {
             return switch (truth) {
                 case TRUE -> UiAtlas.icon(UiAtlas.Icon.CHECKBOX_CHECKED);
-                case FALSE -> threeState(option) ? UiAtlas.TRISTATE_FALSE : UiAtlas.icon(UiAtlas.Icon.CHECKBOX_UNCHECKED);
-                case UNKNOWN -> UiAtlas.TRISTATE_UNSET;
+                case FALSE -> threeState ? UiAtlas.TRISTATE_FALSE : UiAtlas.icon(UiAtlas.Icon.CHECKBOX_UNCHECKED);
+                case UNKNOWN -> threeState ? UiAtlas.TRISTATE_UNSET : UiAtlas.icon(UiAtlas.Icon.CHECKBOX_UNCHECKED);
             };
         }
         return switch (truth) {
@@ -132,7 +165,16 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
         };
     }
 
-    List<Component> tooltip(@Nullable ConditionOption option, boolean canReset) {
+    int textColor(boolean secondary) {
+        return switch (truth) {
+            case FALSE -> JournalTextColors.SEVERE;
+            case TRUE -> !secondary || negated ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.label();
+            case UNKNOWN -> secondary ? UiTextScheme.PARCHMENT.label() : JournalTextColors.PROB_PROBABILISTIC;
+            case null -> UiTextScheme.PARCHMENT.label();
+        };
+    }
+
+    List<Component> tooltip(@Nullable ConditionOption option, boolean threeState, boolean canReset) {
         List<Component> lines = new ArrayList<>();
         if (truth != null) {
             String fidelity = detail.metadata().get(LootConditionHandlers.FIDELITY_METADATA_KEY);
@@ -146,11 +188,12 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
         lines.addAll(ClientTooltipBridge.splitLines(label(ScenarioLabel.displayDescription(detail))
                 .copy().withStyle(TooltipBuilder.BODY), TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
         if (option != null) {
-            lines.add(ScenarioSession.text(truth == Truth.TRUE ? "conditions.click_uncheck" : "conditions.click_check")
-                    .copy().withStyle(TooltipBuilder.HINT));
+            lines.add(Component.translatable(KEY_PREFIX + "tooltip.toggle").withStyle(TooltipBuilder.HINT));
         }
         if (canReset) {
-            lines.add(ScenarioLabel.rightClickResetHint());
+            lines.add(threeState ? ScenarioLabel.rightClickResetHint()
+                    : Component.translatable("key.mouse.right").append(" · ")
+                            .append(ScenarioSession.text("scope.reset_default")).withStyle(TooltipBuilder.HINT));
         }
         if (JournalTooltipSpec.showAdvancedIds()) {
             lines.add(Component.literal(detail.conditionType().toString()).withStyle(TooltipBuilder.HINT));
@@ -158,8 +201,12 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
         return lines;
     }
 
-    boolean threeState(ConditionOption option) {
-        return option.condition().semantics() instanceof Controlled controlled && controlled.explicit()
-                && (option.location() || environment != Environment.CONCRETE);
+    static boolean threeState(@Nullable ConditionOption option, SimulationOptions options, SimulationInput input,
+                              Selection world) {
+        return option != null && options.conditionCanBeUnset(option, input, world);
+    }
+
+    static boolean canReset(ConditionOption option, SimulationInput input) {
+        return option.hasOverride(input.enabledConditions());
     }
 }

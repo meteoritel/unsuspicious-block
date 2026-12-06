@@ -1,11 +1,13 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.Objects;
 import java.util.Collection;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -55,22 +57,20 @@ public record ConditionOption(String id, LootConditionInfo condition, Set<String
                 enabled.contains(negativeId(id)), environment);
     }
 
+    /** 正向条件优先采用世界选域的真值，其余情况读取场景赋值。 */
+    public @Nullable Boolean outcome(Collection<String> enabled, Environment environment, Selection world) {
+        Boolean worldOutcome = world.outcome(condition);
+        return worldOutcome != null ? worldOutcome : outcome(enabled, environment);
+    }
+
     static Boolean scenarioOutcome(Controlled controlled, boolean positive, boolean negative, Environment environment) {
         Boolean outcome = controlled.outcome(positive, negative);
         return outcome == null && environment == Environment.CONCRETE ? Boolean.FALSE : outcome;
     }
 
-    /** 切换复选框，三态前提按默认、满足、不满足轮换。 */
-    public void cycle(Set<String> enabled) {
-        var controlled = (Controlled) condition.semantics();
-        if (!controlled.explicit()) {
-            if (!enabled.add(id)) enabled.remove(id);
-            return;
-        }
-        String negative = negativeId(id);
-        if (enabled.remove(negative)) return;
-        if (enabled.remove(id) || Boolean.TRUE.equals(controlled.outcome(false, false))) enabled.add(negative);
-        else enabled.add(id);
+    /** 正向条件存在可撤销的显式正反选择。 */
+    public boolean hasOverride(Collection<String> enabled) {
+        return enabled.contains(id) || enabled.contains(negativeId(id));
     }
 
     public ConditionOption {

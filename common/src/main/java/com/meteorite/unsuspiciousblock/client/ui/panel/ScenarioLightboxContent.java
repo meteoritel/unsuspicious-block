@@ -13,6 +13,8 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.IndexedCondition;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.Uncertainty;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
@@ -95,6 +97,9 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private static final int CONTROL_HEIGHT = 16;
     private static final int STEP_BUTTON_WIDTH = 16;
     private static final int CONTROL_GAP = 3;
+    private static final int CARD_TITLE_INSET = 13;
+    private static final int MIN_CARD_TITLE_WIDTH = 24;
+    private static final int STATUS_BADGE_PAD = 4;
     private static final float LUCK_STEP = 1.0f;
     private static final float FINE_LUCK_STEP = 0.5f;
     private static final int SEARCH_MAX_LENGTH = 120;
@@ -117,7 +122,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private enum BranchKind {
         BLOCKED("branch.unmet", UiAtlas.STATUS_BLOCKED, TooltipBuilder.NEGATIVE, STRIPE_BLOCKED),
         EXCLUDED("scope.excluded_card", UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), TooltipBuilder.HINT, STRIPE_EXCLUDED),
-        UNCERTAIN("branch.uncertain", UiAtlas.icon(UiAtlas.Icon.HELP), TooltipBuilder.LABEL, STRIPE_UNCERTAIN),
+        UNCERTAIN("branch.uncertain", UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL, STRIPE_UNCERTAIN),
         TRIGGERABLE("branch.triggerable", UiAtlas.CHANCE_DICE, TooltipBuilder.TITLE, STRIPE_TRIGGERABLE),
         AVAILABLE("branch.met", UiAtlas.icon(UiAtlas.Icon.ENABLED), TooltipBuilder.POSITIVE, STRIPE_AVAILABLE);
 
@@ -186,6 +191,9 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private record TagChip(UiRect rect, String text) {
     }
 
+    private record StatusBadge(UiRect rect, UiIcon icon, List<FormattedCharSequence> lines) {
+    }
+
     private record BranchControls(SimulationOptions options, SimulationInput input, Selection world, boolean editable) {
     }
 
@@ -195,6 +203,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
     private record BranchCard(UiRect rect, int stripeColor, @Nullable UiIcon headIcon,
                               @Nullable List<FormattedCharSequence> headLines, @Nullable MiniButton headAction,
+                              @Nullable StatusBadge headBadge,
                               int headDividerY, int slotDividerY,
                               List<CardLine> lines, List<CandidateSlot> slots) {
     }
@@ -546,6 +555,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
 
         // 5. 原表条件区
+        Selection world = options.worldSelection(input);
         List<Row> allRows = ScenarioControlsView.rows(options);
         List<Row> baseRows = allRows.stream()
                 .filter(row -> row.base() && row.condition() != null)
@@ -553,7 +563,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         if (!baseRows.isEmpty()) {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioSession.text("scope.table"));
             for (Row row : baseRows) {
-                curY = addSidebarConditionRow(font, row, options, input, innerX, curY, innerW, 0, 0, false, false);
+                curY = addSidebarConditionRow(font, row, options, input, world, innerX, curY, innerW, 0, 0, false, false);
             }
             curY += 4;
         }
@@ -603,7 +613,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                     List<Row> modConds = byMod.getOrDefault(modId, List.of());
                     int guideX = innerX + 6;
                     for (int i = 0; i < modConds.size(); i++) {
-                        curY = addSidebarConditionRow(font, modConds.get(i), options, input, innerX, curY, innerW, CHILD_INDENT,
+                        curY = addSidebarConditionRow(font, modConds.get(i), options, input, world, innerX, curY, innerW, CHILD_INDENT,
                                 guideX, true, i == modConds.size() - 1);
                     }
                     if (!modConds.isEmpty()) {
@@ -613,13 +623,14 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             }
             for (ModSummary summary : noticeOnly) {
                 MutableComponent label = summary.displayName().copy();
-                appendDotSuffix(label, summary.impactText(),
-                        summary.hasExcludedBaseline() ? JournalTextColors.PROB_PROBABILISTIC : UiTextScheme.PARCHMENT.label());
-                UiIcon icon = summary.hasExcludedBaseline()
-                        ? UiAtlas.icon(UiAtlas.Icon.HELP) : UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE);
+                appendDotSuffix(label, summary.impactText(), UiTextScheme.PARCHMENT.label());
+                if (summary.hasExcludedBaseline()) {
+                    appendDotSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
+                }
                 List<Component> tip = ScenarioControlsView.modNoticeTooltip(summary, cachedAdvanced);
                 curY = addSidebarRow(font, "sb_notice_" + summary.modId(), innerX, curY, innerW,
-                        icon, label, UiTextScheme.PARCHMENT.body(), JournalTooltipSpec.of(tip), null);
+                        UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE), label,
+                        UiTextScheme.PARCHMENT.body(), JournalTooltipSpec.of(tip), null);
             }
         }
 
@@ -645,21 +656,20 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     }
 
     private int addSidebarConditionRow(Font font, Row row, SimulationOptions options,
-                                       SimulationInput input, int x, int y, int width, int indent,
+                                       SimulationInput input, Selection world, int x, int y, int width, int indent,
                                        int guideX, boolean hasGuide, boolean lastChild) {
         ConditionOption condition = row.condition();
         if (condition == null) {
             return y;
         }
-        boolean active = row.active(input.disabledMods());
-        boolean conflict = row.conflicts(options, input);
-        UiIcon icon = row.icon(input);
-        int color = row.nameColor(input, conflict);
-        UiAction action = conflict || !active ? null
+        var state = row.state(options, input, world);
+        UiIcon icon = row.icon(state);
+        int color = row.nameColor(state);
+        UiAction action = state.conflict() || !state.active() ? null
                 : () -> JournalClientConnection.scenario().toggleCondition(tableId, condition.id());
-        Component label = row.styledLabel(input, conflict);
-        List<Component> lines = row.tooltip(input, conflict);
-        UiAction reset = active && row.threeState(input)
+        Component label = row.styledLabel(state);
+        List<Component> lines = row.tooltip(state, true);
+        UiAction reset = state.canReset()
                 ? () -> JournalClientConnection.scenario().resetCondition(tableId, condition.id()) : null;
         return addSidebarRow(font, "sb_cond_" + condition.id(), x, y, width, indent, guideX, hasGuide, lastChild,
                 icon, label, color, JournalTooltipSpec.of(lines), action, reset);
@@ -976,35 +986,48 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         UiIcon headIcon = null;
         List<FormattedCharSequence> headLines = null;
         MiniButton headAction = layoutCardAction(font, snapshot, options, evaluated, innerX, curY, innerW);
+        StatusBadge headBadge = null;
         int headDividerY = -1;
 
         int constraints = constraintCount(group);
         boolean singleCondition = isSingleCollapsibleBranch(group, constraints);
-        if (kind == BranchKind.EXCLUDED || headAction != null || !singleCondition) {
-            headIcon = kind.icon;
+        if (kind == BranchKind.UNCERTAIN || kind == BranchKind.EXCLUDED || headAction != null || !singleCondition) {
+            int rightReserve = 0;
+            int headHeight = 11;
+            if (kind == BranchKind.UNCERTAIN) {
+                Uncertainty uncertainty = Uncertainty.forBranch(group.uncertain(), group.source());
+                headIcon = uncertainty.sourceIcon();
+                headBadge = layoutStatusBadge(font, evaluated, uncertainty, innerX, curY, innerW);
+                rightReserve = headBadge.rect().width() + CONTROL_GAP;
+                headHeight = headBadge.rect().height();
+            } else {
+                headIcon = kind.icon;
+                if (headAction != null) {
+                    rightReserve = headAction.rect().width() + CONTROL_GAP;
+                    headHeight = CONTROL_HEIGHT;
+                }
+            }
             MutableComponent title = singleCondition && kind == BranchKind.BLOCKED
                     ? ScenarioSession.text(kind.labelKey).copy() : summarizeGroup(group, evaluated.ordinal(), constraints);
             if (kind == BranchKind.TRIGGERABLE || kind == BranchKind.EXCLUDED) {
                 appendDotSuffix(title, ScenarioSession.text(kind.labelKey),
                         kind == BranchKind.TRIGGERABLE ? JournalTextColors.PROB_PROBABILISTIC : UiTextScheme.PARCHMENT.hint());
             }
-            int actionReserve = headAction == null ? 0 : headAction.rect().width() + CONTROL_GAP;
-            headLines = font.split(title, Math.max(24, innerW - 13 - actionReserve));
-            int headHeight = headAction == null ? 11 : CONTROL_HEIGHT;
+            headLines = font.split(title, Math.max(MIN_CARD_TITLE_WIDTH, innerW - CARD_TITLE_INSET - rightReserve));
             curY += Math.max(headHeight, headLines.size() * (font.lineHeight + 1)) + 3;
             headDividerY = curY;
             curY += 5;
         }
 
         BranchControls controls = new BranchControls(options, input, world, kind != BranchKind.EXCLUDED);
-        int lineIdx = 0;
-        for (LootConditionInfo condition : group.conditions()) {
-            curY = appendCardCondition(font, "bc_" + evaluated.ordinal() + "/" + lineIdx++, condition, controls,
+        String conditionId = "bc_" + evaluated.ordinal() + "/";
+        for (IndexedCondition condition : ScenarioBranchCondition.sortByTruth(group.conditions(), input, world)) {
+            curY = appendCardCondition(font, conditionId + condition.index(), condition.condition(), controls,
                     false, innerX, curY, innerW, 0, 0, false, false, lines);
         }
-        for (LootConditionInfo extra : group.extras()) {
-            curY = appendCardCondition(font, "bc_" + evaluated.ordinal() + "/" + lineIdx++, extra, controls,
-                    true, innerX, curY, innerW, 0, 0, false, false, lines);
+        for (IndexedCondition extra : ScenarioBranchCondition.sortByTruth(group.extras(), input, world)) {
+            curY = appendCardCondition(font, conditionId + (group.conditions().size() + extra.index()),
+                    extra.condition(), controls, true, innerX, curY, innerW, 0, 0, false, false, lines);
         }
         curY = appendCardLuck(font, evaluated.ordinal(), group.luck(), input.params(), innerX, curY, innerW, lines);
 
@@ -1091,7 +1114,29 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
 
         UiRect rect = new UiRect(x, y, width, Math.max(36, slotsBottom - y + CARD_PAD));
-        return new BranchCard(rect, kind.stripeColor, headIcon, headLines, headAction, headDividerY, slotDividerY, lines, slots);
+        return new BranchCard(rect, kind.stripeColor, headIcon, headLines, headAction, headBadge,
+                headDividerY, slotDividerY, lines, slots);
+    }
+
+    private StatusBadge layoutStatusBadge(Font font, EvaluatedGroup evaluated, Uncertainty uncertainty,
+                                          int x, int y, int width) {
+        UiIcon icon = UiAtlas.icon(UiAtlas.Icon.HELP);
+        int labelInset = STATUS_BADGE_PAD + icon.width() + CONTROL_GAP;
+        int padding = labelInset + STATUS_BADGE_PAD;
+        int maxWidth = width - CARD_TITLE_INSET - CONTROL_GAP - MIN_CARD_TITLE_WIDTH;
+        int badgeWidth = Math.min(maxWidth, font.width(uncertainty.label()) + padding);
+        List<FormattedCharSequence> lines = font.split(uncertainty.label(), badgeWidth - padding);
+        int badgeHeight = Math.max(13, lines.size() * font.lineHeight + STATUS_BADGE_PAD);
+        UiRect rect = new UiRect(x + width - badgeWidth, y, badgeWidth, badgeHeight);
+
+        List<Component> tooltip = new ArrayList<>();
+        String source = evaluated.group().source();
+        if (!source.isEmpty() && !"observed".equals(source)) {
+            tooltip.add(ScenarioSession.text("injection.known", source).copy().withStyle(TooltipBuilder.ACCENT));
+        }
+        tooltip.add(uncertainty.hint());
+        registerHotspot("card_status_" + evaluated.ordinal(), rect, JournalTooltipSpec.of(tooltip), null);
+        return new StatusBadge(rect, icon, lines);
     }
 
     private @Nullable MiniButton layoutCardAction(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options,
@@ -1135,8 +1180,9 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         ScenarioBranchCondition row = ScenarioBranchCondition.evaluate(condition, controls.input(), controls.world());
         ConditionOption option = controls.editable()
                 ? row.editableOption(controls.options(), controls.input().disabledMods()) : null;
+        boolean threeState = ScenarioBranchCondition.threeState(option, controls.options(), controls.input(), controls.world());
         UiAction edit = option == null ? null : () -> row.edit(JournalClientConnection.scenario(), tableId, option);
-        UiAction reset = option != null && row.threeState(option)
+        UiAction reset = option != null && ScenarioBranchCondition.canReset(option, controls.input())
                 ? () -> JournalClientConnection.scenario().resetCondition(tableId, option.id()) : null;
         List<Component> listItems = ScenarioLabel.expandableLocationItems(row.detail());
         boolean expandable = !listItems.isEmpty();
@@ -1149,10 +1195,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         List<FormattedCharSequence> lines = font.split(row.label(label), rowWidth - 13);
         int height = Math.max(11, lines.size() * (font.lineHeight + 1));
         UiRect rect = new UiRect(x + indent, y, rowWidth, height);
-        int color = row.truth() == ConditionTree.Truth.FALSE ? JournalTextColors.SEVERE
-                : row.truth() == ConditionTree.Truth.TRUE && (!secondary || row.negated()) ? JournalTextColors.COMPLETED
-                : secondary || row.truth() == null ? UiTextScheme.PARCHMENT.label() : UiTextScheme.PARCHMENT.body();
-        List<Component> tipLines = row.tooltip(option, reset != null);
+        List<Component> tipLines = row.tooltip(option, threeState, reset != null);
         MiniButton listToggle = null;
         UiAction click = edit;
         if (expandable) {
@@ -1181,7 +1224,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         if (!tags.isEmpty()) {
             curY = tags.getLast().rect().bottom() + 3;
         }
-        out.add(new CardLine(id, rect, row.icon(option), guideX, hasGuide, lastChild, lines, color,
+        out.add(new CardLine(id, rect, row.icon(option, threeState), guideX, hasGuide, lastChild, lines, row.textColor(secondary),
                 click != null, listToggle, tags));
         List<? extends ConditionPresentation> children = row.detail().displayChildren();
         int childIndent = Math.min(indent + CHILD_INDENT, width - STEP_BUTTON_WIDTH - CONTROL_GAP - MIN_CONDITION_WIDTH);
@@ -1362,14 +1405,21 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             int innerRight = card.rect().right() - CARD_PAD;
             if (card.headLines() != null && card.headIcon() != null) {
                 int hy = card.rect().y() + CARD_PAD;
+                if (card.headBadge() != null) {
+                    int titleHeight = card.headLines().size() * (font.lineHeight + 1);
+                    hy += Math.max(0, (card.headBadge().rect().height() - titleHeight) / 2);
+                }
                 card.headIcon().render(graphics, innerX, hy + (font.lineHeight - 10) / 2);
                 for (FormattedCharSequence line : card.headLines()) {
-                    graphics.drawString(font, line, innerX + 13, hy, UiTextScheme.PARCHMENT.title(), false);
+                    graphics.drawString(font, line, innerX + CARD_TITLE_INSET, hy, UiTextScheme.PARCHMENT.title(), false);
                     hy += font.lineHeight + 1;
                 }
             }
             if (card.headAction() != null) {
                 renderMiniButton(graphics, font, card.headAction(), hoveredId, pressedId);
+            }
+            if (card.headBadge() != null) {
+                renderStatusBadge(graphics, font, card.headBadge());
             }
             if (card.headDividerY() >= 0) {
                 graphics.fill(innerX, card.headDividerY(), innerRight, card.headDividerY() + 1,
@@ -1422,6 +1472,19 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                             () -> UnsuspiciousUiTheme.PARCHMENT);
                 }
             }
+        }
+    }
+
+    private static void renderStatusBadge(GuiGraphics graphics, Font font, StatusBadge badge) {
+        UiRect rect = badge.rect();
+        JournalPalette.drawTagChip(graphics, rect, JournalPalette.BADGE_NEUTRAL_BG, JournalPalette.BADGE_NEUTRAL_BORDER);
+        UiIcon icon = badge.icon();
+        icon.render(graphics, rect.x() + STATUS_BADGE_PAD, rect.y() + (rect.height() - icon.height()) / 2);
+        int textX = rect.x() + STATUS_BADGE_PAD + icon.width() + CONTROL_GAP;
+        int textY = rect.y() + (rect.height() - badge.lines().size() * font.lineHeight + 1) / 2;
+        for (FormattedCharSequence line : badge.lines()) {
+            graphics.drawString(font, line, textX, textY, JournalTextColors.PROB_UNKNOWN, false);
+            textY += font.lineHeight;
         }
     }
 
@@ -1510,7 +1573,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     }
 
     private static boolean isSingleCollapsibleBranch(Group group, int constraints) {
-        if (!group.source().isEmpty() || constraints != 1) return false;
+        if (group.uncertain() || !group.source().isEmpty() || constraints != 1) return false;
         return group.conditions().stream().allMatch(ScenarioBranchCondition::fitsSingleRow)
                 && group.extras().stream().allMatch(ScenarioBranchCondition::fitsSingleRow);
     }

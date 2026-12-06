@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenar
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
@@ -20,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -99,9 +101,17 @@ public record SimulationOptions(long generation,
         return worldConstraints.conflicts(controls, enabled, disabled, environment);
     }
 
-    /** 绑定有效输入，用同一世界读取约束解释场景分支。 */
-    public ScenarioWorldConstraints.Selection worldSelection(SimulationInput input) {
+    /** 绑定场景输入，供前提和分支共用世界读取约束。 */
+    public Selection worldSelection(SimulationInput input) {
         return worldConstraints.selection(controls, input.enabledConditions(), input.disabledMods(), input.environment());
+    }
+
+    /** 判断撤销本项覆盖后，当前环境能否保留未知真值。 */
+    public boolean conditionCanBeUnset(ConditionOption option, SimulationInput input, Selection world) {
+        if (input.environment() == Environment.CONCRETE) return false;
+        var enabled = input.enabledConditions();
+        if (!option.hasOverride(enabled)) return option.outcome(enabled, input.environment(), world) == null;
+        return conditionOutcome(option, withoutCondition(option, enabled), input.disabledMods(), input.environment()) == null;
     }
 
     /** 可执行的条件修改及其将取消的其他地点项，保留签发选项的正反向。 */
@@ -120,20 +130,55 @@ public record SimulationOptions(long generation,
         return change == null ? null : new LinkedHashSet<>(change.enabled());
     }
 
-    /** 预览下一次点击及地点替换，无法切换时返回 {@code null}。 */
+    /** 按当前世界真值预览下一次点击及地点替换，无法切换时返回 {@code null}。 */
     public @Nullable ConditionChange cycleConditionChange(ConditionOption option, Collection<String> enabled,
                                                           Collection<String> disabled, Environment environment) {
+        return cycleConditionChange(option, enabled, disabled, environment,
+                worldConstraints.selection(controls, enabled, disabled, environment));
+    }
+
+    /** 复用与当前输入绑定的世界选域，预览下一次有效切换。 */
+    public @Nullable ConditionChange cycleConditionChange(ConditionOption option, Collection<String> enabled,
+                                                          Collection<String> disabled, Environment environment,
+                                                          Selection world) {
         if (option.inverted() || !option.active(disabled)) return null;
-        if (environment == Environment.CONCRETE && !worldConstraints.constrains(option)) {
-            return setCondition(option, enabled, disabled, environment,
-                    !Boolean.TRUE.equals(option.outcome(enabled, environment)));
+        Boolean current = option.outcome(enabled, environment, world);
+        Boolean target = !Boolean.TRUE.equals(current);
+        Environment scope = conditionEnvironment(option, environment);
+        var reset = option.hasOverride(enabled) ? setCondition(option, enabled, disabled, environment, null) : null;
+        Boolean resetOutcome = reset == null ? current : conditionOutcome(option, reset.enabled(), disabled, scope);
+        boolean resetChangesOutcome = !Objects.equals(current, resetOutcome);
+        boolean returnsToUnset = Boolean.FALSE.equals(current) && resetOutcome == null;
+        // 仅在撤销会改变真值时经过默认状态，具体场景的代表地点可能仍给出同一真值。
+        if (resetChangesOutcome && (target.equals(resetOutcome) || returnsToUnset)) {
+            return reset;
         }
-        Set<String> next = new LinkedHashSet<>(enabled);
-        option.cycle(next);
-        var change = resolveConditionChange(option, enabled, disabled, environment, next);
+
+        var change = cycleTo(option, enabled, disabled, environment, scope, target);
         if (change != null) return change;
-        if (!enabled.contains(option.id()) && !enabled.contains(ConditionOption.negativeId(option.id()))) return null;
-        return setCondition(option, enabled, disabled, environment, null);
+        if (resetChangesOutcome) return reset;
+        return current == null ? cycleTo(option, enabled, disabled, environment, scope, Boolean.FALSE) : null;
+    }
+
+    private @Nullable ConditionChange cycleTo(ConditionOption option, Collection<String> enabled,
+                                              Collection<String> disabled, Environment environment,
+                                              Environment scope, Boolean target) {
+        var change = setCondition(option, enabled, disabled, environment, target);
+        if (change == null || change.enabled().size() == enabled.size() && change.enabled().containsAll(enabled)) return null;
+        return target.equals(conditionOutcome(option, change.enabled(), disabled, scope)) ? change : null;
+    }
+
+    private @Nullable Boolean conditionOutcome(ConditionOption option, Collection<String> enabled,
+                                               Collection<String> disabled, Environment environment) {
+        if (!worldConstraints.constrains(option)) return option.outcome(enabled, environment);
+        return option.outcome(enabled, environment, worldConstraints.selection(controls, enabled, disabled, environment));
+    }
+
+    private static Set<String> withoutCondition(ConditionOption option, Collection<String> enabled) {
+        Set<String> next = new LinkedHashSet<>(enabled);
+        next.remove(option.id());
+        next.remove(ConditionOption.negativeId(option.id()));
+        return next;
     }
 
     /**
@@ -145,9 +190,7 @@ public record SimulationOptions(long generation,
                                                   @Nullable Boolean value) {
         if (option.inverted() || !option.active(disabled)) return null;
         var controlled = (Controlled) option.condition().semantics();
-        Set<String> next = new LinkedHashSet<>(enabled);
-        next.remove(option.id());
-        next.remove(ConditionOption.negativeId(option.id()));
+        Set<String> next = withoutCondition(option, enabled);
         Boolean preset = environment == Environment.CONCRETE && !worldConstraints.constrains(option)
                 ? option.outcome(Set.of(), environment) : controlled.outcome(false, false);
         if (value != null && !value.equals(preset)) {

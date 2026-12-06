@@ -43,6 +43,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Option;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
@@ -106,6 +107,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
 
     private List<ConditionRow> rows = List.of();
     private SimulationInput rowInput;
+    private Selection rowWorld;
     private @Nullable CatalogTableDto draftResult;
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private final UiListView<ConditionRow> list;
@@ -253,16 +255,16 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             color = chosen ? UiTextScheme.PARCHMENT.positive() : UiTextScheme.PARCHMENT.body();
         } else {
             Row condition = ((Independent) option).row();
-            boolean conflict = condition.conflicts(options, rowInput);
+            var state = condition.state(options, rowInput, rowWorld);
             title = condition.title();
-            icon = condition.icon(rowInput);
-            color = condition.nameColor(rowInput, conflict);
-            Component badge = conflict ? null : condition.statusBadge(rowInput);
+            icon = condition.icon(state);
+            color = condition.nameColor(state);
+            Component badge = condition.statusBadge(state);
             if (badge != null) {
                 int badgeWidth = rowFont.width(badge);
                 badgeReserve = badgeWidth + 10;
                 graphics.drawString(rowFont, badge, row.right() - 6 - badgeWidth, textY,
-                        condition.statusColor(rowInput), false);
+                        condition.statusColor(state), false);
             }
         }
         int textX = row.x() + 7;
@@ -287,6 +289,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
 
     private void refreshConditionRows() {
         rowInput = draft().input();
+        rowWorld = options.worldSelection(rowInput);
         List<ConditionRow> next = new ArrayList<>();
         for (var group : ScenarioControlsView.groups(options)) {
             next.add(new Heading(ScenarioLabel.groupTitle(group)));
@@ -354,8 +357,9 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             }
             case Independent(var independent) -> {
                 var condition = independent.condition();
-                if (condition == null || !independent.active(disabledMods)) return;
-                editCondition(condition, options.cycleConditionChange(condition, draftConditions, disabledMods, draftEnvironment));
+                if (condition == null) return;
+                editCondition(condition, options.cycleConditionChange(condition, rowInput.enabledConditions(),
+                        rowInput.disabledMods(), rowInput.environment(), rowWorld));
             }
         }
     }
@@ -370,17 +374,17 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         syncEnvironmentButtons();
     }
 
-    /** 右键复位命中的三态条件，阻止同次点击触发列表的循环动作。 */
+    /** 右键撤销命中条件的显式选择，并拦截同次点击的循环动作。 */
     @Override
     public boolean mousePressed(UiInputContext context) {
         if (context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT && context.hit() != null) {
             int index = context.hit().rowIndex(list);
             if (index >= 0) {
                 if (context.button() == GLFW.GLFW_MOUSE_BUTTON_RIGHT && cancelProbe == null
-                        && rows.get(index) instanceof Independent(var row) && row.threeState(rowInput)) {
+                        && rows.get(index) instanceof Independent(var row) && row.canReset(rowInput)) {
                     var condition = row.condition();
                     if (condition != null) editCondition(condition, options.setCondition(
-                            condition, draftConditions, disabledMods, draftEnvironment, null));
+                            condition, rowInput.enabledConditions(), rowInput.disabledMods(), rowInput.environment(), null));
                 }
                 return true;
             }
@@ -544,7 +548,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             List<Component> lines = switch (rows.get(index)) {
                 case Heading ignored -> List.of();
                 case GroupChoice choice -> List.of(choice.title().copy().withStyle(TooltipBuilder.BODY));
-                case Independent(var row) -> row.tooltip(rowInput, row.conflicts(options, rowInput));
+                case Independent(var row) -> row.tooltip(row.state(options, rowInput, rowWorld), true);
             };
             if (!lines.isEmpty()) hit = hit.withTextTooltip(lines, list.bounds());
         } else if (hit.owns(probe)) {

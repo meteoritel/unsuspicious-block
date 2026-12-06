@@ -49,6 +49,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -467,7 +468,9 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                     UiAtlas.icon(UiAtlas.Icon.ENABLED), lines, JournalTextColors.COMPLETED, List.of()));
             curY += h + ROW_GAP;
         } else {
-            for (DisplayCondition cond : path.conditions()) {
+            List<DisplayCondition> conditions = new ArrayList<>(path.conditions());
+            conditions.sort(Comparator.comparingInt(cond -> ScenarioBranchCondition.truthOrder(evaluateCondition(cond, eval))));
+            for (DisplayCondition cond : conditions) {
                 curY = appendConditionRows(font, cond, eval, innerX, curY, innerW, 0, 0, false, rows);
             }
         }

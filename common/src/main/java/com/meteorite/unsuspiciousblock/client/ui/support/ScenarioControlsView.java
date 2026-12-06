@@ -6,7 +6,6 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
@@ -16,6 +15,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Option;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
@@ -47,6 +47,10 @@ public final class ScenarioControlsView {
 
     private ScenarioControlsView() {
     }
+
+    /** 同一输入下的行真值与交互能力，供图标、文字和操作提示共用。 */
+    public record ConditionState(@Nullable Boolean outcome, boolean threeState, boolean showOutcome,
+                                 boolean active, boolean conflict, boolean canReset) {}
 
     /**
      * 按来源模组聚合后的影响摘要，供顶栏与场景页「模组联动」共享消费。
@@ -108,33 +112,33 @@ public final class ScenarioControlsView {
             return condition == null ? !disabled.contains(source) : condition.active(disabled);
         }
 
-        private boolean explicit() {
-            return condition != null && ((Controlled) condition.condition().semantics()).explicit();
-        }
-
-        /** 判断当前前提是否还有可选的下一状态。 */
-        public boolean conflicts(SimulationOptions options, SimulationInput input) {
-            if (condition == null) return false;
-            return active(input.disabledMods()) && options.cycleConditionChange(condition,
-                    input.enabledConditions(), input.disabledMods(), input.environment()) == null;
+        /** 统一计算行的显示状态与可用动作。 */
+        public ConditionState state(SimulationOptions options, SimulationInput input, Selection world) {
+            boolean active = active(input.disabledMods());
+            if (condition == null) return new ConditionState(active, false, false, active, false, false);
+            boolean threeState = threeState(options, input, world);
+            boolean conflict = active && options.cycleConditionChange(condition,
+                    input.enabledConditions(), input.disabledMods(), input.environment(), world) == null;
+            boolean canReset = canReset(input);
+            return new ConditionState(outcome(input, world), threeState,
+                    threeState || options.worldConstraints().constrains(condition), active, conflict, canReset);
         }
 
         /** 返回分组的启用状态或条件真值，未指定的条件保留 {@code null}。 */
-        public @Nullable Boolean outcome(SimulationInput input) {
+        public @Nullable Boolean outcome(SimulationInput input, Selection world) {
             if (condition == null) {
                 return active(input.disabledMods());
             }
-            return condition.location() ? condition.outcome(input.enabledConditions())
-                    : condition.outcome(input.enabledConditions(), input.environment());
+            return condition.outcome(input.enabledConditions(), input.environment(), world);
         }
 
         /** 返回该行的常态交互图标；原表标题行无图标返回 {@code null}。 */
-        public @Nullable UiIcon icon(SimulationInput input) {
+        public @Nullable UiIcon icon(ConditionState current) {
             if (condition == null) {
-                return base() ? null : active(input.disabledMods()) ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
+                return base() ? null : current.active() ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
             }
-            Boolean value = outcome(input);
-            if (!threeState(input)) {
+            Boolean value = current.outcome();
+            if (!current.threeState()) {
                 return UiAtlas.icon(Boolean.TRUE.equals(value)
                         ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
             }
@@ -144,30 +148,30 @@ public final class ScenarioControlsView {
             return value ? UiAtlas.icon(UiAtlas.Icon.CHECKBOX_CHECKED) : UiAtlas.TRISTATE_FALSE;
         }
 
-        /** 返回右侧/尾部的紧凑状态短词；原表标题与二态环境条件无需后缀返回 {@code null}。 */
-        public @Nullable Component statusBadge(SimulationInput input) {
+        /** 为世界约束和三态前提显示紧凑状态。 */
+        public @Nullable Component statusBadge(ConditionState current) {
             if (condition == null) {
-                return base() ? null : ScenarioSession.text(active(input.disabledMods())
+                return base() ? null : ScenarioSession.text(current.active()
                         ? "scope.state_included" : "scope.state_excluded");
             }
-            return threeState(input) ? state(outcome(input)) : null;
+            return current.showOutcome() ? ScenarioControlsView.state(current.outcome()) : null;
         }
 
         /** 羊皮纸浅底下的主名称文字色。 */
-        public int nameColor(SimulationInput input, boolean conflict) {
-            if (conflict || !active(input.disabledMods())) return UiTextScheme.PARCHMENT.hint();
+        public int nameColor(ConditionState current) {
+            if (!current.active() || current.conflict() && !current.showOutcome()) return UiTextScheme.PARCHMENT.hint();
             if (condition == null) return UiTextScheme.PARCHMENT.title();
-            Boolean value = outcome(input);
+            Boolean value = current.outcome();
             if (Boolean.TRUE.equals(value)) return JournalTextColors.COMPLETED;
-            if (threeState(input) && Boolean.FALSE.equals(value)) return JournalTextColors.SEVERE;
+            if (current.showOutcome() && Boolean.FALSE.equals(value)) return JournalTextColors.SEVERE;
             return UiTextScheme.PARCHMENT.body();
         }
 
         /** 羊皮纸浅底下的右侧状态短词语义色。 */
-        public int statusColor(SimulationInput input) {
-            if (!active(input.disabledMods())) return UiTextScheme.PARCHMENT.hint();
+        public int statusColor(ConditionState current) {
+            if (!current.active()) return UiTextScheme.PARCHMENT.hint();
             if (condition == null) return JournalTextColors.COMPLETED;
-            Boolean value = outcome(input);
+            Boolean value = current.outcome();
             if (value == null) return UiTextScheme.PARCHMENT.label();
             return value ? JournalTextColors.COMPLETED : JournalTextColors.SEVERE;
         }
@@ -176,32 +180,36 @@ public final class ScenarioControlsView {
          * 场景文档行使用的分段着色标签：默认「不限」、已满足条件与已启用模组仅使用图标和颜色，
          * 依靠行首统一图标与颜色表达，减少狭窄书页上的不必要折行。
          */
-        public Component styledLabel(SimulationInput input, boolean conflict) {
-            int nameColor = nameColor(input, conflict);
+        public Component styledLabel(ConditionState current) {
+            int nameColor = nameColor(current);
             MutableComponent result = title.copy().withStyle(style -> style.withColor(nameColor));
-            if (!conflict && threeState(input) && Boolean.FALSE.equals(outcome(input))) {
+            if (current.threeState() && Boolean.FALSE.equals(current.outcome())) {
                 result.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
-                        .append(state(false).copy().withStyle(style -> style.withColor(statusColor(input))));
+                        .append(ScenarioControlsView.state(false).copy().withStyle(style -> style.withColor(statusColor(current))));
             }
             return result;
         }
 
-        /** 具体场景下的独立前提只有开关两态，地点范围仍可留空。 */
-        public boolean threeState(SimulationInput input) {
-            return condition != null && explicit()
-                    && (condition.location() || input.environment() != Environment.CONCRETE);
+        /** 只有撤销本项后仍可能未知的条件具有第三态。 */
+        public boolean threeState(SimulationOptions options, SimulationInput input, Selection world) {
+            return condition != null && options.conditionCanBeUnset(condition, input, world);
         }
 
-        /** 独立前提的短提示，三态时附上复位操作。 */
-        public List<Component> tooltip(SimulationInput input, boolean conflict) {
+        /** 当前行有参与计算的显式选择时才提供单项复位。 */
+        public boolean canReset(SimulationInput input) {
+            return condition != null && active(input.disabledMods()) && condition.hasOverride(input.enabledConditions());
+        }
+
+        /** 独立前提的提示，复位说明仅用于支持右键复位的入口。 */
+        public List<Component> tooltip(ConditionState current, boolean supportsReset) {
             if (condition == null) return List.of();
-            if (conflict) {
-                return List.of(ScenarioSession.text("scope.location_conflict_state")
+            List<Component> lines = new ArrayList<>(
+                    ScenarioLabel.conditionTooltipLines(condition, current.outcome(), current.showOutcome()));
+            if (current.conflict()) {
+                lines.add(ScenarioSession.text("scope.location_conflict_state")
                         .copy().withStyle(TooltipBuilder.LABEL));
             }
-            boolean threeState = threeState(input);
-            List<Component> lines = new ArrayList<>(ScenarioLabel.conditionTooltipLines(condition, outcome(input), threeState));
-            if (threeState && active(input.disabledMods())) lines.add(ScenarioLabel.rightClickResetHint());
+            if (supportsReset && current.canReset()) lines.add(ScenarioLabel.rightClickResetHint());
             return List.copyOf(lines);
         }
     }
@@ -423,11 +431,10 @@ public final class ScenarioControlsView {
                 || !input.enabledConditions().equals(defaults.enabledConditions());
     }
 
-    /** 单条活跃前提的值是否偏离当前环境的默认设置。 */
+    /** 仅标记改变条件自身默认值的显式选择，代表地点与自然生成地的推导值属于基线。 */
     public static boolean isModified(ConditionOption option, SimulationInput input) {
         if (option.inverted() || !option.active(input.disabledMods())) return false;
-        return !Objects.equals(option.outcome(input.enabledConditions(), input.environment()),
-                option.outcome(List.of(), input.environment()));
+        return !Objects.equals(option.outcome(input.enabledConditions()), option.outcome(List.of()));
     }
 
     /** 仅在有自然生成预设时提供切换入口。 */
