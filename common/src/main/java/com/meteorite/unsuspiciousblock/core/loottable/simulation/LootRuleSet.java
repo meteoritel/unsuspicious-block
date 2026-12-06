@@ -64,6 +64,7 @@ public final class LootRuleSet {
     private static final String NOTICE_TEXT = "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.";
     private static final int MAX_NOTICE_DEPTH = 12;
     private static final int MAX_NOTICE_WEIGHT = 4096;
+    private static final int MAX_LABEL_LENGTH = 96;
     private final Map<String, Component> sourceLabels = new HashMap<>();
     private final List<LootModifierRule> rules;
     private final DynamicOps<JsonElement> ops;
@@ -358,28 +359,27 @@ public final class LootRuleSet {
 
     private record NoticeKey(ResourceLocation id, Impact impact, boolean world, List<ConditionIdentity> conditions) {}
 
-    private Component ruleSourceLabel(ResourceLocation ruleId) {
+    /**
+     * 规则签发来源的玩家可读名：已加载模组取其显示名，未加载时退回可读路径名，不暴露裸规则 ID。
+     */
+    public static Component ruleSourceLabel(ResourceLocation ruleId) {
         String namespace = ruleId.getNamespace();
         if ("minecraft".equals(namespace) || Services.PLATFORM.isModLoaded(namespace)) {
-            return sourceLabels.computeIfAbsent(namespace, LootRuleSet::sourceLabel);
+            return sourceLabel(namespace);
         }
         String humanized = LootReadableFormat.humanizePath(ruleId.getPath());
-        if (!humanized.isBlank() && humanized.length() <= 96) {
-            return Component.literal(humanized);
-        }
-        String raw = ruleId.toString();
-        return raw.length() <= 96
-                ? Component.literal(raw)
-                : Component.translatable(NOTICE_TEXT + "source_unknown");
+        return humanized.isBlank() || humanized.length() > MAX_LABEL_LENGTH
+                ? Component.translatable(NOTICE_TEXT + "source_unknown") : Component.literal(humanized);
     }
 
-    private static Component sourceLabel(String namespace) {
+    /** 命名空间对应的玩家可读模组名；模组未加载时退回外部规则统称。 */
+    public static Component sourceLabel(String namespace) {
         if (!"minecraft".equals(namespace) && !Services.PLATFORM.isModLoaded(namespace)) {
             return Component.translatable(NOTICE_TEXT + "source_unknown");
         }
-        String name = Services.PLATFORM.getModDisplayName(namespace);
-        return name.isBlank() || name.length() > 96
-                ? Component.translatable(NOTICE_TEXT + "source_unknown") : Component.literal(name);
+        Component name = LootReadableFormat.modDisplayName(namespace);
+        return name.getString().length() > MAX_LABEL_LENGTH
+                ? Component.translatable(NOTICE_TEXT + "source_unknown") : name;
     }
 
     private static boolean requiresWorld(LootConditionInfo info) {

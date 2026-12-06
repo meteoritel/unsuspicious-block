@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.advancements.critereon.MinMaxBounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderSet;
@@ -342,6 +343,18 @@ public final class LootReadableFormat {
             result.append(sep).append(parts.get(i));
         }
         return result;
+    }
+
+    /**
+     * 模组来源的玩家可读名：已加载模组取平台显示名，否则退回可读名，不暴露裸模组 ID。
+     */
+    public static Component modDisplayName(String modId) {
+        String name = Services.PLATFORM.getModDisplayName(modId);
+        if (!name.isBlank() && !name.equals(modId)) {
+            return Component.literal(name);
+        }
+        String humanized = humanizePath(modId);
+        return Component.literal(humanized.isBlank() ? modId : humanized);
     }
 
     /**

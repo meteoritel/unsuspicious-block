@@ -28,7 +28,7 @@ import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.control.UiWidget;
 import com.meteorite.meteosuikit.api.style.UiThemeContext;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
@@ -149,10 +149,10 @@ public final class LootTableManagementScreen extends UiThemedScreen {
             }
             int available = Math.max(0, rect.right() - x);
             int labelY = row.entry() == null ? rect.y() + 6 : rect.y() + 1;
-            graphics.drawString(rowFont, TextScroll.trimToWidth(rowFont, row.label(), available),
+            graphics.drawString(rowFont, EllipsisText.fit(rowFont, row.label(), available),
                     x, labelY, UiTextScheme.PARCHMENT.body(), false);
             if (row.entry() != null) {
-                graphics.drawString(rowFont, TextScroll.trimToWidth(rowFont, row.entry().tableId().toString(), available),
+                graphics.drawString(rowFont, EllipsisText.fit(rowFont, row.entry().tableId().toString(), available),
                         x, labelY + rowFont.lineHeight, UiTextScheme.PARCHMENT.hint(), false);
             }
         });

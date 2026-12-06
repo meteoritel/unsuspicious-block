@@ -11,11 +11,11 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHand
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -465,16 +465,11 @@ public final class AcquisitionPathSimplifier {
                     && args.length == 1) {
                 return asComponent(args[0]);
             }
-            if ("random_chance".equals(sub) && args.length == 1) {
-                return Component.literal(asComponent(args[0]).getString() + "%");
-            }
             if ("mod_special_context".equals(sub)) {
                 String ns = info.conditionType().getNamespace();
-                if (!"minecraft".equals(ns) && Services.PLATFORM.isModLoaded(ns)) {
-                    String modName = Services.PLATFORM.getModDisplayName(ns);
-                    if (!modName.isBlank()) {
-                        return Component.translatable(COND_PREFIX + "mod_special_context_named", modName);
-                    }
+                if (!"minecraft".equals(ns)) {
+                    return Component.translatable(COND_PREFIX + "mod_special_context_named",
+                            LootReadableFormat.modDisplayName(ns));
                 }
             }
         }

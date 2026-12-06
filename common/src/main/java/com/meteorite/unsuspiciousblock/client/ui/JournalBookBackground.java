@@ -18,9 +18,17 @@ public final class JournalBookBackground {
     private JournalBookBackground() {
     }
 
-    // 根据屏幕尺寸计算书本居中位置及各页面内容区
-    public static BookLayout compute(int screenWidth, int screenHeight) {
-        int bookX = (screenWidth - JournalLayout.TEXTURE_WIDTH) / 2 + JournalLayout.BOOK_X_SHIFT;
+    /**
+     * 根据屏幕尺寸计算书本位置及各页面内容区。
+     *
+     * <p>右侧书签从右页右缘向外伸出 {@code bookmarkWidth} 像素，整体按「书本 + 书签」的实际占位居中，
+     * 使书签宽度随语言变化时书本仍保持视觉居中。</p>
+     */
+    public static BookLayout compute(int screenWidth, int screenHeight, int bookmarkWidth) {
+        int bookmarkRight = JournalLayout.RIGHT_PAGE_X_OFFSET + JournalLayout.PAGE_WIDTH
+                + Math.max(0, bookmarkWidth);
+        int occupied = Math.max(JournalLayout.TEXTURE_WIDTH, bookmarkRight);
+        int bookX = (screenWidth - occupied) / 2;
         int bookY = (screenHeight - JournalLayout.TEXTURE_HEIGHT) / 2;
         return new BookLayout(
                 bookX, bookY,

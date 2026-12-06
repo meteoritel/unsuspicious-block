@@ -356,6 +356,24 @@ public final class UiAtlas {
     public static final UiNineSlice TOAST_COUNT_PILL = new UiNineSlice(
             TEXTURE, 144, 96, 12, 3, ATLAS_WIDTH, ATLAS_HEIGHT);
 
+    /**
+     * 右页书签常态底板（9-slice，22×22，corner=4；左缘贴书页直边，右端斜切收尖）。
+     */
+    public static final UiNineSlice BOOKMARK_NORMAL = new UiNineSlice(
+            TEXTURE, 212, 0, 22, 4, ATLAS_WIDTH, ATLAS_HEIGHT);
+
+    /**
+     * 右页书签悬停/聚焦态底板（9-slice，22×22，corner=4）。
+     */
+    public static final UiNineSlice BOOKMARK_HOVER = new UiNineSlice(
+            TEXTURE, 212, 22, 22, 4, ATLAS_WIDTH, ATLAS_HEIGHT);
+
+    /**
+     * 右页书签选中态底板（9-slice，22×22，corner=4；左缘不描边，与书页融合）。
+     */
+    public static final UiNineSlice BOOKMARK_SELECTED = new UiNineSlice(
+            TEXTURE, 212, 44, 22, 4, ATLAS_WIDTH, ATLAS_HEIGHT);
+
     private static final UiSkinImages.Image PARCHMENT_NORMAL = nineSliceImage(104, 52);
     private static final UiSkinImages.Image PARCHMENT_HOVER = nineSliceImage(116, 52);
     private static final UiSkinImages.Image PARCHMENT_PRESSED = nineSliceImage(128, 52);

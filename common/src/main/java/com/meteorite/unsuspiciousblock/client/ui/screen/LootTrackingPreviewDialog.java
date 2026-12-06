@@ -4,7 +4,7 @@ import com.meteorite.meteosuikit.api.control.UiListView;
 import com.meteorite.meteosuikit.api.control.UiModal;
 import com.meteorite.meteosuikit.api.control.UiModalStack;
 import com.meteorite.meteosuikit.api.style.UiStyleSource;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Preview;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
@@ -32,7 +32,7 @@ final class LootTrackingPreviewDialog {
         append(rows, "preview.merged", preview.mergedVariants());
         if (rows.isEmpty()) rows.add(Component.translatable(KEY + "preview.no_change"));
         UiListView<Component> changes = new UiListView<>(theme, (graphics, rowFont, row, index, bounds, selected, hovered, focused) ->
-                graphics.drawString(rowFont, TextScroll.trimToWidth(rowFont, row.getString(), bounds.width()),
+                graphics.drawString(rowFont, EllipsisText.fit(rowFont, row.getString(), bounds.width()),
                         bounds.x(), bounds.y() + 4, theme.get().textColor(true), false));
         changes.setItems(rows);
         changes.setRowHeight(16);

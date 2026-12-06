@@ -12,7 +12,7 @@ import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiStyleSource;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextMeasurer;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.screen.LootTableManagementScreen.DetailLine;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
@@ -199,7 +199,7 @@ final class LootTableNameEditor {
 
     private void chooseLanguage() {
         UiListView<String> languages = new UiListView<>(theme, (graphics, font, code, index, row, selected, hovered, focused) ->
-                graphics.drawString(font, TextScroll.trimToWidth(font, languageOptionLabel(code).getString(), row.width()),
+                graphics.drawString(font, EllipsisText.fit(font, languageOptionLabel(code).getString(), row.width()),
                         row.x(), row.y() + 5, UiTextScheme.PARCHMENT.body(), false));
         languages.setLayoutKey("management/languages");
         languages.setItemKey(code -> "language/" + code);
@@ -246,7 +246,7 @@ final class LootTableNameEditor {
                                     .resolve(row.edit().tableId(), language).sourcePackId());
                         }
                     }
-                    graphics.drawString(font, TextScroll.trimToWidth(font, label.getString(), bounds.width()),
+                    graphics.drawString(font, EllipsisText.fit(font, label.getString(), bounds.width()),
                             bounds.x(), bounds.y() + 5, UiTextScheme.PARCHMENT.body(), false);
                 });
         changes.setItems(rows);
@@ -439,7 +439,7 @@ final class LootTableNameEditor {
                 (graphics, font, row, index, bounds, selected, hovered, focused) -> {
                     Component label = Component.translatable(PREFIX + "name_result." + row.status().name().toLowerCase(Locale.ROOT),
                             row.tableId(), row.language(), row.current());
-                    graphics.drawString(font, TextScroll.trimToWidth(font, label.getString(), bounds.width()),
+                    graphics.drawString(font, EllipsisText.fit(font, label.getString(), bounds.width()),
                             bounds.x(), bounds.y() + 5, UiTextScheme.PARCHMENT.body(), false);
                 });
         rows.setItems(results);

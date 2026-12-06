@@ -16,11 +16,12 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -35,6 +36,7 @@ import java.util.stream.Stream;
 public final class RightPageContainer implements UiInputContainer {
     public void prepareUi() {
         activePanel().prepareUi();
+        syncBookmarkBounds();
         syncPageChrome();
     }
 
@@ -59,10 +61,13 @@ public final class RightPageContainer implements UiInputContainer {
         router.replaceChildren(scope, members, List.of(next));
     }
 
-    // 书签尺寸与间距
-    private static final int BOOKMARK_HEIGHT = 22;
+    // 书签间距与位置
     private static final int BOOKMARK_GAP = 4;
     private static final int BOOKMARK_TOP_OFFSET = 20; // 距右页顶部偏移
+    private static final int BOOKMARK_HEIGHT = JournalControls.BOOKMARK_HEIGHT;
+
+    private static Language bookmarkLanguage;
+    private static int cachedBookmarkWidth;
 
     public enum Tab {INTRO, ARCHAEOLOGY, LOG, SCENARIO}
 
@@ -134,15 +139,16 @@ public final class RightPageContainer implements UiInputContainer {
         Runnable leaveLog = () -> logPanel.setBatchSelectionMode(false);
         this.pages = List.of(
                 page(Tab.INTRO, () -> detailPanel, JournalLayout.INTRO_PAGE_INDICATOR_Y, false,
-                        tabLabel("intro"), leaveLog, noAction),
+                        bookmarkLabel(Tab.INTRO), leaveLog, noAction),
                 page(Tab.ARCHAEOLOGY, () -> archaeology, JournalLayout.GRID_PAGE_INDICATOR_Y, true,
-                        tabLabel("archaeology"), leaveLog, noAction),
+                        bookmarkLabel(Tab.ARCHAEOLOGY), leaveLog, noAction),
                 page(Tab.LOG, () -> isShowingLogDetail() ? logDetailPanel : logPanel,
-                        JournalLayout.LOG_PAGE_INDICATOR_Y, false, tabLabel("log"),
+                        JournalLayout.LOG_PAGE_INDICATOR_Y, false, bookmarkLabel(Tab.LOG),
                         this::captureReferenceGameTime, leaveLog),
                 page(Tab.SCENARIO, () -> scenarioDetailPanel, JournalLayout.SCENARIO_PAGE_INDICATOR_Y, false,
-                        ScenarioSession.text("tab"), leaveLog, noAction));
+                        bookmarkLabel(Tab.SCENARIO), leaveLog, noAction));
         this.bookmarks = this.pages.stream().map(PageDescriptor::bookmark).toList();
+        syncBookmarkBounds();
         syncBookmarks();
         gridPanel.setActions(this::syncPageChrome,
                 target -> {
@@ -162,8 +168,26 @@ public final class RightPageContainer implements UiInputContainer {
         syncActiveMember();
     }
 
-    private static Component tabLabel(String name) {
-        return Component.translatable("screen.unsuspiciousblock.archaeology_journal.tab_" + name);
+    private static Component bookmarkLabel(Tab tab) {
+        return tab == Tab.SCENARIO ? ScenarioSession.text("tab")
+                : Component.translatable("screen.unsuspiciousblock.archaeology_journal.tab_"
+                + tab.name().toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * 四枚书签的统一宽度：取当前语言下最长标签，保证阶梯对齐且标签不被截断。
+     */
+    public static int bookmarkWidth(Font font) {
+        Language language = Language.getInstance();
+        if (language != bookmarkLanguage) {
+            bookmarkLanguage = language;
+            cachedBookmarkWidth = 0;
+            for (Tab tab : Tab.values()) {
+                cachedBookmarkWidth = Math.max(cachedBookmarkWidth,
+                        JournalControls.bookmarkWidth(font, bookmarkLabel(tab)));
+            }
+        }
+        return cachedBookmarkWidth;
     }
 
     public void applyLayout(JournalBookBackground.BookLayout layout) {
@@ -175,13 +199,19 @@ public final class RightPageContainer implements UiInputContainer {
         scenarioPanel.applyLayout(layout);
         scenarioDetailPanel.applyLayout(layout);
         pageIndicator.setCenterX(layout.rightPageX() + layout.rightPageWidth() / 2);
-        for (PageDescriptor page : pages) {
-            UiControl bookmark = page.bookmark();
-            bookmark.setBounds(layout.rightPageRight(),
-                    layout.rightPageY() + BOOKMARK_TOP_OFFSET + page.tab().ordinal() * (BOOKMARK_HEIGHT + BOOKMARK_GAP),
-                    bookmark.bounds().width(), BOOKMARK_HEIGHT);
-        }
+        syncBookmarkBounds();
         syncPageChrome();
+    }
+
+    /** 按当前语言重算四枚书签的等宽几何：语言切换后标签长度变化，无需等待窗口 resize。 */
+    private void syncBookmarkBounds() {
+        int width = bookmarkWidth(Minecraft.getInstance().font);
+        for (PageDescriptor page : pages) {
+            page.bookmark().setBounds(layout.rightPageRight(),
+                    layout.rightPageY() + BOOKMARK_TOP_OFFSET
+                            + page.tab().ordinal() * (BOOKMARK_HEIGHT + BOOKMARK_GAP),
+                    width, BOOKMARK_HEIGHT);
+        }
     }
 
     private PageDescriptor page(Tab tab, Supplier<PagePanel> content, int indicatorOffset,
@@ -219,7 +249,7 @@ public final class RightPageContainer implements UiInputContainer {
                     String key = "source#" + path.inlineSource();
                     boolean visible = item.unlocked() || targets.containsKey(key) && targets.get(key).visible();
                     targets.put(key, new ScenarioTableSnapshot.Target(visible,
-                            visible ? Component.literal(Services.PLATFORM.getModDisplayName(path.inlineSource()))
+                            visible ? LootReadableFormat.modDisplayName(path.inlineSource())
                                     : Component.empty()));
                     continue;
                 }

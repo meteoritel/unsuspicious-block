@@ -125,7 +125,7 @@
 ## 5. 使用与修改约束
 
 - **保留已有槽位坐标**：新增图标使用图集空白区，并同步更新 `tools/drawer/atlas/` 与 `UiAtlas.java`。
-- **保持独立的功能底图**：书本背景（`archaeology_journal_book.png` `384x256`）、陶轮容器底图（`pottery_wheel_gui.png` `256x256`）、场景底板（`scenario_panels.png`）、定宽条目条带（`catalog_entry.png`、`log_entry.png`、`bookmark_tab.png`）与标本箱预览（`specimen_box_preview.png`）按各自用途维护。
+- **保持独立的功能底图**：书本背景（`archaeology_journal_book.png` `384x256`）、陶轮容器底图（`pottery_wheel_gui.png` `256x256`）、场景底板（`scenario_panels.png`）、定宽条目条带（`catalog_entry.png`、`log_entry.png`）与标本箱预览（`specimen_box_preview.png`）按各自用途维护。
 - **修改纹理必须经过生成器**：修改图标或皮肤像素时更新 [`tools/drawer/atlas/`](../../../tools/drawer/atlas/) 中对应来源模块并运行 `python tools/drawer/generate_ui_atlas.py`；修改场景底板时运行 `python tools/drawer/generate_scenario_atlas.py`，保证代码与 PNG 同源。
 
 ## 6. 相关文档

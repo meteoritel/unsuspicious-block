@@ -4,7 +4,7 @@ import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -203,7 +203,7 @@ public final class JournalPalette {
             }
         }
         int textY = y + (height - font.lineHeight + 1) / 2;
-        TextScroll.draw(graphics, font, label.getString(), x + 3, textY, Math.max(0, width - 6),
+        EllipsisText.draw(graphics, font, label.getString(), x + 3, textY, Math.max(0, width - 6),
                 PROGRESS_TEXT, hovered, ticks, true);
     }
 }

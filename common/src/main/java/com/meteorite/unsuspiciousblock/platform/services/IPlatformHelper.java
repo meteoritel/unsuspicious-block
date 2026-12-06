@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.services;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
@@ -17,8 +18,13 @@ public interface IPlatformHelper {
 
     boolean isModLoaded(String modId);
 
+    /** 模组显示名；平台无法提供时退回可读名，不暴露裸模组 ID。 */
     default String getModDisplayName(String modId) {
-        return "minecraft".equals(modId) ? "Minecraft" : modId;
+        if ("minecraft".equals(modId)) {
+            return "Minecraft";
+        }
+        String humanized = LootReadableFormat.humanizePath(modId);
+        return humanized.isBlank() ? modId : humanized;
     }
 
     // 获取游戏运行目录（即 .minecraft 所在目录），用于存放运行期产物

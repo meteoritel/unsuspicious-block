@@ -176,6 +176,40 @@ NINE_SLICE_BUTTONS = (
 )
 
 
+BOOKMARK_SLICE_SIZE = 22
+BOOKMARK_CORNER = 4
+# 三态底色由暗到亮：常态最暗、悬停提亮、选中最亮且左缘不描边与书页融合。
+BOOKMARK_STATES: tuple[tuple[str, int, dict[str, str]], ...] = (
+    ('BOOKMARK_NORMAL', 0, {'outline': 'I', 'fill': 'L', 'highlight': 'W', 'shade': 'I', 'seamless': '0'}),
+    ('BOOKMARK_HOVER', 22, {'outline': 'I', 'fill': 'W', 'highlight': 'S', 'shade': 'L', 'seamless': '0'}),
+    ('BOOKMARK_SELECTED', 44, {'outline': 'L', 'fill': 'S', 'highlight': 'T', 'shade': 'W', 'seamless': '1'}),
+)
+
+
+def _paint_bookmark(c: PixelCanvas, pal: dict[str, str]) -> None:
+    """绘制右页书签九宫格切片：左缘贴书页直边、右端斜切收尖，中段按行同色以便横向拉伸。"""
+    outline = UI_PALETTE[pal['outline']]
+    fill = UI_PALETTE[pal['fill']]
+    highlight = UI_PALETTE[pal['highlight']]
+    shade = UI_PALETTE[pal['shade']]
+    seamless = pal['seamless'] == '1'
+    last = BOOKMARK_SLICE_SIZE - 1
+    for y in range(BOOKMARK_SLICE_SIZE):
+        # 尖端斜切完全落在右侧 corner 区内，横向拉伸不会改变书签外形。
+        reach = last - max(0, BOOKMARK_CORNER - 1 - min(y, last - y))
+        for x in range(reach + 1):
+            if y in (0, last) or x == reach or (x == 0 and not seamless):
+                c.pixel(x, y, outline)
+            elif y == 1:
+                c.pixel(x, y, highlight)
+            elif y == last - 1:
+                c.pixel(x, y, shade)
+            elif x in (2, 3) and 2 <= y <= last - 2:
+                c.pixel(x, y, highlight)
+            else:
+                c.pixel(x, y, fill)
+
+
 def _paint_side_tab(c: PixelCanvas, pal: dict[str, str]) -> None:
     c.polygon(SIDE_TAB_OUTER, pal['outline'])
     c.polygon(SIDE_TAB_INNER, pal['fill'])
@@ -235,6 +269,12 @@ def apply(atlas: AtlasBuilder) -> None:
             lambda c, br=border, fl=fill, hi=bot_b if sunk else top_b, sh=top_b if sunk else bot_b: c.chamfer_panel(
                 0, 0, 12, 12, border=br, fill=fl, highlight=hi, shade=sh, highlight_width=1, shade_width=1
             ),
+        )
+
+    for name, v, pal in BOOKMARK_STATES:
+        atlas.paint(
+            name, 212, v, BOOKMARK_SLICE_SIZE, BOOKMARK_SLICE_SIZE,
+            lambda c, p=pal: _paint_bookmark(c, p),
         )
 
     atlas.paint(

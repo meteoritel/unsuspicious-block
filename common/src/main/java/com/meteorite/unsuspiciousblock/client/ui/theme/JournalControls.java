@@ -4,12 +4,14 @@ import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.render.UiIcon;
+import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiControlSkin;
 import com.meteorite.meteosuikit.api.style.UiControlStyle;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
@@ -89,24 +91,47 @@ public final class JournalControls {
         return button;
     }
 
-    /** 构造右页书签 Tab 控件。 */
+    /** 右页书签高度（像素）。 */
+    public static final int BOOKMARK_HEIGHT = 22;
+
+    /** 书签未展开时只露出贴近书页的窄条宽度（像素）。 */
+    public static final int BOOKMARK_COLLAPSED_WIDTH = 14;
+
+    /** 书签标签左右内边距之和：避开左侧高光凹槽与右端斜切收尖。 */
+    private static final int BOOKMARK_LABEL_PADDING = 10;
+
+    /** 书签展开态最小宽度：短标签也要保持可辨识的标签外形。 */
+    private static final int BOOKMARK_MIN_WIDTH = 26;
+
+    /** 计算书签展开态宽度，容纳完整标签文本且不做省略号。 */
+    public static int bookmarkWidth(Font font, Component label) {
+        return Math.max(BOOKMARK_MIN_WIDTH, font.width(label) + BOOKMARK_LABEL_PADDING);
+    }
+
+    /** 构造右页书签 Tab 控件；底板为可横向拉伸的九宫格，宽度由调用方按文本设置。 */
     public static UiControl bookmark(int x, int y, Component label, Runnable action) {
-        UiControl button = paperButton(new UiRect(x, y, 38, 22));
-        button.configure(Minecraft.getInstance().font, Component.empty(), null, List.of(label), action::run);
+        Font font = Minecraft.getInstance().font;
+        UiControl button = paperButton(new UiRect(x, y, bookmarkWidth(font, label), BOOKMARK_HEIGHT));
+        button.configure(font, Component.empty(), null, List.of(label), action::run);
         button.setAccessibleName(label);
         button.setSkin(new UiControlSkin(UiControlStyle.PARCHMENT, (graphics, frame) -> {
             UiRect r = frame.bounds();
-            boolean expanded = button.isSelected() || frame.focused() || frame.state() == UiControlStyle.State.HOVER;
-            int width = expanded ? 38 : 14;
-            int v = button.isSelected() ? 44 : expanded ? 22 : 0;
-            graphics.blit(JournalLayout.BOOKMARK_TEXTURE, r.x(), r.y(), 40 - width, v, width, 22, 40, 66);
+            boolean selected = button.isSelected();
+            boolean expanded = selected || frame.focused()
+                    || frame.state() == UiControlStyle.State.HOVER
+                    || frame.state() == UiControlStyle.State.PRESSED;
+            UiRect plate = expanded ? r
+                    : new UiRect(r.x(), r.y(), Math.min(BOOKMARK_COLLAPSED_WIDTH, r.width()), r.height());
+            UiNineSlice skin = selected ? UiAtlas.BOOKMARK_SELECTED
+                    : expanded ? UiAtlas.BOOKMARK_HOVER : UiAtlas.BOOKMARK_NORMAL;
+            skin.render(graphics, plate);
             if (expanded) {
-                int labelColor = button.isSelected()
+                int labelColor = selected
                         ? UiTextScheme.PARCHMENT.title()
                         : UiTextScheme.PARCHMENT.body();
-                graphics.drawString(Minecraft.getInstance().font, label,
-                        r.x() + Math.max(3, (width - Minecraft.getInstance().font.width(label)) / 2), r.y() + 7,
-                        labelColor, false);
+                int labelWidth = font.width(label);
+                int labelX = plate.x() + Math.max(BOOKMARK_LABEL_PADDING / 2, (plate.width() - labelWidth) / 2);
+                graphics.drawString(font, label, labelX, r.y() + 7, labelColor, false);
             }
         }, UiTextScheme.PARCHMENT.body(), UiTextScheme.PARCHMENT.hint()));
         return button;

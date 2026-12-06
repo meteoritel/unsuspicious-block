@@ -1,25 +1,34 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
+import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import org.jetbrains.annotations.Nullable;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.ResourceLocation;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
@@ -122,46 +131,86 @@ public final class JournalProbability {
         spec.labelValue(scope.key, tooltipValue(probability));
     }
 
-    /** 追加概率的必要简短附注（参考值原因、区间说明、未命中提示或 F3+H 诊断）。 */
+    /**
+     * 追加概率的必要简短附注（参考值原因、区间说明、未命中提示或 F3+H 诊断）。
+     * <p>
+     * 同一段附注内、以及身份与签名两段证据之间，文本完全相同的行只输出一次。
+     */
     public static void appendDetails(JournalTooltipSpec.Builder spec, Probability probability) {
+        appendDetails(spec, probability, new LinkedHashSet<>());
+    }
+
+    private static void appendDetails(JournalTooltipSpec.Builder spec, Probability probability, Set<String> emitted) {
+        for (Detail detail : details(probability)) {
+            if (emitted.add(detail.text().getString())) {
+                spec.line(detail.text(), detail.color());
+            }
+        }
+    }
+
+    /** 附注框图标：未知或需条件用问号，精确值用对勾，区间、参考基线与抽样估算用信息徽章。 */
+    public static UiIcon noteIcon(@Nullable Probability probability) {
+        if (probability == null) {
+            return UiAtlas.icon(UiAtlas.Icon.HELP);
+        }
+        return switch (probability) {
+            case Probability.Exact ignored -> UiAtlas.icon(UiAtlas.Icon.CHECK);
+            case Probability.Interval ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
+            case Probability.Baseline ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
+            case Probability.Sampled ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
+            case Probability.Unknown ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
+            case Probability.Excluded ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
+            case Probability.NeedsCondition ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
+        };
+    }
+
+    private static List<Detail> details(Probability probability) {
         boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        List<Detail> out = new ArrayList<>();
         switch (probability) {
             case Probability.Exact ignored -> {
             }
             case Probability.Interval interval -> {
-                spec.line(intervalDescription(interval.reason()),
-                        TooltipBuilder.CONDITION_PROBABILISTIC);
-                if (advanced) spec.line(advancedReason(interval.reason()), TooltipBuilder.HINT);
+                out.add(new Detail(intervalDescription(interval.reason()), TooltipBuilder.CONDITION_PROBABILISTIC));
+                if (advanced) out.add(new Detail(advancedReason(interval.reason()), TooltipBuilder.HINT));
             }
             case Probability.Baseline baseline -> {
                 var actualRange = baseline.actualRange();
                 if (actualRange != null) {
-                    spec.line(text("probability_actual_range", range(actualRange.lower(), actualRange.upper())),
-                            TooltipBuilder.CONDITION_PROBABILISTIC);
+                    out.add(new Detail(text("probability_actual_range", range(actualRange.lower(), actualRange.upper())),
+                            TooltipBuilder.CONDITION_PROBABILISTIC));
                 }
                 if (baseline.referenceReason() != null) {
-                    spec.line(intervalDescription(baseline.referenceReason()),
-                            TooltipBuilder.CONDITION_PROBABILISTIC);
+                    out.add(new Detail(intervalDescription(baseline.referenceReason()),
+                            TooltipBuilder.CONDITION_PROBABILISTIC));
                 }
-                spec.line(baselineSummary(baseline.reason()), TooltipBuilder.HINT);
+                out.add(new Detail(baselineSummary(baseline.reason()), TooltipBuilder.HINT));
                 if (advanced && !baseline.excludedRules().isEmpty()) {
-                    spec.line(text("probability_baseline_rules", baseline.excludedRules().stream()
-                            .map(Object::toString).collect(Collectors.joining(", "))), TooltipBuilder.HINT);
+                    out.add(new Detail(text("probability_baseline_rules", baseline.excludedRules().stream()
+                            .map(rule -> LootRuleSet.ruleSourceLabel(rule).getString())
+                            .collect(Collectors.joining(", "))), TooltipBuilder.HINT));
                 }
             }
             case Probability.Sampled sampled -> {
                 if (sampled.hits() == 0) {
-                    spec.line(text("probability_miss_hint"), TooltipBuilder.HINT);
+                    out.add(new Detail(text("probability_miss_hint"), TooltipBuilder.HINT));
                 }
-                spec.line(text("probability_samples_detail", sampled.hits(), sampled.draws()), TooltipBuilder.HINT);
+                out.add(new Detail(text("probability_samples_detail", sampled.hits(), sampled.draws()),
+                        TooltipBuilder.HINT));
             }
-            case Probability.Unknown unknown ->
-                    spec.line(advanced ? advancedReason(unknown.reason()) : playerReason(unknown.reason()),
-                            TooltipBuilder.HINT);
-            case Probability.Excluded ignored -> spec.line(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT);
+            case Probability.Unknown unknown -> out.add(new Detail(
+                    advanced ? advancedReason(unknown.reason()) : playerReason(unknown.reason()),
+                    TooltipBuilder.HINT));
+            case Probability.Excluded ignored ->
+                    out.add(new Detail(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT));
             case Probability.NeedsCondition ignored -> {
             }
         }
+        return out;
+    }
+
+    /** 单条附注文本及其语义色。 */
+    private record Detail(Component text, ChatFormatting color) {
     }
 
     /** 显示同一调用中的物品与有效签名证据，并按各自目标附上原因。 */
@@ -170,19 +219,20 @@ public final class JournalProbability {
                                           @Nullable Probability identityProbability) {
         if (signature == null) return;
         if (Objects.equals(signatureProbability, identityProbability)) identityProbability = null;
+        Set<String> emitted = new LinkedHashSet<>();
         if (identityProbability != null) {
             Scope scope = outputScope();
             if (scope != Scope.ITEM) {
                 spec.line(text("probability_output." + scope.name().toLowerCase(Locale.ROOT)), TooltipBuilder.LABEL);
             }
             spec.labelValue(KEY + "probability_identity", tooltipValue(identityProbability));
-            appendDetails(spec, identityProbability);
+            appendDetails(spec, identityProbability, emitted);
             appendCauses(spec, causes("identity:" + signature.itemId()));
         }
         if (signatureProbability != null) {
             if (identityProbability == null) appendValue(spec, outputScope(), signatureProbability);
             else spec.labelValue(KEY + "probability_signature", tooltipValue(signatureProbability));
-            appendDetails(spec, signatureProbability);
+            appendDetails(spec, signatureProbability, emitted);
             appendCauses(spec, causes(signature.toStoredKey()));
         }
     }
@@ -201,13 +251,37 @@ public final class JournalProbability {
         if (!JournalTooltipSpec.showAdvancedIds()) return;
         for (ObservationCause cause : causes) {
             var stage = text("probability_stage." + cause.stage().toLowerCase(Locale.ROOT));
-            var operation = cause.operation();
-            if (!cause.path().isEmpty()) {
-                var edge = cause.path().getLast();
-                operation = edge.target() + " / " + edge.position() + " / " + operation;
+            List<Component> parts = new ArrayList<>();
+            parts.add(readableOperation(cause.operation()));
+            for (LootCallSite site : cause.path()) {
+                parts.add(LootTableNames.resolveDisplayName(site.target()));
             }
-            spec.line(text("probability_operation", stage, playerReason(cause.reason()), operation), TooltipBuilder.HINT);
+            if (!cause.path().isEmpty()) {
+                parts.add(Component.literal(cause.path().getLast().position()));
+            }
+            spec.line(text("probability_operation", stage, playerReason(cause.reason()),
+                    joinReadable(parts)), TooltipBuilder.HINT);
         }
+    }
+
+    /** 内部运算标记转玩家可读文本；已知阶段与规则 ID 走本地化，未知标记不进入渲染。 */
+    private static @Nullable Component readableOperation(String operation) {
+        if (operation == null || operation.isBlank()) {
+            return null;
+        }
+        return switch (operation) {
+            case "output" -> text("probability_stage.final_list");
+            case "call" -> text("probability_stage.call_output");
+            default -> {
+                ResourceLocation ruleId = ResourceLocation.tryParse(operation);
+                yield ruleId == null ? null : LootRuleSet.ruleSourceLabel(ruleId);
+            }
+        };
+    }
+
+    private static String joinReadable(List<Component> parts) {
+        return parts.stream().filter(Objects::nonNull).map(Component::getString)
+                .filter(part -> !part.isBlank()).distinct().collect(Collectors.joining(" / "));
     }
 
     /** 当前页面的物品和来源概率口径。 */

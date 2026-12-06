@@ -12,13 +12,13 @@ import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiGridMetrics;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
@@ -28,6 +28,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -38,7 +39,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -587,7 +587,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         renderTagPreview(guiGraphics, group, cellX + cellW / 2, cellY + ICON_TOP);
         PanelTextMetrics.Measured groupName = this.metrics.measure(
                 groupTitle(group.id()).getString(), font);
-        TextScroll.draw(guiGraphics, font, groupName.text(), groupName.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, groupName,
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
 
@@ -603,7 +603,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     "screen.unsuspiciousblock.archaeology_journal.probability_unknown_group").getString()
                     : probabilityText(group, probability);
             PanelTextMetrics.Measured evidence = this.metrics.measure(label, font);
-            TextScroll.draw(guiGraphics, font, evidence.text(), evidence.width(),
+            EllipsisText.draw(guiGraphics, font, this.metrics, evidence,
                     cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8, JournalProbability.color(probability),
                     hovered, scrollTicks, true);
         }
@@ -637,12 +637,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 .render(guiGraphics, cellX + cellW - 13, cellY + 3);
         PanelTextMetrics.Measured childName = this.metrics.measure(
                 displayNameText(child, child.displayName()), font);
-        TextScroll.draw(guiGraphics, font, childName.text(), childName.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, childName,
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
         PanelTextMetrics.Measured probability = this.metrics.measure(
                 probabilityText(child, child.probability()), font);
-        TextScroll.draw(guiGraphics, font, probability.text(), probability.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, probability,
                 cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8,
                 JournalProbability.color(child.probability()), hovered, scrollTicks, true);
         if (child.probability() instanceof Probability.Excluded) {
@@ -697,7 +697,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 cellX + (cellW - UiAtlas.ICON_SIZE) / 2, cellY + ICON_TOP + 4);
         PanelTextMetrics.Measured groupText = this.metrics.measure(
                 groupTitle(id).getString(), font);
-        TextScroll.draw(guiGraphics, font, groupText.text(), groupText.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, groupText,
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 NAME_COLOR, hovered, scrollTicks, true);
         Component back = Component.translatable(
@@ -772,7 +772,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         int nameMaxWidth = cellW - 6;
         PanelTextMetrics.Measured name = this.metrics.measure(
                 displayNameText(item, item.displayName()), font);
-        TextScroll.draw(guiGraphics, font, name.text(), name.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, name,
                 cellX + 3, cellY + NAME_Y_OFFSET, nameMaxWidth,
                 NAME_COLOR, hovered, scrollTicks, true);
 
@@ -781,7 +781,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 ? JournalProbability.identityCard(cardProbability) : JournalProbability.card(cardProbability)).getString());
         PanelTextMetrics.Measured probText = this.metrics.measure(label, font);
         int probColor = JournalProbability.color(cardProbability);
-        TextScroll.draw(guiGraphics, font, probText.text(), probText.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, probText,
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 probColor, hovered, scrollTicks, true);
 
@@ -915,7 +915,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private static Component groupTitle(GroupKey key) {
         return switch (key.kind()) {
             case TAG -> JournalTooltipBuilder.localizedTagName(ResourceLocation.parse(key.value()));
-            case SOURCE -> Component.literal(Services.PLATFORM.getModDisplayName(key.value()));
+            case SOURCE -> LootReadableFormat.modDisplayName(key.value());
         };
     }
 

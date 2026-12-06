@@ -22,7 +22,7 @@ import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiLayers;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.LootInvocationOverlay;
@@ -85,20 +85,19 @@ public class ArchaeologyJournalScreen extends UiScreen {
             "https://modrinth.com/mod/unsuspicious-block";
     private static final String HELP_WIKI_URL =
             "https://github.com/meteoritel/unsuspicious-block/wiki";
-    private static final int MINIMUM_CANVAS_WIDTH = 412;
-    private static final int MINIMUM_CANVAS_HEIGHT = 256;
     private static final int NAVIGATION_HISTORY_CAPACITY = 64;
     private static final int INVOCATION_OFFSET_Y = -14;
     private static final int INVOCATION_HEIGHT = 14;
 
+    /** 最小画布宽度：书本纹理宽 + 右侧书签实际宽度，不足时由根统一缩放。 */
     @Override
     protected int minimumUiWidth() {
-        return MINIMUM_CANVAS_WIDTH;
+        return JournalLayout.TEXTURE_WIDTH + RightPageContainer.bookmarkWidth(font);
     }
 
     @Override
     protected int minimumUiHeight() {
-        return MINIMUM_CANVAS_HEIGHT;
+        return JournalLayout.TEXTURE_HEIGHT;
     }
 
     private static final int WELCOME_LINK_BUTTON_SIZE = 20;
@@ -193,7 +192,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         if (JournalClientConnection.supportsJournal()) ArchaeologyJournalClientState.retryReading();
         displayedLogRevision = -1;
         if (resumeStateEpoch != JournalClientConnection.epoch()) resumeState = null;
-        this.bookLayout = JournalBookBackground.compute(viewport().logicalWidth(), viewport().logicalHeight());
+        this.bookLayout = currentBookLayout();
         this.overlays.setBounds(viewport().logicalWidth(), viewport().logicalHeight());
         this.rightPage = new RightPageContainer(this.bookLayout, this.overlays, scope, inputRouter());
         this.welcomeStatsPanel = new WelcomeStatsPanel(this.bookLayout);
@@ -292,6 +291,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
     @Override
     protected void prepareUi() {
         if (rightPage == null) return;
+        JournalBookBackground.BookLayout nextLayout = currentBookLayout();
+        if (!nextLayout.equals(bookLayout)) {
+            this.bookLayout = nextLayout;
+            rightPage.applyLayout(nextLayout);
+            welcomeStatsPanel.applyLayout(nextLayout);
+        }
         var navigationTarget = rightPage.consumeNavigationTarget();
         if (navigationTarget != null) chooseChildInvocation(navigationTarget);
         refreshAndSync();
@@ -414,12 +419,16 @@ public class ArchaeologyJournalScreen extends UiScreen {
         return true;
     }
 
+    /** 当前视口下的书本几何；书签宽度随语言变化，因此每次重算都带上最新宽度。 */
+    private JournalBookBackground.BookLayout currentBookLayout() {
+        return JournalBookBackground.compute(viewport().logicalWidth(), viewport().logicalHeight(),
+                RightPageContainer.bookmarkWidth(font));
+    }
+
     @Override
     protected void repositionElements() {
-        var viewport = viewport();
-        JournalBookBackground.BookLayout nextLayout = JournalBookBackground.compute(
-                viewport.logicalWidth(), viewport.logicalHeight());
-        this.overlays.setBounds(viewport.logicalWidth(), viewport.logicalHeight());
+        JournalBookBackground.BookLayout nextLayout = currentBookLayout();
+        this.overlays.setBounds(viewport().logicalWidth(), viewport().logicalHeight());
         if (nextLayout.equals(bookLayout)) return;
         this.bookLayout = nextLayout;
         this.rightPage.applyLayout(nextLayout);
@@ -552,7 +561,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             int width = JournalLayout.CATALOG_TEXTURE_WIDTH - JournalLayout.CATALOG_LEFT_PAD * 2;
             boolean hovered = isTextHovered(pointer, x, y, width);
             this.emptyCatalogScrollTicks = hovered ? this.emptyCatalogScrollTicks + 1 : 0;
-            TextScroll.draw(guiGraphics, this.font,
+            EllipsisText.draw(guiGraphics, this.font,
                     Component.translatable("screen.unsuspiciousblock.archaeology_journal.empty_catalog").getString(),
                     x, y, width, UiTextScheme.PARCHMENT.label(), hovered, this.emptyCatalogScrollTicks, false);
         } else {

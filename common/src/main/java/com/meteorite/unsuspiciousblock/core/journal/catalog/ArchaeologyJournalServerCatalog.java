@@ -288,14 +288,15 @@ public final class ArchaeologyJournalServerCatalog {
         var expansions = loadResult.expansions();
         Map<ResourceLocation, TableDefinition> staticTables = loadResult.staticTables();
         Map<String, String> sourceNames = new LinkedHashMap<>();
-        sourceNames.put(Constants.MOD_ID, Services.PLATFORM.getModDisplayName(Constants.MOD_ID));
+        sourceNames.put(Constants.MOD_ID, LootReadableFormat.modDisplayName(Constants.MOD_ID).getString());
         declarations.values().forEach(rules -> rules.forEach(rule ->
-                sourceNames.computeIfAbsent(rule.source(), Services.PLATFORM::getModDisplayName)));
+                sourceNames.computeIfAbsent(rule.source(), source -> LootReadableFormat.modDisplayName(source).getString())));
         for (TableDefinition table : staticTables.values()) {
             for (var item : table.items()) {
                 for (var path : item.acquisitionPaths()) {
                     if (path.inlineSource() != null) {
-                        sourceNames.computeIfAbsent(path.inlineSource(), Services.PLATFORM::getModDisplayName);
+                        sourceNames.computeIfAbsent(path.inlineSource(),
+                                source -> LootReadableFormat.modDisplayName(source).getString());
                     }
                 }
             }

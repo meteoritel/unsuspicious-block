@@ -3,7 +3,7 @@ package com.meteorite.unsuspiciousblock.client.ui.panel;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
 import com.meteorite.unsuspiciousblock.client.ui.widget.CopyCoordinateButton;
@@ -405,7 +405,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         // 标签：次要色，左对齐于标签列
         g.drawString(font, label, rowX, rowY, JournalLayout.LOG_DETAIL_LABEL_COLOR, false);
         // 值：主要色，超宽时悬停滚动
-        TextScroll.draw(g, font, value, valueX, rowY, valueW, valueColor,
+        EllipsisText.draw(g, font, value, valueX, rowY, valueW, valueColor,
                 hovered, this.metaRowScrollTicks[rowIndex], false);
         return rowH;
     }
@@ -442,13 +442,13 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
             int badgeW = font.width(badgeText);
             int shownBadgeW = Math.min(badgeW, innerW);
             int titleMaxW = Math.max(0, innerW - shownBadgeW - 6);
-            TextScroll.draw(g, font, title.getString(), x + pad, titleY, titleMaxW,
+            EllipsisText.draw(g, font, title.getString(), x + pad, titleY, titleMaxW,
                     JournalLayout.LOG_DETAIL_LABEL_COLOR, false, 0, false);
             int badgeX = x + w - pad - shownBadgeW;
-            TextScroll.draw(g, font, badgeText, badgeX, titleY, shownBadgeW,
+            EllipsisText.draw(g, font, badgeText, badgeX, titleY, shownBadgeW,
                     JournalLayout.LOG_DETAIL_COMPLETION_COLOR, false, 0, false);
         } else {
-            TextScroll.draw(g, font, title.getString(), x + pad, titleY, innerW,
+            EllipsisText.draw(g, font, title.getString(), x + pad, titleY, innerW,
                     JournalLayout.LOG_DETAIL_LABEL_COLOR, false, 0, false);
         }
 

@@ -27,6 +27,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresenta
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
@@ -37,7 +38,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.locale.Language;
@@ -74,6 +74,8 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
     private static final int STRIPE_MET = 0xFF4F8E42;
     private static final int STRIPE_UNMET = 0xFFB8523B;
     private static final int STRIPE_NEUTRAL = 0xFFA67C42;
+    // 多群系 / 多结构 / 多维度标签的展示上限，超出部分折叠为汇总标签
+    private static final int LIGHTBOX_CHIP_LIMIT = 4;
 
     private final ResourceLocation tableId;
     private final Supplier<@Nullable TooltipData> dataSupplier;
@@ -107,6 +109,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                               List<FormattedCharSequence> variants,
                               List<StatPill> pills,
                               @Nullable UiRect noteBoxRect,
+                              UiIcon noteIcon,
                               List<FormattedCharSequence> notes) {
     }
 
@@ -324,8 +327,10 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             bottomY = noteBoxRect.bottom();
         }
 
+        UiIcon noteIcon = JournalProbability.noteIcon(
+                data.probability() != null ? data.probability() : data.identityProbability());
         UiRect rect = new UiRect(x, y, width, bottomY - y + CARD_PAD);
-        return new HeaderCard(rect, data.stack(), title, variantLines, pills, noteBoxRect, notes);
+        return new HeaderCard(rect, data.stack(), title, variantLines, pills, noteBoxRect, noteIcon, notes);
     }
 
     private record StatEntry(@Nullable UiIcon icon, Component text, int color) {
@@ -374,7 +379,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         Set<String> sources = new LinkedHashSet<>();
         for (LootAcquisitionPath path : data.acquisitionPaths()) {
             if (path.inlineSource() != null) {
-                sources.add(Services.PLATFORM.getModDisplayName(path.inlineSource()));
+                sources.add(LootReadableFormat.modDisplayName(path.inlineSource()).getString());
             }
         }
         for (String mod : sources) {
@@ -521,7 +526,8 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             int tagX = textX;
             int tagH = font.lineHeight + 4;
             int maxRight = x + width;
-            for (Component item : cond.listItems()) {
+            int shown = Math.min(cond.listItems().size(), LIGHTBOX_CHIP_LIMIT);
+            for (Component item : cond.listItems().subList(0, shown)) {
                 String text = item.getString();
                 int tagW = Math.min(textW, font.width(text) + 10);
                 if (tagX > textX && tagX + tagW > maxRight) {
@@ -531,6 +537,21 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                 tags.add(new TagChip(new UiRect(tagX, tagY, tagW, tagH),
                         ScenarioLabel.clipWithEllipsis(font, text, tagW - 8)));
                 tagX += tagW + 4;
+            }
+            if (shown < cond.listItems().size()) {
+                String more = Component.translatable(KEY_PREFIX + "tooltip.overflow_more",
+                        cond.listItems().size() - shown).getString();
+                int tagW = Math.min(textW, font.width(more) + 10);
+                if (tagX > textX && tagX + tagW > maxRight) {
+                    tagX = textX;
+                    tagY += tagH + 3;
+                }
+                UiRect moreRect = new UiRect(tagX, tagY, tagW, tagH);
+                tags.add(new TagChip(moreRect, ScenarioLabel.clipWithEllipsis(font, more, tagW - 8)));
+                // 折叠项仍可查阅：悬停汇总标签列出未展开的全部条目
+                List<Component> folded = List.copyOf(cond.listItems().subList(shown, cond.listItems().size()));
+                registerHotspot("chips_more/" + cond.kind() + "/" + tags.size() + "/" + y, moreRect,
+                        JournalTooltipSpec.of(folded), null);
             }
             int totalH = (tagY + tagH) - y;
             row = new ConditionRow(x, y, totalH, guideX, depth > 0, lastChild, icon, headLines, textColor, tags);
@@ -662,7 +683,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         if (card.noteBoxRect() != null && !card.notes().isEmpty()) {
             UiRect nb = card.noteBoxRect();
             JournalPalette.drawTagChip(graphics, nb, JournalPalette.NOTE_BANNER_BG, JournalPalette.NOTE_BANNER_BORDER);
-            UiAtlas.icon(UiAtlas.Icon.HELP).render(graphics, nb.x() + 5, nb.y() + 4);
+            card.noteIcon().render(graphics, nb.x() + 5, nb.y() + 4);
             int noteY = nb.y() + 4;
             for (FormattedCharSequence line : card.notes()) {
                 graphics.drawString(font, line, nb.x() + 18, noteY, UiTextScheme.PARCHMENT.label(), false);

@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
@@ -48,6 +49,9 @@ import static com.meteorite.unsuspiciousblock.client.state.ScenarioSession.text;
  * 网格页的紧凑条件栏：展示当前条件勾选摘要、打开条件勾选浮层与触发计算。
  */
 public final class ScenarioPanel implements UiInputContainer {
+    /** 场景选择器文本带之外的固定占用：左右内边距、下拉图标与图标间隔。 */
+    private static final int SCENE_LABEL_RESERVED = 2 + UiAtlas.ICON_SIZE + 3 + 2;
+
     private final UiControlGroup controls = new UiControlGroup();
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private JournalBookBackground.BookLayout layout;
@@ -131,8 +135,9 @@ public final class ScenarioPanel implements UiInputContainer {
         UiControl scene = place("scene", x, y + 6, width - actionWidth - 2);
         scene.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
         var effective = presentation.descriptor().options().resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).orElseThrow();
-        Component summary = ScenarioLabel.selectionSummary(presentation.descriptor().options(), effective.enabledConditions(),
-                choice.disabledMods(), choice.environment());
+        Component summary = fitSceneSummary(font, ScenarioLabel.selectionSummary(
+                presentation.descriptor().options(), effective.enabledConditions(),
+                choice.disabledMods(), choice.environment()), width - actionWidth - 2);
         sceneTooltip = ScenarioLabel.selectionTooltipSpec(presentation.descriptor().options(), effective.enabledConditions(),
                 choice.disabledMods(), choice.params(), choice.environment());
         scene.configure(font, summary, UiTextScheme.PARCHMENT.title(),
@@ -315,6 +320,20 @@ public final class ScenarioPanel implements UiInputContainer {
             lines.add(text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
         }
         return List.copyOf(lines);
+    }
+
+    /**
+     * 场景选择器摘要按控件实际可用文本宽度预裁剪：kit 控件内部只做硬裁，这里先以省略号收尾。
+     *
+     * <p>可用宽度按 kit 控件的文本带推算：左内边距 2 + 图标 10 + 间隔 3 + 右内边距 2。</p>
+     */
+    private static Component fitSceneSummary(Font font, Component summary, int controlWidth) {
+        int available = controlWidth - SCENE_LABEL_RESERVED;
+        String text = summary.getString();
+        if (available <= 0 || font.width(text) <= available) {
+            return summary;
+        }
+        return Component.literal(EllipsisText.fit(font, text, available)).withStyle(summary.getStyle());
     }
 
     private UiControl place(String key, int left, int top, int controlWidth) {

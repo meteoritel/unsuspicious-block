@@ -17,8 +17,13 @@ public final class PanelTextMetrics {
     }
 
     private final Map<String, Integer> widths = new HashMap<>();
+    private final Map<FitKey, Measured> fits = new HashMap<>();
     private Font font;
     private Language language;
+
+    /** 裁剪结果的缓存键：全文与可用宽度共同决定裁剪结果。 */
+    private record FitKey(String text, int maxWidth) {
+    }
 
     /**
      * 同一 Font 与语言资源内复用测量，任一身份变化时清空缓存。
@@ -31,6 +36,7 @@ public final class PanelTextMetrics {
         this.font = font;
         this.language = current;
         this.widths.clear();
+        this.fits.clear();
     }
 
     /**
@@ -46,9 +52,24 @@ public final class PanelTextMetrics {
     }
 
     /**
+     * 按可用宽度裁剪并缓存结果，避免逐帧重复测量省略号与子串宽度。
+     */
+    public Measured fit(String text, int maxWidth, Font font) {
+        FitKey key = new FitKey(text, maxWidth);
+        Measured cached = this.fits.get(key);
+        if (cached == null) {
+            String fitted = EllipsisText.fit(font, text, maxWidth);
+            cached = new Measured(fitted, font.width(fitted));
+            this.fits.put(key, cached);
+        }
+        return cached;
+    }
+
+    /**
      * 业务内容整体替换时释放旧文本度量。
      */
     public void clear() {
         this.widths.clear();
+        this.fits.clear();
     }
 }

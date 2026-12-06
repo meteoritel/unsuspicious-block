@@ -414,10 +414,8 @@ public final class LootConditionHandlers {
         if (conditionId != null) {
             String namespace = conditionId.getNamespace();
             if (!"minecraft".equals(namespace) && Services.PLATFORM.isModLoaded(namespace)) {
-                String modName = Services.PLATFORM.getModDisplayName(namespace);
-                if (!modName.isBlank()) {
-                    return Component.translatable(I18N_PREFIX + "unknown_from_mod", modName);
-                }
+                return Component.translatable(I18N_PREFIX + "unknown_from_mod",
+                        LootReadableFormat.modDisplayName(namespace));
             }
         }
         return Component.translatable(I18N_PREFIX + "unknown");

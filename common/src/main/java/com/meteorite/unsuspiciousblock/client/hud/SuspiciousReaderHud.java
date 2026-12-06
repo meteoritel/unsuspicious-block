@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.hud;
 
 import com.meteorite.unsuspiciousblock.client.state.ReaderScanHudState;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiSurfaceSkin;
@@ -231,7 +231,7 @@ public final class SuspiciousReaderHud {
         if (width > 0) cachedText(graphics, font, trim(font, value, width), x, y, META, alpha);
     }
 
-    private static String trim(Font font, String value, int width) { return TextScroll.trimToWidth(font, value, width); }
+    private static String trim(Font font, String value, int width) { return EllipsisText.fit(font, value, width); }
 
     private static void icon(GuiGraphics graphics, ItemStack icon, int x, int y, int alpha) {
         graphics.flush();

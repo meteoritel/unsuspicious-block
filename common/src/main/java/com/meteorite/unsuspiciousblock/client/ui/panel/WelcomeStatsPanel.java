@@ -6,7 +6,7 @@ import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.meteosuikit.api.input.*;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
@@ -98,7 +98,7 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
                 "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record");
         graphics.drawString(font, recentLabel.getString(), contentX, recentY, LABEL_COLOR, false);
         int recordValY = recentY + font.lineHeight + 2;
-        String valText = TextScroll.trimToWidth(font, this.latestRecord.getString(), contentWidth);
+        String valText = EllipsisText.fit(font, this.latestRecord.getString(), contentWidth);
         graphics.drawString(font, valText, contentX, recordValY, VALUE_COLOR, false);
 
         int discoveryY = discoveryY(font);
@@ -225,7 +225,7 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
         Component label = Component.translatable(labelKey);
         int valueWidth = font.width(value);
         int labelWidth = Math.max(0, width - valueWidth - 4);
-        String labelText = TextScroll.trimToWidth(font, label.getString(), labelWidth);
+        String labelText = EllipsisText.fit(font, label.getString(), labelWidth);
         graphics.drawString(font, labelText, x + 1, y, LABEL_COLOR, false);
         graphics.drawString(font, value, x + width - valueWidth - 1, y, UiTextScheme.PARCHMENT.title(), false);
     }
@@ -233,7 +233,7 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
 
     private static void drawCenteredTrimmed(GuiGraphics graphics, Font font, Component text,
                                             int x, int y, int width, int color) {
-        String rendered = TextScroll.trimToWidth(font, text.getString(), width);
+        String rendered = EllipsisText.fit(font, text.getString(), width);
         graphics.drawString(font, rendered, x + (width - font.width(rendered)) / 2, y, color, false);
     }
 }

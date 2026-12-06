@@ -4,6 +4,7 @@ import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip;
@@ -43,7 +44,6 @@ public final class ScenarioLabel {
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
     private static final String LIST_SEPARATOR_KEY = KEY_PREFIX + "function.param.list_separator";
     private static final int COMPACT_LIST_PREVIEW_LIMIT = 2;
-    private static final String ELLIPSIS = "…";
 
     private ScenarioLabel() {
     }
@@ -52,14 +52,7 @@ public final class ScenarioLabel {
      * 按像素宽度裁剪纯文本，超宽时在末尾追加省略号，避免半字腰斩。
      */
     public static String clipWithEllipsis(Font font, String text, int maxWidth) {
-        if (maxWidth <= 0 || font.width(text) <= maxWidth) {
-            return maxWidth <= 0 ? "" : text;
-        }
-        int ellipsisWidth = font.width(ELLIPSIS);
-        if (maxWidth <= ellipsisWidth) {
-            return font.plainSubstrByWidth(text, maxWidth);
-        }
-        return font.plainSubstrByWidth(text, maxWidth - ellipsisWidth) + ELLIPSIS;
+        return EllipsisText.fit(font, text, maxWidth);
     }
 
     /**

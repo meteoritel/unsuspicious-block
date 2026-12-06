@@ -59,6 +59,8 @@ import java.util.function.Function;
  */
 public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiInputContainer {
     private static final int ENCHANTMENT_LEVEL_STEP = 1;
+    // 列表为空时仍需容纳一行空态文案的高度
+    private static final int EMPTY_LIST_HEIGHT = 24;
     private final JournalOverlays owner;
     private final List<String> conditions;
     private final ScenarioSession session;
@@ -117,6 +119,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
                     row.x() + 24, row.y() + 7, textColor, false);
         });
         tools.setItems(options.tools()).setRowHeight(22);
+        tools.setEmptyMessage(text("params.no_tool_conditions"));
         for (int i = 0; i < options.tools().size(); i++)
             if (options.tools().get(i).id().equals(current.toolId())) tools.setSelectedIndex(i);
         tools.setEnabled(options.toolSelectionAllowed());
@@ -244,7 +247,8 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         search.setBounds(right, toolHeaderY, column, 19);
         int toolsTop = toolHeaderY + 12;
         int enchantTop = search.bounds().bottom() + 4;
-        int toolsHeight = Math.max(0, bounds.bottom() - 42 - toolsTop);
+        int toolsHeight = Math.min(Math.max(0, bounds.bottom() - 42 - toolsTop),
+                Math.max(EMPTY_LIST_HEIGHT, tools.contentHeight() + tools.viewportInset()));
         int enchantHeight = Math.max(0, bounds.bottom() - 68 - enchantTop);
         tools.setBounds(left, toolsTop, column, toolsHeight);
         enchantments.setBounds(right, enchantTop, column, enchantHeight);
@@ -300,6 +304,13 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
 
     @Override
     public @Nullable UiPointerHit hitTest(double x, double y) {
+        // 禁用的搜索框不参与普通命中，单独给出禁用原因
+        if (!search.isEnabled() && search.bounds().contains(x, y)) {
+            var disabled = UiPointerHit.leaf(search, x, y)
+                    .withTextTooltip(List.of(text("params.no_enchantments").copy().withStyle(TooltipBuilder.HINT)),
+                            search.bounds());
+            return JournalRichTooltip.attachText(disabled).within(this);
+        }
         UiPointerHit hit = children.hitTest(x, y);
         if (hit == null) return null;
         int toolIndex = hit.rowIndex(tools);

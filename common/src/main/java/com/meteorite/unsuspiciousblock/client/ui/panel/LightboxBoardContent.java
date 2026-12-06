@@ -38,16 +38,16 @@ import java.util.Objects;
 abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTarget, UiLayoutSource {
     private static final double DRAG_THRESHOLD_PX = 4.0;
     private static final int WHEEL_SCROLL_STEP = 24;
-    private static final int SCROLLBAR_WIDTH = 3;
+    private static final int SCROLLBAR_WIDTH = 4;
     private static final int SCROLLBAR_MARGIN = 2;
     private static final int SCROLLBAR_MIN_THUMB_HEIGHT = 14;
     private static final int SCROLLBAR_MIN_VIEWPORT_HEIGHT = 20;
     private static final double SCROLLBAR_MIN_OVERFLOW = 2.0;
     private static final double SCROLLBAR_MIN_THUMB_RATIO = 0.08;
-    private static final int SCROLLBAR_TRACK = 0x358B6914;
-    private static final int SCROLLBAR_THUMB = 0xB89E7232;
-    private static final int SCROLL_EDGE_LINE = 0x458B6914;
-    private static final int SCROLL_EDGE_SHADOW = 0x1A6B4E24;
+    private static final int SCROLLBAR_TRACK = 0x608B6914;
+    private static final int SCROLLBAR_THUMB = 0xF08B6914;
+    private static final int SCROLL_EDGE_LINE = 0x608B6914;
+    private static final int SCROLL_EDGE_SHADOW = 0x2A6B4E24;
 
     protected record Hotspot(
             String id,

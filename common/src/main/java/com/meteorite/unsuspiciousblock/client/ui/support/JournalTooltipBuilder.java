@@ -11,6 +11,7 @@ import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
@@ -21,7 +22,6 @@ import static com.meteorite.unsuspiciousblock.client.ui.support.JournalProbabili
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -124,8 +124,7 @@ public final class JournalTooltipBuilder {
                 .filter(source -> source != null && !source.equals(data.activeSourceGroup()))
                 .distinct().sorted().toList();
         for (String source : sources) {
-            spec.iconLine(UiAtlas.TT_MOD, Component.literal(Services.PLATFORM.getModDisplayName(source)),
-                    TooltipBuilder.ACCENT);
+            spec.iconLine(UiAtlas.TT_MOD, LootReadableFormat.modDisplayName(source), TooltipBuilder.ACCENT);
         }
         if (data.injected() && sources.isEmpty() && data.activeSourceGroup() == null) {
             spec.iconLine(UiAtlas.TT_MOD, Component.translatable(KEY_PREFIX + "injected_loot"), TooltipBuilder.ACCENT);
@@ -285,11 +284,11 @@ public final class JournalTooltipBuilder {
         return buildRich(data).lines();
     }
 
-    /** 将物品标签 ID 转换为本地化名称，缺省时退回 {@code #namespace:path}。 */
+    /** 将物品标签 ID 转换为本地化名称，缺省时退回可读路径名，不暴露裸 {@code #namespace:path}。 */
     public static Component localizedTagName(ResourceLocation tagId) {
-        return Component.translatableWithFallback(
-                "tag.item." + tagId.getNamespace() + "." + tagId.getPath().replace('/', '.'),
-                "#" + tagId);
+        String key = "tag.item." + tagId.getNamespace() + "." + tagId.getPath().replace('/', '.');
+        String fallback = LootReadableFormat.humanizePath(tagId.getPath());
+        return Component.translatableWithFallback(key, fallback.isBlank() ? tagId.getPath() : fallback);
     }
 
     private static boolean isCompactSinglePath(SimplifiedPaths simplified) {

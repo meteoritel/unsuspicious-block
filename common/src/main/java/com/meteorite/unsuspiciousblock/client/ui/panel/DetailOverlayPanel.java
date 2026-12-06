@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 
@@ -10,12 +11,11 @@ import com.meteorite.meteosuikit.api.layout.UiRowMetrics;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
-import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -72,7 +72,7 @@ public final class DetailOverlayPanel implements PagePanel {
         this.metrics.clear();
         this.pagination.reset();
         if (tableId != null) {
-            this.modSource = Services.PLATFORM.getModDisplayName(tableId.getNamespace());
+            this.modSource = LootReadableFormat.modDisplayName(tableId.getNamespace()).getString();
         } else {
             this.modSource = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.mod_source_unknown").getString();
@@ -112,7 +112,7 @@ public final class DetailOverlayPanel implements PagePanel {
         int progressLabelWidth = progressLabelText.width();
         boolean progressLabelHovered = pointer.contains(new UiRect(leftX, y, contentWidth, font.lineHeight));
         this.progressLabelScrollTicks = progressLabelHovered ? this.progressLabelScrollTicks + 1 : 0;
-        TextScroll.draw(guiGraphics, font, progressLabelText.text(), progressLabelWidth,
+        EllipsisText.draw(guiGraphics, font, this.metrics, progressLabelText,
                 leftX, y, contentWidth,
                 LABEL_COLOR, progressLabelHovered, this.progressLabelScrollTicks, false);
 
@@ -139,7 +139,7 @@ public final class DetailOverlayPanel implements PagePanel {
         boolean discoveredLabelHovered = pointer.contains(new UiRect(leftX, y, contentWidth, font.lineHeight));
         this.discoveredLabelScrollTicks = discoveredLabelHovered ? this.discoveredLabelScrollTicks + 1 : 0;
         PanelTextMetrics.Measured discoveredText = this.metrics.measure(discoveredLabel.getString(), font);
-        TextScroll.draw(guiGraphics, font, discoveredText.text(), discoveredText.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, discoveredText,
                 leftX, y, contentWidth,
                 LABEL_COLOR, discoveredLabelHovered, this.discoveredLabelScrollTicks, false);
         y = listStartY(y);
@@ -150,7 +150,7 @@ public final class DetailOverlayPanel implements PagePanel {
             this.emptyStateScrollTicks = emptyHovered ? this.emptyStateScrollTicks + 1 : 0;
             PanelTextMetrics.Measured emptyText = this.metrics.measure(Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.no_discoveries").getString(), font);
-            TextScroll.draw(guiGraphics, font, emptyText.text(), emptyText.width(),
+            EllipsisText.draw(guiGraphics, font, this.metrics, emptyText,
                     leftX + 2, y, emptyWidth, MUTED_COLOR, emptyHovered, this.emptyStateScrollTicks, false);
             y += 12;
         } else {
@@ -198,7 +198,7 @@ public final class DetailOverlayPanel implements PagePanel {
                 // 名称（搜索不匹配时变暗）
                 int nameColor = entry.highlighted ? LABEL_COLOR : MUTED_COLOR;
                 PanelTextMetrics.Measured name = this.metrics.measure(item.displayName().getString(), font);
-                TextScroll.draw(guiGraphics, font, name.text(), name.width(),
+                EllipsisText.draw(guiGraphics, font, this.metrics, name,
                         nameX, rowY + 2, nameMaxWidth, nameColor, hovered, entry.scrollTicks, false);
             }
             y += showCount * ITEM_ROW_HEIGHT + 6;

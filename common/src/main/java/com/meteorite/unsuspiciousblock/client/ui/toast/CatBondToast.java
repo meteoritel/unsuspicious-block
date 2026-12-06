@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.toast;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.meteosuikit.api.text.TextWrap;
 import com.meteorite.unsuspiciousblock.core.cat.CatBondStage;
 import com.meteorite.unsuspiciousblock.core.cat.CatFavorAbility;
@@ -76,7 +76,7 @@ public class CatBondToast implements Toast {
 
         Font font = toastComponent.getMinecraft().font;
         int textMaxWidth = width - TEXT_X - ToastFrame.TEXT_RIGHT_MARGIN;
-        String trimmedTitle = TextScroll.trimToWidth(font, this.title.getString(), textMaxWidth);
+        String trimmedTitle = EllipsisText.fit(font, this.title.getString(), textMaxWidth);
         graphics.drawString(font, trimmedTitle, TEXT_X, TITLE_Y, this.tone.titleColor(), true);
 
         if (this.measuredFont != font || this.language != Language.getInstance()) {

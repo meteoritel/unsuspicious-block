@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
 import com.meteorite.meteosuikit.api.control.UiScrollView;
 import com.meteorite.meteosuikit.api.control.UiScrollContainer;
@@ -17,7 +18,6 @@ import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
@@ -158,6 +158,10 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     private static final int CARD_GAP_Y = 5;
     private static final int SCROLLBAR_WIDTH = 3;
     private static final int SCROLLBAR_GAP = 2;
+    private static final int SCROLLBAR_MIN_THUMB = 8;
+    // 条目右侧角标与文本之间的固定间隙
+    private static final int ENTRY_ICON_GAP = 3;
+    private static final int ENTRY_RIGHT_PAD = 5;
     private static final UiGridMetrics CATEGORY_METRICS = new UiGridMetrics(2, CARD_WIDTH, CARD_HEIGHT, CARD_GAP_X, CARD_GAP_Y);
     private static final UiGridMetrics TABLE_METRICS = new UiGridMetrics(1,
             JournalLayout.CATALOG_TEXTURE_WIDTH - SCROLLBAR_WIDTH - SCROLLBAR_GAP - 1,
@@ -347,10 +351,10 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
             int ticks = hovered ? this.categoryScrollTicks.merge(category.id(), 1, Integer::sum) : 0;
             if (!hovered) this.categoryScrollTicks.put(category.id(), 0);
             PanelTextMetrics.Measured name = this.metrics.measure(categoryNameText(category), font);
-            TextScroll.draw(graphics, font, name.text(), name.width(), rect.x() + 3, rect.y() + 25,
+            EllipsisText.draw(graphics, font, this.metrics, name, rect.x() + 3, rect.y() + 25,
                     rect.width() - 6, NORMAL_COLOR, hovered, ticks, true);
             PanelTextMetrics.Measured progress = this.metrics.measure(categoryProgressText(category), font);
-            TextScroll.draw(graphics, font, progress.text(), progress.width(),
+            EllipsisText.draw(graphics, font, this.metrics, progress,
                     rect.x() + 3, rect.bottom() - 14,
                     rect.width() - 6, UiTextScheme.PARCHMENT.label(), hovered, ticks, true);
 
@@ -391,22 +395,25 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
                     .render(graphics, markerX, y + 5);
         }
         int textX = markerX + (entry.hasChildren() ? 10 : 3);
-        int rightReserve = (entry.child() ? 11 : 0) + (entry.favorite() ? 11 : 0) + 5;
+        int badgeReserve = UiAtlas.ICON_SIZE + ENTRY_ICON_GAP;
+        int rightReserve = ENTRY_RIGHT_PAD + (entry.favorite() ? badgeReserve : 0) + (entry.child() ? badgeReserve : 0);
         String text = entry.unlocked() ? entryNameText(entry) : "";
         int ticks = hovered ? this.entryScrollTicks.merge(entry.id(), 1, Integer::sum) : 0;
         if (!hovered) this.entryScrollTicks.put(entry.id(), 0);
         PanelTextMetrics.Measured measured = this.metrics.measure(text, font);
-        TextScroll.draw(graphics, font, measured.text(), measured.width(), textX, y + 7,
+        EllipsisText.draw(graphics, font, this.metrics, measured, textX, y + 7,
                 Math.max(8, x + buttonWidth() - rightReserve - textX),
                 entry.child() ? CHILD_COLOR : selected ? SELECTED_COLOR : NORMAL_COLOR,
                 hovered, ticks, false);
-        int right = x + buttonWidth() - 5;
+        int right = x + buttonWidth() - ENTRY_RIGHT_PAD;
         if (entry.favorite()) {
-            UiAtlas.icon(UiAtlas.Icon.FAVORITE_BADGE).render(graphics, right - 10, y + 5);
-            right -= 11;
+            right -= UiAtlas.ICON_SIZE;
+            UiAtlas.icon(UiAtlas.Icon.FAVORITE_BADGE).render(graphics, right, y + 5);
+            right -= ENTRY_ICON_GAP;
         }
         if (entry.child()) {
-            UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(graphics, right - 10, y + 5);
+            right -= UiAtlas.ICON_SIZE;
+            UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(graphics, right, y + 5);
         }
     }
 
@@ -417,8 +424,9 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         return geometry.visibleCells(view.offset(), view.viewport().height(), totalCount);
     }
 
+    /** 滚轮一格走一整行，与滚动政策的对齐步长保持一致，避免阻尼途中出现跨行跳变。 */
     private int scrollStep() {
-        return this.mode == Mode.CATEGORIES ? (CARD_HEIGHT + CARD_GAP_Y) / 2 : rowStride();
+        return stride();
     }
 
     private void refreshTextCacheLanguage() {
@@ -463,12 +471,16 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
 
     private void syncViewport() {
         int left = Math.min(buttonX(), categoryLeft());
-        this.view.setViewport(left, listTop(), buttonX() + buttonWidth() + SCROLLBAR_GAP + SCROLLBAR_WIDTH - left, listBottom() - listTop());
+        this.view.setPolicy(new UiScrollView.Policy(stride(), SCROLLBAR_MIN_THUMB, 0, false, false));
+        this.view.setViewport(left, listTop(), buttonX() + buttonWidth() + SCROLLBAR_GAP + SCROLLBAR_WIDTH - left, listHeight());
         this.view.setScrollbarWidth(SCROLLBAR_WIDTH);
         this.view.setStep(scrollStep());
     }
 
     private void syncContentHeight() {
+        this.view.setPolicy(new UiScrollView.Policy(stride(), SCROLLBAR_MIN_THUMB, 0, false, false));
+        this.view.setViewport(this.view.viewport().x(), this.view.viewport().y(),
+                this.view.viewport().width(), listHeight());
         this.view.setContentHeight(mode == Mode.CATEGORIES ? CATEGORY_METRICS.contentHeight(categories.size())
                 : TABLE_METRICS.contentHeight(entries.size()));
         this.view.setStep(scrollStep());
@@ -491,11 +503,11 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     }
 
     private int visibleCategoryRows() {
-        return Math.max(1, (listBottom() - listTop() + CARD_GAP_Y) / (CARD_HEIGHT + CARD_GAP_Y));
+        return Math.max(1, listHeight() / (CARD_HEIGHT + CARD_GAP_Y));
     }
 
     private int visibleTableRows() {
-        return Math.max(1, (listBottom() - listTop() + JournalLayout.CATALOG_ROW_GAP) / rowStride());
+        return Math.max(1, listHeight() / rowStride());
     }
 
     private int rowStride() {
@@ -508,6 +520,12 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
 
     private int listBottom() {
         return this.layout.leftPageY() + JournalLayout.CATALOG_LIST_BOTTOM;
+    }
+
+    /** 视口高度取当前模式行步长的整数倍，保证滚动停靠位置为整行。 */
+    private int listHeight() {
+        int stride = stride();
+        return Math.max(stride, (listBottom() - listTop()) / stride * stride);
     }
 
     private int buttonX() {

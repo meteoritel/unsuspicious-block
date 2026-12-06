@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 
@@ -16,7 +17,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
-import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.support.LogGrouper;
@@ -604,13 +604,13 @@ public final class LogPanel implements PagePanel, UiInputContainer {
         int timeMaxWidth = Math.max(0, btnX - textX - 4);
         int timeColor = selected ? SELECTED_TEXT_COLOR : JournalLayout.LOG_ENTRY_TIME_COLOR;
         PanelTextMetrics.Measured time = this.metrics.measure(timeText, font);
-        TextScroll.draw(guiGraphics, font, time.text(), time.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, time,
                 textX, rowY + 3, timeMaxWidth, timeColor, hovered, state.scrollTicks, false);
 
         // 行2：维度名称 + 坐标（坐标走统一格式化入口）
         String line2 = entryDimensionPosText(state);
         PanelTextMetrics.Measured dimensionPos = this.metrics.measure(line2, font);
-        TextScroll.draw(guiGraphics, font, dimensionPos.text(), dimensionPos.width(),
+        EllipsisText.draw(guiGraphics, font, this.metrics, dimensionPos,
                 textX, rowY + 14, textWidth, JournalLayout.LOG_ENTRY_DIM_POS_COLOR, hovered, state.scrollTicks, false);
 
         // 已备注标记：右下角绘制备注铅笔图集图标，悬停时高亮提示可点击编辑（几何与命中盒同一来源）

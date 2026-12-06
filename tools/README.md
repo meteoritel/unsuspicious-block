@@ -75,7 +75,6 @@ Gradle 默认使用 `python`，可通过 `-Prepository_python=<解释器路径>`
 | [`generate_scenario_atlas.py`](drawer/generate_scenario_atlas.py) | 生成场景页、条件分区、详情卡片与合集卡片专用 9-slice 底板图集 | `textures/gui/scenario_panels.png` (`128x16`) |
 | [`atlas/`](drawer/atlas/) | 按界面来源拆分的图集子模块（`catalog` / `log` / `scenario` / `book_chrome` / `screens_hud`），支持单模块 `--preview` 调试 | 经由 `generate_ui_atlas.py` 合成 |
 | [`generate_book_texture.py`](drawer/generate_book_texture.py) | 生成考古笔记双页书本背景 | `textures/gui/archaeology_journal_book.png` (`384x256`) |
-| [`generate_bookmark_texture.py`](drawer/generate_bookmark_texture.py) | 生成笔记右侧书签三态条带 | `textures/gui/bookmark_tab.png` (`40x66`) |
 | [`generate_log_entry_texture.py`](drawer/generate_log_entry_texture.py) | 生成考古日志条目三态圆角底纹 | `textures/gui/log_entry.png` (`148x78`) |
 | [`generate_lantern_pet_texture.py`](drawer/generate_lantern_pet_texture.py) | 生成灵魂提灯宠物实体贴图 | `textures/entity/soul_lantern_pet.png` (`64x64`) |
 

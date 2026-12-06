@@ -17,7 +17,7 @@ import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiLinearLayout;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditFailure;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditReply;
@@ -534,7 +534,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
                 UiRect button = toggle.bounds();
                 int labelWidth = Math.max(0, button.x() - bounds.x() - TOGGLE_GAP);
                 int labelY = button.y() + (button.height() - font.lineHeight) / 2;
-                String label = TextScroll.trimToWidth(font, labels.get(index).getString(), labelWidth);
+                String label = EllipsisText.fit(font, labels.get(index).getString(), labelWidth);
                 graphics.drawString(font, label, bounds.x(), labelY, UiTextScheme.DARK.body(), false);
                 toggle.render(graphics, font, resolved);
             }
