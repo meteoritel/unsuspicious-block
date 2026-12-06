@@ -520,6 +520,8 @@
   "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record": "最近发掘",
   "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record_value": "第 %1$d 天 %2$s",
   "screen.unsuspiciousblock.archaeology_journal.welcome.latest_discovery": "最近物品",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.more_items": "+%d",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.more_items_tooltip": "另有 %1$d 种物品未显示（共 %2$d 种）",
   "screen.unsuspiciousblock.archaeology_journal.welcome.none": "暂无",
   "screen.unsuspiciousblock.archaeology_journal.welcome.link.github_issues": "GitHub Issues",
   "screen.unsuspiciousblock.archaeology_journal.welcome.link.curseforge": "CurseForge",

@@ -125,11 +125,13 @@ public final class JournalTooltipBuilder {
                     TooltipBuilder.HINT);
         }
 
-        List<String> sources = data.acquisitionPaths().stream().map(LootAcquisitionPath::inlineSource)
+        List<String> sources = data.acquisitionPaths().stream().map(LootAcquisitionPath::flattenedModSource)
                 .filter(source -> source != null && !source.equals(data.activeSourceGroup()))
                 .distinct().sorted().toList();
         for (String source : sources) {
-            spec.iconLine(UiAtlas.TT_MOD, LootReadableFormat.modDisplayName(source), TooltipBuilder.ACCENT);
+            spec.iconLine(UiAtlas.TT_MOD,
+                    Component.translatable(KEY_PREFIX + "injected_source", LootReadableFormat.modDisplayName(source)),
+                    TooltipBuilder.ACCENT);
         }
         if (data.injected() && sources.isEmpty() && data.activeSourceGroup() == null) {
             spec.iconLine(UiAtlas.TT_MOD, Component.translatable(KEY_PREFIX + "injected_loot"), TooltipBuilder.ACCENT);

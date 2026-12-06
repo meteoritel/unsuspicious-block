@@ -100,7 +100,7 @@ public final class DeclaredInjectionExpansion {
             Set<PathSource> pathSources = new HashSet<>();
             for (DeclaredLootInjection rule : declarations.getOrDefault(id, List.of())) {
                 if (!budget.spend(Stage.VISIT, 1)) break;
-                String source = CatalogTopology.modifierSource(rule.source());
+                String source = CatalogTopology.injectionSource(rule.source());
                 var route = new PathSource(rule.signature(), null, source, rule.source(), rule.countsForCompletion());
                 long copies = rule.conditions().size() + (rule.chance() < 1.0F ? 1L : 0L);
                 if (!keepPath(pathSources, route, budget, copies, 2)) continue;
@@ -166,7 +166,7 @@ public final class DeclaredInjectionExpansion {
             Set<EntranceSource> entranceSources, Set<PathSource> pathSources, ProjectionBudget.Table budget) {
         ResourceLocation child = target.id();
         List<LootConditionInfo> conditions = edge.conditions();
-        String source = CatalogTopology.modifierSource(edge.owner());
+        String source = CatalogTopology.injectionSource(edge.owner());
         boolean keptEntrance = false;
         if (retained) {
             var route = new EntranceSource(child, edge.owner());

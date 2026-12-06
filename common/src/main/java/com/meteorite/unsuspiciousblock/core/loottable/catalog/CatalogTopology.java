@@ -192,6 +192,11 @@ public final class CatalogTopology {
         return firstParty(owner) ? null : owner;
     }
 
+    /** 平台注入规则与修改器归属的模组命名空间；原版命名空间不单独作为联动来源展示。 */
+    public static @Nullable String injectionSource(@Nullable String owner) {
+        return owner == null || owner.isBlank() || VANILLA.equals(owner) ? null : owner;
+    }
+
     private static boolean firstParty(String namespace) {
         return VANILLA.equals(namespace) || Constants.MOD_ID.equals(namespace);
     }

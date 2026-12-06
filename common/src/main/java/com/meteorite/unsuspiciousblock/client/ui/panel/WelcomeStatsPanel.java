@@ -49,6 +49,9 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
     private static final int COLUMN_GAP = 8;
     private static final int ITEM_SIZE = 16;
     private static final int ITEM_GAP = 4;
+    private static final int SLOT_BORDER = 1;
+    private static final int SEPARATOR_BOTTOM_OFFSET = 38;
+    private static final int SEPARATOR_CLEARANCE = 2;
 
     private final Predicate<ResourceLocation> hasCatalogTable;
     private final Consumer<Preview> openRecord;
@@ -134,15 +137,29 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         int discoveryY = discoveryY(font);
         Component discoveryLabel = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.welcome.latest_discovery");
-        graphics.drawString(font, discoveryLabel.getString(), contentX, discoveryY, LABEL_COLOR, false);
+        UiGridMetrics grid = itemGrid();
+        int visibleCount = visibleItemCount(grid, font);
+        int hiddenCount = Math.max(0, this.latestItems.size() - visibleCount);
+        UiRect overflow = hiddenCount > 0 ? overflowBounds(font, hiddenCount, discoveryY) : null;
+        int labelMaxWidth = overflow == null ? contentWidth : Math.max(0, overflow.x() - contentX - 4);
+        graphics.drawString(font, EllipsisText.fit(font, discoveryLabel.getString(), labelMaxWidth),
+                contentX, discoveryY, LABEL_COLOR, false);
+        if (overflow != null) {
+            boolean overflowHovered = canNavigate && pagePointer.contains(overflow);
+            if (overflowHovered) {
+                graphics.fill(overflow.x(), overflow.y(), overflow.right(), overflow.bottom(),
+                        JournalPalette.CARD_SUBTLE_HOVER);
+            }
+            graphics.drawString(font, moreItemsText(hiddenCount), overflow.x() + 2, discoveryY,
+                    overflowHovered ? UiTextScheme.PARCHMENT.title() : LABEL_COLOR, false);
+        }
         int itemsY = discoveryY + 14;
         if (this.latestItems.isEmpty()) {
             graphics.drawString(font,
                     Component.translatable("screen.unsuspiciousblock.archaeology_journal.welcome.none"),
                     contentX, itemsY + 4, VALUE_COLOR, false);
         } else {
-            UiGridMetrics grid = itemGrid();
-            for (int index = 0; index < latestItems.size(); index++) {
+            for (int index = 0; index < visibleCount; index++) {
                 UiRect cell = itemBounds(grid, index, font);
                 JournalPalette.drawSlot(graphics, cell.x() - 1, cell.y() - 1, ITEM_SIZE + 2,
                         canNavigate && pagePointer.contains(cell));
@@ -150,7 +167,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
             }
         }
 
-        int secondSeparatorY = this.layout.rightPageBottom() - 38;
+        int secondSeparatorY = secondSeparatorY();
         graphics.fill(separatorLeft, secondSeparatorY, separatorRight, secondSeparatorY + 1, SEPARATOR_COLOR);
     }
 
@@ -166,8 +183,37 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         return recentY(font) + font.lineHeight * 2 + 10;
     }
 
+    private int secondSeparatorY() {
+        return this.layout.rightPageBottom() - SEPARATOR_BOTTOM_OFFSET;
+    }
+
     private UiGridMetrics itemGrid() {
         return new UiGridMetrics(Math.max(1, (layout.rightPageWidth() - 24) / (ITEM_SIZE + ITEM_GAP)), ITEM_SIZE, ITEM_SIZE, ITEM_GAP, 4);
+    }
+
+    // 结合底部横线纵坐标与槽位外框下沿限制行数，避免物品过多时下溢遮挡外链按钮。
+    private int visibleItemCount(UiGridMetrics grid, Font font) {
+        if (this.latestItems.isEmpty()) {
+            return 0;
+        }
+        int firstRowY = discoveryY(font) + 14;
+        int maxSlotBottom = secondSeparatorY() - SEPARATOR_CLEARANCE;
+        int slotHeightWithBorder = ITEM_SIZE + SLOT_BORDER;
+        if (maxSlotBottom < firstRowY + slotHeightWithBorder) {
+            return 0;
+        }
+        int maxRows = 1 + (maxSlotBottom - (firstRowY + slotHeightWithBorder)) / (ITEM_SIZE + ITEM_GAP);
+        return Math.min(this.latestItems.size(), maxRows * grid.columns());
+    }
+
+    private static Component moreItemsText(int hiddenCount) {
+        return Component.translatable("screen.unsuspiciousblock.archaeology_journal.welcome.more_items", hiddenCount);
+    }
+
+    private UiRect overflowBounds(Font font, int hiddenCount, int discoveryY) {
+        int textWidth = font.width(moreItemsText(hiddenCount));
+        int right = layout.rightPageX() + layout.rightPageWidth() - 12;
+        return new UiRect(right - textWidth - 4, discoveryY - 1, textWidth + 4, font.lineHeight + 2);
     }
 
     private UiRect itemBounds(UiGridMetrics grid, int index, Font font) {
@@ -183,11 +229,18 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         refreshSnapshot();
         Font font = Minecraft.getInstance().font;
         UiGridMetrics grid = itemGrid();
+        int visibleCount = visibleItemCount(grid, font);
         List<UiLayoutNode> items = new ArrayList<>();
-        for (int index = 0; index < latestItems.size(); index++) {
+        for (int index = 0; index < visibleCount; index++) {
             UiRect cell = itemBounds(grid, index, font);
             items.add(new UiLayoutNode(UiLayoutNode.Kind.ROW, cell, latestItems.get(index).stack().getHoverName(),
                     0, 0, true, true, List.of()));
+        }
+        int hiddenCount = Math.max(0, this.latestItems.size() - visibleCount);
+        if (hiddenCount > 0) {
+            UiRect overflow = overflowBounds(font, hiddenCount, discoveryY(font));
+            items.add(new UiLayoutNode(UiLayoutNode.Kind.CONTROL, overflow, moreItemsText(hiddenCount),
+                    0, 0, canNavigate(), true, List.of()).identified("journal/welcome/more_items", this));
         }
         UiRect page = new UiRect(layout.rightPageX(), layout.rightPageY(), layout.rightPageWidth(),
                 layout.rightPageBottom() - layout.rightPageY());
@@ -200,12 +253,28 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         refreshSnapshot();
         Font font = Minecraft.getInstance().font;
         UiGridMetrics grid = itemGrid();
-        for (int index = 0; index < latestItems.size(); index++) {
+        int visibleCount = visibleItemCount(grid, font);
+        for (int index = 0; index < visibleCount; index++) {
             UiRect bounds = itemBounds(grid, index, font);
             if (bounds.contains(x, y)) {
                 ItemStack stack = latestItems.get(index).stack();
                 return UiPointerHit.leaf(this, x, y).withRow(this, index, stack, bounds)
                         .withPresentation((graphics, textFont, px, py) -> graphics.renderTooltip(textFont, stack, px, py));
+            }
+        }
+        int hiddenCount = Math.max(0, this.latestItems.size() - visibleCount);
+        if (hiddenCount > 0) {
+            UiRect overflow = overflowBounds(font, hiddenCount, discoveryY(font));
+            if (overflow.contains(x, y)) {
+                List<Component> lines = new ArrayList<>();
+                lines.add(Component.translatable(
+                        "screen.unsuspiciousblock.archaeology_journal.welcome.more_items_tooltip",
+                        hiddenCount, this.latestItems.size()).withStyle(TooltipBuilder.BODY));
+                if (canNavigate()) {
+                    lines.add(Component.translatable(
+                            "screen.unsuspiciousblock.archaeology_journal.welcome.open_record").withStyle(TooltipBuilder.HINT));
+                }
+                return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, overflow));
             }
         }
         UiRect recent = recentBounds(font);

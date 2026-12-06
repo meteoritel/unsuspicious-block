@@ -216,6 +216,14 @@ public final class LootTableCatalog {
                     countsForCompletion, source, quantity);
         }
 
+        /** 返回平铺到当前表展示时应呈现的注入模组命名空间；仍在独立子表入口内时不返回来源标签。 */
+        public @Nullable String flattenedModSource() {
+            if (this.inlineSource != null) {
+                return this.inlineSource;
+            }
+            return this.sourceChildTable == null ? this.modifierSource : null;
+        }
+
         /** 当前输入是否保留这条获取路径。 */
         public boolean active(Collection<String> disabledMods) {
             return modifierSource == null || !disabledMods.contains(modifierSource);

@@ -170,7 +170,7 @@ final class LootProgramCompiler {
                 var outputs = outputStacks(path.items(), path.identityItems());
                 paths.add(new LootProgram.Effect(gate, operation, outputs, List.copyOf(draws),
                         independent ? path.chance() : 1, path.tests(), path.removedItem(),
-                        CatalogTopology.modifierSource(rule.id().getNamespace()),
+                        CatalogTopology.injectionSource(rule.id().getNamespace()),
                         path.possibleItems().stream().map(BuiltInRegistries.ITEM::get).toList(),
                         path.indexedDraws().stream().map(selection -> new LootProgram.IndexedDraw(selection.randomIndex(),
                                 outputStacks(List.of(), selection.choices()))).toList(),

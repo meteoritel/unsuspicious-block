@@ -559,10 +559,16 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         int gridX = layout.rightPageX() + 8 + pad;
         int gridY = spacetimeTop() + spacetimeHeight(lineHeight) + JournalLayout.LOG_DETAIL_CARD_GAP
                 + pad + lineHeight + JournalLayout.LOG_DETAIL_TITLE_TO_GRID_GAP;
-        int pageBottom = layout.rightPageBottom() - 4;
         int stride = ICON_SIZE + ICON_GAP;
-        int availableHeight = Math.max(0, pageBottom - gridY - LOOT_PROGRESS_RESERVE);
         int columns = Math.max(1, (cardWidth - pad * 2 + ICON_GAP) / stride);
+        int unpaginatedBottom = layout.rightPageBottom() - 4;
+        int unpaginatedRows = Math.max(1, Math.max(0, unpaginatedBottom - gridY - LOOT_PROGRESS_RESERVE) / stride);
+        int singlePageCapacity = columns * unpaginatedRows;
+        // 多页态下翻页指示器与按钮占用书页底部空间，战利品卡片底界须让出对应区域。
+        int pageBottom = this.cachedLoot.size() > singlePageCapacity
+                ? Math.min(unpaginatedBottom, layout.rightPageY() + JournalLayout.LOG_LIST_BOTTOM)
+                : unpaginatedBottom;
+        int availableHeight = Math.max(0, pageBottom - gridY - LOOT_PROGRESS_RESERVE);
         int rows = Math.max(1, availableHeight / stride);
         UiGridMetrics metrics = new UiGridMetrics(columns, ICON_SIZE, ICON_SIZE, ICON_GAP, ICON_GAP);
         return new LootGrid(metrics, gridX, gridY, pageBottom, availableHeight, columns * rows);

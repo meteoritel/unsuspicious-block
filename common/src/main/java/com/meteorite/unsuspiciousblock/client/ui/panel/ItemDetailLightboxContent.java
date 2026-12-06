@@ -379,8 +379,9 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         }
         Set<String> sources = new LinkedHashSet<>();
         for (LootAcquisitionPath path : data.acquisitionPaths()) {
-            if (path.inlineSource() != null) {
-                sources.add(LootReadableFormat.modDisplayName(path.inlineSource()).getString());
+            String source = path.flattenedModSource();
+            if (source != null) {
+                sources.add(LootReadableFormat.modDisplayName(source).getString());
             }
         }
         for (String mod : sources) {

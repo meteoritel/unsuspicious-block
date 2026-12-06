@@ -520,6 +520,8 @@
   "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record": "Recent Table",
   "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record_value": "Day %1$d - %2$s",
   "screen.unsuspiciousblock.archaeology_journal.welcome.latest_discovery": "Recent Loot",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.more_items": "+%d",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.more_items_tooltip": "%1$d more item types not shown (%2$d total)",
   "screen.unsuspiciousblock.archaeology_journal.welcome.none": "None",
   "screen.unsuspiciousblock.archaeology_journal.welcome.link.github_issues": "GitHub Issues",
   "screen.unsuspiciousblock.archaeology_journal.welcome.link.curseforge": "CurseForge",
