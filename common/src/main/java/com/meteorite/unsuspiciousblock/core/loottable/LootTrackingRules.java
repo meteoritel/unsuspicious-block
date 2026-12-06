@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.core.loottable;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTablePattern;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 
 import java.util.LinkedHashSet;
 import java.util.ArrayList;
@@ -29,7 +28,7 @@ public final class LootTrackingRules {
             new Builtin("buried_treasure", "minecraft:chests/buried_treasure"),
             new Builtin("ancient_city", "minecraft:chests/ancient_city"),
             new Builtin("ancient_city_ice_box", "minecraft:chests/ancient_city_ice_box"),
-            new Builtin("village_weaponsmith", BuiltInLootTables.VILLAGE_WEAPONSMITH.location().toString()),
+            new Builtin("village_chests", "minecraft:chests/village/"),
             new Builtin("mod_fishing", RuntimeLootLinks.MUD_DREDGING_TABLE.toString()),
             new Builtin("fossil_hunter", "unsuspiciousblock:gameplay/fossil_hunter/"),
             new Builtin("panning", "unsuspiciousblock:gameplay/panning/")
