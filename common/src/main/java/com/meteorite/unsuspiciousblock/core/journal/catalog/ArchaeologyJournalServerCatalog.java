@@ -18,7 +18,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.*;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonElement;
@@ -54,7 +53,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -93,7 +91,8 @@ public final class ArchaeologyJournalServerCatalog {
         if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()
                 || !configurationRefreshRequested && server.getTickCount() % CONFIGURATION_POLL_TICKS != 0) return;
         configurationRefreshRequested = false;
-        LootRuleCapture captures = resourceAnalysis.captures().refresh();
+        Set<ResourceLocation> activeTables = activeAnalysisTables();
+        LootRuleCapture captures = resourceAnalysis.captures().refresh(activeTables);
         if (captures != resourceAnalysis.captures() || resourceAnalysis.rules().configurationChanged()) {
             rebuild(server, ServerLootTableConfigManager.snapshot(), false, captures);
         } else if (applied != null && applied.preview().smeltingChanged()) {
@@ -122,8 +121,12 @@ public final class ArchaeologyJournalServerCatalog {
             if (captures != null) resourceAnalysis = captureResources(server, captures);
             generation = buildGeneration(server, settings, signatureExclusions, preview);
             CatalogReadSnapshot snapshot = generation.readSnapshot();
-            Constants.LOG.debug("{}Loot catalog build: generation={} elapsed_us={} initial_wire_bytes={}",
-                    Constants.LOG_TAG, generation.generation(), (System.nanoTime() - buildStart) / 1_000, snapshot.wireBytes());
+            LootRuleCapture.Stats captureStats = resources(server).captures().stats();
+            Constants.LOG.debug("{}Loot catalog build: generation={} roots={} closure={} tables={} modifiers_compiled={}/{} modifiers_skipped={} elapsed_us={} initial_wire_bytes={}",
+                    Constants.LOG_TAG, generation.generation(), generation.structure().rootCategories().size(),
+                    generation.session().compiledTables().size(), generation.staticTables().size(),
+                    captureStats.compiled(), captureStats.total(), captureStats.skipped(),
+                    (System.nanoTime() - buildStart) / 1_000, snapshot.wireBytes());
         } catch (RuntimeException exception) {
             if (captures != null) resourceAnalysis = previousResources;
             rebuildFailed = true;
@@ -164,9 +167,14 @@ public final class ArchaeologyJournalServerCatalog {
         return generation != null && generation.matchesResources(server);
     }
 
+    private static Set<ResourceLocation> activeAnalysisTables() {
+        Applied current = applied;
+        return current == null ? Set.of() : current.catalog().session().compiledTables().keySet();
+    }
+
     private static boolean capturedInputsChanged() {
         var resources = Objects.requireNonNull(resourceAnalysis);
-        if (resources.captures().inputsChanged() || resources.rules().configurationChanged()
+        if (resources.captures().inputsChanged(activeAnalysisTables()) || resources.rules().configurationChanged()
                 || applied.preview().smeltingChanged()) {
             configurationRefreshRequested = true;
             return true;
@@ -194,13 +202,10 @@ public final class ArchaeologyJournalServerCatalog {
         ResourceManager manager = server.getResourceManager();
         LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(server);
         var conditions = LootConditionDescriptions.load(manager);
-        LootRuleSet rules = new LootRuleSet(captures.rules(), server.registryAccess(), conditions, sources);
-        List<InjectionEdge> injectionEdges = rules.edges(sources.tableIds());
-        LootTableReferenceGraph graph = LootTableReferenceGraph.build(sources, injectionEdges);
-        var injectionsBySource = injectionEdges.stream().collect(Collectors.groupingBy(InjectionEdge::source));
-        return new ResourceAnalysis(registries, sources, graph, injectionEdges, injectionsBySource, rules, captures,
+        LootRuleSet rules = new LootRuleSet(captures, server.registryAccess(), conditions, sources);
+        return new ResourceAnalysis(registries, manager, sources, rules, captures,
                 new LootTableCompiler(server.registryAccess(), sources, conditions),
-                JournalCategoryLoader.load(manager), conditions, LootEntryFacts.capture(manager, sources.tableIds()));
+                JournalCategoryLoader.load(manager), conditions);
     }
 
     /**
@@ -224,12 +229,46 @@ public final class ArchaeologyJournalServerCatalog {
         return resources(server).rules();
     }
 
-    record ResourceAnalysis(ReloadableServerRegistries.Holder registries, LootTableSourceSnapshot sources,
-                            LootTableReferenceGraph graph, List<InjectionEdge> injectionEdges,
-                            Map<ResourceLocation, List<InjectionEdge>> injectionsBySource,
-                            LootRuleSet rules, LootRuleCapture captures, LootTableCompiler compiler,
-                            JournalCategoryLoader.CategorySet categories,
-                            LootConditionDescriptions conditionDescriptions, Map<ResourceLocation, LootEntryFacts.Entry> entries) {
+    static final class ResourceAnalysis {
+        private final ReloadableServerRegistries.Holder registries;
+        private final ResourceManager resourceManager;
+        private final LootTableSourceSnapshot sources;
+        private final LootRuleSet rules;
+        private final LootRuleCapture captures;
+        private final LootTableCompiler compiler;
+        private final JournalCategoryLoader.CategorySet categories;
+        private final LootConditionDescriptions conditionDescriptions;
+        private @Nullable Map<ResourceLocation, LootEntryFacts.Entry> entries;
+
+        private ResourceAnalysis(ReloadableServerRegistries.Holder registries, ResourceManager resourceManager,
+                                 LootTableSourceSnapshot sources, LootRuleSet rules, LootRuleCapture captures,
+                                 LootTableCompiler compiler, JournalCategoryLoader.CategorySet categories,
+                                 LootConditionDescriptions conditionDescriptions) {
+            this.registries = registries;
+            this.resourceManager = resourceManager;
+            this.sources = sources;
+            this.rules = rules;
+            this.captures = captures;
+            this.compiler = compiler;
+            this.categories = categories;
+            this.conditionDescriptions = conditionDescriptions;
+        }
+
+        ReloadableServerRegistries.Holder registries() { return registries; }
+        LootTableSourceSnapshot sources() { return sources; }
+        LootRuleSet rules() { return rules; }
+        LootRuleCapture captures() { return captures; }
+        LootTableCompiler compiler() { return compiler; }
+        JournalCategoryLoader.CategorySet categories() { return categories; }
+        LootConditionDescriptions conditionDescriptions() { return conditionDescriptions; }
+
+        /** 入口事实延迟到存在追踪表时才扫描世界生成 processor_list，避免空目录期全量解析 JSON。 */
+        Map<ResourceLocation, LootEntryFacts.Entry> entries() {
+            if (entries == null) {
+                entries = LootEntryFacts.capture(resourceManager, sources.tableIds());
+            }
+            return entries;
+        }
     }
 
     private record Applied(Snapshot config, LootSignaturePolicy signatureExclusions,
@@ -360,7 +399,7 @@ public final class ArchaeologyJournalServerCatalog {
         HolderLookup.RegistryLookup<Enchantment> enchantments =
                 level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
         var products = session.compiledTables();
-        var injections = (full ? resources.injectionsBySource().getOrDefault(tableId, List.of()) : List.<InjectionEdge>of()).stream()
+        var injections = (full ? resources.rules().edgesFor(tableId) : List.<InjectionEdge>of()).stream()
                 .filter(edge -> !edge.target().equals(tableId) && products.containsKey(edge.target())).toList();
         for (ResourceLocation node : session.referenceGraph().catalogDependencies(tableId, products.keySet(), full)) {
             CompiledLootTable compiled = products.get(node);

@@ -112,7 +112,7 @@ public final class CatalogGeneration {
         this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
         this.invocationResources = invocationResources;
         this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
-                invocationResources == null ? Map.of() : invocationResources.analysis().entries(), token);
+                invocationResources == null || this.staticTables.isEmpty() ? Map.of() : invocationResources.analysis().entries(), token);
     }
 
     /**

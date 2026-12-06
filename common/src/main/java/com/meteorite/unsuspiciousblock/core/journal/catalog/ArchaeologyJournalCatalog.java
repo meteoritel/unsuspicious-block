@@ -18,12 +18,15 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.C
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableProjector;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.ResourceAnalysis;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.network.chat.Component;
@@ -55,11 +58,11 @@ public final class ArchaeologyJournalCatalog {
     static LoadResult load(long generation, ResourceAnalysis resources, HolderLookup.Provider registries,
                            LootFunctionPreviewContext previewContext, LootTrackingRules rules,
                            LootSignaturePolicy signatureExclusions) {
-        LootTableReferenceGraph referenceGraph = resources.graph();
         LootTableSourceSnapshot sourceSnapshot = resources.sources();
+        LootRuleSet lootRules = resources.rules();
         Set<ResourceLocation> trackedRoots = new LinkedHashSet<>();
         Set<ResourceLocation> excluded = new LinkedHashSet<>();
-        for (ResourceLocation tableId : referenceGraph.nodes()) {
+        for (ResourceLocation tableId : sourceSnapshot.tableIds()) {
             if (!LootDebugMode.allows(tableId)) {
                 excluded.add(tableId);
             } else if (rules.isRootCandidate(tableId)) {
@@ -67,7 +70,56 @@ public final class ArchaeologyJournalCatalog {
             }
         }
 
-        Set<ResourceLocation> initialClosure = referenceGraph.reachableFrom(trackedRoots, excluded);
+        // 沿原生边与按需激活的平台修改器出边做不动点扩张，仅解析追踪根及其可达子表。
+        Set<ResourceLocation> initialClosure = new LinkedHashSet<>();
+        Set<ResourceLocation> frontier = new LinkedHashSet<>();
+        for (ResourceLocation root : trackedRoots) {
+            if (!excluded.contains(root) && sourceSnapshot.tableIds().contains(root)) {
+                frontier.add(root);
+            }
+        }
+        while (!frontier.isEmpty()) {
+            Set<ResourceLocation> batch = new LinkedHashSet<>();
+            ArrayDeque<ResourceLocation> nativeQueue = new ArrayDeque<>(frontier);
+            while (!nativeQueue.isEmpty()) {
+                ResourceLocation current = nativeQueue.removeFirst();
+                if (excluded.contains(current) || !sourceSnapshot.tableIds().contains(current) || !initialClosure.add(current)) {
+                    continue;
+                }
+                batch.add(current);
+                for (LootCallSite call : sourceSnapshot.shape(current).calls()) {
+                    ResourceLocation child = call.target();
+                    if (!excluded.contains(child) && !child.equals(current)
+                            && sourceSnapshot.tableIds().contains(child) && !initialClosure.contains(child)) {
+                        nativeQueue.addLast(child);
+                    }
+                }
+            }
+            frontier.clear();
+            if (batch.isEmpty()) break;
+            lootRules.ensureScope(batch);
+            for (ResourceLocation tableId : batch) {
+                for (InjectionEdge edge : lootRules.edgesFor(tableId)) {
+                    ResourceLocation child = edge.target();
+                    if (!excluded.contains(child) && !child.equals(tableId)
+                            && sourceSnapshot.tableIds().contains(child) && !initialClosure.contains(child)) {
+                        frontier.add(child);
+                    }
+                }
+            }
+        }
+
+        List<InjectionEdge> closureInjectionEdges = new ArrayList<>();
+        Map<ResourceLocation, List<InjectionEdge>> injectionsBySource = new LinkedHashMap<>();
+        for (ResourceLocation tableId : initialClosure) {
+            List<InjectionEdge> edges = lootRules.edgesFor(tableId);
+            if (!edges.isEmpty()) {
+                injectionsBySource.put(tableId, edges);
+                closureInjectionEdges.addAll(edges);
+            }
+        }
+
+        LootTableReferenceGraph referenceGraph = LootTableReferenceGraph.build(sourceSnapshot, closureInjectionEdges);
         List<Set<ResourceLocation>> nativeCycleComponents = referenceGraph.nativeCyclesIn(initialClosure);
         Set<ResourceLocation> cycleTables = new LinkedHashSet<>();
         nativeCycleComponents.forEach(cycleTables::addAll);
@@ -80,12 +132,20 @@ public final class ArchaeologyJournalCatalog {
                 () -> resources.compiler().compile(validClosure));
         var compiledTables = batch.tables();
         CatalogTopology topology = CatalogTopology.build(trackedRoots, compiledTables.keySet(),
-                referenceGraph, sourceSnapshot, resources.injectionEdges());
+                referenceGraph, sourceSnapshot, closureInjectionEdges);
         Map<ResourceLocation, ProjectionCoverage> inputCoverage = nativeCoverage(
                 referenceGraph, sourceSnapshot, batch, excluded, cycleTables);
         LootTableProjector projector = new LootTableProjector(sourceSnapshot, compiledTables, excluded, inputCoverage,
                 topology, registries,
                 previewContext, signatureExclusions, resources.conditionDescriptions());
+
+        // 仅原生折叠且没有修改器入边的非保留子表已在宿主投影时展开，跳过重复独立投影。
+        Set<ResourceLocation> injectionTargets = new LinkedHashSet<>();
+        for (InjectionEdge edge : closureInjectionEdges) {
+            if (validClosure.contains(edge.source()) && validClosure.contains(edge.target())) {
+                injectionTargets.add(edge.target());
+            }
+        }
 
         // 按表 id 排序遍历，保持与原解析路径一致的展示名登记顺序
         List<ResourceLocation> orderedTables = new ArrayList<>(validClosure);
@@ -97,6 +157,7 @@ public final class ArchaeologyJournalCatalog {
         Map<ResourceLocation, ProjectionBudget.Table> budgets = new LinkedHashMap<>();
         Map<ResourceLocation, List<StaticTableProjection.ChildEntrance>> entrances = new LinkedHashMap<>();
         for (ResourceLocation tableId : orderedTables) {
+            if (!topology.retains(tableId) && !injectionTargets.contains(tableId)) continue;
             var budget = generationBudget.startTable();
             StaticTableProjection projection = projector.project(tableId, budget);
             if (projection == null) continue;
@@ -108,12 +169,16 @@ public final class ArchaeologyJournalCatalog {
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
                     projection.items(), EvaluationStatus.PENDING, children,
                     children.stream().map(ChildTableProbability::pending).toList(), projection.coverage(),
-                    resources.rules().hasOpenOutputs(tableId), Map.of(), resources.rules().notices(tableId)));
+                    lootRules.hasOpenOutputs(tableId), Map.of(), lootRules.notices(tableId)));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
-        tables.keySet().forEach(id -> declarations.put(id, resources.rules().items(id, signatureExclusions)));
+        tables.keySet().forEach(id -> {
+            if (topology.retains(id)) {
+                declarations.put(id, lootRules.items(id, signatureExclusions));
+            }
+        });
         Map<ResourceLocation, ExpandedTable> expansions = DeclaredInjectionExpansion.build(
-                tables, declarations, resources.injectionsBySource(), topology, entrances, budgets, inputCoverage, excluded, registries);
+                tables, declarations, injectionsBySource, topology, entrances, budgets, inputCoverage, excluded, registries);
         Map<ResourceLocation, TableDefinition> collected = new LinkedHashMap<>();
         expansions.forEach((id, expansion) -> collected.put(id, expansion.display()));
         if (Constants.LOG.isDebugEnabled()) {

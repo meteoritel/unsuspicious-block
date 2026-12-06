@@ -86,19 +86,18 @@ final class NeoForgeLootRuleDeclarations {
     private static final Set<String> REPORTED = ConcurrentHashMap.newKeySet();
     private final MinecraftServer server;
     private final Map<ResourceLocation, Patch> patches;
-    private final Set<ResourceLocation> lootTables;
-    private final Map<ResourceLocation, List<Candidate>> candidateBindings = new HashMap<>();
+    private final Set<ResourceLocation> registeredTables;
     private final Map<ResourceLocation, String> conflicts = new HashMap<>();
 
     NeoForgeLootRuleDeclarations(MinecraftServer server) {
         this.server = server;
-        this.lootTables = Set.copyOf(server.reloadableRegistries().getKeys(Registries.LOOT_TABLE));
+        this.registeredTables = Set.copyOf(server.reloadableRegistries().getKeys(Registries.LOOT_TABLE));
         this.patches = RuleDataPacks.load(server.getResourceManager(), "loot_modifier_rules",
                 "target_modifier", true, Set.of(1, 2, 3, QUANTIFIED_SCHEMA), NeoForgeLootRuleDeclarations::parse,
                 conflicts::put);
     }
 
-    LootModifierRule complete(LootModifierRule compiled, IGlobalLootModifier modifier) {
+    LootModifierRule complete(LootModifierRule compiled, IGlobalLootModifier modifier, Set<ResourceLocation> analysisScope) {
         ResourceLocation id = compiled.id();
         Patch patch = patches.get(id);
         if (patch == null) {
@@ -124,15 +123,15 @@ final class NeoForgeLootRuleDeclarations {
                         .getMethod("apply", ObjectArrayList.class, LootContext.class).getDeclaringClass() == LootModifier.class) {
                     var diagnostics = new ArrayList<>(completed.diagnostics());
                     var declared = bindPaths(id, patch, encoded, diagnostics);
-                    completed = completeRegions(completed, declared, patch, ops, diagnostics);
+                    completed = completeRegions(completed, declared, patch, analysisScope, ops, diagnostics);
                 } else {
                     completed = diagnostic(completed, patch.file(), "execution branches require the original outer conditions");
                 }
             }
-            completed = bindInlineConditions(completed, patch, ops);
+            completed = bindInlineConditions(completed, patch, analysisScope, ops);
             var entries = patch.candidates();
             if (entries == null) return completed;
-            var bound = candidateBindings.computeIfAbsent(id, key -> readCandidates(patch.file(), entries, ops));
+            var bound = readCandidates(patch.file(), entries, analysisScope, ops);
             if (bound.isEmpty()) return completed;
             var candidates = new ArrayList<>(completed.candidates());
             candidates.addAll(bound);
@@ -186,11 +185,11 @@ final class NeoForgeLootRuleDeclarations {
                 "bytecode + declarative condition", rule.candidates(), rule.partition(), rule.diagnostics(), rule.declarations());
     }
 
-    private LootModifierRule bindInlineConditions(LootModifierRule rule, Patch patch, DynamicOps<JsonElement> ops) {
+    private LootModifierRule bindInlineConditions(LootModifierRule rule, Patch patch, Set<ResourceLocation> tables,
+                                                  DynamicOps<JsonElement> ops) {
         var paths = rule.paths();
         Map<Path, Path> originals = new IdentityHashMap<>();
         paths.forEach(path -> originals.put(path, path));
-        var tables = lootTables;
         for (var binding : patch.bindings()) {
             if (binding.conditionType() != null) continue;
             try {
@@ -332,8 +331,8 @@ final class NeoForgeLootRuleDeclarations {
     }
 
     private LootModifierRule completeRegions(LootModifierRule compiled, List<Declaration> declarations, Patch patch,
-                                             DynamicOps<JsonElement> ops, List<Diagnostic> diagnostics) {
-        var tables = lootTables;
+                                             Set<ResourceLocation> tables, DynamicOps<JsonElement> ops,
+                                             List<Diagnostic> diagnostics) {
         var result = new ArrayList<Path>();
         var retainedDeclarations = new ArrayList<DeclaredPath>();
         String pack = server.getResourceManager().getResource(patch.file()).orElseThrow().sourcePackId();
@@ -706,7 +705,7 @@ final class NeoForgeLootRuleDeclarations {
         if (branch.tables() instanceof PrefixTables(var prefix) && prefix.isEmpty()
                 || branch.tables() instanceof CodecTables) throw new IllegalArgumentException("A quantified branch requires an explicit loot table scope");
         if (branch.tables() instanceof ExplicitIds(var ids)
-                && !lootTables.containsAll(ids)) {
+                && !registeredTables.containsAll(ids)) {
             throw new IllegalArgumentException("Quantified branch references an unknown loot table");
         }
         double chance = fraction(raw.has("chance") ? raw.get("chance")
@@ -924,7 +923,8 @@ final class NeoForgeLootRuleDeclarations {
         return new EquipmentRequirement(provider, item, role);
     }
 
-    private List<Candidate> readCandidates(ResourceLocation file, JsonArray entries, DynamicOps<JsonElement> ops) {
+    private List<Candidate> readCandidates(ResourceLocation file, JsonArray entries,
+                                           Set<ResourceLocation> analysisScope, DynamicOps<JsonElement> ops) {
         var result = new ArrayList<Candidate>();
         Set<String> usedIds = new LinkedHashSet<>();
         for (int index = 0; index < entries.size(); index++) {
@@ -933,7 +933,8 @@ final class NeoForgeLootRuleDeclarations {
                 var entry = entries.get(index).getAsJsonObject();
                 name = string(entry, "id");
                 if (!KEY.matcher(name).matches() || !usedIds.add(name)) throw new IllegalArgumentException("Invalid or duplicate candidate ID");
-                result.add(bindCandidate(entry, lootTables, ops));
+                Candidate candidate = bindCandidate(entry, registeredTables, analysisScope, ops);
+                if (candidate != null) result.add(candidate);
             } catch (IllegalArgumentException | IllegalStateException failure) {
                 reportBinding(file, name, failure.getMessage());
             }
@@ -941,25 +942,31 @@ final class NeoForgeLootRuleDeclarations {
         return List.copyOf(result);
     }
 
-    private static Candidate bindCandidate(JsonObject entry, Set<ResourceLocation> liveTables, DynamicOps<JsonElement> ops) {
+    private static @Nullable Candidate bindCandidate(JsonObject entry, Set<ResourceLocation> registeredTables,
+                                                     Set<ResourceLocation> analysisScope, DynamicOps<JsonElement> ops) {
         if (!(entry.get("tables") instanceof JsonObject scope) || scope.size() != 1) {
             throw new IllegalArgumentException("Expected exactly one candidate table scope");
         }
         Set<ResourceLocation> tables = new LinkedHashSet<>();
+        boolean matchedRegistered;
         if (scope.has("ids")) {
             var ids = ids(entries(scope, "ids"));
             for (var id : ids) {
-                if (!liveTables.contains(id)) throw new IllegalArgumentException("Unknown loot table: " + id);
-                tables.add(id);
+                if (!registeredTables.contains(id)) throw new IllegalArgumentException("Unknown loot table: " + id);
+                if (analysisScope.contains(id)) tables.add(id);
             }
+            matchedRegistered = !ids.isEmpty();
         } else {
             String rawPrefix = string(scope, "prefix");
             if (!rawPrefix.contains(":")) throw new IllegalArgumentException("Loot table prefix requires a namespace");
             var prefix = resourceId(rawPrefix);
-            liveTables.stream().filter(id -> id.getNamespace().equals(prefix.getNamespace())
+            matchedRegistered = registeredTables.stream().anyMatch(id -> id.getNamespace().equals(prefix.getNamespace())
+                    && id.getPath().startsWith(prefix.getPath()));
+            analysisScope.stream().filter(id -> id.getNamespace().equals(prefix.getNamespace())
                     && id.getPath().startsWith(prefix.getPath())).forEach(tables::add);
         }
-        if (tables.isEmpty()) throw new IllegalArgumentException("The scope did not match any loot tables");
+        if (!matchedRegistered) throw new IllegalArgumentException("The scope did not match any loot tables");
+        if (tables.isEmpty()) return null;
 
         Set<ResourceLocation> items = new LinkedHashSet<>();
         for (var value : entries(entry, "items")) {

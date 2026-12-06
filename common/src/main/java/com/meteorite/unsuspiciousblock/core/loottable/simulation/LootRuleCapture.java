@@ -1,36 +1,100 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import net.minecraft.resources.ResourceLocation;
+
 import java.util.List;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 
-/** 同一资源代的有序规则与服务端线程的输入刷新入口。 */
+/** 同一资源代的有序规则与服务端线程的按需捕获、输入刷新入口。 */
 public final class LootRuleCapture {
-    private final List<LootModifierRule> rules;
-    private final UnaryOperator<LootRuleCapture> refresh;
-    private final BooleanSupplier changed;
+    /** 平台按需捕获实现，按追踪范围懒编译修改器并跟踪活跃输入。 */
+    public interface Provider {
+        /** 返回当前已激活的有序规则，不触发新的编译。 */
+        List<LootModifierRule> rules();
+
+        /** 确保给定表集合可能涉及的修改器完成编译，返回按原始加载顺序排列的最新激活规则。 */
+        Activation ensureScope(Set<ResourceLocation> tables);
+
+        /** 仅检查影响指定活跃表集合的已编译修改器是否存在输入变动。 */
+        boolean inputsChanged(Set<ResourceLocation> activeTables);
+
+        /** 仅重编命中指定活跃表集合且输入变动的修改器，无变动时返回原句柄。 */
+        LootRuleCapture refresh(LootRuleCapture previous, Set<ResourceLocation> activeTables);
+
+        /** 返回当前资源代的修改器发现、按需编译与跳过统计。 */
+        Stats stats();
+    }
+
+    /** 按需激活结果：最新有序规则列表及是否发生了新增或扩域编译。 */
+    public record Activation(List<LootModifierRule> rules, boolean changed) {
+        public Activation {
+            rules = List.copyOf(rules);
+        }
+    }
+
+    /** 规则捕获诊断统计。 */
+    public record Stats(int total, int compiled, int skipped) {}
+
+    private final Provider provider;
 
     public LootRuleCapture(List<LootModifierRule> rules) {
         this(rules, () -> false, UnaryOperator.identity());
     }
 
     public LootRuleCapture(List<LootModifierRule> rules, BooleanSupplier changed, UnaryOperator<LootRuleCapture> refresh) {
-        this.rules = List.copyOf(rules);
-        this.changed = changed;
-        this.refresh = refresh;
+        this.provider = new StaticProvider(List.copyOf(rules), changed, refresh);
+    }
+
+    public LootRuleCapture(Provider provider) {
+        this.provider = provider;
     }
 
     public List<LootModifierRule> rules() {
-        return rules;
+        return provider.rules();
     }
 
-    /** 仅在服务端线程调用。输入未变化时返回原捕获结果。 */
-    public LootRuleCapture refresh() {
-        return refresh.apply(this);
+    /** 仅在服务端线程调用：确保给定表集合涉及的修改器已完成编译。 */
+    public Activation ensureScope(Set<ResourceLocation> tables) {
+        return provider.ensureScope(tables);
     }
 
-    /** 在服务端线程检查已捕获的活跃值。 */
-    public boolean inputsChanged() {
-        return changed.getAsBoolean();
+    /** 仅在服务端线程调用：仅刷新影响指定活跃表集合且输入变动的修改器。 */
+    public LootRuleCapture refresh(Set<ResourceLocation> activeTables) {
+        return provider.refresh(this, activeTables);
+    }
+
+    /** 在服务端线程检查影响指定活跃表集合的已编译修改器输入。 */
+    public boolean inputsChanged(Set<ResourceLocation> activeTables) {
+        return provider.inputsChanged(activeTables);
+    }
+
+    /** 返回当前资源代的捕获统计。 */
+    public Stats stats() {
+        return provider.stats();
+    }
+
+    private record StaticProvider(List<LootModifierRule> rules, BooleanSupplier changed,
+                                  UnaryOperator<LootRuleCapture> refresh) implements Provider {
+        @Override
+        public Activation ensureScope(Set<ResourceLocation> tables) {
+            return new Activation(rules, false);
+        }
+
+        @Override
+        public boolean inputsChanged(Set<ResourceLocation> activeTables) {
+            return changed.getAsBoolean();
+        }
+
+        @Override
+        public LootRuleCapture refresh(LootRuleCapture previous, Set<ResourceLocation> activeTables) {
+            return refresh.apply(previous);
+        }
+
+        @Override
+        public Stats stats() {
+            return new Stats(rules.size(), rules.size(), 0);
+        }
     }
 }

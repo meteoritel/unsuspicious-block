@@ -221,7 +221,7 @@ final class LootModifierCompiler {
 
     /** 仅当完整入口已证明对列表无影响时返回 {@link Optional#empty()}。 */
     static Optional<LootModifierRule> compile(MinecraftServer server, ResourceLocation id, IGlobalLootModifier modifier,
-                                              LootModifierInputs inputs) {
+                                              LootModifierInputs inputs, @Nullable Set<ResourceLocation> tableScope) {
         List<LootItemCondition> conditions = List.of();
         try {
             boolean base = modifier.getClass().getMethod("apply", ObjectArrayList.class, LootContext.class)
@@ -230,7 +230,8 @@ final class LootModifierCompiler {
             String name = base ? "doApply" : "apply";
             Class<?> owner = implementation(modifier.getClass(), name);
             var entry = method(owner, name, ENTRY, false);
-            var compiler = new LootModifierCompiler(server, AnalysisMode.MODIFIER, inputs, modifier.getClass(), new Work());
+            var work = tableScope == null ? new Work() : new Work(new TableIds(tableScope));
+            var compiler = new LootModifierCompiler(server, AnalysisMode.MODIFIER, inputs, modifier.getClass(), work);
             compiler.enter(owner, entry,
                     new Object[]{modifier, new DropList(LIST, true), Symbol.CONTEXT});
             Analysis analysis = analyze(compiler);
@@ -2814,6 +2815,12 @@ final class LootModifierCompiler {
         private int worldWork = MAX_ANALYSIS_WORK;
         private long weightWork = MAX_WEIGHT_RANK_WORK;
         private @Nullable TableIds tableDomain;
+
+        private Work() {}
+
+        private Work(@Nullable TableIds tableDomain) {
+            this.tableDomain = tableDomain;
+        }
         private final Map<TextMatch, Map<String, Boolean>> tableMatches = new LinkedHashMap<>();
         private final Map<TableSplit, TablePartition> tablePartitions = new LinkedHashMap<>();
         private final Map<TextMatch, Set<ResourceLocation>> worldText = new LinkedHashMap<>();

@@ -55,53 +55,76 @@ import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** 同一资源代次的有序平台规则，目录来源和求值从同一份实例派生。 */
+/** 同一资源代次的有序平台规则，按追踪范围懒激活并保持只读快照供后台模拟读取。 */
 public final class LootRuleSet {
     private static final String NOTICE_TEXT = "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.";
     private static final int MAX_NOTICE_DEPTH = 12;
     private static final int MAX_NOTICE_WEIGHT = 4096;
     private static final int MAX_LABEL_LENGTH = 96;
     private final Map<String, Component> sourceLabels = new HashMap<>();
-    private final List<LootModifierRule> rules;
+    private final LootRuleCapture capture;
     private final DynamicOps<JsonElement> ops;
     private final LootConditionDescriptions descriptions;
     private final LootTableSourceSnapshot sources;
-    private final BitSet global = new BitSet();
-    private final BitSet childCalls = new BitSet();
-    private final Map<ResourceLocation, BitSet> exact = new HashMap<>();
-    private final Map<String, BitSet> prefixes = new HashMap<>();
-    private final Map<ResourceLocation, List<LootModifierRule>> relevant = new HashMap<>();
     private final Map<LootItemCondition, Optional<ResourceLocation>> tableConditions = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, Optional<Double>> configuration = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, ConditionSemantics> conditionSemantics = new IdentityHashMap<>();
+    private volatile Set<ResourceLocation> coveredTables = Set.of();
+    private volatile RuleIndex index;
 
-    public LootRuleSet(List<LootModifierRule> rules, HolderLookup.Provider registries, LootConditionDescriptions descriptions,
+    public LootRuleSet(LootRuleCapture capture, HolderLookup.Provider registries, LootConditionDescriptions descriptions,
                        LootTableSourceSnapshot sources) {
+        this.capture = capture;
         this.descriptions = descriptions;
         this.sources = sources;
-        this.rules = List.copyOf(rules);
         this.ops = RegistryOps.create(JsonOps.INSTANCE, registries);
-        for (int index = 0; index < this.rules.size(); index++) {
-            LootModifierRule rule = this.rules.get(index);
-            if (rule.paths().stream().noneMatch(path -> path.chance() > 0)) continue;
-            if (rule.paths().stream().anyMatch(path -> !path.draws().isEmpty())) this.childCalls.set(index);
-            Set<ResourceLocation> tables = restrictedTables(rule.conditions());
-            if (tables != null) {
-                for (ResourceLocation table : tables) {
-                    this.exact.computeIfAbsent(table, ignored -> new BitSet()).set(index);
-                }
-            } else if (!indexPathTargets(rule.paths(), index)) {
-                this.global.set(index);
-            }
+        this.index = buildIndex(capture.rules());
+    }
+
+    /** 仅在服务端主线程调用：确保目标表集合对应的修改器已按需捕获并建立索引。 */
+    public void ensureScope(Set<ResourceLocation> tables) {
+        if (tables.isEmpty() || coveredTables.containsAll(tables)) return;
+        LootRuleCapture.Activation activation = capture.ensureScope(tables);
+        Set<ResourceLocation> nextCovered = new HashSet<>(coveredTables);
+        nextCovered.addAll(tables);
+        coveredTables = Set.copyOf(nextCovered);
+        if (activation.changed()) {
+            index = buildIndex(activation.rules());
         }
     }
 
-    /** 按加载顺序返回仍可能改变当前根表的规则。仅在服务端线程读取。 */
+    private RuleIndex buildIndex(List<LootModifierRule> rules) {
+        List<LootModifierRule> frozen = List.copyOf(rules);
+        BitSet global = new BitSet();
+        BitSet childCalls = new BitSet();
+        Map<ResourceLocation, BitSet> exact = new HashMap<>();
+        Map<String, BitSet> prefixes = new HashMap<>();
+        for (int idx = 0; idx < frozen.size(); idx++) {
+            LootModifierRule rule = frozen.get(idx);
+            if (rule.paths().stream().noneMatch(path -> path.chance() > 0)) continue;
+            if (rule.paths().stream().anyMatch(path -> !path.draws().isEmpty())) childCalls.set(idx);
+            Set<ResourceLocation> tables = restrictedTables(rule.conditions());
+            if (tables != null) {
+                for (ResourceLocation table : tables) {
+                    exact.computeIfAbsent(table, ignored -> new BitSet()).set(idx);
+                }
+            } else if (!indexPathTargets(rule.paths(), idx, exact, prefixes)) {
+                global.set(idx);
+            }
+        }
+        return new RuleIndex(frozen, global, childCalls, Map.copyOf(exact), Map.copyOf(prefixes));
+    }
+
+    /** 按加载顺序返回仍可能改变当前根表的规则。后台模拟读取已覆盖表的只读快照。 */
     public List<LootModifierRule> forTable(ResourceLocation table) {
-        return relevant.computeIfAbsent(table, id -> candidates(id).stream().mapToObj(rules::get)
+        if (!coveredTables.contains(table)) ensureScope(Set.of(table));
+        RuleIndex snapshot = this.index;
+        return snapshot.relevant.computeIfAbsent(table, id -> candidates(snapshot, id).stream()
+                .mapToObj(snapshot.rules::get)
                 .filter(rule -> applies(rule, id)).toList());
     }
 
@@ -171,17 +194,18 @@ public final class LootRuleSet {
         return LootInvocationPlan.FreshContext.UNBOUND;
     }
 
-    private BitSet candidates(ResourceLocation table) {
-        var result = (BitSet) global.clone();
-        BitSet indexed = exact.get(table);
+    private static BitSet candidates(RuleIndex snapshot, ResourceLocation table) {
+        var result = (BitSet) snapshot.global.clone();
+        BitSet indexed = snapshot.exact.get(table);
         if (indexed != null) result.or(indexed);
-        prefixes.forEach((prefix, entries) -> {
+        snapshot.prefixes.forEach((prefix, entries) -> {
             if (table.getPath().startsWith(prefix)) result.or(entries);
         });
         return result;
     }
 
-    private boolean indexPathTargets(List<LootModifierRule.Path> paths, int index) {
+    private boolean indexPathTargets(List<LootModifierRule.Path> paths, int index,
+                                     Map<ResourceLocation, BitSet> exact, Map<String, BitSet> prefixes) {
         List<TableTarget> targets = new ArrayList<>();
         for (var path : paths) {
             if (path.chance() == 0) continue;
@@ -201,8 +225,8 @@ public final class LootRuleSet {
         }
         for (var target : targets) {
             switch (target) {
-                case TableIds ids -> ids.ids().forEach(id -> this.exact.computeIfAbsent(id, ignored -> new BitSet()).set(index));
-                case TablePrefix prefix -> this.prefixes.computeIfAbsent(prefix.prefix(), ignored -> new BitSet()).set(index);
+                case TableIds ids -> ids.ids().forEach(id -> exact.computeIfAbsent(id, ignored -> new BitSet()).set(index));
+                case TablePrefix prefix -> prefixes.computeIfAbsent(prefix.prefix(), ignored -> new BitSet()).set(index);
             }
         }
         return true;
@@ -536,32 +560,51 @@ public final class LootRuleSet {
                 .withSemantics(new ConditionSemantics.Unknown(ModifierNotice.DECLARATION_METADATA));
     }
 
-    /** 由每个实际调用位点产生具名子表边。 */
+    /** 按需计算并缓存单张表的具名子表调用边。 */
+    public List<InjectionEdge> edgesFor(ResourceLocation table) {
+        if (!coveredTables.contains(table)) ensureScope(Set.of(table));
+        RuleIndex snapshot = this.index;
+        if (snapshot.childCalls.isEmpty()) return List.of();
+        return snapshot.edges.computeIfAbsent(table, id -> computeEdges(snapshot, id));
+    }
+
+    /** 由给定表集合中的实际调用位点产生具名子表边。 */
+    @SuppressWarnings("unused") // 战利品注入探针通过 AutoJS 调用。
     public List<InjectionEdge> edges(Set<ResourceLocation> tables) {
-        if (this.childCalls.isEmpty()) return List.of();
+        if (tables.isEmpty()) return List.of();
+        ensureScope(tables);
+        RuleIndex snapshot = this.index;
+        if (snapshot.childCalls.isEmpty()) return List.of();
         List<InjectionEdge> result = new ArrayList<>();
         for (ResourceLocation table : tables) {
-            BitSet tableCalls = candidates(table);
-            tableCalls.and(this.childCalls);
-            for (int index = tableCalls.nextSetBit(0); index >= 0; index = tableCalls.nextSetBit(index + 1)) {
-                LootModifierRule rule = rules.get(index);
-                if (!applies(rule, table)) continue;
-                var paths = matchingPaths(rule, table);
-                for (int pathIndex = 0; pathIndex < paths.size(); pathIndex++) {
-                    var path = paths.get(pathIndex);
-                    if (path.draws().isEmpty()) continue;
-                    var conditions = new ArrayList<>(describe(table, rule, path));
-                    if (path.chance() < 1 && path.trigger() == LootModifierRule.Trigger.INDEPENDENT) {
-                        conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
-                                LootItemRandomChanceCondition.randomChance((float) path.chance()).build()), ops, descriptions));
-                    }
-                    for (int draw = 0; draw < path.draws().size(); draw++) {
-                        result.add(new InjectionEdge(call(table, rule.id(), pathIndex, path, draw), rule.id(), mode(path), conditions));
-                    }
+            result.addAll(snapshot.edges.computeIfAbsent(table, id -> computeEdges(snapshot, id)));
+        }
+        return List.copyOf(result);
+    }
+
+    private List<InjectionEdge> computeEdges(RuleIndex snapshot, ResourceLocation table) {
+        BitSet tableCalls = candidates(snapshot, table);
+        tableCalls.and(snapshot.childCalls);
+        if (tableCalls.isEmpty()) return List.of();
+        List<InjectionEdge> result = new ArrayList<>();
+        for (int idx = tableCalls.nextSetBit(0); idx >= 0; idx = tableCalls.nextSetBit(idx + 1)) {
+            LootModifierRule rule = snapshot.rules.get(idx);
+            if (!applies(rule, table)) continue;
+            var paths = matchingPaths(rule, table);
+            for (int pathIndex = 0; pathIndex < paths.size(); pathIndex++) {
+                var path = paths.get(pathIndex);
+                if (path.draws().isEmpty()) continue;
+                var conditions = new ArrayList<>(describe(table, rule, path));
+                if (path.chance() < 1 && path.trigger() == LootModifierRule.Trigger.INDEPENDENT) {
+                    conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
+                            LootItemRandomChanceCondition.randomChance((float) path.chance()).build()), ops, descriptions));
+                }
+                for (int draw = 0; draw < path.draws().size(); draw++) {
+                    result.add(new InjectionEdge(call(table, rule.id(), pathIndex, path, draw), rule.id(), mode(path), conditions));
                 }
             }
         }
-        return List.copyOf(result);
+        return result.isEmpty() ? List.of() : List.copyOf(result);
     }
 
     private List<LootConditionInfo> describe(ResourceLocation table, LootModifierRule rule, LootModifierRule.Path path) {
@@ -686,4 +729,23 @@ public final class LootRuleSet {
     }
 
     private enum Truth { TRUE, FALSE, UNKNOWN }
+
+    private static final class RuleIndex {
+        private final List<LootModifierRule> rules;
+        private final BitSet global;
+        private final BitSet childCalls;
+        private final Map<ResourceLocation, BitSet> exact;
+        private final Map<String, BitSet> prefixes;
+        private final Map<ResourceLocation, List<LootModifierRule>> relevant = new ConcurrentHashMap<>();
+        private final Map<ResourceLocation, List<InjectionEdge>> edges = new ConcurrentHashMap<>();
+
+        private RuleIndex(List<LootModifierRule> rules, BitSet global, BitSet childCalls,
+                          Map<ResourceLocation, BitSet> exact, Map<String, BitSet> prefixes) {
+            this.rules = rules;
+            this.global = global;
+            this.childCalls = childCalls;
+            this.exact = exact;
+            this.prefixes = prefixes;
+        }
+    }
 }
