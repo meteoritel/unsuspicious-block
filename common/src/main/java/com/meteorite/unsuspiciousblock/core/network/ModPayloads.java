@@ -34,6 +34,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.ScenarioRequestR
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncReaderScanResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootTableManagementPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootManagementDataPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.NotifyTableCompletionRewardPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload;
@@ -56,7 +57,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  * 公共网络声明：维护通道类型、codec 与 C2S 服务端处理函数。
  */
 public final class ModPayloads {
-    public static final String PROTOCOL_VERSION = "4.43";
+    public static final String PROTOCOL_VERSION = "4.44";
 
     private ModPayloads() {
     }
@@ -148,6 +149,8 @@ public final class ModPayloads {
             new S2C<>(SyncSimulationAssistPayload.TYPE, SyncSimulationAssistPayload.STREAM_CODEC);
     public static final S2C<PanningStatePayload> PANNING_STATE =
             new S2C<>(PanningStatePayload.TYPE, PanningStatePayload.STREAM_CODEC);
+    public static final S2C<SyncUntrackedCatalogNoticePayload> SYNC_UNTRACKED_CATALOG_NOTICE =
+            new S2C<>(SyncUntrackedCatalogNoticePayload.TYPE, SyncUntrackedCatalogNoticePayload.STREAM_CODEC);
 
     public static final List<S2C<?>> S2C_PAYLOADS = List.of(
             SYNC_CATALOG_HASH,
@@ -164,7 +167,8 @@ public final class ModPayloads {
             SYNC_SCENARIO_RESULT,
             SCENARIO_REQUEST_REJECTED,
             SYNC_SIMULATION_ASSIST,
-            PANNING_STATE
+            PANNING_STATE,
+            SYNC_UNTRACKED_CATALOG_NOTICE
     );
 
     static {

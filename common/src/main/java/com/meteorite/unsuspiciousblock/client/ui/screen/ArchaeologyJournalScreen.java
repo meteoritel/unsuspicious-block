@@ -47,6 +47,8 @@ import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalUiPreferencesStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.LogGrouper;
+import com.meteorite.unsuspiciousblock.client.ui.support.UntrackedCatalogNoticeClientState;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
@@ -101,6 +103,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
     }
 
     private static final int WELCOME_LINK_BUTTON_SIZE = 20;
+    // tooltip 逐条列出的表数量上限，超出部分折叠为「另有 N 张」。
+    private static final int UNTRACKED_NOTICE_TOOLTIP_TABLES = 8;
     private static final int WELCOME_LINK_BUTTON_GAP = 4;
 
     private final JournalViewModel viewModel;
@@ -112,6 +116,10 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private boolean arrangedCatalogHome;
     private RightPageContainer rightPage;
     private final UiControl invocationControl = new UiControl();
+    // 未收录提示行的只读热点：只提供 tooltip，点击不触发任何写入。
+    private final UiControl catalogNoticeControl = new UiControl();
+    private final UiControl logNoticeControl = new UiControl();
+    private int catalogNoticeScrollTicks;
     /**
      * 模态浮层：打开期间接管全部输入，是本页面唯一的浮层来源。
      */
@@ -549,6 +557,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
             this.catalogPanel.render(guiGraphics, this.font, this.viewModel.selectedIndex(), pointer);
         }
 
+        renderUntrackedCatalogNotice(guiGraphics, pointer);
+
         if (this.viewModel.totalTableCount() > 0) {
             renderCatalogProgress(guiGraphics, pointer);
         }
@@ -567,6 +577,17 @@ public class ArchaeologyJournalScreen extends UiScreen {
         } else {
             this.emptyCatalogScrollTicks = 0;
         }
+    }
+
+    // 提示行落在目录列表与解锁进度条之间的预留带内，列表视口已按该高度收缩。
+    private void renderUntrackedCatalogNotice(GuiGraphics graphics, UiPointer pointer) {
+        UiRect bounds = this.catalogPanel == null ? null : this.catalogPanel.noticeBounds();
+        if (bounds == null) return;
+        boolean hovered = isTextHovered(pointer, bounds.x(), bounds.y(), bounds.width());
+        this.catalogNoticeScrollTicks = hovered ? this.catalogNoticeScrollTicks + 1 : 0;
+        EllipsisText.draw(graphics, this.font, UntrackedCatalogNoticeClientState.line().getString(),
+                bounds.x(), bounds.y(), bounds.width(), UiTextScheme.PARCHMENT.label(),
+                hovered, this.catalogNoticeScrollTicks, false);
     }
 
     private void renderCatalogProgress(GuiGraphics graphics, UiPointer pointer) {
@@ -876,6 +897,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
         createExternalLinkButtons();
 
+        registerWidget(this.catalogNoticeControl);
+        registerWidget(this.logNoticeControl);
+
         // 日志列表页备注图标点击回调：直接打开备注编辑界面，无需进入详情页
         this.rightPage.getLogPanel().setNoteClickHandler(this::openNoteEditorForEntry);
 
@@ -1156,7 +1180,39 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 isLogDetailMode && canEdit);
         applyButtonState(this.rightPage.getLogDetailPanel().getDeleteButton(), isLogDetailMode,
                 isLogDetailMode && canEdit);
+        syncUntrackedNotice();
         content.syncMembers();
+    }
+
+    /**
+     * 同步未收录提示行：预留列表高度、摆放热点并刷新只读 tooltip。
+     *
+     * <p>诊断清单随目录公告变化，目录页与日志页必须在同一轮布局里同步收缩，
+     * 否则提示行会压住末行或让日志分页错位。</p>
+     */
+    private void syncUntrackedNotice() {
+        boolean present = !UntrackedCatalogNoticeClientState.isEmpty();
+        int reserved = present ? JournalLayout.UNTRACKED_NOTICE_LINE_HEIGHT : 0;
+        if (this.catalogPanel != null) this.catalogPanel.setNoticeReserved(reserved);
+        if (this.rightPage != null) this.rightPage.getLogPanel().setNoticeReserved(reserved);
+        syncNoticeControl(this.catalogNoticeControl, present,
+                this.catalogPanel == null ? null : this.catalogPanel.noticeBounds());
+        syncNoticeControl(this.logNoticeControl, present && isLogListMode(),
+                this.rightPage == null ? null : this.rightPage.getLogPanel().noticeBounds());
+    }
+
+    private static void syncNoticeControl(UiControl control, boolean present, @Nullable UiRect bounds) {
+        if (!present || bounds == null) {
+            control.setVisible(false);
+            control.setEnabled(false);
+            return;
+        }
+        control.setBounds(bounds.x(), bounds.y(), bounds.width(), bounds.height());
+        JournalControls.configureHotspot(control, UntrackedCatalogNoticeClientState.line(),
+                UntrackedCatalogNoticeClientState.tooltipLines(UNTRACKED_NOTICE_TOOLTIP_TABLES), () -> {
+                });
+        control.setVisible(true);
+        control.setEnabled(true);
     }
 
     private static void applyButtonState(@Nullable UiControl btn, boolean visible, boolean active) {

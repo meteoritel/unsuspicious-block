@@ -1725,5 +1725,10 @@
   "screen.unsuspiciousblock.archaeology_journal.lightbox.filter_all": "全部 (%s)",
   "screen.unsuspiciousblock.archaeology_journal.lightbox.list_dimensions": "维度 (%s)",
   "screen.unsuspiciousblock.archaeology_journal.lightbox.list_biomes": "群系 (%s)",
-  "screen.unsuspiciousblock.archaeology_journal.lightbox.list_structures": "结构 (%s)"
+  "screen.unsuspiciousblock.archaeology_journal.lightbox.list_structures": "结构 (%s)",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.line": "%d 张表命中收录规则但未进入当前目录",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_title": "未进入当前目录的表：%d 张",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_more": "另有 %d 张",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_command": "诊断详情：/usb journal catalog status",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_management": "收录规则见战利品表管理页"
 }

@@ -1725,5 +1725,10 @@
   "screen.unsuspiciousblock.archaeology_journal.lightbox.filter_all": "All (%s)",
   "screen.unsuspiciousblock.archaeology_journal.lightbox.list_dimensions": "Dimensions (%s)",
   "screen.unsuspiciousblock.archaeology_journal.lightbox.list_biomes": "Biomes (%s)",
-  "screen.unsuspiciousblock.archaeology_journal.lightbox.list_structures": "Structures (%s)"
+  "screen.unsuspiciousblock.archaeology_journal.lightbox.list_structures": "Structures (%s)",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.line": "%d tables match the tracking rules but are not in the current catalog",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_title": "Tables not in the current catalog: %d",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_more": "and %d more",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_command": "Diagnostics: /usb journal catalog status",
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_management": "Tracking rules: loot table management page"
 }

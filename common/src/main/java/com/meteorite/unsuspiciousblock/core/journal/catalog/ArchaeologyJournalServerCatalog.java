@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite.Kind;
@@ -32,6 +33,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload.CacheOutcome;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload.Entry;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload.Reason;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -60,6 +64,8 @@ import java.util.stream.Stream;
 public final class ArchaeologyJournalServerCatalog {
     // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
     private static final int CONFIGURATION_POLL_TICKS = 100;
+    // 逐条下发的上限；超出部分只保留总数，提示行不随表数量无限膨胀。
+    private static final int UNTRACKED_NOTICE_LIMIT = 64;
 
     private static volatile Applied applied;
     private static long generationCounter;
@@ -241,6 +247,32 @@ public final class ArchaeologyJournalServerCatalog {
     public static @Nullable Snapshot appliedConfiguration() {
         Applied current = applied;
         return current == null ? null : current.config();
+    }
+
+    /**
+     * 命中收录规则却没有进入当前已发布目录的表清单。
+     *
+     * <p>判定只读取已生效的收录规则与已发布目录，不参与收录判定本身，
+     * 也不改动任何配置；成因分类仅用装载期能直接读到的数据，
+     * 其余情况一律归为未产出投影，客户端只做只读提示。</p>
+     */
+    public static SyncUntrackedCatalogNoticePayload untrackedNotice() {
+        Applied current = applied;
+        if (current == null) return new SyncUntrackedCatalogNoticePayload(0L, 0, List.of());
+        var rules = current.config().rules();
+        CatalogGeneration catalog = current.catalog();
+        var compileFailures = catalog.session().compileFailures();
+        List<Entry> untracked = new ArrayList<>();
+        for (ResourceLocation tableId : catalog.session().referenceGraph().nodes()) {
+            if (!rules.explain(tableId).match().isRootCandidate() || catalog.isTracked(tableId)) continue;
+            Reason reason = !LootDebugMode.allows(tableId) ? Reason.DEBUG_FILTER
+                    : compileFailures.containsKey(tableId) ? Reason.COMPILE_FAILED
+                    : Reason.PROJECTION_MISSING;
+            untracked.add(new Entry(tableId, reason));
+        }
+        untracked.sort(Comparator.comparing(entry -> entry.tableId().toString()));
+        return new SyncUntrackedCatalogNoticePayload(catalog.generation(), untracked.size(),
+                List.copyOf(untracked.subList(0, Math.min(untracked.size(), UNTRACKED_NOTICE_LIMIT))));
     }
 
     public static LootSignaturePolicy signatureExclusions() {

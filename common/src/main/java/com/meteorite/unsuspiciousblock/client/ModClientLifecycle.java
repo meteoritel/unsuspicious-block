@@ -17,6 +17,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClien
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.UntrackedCatalogNoticeClientState;
 import com.meteorite.unsuspiciousblock.client.ui.toast.JournalUnlockToast;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.item.SuspiciousReaderItem;
@@ -53,6 +54,7 @@ public final class ModClientLifecycle {
         JournalClientConnection.registerConnectionReset(PanningSoundController::reset);
         JournalClientConnection.registerConnectionReset(ClientPanningState::reset);
         JournalClientConnection.registerConnectionReset(EnchantmentRevealClientState::reset);
+        JournalClientConnection.registerConnectionReset(UntrackedCatalogNoticeClientState::reset);
         ClientTooltipBridge.install(new ClientTooltipHooks());
         ClientLootTableLanguageStore.initialize();
         PanningVisuals.register();

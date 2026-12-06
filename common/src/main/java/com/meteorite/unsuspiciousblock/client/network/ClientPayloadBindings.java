@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.client.state.ReaderScanHudState;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.UntrackedCatalogNoticeClientState;
 import com.meteorite.unsuspiciousblock.core.network.ModPayloads;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
@@ -35,7 +36,8 @@ public final class ClientPayloadBindings {
             bind(ModPayloads.SYNC_SCENARIO_RESULT, payload -> JournalClientConnection.scenario().receive(payload)),
             bind(ModPayloads.SCENARIO_REQUEST_REJECTED, payload -> JournalClientConnection.scenario().receiveRejection(payload)),
             bind(ModPayloads.SYNC_SIMULATION_ASSIST, payload -> JournalClientConnection.scenario().receiveAssist(payload)),
-            bind(ModPayloads.PANNING_STATE, ClientPanningState::receive)
+            bind(ModPayloads.PANNING_STATE, ClientPanningState::receive),
+            bind(ModPayloads.SYNC_UNTRACKED_CATALOG_NOTICE, UntrackedCatalogNoticeClientState::receive)
     );
 
     static {

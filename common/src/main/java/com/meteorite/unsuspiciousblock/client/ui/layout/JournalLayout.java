@@ -36,6 +36,8 @@ public final class JournalLayout {
     public static final int CATALOG_X_OFFSET = 4;
     public static final int CATALOG_TEXTURE_WIDTH = 152;
     public static final int CATALOG_TEXTURE_HEIGHT = 76;
+    // 目录页与日志页共用的未收录提示行高度：容纳一行字体并留出 2px 下沿。
+    public static final int UNTRACKED_NOTICE_LINE_HEIGHT = 11;
 
     // —— 右侧网格 ——
     public static final int GRID_CELLS_PER_ROW = 2;

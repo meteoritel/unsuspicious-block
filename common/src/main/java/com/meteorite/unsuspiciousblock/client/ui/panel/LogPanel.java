@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
+import com.meteorite.unsuspiciousblock.client.ui.support.UntrackedCatalogNoticeClientState;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.support.LogGrouper;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
@@ -50,6 +51,8 @@ import java.util.function.Consumer;
 public final class LogPanel implements PagePanel, UiInputContainer {
     private final UiControlGroup controls = new UiControlGroup();
     private boolean controlsDirty = true;
+    private int noticeReserved;
+    private int noticeScrollTicks;
     private boolean noteEditingAvailable;
     private Consumer<ExcavationLogEntry> onOpenEntry = entry -> {
     };
@@ -190,7 +193,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
         if (this.displayRows.isEmpty()) {
             return ranges;
         }
-        int availableHeight = JournalLayout.LOG_LIST_BOTTOM - JournalLayout.LOG_LIST_TOP;
+        int availableHeight = availableListHeight();
         int start = 0;
         int usedHeight = 0;
         for (int i = 0; i < this.displayRows.size(); i++) {
@@ -252,6 +255,38 @@ public final class LogPanel implements PagePanel, UiInputContainer {
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
         controlsDirty = true;
+    }
+
+    /**
+     * 为列表底部的只读提示行预留高度，分页与绘制都随之收缩。
+     *
+     * <p>提示行位于列表与页码指示器之间；不预留就会与末行重叠，
+     * 也会让分页按旧高度切分。高度不变时跳过重算。</p>
+     */
+    public void setNoticeReserved(int height) {
+        int reserved = Math.max(0, height);
+        if (this.noticeReserved == reserved) return;
+        this.noticeReserved = reserved;
+        this.pageRanges = buildPageRanges();
+        this.pagination.pageCount();
+        controlsDirty = true;
+    }
+
+    /**
+     * 提示行占位矩形；未预留时返回 {@code null}。
+     */
+    public @Nullable UiRect noticeBounds() {
+        if (this.noticeReserved <= 0) return null;
+        return new UiRect(layout.rightPageX() + 8, noticeListTop() + availableListHeight(),
+                JournalLayout.LOG_ENTRY_TEXTURE_WIDTH, this.noticeReserved);
+    }
+
+    private int noticeListTop() {
+        return layout.rightPageY() + JournalLayout.LOG_LIST_TOP;
+    }
+
+    private int availableListHeight() {
+        return JournalLayout.LOG_LIST_BOTTOM - JournalLayout.LOG_LIST_TOP - this.noticeReserved;
     }
 
     public LogPanel(JournalBookBackground.BookLayout layout) {
@@ -428,7 +463,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
     public void render(GuiGraphics guiGraphics, Font font, UiPointer pointer) {
         this.metrics.beginFrame(font);
         int leftX = this.layout.rightPageX() + 8;
-        int listStartY = this.layout.rightPageY() + JournalLayout.LOG_LIST_TOP;
+        int listStartY = noticeListTop();
         // 重置按钮悬停缓存（在 renderEntry 中重新填充）
         if (loadStatus != JournalMirror.Status.READY || this.displayRows.isEmpty()) {
             guiGraphics.drawString(font,
@@ -438,11 +473,12 @@ public final class LogPanel implements PagePanel, UiInputContainer {
                         case READY -> "screen.unsuspiciousblock.archaeology_journal.log_empty";
                     }),
                     leftX, listStartY, MUTED_COLOR, false);
+            renderUntrackedNotice(guiGraphics, font, pointer);
             return;
         }
 
         // 计算当前页可见的 displayRows（混合高度）
-        int availableHeight = JournalLayout.LOG_LIST_BOTTOM - JournalLayout.LOG_LIST_TOP;
+        int availableHeight = availableListHeight();
         IntRange visible = computeVisibleRows(this.pagination.getPage());
 
         // 渲染当前页的行
@@ -459,6 +495,19 @@ public final class LogPanel implements PagePanel, UiInputContainer {
             }
             yOffset += row.height();
         }
+
+        renderUntrackedNotice(guiGraphics, font, pointer);
+    }
+
+    // 提示行只陈述现状，tooltip 由宿主注册的热点控件提供。
+    private void renderUntrackedNotice(GuiGraphics guiGraphics, Font font, UiPointer pointer) {
+        UiRect bounds = noticeBounds();
+        if (bounds == null) return;
+        boolean hovered = pointer.allowed() && pointer.x() >= bounds.x() && pointer.x() < bounds.right()
+                && pointer.y() >= bounds.y() && pointer.y() < bounds.y() + font.lineHeight + 1;
+        this.noticeScrollTicks = hovered ? this.noticeScrollTicks + 1 : 0;
+        EllipsisText.draw(guiGraphics, font, UntrackedCatalogNoticeClientState.line().getString(),
+                bounds.x(), bounds.y(), bounds.width(), MUTED_COLOR, hovered, this.noticeScrollTicks, false);
     }
 
     // 渲染组头行

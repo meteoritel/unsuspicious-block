@@ -27,6 +27,7 @@ public final class JournalCatalogHandler {
     private static void announce(ServerPlayer player, CatalogReadSnapshot snapshot) {
         if (Services.NETWORK.supportsJournal(player)) {
             Services.NETWORK.sendToPlayer(player, new SyncCatalogHashPayload(snapshot.identity()));
+            Services.NETWORK.sendToPlayer(player, ArchaeologyJournalServerCatalog.untrackedNotice());
         }
     }
 

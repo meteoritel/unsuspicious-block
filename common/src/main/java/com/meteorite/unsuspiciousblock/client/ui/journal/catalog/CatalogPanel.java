@@ -183,6 +183,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     private Language cachedLanguage;
     private Mode mode = Mode.CATEGORIES;
     private @Nullable ResourceLocation directoryCategory;
+    private int noticeReserved;
 
     public CatalogPanel(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
@@ -194,6 +195,28 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
         syncViewport();
+    }
+
+    /**
+     * 为列表底部的只读提示行预留高度，列表视口随之收缩。
+     *
+     * <p>提示行画在列表与解锁进度条之间，不预留就会压住末行；高度不变时跳过重算，
+     * 允许宿主每轮布局都调用。</p>
+     */
+    public void setNoticeReserved(int height) {
+        int reserved = Math.max(0, height);
+        if (this.noticeReserved == reserved) return;
+        this.noticeReserved = reserved;
+        syncViewport();
+        syncContentHeight();
+    }
+
+    /**
+     * 提示行占位矩形；未预留时返回 {@code null}。
+     */
+    public @Nullable UiRect noticeBounds() {
+        if (this.noticeReserved <= 0) return null;
+        return new UiRect(buttonX(), listTop() + listHeight(), buttonWidth(), this.noticeReserved);
     }
 
     /**
@@ -519,7 +542,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     }
 
     private int listBottom() {
-        return this.layout.leftPageY() + JournalLayout.CATALOG_LIST_BOTTOM;
+        return this.layout.leftPageY() + JournalLayout.CATALOG_LIST_BOTTOM - this.noticeReserved;
     }
 
     /** 视口高度取当前模式行步长的整数倍，保证滚动停靠位置为整行。 */
