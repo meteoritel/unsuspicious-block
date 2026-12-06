@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -129,7 +130,7 @@ public final class RightPageContainer implements UiInputContainer {
                         - JournalLayout.PAGE_BUTTON_WIDTH, pageButtonY, false, () -> changePage(-1)),
                 JournalControls.page(pageCenterX + JournalLayout.PAGE_BUTTON_CENTER_GAP,
                         pageButtonY, true, () -> changePage(1)));
-        this.detailPanel = new DetailOverlayPanel(layout);
+        this.detailPanel = new DetailOverlayPanel(layout, this::locateGridItem);
         this.logPanel = new LogPanel(layout);
         this.logDetailPanel = new LogDetailPanel(layout);
 
@@ -459,6 +460,11 @@ public final class RightPageContainer implements UiInputContainer {
         if (gridPanel.locateTarget(kind, target)) setActiveTab(Tab.ARCHAEOLOGY);
     }
 
+    /** 打开考古网格，并在对应签名仍可展示时定位。 */
+    public void locateGridItem(LootResultSignature signature) {
+        locateGridTarget("item", signature.toStoredKey());
+        setActiveTab(Tab.ARCHAEOLOGY);
+    }
 
     public boolean isShowingLogDetail() {
         return logMode == LogMode.DETAIL && logPanel.hasLoadedHistory();

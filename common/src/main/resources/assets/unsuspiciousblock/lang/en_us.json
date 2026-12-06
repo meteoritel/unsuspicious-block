@@ -1754,5 +1754,6 @@
   "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_title": "Tables not in the current catalog: %d",
   "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_more": "and %d more",
   "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_command": "Diagnostics: /usb journal catalog status",
-  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_management": "Tracking rules: loot table management page"
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_management": "Tracking rules: loot table management page",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.open_record": "Click to open excavation log"
 }

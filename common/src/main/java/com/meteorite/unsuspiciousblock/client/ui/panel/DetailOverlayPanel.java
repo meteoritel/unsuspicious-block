@@ -5,6 +5,8 @@ import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 
+import com.meteorite.meteosuikit.api.input.UiInputContext;
+import com.meteorite.meteosuikit.api.input.UiInteractionSession;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.layout.UiRowMetrics;
@@ -23,14 +25,17 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * 考古信息面板 —— 玩家个人进度：进度条 + 已发现物品列表 + 模组来源
  */
-public final class DetailOverlayPanel implements PagePanel {
+public final class DetailOverlayPanel implements PagePanel, UiInteractionSession.Target {
     private static final int BAR_HEIGHT = 12;
     // 与语义色表 BODY 同值，直接引用以消除重复字面量（值未变）
     private static final int LABEL_COLOR = UiTextScheme.PARCHMENT.body();
@@ -40,8 +45,11 @@ public final class DetailOverlayPanel implements PagePanel {
     private static final int FOOTER_HEIGHT = 32;
     private static final int MOD_SOURCE_TOP_OFFSET = 42;
 
+    private final Consumer<LootResultSignature> locateItem;
     private JournalBookBackground.BookLayout layout;
     private final UiPaginationState pagination = new UiPaginationState(this::computePageCount);
+    private @Nullable ResourceLocation tableId;
+    private @Nullable ItemTarget pressed;
     private int parsedCount;
     private int totalCount;
     private boolean candidatesComplete = true;
@@ -53,12 +61,16 @@ public final class DetailOverlayPanel implements PagePanel {
     // 已测宽度缓存（P-10）：与 setData 同一失效事件（外加语言/字体实例变化）
     private final PanelTextMetrics metrics = new PanelTextMetrics();
 
+    private record ItemTarget(ResourceLocation tableId, LootResultSignature signature) {}
+
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
     }
 
-    public DetailOverlayPanel(JournalBookBackground.BookLayout layout) {
+    /** 物品签名由介绍页解析，网格跳转交给右页容器。 */
+    public DetailOverlayPanel(JournalBookBackground.BookLayout layout, Consumer<LootResultSignature> locateItem) {
         this.layout = layout;
+        this.locateItem = locateItem;
         this.parsedCount = 0;
         this.totalCount = 0;
         this.modSource = "";
@@ -66,6 +78,7 @@ public final class DetailOverlayPanel implements PagePanel {
 
     public void setData(ResourceLocation tableId, int parsedCount, int totalCount, boolean candidatesComplete,
                         List<IntroItem> allItems) {
+        this.tableId = tableId;
         this.parsedCount = parsedCount;
         this.totalCount = totalCount;
         this.candidatesComplete = candidatesComplete;
@@ -157,6 +170,7 @@ public final class DetailOverlayPanel implements PagePanel {
             this.emptyStateScrollTicks = 0;
             int maxVisibleItems = maxVisibleItems(y);
             int page = this.pagination.getPage();
+            UiPointer rowPointer = pointer.forTarget(this);
             int from = page * maxVisibleItems;
             int to = Math.min(this.unlockedItems.size(), from + maxVisibleItems);
             int showCount = Math.max(0, to - from);
@@ -173,6 +187,10 @@ public final class DetailOverlayPanel implements PagePanel {
 
                 // 图标
                 ItemStack stack = item.stack();
+                UiRect row = itemRowBounds(rowY);
+                if (!stack.isEmpty() && rowPointer.contains(row)) {
+                    guiGraphics.fill(row.x(), row.y(), row.right(), row.bottom(), JournalPalette.CARD_SUBTLE_HOVER);
+                }
                 UiRenderLayers.item(guiGraphics, new UiRect(leftX + 2, rowY - 1, 16, 16), local -> {
                     local.renderItem(stack, leftX + 2, rowY - 1);
                     local.renderItemDecorations(font, stack, leftX + 2, rowY - 1);
@@ -243,30 +261,58 @@ public final class DetailOverlayPanel implements PagePanel {
 
     @Override
     public UiPointerHit hitTest(double x, double y) {
-        int leftX = this.layout.rightPageX() + 8;
-        int contentWidth = this.layout.rightPageWidth() - 20;
         int listY = listStartY(this.layout.rightPageY() + JournalLayout.INTRO_TOP
                 + 14 + BAR_HEIGHT + 10);
-        if (x < leftX || x >= leftX + contentWidth) {
-            return null;
-        }
         int maxVisibleItems = maxVisibleItems(listY);
         int visibleIndex = UiRowMetrics.fixedRowIndex(y - listY, ITEM_ROW_HEIGHT, ITEM_ROW_HEIGHT, maxVisibleItems);
         if (visibleIndex < 0) {
             return null;
         }
+        UiRect bounds = itemRowBounds(listY + visibleIndex * ITEM_ROW_HEIGHT);
         int itemIndex = this.pagination.getPage() * maxVisibleItems + visibleIndex;
-        if (itemIndex >= this.unlockedItems.size()) {
+        if (!bounds.contains(x, y) || itemIndex >= this.unlockedItems.size()) {
             return null;
         }
         ItemStack stack = this.unlockedItems.get(itemIndex).item.stack();
         if (stack.isEmpty()) {
             return null;
         }
-        UiRect bounds = new UiRect(leftX, listY + visibleIndex * ITEM_ROW_HEIGHT,
-                contentWidth, ITEM_ROW_HEIGHT);
-        return UiPointerHit.leaf(this, x, y).withRow(this, visibleIndex, stack, bounds)
+        return UiPointerHit.leaf(this, x, y).withRow(this, itemIndex, stack, bounds)
                 .withPresentation((g, font, px, py) -> g.renderTooltip(font, stack, px, py));
+    }
+
+    @Override
+    public boolean mousePressed(UiInputContext context) {
+        if (context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
+        pressed = itemTarget(context.hit());
+        if (pressed == null) return false;
+        context.scope().interaction().begin(this, UiInteractionSession.Source.POINTER, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(UiInputContext context) {
+        ItemTarget original = pressed;
+        if (original == null) return false;
+        pressed = null;
+        UiPointerHit hit = context.scope().content().hitTest(context.pointerX(), context.pointerY());
+        if (original.equals(itemTarget(hit))) locateItem.accept(original.signature());
+        return true;
+    }
+
+    @Override
+    public void interactionEnded(UiInteractionSession.EndReason reason) {
+        pressed = null;
+    }
+
+    private @Nullable ItemTarget itemTarget(@Nullable UiPointerHit hit) {
+        if (hit == null || tableId == null) return null;
+        int index = hit.rowIndex(this);
+        return index < 0 ? null : new ItemTarget(tableId, unlockedItems.get(index).item.signature());
+    }
+
+    private UiRect itemRowBounds(int rowY) {
+        return new UiRect(layout.rightPageX() + 8, rowY, layout.rightPageWidth() - 20, ITEM_ROW_HEIGHT);
     }
 
     private int maxVisibleItems(int listStartY) {

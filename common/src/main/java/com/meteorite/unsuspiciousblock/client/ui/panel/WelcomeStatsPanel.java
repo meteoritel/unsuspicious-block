@@ -1,35 +1,45 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
-
-import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
-import com.meteorite.meteosuikit.api.input.*;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
-import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
+import com.meteorite.meteosuikit.api.input.UiInputContext;
+import com.meteorite.meteosuikit.api.input.UiInteractionSession;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiGridMetrics;
+import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
+import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
 import com.meteorite.meteosuikit.api.render.UiIcon;
-import net.minecraft.client.Minecraft;
+import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
+import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
+import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogSummary.Preview;
+import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import com.meteorite.unsuspiciousblock.core.world.GameTimeFormatHelper;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * 考古笔记分类首页的信息面板，负责汇总并渲染玩家统计与最近发现。
  */
-public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
+public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiLayoutSource {
     // 与语义色表同值，直接引用以消除重复字面量（值未变）
     private static final int TITLE_COLOR = UiTextScheme.PARCHMENT.title();
     // 次要标签：原字面量 0x8A7358 在书页底色 #E8DCBC 上只有 3.29:1，改引语义色表的 LABEL（5.03:1）。
@@ -40,6 +50,9 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
     private static final int ITEM_SIZE = 16;
     private static final int ITEM_GAP = 4;
 
+    private final Predicate<ResourceLocation> hasCatalogTable;
+    private final Consumer<Preview> openRecord;
+    private final BiConsumer<ResourceLocation, LootResultSignature> locateItem;
     private JournalBookBackground.BookLayout layout;
     private long lastConnectionEpoch = Long.MIN_VALUE;
     private long lastLogRevision = Long.MIN_VALUE;
@@ -47,18 +60,32 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
     private long lifetimeEntries;
     private int currentEntries;
     private int notedEntries;
-    private Component latestRecord = Component.translatable(
+    private @Nullable Preview latest;
+    private Component latestRecordText = Component.translatable(
             "screen.unsuspiciousblock.archaeology_journal.welcome.none");
-    private List<ItemStack> latestItems = List.of();
+    private List<LatestItem> latestItems = List.of();
+    private @Nullable NavigationTarget pressed;
 
-    public WelcomeStatsPanel(JournalBookBackground.BookLayout layout) {
+    private record LatestItem(LootResultSignature signature, ItemStack stack) {}
+
+    private record NavigationTarget(Preview record, @Nullable LootResultSignature item) {}
+
+    /** 目录决定入口是否可用，根界面负责提交记录和物品导航。 */
+    public WelcomeStatsPanel(JournalBookBackground.BookLayout layout, Predicate<ResourceLocation> hasCatalogTable,
+                             Consumer<Preview> openRecord, BiConsumer<ResourceLocation, LootResultSignature> locateItem) {
         this.layout = layout;
+        this.hasCatalogTable = hasCatalogTable;
+        this.openRecord = openRecord;
+        this.locateItem = locateItem;
     }
 
     public void applyLayout(JournalBookBackground.BookLayout layout) { this.layout = layout; }
 
-    public void render(GuiGraphics graphics, Font font) {
+    /** 按当前书页命中状态绘制统计和可用入口。 */
+    public void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         refreshSnapshot();
+        UiPointer pagePointer = pointer.forTarget(this);
+        boolean canNavigate = canNavigate();
 
         int pageX = this.layout.rightPageX();
         int pageRight = this.layout.rightPageRight();
@@ -93,12 +120,15 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
                 "screen.unsuspiciousblock.archaeology_journal.welcome.stat.noted_entries",
                 Integer.toString(this.notedEntries));
 
-        int recentY = recentY(font);
+        UiRect recent = recentBounds(font);
+        if (canNavigate && pagePointer.contains(recent)) {
+            graphics.fill(recent.x(), recent.y(), recent.right(), recent.bottom(), JournalPalette.CARD_SUBTLE_HOVER);
+        }
         Component recentLabel = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record");
-        graphics.drawString(font, recentLabel.getString(), contentX, recentY, LABEL_COLOR, false);
-        int recordValY = recentY + font.lineHeight + 2;
-        String valText = EllipsisText.fit(font, this.latestRecord.getString(), contentWidth);
+        graphics.drawString(font, recentLabel.getString(), contentX, recent.y(), LABEL_COLOR, false);
+        int recordValY = recent.y() + font.lineHeight + 2;
+        String valText = EllipsisText.fit(font, this.latestRecordText.getString(), contentWidth);
         graphics.drawString(font, valText, contentX, recordValY, VALUE_COLOR, false);
 
         int discoveryY = discoveryY(font);
@@ -113,9 +143,10 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
         } else {
             UiGridMetrics grid = itemGrid();
             for (int index = 0; index < latestItems.size(); index++) {
-                UiRect cell = grid.cellBounds(index);
-                JournalPalette.drawSlot(graphics, contentX + cell.x() - 1, itemsY + cell.y() - 1, ITEM_SIZE + 2, false);
-                new UiIcon.Item(latestItems.get(index)).render(graphics, contentX + cell.x(), itemsY + cell.y());
+                UiRect cell = itemBounds(grid, index, font);
+                JournalPalette.drawSlot(graphics, cell.x() - 1, cell.y() - 1, ITEM_SIZE + 2,
+                        canNavigate && pagePointer.contains(cell));
+                new UiIcon.Item(latestItems.get(index).stack()).render(graphics, cell.x(), cell.y());
             }
         }
 
@@ -127,6 +158,10 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
         return layout.rightPageY() + 85 + font.lineHeight;
     }
 
+    private UiRect recentBounds(Font font) {
+        return new UiRect(layout.rightPageX() + 12, recentY(font), layout.rightPageWidth() - 24, font.lineHeight * 2 + 4);
+    }
+
     private int discoveryY(Font font) {
         return recentY(font) + font.lineHeight * 2 + 10;
     }
@@ -135,22 +170,23 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
         return new UiGridMetrics(Math.max(1, (layout.rightPageWidth() - 24) / (ITEM_SIZE + ITEM_GAP)), ITEM_SIZE, ITEM_SIZE, ITEM_GAP, 4);
     }
 
-    private UiRect itemBounds(int index, Font font) {
-        UiRect cell = itemGrid().cellBounds(index);
+    private UiRect itemBounds(UiGridMetrics grid, int index, Font font) {
+        UiRect cell = grid.cellBounds(index);
         return new UiRect(layout.rightPageX() + 12 + cell.x(), discoveryY(font) + 14 + cell.y(), ITEM_SIZE, ITEM_SIZE);
     }
 
     /**
-     * 欢迎页实际物品位置随同一输入成员贡献，展示行不声明独立动作。
+     * 导出与物品命中共用的格子位置。
      */
     @Override
     public List<UiLayoutNode> layoutNodes() {
         refreshSnapshot();
         Font font = Minecraft.getInstance().font;
+        UiGridMetrics grid = itemGrid();
         List<UiLayoutNode> items = new ArrayList<>();
         for (int index = 0; index < latestItems.size(); index++) {
-            UiRect cell = itemBounds(index, font);
-            items.add(new UiLayoutNode(UiLayoutNode.Kind.ROW, cell, latestItems.get(index).getHoverName(),
+            UiRect cell = itemBounds(grid, index, font);
+            items.add(new UiLayoutNode(UiLayoutNode.Kind.ROW, cell, latestItems.get(index).stack().getHoverName(),
                     0, 0, true, true, List.of()));
         }
         UiRect page = new UiRect(layout.rightPageX(), layout.rightPageY(), layout.rightPageWidth(),
@@ -163,22 +199,61 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
     public UiPointerHit hitTest(double x, double y) {
         refreshSnapshot();
         Font font = Minecraft.getInstance().font;
-        int left = layout.rightPageX() + 12;
-        int recentY = recentY(font);
+        UiGridMetrics grid = itemGrid();
         for (int index = 0; index < latestItems.size(); index++) {
-            UiRect bounds = itemBounds(index, font);
+            UiRect bounds = itemBounds(grid, index, font);
             if (bounds.contains(x, y)) {
-                ItemStack stack = latestItems.get(index);
+                ItemStack stack = latestItems.get(index).stack();
                 return UiPointerHit.leaf(this, x, y).withRow(this, index, stack, bounds)
                         .withPresentation((graphics, textFont, px, py) -> graphics.renderTooltip(textFont, stack, px, py));
             }
         }
-        UiRect recent = new UiRect(left, recentY, layout.rightPageWidth() - 24, font.lineHeight * 2 + 4);
+        UiRect recent = recentBounds(font);
         if (!recent.contains(x, y)) {
             return null;
         }
-        return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y)
-                .withTextTooltip(List.of(latestRecord.copy().withStyle(TooltipBuilder.BODY)), recent));
+        Component title = latestRecordText.copy().withStyle(TooltipBuilder.BODY);
+        List<Component> lines = canNavigate() ? List.of(title, Component.translatable(
+                "screen.unsuspiciousblock.archaeology_journal.welcome.open_record").withStyle(TooltipBuilder.HINT))
+                : List.of(title);
+        return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, recent));
+    }
+
+    @Override
+    public boolean mousePressed(UiInputContext context) {
+        if (context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
+        pressed = navigationTarget(context.hit());
+        if (pressed == null) return false;
+        context.scope().interaction().begin(this, UiInteractionSession.Source.POINTER, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(UiInputContext context) {
+        NavigationTarget original = pressed;
+        if (original == null) return false;
+        pressed = null;
+        UiPointerHit hit = context.scope().content().hitTest(context.pointerX(), context.pointerY());
+        if (original.equals(navigationTarget(hit))) {
+            if (original.item() == null) openRecord.accept(original.record());
+            else locateItem.accept(original.record().tableId(), original.item());
+        }
+        return true;
+    }
+
+    @Override
+    public void interactionEnded(UiInteractionSession.EndReason reason) {
+        pressed = null;
+    }
+
+    private @Nullable NavigationTarget navigationTarget(@Nullable UiPointerHit hit) {
+        if (hit == null || !hit.owns(this) || !canNavigate()) return null;
+        int row = hit.rowIndex(this);
+        return new NavigationTarget(latest, row < 0 ? null : latestItems.get(row).signature());
+    }
+
+    private boolean canNavigate() {
+        return latest != null && hasCatalogTable.test(latest.tableId());
     }
 
     private void refreshSnapshot() {
@@ -193,25 +268,27 @@ public final class WelcomeStatsPanel implements UiInputTarget, UiLayoutSource {
         this.lifetimeEntries = totals.archaeology();
         this.currentEntries = totals.count();
         this.notedEntries = totals.noted();
-        var latest = totals.latest();
+        this.latest = totals.latest();
         if (latest == null) {
-            this.latestRecord = Component.translatable(
+            this.latestRecordText = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.welcome.none");
             this.latestItems = List.of();
         } else {
             int day = GameTimeFormatHelper.fromTime(
                     latest.updated().gameTime(), latest.updated().dayTime()).day();
             Component tableName = ClientLootTableLanguageStore.displayName(latest.tableId());
-            this.latestRecord = Component.translatable(
+            this.latestRecordText = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record_value", day, tableName);
-            ArrayList<ItemStack> itemStacks = new ArrayList<>();
+            List<LatestItem> items = new ArrayList<>();
             for (var loot : JournalFormatHelper.sortedLootEntries(latest.loot())) {
-                ItemStack stack = JournalFormatHelper.createLootStack(loot.getKey(), loot.getValue());
-                if (stack != null && !stack.isEmpty()) {
-                    itemStacks.add(stack);
-                }
+                LootResultSignature signature = LootResultSignature.fromStoredKey(loot.getKey());
+                int count = loot.getValue();
+                if (signature == null || count <= 0) continue;
+                ItemStack stack = JournalClientConnection.previewSignature(signature);
+                if (stack.isEmpty()) continue;
+                items.add(new LatestItem(signature, stack.copyWithCount(Math.min(count, stack.getMaxStackSize()))));
             }
-            this.latestItems = List.copyOf(itemStacks);
+            this.latestItems = List.copyOf(items);
         }
 
         this.lastConnectionEpoch = epoch;

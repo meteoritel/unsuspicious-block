@@ -1754,5 +1754,6 @@
   "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_title": "未进入当前目录的表：%d 张",
   "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_more": "另有 %d 张",
   "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_command": "诊断详情：/usb journal catalog status",
-  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_management": "收录规则见战利品表管理页"
+  "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_management": "收录规则见战利品表管理页",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.open_record": "点击查看发掘日志"
 }

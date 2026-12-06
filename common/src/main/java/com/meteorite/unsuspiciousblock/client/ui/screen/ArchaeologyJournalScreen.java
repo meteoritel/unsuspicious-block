@@ -54,9 +54,12 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogSummary.Preview;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.DeleteJournalLogPayload;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -87,6 +90,11 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private static final String HELP_WIKI_URL =
             "https://github.com/meteoritel/unsuspicious-block/wiki";
     private static final int NAVIGATION_HISTORY_CAPACITY = 64;
+    // 预览已固定更新时间；同刻记录按摘要的创建时间和 UUID 排序规则取最新。
+    private static final Comparator<ExcavationLogEntry> PREVIEW_RECENCY = Comparator
+            .comparingLong((ExcavationLogEntry entry) -> entry.created().gameTime())
+            .thenComparingLong(entry -> entry.created().dayTime())
+            .thenComparing(ExcavationLogEntry::entryId);
 
     /** 最小画布宽度：书本纹理宽 + 右侧书签实际宽度，不足时由根统一缩放。 */
     @Override
@@ -199,7 +207,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
         this.bookLayout = currentBookLayout();
         this.overlays.setBounds(viewport().logicalWidth(), viewport().logicalHeight());
         this.rightPage = new RightPageContainer(this.bookLayout, this.overlays, scope, inputRouter());
-        this.welcomeStatsPanel = new WelcomeStatsPanel(this.bookLayout);
+        this.welcomeStatsPanel = new WelcomeStatsPanel(this.bookLayout, this.viewModel::hasCatalogTable,
+                this::openWelcomeRecord, this::locateWelcomeItem);
 
         // 恢复上次关闭时持久化的 UI 状态
         restorePersistedUiState();
@@ -227,8 +236,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             restoreUiState(resumeState);
             restorePendingReading();
         } else if (initialItemSearch == null) {
-            pendingReading = JournalUiPreferencesStore.readingState();
-            pendingReadingEpoch = JournalClientConnection.epoch();
+            pendingReading = new PendingReading(JournalUiPreferencesStore.readingState(), null);
             restorePendingReading();
         }
     }
@@ -256,7 +264,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         JournalClientConnection.scenario().viewInvocation(null, null);
         resumeState = captureUiState();
         resumeStateEpoch = JournalClientConnection.epoch();
-        JournalUiPreferencesStore.rememberReadingState(pendingReading != null ? pendingReading
+        JournalUiPreferencesStore.rememberReadingState(pendingReading != null ? pendingReading.state()
                 : new JournalReadingState(resumeState.table(), resumeState.invocation(), resumeState.rightPage()));
         this.overlays.close();
         this.confirmations.clear();
@@ -463,8 +471,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
         updateItemGridPanel();
         if (snapshot.table() != null && snapshot.rightPage().tab() == RightPageContainer.Tab.LOG
                 && Objects.equals(snapshot.table(), viewModel.selectedTableId())) {
-            pendingReading = new JournalReadingState(snapshot.table(), snapshot.invocation(), snapshot.rightPage());
-            pendingReadingEpoch = JournalClientConnection.epoch();
+            pendingReading = new PendingReading(
+                    new JournalReadingState(snapshot.table(), snapshot.invocation(), snapshot.rightPage()), null);
             rightPage.setActiveTab(RightPageContainer.Tab.LOG);
             refreshLogHistory();
             restorePendingReading();
@@ -491,7 +499,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         JournalBookBackground.render(guiGraphics, this.bookLayout);
         renderCatalogArea(guiGraphics, pointer);
         if (this.viewModel.isCategoryHome()) this.welcomeStatsPanel.render(
-                guiGraphics, this.font);
+                guiGraphics, this.font, pointer);
         else if (this.viewModel.selectedTable() == null) renderEmptyCategoryPage(guiGraphics);
         else this.rightPage.render(guiGraphics, this.font, pointer);
         boolean supported = JournalClientConnection.supportsJournal();
@@ -649,22 +657,30 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     private @Nullable UiStateSnapshot resumeState;
     private long resumeStateEpoch;
-    private @Nullable JournalReadingState pendingReading;
-    private long pendingReadingEpoch;
+    private @Nullable PendingReading pendingReading;
+
+    private record PendingReading(JournalReadingState state, @Nullable Preview logPreview, long epoch) {
+        private PendingReading(JournalReadingState state, @Nullable Preview logPreview) {
+            this(state, logPreview, JournalClientConnection.epoch());
+        }
+    }
 
     private void restorePendingReading() {
-        JournalReadingState target = pendingReading;
-        if (target == null) return;
-        if (pendingReadingEpoch != JournalClientConnection.epoch()) {
+        PendingReading pending = pendingReading;
+        if (pending == null) return;
+        if (pending.epoch() != JournalClientConnection.epoch()) {
             pendingReading = null;
             return;
         }
         if (!ArchaeologyJournalClientState.isReadingReady()) return;
+        JournalReadingState target = pending.state();
         ResourceLocation table = target.table();
+        Preview logPreview = pending.logPreview();
+        UUID entryId = null;
         if (table == null) {
             viewModel.showCategoryHome();
             rebuildViewModels();
-        } else if (viewModel.isNavigationTargetValid(table)) {
+        } else if (viewModel.isNavigationTargetValid(table) || logPreview != null && viewModel.hasCatalogTable(table)) {
             if (!table.equals(viewModel.selectedTableId())) {
                 int row = viewModel.findNavigationRow(table);
                 if (row < 0 && catalogToolbar.effectiveSearch().isEmpty() && viewModel.prepareNavigationTo(table)) {
@@ -682,11 +698,26 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 rightPage.setActiveTab(RightPageContainer.Tab.LOG);
                 JournalMirror mirror = JournalClientConnection.log();
                 if (!mirror.isDisplaying(table) || mirror.status() == JournalMirror.Status.LOADING) return;
+                if (logPreview != null && mirror.status() == JournalMirror.Status.READY) {
+                    entryId = findPreviewEntryId(logPreview, mirror.history());
+                }
             }
         }
         pendingReading = null;
         restoreRightPage(table, target.rightPage());
+        if (entryId != null) rightPage.restoreLogSelection(entryId, true);
         syncButtonState();
+    }
+
+    private static @Nullable UUID findPreviewEntryId(Preview preview, List<ExcavationLogEntry> history) {
+        return history.stream()
+                .filter(entry -> entry.lastUpdated().equals(preview.updated()))
+                .filter(entry -> entry.tableStack() == null || entry.tableStack().isEmpty()
+                        || preview.tableId().equals(entry.tableStack().getFirst()))
+                .filter(entry -> preview.loot().equals(entry.actualLoot().isEmpty() ? entry.expectedLoot() : entry.actualLoot()))
+                .max(PREVIEW_RECENCY)
+                .map(ExcavationLogEntry::entryId)
+                .orElse(null);
     }
 
     private void restoreRightPage(@Nullable ResourceLocation table, RightPageContainer.ReadingState reading) {
@@ -1046,6 +1077,34 @@ public class ArchaeologyJournalScreen extends UiScreen {
                     call, child.callProbabilities().get(call.address())));
         }
         overlays.open(new LootInvocationOverlay(overlays, child.displayName(), choices, this::navigateToChildTable));
+    }
+
+    private void openWelcomeRecord(Preview preview) {
+        if (!openWelcomeTable(preview.tableId())) return;
+        rightPage.setActiveTab(RightPageContainer.Tab.LOG);
+        pendingReading = new PendingReading(new JournalReadingState(preview.tableId(), viewModel.selectedInvocation(),
+                rightPage.captureReadingState()), preview);
+        refreshLogHistory();
+    }
+
+    private void locateWelcomeItem(ResourceLocation tableId, LootResultSignature signature) {
+        if (openWelcomeTable(tableId)) rightPage.locateGridItem(signature);
+    }
+
+    private boolean openWelcomeTable(ResourceLocation tableId) {
+        if (!viewModel.hasCatalogTable(tableId) || !viewModel.prepareNavigationTo(tableId)) return false;
+        catalogToolbar.setCurrentSearch(JournalSearchQuery.EMPTY);
+        catalogToolbar.setSearchExpanded(false);
+        catalogToolbar.setHideLocked(false);
+        viewModel.applyCatalogState(catalogToolbar.queryState());
+        viewModel.rebuildViewModels();
+        int row = viewModel.findNavigationRow(tableId);
+        if (row < 0) return false;
+        viewModel.setSelectedIndex(row);
+        syncCatalogProjection(true);
+        updateItemGridPanel();
+        syncButtonState();
+        return true;
     }
 
     private void navigateToChildTable(LootInvocationRef ref) {
