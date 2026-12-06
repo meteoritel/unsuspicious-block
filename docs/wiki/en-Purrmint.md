@@ -9,12 +9,32 @@ Purrmint is an ancient plant whose mature flowers and potted variants create a p
 - **Harvesting**: Breaking an immature crop returns the seeds; breaking a fully grown Purrmint drops the mature plant itself, which you can place anywhere or put into a vanilla flower pot as **Potted Purrmint**.
 - **Shearing Sprigs**: Using Shears (including modded shear tools that follow vanilla shear conventions, as well as Dispensers loaded with shears) on a mature Purrmint growing **on farmland** drops **1–3 Purrmint Sprigs** and reverts the plant back to **growth stage 1** so it can regrow. Mature Purrmint placed off farmland or inside a flower pot cannot be sheared. One Purrmint Sprig crafts shapelessly into 1 Purple Dye.
 
+![One Purrmint Sprig crafts into one Purple Dye](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-recipe-purrmint-sprig-to-purple-dye.png)
+
+## Potion of the Spirit Cat & Catfooted
+
+### Brewing Recipes
+
+Brew harvested **mature Purrmint** (not seeds or sprigs) with an **Awkward Potion** in a Brewing Stand to make a **Potion of the Spirit Cat**:
+
+- **Potion of the Spirit Cat (Base)**: Awkward Potion + mature Purrmint → **Catfooted I (3:00)**
+- **Extended**: Add **Redstone Dust** → **Catfooted I (8:00)**
+- **Enhanced**: Add **Glowstone Dust** → **Catfooted II (1:30)**
+- **Variants**: Follows vanilla potion crafting for **Splash** (Gunpowder) and **Lingering** (Dragon's Breath) potions, as well as **Arrows of Catfooted**.
+
+### Catfooted Effect
+
+| Level | Safe Fall Bonus | Fall Damage Reduction | Silence & Vibration Suppression |
+|---|---|---|---|
+| **Catfooted I** | `+3` blocks (damage starts beyond 6 blocks) | **50%** reduction | Walking, sneaking, jumping, landing, swimming, and gliding are completely silent when **not sprinting**, suppressing movement vibrations from Sculk Sensors and Wardens. |
+| **Catfooted II** | `+3` blocks (damage starts beyond 6 blocks) | **80%** reduction | Remains completely silent and suppresses movement and landing vibrations **even while sprinting**. |
+
 ## Protective Area
 
 Mature Purrmint and Potted Purrmint provide the exact same protection (seedlings and empty flower pots have no effect):
 
 - **Area of Effect**: Covers a `17×17×17` cube centered on the plant or pot (8 blocks outward along every axis). The aura **passes through walls**, and overlapping Purrmint plants merge into one continuous protected zone.
-- **Repelling Creepers & Phantoms**: Creepers and Phantoms avoid movement destinations and attack targets inside the protected zone, routing around it instead. If one is already chasing you when you step inside, its next pathfinding or flight update drops aggro and cancels swelling or swooping attacks aimed at you.
+- **Repelling Creepers & Phantoms**: Vanilla Creepers and Phantoms avoid movement destinations and attack targets inside the protected zone, routing around it instead. If one is already chasing you when you step inside, its next pathfinding or flight update drops aggro and cancels swelling or swooping attacks aimed at you.
 - **Phantom Spawning Protection**: Natural Phantom spawning skips any player whose feet are inside a Purrmint aura (players outside the zone can still trigger Phantom spawns).
 
 ## Practical Limits

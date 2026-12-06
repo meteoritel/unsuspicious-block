@@ -1,6 +1,6 @@
 # Compatibility and Settings
 
-This page covers optional mod integrations, default keybindings, and configurable settings in Unsuspicious Block `1.6.0`.
+This page covers optional mod integrations, default keybindings, and configurable settings in Unsuspicious Block `1.6.1`.
 
 ## Optional Mod Integrations
 
@@ -29,7 +29,7 @@ With **Jade** installed, looking at the following targets shows extra info:
 
 ### Relics
 
-With **Relics** installed, open-water Mud Dredging adds a 2% chance to drop a Relics item. Additionally, `relics:data` is excluded from Archaeology Journal item signatures by default so randomized relic rolls do not clutter your catalog as separate variants.
+With **Relics** installed, open-water Mud Dredging adds a 2% chance to drop a Relics item, and the NeoForge version also displays select Relics chest loot and conditions in the Archaeology Journal. Additionally, `relics:data` is excluded from item signatures by default so copies of the same relic with different random attributes share one collection entry.
 
 ### Lootr (NeoForge Only)
 
@@ -54,6 +54,7 @@ All keybinds can be changed under **Options → Controls → Key Binds → Unsus
 Stored per world in `<world>/serverconfig/unsuspiciousblock-loot-tracking.json` (shared between Fabric and NeoForge).
 
 - **How to Edit**: Open **Manage tracked loot tables → World Rules** in the Archaeology Journal, or use the Fabric ModMenu / NeoForge Mods config screen. Requires OP level 2 on dedicated servers or LAN worlds; single-player hosts can edit freely.
+- **Form Flow & Immediate Apply**: The form groups rules into Built-in Tracking Rules, Custom Tracking Rules, and collapsible Advanced Settings. Built-in rules cover vanilla archaeology, decorated pots, fishing and Mud Dredging, Buried Treasure, Ancient City and Ice Box, all vanilla village chests (`minecraft:chests/village/`), Fossil Hunter, and Panning by default. Clicking **Apply** opens a colored preview of added, removed, and moved tables; confirming writes and rebuilds the catalog immediately on the server (including while paused in single-player). Disconnects, timeouts, and version conflicts preserve your draft for review.
 - **Adjustable Settings**:
   - Enable/disable built-in rules, add prefix or exact table selectors, or exclude specific root tables
   - Log limit per table: default `512` (range `64–4096`)
@@ -74,6 +75,13 @@ Custom table names edited or imported via **Manage tracked loot tables → Manag
   - Natural spot lifetime: `24000–48000` ticks (20–40 min), depleted `3×3` chunk cooldown: `36000` ticks (30 min)
   - Panning hold duration: `100` ticks (5s), uses per spot: `3`
   - Gold Pan luck bonus: `+1.0`, Gold Pan regeneration chance: `0.10` (10%), Obsidian Pan water luck penalty: `1.0`
+
+### 4. Data Pack & Modpack Extensions
+
+Data pack and modpack authors can customize Archaeology Journal behavior via data packs and apply changes with `/reload`:
+
+- **Custom Catalog Categories & Default Tools**: See [Journal Category Format](https://github.com/meteoritel/unsuspicious-block/blob/1.21.1/docs/api/journal-categories.md).
+- **Condition Descriptions, Item Variants, Context Priors & NeoForge Modifier Rules**: Supply descriptions for modded loot conditions, choose which item variants track separately, define natural generation priors, and (on NeoForge) declare extra drops and completion rules for Global Loot Modifiers. See [Loot Rule Declarations](https://github.com/meteoritel/unsuspicious-block/blob/1.21.1/docs/api/loot-rule-declarations.md).
 
 ## Multiplayer Notes
 

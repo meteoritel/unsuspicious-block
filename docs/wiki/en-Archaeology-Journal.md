@@ -13,23 +13,28 @@ Combine **1 Book** and **1 Brush** in a crafting grid to craft the Archaeology J
 - Hover over any item in your inventory or JEI and press `C` to search the journal by that item's registry ID and jump directly to matching entries.
 - Press `Backspace` or your mouse Back button to step backward through your page history; your reading position is saved per world and per player.
 
-## Home Page and Categories
+## Home Page, Categories, and Four Tabs
 
-The right side of the opening page displays your collection stats: brush count, loot chests opened, current log count and noted logs, plus the time and item of your most recent discovery.
+Opening the journal lands on the category home page:
 
-The left catalog loads seven categories and table hierarchies right away while calculating drop odds in the background (prioritizing whichever table you are viewing):
+![Archaeology Journal category home and welcome stats page](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-overview-en_us.png)
 
-- **Brushing**: Suspicious block loot tables.
-- **Ruins Chests**: Buried Treasure, Ancient City, and other structure containers.
-- **Fishing & Dredging**: Vanilla fishing and Mud Dredging drops.
-- **Pots**: Decorated pot loot tables.
-- **Panning**: River Shimmers and Nether Glimmers.
-- **Fossil Gathering**: Bonus drops from the Fossil Hunter enchantment.
-- **Other**: Tracked tables outside the dedicated categories (such as custom or mod-added tables).
+- **Welcome Stats Page (Right)**: Shows your collection totals (Brushed, Chests, Logs, Notes), Recent Table, and Recent Loot. Click **Recent Table** to jump straight to that table's log details, or click an icon under **Recent Loot** to locate it in the loot grid; when items exceed the visible area, a `+N` overflow indicator appears on the header.
+- **Catalog Categories (Left)**: Loads categories and table hierarchies immediately while evaluating drop odds in the background (prioritizing whichever table you are viewing). Built-in tracking covers vanilla archaeology, decorated pots, fishing and Mud Dredging, Buried Treasure, Ancient City and Ice Box, all vanilla village chests, Fossil Hunter, and Panning:
+  - **Brushing**: Suspicious block loot tables.
+  - **Ruins Chests**: Buried Treasure, Ancient City, village chests, and other structure containers.
+  - **Fishing & Dredging**: Vanilla fishing and Mud Dredging drops.
+  - **Pots**: Decorated pot loot tables.
+  - **Panning**: River Shimmers and Nether Glimmers.
+  - **Fossil Gathering**: Bonus drops from the Fossil Hunter enchantment.
+  - **Other**: Shown when tracked custom or mod-added tables fall outside the dedicated categories.
+- **Four Right-Side Bookmarks**: Selecting a table exposes four tabs—**Intro**, **Journal**, **Log**, and **Scenario**—for switching between discovery progress, the item grid, excavation logs, and the scenario workspace. Clicking a discovered item on the **Intro** tab also jumps straight to it in the grid.
 
 ## Catalog, Search, and Item Grid
 
 The catalog supports continuous scrolling, `WASD` / arrow-key navigation, `Shift + Click` to favorite entries, sorting (Default, Name, Unlock Status, Item Count, Favorites, Updated), and a **Hide Locked** toggle.
+
+If any loot tables match your world's tracking rules but could not enter the current catalog, a notice line appears at the bottom of the catalog and log list; hover over it to inspect affected tables and the diagnostic command (`/usb journal catalog status`).
 
 ### Search Prefixes
 
@@ -41,28 +46,56 @@ The catalog supports continuous scrolling, `WASD` / arrow-key navigation, `Shift
 | `$text` | Item name |
 | `$#text` | Item tag |
 
-### Item Cards and Spoiler Protection
+### Item Cards and Item Acquisition Details
 
-- **Undiscovered items** appear with an unknown icon ("Unparsed") and hide their name, drop odds, and exact rules until you find them.
-- **Discovered items** show their **drop chance** on the card. Hover for the calculation details, configured trigger chance, and loot rules. A subtable card shows the chance that the parent draw obtains anything from that subtable.
-- Items drawn from the same tag collapse into a group card; child tables referenced by a parent table appear as clickable subtable entries.
-- With **JEI** installed, unlocked items on the Intro page and item grid support `U` (uses) and `R` (recipes); closing JEI returns you to the journal.
+![Loot grid showing discovered drop rates and unparsed spoiler protection](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-unlocked-en_us.png)
 
-## Scenarios and On-Demand Odds Simulation
+- **Spoiler Protection**: Undiscovered items appear with an unknown icon ("Unparsed") and hide their name, drop odds, and exact rules until you find them.
+- **Drop Odds & Tooltip Chips**: Discovered cards show the chance of getting at least one item in a full draw—supporting exact values, bounds intervals, and reference estimates marked with `≈` or `*`. Hovering displays compact summary chips for chance, total acquired, drop count, and luck trend, followed by simplified routes, effects, and source mod labels.
+- **Item Acquisition Details Lightbox**: Left-clicking a discovered item that carries routes, conditions, or effects opens **Item Acquisition Details** in the widescreen lightbox, listing all acquisition paths, dimensions, biomes, and structures with buttons to locate the entry in the grid or open a **Recommended setup**.
 
-Many drops depend on biomes, weather, open water, tool enchantments, or luck. Use the **Scenarios** bar above the item grid to test your actual setup:
+![Item Acquisition Details in the widescreen lightbox](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-journal-item-detail.png)
 
-- **Choose conditions and sources.** Open the scenario selector to choose conditions such as biome, weather, or open water. Set assumptions such as explorer-map search success to true, false, or unspecified. Toggle a mod to compare the journal's odds with its rules excluded. Turning it on restores its saved choices.
-- **Adjust Tool, Enchantments, and Luck**: Click **Params…** to choose a tool, set enchantment levels, and adjust luck (`-5` to `10`), or click **Sync self** to auto-fill your current location, weather, held tool, enchantments, and luck.
-- **Calculate.** Click **Run** to evaluate the odds for the current scenario. The journal shows an exact value whenever it can calculate one, and a range when a known random mechanic yields only bounds. The tooltip explains missing assumptions, sample estimates, and reference odds.
-- **Condition Tree & Recommended Setup**: Expand the **Condition tree** (including a zoomable, draggable lightbox view) to inspect branch status, or request a **Recommended setup** for a discovered item or branch to see what conditions and loadout will unlock it.
+- **Groups & Subtables**: Items drawn from the same tag or injected by the same source mod collapse into group cards (copies of the same Relics item with different random attributes share one collection entry). Child tables referenced by a parent appear as clickable subtable entries showing the chance that the parent draw obtains anything from that subtable. Tables open to their primary roll entry by default.
+- **JEI Integration**: With **JEI** installed, unlocked items on the Intro page and item grid support `U` (uses) and `R` (recipes); closing JEI returns you to the journal.
+
+## Scenarios, Simulated Loadout, and Widescreen Workbench
+
+### Grid Top Bar and the Scenario Tab
+
+![Scenario tab showing location controls and branch status](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-scenario-en_us.png)
+
+- **Grid Top Bar**: The left summary button above the item grid opens the **Scenario / Scenario & Mods** overlay. The right button shows **Run** or an integration badge (**Mod Integrations**, **Reference\***, **Dynamic\***, **N Mod(s) Off**, or **Skipped**); clicking it jumps to the matching section on the **Scenario** tab.
+- **Exclusive Locations & Tri-State Assumptions**: Dimensions, biomes, weather, and time of day are presented as mutually exclusive radio groups. Tables with natural generation priors (such as Ancient City and Buried Treasure) switch between **Natural Spawn** and **Custom**; selecting any specific location switches to Custom and prevents conflicting combinations. Tri-state assumptions with an explicit value can be right-clicked to reset to **Any**.
+- **Mod Integration Toggles**: Toggle individual mod sources—including Unsuspicious Block's own rules—to compare drop odds in the journal preview. Toggling a mod back on restores its previous selections.
+
+### Simulated Loadout Overlay
+
+Click the tool, luck, or enchantment pills at the top of the **Scenario** tab (or the loadout button) to open **Simulated Loadout** (simulation only; does not alter your actual gear):
+
+![Simulated Loadout overlay with luck thresholds and gear summary](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-journal-loadout.png)
+
+- **Sync self**: Reads your current dimension/biome, weather, held tool, enchantments, and luck in one click.
+- **Luck Card & Threshold Markers**: Adjust simulated luck from `-5` to `10` using the slider, text box, or quick preset chips. Markers along the track show discovered obtainability thresholds and your player's actual luck.
+- **Simulated Gear Summary & Tool/Enchantment Columns**: Updates live as you switch tools or edit enchantments; the enchantment column supports search by name or ID, selected counts, and one-click clearing.
+
+### Widescreen Workbench
+
+Click the expand icon in the top-right corner of the **Scenario** tab to open the **Widescreen Workbench** in the lightbox (switching seamlessly between conditions and item details):
+
+![Widescreen Workbench showing live controls and multi-column branch cards](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-journal-workbench.png)
+
+- **Canvas Controls**: Supports five zoom levels (`50%`–`200%`, or `Ctrl + scroll` centered on the cursor), left-drag panning, and view reset.
+- **Live Controls & Branch Grid**: The left sidebar offers inline luck stepping (`±1`, or `±0.5` with `Shift`), **Sync**, **Gear**, **Reset**, and live world/mod controls. The right board filters branches by status pills (**Available**, **Needs Setup**, **Uncertain**, **Excluded**) and keywords, allowing you to toggle conditions directly, click **Solve** for a recommended setup, or **Enable** an excluded mod source in one click.
 
 ## Logs and Coordinates
+
+![Excavation log detail view showing coordinates, loot, and actions](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-log-en_us.png)
 
 The **Log** tab records every completed discovery, including items and counts, coordinates, dimension, biome, structure, timestamp, and exact source.
 
 - Group logs by time range, dimension, biome, or note status.
-- Open a log entry to write a note or copy a `/tp` command back to the site.
+- Open a log entry to write a note (up to 500 UTF-16 units) or copy a `/tp` command back to the site.
 - Delete single entries, batch-delete selected entries, clear a table's logs, or clear all logs (deleting logs keeps your unlocked items and advancements intact).
 - Configure per-table auto-retention limits or prune old entries immediately; **noted logs are always protected from auto-cleanup**.
 
@@ -86,9 +119,9 @@ Open **Manage tracked loot tables** from the journal's left sidebar to inspect a
 
 - Filter by **All / Tracked / Untracked / Recently Encountered**, or search by name or full ID (`namespace:path`).
 - See whether a table is a **Top-level catalog entry** or **Included through a parent table**, along with matching rules and parent tables.
-- With permission (single-player host or server OP level 2), edit **World Rules** to toggle built-in rules, add prefix/exact rules, or exclude tables, previewing additions, removals, and moves before saving.
+- With permission (single-player host or server OP level 2), edit **World Rules** to toggle built-in rules, add prefix/exact rules, exclude tables, or adjust collapsible advanced settings. Clicking **Apply** opens a colored preview of added, removed, and moved tables; confirming applies and rebuilds the catalog immediately on the server (including while paused in single-player). Disconnects, timeouts, and version conflicts preserve your draft for review.
 - Admins can also edit and import supplemental table names per language (shared across worlds on the server instance; `en_us` must be set first, and resource pack names take priority).
 
 ## Multiplayer
 
-Progress, favorites, and logs are saved separately per player. Both client and server must have the mod installed.
+Progress, favorites, and logs are saved separately per player. Both client and server must have the same version of the mod installed.
