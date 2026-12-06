@@ -60,8 +60,10 @@ final class CatalogInvocationIndex {
     Entries bootstrap(ResourceLocation table) {
         var preview = sign(new LootInvocationAddress(Kind.PREVIEW, table, table, List.of()));
         var direct = directEntries.getOrDefault(table, List.of());
-        var first = direct.isEmpty() ? preview
-                : sign(new LootInvocationAddress(Kind.ENTRY, direct.getFirst().id(), table, List.of()));
+        var preferred = direct.stream().filter(LootEntryFacts.Entry::preferred).findFirst();
+        var chosen = preferred.orElseGet(() -> direct.isEmpty() ? null : direct.getFirst());
+        var first = chosen == null ? preview
+                : sign(new LootInvocationAddress(Kind.ENTRY, chosen.id(), table, List.of()));
         return new Entries(first, preview, List.of());
     }
 

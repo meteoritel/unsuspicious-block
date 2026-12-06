@@ -35,13 +35,19 @@ final class LootEntryFacts {
     private static final ResourceLocation RULE_PROCESSOR = ResourceLocation.withDefaultNamespace("rule");
     private static final String PROCESSOR_LIST = "worldgen/processor_list";
     private static final FileToIdConverter ENTRIES = FileToIdConverter.json(Constants.MOD_ID + "/loot_invocation_entries");
-    private static final Set<String> ENTRY_FIELDS = Set.of("schema_version", "table", "host", "tool");
+    private static final Set<String> ENTRY_FIELDS = Set.of("schema_version", "table", "host", "tool", "preferred");
     private static final int SCHEMA_VERSION = 1;
     private static final int MAX_ENTRY_BYTES = 32 * 1024;
 
     private LootEntryFacts() {}
 
-    record Entry(ResourceLocation id, ResourceLocation table, LootHost host, ResourceLocation tool, boolean conventional) {}
+    /**
+     * 单条独立抽取证据。
+     *
+     * @param preferred 数据包声明该入口为表的推荐默认视图；缺省或非布尔时为 {@code false}
+     */
+    record Entry(ResourceLocation id, ResourceLocation table, LootHost host, ResourceLocation tool,
+                 boolean conventional, boolean preferred) {}
 
     static Map<ResourceLocation, Entry> capture(ResourceManager resources, Set<ResourceLocation> tables) {
         Map<ResourceLocation, Entry> entries = new LinkedHashMap<>();
@@ -103,7 +109,7 @@ final class LootEntryFacts {
                 }
                 ResourceLocation entry = ENTRIES.fileToId(file);
                 if (entries.containsKey(entry)) throw new IllegalArgumentException("Reserved loot entry ID");
-                entries.put(entry, new Entry(entry, table, host.context(), tool, false));
+                entries.put(entry, new Entry(entry, table, host.context(), tool, false, preferred(json)));
             } catch (IllegalArgumentException | ArithmeticException failure) {
                 Constants.LOG.warn("{}Invalid loot invocation entry {}: {}", Constants.LOG_TAG, file, failure.getMessage());
             }
@@ -113,7 +119,7 @@ final class LootEntryFacts {
 
     private static void add(Map<ResourceLocation, Entry> entries, Set<ResourceLocation> tables, ResourceLocation id, Host host) {
         if (tables.contains(id)) {
-            entries.putIfAbsent(id, new Entry(id, id, host.context(), BuiltInRegistries.ITEM.getKey(host.tool()), true));
+            entries.putIfAbsent(id, new Entry(id, id, host.context(), BuiltInRegistries.ITEM.getKey(host.tool()), true, false));
         }
     }
 
@@ -132,6 +138,13 @@ final class LootEntryFacts {
     private static @Nullable JsonObject object(JsonObject owner, String field) {
         var value = owner.get(field);
         return value != null && value.isJsonObject() ? value.getAsJsonObject() : null;
+    }
+
+    /** 读取可选的推荐标记；字段缺失或不是布尔值时按未声明处理，不影响其余字段解析。 */
+    private static boolean preferred(JsonObject owner) {
+        var value = owner.get("preferred");
+        return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()
+                && value.getAsBoolean();
     }
 
     private static @Nullable ResourceLocation id(JsonObject owner, String field) {
