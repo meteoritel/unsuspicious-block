@@ -331,6 +331,11 @@ public final class LootTableManagementScreen extends UiThemedScreen {
     }
 
     @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+
+    @Override
     public void onClose() {
         if (!modals.isEmpty()) {
             modals.closeTop();

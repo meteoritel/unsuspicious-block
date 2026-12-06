@@ -2,24 +2,26 @@ package com.meteorite.unsuspiciousblock.client.ui.screen;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiFormBody;
-import com.meteorite.meteosuikit.api.control.UiWidgetRow;
-import com.meteorite.meteosuikit.api.layout.UiLinearLayout;
 import com.meteorite.meteosuikit.api.control.UiStatefulWidget;
 import com.meteorite.meteosuikit.api.control.UiTextArea;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.control.UiThemedScreen;
 import com.meteorite.meteosuikit.api.control.UiWidget;
+import com.meteorite.meteosuikit.api.control.UiWidgetRow;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.text.TextMeasurer;
+import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiFocusTarget;
 import com.meteorite.meteosuikit.api.input.UiInputScope;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.layout.UiFormLayout;
+import com.meteorite.meteosuikit.api.layout.UiLinearLayout;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.style.UiThemeContext;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.style.UiThemeContext;
+import com.meteorite.meteosuikit.api.text.TextMeasurer;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -34,6 +36,9 @@ import java.util.List;
  * 配置页共享的滚动排版与固定操作区；页面提供字段、校验与提交。
  */
 public abstract class ConfigFormScreen extends UiThemedScreen {
+    /** 底部状态提示的语义类型。 */
+    protected enum FeedbackKind { ERROR, WARNING, SUCCESS, INFO }
+
     private final Screen parent;
     private final List<UiStatefulWidget> editors = new ArrayList<>();
     private final List<UiFocusTarget> compactTargets = new ArrayList<>();
@@ -45,7 +50,11 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
     private final UiWidgetRow footer = new UiWidgetRow(8, UiWidgetRow.Alignment.CENTER);
     private final UiChildren<UiInputTarget> content = new UiChildren<>();
     private final UiInputScope scope = new UiInputScope(content);
+    private final UiAction saveAction = () -> {
+        if (canSave() && saveDraft()) onClose();
+    };
     private @Nullable Component validationMessage;
+    private FeedbackKind feedbackKind = FeedbackKind.ERROR;
 
     protected ConfigFormScreen(Screen parent, Component title) {
         super(title, new UiThemeContext<>(UnsuspiciousUiTheme.DARK));
@@ -56,6 +65,10 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
         content.add(footer);
         scope.setEscape(this::onClose);
         scope.focus().setListener((previous, current) -> revealField(current));
+    }
+
+    protected final Screen parentScreen() {
+        return parent;
     }
 
     protected final UiTextInput addTextField(Component label, String value) {
@@ -73,6 +86,10 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
         return editor;
     }
 
+    protected final void registerEditor(UiStatefulWidget editor) {
+        editors.add(editor);
+    }
+
     protected final void addField(Component label, UiStatefulWidget editor, int height) {
         editors.add(editor);
         body.add(label, editor, height);
@@ -87,6 +104,17 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
     protected final void addCompactSection(UiWidget section, int height) {
         body.add(Component.empty(), section, height);
         section.addFocusTargets(compactTargets::add);
+    }
+
+    /** 将按宽度动态折行的展示或复合区块加入滚动正文。 */
+    protected final void addDynamicSection(UiWidget section, UiFormLayout.Control measure) {
+        body.add(Component.empty(), section, measure, List.of());
+        section.addFocusTargets(compactTargets::add);
+    }
+
+    /** 通知滚动正文重新测量动态高度的区块。 */
+    protected final void invalidateBodyLayout() {
+        body.invalidateLayout();
     }
 
     private void revealField(@Nullable UiFocusTarget target) {
@@ -113,18 +141,51 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
         return Component.translatable("unsuspiciousblock.config.reset");
     }
 
+    protected List<Component> resetTooltip() {
+        return List.of();
+    }
+
+    protected Component saveLabel() {
+        return Component.translatable("unsuspiciousblock.config.save");
+    }
+
+    protected List<Component> saveTooltip() {
+        return List.of();
+    }
+
+    protected UiControlRole saveButtonRole() {
+        return UiControlRole.SECONDARY;
+    }
+
     protected abstract boolean saveDraft();
 
     protected boolean canEdit() {
         return true;
     }
 
+    protected boolean canSave() {
+        return canEdit();
+    }
+
+    protected int contentMaxWidth() {
+        return 420;
+    }
+
     protected Component notice() {
         return Component.empty();
     }
 
+    protected int noticeColor() {
+        return UiTextScheme.DARK.label();
+    }
+
     protected final void showValidation(Component message) {
+        showFeedback(message, FeedbackKind.ERROR);
+    }
+
+    protected final void showFeedback(Component message, FeedbackKind kind) {
         validationMessage = message;
+        feedbackKind = kind;
     }
 
     @Override
@@ -134,15 +195,12 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
             action.setFocusable(true);
         }
         reset.configure(font, resetLabel(),
-                null, List.of(), () -> {
+                null, resetTooltip(), () -> {
                     resetDraft();
                     validationMessage = null;
                 });
         cancel.configure(font, Component.translatable("gui.cancel"), null, List.of(), this::onClose);
-        save.configure(font, Component.translatable("unsuspiciousblock.config.save"),
-                null, List.of(), () -> {
-                    if (canEdit() && saveDraft()) onClose();
-                });
+        save.configure(font, saveLabel(), null, saveTooltip(), saveAction);
     }
 
     @Override
@@ -150,16 +208,19 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
         boolean editable = canEdit();
         for (UiStatefulWidget editor : editors) editor.setEnabled(editable);
         reset.setEnabled(editable);
-        save.setEnabled(editable);
+        save.setTheme(theme(), saveButtonRole());
+        save.configure(font, saveLabel(), null, saveTooltip(), saveAction);
+        save.setEnabled(canSave());
     }
 
     @Override
     protected void layoutUi() {
         int width = viewport().logicalWidth();
         int height = viewport().logicalHeight();
-        int contentWidth = Math.clamp(width - 28, 0, 420);
-        body.setBounds((width - contentWidth) / 2, 48, contentWidth, Math.max(0, height - 98));
-        footer.setBounds(8, height - 30, Math.max(0, width - 16), 20);
+        int contentWidth = Math.clamp(width - 28, 0, contentMaxWidth());
+        int contentLeft = (width - contentWidth) / 2;
+        body.setBounds(contentLeft, 48, contentWidth, Math.max(0, height - 98));
+        footer.setBounds(contentLeft, height - 30, contentWidth, 20);
     }
 
     @Override
@@ -177,15 +238,25 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
         int width = viewport().logicalWidth();
         int height = viewport().logicalHeight();
         graphics.drawCenteredString(font, title, width / 2, 12, UiTextScheme.DARK.title());
-        graphics.drawCenteredString(font, notice(), width / 2, 28, UiTextScheme.DARK.label());
+        graphics.drawCenteredString(font, notice(), width / 2, 28, noticeColor());
         UiPointer pointer = scope.pointer(x, y).resolve(content);
         body.render(graphics, font, pointer);
         footer.render(graphics, font, pointer);
         if (pointer.allowsTooltip() && pointer.hit() != null) {
             UiTooltipPresenter.render(graphics, font, pointer.hit(), theme().get().tooltipSkin(), x, y);
         }
-        if (validationMessage != null) graphics.drawCenteredString(font, validationMessage,
-                width / 2, height - 44, UiTextScheme.DARK.negative());
+        if (validationMessage != null && !validationMessage.getString().isEmpty()) {
+            graphics.drawCenteredString(font, validationMessage, width / 2, height - 44, feedbackColor());
+        }
+    }
+
+    private int feedbackColor() {
+        return switch (feedbackKind) {
+            case ERROR -> UiTextScheme.DARK.negative();
+            case WARNING -> UiTextScheme.DARK.accent();
+            case SUCCESS -> UiTextScheme.DARK.positive();
+            case INFO -> UiTextScheme.DARK.label();
+        };
     }
 
 }

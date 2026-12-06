@@ -152,6 +152,23 @@ public final class ServerLootTableConfigManager {
         return EditResult.SAVED;
     }
 
+    /**
+     * 写盘并在当前服务端主线程任务内立即应用配置。
+     * 单人暂停界面（如从 Esc 菜单进入配置页）会冻结服务端 tick，
+     * 直接在此完成重建可彻底避免界面陷入等待 tick 应用的死锁。
+     */
+    public static EditResult saveAndApply(MinecraftServer server, long revision, long resources,
+                                          LootTrackingSettings settings) {
+        EditResult saved = save(server, revision, resources, settings);
+        if (saved == EditResult.UNCHANGED) {
+            if (application() == Application.APPLIED) return EditResult.UNCHANGED;
+            return applyCurrent(server, false) ? EditResult.APPLIED : EditResult.APPLY_FAILED;
+        }
+        if (saved != EditResult.SAVED) return saved;
+        if (!refreshRequested) return EditResult.APPLIED;
+        return applyCurrent(server, false) ? EditResult.APPLIED : EditResult.APPLY_FAILED;
+    }
+
     /** 合并同一周期的配置提交和数据包重载；构建失败可由下一次重载重试。 */
     public static void tick(MinecraftServer server) {
         ReloadableServerRegistries.Holder registries = server.reloadableRegistries();
@@ -180,10 +197,14 @@ public final class ServerLootTableConfigManager {
     }
 
     private static boolean apply(MinecraftServer server, boolean discardMeasurements) {
-        refreshRequested = false;
-        boolean applied = ArchaeologyJournalServerCatalog.rebuild(server, current, discardMeasurements);
+        boolean applied = applyCurrent(server, discardMeasurements);
         LootTableManagementHandler.broadcast(server);
         return applied;
+    }
+
+    private static boolean applyCurrent(MinecraftServer server, boolean discardMeasurements) {
+        refreshRequested = false;
+        return ArchaeologyJournalServerCatalog.rebuild(server, current, discardMeasurements);
     }
 
     public static void stop() {

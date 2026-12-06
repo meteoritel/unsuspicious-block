@@ -68,24 +68,25 @@ public final class LootTableManagementHandler {
         sync(player, payload.view() == View.INDEX, null);
     }
 
-    /** 保存前校验草稿的配置与数据包版本，预览经正式目录算法生成。 */
+    /** 保存前校验草稿的配置与数据包版本，预览经正式目录算法生成；显式应用在主线程立即生效。 */
     public static void handleUpdate(ServerPlayer player, UpdateTrackedLootTablePayload payload) {
         MinecraftServer server = player.server;
         EditResult result = receiveEdit(server, player, payload);
         if (result == null) return;
         long revision = ServerLootTableConfigManager.snapshot().revision();
         boolean pending = result == EditResult.SAVED && ServerLootTableConfigManager.application() == Application.PENDING;
-        Receipt receipt = new Receipt(payload.requestId(), result == EditResult.SAVED && !pending
-                ? EditResult.APPLIED : result, revision);
-        if (result == EditResult.SAVED) {
+        EditResult receiptResult = result == EditResult.SAVED && !pending ? EditResult.APPLIED : result;
+        Receipt receipt = new Receipt(payload.requestId(), receiptResult, revision);
+        if (result == EditResult.SAVED || result == EditResult.APPLIED || result == EditResult.APPLY_FAILED) {
             Receipt earlier = PENDING.remove(player);
             if (earlier != null) sendStatus(player, null, new Receipt(
                     earlier.requestId(), EditResult.SUPERSEDED, earlier.revision()));
             if (pending) {
                 PENDING.put(player, receipt);
+                broadcastOthers(server, player);
+            } else {
+                broadcastApplied(server, player);
             }
-            if (pending) broadcastOthers(server, player);
-            else broadcastApplied(server, player);
         }
         sync(player, false, receipt);
     }
@@ -147,7 +148,7 @@ public final class LootTableManagementHandler {
             return EditResult.INVALID;
         }
         if (!payload.preview()) {
-            return ServerLootTableConfigManager.save(server, payload.revision(), payload.resourceRevision(), settings);
+            return ServerLootTableConfigManager.saveAndApply(server, payload.revision(), payload.resourceRevision(), settings);
         }
         try {
             var preview = ServerLootTableConfigManager.preview(server, settings, selected);
