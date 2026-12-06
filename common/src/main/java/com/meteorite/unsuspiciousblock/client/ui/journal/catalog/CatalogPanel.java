@@ -187,6 +187,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
 
     public CatalogPanel(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
+        this.view.setPolicy(new UiScrollView.Policy(1, SCROLLBAR_MIN_THUMB, 0, false, false));
         this.view.setScrollbarVisible(true);
         syncViewport();
         syncContentHeight();
@@ -237,8 +238,9 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     }
 
     public void setCategories(List<CategoryEntryData> values) {
+        boolean sameMode = mode == Mode.CATEGORIES;
         int carriedOffset = firstVisibleIndex();
-        if (mode != Mode.CATEGORIES) pressed = null;
+        if (!sameMode) pressed = null;
         directoryCategory = null;
         this.mode = Mode.CATEGORIES;
         this.categories.clear();
@@ -247,12 +249,13 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         this.progressTextCache.clear();
         this.metrics.clear();
         syncContentHeight();
-        this.view.setOffset(itemsToPixels(carriedOffset));
+        if (!sameMode) this.view.setOffset(itemsToPixels(carriedOffset));
     }
 
     public void setEntries(@Nullable ResourceLocation category, List<CatalogEntryData> values) {
         boolean sameMode = this.mode == Mode.TABLES;
-        if (!sameMode || !Objects.equals(directoryCategory, category)) pressed = null;
+        boolean sameDirectory = sameMode && Objects.equals(directoryCategory, category);
+        if (!sameDirectory) pressed = null;
         directoryCategory = category;
         int carriedPixelOffset = this.view.offset();
         int carriedItemOffset = firstVisibleIndex();
@@ -263,7 +266,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         this.progressTextCache.clear();
         this.metrics.clear();
         syncContentHeight();
-        this.view.setOffset(sameMode ? carriedPixelOffset : itemsToPixels(carriedItemOffset));
+        if (!sameDirectory) this.view.setOffset(sameMode ? carriedPixelOffset : itemsToPixels(carriedItemOffset));
     }
 
     public Mode mode() {
@@ -296,7 +299,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
      */
     public void ensureIndexVisible(int index) {
         if (index < 0) return;
-        view.ensureVisible(contentBounds(index));
+        view.ensureVisible(scrollRowBounds(index));
     }
 
     /**
@@ -304,7 +307,12 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
      */
     public void ensureIndexVisibleSmoothly(int index) {
         if (index < 0) return;
-        view.ensureVisibleSmoothly(contentBounds(index));
+        view.ensureVisibleSmoothly(scrollRowBounds(index));
+    }
+
+    private UiRect scrollRowBounds(int index) {
+        UiRect cell = contentBounds(index);
+        return new UiRect(cell.x(), cell.y(), cell.width(), stride());
     }
 
     private UiRect contentBounds(int index) {
@@ -447,11 +455,6 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         return geometry.visibleCells(view.offset(), view.viewport().height(), totalCount);
     }
 
-    /** 滚轮一格走一整行，与滚动政策的对齐步长保持一致，避免阻尼途中出现跨行跳变。 */
-    private int scrollStep() {
-        return stride();
-    }
-
     private void refreshTextCacheLanguage() {
         Language language = Language.getInstance();
         if (language != this.cachedLanguage) {
@@ -494,19 +497,17 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
 
     private void syncViewport() {
         int left = Math.min(buttonX(), categoryLeft());
-        this.view.setPolicy(new UiScrollView.Policy(stride(), SCROLLBAR_MIN_THUMB, 0, false, false));
         this.view.setViewport(left, listTop(), buttonX() + buttonWidth() + SCROLLBAR_GAP + SCROLLBAR_WIDTH - left, listHeight());
         this.view.setScrollbarWidth(SCROLLBAR_WIDTH);
-        this.view.setStep(scrollStep());
     }
 
     private void syncContentHeight() {
-        this.view.setPolicy(new UiScrollView.Policy(stride(), SCROLLBAR_MIN_THUMB, 0, false, false));
         this.view.setViewport(this.view.viewport().x(), this.view.viewport().y(),
                 this.view.viewport().width(), listHeight());
-        this.view.setContentHeight(mode == Mode.CATEGORIES ? CATEGORY_METRICS.contentHeight(categories.size())
-                : TABLE_METRICS.contentHeight(entries.size()));
-        this.view.setStep(scrollStep());
+        int rows = mode == Mode.CATEGORIES ? CATEGORY_METRICS.rowCount(categories.size()) : entries.size();
+        // 末行保留行间距，使滚到底时与整行视口对齐。
+        this.view.setContentHeight(rows * stride());
+        this.view.setStep(stride());
     }
 
     private int itemsToPixels(int items) {

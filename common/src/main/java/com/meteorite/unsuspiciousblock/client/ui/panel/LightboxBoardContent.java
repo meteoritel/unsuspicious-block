@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.control.UiLightbox;
+import com.meteorite.meteosuikit.api.control.UiScrollView;
 import com.meteorite.meteosuikit.api.control.UiStatefulTarget;
 import com.meteorite.meteosuikit.api.control.UiWidgetShell;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
@@ -78,6 +79,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     private final UiWidgetShell shell = new UiWidgetShell(this, this::endInteraction);
     private final UiTransform transform = UiTransform.ofScales(0.5, 0.75, 1.0, 1.5, 2.0);
+    private final UiScrollView verticalScroll = new UiScrollView();
     private final Component accessibleTitle;
     private final List<Hotspot> hotspots = new ArrayList<>();
 
@@ -90,6 +92,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     private double dragDistance;
     private boolean draggingScrollbar;
     private double scrollbarGrabOffset;
+    private double scrollTopPanY;
+    private double scrollBottomPanY;
     private boolean retainPositionOnFit;
     @Nullable
     private String pressedHotspotId;
@@ -153,13 +157,17 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     /** 筛选缩短正文后，将视口移回正文的有效纵向范围。 */
     protected final void clampVerticalScroll() {
-        transform.restore(transform.zoomIndex(), transform.panX(), Math.clamp(transform.panY(), minPanY(), 0));
+        setVerticalPan(Math.clamp(transform.panY(), minPanY(), 0));
+        syncVerticalScroll();
     }
 
     /** 子类在 {@link #rebuildBoard} 结尾提交画布逻辑总宽高。 */
     protected final void finishLayout(int width, int height) {
         boardWidth = Math.max(1, width);
-        boardHeight = Math.max(1, height);
+        int nextHeight = Math.max(1, height);
+        if (boardHeight == nextHeight) return;
+        boardHeight = nextHeight;
+        syncVerticalScroll();
     }
 
     private void ensureLayout(Font font) {
@@ -191,6 +199,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         }
         shell.setBounds(viewport.x(), viewport.y(), viewport.width(), viewport.height());
         transform.setViewport(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+        verticalScroll.setViewport(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+        syncVerticalScroll();
         layoutDirty = true;
     }
 
@@ -303,7 +313,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     private void dragScrollbar(VerticalScrollbar scrollbar, double pointerY) {
         double progress = (pointerY - scrollbarGrabOffset - scrollbar.track().y()) / scrollbar.travel();
-        transform.restore(transform.zoomIndex(), transform.panX(), minPanY() * Math.clamp(progress, 0.0, 1.0));
+        setVerticalPan(minPanY() * Math.clamp(progress, 0.0, 1.0));
+        syncVerticalScroll();
     }
 
     /** 灯箱的滚轮入口，Ctrl 缩放，Alt 横移，普通滚轮纵向滚动。 */
@@ -316,9 +327,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         boolean ctrlDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_CONTROL)
                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_CONTROL);
         if (ctrlDown) {
-            int previous = transform.zoomIndex();
-            transform.zoomBy((int) Math.signum(amount), anchorX, anchorY);
-            return previous != transform.zoomIndex();
+            return zoomAt((int) Math.signum(amount), anchorX, anchorY);
         }
         boolean altDown = InputConstants.isKeyDown(window, GLFW.GLFW_KEY_LEFT_ALT)
                 || InputConstants.isKeyDown(window, GLFW.GLFW_KEY_RIGHT_ALT);
@@ -338,9 +347,15 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         }
         double centerX = bounds().x() + bounds().width() / 2.0;
         double centerY = bounds().y() + bounds().height() / 2.0;
+        return zoomAt(direction, centerX, centerY);
+    }
+
+    private boolean zoomAt(int direction, double anchorX, double anchorY) {
         int previous = transform.zoomIndex();
-        transform.zoomBy(direction, centerX, centerY);
-        return previous != transform.zoomIndex();
+        transform.zoomBy(direction, anchorX, anchorY);
+        if (previous == transform.zoomIndex()) return false;
+        syncVerticalScroll();
+        return true;
     }
 
     /** 默认恢复 100% 清晰字号并将视口复位到顶部起点，绝不压成 50% 蚂蚁字。 */
@@ -348,9 +363,10 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     public void fit() {
         if (retainPositionOnFit) {
             retainPositionOnFit = false;
-            return;
+        } else {
+            transform.reset();
         }
-        transform.reset();
+        syncVerticalScroll();
     }
 
     @Override
@@ -377,6 +393,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             if (!primary) {
                 return false;
             }
+            stopVerticalScroll();
             onPrimaryPress(null);
             draggingScrollbar = true;
             int thumbTop = scrollbar.renderedThumbTop();
@@ -394,6 +411,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             if (!primary && hit == null) {
                 return false;
             }
+            stopVerticalScroll();
             pressedHotspotId = hit != null ? hit.id() : null;
             if (primary) {
                 onPrimaryPress(pressedHotspotId);
@@ -432,6 +450,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             return panLocked || pressedButton == GLFW.GLFW_MOUSE_BUTTON_RIGHT;
         }
         transform.panBy(screenDx, screenDy);
+        syncVerticalScroll();
         return true;
     }
 
@@ -470,11 +489,17 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         session = null;
     }
 
+    @Override
+    public void scopeExited(UiInteractionSession.EndReason reason) {
+        verticalScroll.scopeExited(reason);
+    }
+
     private void endInteraction(UiInteractionSession.EndReason reason) {
         if (session != null) {
             session.end(this, reason);
         }
         clearPointerState();
+        stopVerticalScroll();
     }
 
     private void clearPointerState() {
@@ -533,8 +558,14 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             case GLFW.GLFW_KEY_RIGHT -> transform.panBy(-stepX, 0);
             case GLFW.GLFW_KEY_PAGE_UP -> scrollVertically(bounds().height() * 0.85);
             case GLFW.GLFW_KEY_PAGE_DOWN -> scrollVertically(-bounds().height() * 0.85);
-            case GLFW.GLFW_KEY_HOME -> transform.restore(transform.zoomIndex(), 0, 0);
-            case GLFW.GLFW_KEY_END -> transform.restore(transform.zoomIndex(), transform.panX(), minPanY());
+            case GLFW.GLFW_KEY_HOME -> {
+                transform.restore(transform.zoomIndex(), 0, 0);
+                syncVerticalScroll();
+            }
+            case GLFW.GLFW_KEY_END -> {
+                setVerticalPan(minPanY());
+                syncVerticalScroll();
+            }
             default -> {
                 return false;
             }
@@ -607,12 +638,36 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     }
 
     private boolean scrollVertically(double screenDelta) {
-        double previousPanY = transform.panY();
-        transform.panBy(0, screenDelta);
-        // 自由拖动越过正文边缘后，可逐步滚回正文，避免首格滚轮使画布跳变。
-        double panY = Math.clamp(transform.panY(), Math.min(minPanY(), previousPanY), Math.max(0, previousPanY));
+        if (draggingScrollbar || !Double.isFinite(screenDelta)) return false;
+        return verticalScroll.scrollByPixels(screenDelta);
+    }
+
+    @Override
+    public void advanceFrame(long nowMillis) {
+        int previousOffset = verticalScroll.offset();
+        verticalScroll.advanceFrame(nowMillis);
+        if (verticalScroll.offset() != previousOffset) {
+            setVerticalPan(Math.max(scrollBottomPanY, scrollTopPanY - verticalScroll.offset() / transform.scale()));
+        }
+    }
+
+    private void setVerticalPan(double panY) {
         transform.restore(transform.zoomIndex(), transform.panX(), panY);
-        return previousPanY != panY;
+    }
+
+    private void stopVerticalScroll() {
+        verticalScroll.setOffset(verticalScroll.offset());
+    }
+
+    private void syncVerticalScroll() {
+        double panY = transform.panY();
+        // 自由平移可越过正文；将当前位置纳入滚轮范围，避免接管时跳回边缘。
+        scrollTopPanY = Math.max(0.0, panY);
+        scrollBottomPanY = Math.min(minPanY(), panY);
+        double scale = transform.scale();
+        int travel = (int) Math.ceil((scrollTopPanY - scrollBottomPanY) * scale);
+        verticalScroll.setContentHeight(bounds().height() + travel);
+        verticalScroll.setOffset((int) Math.round((scrollTopPanY - panY) * scale));
     }
 
     private double minPanY() {
