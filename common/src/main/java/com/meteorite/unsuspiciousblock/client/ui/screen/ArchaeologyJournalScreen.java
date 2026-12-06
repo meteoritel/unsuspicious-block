@@ -292,9 +292,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     @Override
     protected UiInputScope inputScope() {
-        List<UiLayer> topLayers = new ArrayList<>();
-        UiLayer scenario = overlays.layer();
-        if (scenario != null) topLayers.add(scenario);
+        List<UiLayer> topLayers = new ArrayList<>(overlays.layers());
         topLayers.addAll(confirmations.layers());
         layers.setOverlays(topLayers);
         return layers.activeScope();
@@ -339,6 +337,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         pendingReading = null;
         return trackNavigation(() -> {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE && overlays.dismissOnEscape(inputScope())) return true;
             if (super.keyPressed(keyCode, scanCode, modifiers)) return true;
             if (catalogToolbar.isSearchFocused()) return false;
             if (this.minecraft != null && this.minecraft.options.keyInventory.matches(keyCode, scanCode)) {

@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
@@ -11,7 +12,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,22 +63,84 @@ public record SimulationOptions(long generation,
         return worldConstraints.selection(controls, input.enabledConditions(), input.disabledMods(), input.environment());
     }
 
-    /**
-     * 返回下一组勾选。未选条件发生冲突时返回 {@code null}，
-     * 已选条件的下一状态冲突时可直接撤销该条件。
-     */
+    /** 可执行的条件修改及其将取消的其他地点项，保留签发选项的正反向。 */
+    public record ConditionChange(Set<String> enabled, List<ConditionOption> replacedLocations) {
+        /** 固化当前编辑结果，保留签发与选择顺序供界面使用。 */
+        public ConditionChange {
+            enabled = Collections.unmodifiableSet(new LinkedHashSet<>(enabled));
+            replacedLocations = List.copyOf(replacedLocations);
+        }
+    }
+
+    /** 返回点击后的勾选，无法切换时返回 {@code null}。 */
     public @Nullable Set<String> cycleCondition(ConditionOption option, Collection<String> enabled,
-                                                 Collection<String> disabled, Environment environment) {
+                                                Collection<String> disabled, Environment environment) {
+        var change = cycleConditionChange(option, enabled, disabled, environment);
+        return change == null ? null : new LinkedHashSet<>(change.enabled());
+    }
+
+    /** 预览下一次点击及地点替换，无法切换时返回 {@code null}。 */
+    public @Nullable ConditionChange cycleConditionChange(ConditionOption option, Collection<String> enabled,
+                                                          Collection<String> disabled, Environment environment) {
+        if (option.inverted() || !option.active(disabled)) return null;
         Set<String> next = new LinkedHashSet<>(enabled);
         option.cycle(next);
-        if (enabled.containsAll(next) || !worldConflict(next, disabled,
-                option.location() ? Environment.SPECIFIC : environment)) return next;
+        var change = resolveConditionChange(option, enabled, disabled, environment, next);
+        if (change != null) return change;
+        if (!enabled.contains(option.id()) && !enabled.contains(ConditionOption.negativeId(option.id()))) return null;
+        return setCondition(option, enabled, disabled, environment, null);
+    }
 
-        String negative = ConditionOption.negativeId(option.id());
-        if (!enabled.contains(option.id()) && !enabled.contains(negative)) return null;
+    /**
+     * 定向设置签发的正向条件；{@code value} 为空时撤销显式勾选，
+     * 目标状态不可达时返回 {@code null}。
+     */
+    public @Nullable ConditionChange setCondition(ConditionOption option, Collection<String> enabled,
+                                                  Collection<String> disabled, Environment environment,
+                                                  @Nullable Boolean value) {
+        if (option.inverted() || !option.active(disabled)) return null;
+        var controlled = (Controlled) option.condition().semantics();
+        Set<String> next = new LinkedHashSet<>(enabled);
         next.remove(option.id());
-        next.remove(negative);
-        return next;
+        next.remove(ConditionOption.negativeId(option.id()));
+        if (value != null && !value.equals(controlled.outcome(false, false))) {
+            String id = value ? option.id() : ConditionOption.negativeId(option.id());
+            if (!value && !controlled.explicit()) return null;
+            next.add(id);
+        }
+        return resolveConditionChange(option, enabled, disabled, environment, next);
+    }
+
+    private @Nullable ConditionChange resolveConditionChange(ConditionOption target, Collection<String> enabled,
+                                                             Collection<String> disabled, Environment environment,
+                                                             Set<String> next) {
+        Environment scope = target.location() ? Environment.SPECIFIC : environment;
+        if (enabled.containsAll(next) || !worldConflict(next, disabled, scope)) {
+            return new ConditionChange(next, List.of());
+        }
+        if (!target.location()) return null;
+
+        List<ConditionOption> otherLocations = new ArrayList<>();
+        String opposite = ConditionOption.negativeId(target.id());
+        for (ConditionOption option : conditions()) {
+            if (option.location() && option.active(disabled)
+                    && !option.id().equals(target.id()) && !option.id().equals(opposite)
+                    && next.remove(option.id())) {
+                otherLocations.add(option);
+            }
+        }
+        if (worldConflict(next, disabled, scope)) return null;
+
+        // 按签发顺序恢复与新地点相容的勾选，组合冲突也使用同一份世界约束判定。
+        List<ConditionOption> replaced = new ArrayList<>();
+        for (ConditionOption option : otherLocations) {
+            next.add(option.id());
+            if (worldConflict(next, disabled, scope)) {
+                next.remove(option.id());
+                replaced.add(option);
+            }
+        }
+        return new ConditionChange(next, replaced);
     }
 
     /** 判断重新计入模组后，保留的勾选是否会造成世界事实冲突。 */

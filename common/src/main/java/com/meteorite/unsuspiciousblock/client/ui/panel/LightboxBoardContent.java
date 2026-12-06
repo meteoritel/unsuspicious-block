@@ -53,11 +53,16 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             String id,
             UiRect rect,
             @Nullable JournalTooltipSpec tooltip,
-            @Nullable UiAction action
+            @Nullable UiAction action,
+            @Nullable UiAction secondaryAction
     ) {
         protected Hotspot {
             Objects.requireNonNull(id);
             Objects.requireNonNull(rect);
+        }
+
+        @Nullable UiAction action(int button) {
+            return button == GLFW.GLFW_MOUSE_BUTTON_RIGHT ? secondaryAction : action;
         }
     }
 
@@ -80,11 +85,12 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     private int boardHeight = 1;
     private boolean layoutDirty = true;
     private boolean panLocked;
-    private boolean pointerDown;
+    private int pressedButton = -1;
     private boolean dragged;
     private double dragDistance;
     private boolean draggingScrollbar;
     private double scrollbarGrabOffset;
+    private boolean retainPositionOnFit;
     @Nullable
     private String pressedHotspotId;
     @Nullable
@@ -112,7 +118,42 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     /** 子类在 {@link #rebuildBoard} 内登记可悬停或可点击热点（后登记者命中优先级更高）。 */
     protected final void registerHotspot(String id, UiRect rect,
                                          @Nullable JournalTooltipSpec tooltip, @Nullable UiAction action) {
-        hotspots.add(new Hotspot(id, rect, tooltip, action));
+        registerHotspot(id, rect, tooltip, action, null);
+    }
+
+    /** 登记同一热点的主键动作与可选右键短按动作。 */
+    protected final void registerHotspot(String id, UiRect rect, @Nullable JournalTooltipSpec tooltip,
+                                         @Nullable UiAction action, @Nullable UiAction secondaryAction) {
+        hotspots.add(new Hotspot(id, rect, tooltip, action, secondaryAction));
+    }
+
+    /** 通知子类主键按下位置，供编辑控件管理局部焦点。 */
+    protected void onPrimaryPress(@Nullable String hotspotId) {
+    }
+
+    /** 在画布导航前处理编辑控件的键盘按键。 */
+    protected boolean handleKeyPressed(int key, int scan, int modifiers) {
+        return false;
+    }
+
+    /** 在画布拥有焦点时将文本输入交给子类编辑控件。 */
+    protected boolean handleCharTyped(char value, int modifiers) {
+        return false;
+    }
+
+    /** 返回是否已处理当前视图的 Esc，供覆盖层决定是否退出。 */
+    protected boolean handleEscape() {
+        return false;
+    }
+
+    /** 同一灯箱切回此画布时保留视口，跳过外壳安排的一次 fit。 */
+    final void retainPositionOnNextFit() {
+        retainPositionOnFit = true;
+    }
+
+    /** 筛选缩短正文后，将视口移回正文的有效纵向范围。 */
+    protected final void clampVerticalScroll() {
+        transform.restore(transform.zoomIndex(), transform.panX(), Math.clamp(transform.panY(), minPanY(), 0));
     }
 
     /** 子类在 {@link #rebuildBoard} 结尾提交画布逻辑总宽高。 */
@@ -305,6 +346,10 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     /** 默认恢复 100% 清晰字号并将视口复位到顶部起点，绝不压成 50% 蚂蚁字。 */
     @Override
     public void fit() {
+        if (retainPositionOnFit) {
+            retainPositionOnFit = false;
+            return;
+        }
         transform.reset();
     }
 
@@ -320,13 +365,19 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     @Override
     public boolean mousePressed(UiInputContext context) {
-        if (!canFocus() || context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT
+        int button = context.button();
+        boolean primary = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
+        if (!canFocus() || pressedButton != -1 || !primary && button != GLFW.GLFW_MOUSE_BUTTON_RIGHT
                 || !bounds().contains(context.pointerX(), context.pointerY())) {
             return false;
         }
         VerticalScrollbar scrollbar = verticalScrollbar(bounds());
         double y = context.pointerY();
         if (scrollbar != null && scrollbar.track().contains(context.pointerX(), y)) {
+            if (!primary) {
+                return false;
+            }
+            onPrimaryPress(null);
             draggingScrollbar = true;
             int thumbTop = scrollbar.renderedThumbTop();
             if (y >= thumbTop && y < thumbTop + scrollbar.thumbHeight()) {
@@ -339,14 +390,20 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         } else {
             double localX = transform.toLocalX(context.pointerX());
             double localY = transform.toLocalY(y);
-            Hotspot hit = findActionHotspot(localX, localY);
+            Hotspot hit = findActionHotspot(localX, localY, button);
+            if (!primary && hit == null) {
+                return false;
+            }
             pressedHotspotId = hit != null ? hit.id() : null;
+            if (primary) {
+                onPrimaryPress(pressedHotspotId);
+            }
         }
-        pointerDown = true;
+        pressedButton = button;
         dragged = false;
         dragDistance = 0.0;
         session = context.scope().interaction();
-        session.begin(this, UiInteractionSession.Source.POINTER, GLFW.GLFW_MOUSE_BUTTON_LEFT);
+        session.begin(this, UiInteractionSession.Source.POINTER, button);
         return true;
     }
 
@@ -363,7 +420,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     }
 
     private boolean handleDrag(double screenDx, double screenDy) {
-        if (!canFocus() || !pointerDown) {
+        if (!canFocus() || pressedButton == -1) {
             return false;
         }
         dragDistance += Math.hypot(screenDx, screenDy);
@@ -371,8 +428,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             dragged = true;
             pressedHotspotId = null;
         }
-        if (panLocked || !dragged) {
-            return panLocked;
+        if (panLocked || pressedButton == GLFW.GLFW_MOUSE_BUTTON_RIGHT || !dragged) {
+            return panLocked || pressedButton == GLFW.GLFW_MOUSE_BUTTON_RIGHT;
         }
         transform.panBy(screenDx, screenDy);
         return true;
@@ -380,7 +437,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     @Override
     public boolean mouseReleased(UiInputContext context) {
-        if (!canFocus() || context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        int button = context.button();
+        if (!canFocus() || pressedButton == -1 || button != pressedButton) {
             return false;
         }
         boolean wasDraggingScrollbar = draggingScrollbar;
@@ -395,10 +453,13 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         }
         double localX = transform.toLocalX(context.pointerX());
         double localY = transform.toLocalY(context.pointerY());
-        Hotspot released = findActionHotspot(localX, localY);
-        if (released != null && released.id().equals(pendingId) && released.action() != null) {
-            released.action().run();
-            return true;
+        Hotspot released = findActionHotspot(localX, localY, button);
+        if (released != null && released.id().equals(pendingId)) {
+            UiAction action = released.action(button);
+            if (action != null) {
+                action.run();
+                return true;
+            }
         }
         return false;
     }
@@ -417,7 +478,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     }
 
     private void clearPointerState() {
-        pointerDown = false;
+        pressedButton = -1;
         dragged = false;
         dragDistance = 0.0;
         draggingScrollbar = false;
@@ -460,6 +521,9 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         if (!canFocus()) {
             return false;
         }
+        if (handleKeyPressed(key, scan, modifiers)) {
+            return true;
+        }
         double stepY = Math.max(24.0, bounds().height() / 5.0);
         double stepX = Math.max(24.0, bounds().width() / 6.0);
         switch (key) {
@@ -476,6 +540,11 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             }
         }
         return true;
+    }
+
+    @Override
+    public boolean charTyped(char value, int modifiers) {
+        return canFocus() && handleCharTyped(value, modifiers);
     }
 
     @Override
@@ -508,7 +577,8 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             int sh = Math.max(1, (int) Math.round(spot.rect().height() * transform.scale()));
             UiRect screenRect = new UiRect(sx, sy, sw, sh);
             nodes.add(new UiLayoutNode(
-                    spot.action() != null ? UiLayoutNode.Kind.CONTROL : UiLayoutNode.Kind.ROW,
+                    spot.action() != null || spot.secondaryAction() != null
+                            ? UiLayoutNode.Kind.CONTROL : UiLayoutNode.Kind.ROW,
                     screenRect, Component.empty(), sw, sw, true, true, List.of())
                     .identified("lightbox/" + spot.id(), this).clippedTo(clip));
         }
@@ -526,10 +596,10 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         return null;
     }
 
-    private @Nullable Hotspot findActionHotspot(double localX, double localY) {
+    private @Nullable Hotspot findActionHotspot(double localX, double localY, int button) {
         for (int i = hotspots.size() - 1; i >= 0; i--) {
             Hotspot spot = hotspots.get(i);
-            if (spot.action() != null && spot.rect().contains(localX, localY)) {
+            if (spot.action(button) != null && spot.rect().contains(localX, localY)) {
                 return spot;
             }
         }

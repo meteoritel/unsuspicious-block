@@ -352,7 +352,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 conditionId -> JournalClientConnection.scenario().toggleCondition(currentTable, conditionId),
                 source -> JournalClientConnection.scenario().toggleMod(currentTable, source),
                 environment -> JournalClientConnection.scenario().selectEnvironment(currentTable, environment),
-                locateTarget);
+                locateTarget, recommendTarget);
         conditionView.setContent(conditionTree);
 
         UiAction openParams = () -> overlays.open(new ScenarioParamsOverlay(overlays, currentTable, choice.conditions(),
@@ -429,7 +429,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 expandTooltip,
                 () -> ScenarioExpandedOverlay.openScenario(
                         overlays, currentTable, structure.displayName(),
-                        locateTarget, viewDrops, itemLookup, recommendTarget));
+                        locateTarget, viewDrops, itemLookup));
         expandButton.setAccessibleName(ScenarioSession.text("frame.expand"));
     }
 

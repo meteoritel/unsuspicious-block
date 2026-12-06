@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.RecommendationS
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
@@ -65,6 +66,8 @@ public final class ScenarioSession {
     private static final int MAX_CACHE_ATTEMPTS = 3;
     private static final int INPUT_CACHE_CAPACITY = 64;
     private static final String TIMEOUT = "timeout";
+    private static final SimulationAssistTarget PLAYER_STATE = new SimulationAssistTarget(
+            SimulationAssistTarget.Kind.PLAYER_STATE, "");
 
     /** 结果状态及两处场景页面共用的计算按钮规则。 */
     public enum Status implements CalculationState {
@@ -111,6 +114,9 @@ public final class ScenarioSession {
     private record DescriptionRequest(long id, LootInvocationRef ref, long started) {
     }
 
+    private record DraftProbe(long id, Draft draft, long started, Consumer<DraftProbeResult> complete) {
+    }
+
     private State state = new State();
     private @Nullable LootInvocationRef visibleRef;
     private @Nullable LootInvocationAddress requestedAddress;
@@ -143,6 +149,7 @@ public final class ScenarioSession {
         @Nullable
         private SyncSimulationAssistPayload assist;
         private long assistStarted;
+        private @Nullable DraftProbe draftProbe;
         private List<Component> notes = List.of();
         @Nullable
         private ResourceLocation notesTable;
@@ -299,17 +306,25 @@ public final class ScenarioSession {
         }
     }
 
-    private CommitResult commit(Draft draft) {
-        if (!active || draft.session() != identity) return new CommitResult(false, text("draft.connection_changed"));
+    private @Nullable Component draftVersionError(Draft draft) {
+        if (!active || draft.session() != identity) return text("draft.connection_changed");
         var call = descriptor(draft.table());
-        if (call == null || call.options() == null) return new CommitResult(false, text("draft.unavailable"));
-        if (!call.ref().equals(draft.ref()) || viewRevision != draft.viewRevision()) return new CommitResult(false, text("draft.content_changed"));
+        if (call == null || call.options() == null) return text("draft.unavailable");
+        if (!call.ref().equals(draft.ref()) || viewRevision != draft.viewRevision()) return text("draft.content_changed");
         if (selectionRevisions.getOrDefault(draft.table(), 0L) != draft.selectionRevision())
-            return new CommitResult(false, text("draft.selection_changed"));
-        if (call.options().worldConflict(draft.input().enabledConditions(), draft.input().disabledMods(),
+            return text("draft.selection_changed");
+        return null;
+    }
+
+    private CommitResult commit(Draft draft) {
+        Component versionError = draftVersionError(draft);
+        if (versionError != null) return new CommitResult(false, versionError);
+        var call = Objects.requireNonNull(descriptor(draft.table()));
+        var options = signedOptions(draft.table());
+        if (options.worldConflict(draft.input().enabledConditions(), draft.input().disabledMods(),
                 draft.input().environment()))
             return new CommitResult(false, text("scope.location_conflict"));
-        var canonical = call.options().resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
+        var canonical = options.resolve(draft.input().enabledConditions(), draft.input().disabledMods(),
                 draft.input().params(), draft.input().environment());
         if (canonical.isEmpty()) return new CommitResult(false, text("failure.rejected_input"));
         var choice = new SimulationPreferenceStore.Selection(draft.input());
@@ -347,6 +362,16 @@ public final class ScenarioSession {
         CommitResult result = commit(draft);
         if (result.applied()) request(draft.table(), true);
         return result;
+    }
+
+    /** 查询当前版本草稿的计算状态，供编辑器选择应用动作。 */
+    public CalculationState draftCalculation(Draft draft) {
+        if (draftVersionError(draft) != null) return Status.UNCOMPUTED;
+        var input = draft.input();
+        return signedOptions(draft.table()).resolve(
+                        input.enabledConditions(), input.disabledMods(), input.params(), input.environment())
+                .map(resolved -> calculation(draft.table(), resolved.key()))
+                .orElse(Status.UNCOMPUTED);
     }
 
     /**
@@ -501,24 +526,47 @@ public final class ScenarioSession {
         applyDraft(draft(table, conditions, params));
     }
 
-    /**
-     * 切换单条环境条件的勾选状态。
-     */
+    /** 循环切换单条条件，并在地点冲突可消解时替换冲突地点。 */
     public void toggleCondition(ResourceLocation table, String conditionId) {
+        editCondition(table, conditionId, true, null);
+    }
+
+    /** 撤销指定条件的显式选择，使其回到签发的默认状态。 */
+    public void resetCondition(ResourceLocation table, String conditionId) {
+        setCondition(table, conditionId, null);
+    }
+
+    /** 设置正向条件的目标真值，传入 {@code null} 时撤销显式选择。 */
+    public void setCondition(ResourceLocation table, String conditionId, @Nullable Boolean value) {
+        editCondition(table, conditionId, false, value);
+    }
+
+    private void editCondition(ResourceLocation table, String conditionId, boolean cycle, @Nullable Boolean value) {
         var current = selection(table);
-        if (current == null) {
-            return;
-        }
+        if (current == null) return;
         var options = signedOptions(table);
         for (ConditionOption option : options.conditions()) {
-            if (!option.inverted() && option.id().equals(conditionId) && option.active(current.disabledMods())) {
-                var next = options.cycleCondition(option, current.conditions(), current.disabledMods(), current.environment());
-                if (next == null) return;
-                var environment = option.location() ? Environment.SPECIFIC : current.environment();
-                applyDraft(draft(table, new SimulationInput(List.copyOf(next), current.disabledMods(), current.params(), environment)));
-                return;
-            }
+            if (option.inverted() || !option.id().equals(conditionId)) continue;
+            var change = cycle
+                    ? options.cycleConditionChange(option, current.conditions(), current.disabledMods(), current.environment())
+                    : options.setCondition(option, current.conditions(), current.disabledMods(), current.environment(), value);
+            if (change == null || change.enabled().size() == current.conditions().size()
+                    && change.enabled().containsAll(current.conditions())) return;
+            var environment = option.location() ? Environment.SPECIFIC : current.environment();
+            applyDraft(draft(table, new SimulationInput(List.copyOf(change.enabled()), current.disabledMods(),
+                    current.params(), environment)));
+            return;
         }
+    }
+
+    /** 按有限的 {@code delta} 增减当前幸运，裁剪至幸运范围后查询对应缓存。 */
+    public void adjustLuck(ResourceLocation table, float delta) {
+        var current = selection(table);
+        if (current == null) return;
+        var params = current.params();
+        float luck = (float) Math.clamp(params.luck() + (double) delta, LuckGrid.MIN_LUCK, LuckGrid.MAX_LUCK);
+        var next = new ScenarioParams(luck, params.toolId(), params.toolEnchantments());
+        if (!next.equals(params)) applyDraft(draft(table, current.conditions(), next));
     }
 
     /** 选择概率计算的地点模式；切至自然生成地或全部地点时清除手选地点条件。 */
@@ -941,7 +989,42 @@ public final class ScenarioSession {
      * 请求服务端读取玩家当前自身状态并自动填入可勾选条件与装备参数。
      */
     public void requestPlayerProbe(ResourceLocation table) {
-        requestAssist(table, new SimulationAssistTarget(SimulationAssistTarget.Kind.PLAYER_STATE, ""));
+        requestAssist(table, PLAYER_STATE);
+    }
+
+    /** 草稿同步的结果；输入为空时提示说明未能回填的原因。 */
+    public record DraftProbeResult(@Nullable SimulationInput input, List<Component> notes) {
+        /** 固化回包提示，供编辑器在后续帧展示。 */
+        public DraftProbeResult {
+            notes = List.copyOf(notes);
+        }
+    }
+
+    /**
+     * 以当前草稿为基准读取玩家状态，通过客户端线程回调交还输入与提示。
+     * 返回该请求的取消动作；请求未发出时同步交还错误并返回 {@code null}。
+     */
+    public @Nullable Runnable requestPlayerProbeForDraft(Draft draft, Consumer<DraftProbeResult> complete) {
+        Component error = draftVersionError(draft);
+        if (error != null) {
+            complete.accept(new DraftProbeResult(null, List.of(error)));
+            return null;
+        }
+        var input = draft.input();
+        var resolved = signedOptions(draft.table()).resolve(
+                input.enabledConditions(), input.disabledMods(), input.params(), input.environment());
+        if (resolved.isEmpty() || state.draftProbe != null) {
+            String key = resolved.isEmpty() ? "assist_invalid" : "assist_busy";
+            complete.accept(new DraftProbeResult(null, List.of(text(key))));
+            return null;
+        }
+        var pending = new DraftProbe(++sequence, draft, clock.getAsLong(), complete);
+        state.draftProbe = pending;
+        send.accept(new RequestSimulationAssistPayload(pending.id(), PLAYER_STATE,
+                new ScenarioSelection(Objects.requireNonNull(draft.ref()), resolved.get())));
+        return () -> {
+            if (state.draftProbe == pending) state.draftProbe = null;
+        };
     }
 
     /**
@@ -971,6 +1054,11 @@ public final class ScenarioSession {
      * 接收服务端辅助/状态读取答复。
      */
     public void receiveAssist(SyncSimulationAssistPayload payload) {
+        var pending = state.draftProbe;
+        if (pending != null && pending.id() == payload.requestId()) {
+            receiveDraftProbe(pending, payload);
+            return;
+        }
         var p = payload.selection();
         var table = p.ref().address().tableId();
         var current = requestOf(table);
@@ -994,7 +1082,7 @@ public final class ScenarioSession {
         state.assist = payload;
         state.assistStarted = 0;
         if (payload.recommendation() && payload.found()) {
-            var merged = mergeAssist(p);
+            var merged = mergeAssist(p, Objects.requireNonNull(state.assistDraft).input(), payload.witness());
             state.recommendationDraft = Objects.requireNonNull(state.assistDraft).withInput(merged);
             var effective = effectiveInput(table, new SimulationPreferenceStore.Selection(merged));
             var preview = new ScenarioSelection(p.ref(), effective.enabledConditions(),
@@ -1010,6 +1098,33 @@ public final class ScenarioSession {
             state.notesTable = table;
         }
         presentationChanged(table);
+    }
+
+    private void receiveDraftProbe(DraftProbe pending, SyncSimulationAssistPayload payload) {
+        if (!payload.target().equals(PLAYER_STATE)
+                || !payload.selection().ref().equals(pending.draft().ref())) return;
+        Component error = draftProbeError(pending);
+        if (error != null) {
+            finishDraftProbe(pending, null, List.of(error));
+        } else if (payload.found() && validAssist(payload)) {
+            var input = mergeAssist(payload.selection(), pending.draft().input(), null);
+            var notes = payload.notes().isEmpty() ? List.of(text("probe_done")) : payload.notes();
+            finishDraftProbe(pending, input, notes);
+        } else {
+            var notes = payload.found() || payload.notes().isEmpty() ? List.of(text("assist_invalid")) : payload.notes();
+            finishDraftProbe(pending, null, notes);
+        }
+    }
+
+    private @Nullable Component draftProbeError(DraftProbe pending) {
+        Component error = draftVersionError(pending.draft());
+        if (error != null) return error;
+        return expired(pending.started(), ASSIST_TIMEOUT_MS) ? text("assist_timeout") : null;
+    }
+
+    private void finishDraftProbe(DraftProbe pending, @Nullable SimulationInput input, List<Component> notes) {
+        state.draftProbe = null;
+        pending.complete().accept(new DraftProbeResult(input, notes));
     }
 
     private boolean validAssist(SyncSimulationAssistPayload payload) {
@@ -1086,6 +1201,11 @@ public final class ScenarioSession {
             presentationChanged(table);
         }
         updateVisibleTable();
+        var draftProbe = state.draftProbe;
+        if (draftProbe != null) {
+            Component error = draftProbeError(draftProbe);
+            if (error != null) finishDraftProbe(draftProbe, null, List.of(error));
+        }
     }
 
     /**
@@ -1096,13 +1216,19 @@ public final class ScenarioSession {
         return applyDraft(Objects.requireNonNull(state.recommendationDraft));
     }
 
-    private void apply(SyncSimulationAssistPayload payload) {
-        var p = payload.selection();
-        applyDraft(Objects.requireNonNull(state.assistDraft).withInput(mergeAssist(p)));
+    /** 应用当前推荐草稿并直接计算该输入。 */
+    public CommitResult applyRecommendationAndSimulate(ResourceLocation table) {
+        if (!hasRecommendation(table)) return new CommitResult(false, text("assist_stale"));
+        return applyDraftAndSimulate(Objects.requireNonNull(state.recommendationDraft));
     }
 
-    private SimulationInput mergeAssist(ScenarioSelection response) {
-        var original = Objects.requireNonNull(state.assistDraft).input();
+    private void apply(SyncSimulationAssistPayload payload) {
+        var p = payload.selection();
+        var original = Objects.requireNonNull(state.assistDraft);
+        applyDraft(original.withInput(mergeAssist(p, original.input(), payload.witness())));
+    }
+
+    private SimulationInput mergeAssist(ScenarioSelection response, SimulationInput original, @Nullable Witness witness) {
         Set<String> conditions = new LinkedHashSet<>(response.enabledConditions());
         var structure = Objects.requireNonNull(descriptor(response.ref().address().tableId()));
         var options = Objects.requireNonNull(structure.options());
@@ -1116,7 +1242,6 @@ public final class ScenarioSession {
                 conditions.add(option.id());
             }
         }
-        var witness = Objects.requireNonNull(state.assist).witness();
         if (witness == null) return new SimulationInput(List.copyOf(conditions), response.disabledMods(), params, response.environment());
 
         Set<String> restored = new LinkedHashSet<>(conditions);

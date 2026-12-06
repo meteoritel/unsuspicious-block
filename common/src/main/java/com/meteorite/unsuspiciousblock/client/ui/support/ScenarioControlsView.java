@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
@@ -112,11 +111,11 @@ public final class ScenarioControlsView {
             return condition != null && ((Controlled) condition.condition().semantics()).explicit();
         }
 
-        /** 判断这行的下一步操作是否与当前世界条件互斥。 */
+        /** 判断这行的下一步操作是否无法通过替换已选地点执行。 */
         public boolean conflicts(SimulationOptions options, Collection<String> enabled, Collection<String> disabled,
                                  Environment environment) {
             if (condition == null) return options.modConflict(source, enabled, disabled, environment);
-            return active(disabled) && options.cycleCondition(condition, enabled, disabled, environment) == null;
+            return active(disabled) && options.cycleConditionChange(condition, enabled, disabled, environment) == null;
         }
 
         /** 返回分组的启用状态或条件真值，未指定的条件保留 {@code null}。 */
@@ -179,7 +178,7 @@ public final class ScenarioControlsView {
         }
 
         /**
-         * 场景文档行使用的分段着色标签：默认「不限」与已启用模组省略冗余文字后缀，
+         * 场景文档行使用的分段着色标签：默认「不限」、已满足条件与已启用模组仅使用图标和颜色，
          * 依靠行首统一图标与颜色表达，减少狭窄书页上的不必要折行。
          */
         public Component styledLabel(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
@@ -205,14 +204,15 @@ public final class ScenarioControlsView {
             if (!explicit()) {
                 return null;
             }
-            Boolean value = outcome(enabled, disabled);
-            return value == null ? null : state(value);
+            return Boolean.FALSE.equals(outcome(enabled, disabled)) ? state(Boolean.FALSE) : null;
         }
 
-        public List<Component> tooltip(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
+        /** 返回行提示，包含下一次点击将替换的地点短名。 */
+        public List<Component> tooltip(SimulationOptions options, Collection<String> enabled,
+                                       Collection<String> disabled, Environment environment, boolean conflict) {
             if (condition == null) {
                 if (base()) return List.of();
-                return modToggleTooltip(source, title, active(disabled), conflict, null, false);
+                return modToggleTooltip(title, active(disabled), conflict, null, false);
             }
             boolean isActive = active(disabled);
             Boolean value = outcome(enabled, disabled);
@@ -224,26 +224,33 @@ public final class ScenarioControlsView {
             } else if (explicit()) {
                 lines.add(ScenarioSession.text("scope.cycle").copy().withStyle(TooltipBuilder.HINT));
             }
+            if (isActive && !conflict && condition.location()) {
+                var change = options.cycleConditionChange(condition, enabled, disabled, environment);
+                if (change != null && !change.replacedLocations().isEmpty()) {
+                    MutableComponent names = Component.empty();
+                    for (ConditionOption replaced : change.replacedLocations()) {
+                        if (!names.getSiblings().isEmpty()) names.append(" · ");
+                        names.append(ScenarioLabel.shortOptionLabel(replaced));
+                    }
+                    lines.addAll(ClientTooltipBridge.splitLines(
+                            ScenarioSession.text("scope.replace_conflict", names).copy().withStyle(TooltipBuilder.HINT),
+                            TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+                }
+            }
             return List.copyOf(lines);
         }
     }
 
     /**
      * 构建模组开关的统一暗底 Tooltip（含模组名、计入状态、聚合影响摘要与可选 F3+H 规则 ID）。
-     *
-     * <p>本模组自带的规则在目录投影与分支路径上仍按第一方处理，因此排除它只改变本次模拟的概率，
-     * 不会让目录条目或分支路径消失；提示行按来源区分口径，避免玩家误以为整张目录都变了。</p>
      */
-    public static List<Component> modToggleTooltip(String modId, Component modName, boolean included, boolean conflict,
+    public static List<Component> modToggleTooltip(Component modName, boolean included, boolean conflict,
                                                    @Nullable ModSummary summary, boolean advanced) {
         List<Component> lines = new ArrayList<>();
         lines.add(modName.copy().withStyle(TooltipBuilder.TITLE));
-        if (conflict) {
-            lines.add(ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.NEGATIVE));
-        } else {
-            lines.add(ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
-                    .copy().withStyle(included ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL));
-        }
+        lines.add(ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
+                .copy().withStyle(included ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL));
+        if (conflict) lines.add(ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.NEGATIVE));
         if (summary != null) {
             lines.add(summary.impactText().copy().withStyle(TooltipBuilder.LABEL));
             if (summary.hasExcludedBaseline()) {
@@ -251,9 +258,6 @@ public final class ScenarioControlsView {
             }
             appendRuleDetails(lines, summary, advanced);
         }
-        lines.add(ScenarioSession.text(Constants.MOD_ID.equals(modId)
-                ? "scope.builtin_rule_simulation_only" : "scope.computation_only")
-                .copy().withStyle(TooltipBuilder.HINT));
         return List.copyOf(lines);
     }
 
@@ -512,8 +516,8 @@ public final class ScenarioControlsView {
         return !option.location() || environment == Environment.SPECIFIC || option.outcome(enabled) != null;
     }
 
-    /** 返回当前计算地点模式的一行实时说明文案，供浮层与场景详情页共享。 */
-    public static Component environmentCaption(SimulationOptions options, Collection<String> enabled,
+    /** 返回计算地点的实时说明；已选具体地点时返回 {@code null}，用勾选项呈现范围。 */
+    public static @Nullable Component environmentCaption(SimulationOptions options, Collection<String> enabled,
                                                Collection<String> disabled, Environment environment,
                                                boolean includeNaturalPlace) {
         return switch (environment) {
@@ -524,8 +528,8 @@ public final class ScenarioControlsView {
                         : ScenarioSession.text(includeNaturalPlace ? "environment.natural_hint" : "environment.natural_active");
             }
             case ALL -> ScenarioSession.text("environment.all_active");
-            case SPECIFIC -> ScenarioSession.text(hasSelectedLocationCondition(options, enabled, disabled)
-                    ? "environment.specific_active" : "environment.specific_empty");
+            case SPECIFIC -> hasSelectedLocationCondition(options, enabled, disabled)
+                    ? null : ScenarioSession.text("environment.specific_empty");
         };
     }
 

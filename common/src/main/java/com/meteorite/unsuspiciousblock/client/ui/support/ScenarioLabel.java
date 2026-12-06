@@ -154,7 +154,7 @@ public final class ScenarioLabel {
                 }
                 Boolean outcome = option.outcome(enabledConditions);
                 UiIcon icon = iconForOption(option);
-                Component name = conciseOptionLabel(option);
+                Component name = shortOptionLabel(option);
                 if (Boolean.FALSE.equals(outcome)) {
                     spec.iconLine(icon, name.copy().withStyle(TooltipBuilder.BODY)
                             .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
@@ -230,7 +230,8 @@ public final class ScenarioLabel {
         return AcquisitionPathSimplifier.classifyCondition(target).icon();
     }
 
-    private static Component conciseOptionLabel(ConditionOption option) {
+    /** 返回用于摘要和替换提示的条件短名，保留显式否定的含义。 */
+    public static Component shortOptionLabel(ConditionOption option) {
         ConditionPresentation target = option.condition().displayChildren().size() == 1
                 ? option.condition().displayChildren().getFirst() : option.condition();
         Component label = plainShortLabel(option.condition());
@@ -249,12 +250,25 @@ public final class ScenarioLabel {
         return option.inverted() ? Component.translatable(CONDITION_PREFIX + "op.not").append(label) : label;
     }
 
+    /** 穿透单子项的否定包装，供调用方定位可编辑的原子条件。 */
+    public static LootConditionInfo unwrapNegation(LootConditionInfo condition) {
+        while (condition.kind() == ConditionTree.Kind.NOT && condition.logicChildren().size() == 1) {
+            condition = condition.logicChildren().getFirst();
+        }
+        return condition;
+    }
+
     /**
      * 单个环境条件选项复选框的暗底 Tooltip（区分二态勾选、三态假设与地点互斥冲突，并对展开的长列表自动折行）。
      */
     public static List<Component> conditionTooltipLines(ConditionOption option, @Nullable Boolean outcome,
                                                         boolean explicit, boolean conflict) {
         return conditionTooltipLines(option.condition(), option.inverted(), outcome, explicit, conflict);
+    }
+
+    /** 返回三态条件的鼠标右键复位提示。 */
+    public static Component rightClickResetHint() {
+        return ScenarioSession.text("scope.right_click_reset").copy().withStyle(TooltipBuilder.HINT);
     }
 
     /**
@@ -425,6 +439,16 @@ public final class ScenarioLabel {
                 .append(separator)
                 .append(items.get(1).copy());
         return ScenarioSession.text("conditions.list_compact", preview, items.size());
+    }
+
+    /** 返回超过紧凑预览上限的群系、维度或结构列表，供卡片展开原始条目。 */
+    public static List<Component> expandableLocationItems(ConditionPresentation condition) {
+        if (AcquisitionPathSimplifier.classifyCondition(condition).mergeableList()
+                && condition.description().getContents() instanceof TranslatableContents contents
+                && contents.getArgs().length == 1 && contents.getArgs()[0] instanceof Component items) {
+            return extractJoinedList(items);
+        }
+        return List.of();
     }
 
     private static List<Component> extractJoinedList(Component component) {

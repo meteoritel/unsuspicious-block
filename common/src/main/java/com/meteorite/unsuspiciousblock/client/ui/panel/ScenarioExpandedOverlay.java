@@ -4,6 +4,7 @@ import com.meteorite.meteosuikit.api.control.UiLightbox;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
+import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioRecommendationOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
@@ -81,49 +82,69 @@ final class ScenarioExpandedOverlay {
                              Component tableDisplayName,
                              BiConsumer<String, String> locateTarget,
                              Runnable viewDrops,
-                             Function<String, @Nullable TooltipData> itemLookup,
-                             Consumer<SimulationAssistTarget> recommendTarget) {
-        UiLightbox[] boxRef = new UiLightbox[1];
-        ScenarioLightboxContent[] scenarioRef = new ScenarioLightboxContent[1];
+                             Function<String, @Nullable TooltipData> itemLookup) {
+        new ScenarioView(overlays, tableId, tableDisplayName, locateTarget, viewDrops, itemLookup).open();
+    }
 
-        Consumer<TooltipData> inspectFromScenario = itemData -> {
-            UiLightbox box = boxRef[0];
-            ScenarioLightboxContent board = scenarioRef[0];
-            if (box == null || board == null) {
-                return;
-            }
+    private static final class ScenarioView {
+        private final JournalOverlays overlays;
+        private final ResourceLocation tableId;
+        private final Component tableDisplayName;
+        private final BiConsumer<String, String> locateTarget;
+        private final Function<String, @Nullable TooltipData> itemLookup;
+        private final Consumer<SimulationAssistTarget> recommendTarget;
+        private final ScenarioLightboxContent board;
+        private final UiLightbox lightbox;
+        private boolean inspectingItem;
+
+        private ScenarioView(JournalOverlays overlays, ResourceLocation tableId, Component tableDisplayName,
+                             BiConsumer<String, String> locateTarget, Runnable viewDrops,
+                             Function<String, @Nullable TooltipData> itemLookup) {
+            this.overlays = overlays;
+            this.tableId = tableId;
+            this.tableDisplayName = tableDisplayName;
+            this.locateTarget = locateTarget;
+            this.itemLookup = itemLookup;
+            this.recommendTarget = target -> ScenarioRecommendationOverlay.push(overlays, tableId, target);
+            board = new ScenarioLightboxContent(
+                    tableId, overlays, locateTarget, viewDrops, itemLookup, this::inspectItem, recommendTarget);
+            lightbox = createLightbox(overlays, board, boardTitle());
+        }
+
+        private void open() {
+            overlays.open(lightbox, this::handleEscape);
+        }
+
+        private Component boardTitle() {
+            return ScenarioSession.text("conditions.title", tableDisplayName);
+        }
+
+        private void inspectItem(TooltipData itemData) {
             String storedKey = itemData.signature() != null ? itemData.signature().toStoredKey() : null;
-            Supplier<@Nullable TooltipData> supplier = storedKey != null
-                    ? () -> {
-                        TooltipData latest = itemLookup.apply(storedKey);
-                        return latest != null ? latest : itemData;
-                    }
-                    : () -> itemData;
-            UiAction recommendAction = storedKey != null
-                    ? () -> recommendTarget.accept(SimulationAssistTarget.item(storedKey))
-                    : null;
             UiAction locateAction = storedKey != null
                     ? () -> locateTarget.accept("item", storedKey)
                     : null;
-            UiAction backAction = () -> {
-                box.setContent(board);
-                box.setText(ScenarioSession.text("conditions.title", tableDisplayName), null);
-            };
-            ItemDetailLightboxContent detail = new ItemDetailLightboxContent(
-                    tableId, supplier, recommendAction, backAction, locateAction);
-            box.setContent(detail);
-            box.setText(itemLightboxTitle(tableDisplayName, itemData), null);
-        };
+            lightbox.setContent(itemDetail(tableId, itemData, itemLookup, recommendTarget, this::back, locateAction));
+            lightbox.setText(itemLightboxTitle(tableDisplayName, itemData), null);
+            lightbox.inputScope().invalidateFocus();
+            inspectingItem = true;
+        }
 
-        ScenarioLightboxContent board = new ScenarioLightboxContent(
-                tableId, overlays, locateTarget, viewDrops, itemLookup, inspectFromScenario);
-        UiLightbox lightbox = new UiLightbox(LABELS, board, overlays::close);
-        ScenarioUi.styleLightbox(lightbox);
-        lightbox.setText(ScenarioSession.text("conditions.title", tableDisplayName), null);
-        lightbox.setMaskClickCloses(false);
-        boxRef[0] = lightbox;
-        scenarioRef[0] = board;
-        overlays.open(lightbox);
+        private void back() {
+            board.retainPositionOnNextFit();
+            lightbox.setContent(board);
+            lightbox.setText(boardTitle(), null);
+            lightbox.inputScope().invalidateFocus();
+            inspectingItem = false;
+        }
+
+        private boolean handleEscape() {
+            if (inspectingItem) {
+                back();
+                return true;
+            }
+            return board.handleEscape();
+        }
     }
 
     /**
@@ -133,8 +154,16 @@ final class ScenarioExpandedOverlay {
                                ResourceLocation tableId,
                                Component tableDisplayName,
                                TooltipData initialData,
-                               Function<String, @Nullable TooltipData> itemLookup,
-                               Consumer<SimulationAssistTarget> recommendTarget) {
+                               Function<String, @Nullable TooltipData> itemLookup) {
+        ItemDetailLightboxContent detail = itemDetail(tableId, initialData, itemLookup,
+                target -> ScenarioRecommendationOverlay.push(overlays, tableId, target), null, null);
+        overlays.open(createLightbox(overlays, detail, itemLightboxTitle(tableDisplayName, initialData)));
+    }
+
+    private static ItemDetailLightboxContent itemDetail(ResourceLocation tableId, TooltipData initialData,
+                                                         Function<String, @Nullable TooltipData> itemLookup,
+                                                         Consumer<SimulationAssistTarget> recommendTarget,
+                                                         @Nullable UiAction backAction, @Nullable UiAction locateAction) {
         String storedKey = initialData.signature() != null ? initialData.signature().toStoredKey() : null;
         Supplier<@Nullable TooltipData> supplier = storedKey != null
                 ? () -> {
@@ -146,13 +175,15 @@ final class ScenarioExpandedOverlay {
                 ? () -> recommendTarget.accept(SimulationAssistTarget.item(storedKey))
                 : null;
 
-        ItemDetailLightboxContent detail = new ItemDetailLightboxContent(
-                tableId, supplier, recommendAction, null, null);
-        UiLightbox lightbox = new UiLightbox(LABELS, detail, overlays::close);
+        return new ItemDetailLightboxContent(tableId, supplier, recommendAction, backAction, locateAction);
+    }
+
+    private static UiLightbox createLightbox(JournalOverlays overlays, LightboxBoardContent content, Component title) {
+        UiLightbox lightbox = new UiLightbox(LABELS, content, overlays::close);
         ScenarioUi.styleLightbox(lightbox);
-        lightbox.setText(itemLightboxTitle(tableDisplayName, initialData), null);
+        lightbox.setText(title, null);
         lightbox.setMaskClickCloses(false);
-        overlays.open(lightbox);
+        return lightbox;
     }
 
     private static Component itemLightboxTitle(Component tableDisplayName, TooltipData data) {

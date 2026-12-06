@@ -119,7 +119,7 @@ public final class RightPageContainer implements UiInputContainer {
                 () -> setActiveTab(Tab.ARCHAEOLOGY),
                 gridPanel::findItemTooltipData,
                 target -> {
-                    if (currentTableId != null) ScenarioRecommendationOverlay.open(
+                    if (currentTableId != null) ScenarioRecommendationOverlay.push(
                             overlays, currentTableId, target);
                 });
         this.pageIndicator = new PageIndicator(layout);
@@ -162,8 +162,7 @@ public final class RightPageContainer implements UiInputContainer {
                     Component tableName = dto != null ? dto.displayName() : Component.literal(currentTableId.toString());
                     ScenarioExpandedOverlay.openItemDetail(
                             overlays, currentTableId, tableName, itemData,
-                            gridPanel::findItemTooltipData,
-                            target -> ScenarioRecommendationOverlay.open(overlays, currentTableId, target));
+                            gridPanel::findItemTooltipData);
                 });
         logPanel.setOnOpenEntry(entry -> restoreLogSelection(entry.entryId(), true));
         syncActiveMember();

@@ -1,7 +1,9 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiAction;
+import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
@@ -11,6 +13,7 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
+import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
@@ -23,12 +26,11 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
@@ -41,13 +43,14 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
-import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
@@ -57,11 +60,13 @@ import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -87,6 +92,17 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private static final int CHILD_INDENT = 10;
     private static final int SLOT_SIZE = 20;
     private static final int SLOT_GAP = 4;
+    private static final int CONTROL_HEIGHT = 16;
+    private static final int STEP_BUTTON_WIDTH = 16;
+    private static final int CONTROL_GAP = 3;
+    private static final float LUCK_STEP = 1.0f;
+    private static final float FINE_LUCK_STEP = 0.5f;
+    private static final int SEARCH_MAX_LENGTH = 120;
+    private static final int SEARCH_MIN_WIDTH = 86;
+    private static final int SEARCH_MAX_WIDTH = 148;
+    private static final int MIN_CONDITION_WIDTH = 44;
+    private static final String SEARCH_FIELD_ID = "branch_search";
+    private static final String SEARCH_CLEAR_ID = "branch_search_clear";
 
     private static final int STRIPE_AVAILABLE = 0xFF4F8E42;
     private static final int STRIPE_TRIGGERABLE = 0xFFD0982E;
@@ -141,8 +157,11 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                             boolean uncertain, String source) {
     }
 
+    private record GroupEntry(Group group, List<ScenarioBranch> branches) {
+    }
+
     private record EvaluatedGroup(int ordinal, Group group, List<ScenarioBranch> branches,
-                                  BranchStatus status, BranchKind kind) {
+                                  BranchKind kind) {
     }
 
     private record MiniButton(String id, UiRect rect, @Nullable UiIcon icon, Component label,
@@ -160,7 +179,14 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
     private record CardLine(String id, UiRect rect, UiIcon icon, int guideX,
                             boolean hasGuide, boolean lastChild,
-                            List<FormattedCharSequence> lines, int color, boolean interactive) {
+                            List<FormattedCharSequence> lines, int color, boolean interactive,
+                            @Nullable MiniButton listToggle, List<TagChip> tags) {
+    }
+
+    private record TagChip(UiRect rect, String text) {
+    }
+
+    private record BranchControls(SimulationOptions options, SimulationInput input, Selection world, boolean editable) {
     }
 
     private record CandidateSlot(String id, UiRect rect, @Nullable ItemStack itemStack,
@@ -168,7 +194,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     }
 
     private record BranchCard(UiRect rect, int stripeColor, @Nullable UiIcon headIcon,
-                              @Nullable List<FormattedCharSequence> headLines, int headColor,
+                              @Nullable List<FormattedCharSequence> headLines, @Nullable MiniButton headAction,
                               int headDividerY, int slotDividerY,
                               List<CardLine> lines, List<CandidateSlot> slots) {
     }
@@ -179,8 +205,17 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private final Runnable viewDrops;
     private final Function<String, @Nullable TooltipData> itemLookup;
     private final Consumer<TooltipData> inspectItem;
+    private final Consumer<SimulationAssistTarget> recommendTarget;
 
     private FilterBucket activeFilter = FilterBucket.ALL;
+    private @Nullable String activeSource;
+    private @Nullable UiTextInput search;
+    private boolean searchFocused;
+    private @Nullable UiRect searchRect;
+    private @Nullable MiniButton clearSearchButton;
+    private String searchText = "";
+    private boolean filterChanged;
+    private final Set<String> expandedLists = new HashSet<>();
     private @Nullable ScenarioTableSnapshot cachedSnapshot;
     private @Nullable Language cachedLanguage;
     private @Nullable Font cachedFont;
@@ -204,7 +239,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                             BiConsumer<String, String> locateTarget,
                             Runnable viewDrops,
                             Function<String, @Nullable TooltipData> itemLookup,
-                            Consumer<TooltipData> inspectItem) {
+                            Consumer<TooltipData> inspectItem,
+                            Consumer<SimulationAssistTarget> recommendTarget) {
         super(ScenarioSession.text("conditions.heading"));
         this.tableId = Objects.requireNonNull(tableId);
         this.overlays = Objects.requireNonNull(overlays);
@@ -212,6 +248,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         this.viewDrops = Objects.requireNonNull(viewDrops);
         this.itemLookup = Objects.requireNonNull(itemLookup);
         this.inspectItem = Objects.requireNonNull(inspectItem);
+        this.recommendTarget = Objects.requireNonNull(recommendTarget);
     }
 
     @Override
@@ -233,6 +270,9 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     protected void rebuildBoard(Font font, UiRect viewport) {
         ScenarioSession session = JournalClientConnection.scenario();
         cachedSnapshot = session.snapshot(tableId);
+        if (cachedFont != font) {
+            createSearchField(font);
+        }
         cachedFont = font;
         cachedViewportWidth = viewport.width();
         cachedLanguage = Language.getInstance();
@@ -244,6 +284,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         sidebarRows.clear();
         filterPills.clear();
         branchCards.clear();
+        searchRect = null;
+        clearSearchButton = null;
         toolSlotRect = null;
         toolPreviewStack = ItemStack.EMPTY;
         emptyBannerRect = null;
@@ -267,6 +309,85 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
         int rightBottom = buildBranchArea(font, cachedSnapshot, options, rightX, rightW);
         finishLayout(PAD + boardW + PAD, Math.max(leftBottom, rightBottom) + PAD);
+        if (filterChanged) {
+            clampVerticalScroll();
+            filterChanged = false;
+        }
+    }
+
+    private void createSearchField(Font font) {
+        UiTextInput next = new UiTextInput(() -> UnsuspiciousUiTheme.PARCHMENT, font, lightboxText("search_placeholder"));
+        next.setMaxLength(SEARCH_MAX_LENGTH);
+        next.setValue(searchText);
+        next.setOnValueChanged(() -> {
+            String value = next.value();
+            if (!searchText.equals(value)) {
+                searchText = value;
+                filtersChanged();
+            }
+        });
+        next.focusChanged(searchFocused);
+        search = next;
+    }
+
+    private void setSearchFocused(boolean focused) {
+        if (searchFocused == focused) {
+            return;
+        }
+        searchFocused = focused;
+        if (search != null) {
+            search.focusChanged(focused);
+        }
+    }
+
+    private void clearSearchText() {
+        if (search != null) {
+            search.setValue("");
+        }
+        if (!searchText.isEmpty()) {
+            searchText = "";
+            filtersChanged();
+        }
+    }
+
+    private void filtersChanged() {
+        filterChanged = true;
+        invalidateBoard();
+    }
+
+    @Override
+    protected void onPrimaryPress(@Nullable String hotspotId) {
+        if (!SEARCH_FIELD_ID.equals(hotspotId) && !SEARCH_CLEAR_ID.equals(hotspotId)) {
+            setSearchFocused(false);
+        }
+    }
+
+    @Override
+    protected boolean handleCharTyped(char value, int modifiers) {
+        return searchRect != null && search != null && searchFocused && search.charTyped(value, modifiers);
+    }
+
+    @Override
+    protected boolean handleKeyPressed(int key, int scan, int modifiers) {
+        if (searchRect == null || search == null || !searchFocused) {
+            return false;
+        }
+        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+            setSearchFocused(false);
+        } else {
+            search.keyPressed(key, scan, modifiers);
+        }
+        return true;
+    }
+
+    @Override
+    protected boolean handleEscape() {
+        if (!searchFocused && searchText.isEmpty()) {
+            return false;
+        }
+        setSearchFocused(false);
+        clearSearchText();
+        return true;
     }
 
     private int buildSidebar(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options, int width) {
@@ -278,7 +399,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         int innerW = width - CARD_PAD * 2;
         int curY = PAD + CARD_PAD;
 
-        UiAction openParams = () -> overlays.open(new ScenarioParamsOverlay(
+        UiAction openParams = () -> overlays.push(new ScenarioParamsOverlay(
                 overlays, tableId, choice.conditions(), options, params));
 
         // 1. 装备摘要行（工具槽 + 幸运 + 附魔）
@@ -294,9 +415,10 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                     ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT))), openParams);
             readoutX = innerX + 21;
         }
-        int readoutW = Math.max(40, innerX + innerW - readoutX);
-        int luckW = showEnch ? Math.max(36, (readoutW - 3) / 2) : readoutW;
-        UiRect luckRect = new UiRect(readoutX, curY + 1, luckW, 16);
+        int readoutW = innerX + innerW - readoutX;
+        int stepSpace = STEP_BUTTON_WIDTH + CONTROL_GAP;
+        int luckW = readoutW - 2 * stepSpace;
+        UiRect luckRect = new UiRect(readoutX + stepSpace, curY + 1, luckW, CONTROL_HEIGHT);
         Component luckText = ScenarioSession.text("params.luck_short", ProbabilityFormat.formatLuck(params.luck()));
         sidebarButtons.add(new MiniButton("sb_luck", luckRect, UiAtlas.LUCK_ICON,
                 Component.literal(ScenarioLabel.clipWithEllipsis(font, luckText.getString(), luckW - 18)),
@@ -304,28 +426,26 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         registerHotspot("sb_luck", luckRect, JournalTooltipSpec.of(List.of(
                 ScenarioSession.text("params.luck_description").copy().withStyle(TooltipBuilder.LABEL),
                 ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT))), openParams);
+        addLuckStep(readoutX, curY + 1, params.luck() > LuckGrid.MIN_LUCK,
+                UiAtlas.Icon.MINUS, "luck_step_down", -1);
+        addLuckStep(luckRect.right() + CONTROL_GAP, curY + 1, params.luck() < LuckGrid.MAX_LUCK,
+                UiAtlas.Icon.PLUS, "luck_step_up", 1);
+        curY += 22;
 
         if (showEnch) {
-            int enchX = readoutX + luckW + 3;
-            int enchW = Math.max(24, readoutW - luckW - 3);
-            UiRect enchRect = new UiRect(enchX, curY + 1, enchW, 16);
-            Component enchText = ScenarioSession.text("params.enchantments_short",
-                    Integer.toString(params.toolEnchantments().size()));
+            UiRect enchRect = new UiRect(innerX, curY, innerW, CONTROL_HEIGHT);
+            Component enchText = ScenarioSession.text("params.enchantments_short", params.toolEnchantments().size());
             sidebarButtons.add(new MiniButton("sb_ench", enchRect, null,
-                    Component.literal(ScenarioLabel.clipWithEllipsis(font, enchText.getString(), enchW - 8)),
+                    Component.literal(ScenarioLabel.clipWithEllipsis(font, enchText.getString(), innerW - 8)),
                     false, true, false, UiTextScheme.PARCHMENT.body(), JournalPalette.BORDER_WARM, ScenarioAtlas.CARD));
             List<Component> enchTip = new ArrayList<>();
-            if (params.toolEnchantments().isEmpty()) {
-                enchTip.add(ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT));
-            } else {
-                params.toolEnchantments().forEach((id, lv) -> enchTip.add(ScenarioSession.text(
-                        "params.enchant_level", ScenarioParamsOverlay.enchantmentName(id), lv)
-                        .copy().withStyle(TooltipBuilder.ACCENT)));
-                enchTip.add(ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT));
-            }
+            params.toolEnchantments().forEach((id, level) -> enchTip.add(ScenarioSession.text(
+                    "params.enchant_level", ScenarioParamsOverlay.enchantmentName(id), level)
+                    .copy().withStyle(TooltipBuilder.ACCENT)));
+            enchTip.add(ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT));
             registerHotspot("sb_ench", enchRect, JournalTooltipSpec.of(enchTip), openParams);
+            curY += CONTROL_HEIGHT + CONTROL_GAP;
         }
-        curY += 22;
 
         // 2. 快捷操作条（同步自身 / 参数 / 复位；空间紧凑时切换短词，杜绝省略号截断）
         boolean hasMods = !options.controls().mods().isEmpty();
@@ -409,7 +529,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 }
                 UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
                 UiAction action = selected ? null : () -> session.selectEnvironment(tableId, env);
-                curY = addSidebarRow(font, "sb_env_" + env.name(), innerX, curY, innerW, 0, 0, false, false,
+                curY = addSidebarRow(font, "sb_env_" + env.name(), innerX, curY, innerW,
                         icon, label, color,
                         JournalTooltipSpec.of(ScenarioControlsView.environmentTooltip(options, env)), action);
             }
@@ -469,9 +589,9 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                     appendDotSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"),
                             JournalTextColors.PROB_PROBABILISTIC);
                 }
-                List<Component> tip = ScenarioControlsView.modToggleTooltip(modId, modName, active, conflict, summary, cachedAdvanced);
+                List<Component> tip = ScenarioControlsView.modToggleTooltip(modName, active, conflict, summary, cachedAdvanced);
                 UiAction action = conflict ? null : () -> session.toggleMod(tableId, modId);
-                curY = addSidebarRow(font, "sb_mod_" + modId, innerX, curY, innerW, 0, 0, false, false,
+                curY = addSidebarRow(font, "sb_mod_" + modId, innerX, curY, innerW,
                         icon, label, color, JournalTooltipSpec.of(tip), action);
                 if (active) {
                     List<Row> modConds = byMod.getOrDefault(modId, List.of());
@@ -493,12 +613,23 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 UiIcon icon = summary.hasExcludedBaseline()
                         ? UiAtlas.icon(UiAtlas.Icon.HELP) : UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE);
                 List<Component> tip = ScenarioControlsView.modNoticeTooltip(summary, cachedAdvanced);
-                curY = addSidebarRow(font, "sb_notice_" + summary.modId(), innerX, curY, innerW, 0, 0, false, false,
+                curY = addSidebarRow(font, "sb_notice_" + summary.modId(), innerX, curY, innerW,
                         icon, label, UiTextScheme.PARCHMENT.body(), JournalTooltipSpec.of(tip), null);
             }
         }
 
         return curY + CARD_PAD;
+    }
+
+    private void addLuckStep(int x, int y, boolean enabled, UiAtlas.Icon icon, String key, int direction) {
+        UiRect rect = new UiRect(x, y, STEP_BUTTON_WIDTH, CONTROL_HEIGHT);
+        sidebarButtons.add(new MiniButton(key, rect, UiAtlas.icon(icon), Component.empty(),
+                false, enabled, false, UiTextScheme.PARCHMENT.body(), JournalPalette.BORDER_WARM, null));
+        registerHotspot(key, rect, JournalTooltipSpec.of(List.of(
+                lightboxText(key).withStyle(TooltipBuilder.BODY),
+                lightboxText("luck_step_shift_hint").withStyle(TooltipBuilder.HINT))),
+                enabled ? () -> JournalClientConnection.scenario().adjustLuck(tableId,
+                        direction * (Screen.hasShiftDown() ? FINE_LUCK_STEP : LUCK_STEP)) : null);
     }
 
     private int addSidebarSection(Font font, int x, int y, int width, Component title) {
@@ -523,22 +654,36 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         UiAction action = conflict || !active ? null
                 : () -> JournalClientConnection.scenario().toggleCondition(tableId, condition.id());
         Component label = row.styledLabel(enabled, disabled, conflict);
-        JournalTooltipSpec tip = JournalTooltipSpec.of(row.tooltip(enabled, disabled, conflict));
+        List<Component> lines = new ArrayList<>(row.tooltip(options, enabled, disabled, env, conflict));
+        UiAction reset = null;
+        if (active && row.explicit()) {
+            lines.add(ScenarioLabel.rightClickResetHint());
+            reset = () -> JournalClientConnection.scenario().resetCondition(tableId, condition.id());
+        }
         return addSidebarRow(font, "sb_cond_" + condition.id(), x, y, width, indent, guideX, hasGuide, lastChild,
-                icon, label, color, tip, action);
+                icon, label, color, JournalTooltipSpec.of(lines), action, reset);
+    }
+
+    private int addSidebarRow(Font font, String id, int x, int y, int width,
+                              @Nullable UiIcon icon, Component text, int color,
+                              @Nullable JournalTooltipSpec tooltip, @Nullable UiAction action) {
+        return addSidebarRow(font, id, x, y, width, 0, 0, false, false,
+                icon, text, color, tooltip, action, null);
     }
 
     private int addSidebarRow(Font font, String id, int x, int y, int width, int indent,
                               int guideX, boolean hasGuide, boolean lastChild,
                               @Nullable UiIcon icon, Component text, int color,
-                              @Nullable JournalTooltipSpec tooltip, @Nullable UiAction action) {
+                              @Nullable JournalTooltipSpec tooltip, @Nullable UiAction action,
+                              @Nullable UiAction secondaryAction) {
         int iconReserve = icon == null ? 0 : 13;
         int textW = Math.max(30, width - indent - iconReserve - 4);
         List<FormattedCharSequence> lines = font.split(text, textW);
         int rowH = Math.max(13, lines.size() * (font.lineHeight + 1) + 3);
         UiRect rect = new UiRect(x + indent, y, Math.max(20, width - indent), rowH);
-        sidebarRows.add(new SidebarRow(id, rect, icon, guideX, hasGuide, lastChild, lines, color, action != null));
-        registerHotspot(id, rect, tooltip, action);
+        sidebarRows.add(new SidebarRow(id, rect, icon, guideX, hasGuide, lastChild,
+                lines, color, action != null || secondaryAction != null));
+        registerHotspot(id, rect, tooltip, action, secondaryAction);
         return y + rowH + 1;
     }
 
@@ -551,21 +696,32 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 effective.enabledConditions(), effective.disabledMods(), choice.params(), choice.environment());
         Selection world = options.worldSelection(input);
 
-        Map<GroupKey, List<ScenarioBranch>> groupedBranches = new LinkedHashMap<>();
-        Map<GroupKey, Group> groupMeta = new LinkedHashMap<>();
+        Map<String, Component> sources = new LinkedHashMap<>();
+        for (ScenarioBranch branch : snapshot.descriptor().branches()) {
+            String source = sourceOf(branch);
+            if (source == null) {
+                continue;
+            }
+            sources.computeIfAbsent(source, key -> key.equals(ConditionOption.TABLE)
+                    ? lightboxText("source_table")
+                    : modName(options, key));
+        }
+
+        Map<GroupKey, GroupEntry> groupedBranches = new LinkedHashMap<>();
         for (ScenarioBranch branch : snapshot.descriptor().branches()) {
             List<LootConditionInfo> visibleConds = visibleBranchConditions(branch.conditions());
             List<LootConditionInfo> visibleExtras = visibleBranchConditions(branch.requirements());
-            if (!hasScenarioThreshold(branch, visibleConds, visibleExtras)) {
+            if (sources.size() <= 1 && !disabled.contains(branch.sourceKey())
+                    && !hasScenarioThreshold(branch, visibleConds, visibleExtras)) {
                 continue;
             }
             GroupKey key = new GroupKey(
-                    visibleConds.stream().map(ScenarioLightboxContent::conditionDisplayKey).toList(),
-                    visibleExtras.stream().map(ScenarioLightboxContent::conditionDisplayKey).toList(),
+                    visibleConds.stream().map(ScenarioBranchCondition::displayKey).toList(),
+                    visibleExtras.stream().map(ScenarioBranchCondition::displayKey).toList(),
                     branch.luck(), branch.uncertain(), branch.sourceKey());
-            groupMeta.computeIfAbsent(key, ignored -> new Group(visibleConds, visibleExtras,
-                    branch.luck(), branch.uncertain(), branch.injectionSource()));
-            groupedBranches.computeIfAbsent(key, ignored -> new ArrayList<>()).add(branch);
+            groupedBranches.computeIfAbsent(key, ignored -> new GroupEntry(
+                    new Group(visibleConds, visibleExtras, branch.luck(), branch.uncertain(), branch.injectionSource()),
+                    new ArrayList<>())).branches().add(branch);
         }
 
         if (groupedBranches.isEmpty()) {
@@ -574,48 +730,46 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             return PAD + 64;
         }
 
-        List<EvaluatedGroup> allGroups = new ArrayList<>(groupedBranches.size());
+        if (activeSource != null && (sources.size() <= 1 || !sources.containsKey(activeSource))) {
+            activeSource = null;
+        }
+        String query = searchText.strip().toLowerCase(Locale.ROOT);
+        List<EvaluatedGroup> visible = new ArrayList<>();
         int countAvailable = 0;
         int countBlocked = 0;
         int countUncertain = 0;
         int countExcluded = 0;
         int ordinal = 0;
-        for (var entry : groupedBranches.entrySet()) {
-            Group group = groupMeta.get(entry.getKey());
-            List<ScenarioBranch> branches = entry.getValue();
-            BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(branches.getFirst(), input, world);
-            BranchKind kind = disabled.contains(branches.getFirst().sourceKey())
+        for (GroupEntry entry : groupedBranches.values()) {
+            Group group = entry.group();
+            List<ScenarioBranch> branches = entry.branches();
+            ScenarioBranch first = branches.getFirst();
+            BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(first, input, world);
+            BranchKind kind = disabled.contains(first.sourceKey())
                     ? BranchKind.EXCLUDED : BranchKind.from(status, group.uncertain());
-            EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, kind);
-            allGroups.add(evaluated);
-            switch (kind.bucket()) {
-                case AVAILABLE -> countAvailable++;
+            String source = sourceOf(first);
+            EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, kind);
+            switch (kind) {
+                case AVAILABLE, TRIGGERABLE -> countAvailable++;
                 case BLOCKED -> countBlocked++;
                 case UNCERTAIN -> countUncertain++;
                 case EXCLUDED -> countExcluded++;
-                case ALL -> {
-                }
+            }
+            if ((activeFilter == FilterBucket.ALL || kind.bucket() == activeFilter)
+                    && (activeSource == null || activeSource.equals(source))
+                    && (query.isEmpty() || matchesQuery(snapshot, evaluated, sources.get(source), query))) {
+                visible.add(evaluated);
             }
         }
 
-        // 若当前选中过滤桶计数归零，自动复位为 ALL 避免空屏困惑
-        if ((activeFilter == FilterBucket.AVAILABLE && countAvailable == 0)
-                || (activeFilter == FilterBucket.BLOCKED && countBlocked == 0)
-                || (activeFilter == FilterBucket.UNCERTAIN && countUncertain == 0)
-                || (activeFilter == FilterBucket.EXCLUDED && countExcluded == 0)) {
-            activeFilter = FilterBucket.ALL;
-        }
-
-        // 1. 顶部状态筛选胶囊条
-        int curY = layoutFilterBar(font, x, width, allGroups.size(),
+        int curY = layoutFilterBar(font, x, width, groupedBranches.size(),
                 countAvailable, countBlocked, countUncertain, countExcluded);
-
-        List<EvaluatedGroup> visible = allGroups.stream()
-                .filter(g -> activeFilter == FilterBucket.ALL || g.kind().bucket() == activeFilter)
-                .toList();
+        if (sources.size() > 1) {
+            curY = layoutSourceBar(font, x, curY, width, sources);
+        }
         if (visible.isEmpty()) {
             emptyBannerRect = new UiRect(x, curY, width, 56);
-            emptyBannerMessage = ScenarioSession.text("conditions.all_unconditional");
+            emptyBannerMessage = lightboxText("search_empty");
             return curY + 56;
         }
 
@@ -629,7 +783,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             int col = shortestColumn(colBottoms);
             int cardX = x + col * (colW + CARD_GAP);
             int cardY = colBottoms[col];
-            BranchCard card = layoutBranchCard(font, snapshot, input, world, evaluated, cardX, cardY, colW);
+            BranchCard card = layoutBranchCard(font, snapshot, options, input, world, evaluated, cardX, cardY, colW);
             branchCards.add(card);
             colBottoms[col] = card.rect().bottom() + CARD_GAP;
         }
@@ -641,6 +795,46 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         return maxBottom;
     }
 
+    private static @Nullable String sourceOf(ScenarioBranch branch) {
+        return "observed".equals(branch.sourceKey()) ? null : branch.sourceKey();
+    }
+
+    private static Component modName(SimulationOptions options, String source) {
+        Component name = options.controls().mods().get(source);
+        return name != null ? name : LootReadableFormat.modDisplayName(source);
+    }
+
+    private static boolean matchesQuery(ScenarioTableSnapshot snapshot, EvaluatedGroup evaluated,
+                                         @Nullable Component source, String query) {
+        for (ScenarioBranch branch : evaluated.branches()) {
+            var target = snapshot.target(branch.kind(), branch.target());
+            if (target.visible() && matchesText(target.name(), query)) {
+                return true;
+            }
+        }
+
+        Group group = evaluated.group();
+        LuckGate luck = group.luck();
+        return (source != null && matchesText(source, query))
+                || group.conditions().stream().anyMatch(condition -> matchesCondition(condition, query))
+                || group.extras().stream().anyMatch(condition -> matchesCondition(condition, query))
+                || luck.minLuck().isPresent() && matchesText(ScenarioSession.text("conditions.luck_gate",
+                        ProbabilityFormat.formatLuck(luck.minLuck().getAsDouble())), query)
+                || luck.rangeLimited() && matchesText(ScenarioSession.text("conditions.luck_range"), query)
+                || luck.bonusRollsGate().isPresent() && matchesText(ScenarioSession.text("conditions.bonus_luck",
+                        ProbabilityFormat.formatLuck(luck.bonusRollsGate().getAsDouble())), query);
+    }
+
+    private static boolean matchesCondition(ConditionPresentation condition, String query) {
+        return matchesText(ScenarioLabel.displayDescription(condition), query)
+                || matchesText(ScenarioLabel.shortConditionLabel(condition), query)
+                || condition.displayChildren().stream().anyMatch(child -> matchesCondition(child, query));
+    }
+
+    private static boolean matchesText(Component text, String query) {
+        return text.getString().toLowerCase(Locale.ROOT).contains(query);
+    }
+
     private int layoutFilterBar(Font font, int x, int width, int total,
                                 int available, int blocked, int uncertain, int excluded) {
         record PillSpec(FilterBucket bucket, @Nullable UiIcon icon, Component text, int color,
@@ -648,44 +842,52 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
         List<PillSpec> specs = new ArrayList<>();
         specs.add(new PillSpec(FilterBucket.ALL, null,
-                Component.translatable(KEY_PREFIX + "lightbox.filter_all", total),
+                lightboxText("filter_all", total),
                 UiTextScheme.PARCHMENT.title(), JournalPalette.BORDER_WARM, ScenarioAtlas.CARD, null));
-        if (available > 0) {
+        if (available > 0 || activeFilter == FilterBucket.AVAILABLE) {
             specs.add(new PillSpec(FilterBucket.AVAILABLE, UiAtlas.icon(UiAtlas.Icon.ENABLED),
-                    ScenarioSession.text("branches.available", available),
+                    lightboxText("filter_available", available),
                     JournalTextColors.COMPLETED, STRIPE_AVAILABLE, UiAtlas.SECTION_PILL_AVAILABLE,
                     ScenarioSession.text("branches.available_hint")));
         }
-        if (blocked > 0) {
+        if (blocked > 0 || activeFilter == FilterBucket.BLOCKED) {
             specs.add(new PillSpec(FilterBucket.BLOCKED, UiAtlas.STATUS_BLOCKED,
-                    ScenarioSession.text("branches.blocked", blocked),
+                    lightboxText("filter_blocked", blocked),
                     JournalTextColors.SEVERE, STRIPE_BLOCKED, UiAtlas.SECTION_PILL_BLOCKED,
                     ScenarioSession.text("branches.blocked_hint")));
         }
-        if (uncertain > 0) {
+        if (uncertain > 0 || activeFilter == FilterBucket.UNCERTAIN) {
             specs.add(new PillSpec(FilterBucket.UNCERTAIN, UiAtlas.icon(UiAtlas.Icon.HELP),
-                    ScenarioSession.text("branches.uncertain", uncertain),
+                    lightboxText("filter_uncertain", uncertain),
                     JournalTextColors.PROB_UNKNOWN, JournalPalette.BORDER_WARM, UiAtlas.STAT_PILL_SUBTLE,
                     ScenarioSession.text("branches.uncertain_hint")));
         }
-        if (excluded > 0) {
+        if (excluded > 0 || activeFilter == FilterBucket.EXCLUDED) {
             specs.add(new PillSpec(FilterBucket.EXCLUDED, UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED),
-                    ScenarioSession.text("branches.excluded", excluded),
+                    lightboxText("filter_excluded", excluded),
                     UiTextScheme.PARCHMENT.hint(), JournalPalette.BORDER_WARM, UiAtlas.STAT_PILL_SUBTLE,
                     ScenarioSession.text("branches.excluded_hint")));
         }
 
+        int searchWidth = Math.clamp(width / 3, SEARCH_MIN_WIDTH, SEARCH_MAX_WIDTH);
+        int fullPillWidth = specs.stream().mapToInt(spec -> 12 + (spec.icon() == null ? 0 : 13)
+                + font.width(spec.text())).sum() + (specs.size() - 1) * CONTROL_GAP;
+        int pillAreaWidth = width - searchWidth - CONTROL_GAP;
+        if (fullPillWidth > pillAreaWidth && fullPillWidth <= width - SEARCH_MIN_WIDTH - CONTROL_GAP) {
+            pillAreaWidth = fullPillWidth;
+        }
+        layoutSearchField(font, x + pillAreaWidth + CONTROL_GAP, width - pillAreaWidth - CONTROL_GAP);
+
         int curX = x;
         int curY = PAD;
-        int pillH = 16;
         for (PillSpec spec : specs) {
             int iconW = spec.icon() == null ? 0 : 13;
-            int pillW = Math.min(width, 12 + iconW + font.width(spec.text()));
-            if (curX > x && curX + pillW > x + width) {
+            int pillW = Math.min(pillAreaWidth, 12 + iconW + font.width(spec.text()));
+            if (curX > x && curX + pillW > x + pillAreaWidth) {
                 curX = x;
-                curY += pillH + 4;
+                curY += CONTROL_HEIGHT + CONTROL_GAP;
             }
-            UiRect rect = new UiRect(curX, curY, pillW, pillH);
+            UiRect rect = new UiRect(curX, curY, pillW, CONTROL_HEIGHT);
             boolean selected = activeFilter == spec.bucket();
             String id = "filter_" + spec.bucket().name();
             filterPills.add(new MiniButton(id, rect, spec.icon(),
@@ -696,16 +898,73 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             registerHotspot(id, rect, tip, () -> {
                 if (activeFilter != spec.bucket()) {
                     activeFilter = spec.bucket();
-                    invalidateBoard();
+                    filtersChanged();
                 }
             });
-            curX += pillW + 4;
+            curX += pillW + CONTROL_GAP;
         }
-        return curY + pillH + 7;
+        return curY + CONTROL_HEIGHT + 5;
     }
 
-    private BranchCard layoutBranchCard(Font font, ScenarioTableSnapshot snapshot, SimulationInput input,
-                                        Selection world, EvaluatedGroup evaluated, int x, int y, int width) {
+    private void layoutSearchField(Font font, int x, int width) {
+        UiTextInput field = search;
+        if (field == null) {
+            return;
+        }
+        searchRect = new UiRect(x, PAD, width, CONTROL_HEIGHT);
+        boolean hasClear = !searchText.isEmpty();
+        int inputX = x + 14;
+        int inputRight = hasClear ? searchRect.right() - STEP_BUTTON_WIDTH - 2 : searchRect.right();
+        int inputWidth = Math.max(16, inputRight - inputX);
+        field.setBounds(inputX, PAD, inputWidth, CONTROL_HEIGHT);
+        field.setHint(Component.literal(ScenarioLabel.clipWithEllipsis(font,
+                lightboxText("search_placeholder").getString(), Math.max(0, inputWidth - 8))));
+        registerHotspot(SEARCH_FIELD_ID, new UiRect(x, PAD, inputRight - x, CONTROL_HEIGHT), null,
+                () -> setSearchFocused(true));
+        if (hasClear) {
+            UiRect clearRect = new UiRect(searchRect.right() - STEP_BUTTON_WIDTH, PAD, STEP_BUTTON_WIDTH, CONTROL_HEIGHT);
+            clearSearchButton = new MiniButton(SEARCH_CLEAR_ID, clearRect, UiAtlas.icon(UiAtlas.Icon.CLOSE),
+                    Component.empty(), false, true, false, UiTextScheme.PARCHMENT.body(), JournalPalette.BORDER_WARM, null);
+            registerHotspot(SEARCH_CLEAR_ID, clearRect, JournalTooltipSpec.of(List.of(lightboxText("search_clear"))),
+                    this::clearSearchText);
+        }
+    }
+
+    private int layoutSourceBar(Font font, int x, int y, int width, Map<String, Component> sources) {
+        Map<String, Component> entries = new LinkedHashMap<>();
+        entries.put(null, lightboxText("source_all"));
+        entries.putAll(sources);
+
+        int curX = x;
+        int curY = y;
+        for (var entry : entries.entrySet()) {
+            String source = entry.getKey();
+            Component name = entry.getValue();
+            int chipWidth = Math.min(width, font.width(name) + 10);
+            if (curX > x && curX + chipWidth > x + width) {
+                curX = x;
+                curY += CONTROL_HEIGHT + CONTROL_GAP;
+            }
+            String id = "source_" + (source == null ? "all_sources" : "key/" + source);
+            UiRect rect = new UiRect(curX, curY, chipWidth, CONTROL_HEIGHT);
+            filterPills.add(new MiniButton(id, rect, null,
+                    Component.literal(ScenarioLabel.clipWithEllipsis(font, name.getString(), chipWidth - 8)),
+                    false, true, Objects.equals(activeSource, source), UiTextScheme.PARCHMENT.body(),
+                    JournalPalette.BORDER_WARM, UiAtlas.STAT_PILL_SUBTLE));
+            registerHotspot(id, rect, JournalTooltipSpec.of(List.of(name.copy().withStyle(TooltipBuilder.BODY))), () -> {
+                if (!Objects.equals(activeSource, source)) {
+                    activeSource = source;
+                    filtersChanged();
+                }
+            });
+            curX += chipWidth + CONTROL_GAP;
+        }
+        return curY + CONTROL_HEIGHT + 5;
+    }
+
+    private BranchCard layoutBranchCard(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options,
+                                        SimulationInput input, Selection world, EvaluatedGroup evaluated,
+                                        int x, int y, int width) {
         Group group = evaluated.group();
         BranchKind kind = evaluated.kind();
         int innerX = x + STRIPE_W + CARD_PAD;
@@ -715,34 +974,36 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         List<CardLine> lines = new ArrayList<>();
         UiIcon headIcon = null;
         List<FormattedCharSequence> headLines = null;
-        int headColor = UiTextScheme.PARCHMENT.title();
+        MiniButton headAction = layoutCardAction(font, snapshot, options, evaluated, innerX, curY, innerW);
         int headDividerY = -1;
 
         int constraints = constraintCount(group);
-        boolean collapsibleSingle = kind != BranchKind.EXCLUDED && isSingleCollapsibleBranch(group, constraints);
-        if (!collapsibleSingle) {
+        boolean singleCondition = isSingleCollapsibleBranch(group, constraints);
+        if (kind == BranchKind.EXCLUDED || headAction != null || !singleCondition) {
             headIcon = kind.icon;
-            MutableComponent title = summarizeGroup(group, evaluated.ordinal(), constraints);
+            MutableComponent title = singleCondition && kind == BranchKind.BLOCKED
+                    ? ScenarioSession.text(kind.labelKey).copy() : summarizeGroup(group, evaluated.ordinal(), constraints);
             if (kind == BranchKind.TRIGGERABLE || kind == BranchKind.EXCLUDED) {
                 appendDotSuffix(title, ScenarioSession.text(kind.labelKey),
                         kind == BranchKind.TRIGGERABLE ? JournalTextColors.PROB_PROBABILISTIC : UiTextScheme.PARCHMENT.hint());
             }
-            headLines = font.split(title, Math.max(24, innerW - 13));
-            curY += Math.max(11, headLines.size() * (font.lineHeight + 1)) + 3;
+            int actionReserve = headAction == null ? 0 : headAction.rect().width() + CONTROL_GAP;
+            headLines = font.split(title, Math.max(24, innerW - 13 - actionReserve));
+            int headHeight = headAction == null ? 11 : CONTROL_HEIGHT;
+            curY += Math.max(headHeight, headLines.size() * (font.lineHeight + 1)) + 3;
             headDividerY = curY;
             curY += 5;
         }
 
-        // 条件明细（穿透所有通用包装节点，可编辑条件保留点击开关）
+        BranchControls controls = new BranchControls(options, input, world, kind != BranchKind.EXCLUDED);
         int lineIdx = 0;
-        for (LootConditionInfo cond : group.conditions()) {
-            curY = appendCardCondition(font, evaluated.ordinal(), lineIdx++, cond, input, world,
-                    kind != BranchKind.EXCLUDED, innerX, curY, innerW, lines);
+        for (LootConditionInfo condition : group.conditions()) {
+            curY = appendCardCondition(font, "bc_" + evaluated.ordinal() + "/" + lineIdx++, condition, controls,
+                    false, innerX, curY, innerW, 0, 0, false, false, lines);
         }
         for (LootConditionInfo extra : group.extras()) {
-            ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(extra, input, world);
-            curY = appendCardGenericNode(font, evaluated.ordinal(), lineIdx++, extra, truth, true,
-                    innerX, curY, innerW, 0, 0, false, false, lines);
+            curY = appendCardCondition(font, "bc_" + evaluated.ordinal() + "/" + lineIdx++, extra, controls,
+                    true, innerX, curY, innerW, 0, 0, false, false, lines);
         }
         curY = appendCardLuck(font, evaluated.ordinal(), group.luck(), input.params(), innerX, curY, innerW, lines);
 
@@ -767,7 +1028,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             }
             int sx = innerX + slotCol * (SLOT_SIZE + SLOT_GAP);
             UiRect slotRect = new UiRect(sx, slotRowY, SLOT_SIZE, SLOT_SIZE);
-            String slotId = "card_" + evaluated.ordinal() + "_" + dedupKey;
+            String slotId = "card_" + evaluated.ordinal() + "/target/" + slots.size();
             var target = snapshot.target(branch.kind(), branch.target());
 
             if (!target.visible()) {
@@ -829,97 +1090,133 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
 
         UiRect rect = new UiRect(x, y, width, Math.max(36, slotsBottom - y + CARD_PAD));
-        return new BranchCard(rect, kind.stripeColor, headIcon, headLines, headColor, headDividerY, slotDividerY, lines, slots);
+        return new BranchCard(rect, kind.stripeColor, headIcon, headLines, headAction, headDividerY, slotDividerY, lines, slots);
     }
 
-    private int appendCardCondition(Font font, int ordinal, int idx, LootConditionInfo condition,
-                                    SimulationInput input, Selection world, boolean interactiveAllowed,
-                                    int x, int y, int width, List<CardLine> out) {
-        if (interactiveAllowed && ConditionTree.kind(condition) == ConditionTree.Kind.LEAF
-                && condition.semantics() instanceof ConditionSemantics.Controlled controlled && !controlled.explicit()
-                && ConditionIdentity.isStable(condition)) {
-            String key = condition.identity().key();
-            boolean met = input.enabledConditions().contains(key);
-            Component label = ScenarioLabel.shortConditionLabel(condition);
-            int textW = Math.max(24, width - 13);
-            List<FormattedCharSequence> lines = font.split(Component.literal(label.getString()), textW);
-            int h = Math.max(11, lines.size() * (font.lineHeight + 1));
-            UiRect rect = new UiRect(x, y, Math.max(20, width), h);
-            String id = "bc_" + ordinal + "_" + idx + "_" + key;
-            UiIcon icon = UiAtlas.icon(met ? UiAtlas.Icon.CHECKBOX_CHECKED : UiAtlas.Icon.CHECKBOX_UNCHECKED);
-            int color = met ? JournalTextColors.COMPLETED : JournalTextColors.SEVERE;
-            out.add(new CardLine(id, rect, icon, 0, false, false, lines, color, true));
-            registerHotspot(id, rect, JournalTooltipSpec.of(ScenarioLabel.conditionTooltipLines(condition, met)),
-                    () -> JournalClientConnection.scenario().toggleCondition(tableId, key));
-            return y + h + 3;
-        }
-        ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(condition, input, world);
-        return appendCardGenericNode(font, ordinal, idx, condition, truth, false, x, y, width, 0, 0, false, false, out);
-    }
-
-    private int appendCardGenericNode(Font font, int ordinal, int idx, ConditionPresentation condition,
-                                      ConditionTree.Truth truth, boolean secondary,
-                                      int x, int y, int width, int indent,
-                                      int guideX, boolean hasGuide, boolean lastChild, List<CardLine> out) {
-        // 透明穿透 location_check / world_source 等通用包装容器，直接呈现玩家可理解的子条件
-        if (ProbabilityFormat.isGenericWrapper(condition)) {
-            List<? extends ConditionPresentation> children = condition.displayChildren();
-            ConditionTree.Truth childTruth = children.size() == 1 ? truth : ConditionTree.Truth.UNKNOWN;
-            int curY = y;
-            for (int c = 0; c < children.size(); c++) {
-                curY = appendCardGenericNode(font, ordinal, idx * 10 + c, children.get(c), childTruth,
-                        secondary, x, curY, width, indent, guideX, hasGuide, lastChild && c == children.size() - 1, out);
+    private @Nullable MiniButton layoutCardAction(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options,
+                                                   EvaluatedGroup evaluated, int x, int y, int width) {
+        Component label;
+        Component hint;
+        UiIcon icon;
+        UiAction action;
+        if (evaluated.kind() == BranchKind.EXCLUDED) {
+            String source = evaluated.branches().getFirst().sourceKey();
+            Component name = modName(options, source);
+            label = lightboxText("card_enable_mod");
+            hint = lightboxText("card_enable_mod_hint", name);
+            icon = UiAtlas.TOGGLE_ON;
+            action = () -> JournalClientConnection.scenario().toggleMod(tableId, source);
+        } else if (evaluated.kind() == BranchKind.BLOCKED) {
+            SimulationAssistTarget target = ScenarioBranchCondition.recommendableTarget(snapshot, evaluated.branches());
+            if (target == null) {
+                return null;
             }
-            return curY;
+            label = lightboxText("card_solve");
+            hint = lightboxText("card_solve_hint");
+            icon = UiAtlas.icon(UiAtlas.Icon.RECOMMEND);
+            action = () -> recommendTarget.accept(target);
+        } else {
+            return null;
         }
+        int labelSpace = icon.width() + 9;
+        int buttonWidth = Math.min(width / 2, labelSpace + font.width(label));
+        UiRect rect = new UiRect(x + width - buttonWidth, y, buttonWidth, CONTROL_HEIGHT);
+        String id = "card_action_" + evaluated.ordinal();
+        registerHotspot(id, rect, JournalTooltipSpec.of(List.of(hint.copy().withStyle(TooltipBuilder.HINT))), action);
+        return new MiniButton(id, rect, icon,
+                Component.literal(ScenarioLabel.clipWithEllipsis(font, label.getString(), buttonWidth - labelSpace)),
+                false, true, false, UiTextScheme.PARCHMENT.title(), JournalPalette.BORDER_WARM, null);
+    }
 
-        boolean uncertain = condition.metadata().containsKey(LootConditionHandlers.FIDELITY_METADATA_KEY);
-        ConditionTree.Truth effectiveTruth = uncertain ? ConditionTree.Truth.UNKNOWN : truth;
-        UiIcon icon = readOnlyTruthIcon(effectiveTruth);
-        Component display = ScenarioLabel.conditionText(condition);
-        int textW = Math.max(24, width - indent - 13);
-        List<FormattedCharSequence> lines = font.split(display, textW);
-        int h = Math.max(11, lines.size() * (font.lineHeight + 1));
-        UiRect rect = new UiRect(x + indent, y, Math.max(20, width - indent), h);
-        String id = "bg_" + ordinal + "_" + idx + "_" + indent;
-        int color = truth == ConditionTree.Truth.FALSE ? JournalTextColors.SEVERE
-                : truth == ConditionTree.Truth.TRUE && !secondary ? JournalTextColors.COMPLETED
-                : secondary ? UiTextScheme.PARCHMENT.label() : UiTextScheme.PARCHMENT.body();
-        out.add(new CardLine(id, rect, icon, guideX, hasGuide, lastChild, lines, color, false));
+    private int appendCardCondition(Font font, String id, ConditionPresentation condition, BranchControls controls,
+                                    boolean secondary, int x, int y, int width, int indent,
+                                    int guideX, boolean hasGuide, boolean lastChild, List<CardLine> out) {
+        ScenarioBranchCondition row = ScenarioBranchCondition.evaluate(condition, controls.input(), controls.world());
+        ConditionOption option = controls.editable()
+                ? row.editableOption(controls.options(), controls.input().disabledMods()) : null;
+        UiAction edit = option == null ? null : () -> row.edit(JournalClientConnection.scenario(), tableId, option);
+        UiAction reset = option != null && ScenarioBranchCondition.isExplicit(option)
+                ? () -> JournalClientConnection.scenario().resetCondition(tableId, option.id()) : null;
+        List<Component> listItems = ScenarioLabel.expandableLocationItems(row.detail());
+        boolean expandable = !listItems.isEmpty();
+        boolean expanded = expandable && expandedLists.contains(id);
 
-        List<Component> tipLines = new ArrayList<>();
-        Component statusText = switch (effectiveTruth) {
-            case TRUE -> ScenarioSession.text("branch.met");
-            case FALSE -> ScenarioSession.text("branch.unmet");
-            case UNKNOWN -> uncertain
-                    ? ScenarioSession.text("conditions." + condition.metadata().get(LootConditionHandlers.FIDELITY_METADATA_KEY))
-                    : ScenarioSession.text("branch.uncertain");
-        };
-        ChatFormatting statusStyle = switch (effectiveTruth) {
-            case TRUE -> TooltipBuilder.POSITIVE;
-            case FALSE -> TooltipBuilder.NEGATIVE;
-            case UNKNOWN -> uncertain ? TooltipBuilder.NEGATIVE : TooltipBuilder.LABEL;
-        };
-        tipLines.add(statusText.copy().withStyle(statusStyle));
-        Component fullDesc = ScenarioLabel.displayDescription(condition);
-        if (!fullDesc.getString().equals(ScenarioLabel.plainShortLabel(condition).getString())) {
-            tipLines.addAll(ClientTooltipBridge.splitLines(
-                    fullDesc.copy().withStyle(TooltipBuilder.BODY), TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        Component label = expanded ? expandedListLabel(row.detail(), listItems.size())
+                : Component.literal(ScenarioLabel.conditionText(row.detail()).getString());
+        int toggleReserve = expandable ? STEP_BUTTON_WIDTH + CONTROL_GAP : 0;
+        int rowWidth = Math.max(24, width - indent - toggleReserve);
+        List<FormattedCharSequence> lines = font.split(row.label(label), rowWidth - 13);
+        int height = Math.max(11, lines.size() * (font.lineHeight + 1));
+        UiRect rect = new UiRect(x + indent, y, rowWidth, height);
+        int color = row.truth() == ConditionTree.Truth.FALSE ? JournalTextColors.SEVERE
+                : row.truth() == ConditionTree.Truth.TRUE && (!secondary || row.negated()) ? JournalTextColors.COMPLETED
+                : secondary || row.truth() == null ? UiTextScheme.PARCHMENT.label() : UiTextScheme.PARCHMENT.body();
+        List<Component> tipLines = row.tooltip(option, reset != null);
+        MiniButton listToggle = null;
+        UiAction click = edit;
+        if (expandable) {
+            UiAction toggle = () -> {
+                if (!expandedLists.remove(id)) {
+                    expandedLists.add(id);
+                }
+                invalidateBoard();
+            };
+            String toggleId = id + "/list";
+            UiRect toggleRect = new UiRect(rect.right() + CONTROL_GAP, y - 2, STEP_BUTTON_WIDTH, CONTROL_HEIGHT);
+            UiIcon icon = UiAtlas.icon(expanded ? UiAtlas.Icon.CHEVRON_UP : UiAtlas.Icon.CHEVRON_DOWN);
+            tipLines.add(lightboxText(expanded ? "list_collapse_hint" : "list_expand_hint").withStyle(TooltipBuilder.HINT));
+            listToggle = new MiniButton(toggleId, toggleRect, icon, Component.empty(),
+                    false, true, expanded, UiTextScheme.PARCHMENT.body(), JournalPalette.BORDER_WARM, null);
+            registerHotspot(toggleId, toggleRect, JournalTooltipSpec.of(tipLines), toggle, reset);
+            if (click == null) {
+                click = toggle;
+            }
         }
-        if (cachedAdvanced) {
-            tipLines.add(Component.literal(condition.conditionType().toString()).withStyle(TooltipBuilder.HINT));
-        }
-        registerHotspot(id, rect, JournalTooltipSpec.of(tipLines), null);
+        registerHotspot(id, rect, JournalTooltipSpec.of(tipLines), click, reset);
 
-        int curY = y + h + 3;
-        List<? extends ConditionPresentation> displayChildren = condition.displayChildren();
-        int childGuideX = x + indent + 4;
-        for (int c = 0; c < displayChildren.size(); c++) {
-            curY = appendCardGenericNode(font, ordinal, idx * 10 + c + 1, displayChildren.get(c),
-                    ConditionTree.Truth.UNKNOWN, secondary, x, curY, width, indent + CHILD_INDENT,
-                    childGuideX, true, c == displayChildren.size() - 1, out);
+        int curY = y + height + 3;
+        List<TagChip> tags = expanded ? layoutTags(font, listItems, x + indent + 13, curY, width - indent - 13)
+                : List.of();
+        if (!tags.isEmpty()) {
+            curY = tags.getLast().rect().bottom() + 3;
+        }
+        out.add(new CardLine(id, rect, row.icon(option), guideX, hasGuide, lastChild, lines, color,
+                click != null, listToggle, tags));
+        List<? extends ConditionPresentation> children = row.detail().displayChildren();
+        int childIndent = Math.min(indent + CHILD_INDENT, width - STEP_BUTTON_WIDTH - CONTROL_GAP - MIN_CONDITION_WIDTH);
+        for (int i = 0; i < children.size(); i++) {
+            curY = appendCardCondition(font, id + "/" + i, children.get(i), controls, secondary,
+                    x, curY, width, childIndent, x + indent + 4, childIndent > indent, i == children.size() - 1, out);
         }
         return curY;
+    }
+
+    private static Component expandedListLabel(ConditionPresentation detail, int count) {
+        return switch (AcquisitionPathSimplifier.classifyCondition(detail)) {
+            case DIMENSION -> lightboxText("list_dimensions", count);
+            case BIOME -> lightboxText("list_biomes", count);
+            case STRUCTURE -> lightboxText("list_structures", count);
+            default -> ScenarioLabel.conditionText(detail);
+        };
+    }
+
+    private static List<TagChip> layoutTags(Font font, List<Component> items, int x, int y, int width) {
+        List<TagChip> tags = new ArrayList<>(items.size());
+        int tagX = x;
+        int tagY = y;
+        int height = font.lineHeight + 4;
+        for (Component item : items) {
+            String text = item.getString();
+            int tagWidth = Math.min(width, font.width(text) + 10);
+            if (tagX > x && tagX + tagWidth > x + width) {
+                tagX = x;
+                tagY += height + CONTROL_GAP;
+            }
+            tags.add(new TagChip(new UiRect(tagX, tagY, tagWidth, height),
+                    ScenarioLabel.clipWithEllipsis(font, text, tagWidth - 8)));
+            tagX += tagWidth + CONTROL_GAP;
+        }
+        return tags;
     }
 
     private int appendCardLuck(Font font, int ordinal, LuckGate luck, ScenarioParams params,
@@ -970,7 +1267,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         List<FormattedCharSequence> lines = font.split(text, Math.max(24, width - 13));
         int h = Math.max(11, lines.size() * (font.lineHeight + 1));
         UiRect rect = new UiRect(x, y, width, h);
-        out.add(new CardLine(id, rect, icon, 0, false, false, lines, color, false));
+        out.add(new CardLine(id, rect, icon, 0, false, false, lines, color, false, null, List.of()));
         registerHotspot(id, rect, JournalTooltipSpec.of(tip), null);
         return y + h + 3;
     }
@@ -998,10 +1295,14 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 renderMiniButton(graphics, font, btn, hoveredId, pressedId);
             }
             for (SidebarSection section : sidebarSections) {
-                UiAtlas.STAT_PILL.render(graphics, section.rect());
-                graphics.drawString(font, section.title(), section.rect().x() + 6,
-                        section.rect().y() + (section.rect().height() - font.lineHeight + 1) / 2,
-                        UiTextScheme.PARCHMENT.title(), false);
+                UiRect rect = section.rect();
+                graphics.drawString(font, section.title(), rect.x(),
+                        rect.y() + (rect.height() - font.lineHeight + 1) / 2, UiTextScheme.PARCHMENT.label(), false);
+                int lineX = rect.x() + font.width(section.title()) + 6;
+                int lineY = rect.y() + rect.height() / 2;
+                if (lineX < rect.right()) {
+                    graphics.fill(lineX, lineY, rect.right(), lineY + 1, JournalPalette.SEPARATOR);
+                }
             }
             for (SidebarRow row : sidebarRows) {
                 if (row.hasGuide()) {
@@ -1033,6 +1334,18 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             renderMiniButton(graphics, font, pill, hoveredId, pressedId);
         }
 
+        if (searchRect != null && search != null) {
+            UiIcon icon = UiAtlas.icon(UiAtlas.Icon.SEARCH);
+            icon.render(graphics, searchRect.x() + 2, searchRect.y() + (searchRect.height() - icon.height()) / 2);
+            search.render(graphics, font, UiPointer.at(localMouseX, localMouseY));
+            if (searchFocused) {
+                JournalPalette.drawRoundedOutline(graphics, search.bounds(), JournalPalette.BORDER_WARM);
+            }
+            if (clearSearchButton != null) {
+                renderMiniButton(graphics, font, clearSearchButton, hoveredId, pressedId);
+            }
+        }
+
         // 3. 右主区空状态或卡片墙
         if (emptyBannerRect != null && emptyBannerMessage != null) {
             UiAtlas.STAT_PILL_SUBTLE.render(graphics, emptyBannerRect);
@@ -1050,9 +1363,12 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 int hy = card.rect().y() + CARD_PAD;
                 card.headIcon().render(graphics, innerX, hy + (font.lineHeight - 10) / 2);
                 for (FormattedCharSequence line : card.headLines()) {
-                    graphics.drawString(font, line, innerX + 13, hy, card.headColor(), false);
+                    graphics.drawString(font, line, innerX + 13, hy, UiTextScheme.PARCHMENT.title(), false);
                     hy += font.lineHeight + 1;
                 }
+            }
+            if (card.headAction() != null) {
+                renderMiniButton(graphics, font, card.headAction(), hoveredId, pressedId);
             }
             if (card.headDividerY() >= 0) {
                 graphics.fill(innerX, card.headDividerY(), innerRight, card.headDividerY() + 1,
@@ -1074,6 +1390,15 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 for (FormattedCharSequence seq : line.lines()) {
                     graphics.drawString(font, seq, line.rect().x() + 13, ty, line.color(), false);
                     ty += font.lineHeight + 1;
+                }
+                if (line.listToggle() != null) {
+                    renderMiniButton(graphics, font, line.listToggle(), hoveredId, pressedId);
+                }
+                for (TagChip tag : line.tags()) {
+                    UiRect rect = tag.rect();
+                    JournalPalette.drawTagChip(graphics, rect, JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
+                    graphics.drawString(font, tag.text(), rect.x() + 4, rect.y() + 2,
+                            UiTextScheme.PARCHMENT.body(), false);
                 }
             }
             if (card.slotDividerY() >= 0) {
@@ -1175,14 +1500,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         return visibleExtras.stream().anyMatch(c -> !(c.semantics() instanceof ConditionSemantics.Chance));
     }
 
-    private static String conditionDisplayKey(LootConditionInfo condition) {
-        if (condition.semantics() instanceof ConditionSemantics.Controlled && ConditionIdentity.isStable(condition)) {
-            return "ctrl:" + condition.identity().key();
-        }
-        String fidelity = condition.metadata().getOrDefault(LootConditionHandlers.FIDELITY_METADATA_KEY, "");
-        return "disp:" + condition.description().getString() + "|" + fidelity;
-    }
-
     private static int constraintCount(Group group) {
         int luck = 0;
         if (group.luck().minLuck().isPresent()) luck++;
@@ -1193,8 +1510,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
     private static boolean isSingleCollapsibleBranch(Group group, int constraints) {
         if (!group.source().isEmpty() || constraints != 1) return false;
-        return group.conditions().stream().allMatch(c -> c.displayChildren().isEmpty())
-                && group.extras().stream().allMatch(c -> c.displayChildren().isEmpty());
+        return group.conditions().stream().allMatch(ScenarioBranchCondition::fitsSingleRow)
+                && group.extras().stream().allMatch(ScenarioBranchCondition::fitsSingleRow);
     }
 
     private static MutableComponent summarizeGroup(Group group, int ordinal, int constraintCount) {
@@ -1212,6 +1529,10 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             case FALSE -> UiAtlas.STATUS_BLOCKED;
             case UNKNOWN -> UiAtlas.icon(UiAtlas.Icon.HELP);
         };
+    }
+
+    private static MutableComponent lightboxText(String key, Object... args) {
+        return Component.translatable(KEY_PREFIX + "lightbox." + key, args);
     }
 
     private static int shortestColumn(int[] bottoms) {
