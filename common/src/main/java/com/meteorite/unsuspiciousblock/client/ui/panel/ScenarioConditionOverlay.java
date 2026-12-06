@@ -477,7 +477,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                     String modId = entry.getKey();
                     Component modName = options.controls().mods().get(modId);
                     var hit = UiPointerHit.leaf(control, x, y).withTextTooltip(
-                            ScenarioControlsView.modToggleTooltip(modName, !disabledMods.contains(modId), true,
+                            ScenarioControlsView.modToggleTooltip(modId, modName, !disabledMods.contains(modId), true,
                                     modSummaries.get(modId), advanced), control.bounds());
                     return JournalRichTooltip.attachText(hit).within(this);
                 }
@@ -640,7 +640,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                     : included ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
             int textColor = conflict || !included ? UiTextScheme.PARCHMENT.hint() : UiTextScheme.PARCHMENT.title();
             List<Component> tooltip = ScenarioControlsView.modToggleTooltip(
-                    modName, included, conflict, modSummaries.get(modId), advanced);
+                    modId, modName, included, conflict, modSummaries.get(modId), advanced);
             control.configure(font, modName, textColor, icon, tooltip, () -> toggleMod(modId));
             control.setAccessibleName(modName);
             control.setEnabled(!conflict);

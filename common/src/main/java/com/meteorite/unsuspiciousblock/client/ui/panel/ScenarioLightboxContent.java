@@ -469,7 +469,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                     appendDotSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"),
                             JournalTextColors.PROB_PROBABILISTIC);
                 }
-                List<Component> tip = ScenarioControlsView.modToggleTooltip(modName, active, conflict, summary, cachedAdvanced);
+                List<Component> tip = ScenarioControlsView.modToggleTooltip(modId, modName, active, conflict, summary, cachedAdvanced);
                 UiAction action = conflict ? null : () -> session.toggleMod(tableId, modId);
                 curY = addSidebarRow(font, "sb_mod_" + modId, innerX, curY, innerW, 0, 0, false, false,
                         icon, label, color, JournalTooltipSpec.of(tip), action);

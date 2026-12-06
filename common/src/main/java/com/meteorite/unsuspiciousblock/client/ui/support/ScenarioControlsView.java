@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
@@ -211,7 +212,7 @@ public final class ScenarioControlsView {
         public List<Component> tooltip(Collection<String> enabled, Collection<String> disabled, boolean conflict) {
             if (condition == null) {
                 if (base()) return List.of();
-                return modToggleTooltip(title, active(disabled), conflict, null, false);
+                return modToggleTooltip(source, title, active(disabled), conflict, null, false);
             }
             boolean isActive = active(disabled);
             Boolean value = outcome(enabled, disabled);
@@ -229,8 +230,11 @@ public final class ScenarioControlsView {
 
     /**
      * 构建模组开关的统一暗底 Tooltip（含模组名、计入状态、聚合影响摘要与可选 F3+H 规则 ID）。
+     *
+     * <p>本模组自带的规则在目录投影与分支路径上仍按第一方处理，因此排除它只改变本次模拟的概率，
+     * 不会让目录条目或分支路径消失；提示行按来源区分口径，避免玩家误以为整张目录都变了。</p>
      */
-    public static List<Component> modToggleTooltip(Component modName, boolean included, boolean conflict,
+    public static List<Component> modToggleTooltip(String modId, Component modName, boolean included, boolean conflict,
                                                    @Nullable ModSummary summary, boolean advanced) {
         List<Component> lines = new ArrayList<>();
         lines.add(modName.copy().withStyle(TooltipBuilder.TITLE));
@@ -247,7 +251,9 @@ public final class ScenarioControlsView {
             }
             appendRuleDetails(lines, summary, advanced);
         }
-        lines.add(ScenarioSession.text("scope.computation_only").copy().withStyle(TooltipBuilder.HINT));
+        lines.add(ScenarioSession.text(Constants.MOD_ID.equals(modId)
+                ? "scope.builtin_rule_simulation_only" : "scope.computation_only")
+                .copy().withStyle(TooltipBuilder.HINT));
         return List.copyOf(lines);
     }
 

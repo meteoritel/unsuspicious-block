@@ -341,7 +341,7 @@ final class ScenarioPageBuilder {
                 appendSuffix(label, summary.impactText(), UiTextScheme.PARCHMENT.label());
             }
 
-            List<Component> tip = ScenarioControlsView.modToggleTooltip(modName, active, conflict, summary, advanced);
+            List<Component> tip = ScenarioControlsView.modToggleTooltip(modId, modName, active, conflict, summary, advanced);
             content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(icon, tip, null, action),
                     label, nameColor, List.of(), tip, null, action));

@@ -1563,6 +1563,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.true": "满足",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.false": "不满足",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.computation_only": "仅用于概率预览，不影响实际掉落",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.scope.builtin_rule_simulation_only": "仅用于概率预览，不影响实际掉落；本模组自带的规则被排除后，目录条目与分支路径仍保持显示",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.retained": "重新计入该模组即可恢复保留的选择",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.cycle": "点击切换（满足 / 不满足 / 不限）",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.location_conflict_short": "互斥",

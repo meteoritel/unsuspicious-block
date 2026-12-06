@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice.Impact;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
@@ -110,7 +109,7 @@ public final class LootRuleSet {
     Map<String, List<LootConditionInfo>> scenarioConditions(ResourceLocation table, @Nullable LootHost host) {
         Map<String, List<LootConditionInfo>> sources = new LinkedHashMap<>();
         for (LootModifierRule rule : forTable(table)) {
-            String source = CatalogTopology.modifierSource(rule.id().getNamespace());
+            String source = disableableSource(rule.id().getNamespace());
             var conditions = sources.computeIfAbsent(source == null ? ConditionOption.TABLE : source,
                     ignored -> new ArrayList<>());
             var weightedConditions = new LinkedHashSet<LootItemCondition>();
@@ -124,6 +123,16 @@ public final class LootRuleSet {
             conditions.addAll(LootConditionHandlers.analyzeAll(List.copyOf(weightedConditions), ops, descriptions));
         }
         return sources;
+    }
+
+    /**
+     * 返回模拟界面可勾选的规则来源命名空间。
+     *
+     * <p>原版规则始终并入表自身条件，玩家无法单独排除；本模组内置的全局战利品修改器与第三方模组一样按命名空间归组，
+     * 这样玩家才能在模拟里把它关掉重算。目录投影与分支路径仍按 {@code CatalogTopology} 的口径处理，不受此处影响。</p>
+     */
+    private static @Nullable String disableableSource(String namespace) {
+        return ResourceLocation.DEFAULT_NAMESPACE.equals(namespace) ? null : namespace;
     }
 
     /** 取得签发来源的本地化显示名。 */

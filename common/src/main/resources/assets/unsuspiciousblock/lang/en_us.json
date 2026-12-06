@@ -1563,6 +1563,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.true": "Met",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.false": "Unmet",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.computation_only": "Preview only; does not alter in-game drops",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.scope.builtin_rule_simulation_only": "Preview only; does not alter in-game drops. Excluding this mod's own rules keeps catalog entries and branch paths visible",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.retained": "Re-enable this mod to restore saved choices",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.cycle": "Click to cycle (Met / Unmet / Any)",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.location_conflict_short": "Conflicts",
