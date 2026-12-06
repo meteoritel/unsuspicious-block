@@ -71,7 +71,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
 
 ## 3. 概率模拟：引擎与条件规划
 
-一次求值使用一个有效 `SimulationInput`，由原子条件 ID、排除的模组命名空间和 `ScenarioParams` 组成。`ScenarioControls` 校验签发的条件和模组，剔除停用来源的独占条件，并折叠与默认值相同的明确选择。条件为空时场景键使用 `baseline`，有条件时使用 `cond:<摘要>`。排除任一来源时在场景键加 `+mods_off:<摘要>`。各摘要取对应规范排序列表的 SHA-256 前 16 个十六进制字符。
+一次求值使用一个有效 `SimulationInput`，由环境口径、原子条件 ID、排除的模组命名空间和 `ScenarioParams` 组成。`ScenarioControls` 校验签发的条件和模组，剔除停用来源的独占条件，并折叠与默认值相同的明确选择。条件为空时场景键使用 `baseline`，有条件时使用 `cond:<摘要>`。排除任一来源时追加 `+mods_off:<摘要>`。各摘要取对应规范排序列表的 SHA-256 前 16 个十六进制字符。「全部 / 自选」直接使用该场景键，「自然生成地」追加 `+natural` 以区分预设。
 
 ```text
 scenario=baseline|luck=0.00|tool=minecraft:diamond_pickaxe|ench=
@@ -191,7 +191,7 @@ Worker 在服务器线程绑定实际场景与调用上下文。原始表查询�
 
 ## 6. 约束目录与按需请求链路
 
-[`SimulationConstraintCatalog`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java) 签发场景控件、基座工具和被引用附魔的等级范围，按完整输入校验模拟、缓存和辅助请求。「全部环境」「具体场景」与表签发的「自然生成环境」进入输入键。自然环境按当代声明约束绑定。各区域的原始观测按实际读值复用。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。
+`SimulationConstraintCatalog` 签发场景控件、基座工具和被引用附魔的等级范围，按完整输入校验模拟、缓存和辅助请求。「全部 / 自选」从完整地点域出发，勾选的地点条件收窄可达域。「自然生成地」额外绑定当代签发的预设。各区域的原始观测按实际读值复用。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。 [约束目录](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java)
 
 ```mermaid
 sequenceDiagram

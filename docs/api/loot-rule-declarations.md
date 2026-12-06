@@ -169,4 +169,4 @@ Fabric 和 NeoForge 从 `data/<namespace>/unsuspiciousblock/journal_item_variant
 
 Fabric 和 NeoForge 读取 `data/<namespace>/unsuspiciousblock/loot_table_context_priors/<path>.json`。版本 1 使用 `tables.ids` 绑定生效表，`default_context` 使用 `world` 与 `dimension`。世界来源为 `loot_context`、`this_entity` 或 `attacking_entity`。可选的 `biomes` 为非空注册 ID 集合，同时用 `origin_rounding` 指定 `floor` 或 `truncate`。群系从 LootContext 的 `ORIGIN` 查询。
 
-生效预设提供具体的代表环境，并仅裁剪匹配角色和原点语义的地点读取。具名子表执行继续使用宿主上下文。玩家可以切换全部环境，查看该口径下的目录候选和概率。内置远古城市预设采用主世界深暗之域作为代表环境，结构边缘可通过「读取当前状态」使用实际地点。 [内置远古城市预设](../../common/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_table_context_priors/ancient_city.json)
+生效预设提供具体的代表环境，并仅裁剪匹配角色和原点语义的地点读取。具名子表执行继续使用宿主上下文。玩家可切至「全部 / 自选」查看全部地点的目录候选和概率，再通过常驻地点条件收窄范围。内置远古城市预设采用主世界深暗之域作为代表环境，结构边缘可通过「同步自身」使用实际地点。 [内置远古城市预设](../../common/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_table_context_priors/ancient_city.json)

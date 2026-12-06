@@ -178,8 +178,7 @@ public record SimulationConstraintCatalog(
 
     /** 校验签发的所有输入维度并返回有效选择。 */
     public Optional<SimulationInput> resolve(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params) {
-        return resolve(enabledConditions, disabledMods, params, enabledConditions.isEmpty()
-                ? SimulationInput.Environment.ALL : SimulationInput.Environment.SPECIFIC);
+        return resolve(enabledConditions, disabledMods, params, SimulationInput.Environment.ALL);
     }
 
     /** 校验场景口径和世界事实与当前表签发的预设。 */

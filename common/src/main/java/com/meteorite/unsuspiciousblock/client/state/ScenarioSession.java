@@ -496,14 +496,6 @@ public final class ScenarioSession {
         if (options == null) return null;
         var address = call.ref().address();
         var saved = SimulationPreferenceStore.get(address);
-        if (Objects.equals(call.ref(), defaultInvocation(address.tableId()))) {
-            var legacy = SimulationPreferenceStore.takeLegacy(address.tableId(), options.naturalEnvironment());
-            if (saved == null && legacy != null && options.resolve(legacy.conditions(), legacy.disabledMods(),
-                    legacy.params(), legacy.environment()).isPresent()) {
-                saved = legacy;
-                SimulationPreferenceStore.put(address, legacy);
-            }
-        }
         var restored = options.restore(saved == null ? null : saved.input());
         if (restored == null) return null;
         var choice = new SimulationPreferenceStore.Selection(restored.selection());
@@ -552,7 +544,7 @@ public final class ScenarioSession {
                     : options.setCondition(option, current.conditions(), current.disabledMods(), current.environment(), value);
             if (change == null || change.enabled().size() == current.conditions().size()
                     && change.enabled().containsAll(current.conditions())) return;
-            var environment = option.location() ? Environment.SPECIFIC : current.environment();
+            var environment = option.location() ? Environment.ALL : current.environment();
             applyDraft(draft(table, new SimulationInput(List.copyOf(change.enabled()), current.disabledMods(),
                     current.params(), environment)));
             return;
@@ -569,12 +561,12 @@ public final class ScenarioSession {
         if (!next.equals(params)) applyDraft(draft(table, current.conditions(), next));
     }
 
-    /** 选择概率计算的地点模式；切至自然生成地或全部地点时清除手选地点条件。 */
+    /** 切换计算地点口径，自然生成地以表签发的预设接管地点范围。 */
     public void selectEnvironment(ResourceLocation table, Environment environment) {
         var current = selection(table);
         if (current == null || current.environment() == environment) return;
         List<String> conditions = current.conditions();
-        if (environment != Environment.SPECIFIC) {
+        if (environment == Environment.NATURAL) {
             var scoped = signedOptions(table).conditions().stream().filter(ConditionOption::location)
                     .map(ConditionOption::id).collect(Collectors.toSet());
             conditions = conditions.stream().filter(id -> !scoped.contains(id)).toList();
@@ -819,12 +811,9 @@ public final class ScenarioSession {
         descriptionRequest = new DescriptionRequest(id, ref, now);
         if (openScenario) {
             var saved = SimulationPreferenceStore.get(ref.address());
-            var table = ref.address().tableId();
-            if (saved != null || !ref.equals(defaultInvocation(table)) || !SimulationPreferenceStore.hasLegacy(table)) {
-                send.accept(RequestLootInvocationPayload.open(id, ref,
-                        saved == null ? null : new ScenarioSelection(ref, saved.input())));
-                return;
-            }
+            send.accept(RequestLootInvocationPayload.open(id, ref,
+                    saved == null ? null : new ScenarioSelection(ref, saved.input())));
+            return;
         }
         send.accept(new RequestLootInvocationPayload(id, ref, null));
     }

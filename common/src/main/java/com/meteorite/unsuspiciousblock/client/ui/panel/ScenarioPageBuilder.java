@@ -172,11 +172,8 @@ final class ScenarioPageBuilder {
             for (Environment environment : ScenarioControlsView.environmentOrder(options)) {
                 boolean selected = choice.environment() == environment;
                 int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
-                MutableComponent label = text(switch (environment) {
-                    case NATURAL -> "environment.natural";
-                    case ALL -> "environment.all";
-                    case SPECIFIC -> "environment.specific";
-                }).withStyle(style -> style.withColor(color));
+                MutableComponent label = ScenarioControlsView.environmentLabel(environment)
+                        .withStyle(style -> style.withColor(color));
                 if (environment == Environment.NATURAL && naturalPlace != null) {
                     appendSuffix(label, naturalPlace, selected ? UiTextScheme.PARCHMENT.body() : UiTextScheme.PARCHMENT.label());
                 }
@@ -198,8 +195,7 @@ final class ScenarioPageBuilder {
 
         List<Row> rows = ScenarioControlsView.rows(options);
         List<Row> baseConditionRows = rows.stream()
-                .filter(row -> row.base() && row.condition() != null
-                        && ScenarioControlsView.isConditionVisible(row.condition(), choice.conditions(), choice.environment()))
+                .filter(row -> row.base() && row.condition() != null)
                 .toList();
         if (!baseConditionRows.isEmpty()) {
             content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("scope.table"), resetIcons, List.of()));
@@ -319,8 +315,7 @@ final class ScenarioPageBuilder {
         boolean advanced = JournalTooltipSpec.showAdvancedIds();
         Map<String, List<Row>> conditionsByMod = new LinkedHashMap<>();
         for (Row row : rows) {
-            if (!row.base() && row.condition() != null
-                    && ScenarioControlsView.isConditionVisible(row.condition(), choice.conditions(), choice.environment())) {
+            if (!row.base() && row.condition() != null) {
                 conditionsByMod.computeIfAbsent(row.source(), ignored -> new ArrayList<>()).add(row);
             }
         }

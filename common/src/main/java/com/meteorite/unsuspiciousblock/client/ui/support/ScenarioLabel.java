@@ -92,7 +92,6 @@ public final class ScenarioLabel {
                 case ALL -> ScenarioControlsView.hasEnvironmentSelector(options)
                         ? ScenarioSession.text("environment.all")
                         : ScenarioSession.text("default_setup");
-                case SPECIFIC -> ScenarioSession.text("environment.specific");
             };
         }
         if (modified == 0) {
@@ -120,8 +119,8 @@ public final class ScenarioLabel {
         boolean hasLocationControls = ScenarioControlsView.hasEnvironmentSelector(options);
         if (hasLocationControls) {
             Component envLabel = ScenarioSession.text(switch (environment) {
-                case ALL -> "environment.all";
-                case SPECIFIC -> "environment.specific";
+                case ALL -> ScenarioControlsView.hasSelectedLocationCondition(options, enabledConditions, disabledMods)
+                        ? "environment.all_or_custom" : "environment.all";
                 case NATURAL -> "environment.natural";
             });
             ChatFormatting envColor = environment == Environment.NATURAL ? TooltipBuilder.POSITIVE : TooltipBuilder.ACCENT;

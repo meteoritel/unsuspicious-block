@@ -236,6 +236,11 @@ public final class ScenarioControlsView {
                             ScenarioSession.text("scope.replace_conflict", names).copy().withStyle(TooltipBuilder.HINT),
                             TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
                 }
+                if (environment == Environment.NATURAL) {
+                    lines.addAll(ClientTooltipBridge.splitLines(
+                            ScenarioSession.text("environment.natural_switch_hint").copy().withStyle(TooltipBuilder.HINT),
+                            TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+                }
             }
             return List.copyOf(lines);
         }
@@ -472,17 +477,24 @@ public final class ScenarioControlsView {
         return base;
     }
 
-    /** 返回该表是否需要展示计算地点选择器（具有自然生成预设或任何地点条件）。 */
+    /** 仅在有自然生成预设时提供切换入口，地点条件由下方列表直接编辑。 */
     public static boolean hasEnvironmentSelector(SimulationOptions options) {
-        return options.naturalEnvironment()
-                || options.conditions().stream().anyMatch(ConditionOption::location);
+        return options.naturalEnvironment();
     }
 
-    /** 返回统一的计算地点展示顺序（自然生成地优先，其次全部地点与自选地点）。 */
+    /** 自然生成地优先展示，便于定位表的默认预设。 */
     public static List<Environment> environmentOrder(SimulationOptions options) {
         return options.naturalEnvironment()
-                ? List.of(Environment.NATURAL, Environment.ALL, Environment.SPECIFIC)
-                : List.of(Environment.ALL, Environment.SPECIFIC);
+                ? List.of(Environment.NATURAL, Environment.ALL)
+                : List.of(Environment.ALL);
+    }
+
+    /** 返回地点选项名称，自由环境的名称同时体现汇总和手选两种用法。 */
+    public static MutableComponent environmentLabel(Environment environment) {
+        return ScenarioSession.text(switch (environment) {
+            case NATURAL -> "environment.natural";
+            case ALL -> "environment.all_or_custom";
+        }).copy();
     }
 
     /** 判断当前是否已手动选定任意一条活跃的地点条件（维度、群系或结构）。 */
@@ -496,26 +508,6 @@ public final class ScenarioControlsView {
         return false;
     }
 
-    /** 判断在当前地点模式下，是否存在因非自选地点而收起的活跃地点条件。 */
-    public static boolean hasHiddenLocationConditions(SimulationOptions options, Collection<String> disabled,
-                                                      Environment environment) {
-        if (environment == Environment.SPECIFIC) {
-            return false;
-        }
-        for (ConditionOption option : options.conditions()) {
-            if (!option.inverted() && option.location() && option.active(disabled)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** 判断单条条件在当前地点模式下是否应展开显示（非自选地点时收起未选中的维度/群系等地点条件）。 */
-    public static boolean isConditionVisible(ConditionOption option, Collection<String> enabled,
-                                             Environment environment) {
-        return !option.location() || environment == Environment.SPECIFIC || option.outcome(enabled) != null;
-    }
-
     /** 返回计算地点的实时说明；已选具体地点时返回 {@code null}，用勾选项呈现范围。 */
     public static @Nullable Component environmentCaption(SimulationOptions options, Collection<String> enabled,
                                                Collection<String> disabled, Environment environment,
@@ -527,26 +519,19 @@ public final class ScenarioControlsView {
                         ? ScenarioSession.text("environment.natural_active_detail", place)
                         : ScenarioSession.text(includeNaturalPlace ? "environment.natural_hint" : "environment.natural_active");
             }
-            case ALL -> ScenarioSession.text("environment.all_active");
-            case SPECIFIC -> hasSelectedLocationCondition(options, enabled, disabled)
-                    ? null : ScenarioSession.text("environment.specific_empty");
+            case ALL -> hasSelectedLocationCondition(options, enabled, disabled)
+                    ? null : ScenarioSession.text("environment.all_active");
         };
     }
 
     /** 返回计算地点选项的统一暗底 Tooltip（自然生成地附带完整折行维度/群系清单）。 */
     public static List<Component> environmentTooltip(SimulationOptions options, Environment environment) {
-        Component title = ScenarioSession.text(switch (environment) {
-            case NATURAL -> "environment.natural";
-            case ALL -> "environment.all";
-            case SPECIFIC -> "environment.specific";
-        });
         Component hint = ScenarioSession.text(switch (environment) {
             case NATURAL -> "environment.natural_hint";
             case ALL -> "environment.all_hint";
-            case SPECIFIC -> "environment.specific_hint";
         });
         List<Component> lines = new ArrayList<>();
-        lines.add(title.copy().withStyle(TooltipBuilder.TITLE));
+        lines.add(environmentLabel(environment).withStyle(TooltipBuilder.TITLE));
         if (environment == Environment.NATURAL) {
             Component place = ScenarioLabel.naturalLocationLabel(options, false);
             if (place != null) {
@@ -575,21 +560,16 @@ public final class ScenarioControlsView {
     }
 
     /**
-     * 供分层条件浮层使用的纯条件行列表：仅展示原表条件与当前已计入模组的可调条件，
-     * 模组被排除时自动收起其独占条件，非「自选地点」模式下自动收起未选中的地点条件。
+     * 供条件浮层展示当前参与计算的原表和模组条件，切换地点口径时保留同一组可编辑条件。
      */
-    public static List<Row> activeConditionRows(SimulationOptions options, Collection<String> enabled,
-                                                Collection<String> disabledMods, Environment environment) {
+    public static List<Row> activeConditionRows(SimulationOptions options, Collection<String> disabledMods) {
         Map<String, List<ConditionOption>> groups = groupOptions(options);
         var mods = options.controls().mods();
         Map<String, List<ConditionOption>> visibleGroups = new LinkedHashMap<>();
         groups.forEach((source, choices) -> {
             if (!source.equals(ConditionOption.TABLE) && disabledMods.contains(source)) return;
-            List<ConditionOption> visible = choices.stream()
-                    .filter(option -> isConditionVisible(option, enabled, environment))
-                    .toList();
-            if (visible.isEmpty()) return;
-            visibleGroups.put(source, visible);
+            if (choices.isEmpty()) return;
+            visibleGroups.put(source, choices);
         });
         boolean showHeaders = visibleGroups.size() > 1 || !mods.isEmpty();
         List<Row> rows = new ArrayList<>();

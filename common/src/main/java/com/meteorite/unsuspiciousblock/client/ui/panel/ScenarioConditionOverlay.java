@@ -129,10 +129,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         draftEnvironment = baseDraft.input().environment();
         hasMods = !options.controls().mods().isEmpty();
         showEnvironmentSelector = ScenarioControlsView.hasEnvironmentSelector(options);
-        if (draftEnvironment != Environment.SPECIFIC
-                && ScenarioControlsView.hasSelectedLocationCondition(options, draftConditions, disabledMods)) {
-            draftEnvironment = Environment.SPECIFIC;
-        }
         modSummaries = buildModSummaries();
         modControls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT);
 
@@ -163,11 +159,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
 
         if (showEnvironmentSelector) {
             for (Environment environment : ScenarioControlsView.environmentOrder(options)) {
-                Component label = ScenarioSession.text(switch (environment) {
-                    case NATURAL -> "environment.natural";
-                    case ALL -> "environment.all";
-                    case SPECIFIC -> "environment.specific";
-                });
+                Component label = ScenarioControlsView.environmentLabel(environment);
                 UiControl envButton = button(font, label, null, () -> selectDraftEnvironment(environment));
                 actions.remove(envButton);
                 environmentButtons.put(environment, envButton);
@@ -286,7 +278,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     }
 
     private void refreshConditionRows() {
-        rows = ScenarioControlsView.activeConditionRows(options, draftConditions, disabledMods, draftEnvironment);
+        rows = ScenarioControlsView.activeConditionRows(options, disabledMods);
         list.setItems(rows);
         if (!list.focusState().isVisible()) {
             list.setSelectedIndex(-1);
@@ -296,7 +288,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private void selectDraftEnvironment(Environment environment) {
         if (draftEnvironment == environment) return;
         draftEnvironment = environment;
-        if (environment != Environment.SPECIFIC) {
+        if (environment == Environment.NATURAL) {
             Set<String> locationIds = options.conditions().stream().filter(ConditionOption::location)
                     .map(ConditionOption::id).collect(Collectors.toSet());
             draftConditions.removeAll(locationIds);
@@ -348,7 +340,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (change == null) return;
         draftConditions.clear();
         draftConditions.addAll(change.enabled());
-        if (condition.location()) draftEnvironment = Environment.SPECIFIC;
+        if (condition.location()) draftEnvironment = Environment.ALL;
         error = null;
         refreshConditionRows();
         syncEnvironmentButtons();
@@ -481,10 +473,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     }
 
     private Component emptyListMessage() {
-        if (ScenarioControlsView.hasHiddenLocationConditions(options, disabledMods, draftEnvironment)) {
-            return ScenarioSession.text(draftEnvironment == Environment.NATURAL
-                    ? "environment.hidden_locations_natural" : "environment.hidden_locations_all");
-        }
         if (!hasMods) {
             return ScenarioSession.text("conditions.overlay_empty");
         }
@@ -633,13 +621,9 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         }
         int modSectionHeight = modWrap == null ? 0 : modWrap.height() + 5;
         int errorReserve = error != null || !probeNotes.isEmpty() ? font.lineHeight + 4 : 0;
-        int listOffsetFromTop = 49 + envSectionHeight + (showEnvironmentSelector ? captionHeight : 0) + modSectionHeight;
+        int listOffsetFromTop = 49 + envSectionHeight + (envCaption != null ? captionHeight : 0) + modSectionHeight;
         int chromeHeight = listOffsetFromTop + 39 + errorReserve;
-        // 切换计算地点模式时不改变弹窗高度，避免模式按钮在鼠标下发生纵向跳动
-        int sizingRows = showEnvironmentSelector
-                ? Math.max(rows.size(), ScenarioControlsView.activeConditionRows(
-                        options, draftConditions, disabledMods, Environment.SPECIFIC).size())
-                : rows.size();
+        int sizingRows = rows.size();
         int desiredHeight = sizingRows == 0
                 ? chromeHeight + 68
                 : Math.clamp(chromeHeight + sizingRows * (long) LIST_ROW_HEIGHT + 6, 160, 276);

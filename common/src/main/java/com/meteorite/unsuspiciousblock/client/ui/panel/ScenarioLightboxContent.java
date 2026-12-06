@@ -518,11 +518,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             for (Environment env : ScenarioControlsView.environmentOrder(options)) {
                 boolean selected = choice.environment() == env;
                 int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
-                MutableComponent label = ScenarioSession.text(switch (env) {
-                    case NATURAL -> "environment.natural";
-                    case ALL -> "environment.all";
-                    case SPECIFIC -> "environment.specific";
-                }).copy();
+                MutableComponent label = ScenarioControlsView.environmentLabel(env);
                 if (env == Environment.NATURAL && naturalPlace != null) {
                     appendDotSuffix(label, naturalPlace,
                             selected ? UiTextScheme.PARCHMENT.body() : UiTextScheme.PARCHMENT.label());
@@ -539,8 +535,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         // 5. 原表条件区
         List<Row> allRows = ScenarioControlsView.rows(options);
         List<Row> baseRows = allRows.stream()
-                .filter(row -> row.base() && row.condition() != null
-                        && ScenarioControlsView.isConditionVisible(row.condition(), choice.conditions(), choice.environment()))
+                .filter(row -> row.base() && row.condition() != null)
                 .toList();
         if (!baseRows.isEmpty()) {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioSession.text("scope.table"));
@@ -564,8 +559,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioSession.text("scope.heading"));
             Map<String, List<Row>> byMod = new LinkedHashMap<>();
             for (Row row : allRows) {
-                if (!row.base() && row.condition() != null
-                        && ScenarioControlsView.isConditionVisible(row.condition(), choice.conditions(), choice.environment())) {
+                if (!row.base() && row.condition() != null) {
                     byMod.computeIfAbsent(row.source(), ignored -> new ArrayList<>()).add(row);
                 }
             }

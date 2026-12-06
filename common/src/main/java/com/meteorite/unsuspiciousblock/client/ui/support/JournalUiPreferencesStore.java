@@ -65,7 +65,7 @@ public final class JournalUiPreferencesStore {
         return simulationPreferences.contains(key, Tag.TAG_STRING) ? simulationPreferences.getString(key) : null;
     }
 
-    /** 消费旧表级场景偏好，由当代默认入口判断能否迁移。 */
+    /** 读取并移除指定键的场景偏好或草稿。 */
     public static synchronized @Nullable String takeSimulationPreference(String key) {
         String value = getSimulationPreference(key);
         if (value != null) {

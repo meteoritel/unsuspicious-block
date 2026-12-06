@@ -125,7 +125,7 @@ public final class PlayerStateProbe {
         }
         var params = new ScenarioParams(luck, tool, levels);
         var resolved = catalog.resolve(List.copyOf(desired), previous.disabledMods(), params,
-                SimulationInput.Environment.SPECIFIC);
+                SimulationInput.Environment.ALL);
         if (resolved.isEmpty()) notes.add(note("assist_invalid"));
         return new Result(resolved.orElse(previous), List.copyOf(notes));
     }

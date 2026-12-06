@@ -8,7 +8,7 @@ from loot_injection.run import SOURCE, expression
 
 BURIAL = 'minecraft:chests/buried_treasure'
 CITY = 'minecraft:chests/ancient_city'
-SCENARIOS = ((BURIAL, 'SPECIFIC', 0.25), (CITY, 'NATURAL', 0.75))
+SCENARIOS = ((BURIAL, 'ALL', 0.25), (CITY, 'NATURAL', 0.75))
 TABLES = tuple(table for table, _, _ in SCENARIOS)
 
 
@@ -46,7 +46,7 @@ def observe_restoration(case, record, *, relics):
         open_table(case, table, search=name)
         selected_entry(case, 1)
         read_selected(case, table, 'FULL')
-        if environment == 'SPECIFIC':
+        if environment == 'ALL':
             sync_actor(case, table)
         page = commit_scenario(case, luck, table=table, capture=name + '-saved')
         selection = case.client.evaluate(expression('observationScenario', table))

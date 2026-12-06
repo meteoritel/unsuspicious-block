@@ -36,12 +36,17 @@ function findLayoutRow(nodes, label) {
 
 Probe.lootSelectScenario = function (table, conditions) {
     var session = this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').scenario();
-    var id = this.id(table), specific = this.label('screen.unsuspiciousblock.archaeology_journal.simulation.environment.specific');
-    var specRow = findLayoutRow(this.layout().nodes, specific);
-    if (specRow === null) throw new Error('场景页未显示自选地点选项: ' + specific);
-    var point = {x: specRow.clip.x + specRow.clip.width / 2, y: specRow.clip.y + specRow.clip.height / 2};
-    try { this.pointer('press', point); }
-    finally { this.pointer('release', point); }
+    var id = this.id(table);
+    var allOrCustom = this.label('screen.unsuspiciousblock.archaeology_journal.simulation.environment.all_or_custom');
+    var environmentRow = findLayoutRow(this.layout().nodes, allOrCustom);
+    if (environmentRow !== null) {
+        var point = {
+            x: environmentRow.clip.x + environmentRow.clip.width / 2,
+            y: environmentRow.clip.y + environmentRow.clip.height / 2
+        };
+        try { this.pointer('press', point); }
+        finally { this.pointer('release', point); }
+    }
     var descriptor = session.descriptor(id);
     if (conditions && conditions.length && descriptor !== null && descriptor.options() !== null) {
         var labelsById = {};

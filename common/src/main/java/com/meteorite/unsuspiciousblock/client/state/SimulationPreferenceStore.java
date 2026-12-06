@@ -45,22 +45,12 @@ public final class SimulationPreferenceStore {
 
     /** 读取指定地址保存的选择。 */
     public static @Nullable Selection get(LootInvocationAddress address) {
-        return parseSelection(JournalUiPreferencesStore.getSimulationPreference(addressKey(address)), false);
-    }
-
-    /** 旧表级偏好的缺省环境依赖服务端签发说明。 */
-    public static boolean hasLegacy(ResourceLocation table) {
-        return JournalUiPreferencesStore.getSimulationPreference(table.toString()) != null;
-    }
-
-    /** 旧表级数据只由默认入口消费一次。 */
-    public static @Nullable Selection takeLegacy(ResourceLocation table, boolean hasNaturalEnvironment) {
-        return parseSelection(JournalUiPreferencesStore.takeSimulationPreference(table.toString()), hasNaturalEnvironment);
+        return parseSelection(JournalUiPreferencesStore.getSimulationPreference(addressKey(address)));
     }
 
     /** 恢复调用地址下单独保存的编辑草稿。 */
     public static @Nullable Selection getDraft(LootInvocationAddress address) {
-        return parseSelection(JournalUiPreferencesStore.getSimulationPreference(draftKey(address)), false);
+        return parseSelection(JournalUiPreferencesStore.getSimulationPreference(draftKey(address)));
     }
 
     /** 已应用或取消的编辑草稿从当前地址移除。 */
@@ -73,7 +63,7 @@ public final class SimulationPreferenceStore {
         put(draftKey(address), selection);
     }
 
-    private static @Nullable Selection parseSelection(@Nullable String json, boolean hasNaturalEnvironment) {
+    private static @Nullable Selection parseSelection(@Nullable String json) {
         if (json == null) {
             return null;
         }
@@ -86,14 +76,7 @@ public final class SimulationPreferenceStore {
                 object.getAsJsonObject("enchantments").entrySet().forEach(entry ->
                         levels.put(ResourceLocation.parse(entry.getKey()), entry.getValue().getAsInt()));
             }
-            Environment environment;
-            if (object.has("environment")) {
-                environment = Environment.valueOf(object.get("environment").getAsString());
-            } else if (conditions.isEmpty()) {
-                environment = hasNaturalEnvironment ? Environment.NATURAL : Environment.ALL;
-            } else {
-                environment = Environment.SPECIFIC;
-            }
+            Environment environment = Environment.valueOf(object.get("environment").getAsString());
             return new Selection(conditions, disabledMods, new ScenarioParams(
                     object.get("luck").getAsFloat(),
                     ResourceLocation.parse(object.get("tool").getAsString()),

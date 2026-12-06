@@ -114,7 +114,7 @@ public record SimulationOptions(long generation,
     private @Nullable ConditionChange resolveConditionChange(ConditionOption target, Collection<String> enabled,
                                                              Collection<String> disabled, Environment environment,
                                                              Set<String> next) {
-        Environment scope = target.location() ? Environment.SPECIFIC : environment;
+        Environment scope = target.location() ? Environment.ALL : environment;
         if (enabled.containsAll(next) || !worldConflict(next, disabled, scope)) {
             return new ConditionChange(next, List.of());
         }
@@ -159,8 +159,7 @@ public record SimulationOptions(long generation,
 
     /** 校验本地选择并裁剪停用条件，生成用于传输的有效输入。 */
     public Optional<SimulationInput> resolve(List<String> enabled, List<String> disabledMods, ScenarioParams params) {
-        return resolve(enabled, disabledMods, params, enabled.isEmpty()
-                ? Environment.ALL : Environment.SPECIFIC);
+        return resolve(enabled, disabledMods, params, Environment.ALL);
     }
 
     /** 保留本次选择的明示环境口径。 */

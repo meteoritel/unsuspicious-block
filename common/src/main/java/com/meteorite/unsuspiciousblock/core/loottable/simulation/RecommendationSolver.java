@@ -261,7 +261,7 @@ public final class RecommendationSolver {
             var input = catalog.resolve(enabled, disabled, new ScenarioParams(luck, tool, values), environment);
             if (input.isEmpty() && environment == SimulationInput.Environment.NATURAL) {
                 input = catalog.resolve(enabled, disabled, new ScenarioParams(luck, tool, values),
-                        SimulationInput.Environment.SPECIFIC);
+                        SimulationInput.Environment.ALL);
             }
             if (input.isEmpty()) return null;
             var valid = input.get();

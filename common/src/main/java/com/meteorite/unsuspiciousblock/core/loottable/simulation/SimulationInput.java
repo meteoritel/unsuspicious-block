@@ -6,17 +6,16 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * 单次模拟输入：已勾选的环境条件 ID 列表（空表代表基准场景）与工具/幸运/附魔参数。
+ * 单次模拟输入，包含环境口径、已勾选条件、排除模组与工具/幸运/附魔参数。
  */
 public record SimulationInput(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params,
                               Environment environment) {
-    /** 区分汇总、手工场景及表签发的生成环境。 */
-    public enum Environment { ALL, SPECIFIC, NATURAL }
+    /** 自由环境由勾选条件限定范围，自然生成地还采用表签发的环境预设。 */
+    public enum Environment { ALL, NATURAL }
 
-    /** 兼容现有基准和手工场景入口。 */
+    /** 未指定环境口径时，仅由勾选条件限定范围。 */
     public SimulationInput(List<String> enabledConditions, List<String> disabledMods, ScenarioParams params) {
-        this(enabledConditions, disabledMods, params,
-                enabledConditions.isEmpty() ? Environment.ALL : Environment.SPECIFIC);
+        this(enabledConditions, disabledMods, params, Environment.ALL);
     }
 
     public SimulationInput {
@@ -32,17 +31,16 @@ public record SimulationInput(List<String> enabledConditions, List<String> disab
         this(enabledConditions, List.of(), params);
     }
 
-    /** 是否为无条件覆盖且全开模组的场景。 */
+    /** 是否在全部地点范围内使用默认条件与模组选择。 */
     public boolean isBaseline() {
         return environment == Environment.ALL && enabledConditions.isEmpty() && disabledMods.isEmpty();
     }
 
-    /** 该输入对应的稳定场景段落（{@code baseline} 或 {@code cond:<16位hex>}）。 */
+    /** 生成稳定的场景段落，自然生成地另加后缀以区分预设。 */
     public String scenarioKey() {
         String segment = SimulationInputKey.scenarioSegment(enabledConditions, disabledMods);
         return switch (environment) {
             case ALL -> segment;
-            case SPECIFIC -> segment + "+specific";
             case NATURAL -> segment + "+natural";
         };
     }
