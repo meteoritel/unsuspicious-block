@@ -23,7 +23,6 @@ import com.meteorite.meteosuikit.api.render.UiLayers;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.LootInvocationOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.ChildTableEntry;
@@ -88,8 +87,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private static final String HELP_WIKI_URL =
             "https://github.com/meteoritel/unsuspicious-block/wiki";
     private static final int NAVIGATION_HISTORY_CAPACITY = 64;
-    private static final int INVOCATION_OFFSET_Y = -14;
-    private static final int INVOCATION_HEIGHT = 14;
 
     /** 最小画布宽度：书本纹理宽 + 右侧书签实际宽度，不足时由根统一缩放。 */
     @Override
@@ -115,7 +112,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private CatalogPanel catalogPanel;
     private boolean arrangedCatalogHome;
     private RightPageContainer rightPage;
-    private final UiControl invocationControl = new UiControl();
     // 未收录提示行的只读热点：只提供 tooltip，点击不触发任何写入。
     private final UiControl catalogNoticeControl = new UiControl();
     private final UiControl logNoticeControl = new UiControl();
@@ -460,7 +456,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             int row = viewModel.findRow(snapshot.row());
             if (row < 0) row = viewModel.findNavigationRow(snapshot.table());
             if (row >= 0) viewModel.setSelectedIndex(row);
-            viewModel.selectInvocation(snapshot.invocation());
+            viewModel.selectChildInvocation(snapshot.invocation());
         }
 
         positionWidgets(snapshot.catalogScrollOffset(), true);
@@ -679,7 +675,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 syncCatalogProjection(true);
             }
             if (table.equals(viewModel.selectedTableId())) {
-                if (target.invocation() != null) viewModel.selectInvocation(target.invocation());
+                viewModel.selectChildInvocation(target.invocation());
                 updateItemGridPanel();
             }
             if (table.equals(viewModel.selectedTableId()) && target.rightPage().tab() == RightPageContainer.Tab.LOG) {
@@ -799,14 +795,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
         // 右页 chrome 由容器统一持有，根只注册实际控件。
         this.rightPage.chromeControls().forEach(this::registerWidget);
-
-        invocationControl.setBounds(bookLayout.rightPageX() + JournalLayout.GRID_LEFT_PAD,
-                bookLayout.rightPageY() + INVOCATION_OFFSET_Y,
-                bookLayout.rightPageWidth() - JournalLayout.GRID_LEFT_PAD * 2, INVOCATION_HEIGHT);
-        invocationControl.setLayoutKey("invocation:select");
-        invocationControl.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-        invocationControl.setFocusable(true);
-        registerWidget(invocationControl);
 
         // 目录工具栏
         boolean categoryHomeMode = this.viewModel.isCategoryHomeMode();
@@ -1025,7 +1013,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
         } else {
             session.viewInvocation(null, null);
         }
-        updateInvocationControl();
         JournalViewModel.BuildGridResult result = this.viewModel.buildGridItems();
         if (result == displayedGrid) return;
         displayedGrid = result;
@@ -1077,50 +1064,16 @@ public class ArchaeologyJournalScreen extends UiScreen {
         }
         if (targetRow >= 0) {
             viewModel.setSelectedIndex(targetRow);
-            selectInvocation(ref);
+            selectChildInvocation(ref);
             catalogPanel.ensureIndexVisibleSmoothly(targetRow);
         }
     }
 
-    private void selectInvocation(LootInvocationRef ref) {
+    private void selectChildInvocation(LootInvocationRef ref) {
         if (JournalClientConnection.scenario().rebind(ref.address()) == null) return;
-        viewModel.selectInvocation(ref.address());
+        viewModel.selectChildInvocation(ref.address());
         updateItemGridPanel();
         syncButtonState();
-    }
-
-    private void updateInvocationControl() {
-        var session = JournalClientConnection.scenario();
-        var table = viewModel.selectedTableId();
-        var ref = session.visibleInvocation();
-        var entries = table == null ? null : session.entries(table);
-        boolean show = hasSelectedTable() && entries != null && viewModel.isNavigationTargetValid(table);
-        applyButtonState(invocationControl, show, show);
-        if (!show) return;
-        Component label = ref == null || !ref.address().tableId().equals(table)
-                ? ScenarioSession.text("invocation.loading") : LootInvocationOverlay.mode(ref.address());
-        List<Component> tooltip = ref == null ? List.of(label) : LootInvocationOverlay.describe(ref.address(), null);
-        invocationControl.configure(font, label, UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN), tooltip,
-                () -> openInvocationChoices(table));
-        invocationControl.setAccessibleName(ScenarioSession.text("invocation.choose"));
-    }
-
-    private void openInvocationChoices(ResourceLocation table) {
-        var session = JournalClientConnection.scenario();
-        var entries = session.entries(table);
-        if (entries == null) return;
-        var available = new ArrayList<LootInvocationOverlay.Choice>();
-        available.add(new LootInvocationOverlay.Choice("invocation:preview", entries.previewRef(), null));
-        var calls = entries.entryRefs();
-        for (int index = 0; index < calls.size(); index++) {
-            available.add(new LootInvocationOverlay.Choice("invocation:entry:" + (index + 1), calls.get(index), null));
-        }
-        var ref = session.visibleInvocation();
-        if (ref != null && available.stream().noneMatch(choice -> choice.ref().equals(ref))) {
-            available.add(new LootInvocationOverlay.Choice("invocation:current", ref, null));
-        }
-        overlays.open(new LootInvocationOverlay(overlays, ClientLootTableLanguageStore.displayName(table),
-                available, this::selectInvocation));
     }
 
     private void setSelectedIndex(int index) {
@@ -1143,7 +1096,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                     choices.add(new LootInvocationOverlay.Choice("invocation:child:" + (call + 1), calls.get(call), null));
                 }
                 overlays.open(new LootInvocationOverlay(overlays, ClientLootTableLanguageStore.displayName(row.table()),
-                        choices, this::selectInvocation));
+                        choices, this::selectChildInvocation));
             }
         }
     }

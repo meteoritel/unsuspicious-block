@@ -70,7 +70,7 @@ public class JournalViewModel {
     private final Map<ResourceLocation, List<ItemDefinition>> directItemsByTable = new LinkedHashMap<>();
     private CatalogStructure structure = CatalogStructure.empty();
     private final Set<ResourceLocation> expandedRoots = new LinkedHashSet<>();
-    private @Nullable LootInvocationAddress selectedInvocation;
+    private @Nullable LootInvocationAddress selectedChildInvocation;
     private boolean categoryHome = true;
     @Nullable
     private ResourceLocation selectedCategory;
@@ -122,7 +122,7 @@ public class JournalViewModel {
      * 接收目录工具栏的同批查询输入，投影刷新由根装配点调用。
      */
     public void applyCatalogState(CatalogQueryState queryState) {
-        if (currentSearch.isEmpty() != queryState.search().isEmpty()) selectedInvocation = null;
+        if (currentSearch.isEmpty() != queryState.search().isEmpty()) selectedChildInvocation = null;
         this.currentSearch = queryState.search();
         // 物品文本缓存只服务搜索匹配：离开搜索态即释放，避免大目录长期驻留整份物品小写名
         if (this.currentSearch.isEmpty()) {
@@ -156,7 +156,7 @@ public class JournalViewModel {
 
     public void setSelectedIndex(int index) {
         this.selectedIndex = index;
-        this.selectedInvocation = null;
+        this.selectedChildInvocation = null;
         if (index < 0 || index >= this.tableViews.size()) {
             return;
         }
@@ -227,24 +227,20 @@ public class JournalViewModel {
         return true;
     }
 
-    /** 当前右页的显式选择，优先于目录行的默认路径。 */
-    public void selectInvocation(@Nullable LootInvocationAddress address) {
-        selectedInvocation = address;
+    /** 子表的显式调用路径优先于目录行路径。空地址或顶层地址交由当前目录确定默认入口。 */
+    public void selectChildInvocation(@Nullable LootInvocationAddress address) {
+        selectedChildInvocation = address == null || address.path().isEmpty() ? null : address;
     }
 
     /** 供右页和导航历史读取当前调用地址。 */
     public @Nullable LootInvocationAddress selectedInvocation() {
         var row = selectedLocation();
         if (row == null) return null;
-        if (selectedInvocation != null && selectedInvocation.tableId().equals(row.table())) {
-            return selectedInvocation;
+        if (selectedChildInvocation != null && selectedChildInvocation.tableId().equals(row.table())) {
+            return selectedChildInvocation;
         }
-        var session = JournalClientConnection.scenario();
-        var entries = session.entries(row.table());
-        if (entries == null) return null;
-        if (!currentSearch.isEmpty()) return entries.previewRef().address();
-        if (row.parentPath().isEmpty()) {
-            var root = session.defaultInvocation(row.table());
+        if (row.parentPath().isEmpty() || !currentSearch.isEmpty()) {
+            var root = JournalClientConnection.scenario().defaultInvocation(row.table());
             return root == null ? null : root.address();
         }
         var calls = treeCalls(row);

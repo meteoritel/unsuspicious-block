@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
 
 import static com.meteorite.unsuspiciousblock.client.state.ScenarioSession.text;
 
-/** 在同一目录条目中选择当代签发的调用，列表行身份用于实际点击与键盘导航。 */
+/** 子表存在多个调用路径时，供玩家选择要查看的路径。 */
 public final class LootInvocationOverlay implements JournalOverlays.Surface, UiInputContainer {
     private static final int WIDTH = 274;
     private static final int ROW_HEIGHT = 27;
@@ -102,7 +102,7 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
 
     private void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         ScenarioUi.renderPage(graphics, bounds);
-        var title = text("invocation.choose_table", tableName);
+        var title = text("invocation.choose_path", tableName);
         graphics.drawString(font, font.plainSubstrByWidth(title.getString(), WIDTH - INSET * 2),
                 bounds.x() + INSET, bounds.y() + INSET, UiTextScheme.PARCHMENT.title(), false);
         choices.render(graphics, font, pointer);
@@ -115,8 +115,7 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
     private void renderChoice(GuiGraphics graphics, Font font, Choice choice, int index, UiRect row,
                               boolean selected, boolean hovered, boolean focused) {
         var address = choice.ref().address();
-        Component label = address.path().isEmpty() ? mode(address)
-                : text("invocation.call", index + 1, mode(address));
+        Component label = text("invocation.call", index + 1, mode(address));
         if (choice.probability() != null) label = text("invocation.with_probability", label,
                 JournalProbability.card(choice.probability()));
         int color = selected ? JournalTextColors.SELECTED : UiTextScheme.PARCHMENT.body();
@@ -127,20 +126,17 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
                 row.x() + INSET / 2, row.y() + 15, UiTextScheme.PARCHMENT.hint(), false);
     }
 
-    /** 调用的出栈阶段短名。 */
-    public static Component mode(LootInvocationAddress address) {
-        if (address.kind() == LootInvocationAddress.Kind.PREVIEW && !address.path().isEmpty()) {
+    private static Component mode(LootInvocationAddress address) {
+        if (address.kind() == LootInvocationAddress.Kind.PREVIEW) {
             return text("invocation.mode.preview_child");
         }
         return text("invocation.mode." + address.mode().name().toLowerCase(Locale.ROOT));
     }
 
-    /** 当前口径、物理路径和可用的入口测量。 */
-    public static List<Component> describe(LootInvocationAddress address, @Nullable Probability probability) {
+    private static List<Component> describe(LootInvocationAddress address, @Nullable Probability probability) {
         var result = JournalTooltipSpec.builder();
         result.line(mode(address), TooltipBuilder.TITLE);
-        var scope = address.kind() == LootInvocationAddress.Kind.PREVIEW ? "preview"
-                : address.path().isEmpty() ? "final" : "child";
+        var scope = address.kind() == LootInvocationAddress.Kind.PREVIEW ? "preview" : "child";
         result.line(text("invocation.scope." + scope), TooltipBuilder.LABEL);
         result.line(route(address), TooltipBuilder.BODY);
         for (var edge : address.path()) {
@@ -152,7 +148,6 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
     }
 
     private static Component route(LootInvocationAddress address) {
-        if (address.path().isEmpty()) return ClientLootTableLanguageStore.displayName(address.rootTable());
         var parents = address.path().stream().map(edge -> ClientLootTableLanguageStore.displayName(edge.source()).getString())
                 .collect(Collectors.joining(" → "));
         return Component.literal(parents + " → ").append(ClientLootTableLanguageStore.displayName(address.tableId()));
