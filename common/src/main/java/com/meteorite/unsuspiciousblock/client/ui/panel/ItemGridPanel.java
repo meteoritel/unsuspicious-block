@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.render.UiPixelShapes;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
@@ -11,22 +14,19 @@ import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiGridMetrics;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
-import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
+import com.meteorite.meteosuikit.api.text.UiTextMetrics;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
@@ -39,6 +39,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -184,7 +185,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         UiControl control = controls.obtain(key);
         control.setLayoutKey(key);
         control.setBounds(bounds.x(), bounds.y(), bounds.width(), bounds.height());
-        JournalControls.configureHotspot(control, label, action);
+        UiControls.configureIcon(control, Minecraft.getInstance().font, null, List.of(), action::run);
+        control.setAccessibleName(label);
     }
 
     public void renderControls(GuiGraphics graphics, Font font, UiPointer pointer) {
@@ -206,15 +208,20 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 if (recommendable(item)
                         && recommendationBounds(cell).contains(x, y)) {
                     Component name = item.displayName() != null ? item.displayName() : stack.getHoverName();
-                    yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRecommendRich(name));
+                    yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRecommendRich(name),
+                            UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
                 }
                 yield JournalRichTooltip.attach(hit,
-                        JournalTooltipBuilder.buildRich(tooltipData(item, stack, activeSourceGroup())));
+                        JournalTooltipBuilder.buildRich(tooltipData(item, stack, activeSourceGroup())),
+                        UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
             }
-            case GroupBack back -> JournalRichTooltip.attach(hit, backTooltip(back.id()));
-            case GridGroup group -> JournalRichTooltip.attach(hit, groupTooltip(group));
+            case GroupBack back -> JournalRichTooltip.attach(hit, backTooltip(back.id()),
+                    UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+            case GridGroup group -> JournalRichTooltip.attach(hit, groupTooltip(group),
+                    UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
             case ChildTableEntry child -> JournalRichTooltip.attach(hit,
-                    childTableTooltipSpec(child, recommendationBounds(cell).contains(x, y)));
+                    childTableTooltipSpec(child, recommendationBounds(cell).contains(x, y)),
+                    UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
         };
     }
 
@@ -333,17 +340,25 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private final Map<Object, String> probabilityTextCache = new IdentityHashMap<>();
     private final Map<Object, String> displayNameTextCache = new IdentityHashMap<>();
     // 已测宽度缓存：与文案缓存同一失效事件（语言/字体实例、setTable）
-    private final PanelTextMetrics metrics = new PanelTextMetrics();
+    private final UiTextMetrics metrics = new UiTextMetrics();
     private Language cachedLanguage;
+
+    /** 资源重载后丢弃依赖当前字体或语言的文本度量。 */
+    public void invalidateResources() {
+        cachedLanguage = null;
+        metrics.clear();
+    }
 
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
+        controls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT_HOTSPOTS);
         rebuildVisibleCells();
         controlsDirty = true;
     }
 
     public ItemGridPanel(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
+        controls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT_HOTSPOTS);
         pagination.reset();
     }
 
@@ -492,7 +507,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         resetHoverState();
     }
 
-    // 判断鼠标是否在物品网格面板区域内：边界口径统一走 PagePanel.containsPageBounds（R-4）
     public boolean containsMouse(double mouseX, double mouseY) {
         return PagePanel.containsPageBounds(mouseX, mouseY,
                 layout.rightPageX(), layout.rightPageY(),
@@ -502,11 +516,10 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     // 渲染物品网格（仅图标，不含进度/页码）
     public void render(GuiGraphics guiGraphics, Font font, UiPointer pointer) {
         refreshTextCacheLanguage();
-        this.metrics.beginFrame(font);
         if (this.items.isEmpty() && this.childTables.isEmpty()) {
             int leftX = layout.rightPageX() + JournalLayout.GRID_LEFT_PAD;
             guiGraphics.drawString(font, Component.translatable("screen.unsuspiciousblock.archaeology_journal.empty_entries"),
-                    leftX, layout.rightPageY() + JournalLayout.GRID_TOP, UiTextScheme.PARCHMENT.label(), false);
+                    leftX, layout.rightPageY() + JournalLayout.GRID_TOP, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
             return;
         }
 
@@ -556,9 +569,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private void renderLocation(GuiGraphics graphics, int cellX, int cellY, String kind, String target) {
         if (!locatedKind.equals(kind) || !locatedTarget.equals(target)) return;
-        JournalPalette.drawRoundedOutline(graphics,
+        UiPixelShapes.drawRoundedOutline(graphics,
                 new UiRect(cellX + 1, cellY + 1, JournalLayout.GRID_CELL_WIDTH - 2, JournalLayout.GRID_CELL_HEIGHT - 3),
-                UiTextScheme.PARCHMENT.accent());
+                UnsuspiciousUiTheme.PARCHMENT.textScheme().accent());
     }
 
     private void updateHoverState(int visualIndex, boolean hovered) {
@@ -585,16 +598,17 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
         UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
         renderTagPreview(guiGraphics, group, cellX + cellW / 2, cellY + ICON_TOP);
-        PanelTextMetrics.Measured groupName = this.metrics.measure(
-                groupTitle(group.id()).getString(), font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, groupName,
+        UiTextMetrics.Measured groupName = hovered
+                ? this.metrics.measure(font, groupTitle(group.id()).getString())
+                : this.metrics.fit(groupTitle(group.id()).getString(), cellW - 8, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, groupName.text(), groupName.width(),
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
 
         Probability probability = group.probability();
         if (probability == null) {
             Component progress = groupProgress(group);
-            int progressWidth = this.metrics.measure(progress.getString(), font).width();
+            int progressWidth = this.metrics.measure(font, progress.getString()).width();
             guiGraphics.drawString(font, progress, cellX + (cellW - progressWidth) / 2,
                     cellY + PROB_Y_OFFSET, TAG_GROUP_TEXT_COLOR, false);
         } else {
@@ -602,8 +616,10 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             String label = unavailable ? Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.probability_unknown_group").getString()
                     : probabilityText(group, probability);
-            PanelTextMetrics.Measured evidence = this.metrics.measure(label, font);
-            EllipsisText.draw(guiGraphics, font, this.metrics, evidence,
+            UiTextMetrics.Measured evidence = hovered
+                    ? this.metrics.measure(font, label)
+                    : this.metrics.fit(label, cellW - 8, font);
+            TextScroll.drawWithEllipsis(guiGraphics, font, evidence.text(), evidence.width(),
                     cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8, JournalProbability.color(probability),
                     hovered, scrollTicks, true);
         }
@@ -635,14 +651,18 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         }
         UiAtlas.icon(UiAtlas.Icon.RECOMMEND)
                 .render(guiGraphics, cellX + cellW - 13, cellY + 3);
-        PanelTextMetrics.Measured childName = this.metrics.measure(
-                displayNameText(child, child.displayName()), font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, childName,
+        String childNameLabel = displayNameText(child, child.displayName());
+        UiTextMetrics.Measured childName = hovered
+                ? this.metrics.measure(font, childNameLabel)
+                : this.metrics.fit(childNameLabel, cellW - 8, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, childName.text(), childName.width(),
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 TAG_GROUP_TEXT_COLOR, hovered, scrollTicks, true);
-        PanelTextMetrics.Measured probability = this.metrics.measure(
-                probabilityText(child, child.probability()), font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, probability,
+        String probabilityLabel = probabilityText(child, child.probability());
+        UiTextMetrics.Measured probability = hovered
+                ? this.metrics.measure(font, probabilityLabel)
+                : this.metrics.fit(probabilityLabel, cellW - 8, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, probability.text(), probability.width(),
                 cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8,
                 JournalProbability.color(child.probability()), hovered, scrollTicks, true);
         if (child.probability() instanceof Probability.Excluded) {
@@ -682,7 +702,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         UiAtlas.UNKNOWN_ITEM.renderScaled(graphics, new UiRect(cellX + (cellW - ICON_SIZE) / 2,
                 cellY + ICON_TOP, ICON_SIZE, ICON_SIZE), () -> UnsuspiciousUiTheme.PARCHMENT);
         Component label = Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked");
-        int labelWidth = this.metrics.measure(label.getString(), font).width();
+        int labelWidth = this.metrics.measure(font, label.getString()).width();
         graphics.drawString(font, label, cellX + (cellW - labelWidth) / 2,
                 cellY + NAME_Y_OFFSET, PENDING_COLOR, false);
     }
@@ -695,16 +715,17 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         (hovered ? ScenarioAtlas.CARD_HOVER : UiAtlas.STAT_PILL_SUBTLE).render(guiGraphics, cardRect);
         UiAtlas.icon(UiAtlas.Icon.BACK).render(guiGraphics,
                 cellX + (cellW - UiAtlas.ICON_SIZE) / 2, cellY + ICON_TOP + 4);
-        PanelTextMetrics.Measured groupText = this.metrics.measure(
-                groupTitle(id).getString(), font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, groupText,
+        UiTextMetrics.Measured groupText = hovered
+                ? this.metrics.measure(font, groupTitle(id).getString())
+                : this.metrics.fit(groupTitle(id).getString(), cellW - 8, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, groupText.text(), groupText.width(),
                 cellX + 4, cellY + NAME_Y_OFFSET, cellW - 8,
                 NAME_COLOR, hovered, scrollTicks, true);
         Component back = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.tag_group_back");
-        int backWidth = this.metrics.measure(back.getString(), font).width();
+        int backWidth = this.metrics.measure(font, back.getString()).width();
         guiGraphics.drawString(font, back, cellX + (cellW - backWidth) / 2,
-                cellY + PROB_Y_OFFSET, UiTextScheme.PARCHMENT.label(), false);
+                cellY + PROB_Y_OFFSET, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
     }
 
     private void renderItemCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
@@ -730,7 +751,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     () -> UnsuspiciousUiTheme.PARCHMENT);
             Component pendingText = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.pending_analysis");
-            int textW = this.metrics.measure(pendingText.getString(), font).width();
+            int textW = this.metrics.measure(font, pendingText.getString()).width();
             guiGraphics.drawString(font, pendingText, centerX - textW / 2,
                     cellY + NAME_Y_OFFSET, PENDING_COLOR, false);
             return;
@@ -753,7 +774,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         if (item.count() > 0) {
             String countText = formatCountBadge(item.count());
             int badgeColor = item.count() >= 1000 ? BADGE_COLOR_ABBR : BADGE_COLOR_NORMAL;
-            int badgeX = iconX + ICON_SIZE - this.metrics.measure(countText, font).width();
+            int badgeX = iconX + ICON_SIZE - this.metrics.measure(font, countText).width();
             int badgeY = iconY + ICON_SIZE - font.lineHeight + 1;
             UiRenderLayers.draw(guiGraphics, UiRenderLayers.FOREGROUND,
                     () -> guiGraphics.drawString(font, countText, badgeX, badgeY, badgeColor, true));
@@ -770,18 +791,22 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
         // 物品名（悬停时走马灯滚动，与 intro/Catalog 风格一致；非悬停时居中静态）
         int nameMaxWidth = cellW - 6;
-        PanelTextMetrics.Measured name = this.metrics.measure(
-                displayNameText(item, item.displayName()), font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, name,
+        String nameLabel = displayNameText(item, item.displayName());
+        UiTextMetrics.Measured name = hovered
+                ? this.metrics.measure(font, nameLabel)
+                : this.metrics.fit(nameLabel, nameMaxWidth, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, name.text(), name.width(),
                 cellX + 3, cellY + NAME_Y_OFFSET, nameMaxWidth,
                 NAME_COLOR, hovered, scrollTicks, true);
 
         Probability cardProbability = item.cardProbability();
         String label = probabilityTextCache.computeIfAbsent(item, ignored -> (item.showsIdentityProbability()
                 ? JournalProbability.identityCard(cardProbability) : JournalProbability.card(cardProbability)).getString());
-        PanelTextMetrics.Measured probText = this.metrics.measure(label, font);
+        UiTextMetrics.Measured probText = hovered
+                ? this.metrics.measure(font, label)
+                : this.metrics.fit(label, cellW - 6, font);
         int probColor = JournalProbability.color(cardProbability);
-        EllipsisText.draw(guiGraphics, font, this.metrics, probText,
+        TextScroll.drawWithEllipsis(guiGraphics, font, probText.text(), probText.width(),
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 probColor, hovered, scrollTicks, true);
 
@@ -841,13 +866,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         return target;
     }
 
-    private static JournalTooltipSpec groupTooltip(GridGroup group) {
+    private static UiRichTooltipSpec groupTooltip(GridGroup group) {
         if (!group.unlocked()) {
-            return JournalTooltipSpec.builder()
-                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"),
-                            TooltipBuilder.LABEL)
-                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.tooltip.undiscovered_hint"),
-                            TooltipBuilder.HINT)
+            return UiRichTooltipSpec.builder()
+                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked")
+                            .withStyle(TooltipBuilder.LABEL))
+                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.tooltip.undiscovered_hint")
+                            .withStyle(TooltipBuilder.HINT))
                     .build();
         }
         if (group.id().kind() == GroupKind.TAG) {
@@ -857,13 +882,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 group.probability(), groupProgress(group));
     }
 
-    private static JournalTooltipSpec childTableTooltipSpec(ChildTableEntry child, boolean recommendationHovered) {
+    private static UiRichTooltipSpec childTableTooltipSpec(ChildTableEntry child, boolean recommendationHovered) {
         if (!child.unlocked()) {
-            return JournalTooltipSpec.builder()
-                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"),
-                            TooltipBuilder.LABEL)
-                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.tooltip.undiscovered_hint"),
-                            TooltipBuilder.HINT)
+            return UiRichTooltipSpec.builder()
+                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked")
+                            .withStyle(TooltipBuilder.LABEL))
+                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.tooltip.undiscovered_hint")
+                            .withStyle(TooltipBuilder.HINT))
                     .build();
         }
         if (recommendationHovered) {
@@ -924,7 +949,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 group.discoveredCount(), group.members().size());
     }
 
-    private static JournalTooltipSpec backTooltip(GroupKey key) {
+    private static UiRichTooltipSpec backTooltip(GroupKey key) {
         String advancedId = key.kind() == GroupKind.TAG ? "#" + key.value() : key.value();
         return JournalTooltipBuilder.buildGroupBackRich(groupTitle(key), advancedId);
     }

@@ -1,12 +1,20 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiIconLightboxContent;
 import com.meteorite.meteosuikit.api.control.UiLightbox;
 import com.meteorite.meteosuikit.api.control.UiScreenBridge;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.geometry.UiViewport;
-import com.meteorite.meteosuikit.api.input.*;
+import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiInputContext;
+import com.meteorite.meteosuikit.api.input.UiInputRouter;
+import com.meteorite.meteosuikit.api.input.UiInputScope;
+import com.meteorite.meteosuikit.api.input.UiInputTarget;
+import com.meteorite.meteosuikit.api.input.UiInteractionSession;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.render.UiFlatText;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
@@ -60,7 +68,7 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
     private final PotteryPreviewRenderer previewRenderer = new PotteryPreviewRenderer();
     private float manualRotation;
     private PotteryWheelBlockEntity.ControlMode displayedMode;
-    private final UiControl modeButton = new UiControl();
+    private final UiControl modeButton;
     private final PreviewRotation previewRotation = new PreviewRotation();
     private final UiChildren<UiInputTarget> content = new UiChildren<>();
     private final UiInputScope scope = new UiInputScope(content);
@@ -153,10 +161,10 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
         this.imageHeight = 166;
         this.titleLabelX = 19;
         this.inventoryLabelY = 72;
+        modeButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.DARK, UiControlRole.SECONDARY,
+                new UiRect(0, 0, 0, 0), Minecraft.getInstance().font, null, List.of(), null);
         content.add(modeButton);
         content.add(previewRotation);
-        modeButton.setFocusable(true);
-        modeButton.setTheme(() -> UnsuspiciousUiTheme.DARK, UiControlRole.SECONDARY);
         scope.setEscape(this::onClose);
         scope.setNavigationBack(this::onClose);
     }
@@ -226,7 +234,7 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
             case DISABLED -> UiAtlas.icon(UiAtlas.Icon.POTTERY_DISABLED);
             case REDSTONE_ENABLED -> UiAtlas.icon(UiAtlas.Icon.POTTERY_REDSTONE);
         };
-        modeButton.configure(font, Component.empty(), icon, List.of(label), () -> {
+        UiControls.configureIcon(modeButton, font, icon, List.of(label), () -> {
             menu.setClientControlMode(PotteryWheelBlockEntity.ControlMode.byId(mode.ordinal() + 1));
             if (Minecraft.getInstance().gameMode != null)
                 Minecraft.getInstance().gameMode.handleInventoryButtonClick(menu.containerId, 0);
@@ -322,11 +330,13 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
         ItemStack preview = previewStack(previewResult).copy();
         UiIconLightboxContent content = new UiIconLightboxContent(
                 createPreviewIcon(previewResult, manualRotation), () -> UnsuspiciousUiTheme.DARK);
-        UiLightbox next = new UiLightbox(LIGHTBOX_LABELS, content, this::closePreviewLightbox);
-        next.setTheme(() -> UnsuspiciousUiTheme.DARK);
-        next.setIcons(LIGHTBOX_ICONS);
+        UiLightbox next = new UiLightbox(LIGHTBOX_LABELS, content, this::closePreviewLightbox,
+                UiLightbox.Options.builder()
+                        .theme(() -> UnsuspiciousUiTheme.DARK)
+                        .icons(LIGHTBOX_ICONS)
+                        .maskClickCloses(false)
+                        .build());
         next.setText(preview.getHoverName(), null);
-        next.setMaskClickCloses(false);
         next.inputScope().setEscape(this::closePreviewLightbox);
         next.inputScope().setNavigationBack(this::closePreviewLightbox);
         lightbox = next;
@@ -450,8 +460,8 @@ public class PotteryWheelScreen extends AbstractContainerScreen<PotteryWheelMenu
         if (lightbox == null) {
             if (pointer.allowsTooltip() && (pointer.hit() == null || pointer.hit().owners().isEmpty())) {
                 renderTooltip(graphics, x, y);
-            } else if (pointer.allowsTooltip()) {
-                UiTooltipPresenter.render(graphics, font, pointer.hit(), UnsuspiciousUiTheme.DARK.surfaces(), x, y);
+            } else {
+                UiTooltipPresenter.renderActive(graphics, font, scope, x, y, UnsuspiciousUiTheme.DARK);
             }
         } else {
             lightbox.layer().render(graphics, font, x, y, 0);

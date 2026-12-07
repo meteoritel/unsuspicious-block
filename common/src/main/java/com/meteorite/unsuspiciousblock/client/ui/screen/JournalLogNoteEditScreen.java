@@ -1,19 +1,24 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 
-import com.meteorite.meteosuikit.api.control.*;
+import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.control.UiTextArea;
+import com.meteorite.meteosuikit.api.control.UiThemedScreen;
+import com.meteorite.meteosuikit.api.control.UiWidget;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputScope;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiThemeContext;
-import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
-import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogNotePayload;
 import com.meteorite.unsuspiciousblock.client.network.ClientNetwork;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogNotePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -33,8 +38,8 @@ public final class JournalLogNoteEditScreen extends UiThemedScreen {
     private final UiChildren<UiWidget> content = new UiChildren<>();
     private final UiInputScope scope = new UiInputScope(content);
     private final UiTextArea editor;
-    private final UiControl save = new UiControl();
-    private final UiControl cancel = new UiControl();
+    private final UiControl save;
+    private final UiControl cancel;
     private boolean initialized;
     private @Nullable Component validationMessage;
 
@@ -49,19 +54,17 @@ public final class JournalLogNoteEditScreen extends UiThemedScreen {
         editor.setMaxLength(NOTE_MAX_LENGTH).setValue(initialNote == null ? "" : initialNote)
                 .setOnOverflow(this::showLengthError);
         editor.setOnCancel(this::onClose);
+        Font uiFont = Minecraft.getInstance().font;
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        save = UiControls.button(theme(), UiControlRole.PRIMARY, unlaid, uiFont,
+                Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_note_save"), this::saveNote);
+        cancel = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid, uiFont,
+                Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_note_cancel"), this::onClose);
         content.addAll(List.of(editor, save, cancel));
         scope.setEscape(this::onClose);
     }
 
     @Override protected void init() {
-        save.setTheme(theme(), UiControlRole.PRIMARY);
-        save.setFocusable(true);
-        save.configure(font, Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_note_save"),
-                null, List.of(), this::saveNote);
-        cancel.setTheme(theme(), UiControlRole.SECONDARY);
-        cancel.setFocusable(true);
-        cancel.configure(font, Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_note_cancel"),
-                null, List.of(), this::onClose);
         if (!initialized) {
             initialized = true;
             scope.refreshFocus();
@@ -120,11 +123,11 @@ public final class JournalLogNoteEditScreen extends UiThemedScreen {
     @Override public void onClose() { Minecraft.getInstance().setScreen(parent); }
 
     @Override protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
-        graphics.drawCenteredString(font, title, width / 2, 20, UiTextScheme.DARK.title());
+        graphics.drawCenteredString(font, title, width / 2, 20, theme().get().textScheme().title());
         var pointer = scope.pointer(x, y).resolve(content);
         for (UiWidget widget : content) widget.render(graphics, font, pointer);
         if (validationMessage != null) graphics.drawCenteredString(font, validationMessage,
-                width / 2, height - 13, UiTextScheme.DARK.negative());
+                width / 2, height - 13, theme().get().textScheme().negative());
     }
 
     @Override public boolean isPauseScreen() { return false; }

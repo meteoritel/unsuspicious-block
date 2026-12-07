@@ -1,11 +1,15 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.control.UiProgressBar;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
+import com.meteorite.meteosuikit.api.style.UiControlRole;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.widget.CopyCoordinateButton;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.input.UiChildren;
@@ -15,11 +19,11 @@ import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiGridMetrics;
 import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.mojang.blaze3d.systems.RenderSystem;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -37,7 +41,7 @@ import java.util.function.Consumer;
 
 /** 日志详情面板——标签值元信息卡片、增强型战利品收集清单（角标+总进度条） */
 public final class LogDetailPanel implements PagePanel, UiInputContainer {
-    private final UiControl copyButton = new UiControl();
+    private final UiControl copyButton;
     private final UiChildren<UiControl> contentControls = new UiChildren<>();
     private boolean contentDirty = true;
     private int contentLineHeight;
@@ -114,6 +118,8 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
     private static final int LOOT_PROGRESS_RESERVE = JournalLayout.LOG_DETAIL_PROGRESS_BAR_GAP
             + JournalLayout.LOG_DETAIL_PROGRESS_BAR_HEIGHT + JournalLayout.LOG_DETAIL_CARD_PAD;
 
+    private final UiProgressBar lootProgress =
+            new UiProgressBar(JournalPalette.PROGRESS_STYLE, JournalPalette.PROGRESS_FILL_DONE);
     private JournalBookBackground.BookLayout layout;
     private final UiPaginationState pagination = new UiPaginationState(this::computePageCount);
     @Nullable
@@ -145,7 +151,9 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
 
     public LogDetailPanel(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
-        copyButton.setFocusable(true);
+        copyButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(0, 0, 0, 0), Minecraft.getInstance().font,
+                UiAtlas.icon(UiAtlas.Icon.COPY), List.of(), null);
         contentControls.add(copyButton);
     }
 
@@ -162,6 +170,10 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
                 this.obtainedLootCount++;
             }
         }
+        if (!sameEntry) {
+            double progress = cachedLoot.isEmpty() ? 0.0 : (double) obtainedLootCount / cachedLoot.size();
+            lootProgress.reset(progress, Util.getMillis());
+        }
         contentDirty = true;
         this.hoveredMetaRow = -1;
         Arrays.fill(this.metaRowScrollTicks, 0);
@@ -176,12 +188,9 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         int y = this.layout.rightPageY() + JournalLayout.LOG_TOP;
         Component tooltip = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.log_back_to_list");
-        this.backButton = JournalControls.iconButton(
-                leftX, y,
-                JournalLayout.LOG_DETAIL_BACK_BTN_SIZE,
-                UiAtlas.Icon.BACK,
-                tooltip,
-                onBack);
+        this.backButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(leftX, y, JournalLayout.LOG_DETAIL_BACK_BTN_SIZE, JournalLayout.LOG_DETAIL_BACK_BTN_SIZE),
+                Minecraft.getInstance().font, UiAtlas.icon(UiAtlas.Icon.BACK), List.of(tooltip), onBack::run);
         this.backButton.setLayoutKey("journal/log-back");
         registrar.accept(this.backButton);
     }
@@ -195,12 +204,9 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         int btnX = leftX + btnSize + 2;
         Component tooltip = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.log_note_button_tooltip");
-        this.noteButton = JournalControls.iconButton(
-                btnX, y,
-                btnSize,
-                UiAtlas.Icon.PENCIL,
-                tooltip,
-                onNoteClick);
+        this.noteButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(btnX, y, btnSize, btnSize),
+                Minecraft.getInstance().font, UiAtlas.icon(UiAtlas.Icon.PENCIL), List.of(tooltip), onNoteClick::run);
         registrar.accept(this.noteButton);
     }
 
@@ -210,11 +216,10 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         int y = this.layout.rightPageY() + JournalLayout.LOG_TOP;
         int btnSize = JournalLayout.LOG_DETAIL_BACK_BTN_SIZE;
         int btnX = leftX + (btnSize + 2) * 2;
-        this.deleteButton = JournalControls.iconButton(
-                btnX, y, btnSize, UiAtlas.Icon.CLOSE,
-                Component.translatable(
-                        "screen.unsuspiciousblock.archaeology_journal.log_delete.entry_tooltip"),
-                onDeleteClick);
+        this.deleteButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(btnX, y, btnSize, btnSize),
+                Minecraft.getInstance().font, UiAtlas.icon(UiAtlas.Icon.CLOSE), List.of(Component.translatable(
+                        "screen.unsuspiciousblock.archaeology_journal.log_delete.entry_tooltip")), onDeleteClick::run);
         registrar.accept(this.deleteButton);
     }
 
@@ -405,7 +410,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         // 标签：次要色，左对齐于标签列
         g.drawString(font, label, rowX, rowY, JournalLayout.LOG_DETAIL_LABEL_COLOR, false);
         // 值：主要色，超宽时悬停滚动
-        EllipsisText.draw(g, font, value, valueX, rowY, valueW, valueColor,
+        TextScroll.drawWithEllipsis(g, font, value, valueX, rowY, valueW, valueColor,
                 hovered, this.metaRowScrollTicks[rowIndex], false);
         return rowH;
     }
@@ -442,13 +447,13 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
             int badgeW = font.width(badgeText);
             int shownBadgeW = Math.min(badgeW, innerW);
             int titleMaxW = Math.max(0, innerW - shownBadgeW - 6);
-            EllipsisText.draw(g, font, title.getString(), x + pad, titleY, titleMaxW,
+            TextScroll.drawWithEllipsis(g, font, title.getString(), x + pad, titleY, titleMaxW,
                     JournalLayout.LOG_DETAIL_LABEL_COLOR, false, 0, false);
             int badgeX = x + w - pad - shownBadgeW;
-            EllipsisText.draw(g, font, badgeText, badgeX, titleY, shownBadgeW,
+            TextScroll.drawWithEllipsis(g, font, badgeText, badgeX, titleY, shownBadgeW,
                     JournalLayout.LOG_DETAIL_COMPLETION_COLOR, false, 0, false);
         } else {
-            EllipsisText.draw(g, font, title.getString(), x + pad, titleY, innerW,
+            TextScroll.drawWithEllipsis(g, font, title.getString(), x + pad, titleY, innerW,
                     JournalLayout.LOG_DETAIL_LABEL_COLOR, false, 0, false);
         }
 
@@ -510,7 +515,11 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         // 底部进度条 + 文字（文字直接渲染在进度条本体上）
         int barWidth = w - pad * 2;
         int barY = grid.pageBottom() - JournalLayout.LOG_DETAIL_PROGRESS_BAR_HEIGHT - pad;
-        drawProgressBar(g, font, grid.x(), barY, barWidth, obtainedLootCount, totalLoot);
+        Component progressText = Component.translatable(
+                "screen.unsuspiciousblock.archaeology_journal.log_loot_progress", obtainedLootCount, totalLoot);
+        UiRect progressBounds = new UiRect(grid.x(), barY, barWidth, JournalLayout.LOG_DETAIL_PROGRESS_BAR_HEIGHT);
+        lootProgress.render(g, progressBounds, (double) obtainedLootCount / totalLoot, false, Util.getMillis(),
+                font, progressText, JournalPalette.PROGRESS_TEXT, allCompleted);
     }
 
     // 角标使用独立前景层和原版文字阴影。
@@ -519,15 +528,6 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         int badgeY = iconY + ICON_SIZE - font.lineHeight;
         UiRenderLayers.draw(g, UiRenderLayers.FOREGROUND,
                 () -> g.drawString(font, text, badgeX, badgeY, color, true));
-    }
-
-    // 绘制底部总进度条，"Collected X/Y" 文字直接渲染在进度条本体上
-    private static void drawProgressBar(GuiGraphics g, Font font, int x, int y, int width,
-                                        int obtained, int total) {
-        Component progressText = Component.translatable(
-                "screen.unsuspiciousblock.archaeology_journal.log_loot_progress", obtained, total);
-        JournalPalette.drawProgressBar(g, font, x, y, width,
-                JournalLayout.LOG_DETAIL_PROGRESS_BAR_HEIGHT, obtained, total, progressText, false, 0);
     }
 
     // —— 战利品构建 ——

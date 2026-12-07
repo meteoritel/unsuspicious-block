@@ -19,7 +19,6 @@ import com.meteorite.meteosuikit.api.layout.UiFormLayout;
 import com.meteorite.meteosuikit.api.layout.UiLinearLayout;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.style.UiThemeContext;
 import com.meteorite.meteosuikit.api.text.TextMeasurer;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
@@ -176,7 +175,7 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
     }
 
     protected int noticeColor() {
-        return UiTextScheme.DARK.label();
+        return theme().get().textScheme().label();
     }
 
     protected final void showValidation(Component message) {
@@ -237,25 +236,24 @@ public abstract class ConfigFormScreen extends UiThemedScreen {
     protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
         int width = viewport().logicalWidth();
         int height = viewport().logicalHeight();
-        graphics.drawCenteredString(font, title, width / 2, 12, UiTextScheme.DARK.title());
+        graphics.drawCenteredString(font, title, width / 2, 12, theme().get().textScheme().title());
         graphics.drawCenteredString(font, notice(), width / 2, 28, noticeColor());
         UiPointer pointer = scope.pointer(x, y).resolve(content);
         body.render(graphics, font, pointer);
         footer.render(graphics, font, pointer);
-        if (pointer.allowsTooltip() && pointer.hit() != null) {
-            UiTooltipPresenter.render(graphics, font, pointer.hit(), theme().get().tooltipSkin(), x, y);
-        }
+        UiTooltipPresenter.renderActive(graphics, font, scope, x, y, theme().get());
         if (validationMessage != null && !validationMessage.getString().isEmpty()) {
             graphics.drawCenteredString(font, validationMessage, width / 2, height - 44, feedbackColor());
         }
     }
 
     private int feedbackColor() {
+        var colors = theme().get().textScheme();
         return switch (feedbackKind) {
-            case ERROR -> UiTextScheme.DARK.negative();
-            case WARNING -> UiTextScheme.DARK.accent();
-            case SUCCESS -> UiTextScheme.DARK.positive();
-            case INFO -> UiTextScheme.DARK.label();
+            case ERROR -> colors.negative();
+            case WARNING -> colors.accent();
+            case SUCCESS -> colors.positive();
+            case INFO -> colors.label();
         };
     }
 

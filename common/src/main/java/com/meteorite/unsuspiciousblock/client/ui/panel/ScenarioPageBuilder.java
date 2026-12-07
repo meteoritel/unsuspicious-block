@@ -1,10 +1,10 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.layout.UiNode;
 import com.meteorite.meteosuikit.api.render.UiIcon;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.IndexedCondition;
@@ -15,7 +15,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.Ro
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
@@ -37,6 +37,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
@@ -58,6 +59,7 @@ import java.util.function.Consumer;
  * 严格遵守未发现物品防剧透约定：未解锁目标只渲染占位图标且不暴露名称与跳转。
  */
 final class ScenarioPageBuilder {
+    private static final UiTextScheme TEXT_COLORS = UnsuspiciousUiTheme.PARCHMENT.textScheme();
     private static final int INDENT_STEP = 6;
     private static final int ITEM_INDENT = 8;
     private static final int ICONS_PER_ROW = 6;
@@ -95,7 +97,7 @@ final class ScenarioPageBuilder {
 
     private enum BranchAppearance {
         BLOCKED("branch.unmet", JournalTextColors.SEVERE, UiAtlas.STATUS_BLOCKED, TooltipBuilder.NEGATIVE),
-        EXCLUDED("scope.excluded_card", UiTextScheme.PARCHMENT.hint(), UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), TooltipBuilder.HINT),
+        EXCLUDED("scope.excluded_card", TEXT_COLORS.hint(), UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), TooltipBuilder.HINT),
         UNCERTAIN("branch.uncertain", JournalTextColors.PROB_UNKNOWN, UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL),
         TRIGGERABLE("branch.triggerable", JournalTextColors.PROB_PROBABILISTIC, UiAtlas.CHANCE_DICE, TooltipBuilder.TITLE),
         AVAILABLE("branch.met", JournalTextColors.COMPLETED, UiAtlas.icon(UiAtlas.Icon.ENABLED), TooltipBuilder.POSITIVE);
@@ -151,10 +153,10 @@ final class ScenarioPageBuilder {
             content.add(new UiNode.Row(4, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.CLOSE), dismissTip, null, dismissNotes::run),
                     text("notes.header").withStyle(ChatFormatting.BOLD),
-                    UiTextScheme.PARCHMENT.accent(), List.of(),
+                    TEXT_COLORS.accent(), List.of(),
                     dismissTip, null, dismissNotes::run));
             for (Component note : notes) {
-                content.add(new UiNode.Row(10, UiNode.NO_PARENT, note, UiTextScheme.PARCHMENT.body(),
+                content.add(new UiNode.Row(10, UiNode.NO_PARENT, note, TEXT_COLORS.body(),
                         List.of(), List.of(), null, null));
             }
             content.add(new UiNode.Gap(6));
@@ -172,11 +174,11 @@ final class ScenarioPageBuilder {
             Component naturalPlace = ScenarioLabel.naturalLocationLabel(options, true);
             for (Environment environment : ScenarioControlsView.environmentOrder()) {
                 boolean selected = choice.environment() == environment;
-                int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
+                int color = selected ? JournalTextColors.COMPLETED : TEXT_COLORS.body();
                 MutableComponent label = ScenarioControlsView.environmentLabel(environment)
                         .withStyle(style -> style.withColor(color));
                 if (environment == Environment.NATURAL && naturalPlace != null) {
-                    appendSuffix(label, naturalPlace, selected ? UiTextScheme.PARCHMENT.body() : UiTextScheme.PARCHMENT.label());
+                    appendSuffix(label, naturalPlace, selected ? TEXT_COLORS.body() : TEXT_COLORS.label());
                 }
                 List<Component> tip = ScenarioControlsView.environmentTooltip(options, environment);
                 UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
@@ -189,11 +191,11 @@ final class ScenarioPageBuilder {
 
         for (var group : ScenarioControlsView.groups(options)) {
             content.add(new UiNode.Row(4, UiNode.NO_PARENT, ScenarioLabel.groupTitle(group),
-                    UiTextScheme.PARCHMENT.title(), resetIcons, List.of(), null, null));
+                    TEXT_COLORS.title(), resetIcons, List.of(), null, null));
             resetIcons = List.of();
             for (var option : ScenarioControlsView.groupChoices(group)) {
                 boolean selected = ScenarioControlsView.selected(group, option, input);
-                int color = selected ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.body();
+                int color = selected ? JournalTextColors.COMPLETED : TEXT_COLORS.body();
                 UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
                 UiAction action = selected ? null : () -> selectGroup.accept(group.id(), option.id());
                 List<Component> tip = ScenarioControlsView.groupTooltip(group, option);
@@ -322,7 +324,7 @@ final class ScenarioPageBuilder {
         content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), resetIcons,
                 List.of(text("scope.heading_hint").withStyle(TooltipBuilder.LABEL))));
 
-        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
         Map<String, List<Row>> conditionsByMod = new LinkedHashMap<>();
         for (Row row : rows) {
             if (!row.base() && row.condition() != null) {
@@ -339,17 +341,17 @@ final class ScenarioPageBuilder {
             UiIcon icon = conflict ? UiAtlas.icon(UiAtlas.Icon.DISABLED)
                     : active ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
             UiAction action = conflict ? null : () -> toggleMod.accept(modId);
-            int nameColor = conflict || !active ? UiTextScheme.PARCHMENT.hint() : UiTextScheme.PARCHMENT.title();
+            int nameColor = conflict || !active ? TEXT_COLORS.hint() : TEXT_COLORS.title();
 
             MutableComponent label = modName.copy().withStyle(style -> style.withColor(nameColor));
             if (conflict) {
-                appendSuffix(label, text("scope.location_conflict_short"), UiTextScheme.PARCHMENT.hint());
+                appendSuffix(label, text("scope.location_conflict_short"), TEXT_COLORS.hint());
             } else if (!active) {
-                appendSuffix(label, text("scope.state_excluded"), UiTextScheme.PARCHMENT.hint());
+                appendSuffix(label, text("scope.state_excluded"), TEXT_COLORS.hint());
             } else if (summary != null && summary.hasExcludedBaseline()) {
                 appendSuffix(label, text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
             } else if (summary != null) {
-                appendSuffix(label, summary.impactText(), UiTextScheme.PARCHMENT.label());
+                appendSuffix(label, summary.impactText(), TEXT_COLORS.label());
             }
 
             List<Component> tip = ScenarioControlsView.modToggleTooltip(modName, active, conflict, summary, advanced);
@@ -367,15 +369,15 @@ final class ScenarioPageBuilder {
 
         for (ModSummary noticeMod : noticeOnlyMods) {
             MutableComponent label = noticeMod.displayName().copy()
-                    .withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.title()));
-            appendSuffix(label, noticeMod.impactText(), UiTextScheme.PARCHMENT.label());
+                    .withStyle(style -> style.withColor(TEXT_COLORS.title()));
+            appendSuffix(label, noticeMod.impactText(), TEXT_COLORS.label());
             if (noticeMod.hasExcludedBaseline()) {
                 appendSuffix(label, text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
             }
             List<Component> tip = ScenarioControlsView.modNoticeTooltip(noticeMod, advanced);
             content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE), tip, null, null),
-                    label, UiTextScheme.PARCHMENT.body(), List.of(), tip, null, null));
+                    label, TEXT_COLORS.body(), List.of(), tip, null, null));
         }
 
         content.add(new UiNode.Gap(6));
@@ -383,7 +385,7 @@ final class ScenarioPageBuilder {
     }
 
     private static void appendSuffix(MutableComponent target, Component badge, int badgeColor) {
-        target.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
+        target.append(Component.literal(" · ").withStyle(style -> style.withColor(TEXT_COLORS.hint())))
                 .append(badge.copy().withStyle(style -> style.withColor(badgeColor)));
     }
 
@@ -471,7 +473,7 @@ final class ScenarioPageBuilder {
             MutableComponent title = (singleCondition && appearance == BranchAppearance.BLOCKED
                     ? badgeText.copy() : summarizeGroup(group, evaluated.ordinal(), constraints)).withStyle(ChatFormatting.BOLD);
             if (uncertainty != null || appearance == BranchAppearance.TRIGGERABLE || appearance == BranchAppearance.EXCLUDED) {
-                title.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
+                title.append(Component.literal(" · ").withStyle(style -> style.withColor(TEXT_COLORS.hint())))
                         .append(badgeText.copy().withStyle(style -> style.withBold(false).withColor(appearance.color)));
             }
 
@@ -494,7 +496,7 @@ final class ScenarioPageBuilder {
                             null, () -> context.recommendTarget().accept(solveTarget)));
             nodes.add(new UiNode.Row(4, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(headIcon, immutableBranchTooltip, status, null),
-                    title, UiTextScheme.PARCHMENT.title(), actions, immutableBranchTooltip,
+                    title, TEXT_COLORS.title(), actions, immutableBranchTooltip,
                     Heading.ENTRY, null));
 
             for (IndexedCondition condition : ScenarioBranchCondition.sortByTruth(group.conditions(), context.input(), context.world())) {
@@ -618,7 +620,7 @@ final class ScenarioPageBuilder {
             List<Component> tooltip = List.of(text("conditions.luck_range").withStyle(TooltipBuilder.LABEL));
             nodes.add(new UiNode.Row(indent, parent,
                     new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.HELP), tooltip, null, null),
-                    text("conditions.luck_range_short"), UiTextScheme.PARCHMENT.label(),
+                    text("conditions.luck_range_short"), TEXT_COLORS.label(),
                     List.of(), tooltip, payload, null));
         }
         if (luck.bonusRollsGate().isPresent()) {
@@ -699,7 +701,7 @@ final class ScenarioPageBuilder {
     private static UiNode.Row candidateRow(int parent, List<UiNode.InlineIcon> icons) {
         return new UiNode.Row(ITEM_INDENT, parent,
                 null,
-                Component.empty(), UiTextScheme.PARCHMENT.accent(), icons,
+                Component.empty(), TEXT_COLORS.accent(), icons,
                 List.of(), null, null);
     }
 
@@ -718,8 +720,8 @@ final class ScenarioPageBuilder {
             case SECTION_AVAILABLE -> JournalTextColors.COMPLETED;
             case SECTION_BLOCKED -> JournalTextColors.SEVERE;
             case SECTION_UNCERTAIN -> JournalTextColors.PROB_UNKNOWN;
-            case SECTION_EXCLUDED -> UiTextScheme.PARCHMENT.hint();
-            case SECTION_NEUTRAL, SECTION_MODIFIERS, ENTRY -> UiTextScheme.PARCHMENT.title();
+            case SECTION_EXCLUDED -> TEXT_COLORS.hint();
+            case SECTION_NEUTRAL, SECTION_MODIFIERS, ENTRY -> TEXT_COLORS.title();
         };
         return new UiNode.Row(4, UiNode.NO_PARENT, leading, value.copy().withStyle(ChatFormatting.BOLD),
                 color, icons, tooltip, kind, null);

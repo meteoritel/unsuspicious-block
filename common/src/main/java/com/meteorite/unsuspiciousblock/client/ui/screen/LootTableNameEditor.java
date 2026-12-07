@@ -3,16 +3,18 @@ package com.meteorite.unsuspiciousblock.client.ui.screen;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControlGroup;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiFormBody;
 import com.meteorite.meteosuikit.api.control.UiListView;
 import com.meteorite.meteosuikit.api.control.UiModal;
 import com.meteorite.meteosuikit.api.control.UiModalStack;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiStyleSource;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextMeasurer;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.screen.LootTableManagementScreen.DetailLine;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
@@ -44,8 +46,6 @@ import java.util.function.Supplier;
 /** 表名表单、导入预览与当前管理页的编辑草稿。 */
 final class LootTableNameEditor {
     private static final String PREFIX = "screen.unsuspiciousblock.loot_table_management.";
-    private static final int IMPORT_STATUS_OK_COLOR = UiTextScheme.PARCHMENT.positive();
-    private static final int IMPORT_STATUS_ERROR_COLOR = UiTextScheme.PARCHMENT.negative();
     private static @Nullable RecoveredDraft recoveredDraft;
     private final Supplier<? extends UiStyleSource> theme;
     private final UiModalStack modals;
@@ -54,9 +54,10 @@ final class LootTableNameEditor {
     private final @Nullable DraftOwner owner;
     private final UiTextInput languageBox;
     private final UiTextInput nameBox;
-    private final UiControl languageButton = new UiControl();
-    private final UiControl saveNameButton = new UiControl();
-    private final UiControl resolveLegacyNames = new UiControl();
+    private final UiControl languageButton;
+    private final UiControlGroup controls = new UiControlGroup();
+    private final UiControl saveNameButton;
+    private final UiControl resolveLegacyNames;
     private final List<String> languageCodes = new ArrayList<>();
     private final Map<DraftKey, NameDraft> nameDrafts = new LinkedHashMap<>();
     private @Nullable EditRequest<List<Result>> pendingNameRequest;
@@ -64,7 +65,7 @@ final class LootTableNameEditor {
     private boolean populatingName;
     private String selectedLanguageCode = "";
     private @Nullable Component importStatus;
-    private int importStatusColor = IMPORT_STATUS_OK_COLOR;
+    private boolean importStatusError;
 
     LootTableNameEditor(Supplier<? extends UiStyleSource> theme, UiModalStack modals,
                         Supplier<@Nullable ResourceLocation> selected, IntSupplier height) {
@@ -85,6 +86,14 @@ final class LootTableNameEditor {
                 .setMaxLength(LootTableNameEdit.MAX_NAME_LENGTH).setFilter(LootTableNameEdit::isName);
         languageBox.setOnValueChanged(() -> onLanguageInputChanged(languageBox.value()));
         nameBox.setOnValueChanged(() -> onNameInputChanged(nameBox.value()));
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        languageButton = UiControls.button(theme, UiControlRole.SECONDARY, unlaid, font(),
+                Component.translatable(PREFIX + "choose_language"), this::chooseLanguage);
+        controls.setTheme(theme);
+        saveNameButton = controls.obtain("save", UiControlRole.PRIMARY);
+        saveNameButton.configure(font(), Component.translatable(PREFIX + "save_name"), null, List.of(), this::saveName);
+        resolveLegacyNames = UiControls.button(theme, UiControlRole.SECONDARY, unlaid, font(),
+                Component.translatable(PREFIX + "legacy_names"), this::openLegacyNames);
     }
 
     void install(UiFormBody details) {
@@ -93,17 +102,6 @@ final class LootTableNameEditor {
         details.add(Component.translatable(PREFIX + "localized_name"), nameBox, 20);
         details.add(Component.empty(), saveNameButton, 20);
         details.add(Component.empty(), resolveLegacyNames, 20);
-    }
-
-    void configure() {
-        for (UiControl control : List.of(languageButton, saveNameButton, resolveLegacyNames)) {
-            control.setTheme(theme, UiControlRole.SECONDARY);
-            control.setFocusable(true);
-        }
-        languageButton.configure(font(), Component.translatable(PREFIX + "choose_language"), null, List.of(), this::chooseLanguage);
-        saveNameButton.configure(font(), Component.translatable(PREFIX + "save_name"), null, List.of(), this::saveName);
-        resolveLegacyNames.configure(font(), Component.translatable(PREFIX + "legacy_names"),
-                null, List.of(), this::openLegacyNames);
     }
 
     void refreshControls(boolean open) {
@@ -118,7 +116,7 @@ final class LootTableNameEditor {
         languageButton.setEnabled(canEdit);
         nameBox.setEnabled(hasTable && canEdit && validLanguage);
         saveNameButton.setEnabled(canEdit && !nameDrafts.isEmpty() && pendingNameRequest == null);
-        saveNameButton.setTheme(theme, saveNameButton.isEnabled() ? UiControlRole.PRIMARY : UiControlRole.SECONDARY);
+        controls.obtain("save", saveNameButton.isEnabled() ? UiControlRole.PRIMARY : UiControlRole.SECONDARY);
         boolean hasLegacy = validLanguage && !LootTableManagementClientState.unresolvedNames()
                 .getOrDefault(currentLanguageCode(), Map.of()).isEmpty();
         resolveLegacyNames.setVisible(open && hasLegacy);
@@ -135,20 +133,23 @@ final class LootTableNameEditor {
 
     List<DetailLine> summary() {
         List<DetailLine> lines = new ArrayList<>();
-        lines.add(new DetailLine(Component.translatable(PREFIX + "instance_names"), UiTextScheme.PARCHMENT.hint()));
+        lines.add(new DetailLine(Component.translatable(PREFIX + "instance_names"), theme.get().textScheme().hint()));
         if (!nameDrafts.isEmpty()) {
             lines.add(new DetailLine(Component.translatable(PREFIX + "source.draft", nameDrafts.size()),
-                    UiTextScheme.PARCHMENT.accent()));
+                    theme.get().textScheme().accent()));
         }
         ResourceLocation id = selected.get();
         if (!LootTableManagementClientState.canEdit()) {
-            lines.add(new DetailLine(Component.translatable(PREFIX + "names_read_only"), UiTextScheme.PARCHMENT.accent()));
+            lines.add(new DetailLine(Component.translatable(PREFIX + "names_read_only"), theme.get().textScheme().accent()));
         } else if (!hasValidLanguageCode()) {
-            lines.add(new DetailLine(Component.translatable(PREFIX + "invalid_language_code"), UiTextScheme.PARCHMENT.negative()));
+            lines.add(new DetailLine(Component.translatable(PREFIX + "invalid_language_code"), theme.get().textScheme().negative()));
         } else if (id != null) {
-            lines.add(new DetailLine(nameSourceLabel(id), UiTextScheme.PARCHMENT.label()));
+            lines.add(new DetailLine(nameSourceLabel(id), theme.get().textScheme().label()));
         }
-        if (importStatus != null) lines.add(new DetailLine(importStatus, importStatusColor));
+        if (importStatus != null) {
+            var colors = theme.get().textScheme();
+            lines.add(new DetailLine(importStatus, importStatusError ? colors.negative() : colors.positive()));
+        }
         return lines;
     }
 
@@ -199,8 +200,8 @@ final class LootTableNameEditor {
 
     private void chooseLanguage() {
         UiListView<String> languages = new UiListView<>(theme, (graphics, font, code, index, row, selected, hovered, focused) ->
-                graphics.drawString(font, EllipsisText.fit(font, languageOptionLabel(code).getString(), row.width()),
-                        row.x(), row.y() + 5, UiTextScheme.PARCHMENT.body(), false));
+                graphics.drawString(font, TextScroll.trimToWidth(font, languageOptionLabel(code).getString(), row.width(), TextScroll.DEFAULT_ELLIPSIS),
+                        row.x(), row.y() + 5, theme.get().textScheme().body(), false));
         languages.setLayoutKey("management/languages");
         languages.setItemKey(code -> "language/" + code);
         languages.setItems(languageCodes).setSelectedIndex(languageCodes.indexOf(validLanguageCodeOrFallback()));
@@ -215,17 +216,15 @@ final class LootTableNameEditor {
     private void openImport(LootTableImportValidator.ParsedImport parsed) {
         UiTextInput language = new UiTextInput(theme, font(), Component.translatable(PREFIX + "language"))
                 .setMaxLength(LootTableNameEdit.MAX_LANGUAGE_LENGTH).setValue(parsed.languageCode());
-        UiControl next = new UiControl();
-        next.setTheme(theme, UiControlRole.PRIMARY);
-        next.setFocusable(true);
-        UiFormBody form = new UiFormBody(theme, TextMeasurer.of(font()));
-        form.add(Component.translatable(PREFIX + "language"), language, 20);
-        form.add(Component.empty(), next, 20);
-        next.configure(font(), Component.translatable(PREFIX + "import_preview.title"), null, List.of(),
+        UiControl next = UiControls.button(theme, UiControlRole.PRIMARY, new UiRect(0, 0, 0, 0),
+                font(), Component.translatable(PREFIX + "import_preview.title"),
                 () -> {
                     modals.closeTop();
                     openImportPreview(parsed.entries().asMap(), language.value().trim(), new LinkedHashMap<>(), false);
                 });
+        UiFormBody form = new UiFormBody(theme, TextMeasurer.of(font()));
+        form.add(Component.translatable(PREFIX + "language"), language, 20);
+        form.add(Component.empty(), next, 20);
         language.setOnValueChanged(() -> next.setEnabled(LootTableNameEdit.isLanguage(language.value().trim())));
         next.setEnabled(LootTableNameEdit.isLanguage(language.value()));
         modals.push(UiModal.create(theme, font()).title(Component.translatable(PREFIX + "language_select"))
@@ -246,19 +245,17 @@ final class LootTableNameEditor {
                                     .resolve(row.edit().tableId(), language).sourcePackId());
                         }
                     }
-                    graphics.drawString(font, EllipsisText.fit(font, label.getString(), bounds.width()),
-                            bounds.x(), bounds.y() + 5, UiTextScheme.PARCHMENT.body(), false);
+                    graphics.drawString(font, TextScroll.trimToWidth(font, label.getString(), bounds.width(), TextScroll.DEFAULT_ELLIPSIS),
+                            bounds.x(), bounds.y() + 5, theme.get().textScheme().body(), false);
                 });
         changes.setItems(rows);
         changes.setItemKey(LootTableManagementActions.ImportRow::key);
         changes.setActivateOnSingleClick(false);
         changes.setOnActivate(row -> chooseLegacyId(data, language, resolved, row, fromStore));
-        UiControl resolve = new UiControl();
-        resolve.setTheme(theme, UiControlRole.SECONDARY);
-        resolve.setFocusable(true);
+        UiControl resolve = UiControls.button(theme, UiControlRole.SECONDARY, new UiRect(0, 0, 0, 0),
+                font(), Component.translatable(PREFIX + "resolve_legacy"),
+                () -> chooseLegacyId(data, language, resolved, changes.selectedItem(), fromStore));
         resolve.setEnabled(false);
-        resolve.configure(font(), Component.translatable(PREFIX + "resolve_legacy"),
-                null, List.of(), () -> chooseLegacyId(data, language, resolved, changes.selectedItem(), fromStore));
         changes.setOnSelectionChanged(index -> resolve.setEnabled(canResolveLegacy(changes.selectedItem(), fromStore)));
         UiFormBody form = new UiFormBody(theme, TextMeasurer.of(font()));
         int listHeight = Math.max(40, Math.min(180, height.getAsInt() - 120));
@@ -297,7 +294,7 @@ final class LootTableNameEditor {
         UiListView<ResourceLocation> tables = new UiListView<>(theme,
                 (graphics, font, id, index, bounds, selected, hovered, focused) ->
                         graphics.drawString(font, id.toString(), bounds.x(), bounds.y() + 5,
-                                UiTextScheme.PARCHMENT.body(), false));
+                                theme.get().textScheme().body(), false));
         tables.setItems(row.candidates());
         tables.setSelectedIndex(0);
         modals.push(UiModal.create(theme, font()).title(Component.translatable(PREFIX + "resolve_legacy"))
@@ -319,18 +316,17 @@ final class LootTableNameEditor {
     private void enterLegacyId(Map<String, JsonElement> data, String language,
                                Map<String, ResourceLocation> resolved, String key) {
         UiTextInput input = new UiTextInput(theme, font(), Component.translatable(PREFIX + "full_table_id"));
-        UiControl apply = new UiControl();
-        apply.setTheme(theme, UiControlRole.PRIMARY);
-        apply.setFocusable(true);
-        UiFormBody form = new UiFormBody(theme, TextMeasurer.of(font()));
-        form.add(Component.translatable(PREFIX + "full_table_id"), input, 20);
-        form.add(Component.empty(), apply, 20);
-        apply.configure(font(), Component.translatable("gui.done"), null, List.of(), () -> {
+        UiControl apply = UiControls.button(theme, UiControlRole.PRIMARY, new UiRect(0, 0, 0, 0),
+                font(), Component.translatable("gui.done"),
+                () -> {
             resolved.put(key, ResourceLocation.parse(input.value().trim()));
             modals.closeTop();
             modals.closeTop();
             openImportPreview(data, language, resolved, true);
         });
+        UiFormBody form = new UiFormBody(theme, TextMeasurer.of(font()));
+        form.add(Component.translatable(PREFIX + "full_table_id"), input, 20);
+        form.add(Component.empty(), apply, 20);
         Set<String> ids = new HashSet<>();
         LootTableManagementClientState.entries().forEach(entry -> ids.add(entry.tableId().toString()));
         input.setOnValueChanged(() -> apply.setEnabled(ids.contains(input.value().trim())));
@@ -360,7 +356,7 @@ final class LootTableNameEditor {
             }
         }
         importStatus = Component.translatable(PREFIX + "import_staged", nameDrafts.size());
-        importStatusColor = IMPORT_STATUS_OK_COLOR;
+        importStatusError = false;
         populateName();
     }
 
@@ -376,7 +372,7 @@ final class LootTableNameEditor {
         if (!LootTableManagementClientState.canEdit() || nameDrafts.isEmpty() || pendingNameRequest != null) return;
         if (nameDrafts.size() > UpdateLootTableTranslationsPayload.MAX_ENTRIES) {
             importStatus = Component.translatable(PREFIX + "import_failed.entries", UpdateLootTableTranslationsPayload.MAX_ENTRIES);
-            importStatusColor = IMPORT_STATUS_ERROR_COLOR;
+            importStatusError = true;
             return;
         }
         submittedNames = Map.copyOf(nameDrafts);
@@ -388,11 +384,11 @@ final class LootTableNameEditor {
         try {
             pendingNameRequest = LootTableManagementClientState.submitNames(changes);
             importStatus = Component.translatable(PREFIX + "names_saving");
-            importStatusColor = IMPORT_STATUS_OK_COLOR;
+            importStatusError = false;
         } catch (IllegalArgumentException exception) {
             submittedNames = Map.of();
             importStatus = Component.translatable(PREFIX + "names_too_large");
-            importStatusColor = IMPORT_STATUS_ERROR_COLOR;
+            importStatusError = true;
         }
     }
 
@@ -409,7 +405,7 @@ final class LootTableNameEditor {
                     case DISCONNECTED -> "names_disconnected";
                     case INVALID_BATCH -> "names_invalid_batch";
                 });
-                importStatusColor = IMPORT_STATUS_ERROR_COLOR;
+                importStatusError = true;
             }
             case EditReply.Finished(var results) -> applyNameResults(results);
         }
@@ -429,7 +425,7 @@ final class LootTableNameEditor {
         submittedNames = Map.of();
         long saved = results.stream().filter(result -> result.status() == Status.SAVED).count();
         importStatus = Component.translatable(PREFIX + "names_result", saved, nameDrafts.size());
-        importStatusColor = nameDrafts.isEmpty() ? IMPORT_STATUS_OK_COLOR : IMPORT_STATUS_ERROR_COLOR;
+        importStatusError = !nameDrafts.isEmpty();
         populateName();
         showNameResults(results);
     }
@@ -439,8 +435,8 @@ final class LootTableNameEditor {
                 (graphics, font, row, index, bounds, selected, hovered, focused) -> {
                     Component label = Component.translatable(PREFIX + "name_result." + row.status().name().toLowerCase(Locale.ROOT),
                             row.tableId(), row.language(), row.current());
-                    graphics.drawString(font, EllipsisText.fit(font, label.getString(), bounds.width()),
-                            bounds.x(), bounds.y() + 5, UiTextScheme.PARCHMENT.body(), false);
+                    graphics.drawString(font, TextScroll.trimToWidth(font, label.getString(), bounds.width(), TextScroll.DEFAULT_ELLIPSIS),
+                            bounds.x(), bounds.y() + 5, theme.get().textScheme().body(), false);
                 });
         rows.setItems(results);
         rows.setItemKey(row -> row.tableId() + "/" + row.language());
@@ -565,7 +561,7 @@ final class LootTableNameEditor {
         switch (LootTableManagementActions.prepareImport(Path.of(selectedPath), validLanguageCodeOrFallback())) {
             case LootTableManagementActions.ImportResult.Failed(var reason) -> {
                 importStatus = importFailureMessage(reason);
-                importStatusColor = IMPORT_STATUS_ERROR_COLOR;
+                importStatusError = true;
             }
             case LootTableManagementActions.ImportResult.Ready(var parsed) -> openImport(parsed);
         }

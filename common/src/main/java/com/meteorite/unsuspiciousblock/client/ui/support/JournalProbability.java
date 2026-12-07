@@ -5,11 +5,12 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
@@ -134,14 +135,14 @@ public final class JournalProbability {
     }
 
     /** 追加当前抽取口径与必要说明，表级规则明细由顶栏与「场景」页承载，物品级仅保留单行简洁提示。 */
-    public static void appendSummary(JournalTooltipSpec.Builder spec, Scope scope, Probability probability) {
+    public static void appendSummary(UiRichTooltipSpec.Builder spec, Scope scope, Probability probability) {
         appendValue(spec, scope, probability);
         appendDetails(spec, probability);
     }
 
     /** 仅追加「产出概率：…」单行数值，便于调用方将数量等核心数值紧邻排布后再附说明。 */
-    public static void appendValue(JournalTooltipSpec.Builder spec, Scope scope, Probability probability) {
-        spec.labelValue(scope.key, tooltipValue(probability));
+    public static void appendValue(UiRichTooltipSpec.Builder spec, Scope scope, Probability probability) {
+        spec.line(Component.translatable(scope.key, tooltipValue(probability)).withStyle(TooltipBuilder.LABEL));
     }
 
     /**
@@ -149,14 +150,14 @@ public final class JournalProbability {
      * <p>
      * 同一段附注内、以及身份与签名两段证据之间，文本完全相同的行只输出一次。
      */
-    public static void appendDetails(JournalTooltipSpec.Builder spec, Probability probability) {
+    public static void appendDetails(UiRichTooltipSpec.Builder spec, Probability probability) {
         appendDetails(spec, probability, new LinkedHashSet<>());
     }
 
-    private static void appendDetails(JournalTooltipSpec.Builder spec, Probability probability, Set<String> emitted) {
+    private static void appendDetails(UiRichTooltipSpec.Builder spec, Probability probability, Set<String> emitted) {
         for (Detail detail : details(probability)) {
             if (emitted.add(detail.text().getString())) {
-                spec.line(detail.text(), detail.color());
+                spec.line(detail.text().copy().withStyle(detail.color()));
             }
         }
     }
@@ -178,7 +179,7 @@ public final class JournalProbability {
     }
 
     private static List<Detail> details(Probability probability) {
-        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
         List<Detail> out = new ArrayList<>();
         switch (probability) {
             case Probability.Exact ignored -> {
@@ -228,7 +229,7 @@ public final class JournalProbability {
     }
 
     /** 显示同一调用中的物品与有效签名证据，并按各自目标附上原因。 */
-    public static void appendItemEvidence(JournalTooltipSpec.Builder spec, @Nullable LootResultSignature signature,
+    public static void appendItemEvidence(UiRichTooltipSpec.Builder spec, @Nullable LootResultSignature signature,
                                           @Nullable Probability signatureProbability,
                                           @Nullable Probability identityProbability) {
         if (signature == null) return;
@@ -237,27 +238,27 @@ public final class JournalProbability {
         if (identityProbability != null) {
             Scope scope = outputScope();
             if (scope != Scope.ITEM) {
-                spec.line(text("probability_output." + scope.name().toLowerCase(Locale.ROOT)), TooltipBuilder.LABEL);
+                spec.line(text("probability_output." + scope.name().toLowerCase(Locale.ROOT)).copy().withStyle(TooltipBuilder.LABEL));
             }
-            spec.labelValue(KEY + "probability_identity", tooltipValue(identityProbability));
+            spec.line(Component.translatable(KEY + "probability_identity", tooltipValue(identityProbability)).withStyle(TooltipBuilder.LABEL));
             appendDetails(spec, identityProbability, emitted);
             appendCauses(spec, causes("identity:" + signature.itemId()));
         }
         if (signatureProbability != null) {
             if (identityProbability == null) appendValue(spec, outputScope(), signatureProbability);
-            else spec.labelValue(KEY + "probability_signature", tooltipValue(signatureProbability));
+            else spec.line(Component.translatable(KEY + "probability_signature", tooltipValue(signatureProbability)).withStyle(TooltipBuilder.LABEL));
             appendDetails(spec, signatureProbability, emitted);
             appendCauses(spec, causes(signature.toStoredKey()));
         }
     }
 
     /** 未知卡片只显示一条原因，细节绑定到当前物品签名。 */
-    public static void appendUnknownItem(JournalTooltipSpec.Builder spec, LootResultSignature signature,
+    public static void appendUnknownItem(UiRichTooltipSpec.Builder spec, LootResultSignature signature,
                                          Probability.Unknown unknown) {
-        spec.line(playerReason(unknown.reason()), TooltipBuilder.LABEL);
-        if (JournalTooltipSpec.showAdvancedIds()) {
+        spec.line(playerReason(unknown.reason()).copy().withStyle(TooltipBuilder.LABEL));
+        if (Minecraft.getInstance().options.advancedItemTooltips) {
             var details = causes(signature.toStoredKey());
-            if (details.isEmpty()) spec.line(advancedReason(unknown.reason()), TooltipBuilder.HINT);
+            if (details.isEmpty()) spec.line(advancedReason(unknown.reason()).copy().withStyle(TooltipBuilder.HINT));
             else appendCauses(spec, details);
         }
     }
@@ -272,15 +273,15 @@ public final class JournalProbability {
     }
 
     /** 在高级提示中显示受影响的阶段、原因及运算位置。 */
-    public static void appendCauses(JournalTooltipSpec.Builder spec, List<ObservationCause> causes) {
-        if (!JournalTooltipSpec.showAdvancedIds()) return;
+    public static void appendCauses(UiRichTooltipSpec.Builder spec, List<ObservationCause> causes) {
+        if (!Minecraft.getInstance().options.advancedItemTooltips) return;
         for (ObservationCause cause : causes) {
             var stage = text("probability_stage." + cause.stage().toLowerCase(Locale.ROOT));
             var operation = Component.literal(cause.operation());
             for (var site : cause.path()) {
                 operation.append(" / ").append(site.target().toString()).append(" ").append(site.position());
             }
-            spec.line(text("probability_operation", stage, advancedReason(cause.reason()), operation), TooltipBuilder.HINT);
+            spec.line(text("probability_operation", stage, advancedReason(cause.reason()), operation).copy().withStyle(TooltipBuilder.HINT));
         }
     }
 

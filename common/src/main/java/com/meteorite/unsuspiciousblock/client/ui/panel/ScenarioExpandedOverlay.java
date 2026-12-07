@@ -182,7 +182,6 @@ final class ScenarioExpandedOverlay {
         UiLightbox lightbox = new UiLightbox(LABELS, content, overlays::close);
         ScenarioUi.styleLightbox(lightbox);
         lightbox.setText(title, null);
-        lightbox.setMaskClickCloses(false);
         return lightbox;
     }
 

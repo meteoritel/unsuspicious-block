@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
@@ -17,6 +16,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.PlainTextContents;
@@ -725,7 +725,7 @@ public final class AcquisitionPathSimplifier {
 
     private static void appendDisplayFunctions(List<LootFunctionInfo> functions, int depth,
                                                boolean skipPromotedSetCount, List<LootFunctionInfo> result) {
-        boolean showTechnical = JournalTooltipSpec.showAdvancedIds();
+        boolean showTechnical = Minecraft.getInstance().options.advancedItemTooltips;
         for (LootFunctionInfo info : functions) {
             if (info.semantics().displayNoOp()) {
                 continue;

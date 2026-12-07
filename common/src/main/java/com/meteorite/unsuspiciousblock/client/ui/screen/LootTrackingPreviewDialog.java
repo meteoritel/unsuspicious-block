@@ -5,8 +5,7 @@ import com.meteorite.meteosuikit.api.control.UiModal;
 import com.meteorite.meteosuikit.api.control.UiModalStack;
 import com.meteorite.meteosuikit.api.style.UiStyleSource;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
-import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Preview;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
@@ -25,7 +24,7 @@ final class LootTrackingPreviewDialog {
 
     static void open(UiModalStack modals, Supplier<? extends UiStyleSource> theme, Font font,
                      int screenHeight, Preview preview, Runnable apply) {
-        UiTextScheme colors = theme.get() == UnsuspiciousUiTheme.PARCHMENT ? UiTextScheme.PARCHMENT : UiTextScheme.DARK;
+        UiTextScheme colors = theme.get().textScheme();
         List<PreviewRow> rows = new ArrayList<>();
         if (!preview.added().isEmpty() || !preview.removed().isEmpty() || !preview.changedPositions().isEmpty()) {
             rows.add(new PreviewRow(Component.translatable(KEY + "preview.summary",
@@ -44,7 +43,7 @@ final class LootTrackingPreviewDialog {
             rows.add(new PreviewRow(Component.translatable(KEY + "preview.no_change"), colors.label()));
         }
         UiListView<PreviewRow> changes = new UiListView<>(theme, (graphics, rowFont, row, index, bounds, selected, hovered, focused) ->
-                graphics.drawString(rowFont, EllipsisText.fit(rowFont, row.text().getString(), bounds.width()),
+                graphics.drawString(rowFont, TextScroll.trimToWidth(rowFont, row.text().getString(), bounds.width(), TextScroll.DEFAULT_ELLIPSIS),
                         bounds.x(), bounds.y() + 4, row.color(), false));
         changes.setItems(rows);
         changes.setRowHeight(16);

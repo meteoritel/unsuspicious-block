@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.hud;
 
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ReaderScanHudState;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiSurfaceSkin;
@@ -140,7 +140,7 @@ public final class SuspiciousReaderHud {
             int countWidth = font.width(countText);
             int rowY = y + 21 + i * 19;
             int nameWidth = width - 40 - countWidth;
-            groupRows.add(new GroupRow(group, trim(font, group.name().getString(), nameWidth),
+            groupRows.add(new GroupRow(group, TextScroll.trimToWidth(font, group.name().getString(), nameWidth, TextScroll.DEFAULT_ELLIPSIS),
                     x + 28, nameWidth, countText, x + width - 6 - countWidth, countWidth, rowY));
         }
         return new SummaryLayout(x, y, width, height, title, message, more, footer, List.copyOf(groupRows));
@@ -166,7 +166,7 @@ public final class SuspiciousReaderHud {
         int y = Math.clamp(screenHeight / 2 + 18, MARGIN, Math.max(MARGIN, screenHeight - height - 44));
         int lineWidth = width - horizontalPadding;
         List<String> trimmed = new ArrayList<>(nameLines.size());
-        for (String line : nameLines) trimmed.add(trim(font, line, lineWidth));
+        for (String line : nameLines) trimmed.add(TextScroll.trimToWidth(font, line, lineWidth, TextScroll.DEFAULT_ELLIPSIS));
         return new DetailLayout(x, y, width, height, textOffset, horizontalPadding,
                 !target.icon().isEmpty(), List.copyOf(trimmed), sealed);
     }
@@ -184,9 +184,10 @@ public final class SuspiciousReaderHud {
         if (font.width(name + count) <= width) {
             lines.add(name + count);
         } else {
-            String first = font.plainSubstrByWidth(name, Math.max(1, width - font.width(count)));
+            int firstWidth = Math.max(1, width - font.width(count));
+            String first = TextScroll.trimToWidth(font, name, firstWidth, "");
             lines.add(first + count);
-            lines.add(trim(font, name.substring(first.length()).stripLeading(), width));
+            lines.add(TextScroll.trimToWidth(font, name.substring(first.length()).stripLeading(), width, TextScroll.DEFAULT_ELLIPSIS));
         }
         return lines;
     }
@@ -228,10 +229,8 @@ public final class SuspiciousReaderHud {
 
     // 绘制逐帧变化的次要文本（距离行）；按可用宽度裁剪后再落笔
     private static void metaText(GuiGraphics graphics, Font font, String value, int x, int y, int width, int alpha) {
-        if (width > 0) cachedText(graphics, font, trim(font, value, width), x, y, META, alpha);
+        if (width > 0) cachedText(graphics, font, TextScroll.trimToWidth(font, value, width, TextScroll.DEFAULT_ELLIPSIS), x, y, META, alpha);
     }
-
-    private static String trim(Font font, String value, int width) { return EllipsisText.fit(font, value, width); }
 
     private static void icon(GuiGraphics graphics, ItemStack icon, int x, int y, int alpha) {
         graphics.flush();

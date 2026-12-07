@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiModal;
 import com.meteorite.meteosuikit.api.control.UiModalStack;
 import com.meteorite.meteosuikit.api.control.UiStatefulWidget;
@@ -12,21 +13,19 @@ import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiFocusTarget;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
-import com.meteorite.meteosuikit.api.input.UiInputScope;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiFormLayout;
 import com.meteorite.meteosuikit.api.layout.UiLinearLayout;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextMeasurer;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditFailure;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditReply;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.EditRequest;
 import com.meteorite.unsuspiciousblock.client.ui.support.LootTableManagementClientState.TrackingResult;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingConfigFile;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingRules;
@@ -76,17 +75,17 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
 
     private final UiModalStack modals = new UiModalStack(theme());
     private final SectionHeader builtinHeader = new SectionHeader(text("section.builtin"));
-    private final UiControl enableAll = createControl();
-    private final UiControl disableAll = createControl();
-    private final UiControl reload = createControl();
+    private final UiControl enableAll;
+    private final UiControl disableAll;
+    private final UiControl reload;
     private final BuiltinRuleList builtinRules = new BuiltinRuleList();
     private final Set<String> disabledBuiltinRules = new TreeSet<>();
     private final SectionHeader customHeader = new SectionHeader(text("section.custom"));
     private final UiTextArea additional;
     private final UiTextArea exclusions;
-    private final UiControl advanced = createControl();
+    private final UiControl advanced;
     private final ToggleFieldRow componentsOverrideRow;
-    private final UiControl componentsOverride = createControl();
+    private final UiControl componentsOverride;
     private final FieldBlock componentsBlock;
     private final UiTextArea components;
     private final FieldBlock logLimitBlock;
@@ -107,14 +106,21 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
     public LootTrackingConfigScreen(Screen parent) {
         super(parent, text("title"));
         Font uiFont = Minecraft.getInstance().font;
-        reload.setTheme(theme(), UiControlRole.PRIMARY);
-        reload.configure(uiFont, text("load_current"), null, List.of(), this::reviewLatestVersion);
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        enableAll = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid, uiFont,
+                text("enable_all"), this::enableAllBuiltins);
+        disableAll = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid, uiFont,
+                text("disable_all"), this::disableAllBuiltins);
+        reload = UiControls.button(theme(), UiControlRole.PRIMARY, unlaid, uiFont,
+                text("load_current"), this::reviewLatestVersion);
+        advanced = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid, uiFont, Component.empty(), null);
+        componentsOverride = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid, uiFont, Component.empty(), null);
         reload.setVisible(false);
 
         addDynamicSection(builtinHeader, builtinHeader);
-        NoteBlock builtinNote = new NoteBlock(text("section.builtin_hint"), UiTextScheme.DARK.hint());
+        NoteBlock builtinNote = new NoteBlock(text("section.builtin_hint"), theme().get().textScheme().hint());
         addDynamicSection(builtinNote, builtinNote);
-        addBuiltinRuleControls(uiFont);
+        addBuiltinRuleControls();
 
         addDynamicSection(customHeader, customHeader);
         additional = createRuleArea(text("additional_title"), "archaeology/\nminecraft:chests/buried_treasure");
@@ -157,12 +163,10 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         registerEditor(timeout);
         addDynamicSection(timeoutBlock, timeoutBlock);
 
-        modals.setOnScopeChanged(this::refreshUiState);
+        installModalStack(modals);
     }
 
-    private void addBuiltinRuleControls(Font uiFont) {
-        enableAll.configure(uiFont, text("enable_all"), null, List.of(), this::enableAllBuiltins);
-        disableAll.configure(uiFont, text("disable_all"), null, List.of(), this::disableAllBuiltins);
+    private void addBuiltinRuleControls() {
         UiWidgetRow actions = new UiWidgetRow(RULE_ACTION_GAP, UiWidgetRow.Alignment.START);
         actions.add(enableAll, BULK_ACTION_WIDTH);
         actions.add(disableAll, BULK_ACTION_WIDTH);
@@ -275,14 +279,14 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         int totalBuiltins = LootTrackingRules.BUILTINS.size();
         builtinHeader.update(
                 enabledBuiltins == 0 ? text("section.builtin_all_disabled") : text("section.builtin_count", enabledBuiltins, totalBuiltins),
-                enabledBuiltins == 0 ? UiTextScheme.DARK.accent() : UiTextScheme.DARK.positive());
+                enabledBuiltins == 0 ? theme().get().textScheme().accent() : theme().get().textScheme().positive());
         int additionalCount = countNonBlankLines(additional.value());
         int excludedCount = countNonBlankLines(exclusions.value());
         customHeader.update(
                 additionalCount == 0 && excludedCount == 0
                         ? text("section.custom_empty")
                         : text("section.custom_count", additionalCount, excludedCount),
-                UiTextScheme.DARK.hint());
+                theme().get().textScheme().hint());
 
         componentsOverrideRow.setVisible(advancedOpen);
         componentsOverride.setEnabled(editable);
@@ -304,7 +308,6 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         for (UiControl toggle : builtinRules.inputChildren()) toggle.setEnabled(editable);
         reload.setVisible(snapshot != null && snapshot.settingsJson() != null
                 && isStale(snapshot) && pendingRequest == null && isConnected());
-        modals.prepareUi();
     }
 
     private void updateTimeoutHint() {
@@ -317,17 +320,17 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
                 timeoutBlock.updateHint(
                         text("timeout_range", LootTrackingSettings.MIN_TIMEOUT_TICKS,
                                 LootTrackingSettings.MAX_TIMEOUT_TICKS),
-                        UiTextScheme.DARK.negative());
+                        theme().get().textScheme().negative());
             } else {
                 timeoutBlock.updateHint(
                         text("timeout_time", ticks, formatSeconds(ticks)),
-                        UiTextScheme.DARK.hint());
+                        theme().get().textScheme().hint());
             }
         } catch (NumberFormatException exception) {
             timeoutBlock.updateHint(
                     text("timeout_range", LootTrackingSettings.MIN_TIMEOUT_TICKS,
                             LootTrackingSettings.MAX_TIMEOUT_TICKS),
-                    UiTextScheme.DARK.negative());
+                    theme().get().textScheme().negative());
         }
     }
 
@@ -411,37 +414,21 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
 
     @Override
     protected int noticeColor() {
-        if (!isConnected()) return UiTextScheme.DARK.label();
+        if (!isConnected()) return theme().get().textScheme().label();
         ConfigView snapshot = LootTableManagementClientState.configuration();
-        if (snapshot == null) return UiTextScheme.DARK.label();
-        if (!snapshot.isWritable() || snapshot.settingsJson() == null) return UiTextScheme.DARK.negative();
-        if (requestStage != RequestStage.IDLE) return UiTextScheme.DARK.accent();
-        if (isStale(snapshot)) return UiTextScheme.DARK.accent();
-        if (!snapshot.canEdit()) return UiTextScheme.DARK.label();
-        if (snapshot.application() == Application.FAILED) return UiTextScheme.DARK.negative();
-        if (snapshot.application() == Application.PENDING || hasUnsavedChanges()) return UiTextScheme.DARK.accent();
-        return UiTextScheme.DARK.positive();
+        if (snapshot == null) return theme().get().textScheme().label();
+        if (!snapshot.isWritable() || snapshot.settingsJson() == null) return theme().get().textScheme().negative();
+        if (requestStage != RequestStage.IDLE) return theme().get().textScheme().accent();
+        if (isStale(snapshot)) return theme().get().textScheme().accent();
+        if (!snapshot.canEdit()) return theme().get().textScheme().label();
+        if (snapshot.application() == Application.FAILED) return theme().get().textScheme().negative();
+        if (snapshot.application() == Application.PENDING || hasUnsavedChanges()) return theme().get().textScheme().accent();
+        return theme().get().textScheme().positive();
     }
 
     static Component applicationMessage(ConfigView snapshot) {
         return text("application." + snapshot.application().name().toLowerCase(Locale.ROOT),
                 snapshot.revision(), snapshot.appliedRevision());
-    }
-
-    @Override
-    protected UiInputScope inputScope() {
-        return modals.isEmpty() ? super.inputScope() : modals.top().inputScope();
-    }
-
-    @Override
-    protected void layoutUi() {
-        super.layoutUi();
-        modals.setBounds(0, 0, width, height);
-    }
-
-    @Override
-    protected void advanceUiFrame() {
-        modals.tick();
     }
 
     @Override
@@ -648,26 +635,19 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         Component state = text(selected ? "override_custom" : "override_default");
         componentsOverride.setSelected(selected);
         componentsOverride.configure(Minecraft.getInstance().font, state,
-                selected ? UiTextScheme.DARK.positive() : UiTextScheme.DARK.label(),
+                selected ? theme().get().textScheme().positive() : theme().get().textScheme().label(),
                 UiAtlas.icon(selected ? UiAtlas.Icon.DARK_TRACKED : UiAtlas.Icon.DARK_UNTRACKED),
                 List.of(text("override_components_hint")),
                 () -> setComponentsOverride(!overrideComponents));
         componentsOverride.setAccessibleName(text("toggle", text("override_components"), state));
     }
 
-    private UiControl createControl() {
-        UiControl control = new UiControl();
-        control.setTheme(theme(), UiControlRole.SECONDARY);
-        control.setFocusable(true);
-        return control;
-    }
-
     /** 分区标题 + 右侧轻量统计 + 底部细分隔线。 */
-    private static final class SectionHeader implements UiWidget, UiFormLayout.Control {
+    private final class SectionHeader implements UiWidget, UiFormLayout.Control {
         private static final int HEIGHT = 15;
         private final Component title;
         private Component badge = Component.empty();
-        private int badgeColor = UiTextScheme.DARK.hint();
+        private int badgeColor = theme().get().textScheme().hint();
         private UiRect bounds = new UiRect(0, 0, 0, 0);
 
         private SectionHeader(Component title) {
@@ -689,8 +669,8 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
             String badgeText = badge.getString();
             int badgeWidth = badgeText.isEmpty() ? 0 : font.width(badgeText);
             int maxTitleWidth = Math.max(0, bounds.width() - (badgeWidth > 0 ? badgeWidth + 8 : 0));
-            graphics.drawString(font, EllipsisText.fit(font, title.getString(), maxTitleWidth),
-                    bounds.x(), bounds.y() + 1, UiTextScheme.DARK.title(), false);
+            graphics.drawString(font, TextScroll.trimToWidth(font, title.getString(), maxTitleWidth, TextScroll.DEFAULT_ELLIPSIS),
+                    bounds.x(), bounds.y() + 1, theme().get().textScheme().title(), false);
             if (badgeWidth > 0) {
                 graphics.drawString(font, badgeText, bounds.right() - badgeWidth, bounds.y() + 1, badgeColor, false);
             }
@@ -738,7 +718,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         private static final int EDITOR_GAP = 4;
         private final Component title;
         private Component hint;
-        private int hintColor = UiTextScheme.DARK.hint();
+        private int hintColor = theme().get().textScheme().hint();
         private final UiWidget editor;
         private final int editorHeight;
         private final UiChildren<UiInputTarget> children = new UiChildren<>();
@@ -800,7 +780,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         public void render(GuiGraphics graphics, Font font, UiPointer pointer) {
             if (!visible) return;
             int y = bounds.y();
-            graphics.drawString(font, title, bounds.x(), y, UiTextScheme.DARK.body(), false);
+            graphics.drawString(font, title, bounds.x(), y, theme().get().textScheme().body(), false);
             y += font.lineHeight + TITLE_GAP;
             for (Component line : wrappedHint) {
                 graphics.drawString(font, line, bounds.x(), y, hintColor, false);
@@ -861,10 +841,10 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
             graphics.fill(bounds.x(), bounds.y(), bounds.right(), bounds.bottom(), hovered ? CARD_HOVER_BG : CARD_BG);
             graphics.fill(bounds.x(), bounds.bottom() - 1, bounds.right(), bounds.bottom(), CARD_BORDER);
             int textWidth = Math.max(0, toggle.bounds().x() - bounds.x() - GAP - 6);
-            graphics.drawString(font, EllipsisText.fit(font, title.getString(), textWidth),
-                    bounds.x() + 6, bounds.y() + 3, UiTextScheme.DARK.body(), false);
-            graphics.drawString(font, EllipsisText.fit(font, subtitle.getString(), textWidth),
-                    bounds.x() + 6, bounds.y() + 14, UiTextScheme.DARK.hint(), false);
+            graphics.drawString(font, TextScroll.trimToWidth(font, title.getString(), textWidth, TextScroll.DEFAULT_ELLIPSIS),
+                    bounds.x() + 6, bounds.y() + 3, theme().get().textScheme().body(), false);
+            graphics.drawString(font, TextScroll.trimToWidth(font, subtitle.getString(), textWidth, TextScroll.DEFAULT_ELLIPSIS),
+                    bounds.x() + 6, bounds.y() + 14, theme().get().textScheme().hint(), false);
             toggle.render(graphics, font, resolved);
         }
     }
@@ -883,11 +863,14 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         private UiRect bounds = new UiRect(0, 0, 0, 0);
 
         private BuiltinRuleList() {
+            Font font = Minecraft.getInstance().font;
+            UiRect unlaid = new UiRect(0, 0, 0, 0);
             for (Builtin rule : LootTrackingRules.BUILTINS) {
-                UiControl toggle = createControl();
+                UiControl toggle = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid,
+                        font, Component.empty(), null);
                 toggle.setLayoutKey("loot-tracking/builtin/" + rule.id());
                 toggles.add(toggle);
-                rowBounds.add(new UiRect(0, 0, 0, 0));
+                rowBounds.add(unlaid);
             }
         }
 
@@ -905,7 +888,7 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
                 UiControl toggle = toggles.get(index);
                 toggle.setSelected(enabled);
                 toggle.configure(uiFont, state,
-                        enabled ? UiTextScheme.DARK.positive() : UiTextScheme.DARK.hint(),
+                        enabled ? theme().get().textScheme().positive() : theme().get().textScheme().hint(),
                         UiAtlas.icon(enabled ? UiAtlas.Icon.DARK_TRACKED : UiAtlas.Icon.DARK_UNTRACKED),
                         rowTooltip(rule, label, state),
                         () -> toggleBuiltin(rule));
@@ -984,12 +967,12 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
                         enabled ? ENABLED_ACCENT_BAR : DISABLED_ACCENT_BAR);
                 graphics.fill(row.x(), row.bottom() - 1, row.right(), row.bottom(), CARD_BORDER);
                 int labelWidth = Math.max(0, button.x() - row.x() - TEXT_LEFT_PADDING - TOGGLE_GAP);
-                String name = EllipsisText.fit(font, labels.get(index).getString(), labelWidth);
-                String selector = EllipsisText.fit(font, rule.selector(), labelWidth);
+                String name = TextScroll.trimToWidth(font, labels.get(index).getString(), labelWidth, TextScroll.DEFAULT_ELLIPSIS);
+                String selector = TextScroll.trimToWidth(font, rule.selector(), labelWidth, TextScroll.DEFAULT_ELLIPSIS);
                 graphics.drawString(font, name, row.x() + TEXT_LEFT_PADDING, row.y() + 3,
-                        enabled ? UiTextScheme.DARK.title() : UiTextScheme.DARK.hint(), false);
+                        enabled ? theme().get().textScheme().title() : theme().get().textScheme().hint(), false);
                 graphics.drawString(font, selector, row.x() + TEXT_LEFT_PADDING, row.y() + 14,
-                        UiTextScheme.DARK.hint(), false);
+                        theme().get().textScheme().hint(), false);
                 toggle.render(graphics, font, resolved);
             }
         }

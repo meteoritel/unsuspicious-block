@@ -1,14 +1,15 @@
 package com.meteorite.unsuspiciousblock.client.ui.widget;
 
+import com.meteorite.meteosuikit.api.control.UiActions;
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.sounds.SoundEvents;
 
 import java.util.List;
 
@@ -27,10 +28,9 @@ public final class CopyCoordinateButton {
     /** 配置复制坐标控件的统一轻量 9-slice 皮肤、COPY 图集图标与点击动作。 */
     public static void configure(UiControl control, ExcavationLogEntry entry) {
         Component label = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_copy_teleport_tooltip");
-        control.configure(Minecraft.getInstance().font, Component.empty(),
+        UiControls.configureIcon(control, Minecraft.getInstance().font,
                 UiAtlas.icon(UiAtlas.Icon.COPY), List.of(label), () -> copyCommand(entry));
-        control.setAccessibleName(label);
-        control.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
+        control.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
     }
 
     /** 坐标显示文本的唯一格式化入口：日志列表页与详情页共用，避免出现多种括号格式。 */
@@ -47,12 +47,9 @@ public final class CopyCoordinateButton {
         // y+1：传送到方块上方，避免卡在方块内
         String command = String.format("/execute as @s in %s run tp @s %d %d %d",
                 dimStr, pos.getX(), pos.getY() + 1, pos.getZ());
-        Minecraft minecraft = Minecraft.getInstance();
-        minecraft.keyboardHandler.setClipboard(command);
-        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
-        if (minecraft.player != null) {
-            minecraft.player.displayClientMessage(Component.translatable(
-                    "screen.unsuspiciousblock.archaeology_journal.log_copy_teleport_success", command), true);
-        }
+        UiActions.copyToClipboard(command);
+        UiActions.playClickSound();
+        UiActions.showActionBar(Component.translatable(
+                "screen.unsuspiciousblock.archaeology_journal.log_copy_teleport_success", command));
     }
 }

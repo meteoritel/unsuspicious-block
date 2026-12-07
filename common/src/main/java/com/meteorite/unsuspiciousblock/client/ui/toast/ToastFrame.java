@@ -3,8 +3,8 @@ package com.meteorite.unsuspiciousblock.client.ui.toast;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
+import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -130,7 +130,7 @@ final class ToastFrame {
      * 绘制带半透明混合的 9-slice 铭牌背景与入场微光。
      */
     static void paintBackground(GuiGraphics graphics, int width, int height, Tone tone, long elapsedMs) {
-        paintBlendedNineSlice(graphics, tone.frame, new UiRect(0, 0, width, height));
+        tone.frame.renderBlended(graphics, new UiRect(0, 0, width, height));
         if (elapsedMs >= 0L && elapsedMs < ENTRANCE_SHEEN_DURATION_MS && width > 12) {
             float progress = 1.0F - (float) elapsedMs / ENTRANCE_SHEEN_DURATION_MS;
             int alpha = Math.round(255.0F * ENTRANCE_SHEEN_MAX_ALPHA * progress * progress);
@@ -146,7 +146,7 @@ final class ToastFrame {
      */
     static void paintIconSocket(GuiGraphics graphics, int y, int size, Tone tone, UiIcon icon) {
         int inset = (size - ICON_SIZE) / 2;
-        paintBlendedNineSlice(graphics, tone.socket, new UiRect(PADDING_X, y, size, size));
+        tone.socket.renderBlended(graphics, new UiRect(PADDING_X, y, size, size));
         icon.render(graphics, PADDING_X + inset, y + inset);
     }
 
@@ -155,13 +155,12 @@ final class ToastFrame {
      */
     static int paintCountBadge(GuiGraphics graphics, Font font, int rightEdgeX, int y,
                                 int remainingCount, Tone tone) {
-        String text = Component.translatable(COUNT_BADGE_KEY, remainingCount).getString();
+        Component text = Component.translatable(COUNT_BADGE_KEY, remainingCount);
         int textWidth = font.width(text);
         int pillWidth = Math.max(BADGE_MIN_WIDTH, textWidth + BADGE_PAD_X * 2);
         int pillX = rightEdgeX - pillWidth;
-        paintBlendedNineSlice(graphics, UiAtlas.TOAST_COUNT_PILL, new UiRect(pillX, y, pillWidth, BADGE_HEIGHT));
-        int textX = pillX + (pillWidth - textWidth) / 2;
-        graphics.drawString(font, text, textX, y + 2, tone.subtitleColor(), false);
+        UiPixelShapes.drawCountBadge(graphics, font, new UiRect(pillX, y, pillWidth, BADGE_HEIGHT),
+                text, tone.subtitleColor(), UiAtlas.TOAST_COUNT_PILL);
         return pillX - COUNT_BADGE_GAP;
     }
 
@@ -185,19 +184,6 @@ final class ToastFrame {
         graphics.fill(trackLeft, barTop, fillRight, barBottom, tone.progressFillColor);
         if (fillWidth >= 3) {
             graphics.fill(fillRight - 1, barTop, fillRight, barBottom, tone.titleColor());
-        }
-    }
-
-    // Toast 在 3D 世界 HUD 阶段绘制，显式开关混合以保留 2px 切角透明外缘与半透明底色。
-    private static void paintBlendedNineSlice(GuiGraphics graphics, UiNineSlice slice, UiRect rect) {
-        graphics.flush();
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        try {
-            slice.render(graphics, rect);
-            graphics.flush();
-        } finally {
-            RenderSystem.disableBlend();
         }
     }
 

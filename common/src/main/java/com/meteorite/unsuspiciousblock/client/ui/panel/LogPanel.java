@@ -1,9 +1,11 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
-import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.meteosuikit.api.text.UiTextMetrics;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.locale.Language;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
@@ -11,8 +13,10 @@ import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
-import com.meteorite.meteosuikit.api.input.*;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
+import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiInputContainer;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
@@ -79,6 +83,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
     public void prepareUi() {
         if (!controlsDirty) return;
         controlsDirty = false;
+        Font font = Minecraft.getInstance().font;
         controls.beginUpdate();
         if (loadStatus != JournalMirror.Status.READY) {
             controls.endUpdate();
@@ -93,19 +98,20 @@ public final class LogPanel implements PagePanel, UiInputContainer {
                 if (batchSelectionMode) {
                     UiControl group = controls.obtain("group:" + groupName);
                     group.setBounds(bgX, y, JournalLayout.LOG_ENTRY_TEXTURE_WIDTH, row.height());
-                    JournalControls.configureHotspot(group, LogGrouper.groupHeader(groupMode, groupName, entries.size()),
-                            () -> toggleGroupSelection(groupName, entries));
+                    UiControls.configureIcon(group, font, null, List.of(), () -> toggleGroupSelection(groupName, entries));
+                    group.setAccessibleName(LogGrouper.groupHeader(groupMode, groupName, entries.size()));
                 }
             } else if (row instanceof EntryRow(LogEntryState state)) {
                 UiControl entry = controls.obtain(state.entry.entryId());
                 entry.setLayoutKey("log/" + state.entry.entryId());
                 entry.setBounds(bgX, y, JournalLayout.LOG_ENTRY_TEXTURE_WIDTH, row.height());
-                JournalControls.configureHotspot(entry, Component.literal(entryTimeText(state)),
+                UiControls.configureIcon(entry, font, null,
                         noteTooltipLines(state.entry),
                         () -> {
                             if (batchSelectionMode) toggleEntrySelection(state.entry.entryId());
                             else onOpenEntry.accept(state.entry);
                         });
+                entry.setAccessibleName(Component.literal(entryTimeText(state)));
                 if (!batchSelectionMode) {
                     UiControl copy = controls.obtain("copy:" + state.entry.entryId());
                     copy.setBounds(bgX + JournalLayout.LOG_ENTRY_TEXTURE_WIDTH - CopyCoordinateButton.WIDTH
@@ -118,10 +124,11 @@ public final class LogPanel implements PagePanel, UiInputContainer {
                         note.setBounds(hitBounds.x(), hitBounds.y(), hitBounds.width(), hitBounds.height());
                         Component label = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_note_edit_from_list_tooltip")
                                 .withStyle(TooltipBuilder.BODY);
-                        JournalControls.configureHotspot(note, label, List.of(label),
+                        UiControls.configureIcon(note, font, null, List.of(label),
                                 () -> {
                                     if (noteClickHandler != null) noteClickHandler.accept(state.entry);
                                 });
+                        note.setAccessibleName(label);
                         note.setEnabled(noteEditingAvailable);
                     }
                 }
@@ -150,7 +157,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
     private static final int[] STATE_V = {0, JournalLayout.LOG_ENTRY_STATE_HEIGHT, JournalLayout.LOG_ENTRY_STATE_HEIGHT * 2};
 
     // 空态等弱化文本：原字面量 #7A6247 在书页底色 #E8DCBC 上只有 4.20:1，改引语义色表 LABEL（5.03:1）
-    private static final int MUTED_COLOR = UiTextScheme.PARCHMENT.label();
+    private static final int MUTED_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
     private static final int SELECTED_TEXT_COLOR = JournalTextColors.SELECTED;
     private static final Comparator<ExcavationLogEntry> ENTRY_TIME_ORDER = Comparator
             .comparingLong(ExcavationLogEntry::lastUpdatedGameTime)
@@ -239,7 +246,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
     // 分页区间随显示行重建，绘制和控件装配共用。
     private List<IntRange> pageRanges = List.of();
     // 已测宽度缓存：与行文案缓存同一失效事件（语言/字体实例、setData）
-    private final PanelTextMetrics metrics = new PanelTextMetrics();
+    private final UiTextMetrics metrics = new UiTextMetrics();
     private final UiPaginationState pagination = new UiPaginationState(this::computePageCount);
     // 排序方向：true=降序（最新在前），false=升序（最旧在前）
     private boolean sortDescending = true;
@@ -252,8 +259,14 @@ public final class LogPanel implements PagePanel, UiInputContainer {
     private boolean batchSelectionMode;
     private final Set<UUID> selectedEntryIds = new LinkedHashSet<>();
 
+    /** 资源重载后丢弃依赖当前字体或语言的文本度量。 */
+    public void invalidateResources() {
+        metrics.clear();
+    }
+
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
+        controls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT_HOTSPOTS);
         controlsDirty = true;
     }
 
@@ -291,6 +304,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
 
     public LogPanel(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
+        controls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT_HOTSPOTS);
     }
 
     // 设置日志数据
@@ -461,7 +475,6 @@ public final class LogPanel implements PagePanel, UiInputContainer {
 
     @Override
     public void render(GuiGraphics guiGraphics, Font font, UiPointer pointer) {
-        this.metrics.beginFrame(font);
         int leftX = this.layout.rightPageX() + 8;
         int listStartY = noticeListTop();
         // 重置按钮悬停缓存（在 renderEntry 中重新填充）
@@ -506,7 +519,7 @@ public final class LogPanel implements PagePanel, UiInputContainer {
         boolean hovered = pointer.allowed() && pointer.x() >= bounds.x() && pointer.x() < bounds.right()
                 && pointer.y() >= bounds.y() && pointer.y() < bounds.y() + font.lineHeight + 1;
         this.noticeScrollTicks = hovered ? this.noticeScrollTicks + 1 : 0;
-        EllipsisText.draw(guiGraphics, font, UntrackedCatalogNoticeClientState.line().getString(),
+        TextScroll.drawWithEllipsis(guiGraphics, font, UntrackedCatalogNoticeClientState.line().getString(),
                 bounds.x(), bounds.y(), bounds.width(), MUTED_COLOR, hovered, this.noticeScrollTicks, false);
     }
 
@@ -652,14 +665,18 @@ public final class LogPanel implements PagePanel, UiInputContainer {
         String timeText = entryTimeText(state);
         int timeMaxWidth = Math.max(0, btnX - textX - 4);
         int timeColor = selected ? SELECTED_TEXT_COLOR : JournalLayout.LOG_ENTRY_TIME_COLOR;
-        PanelTextMetrics.Measured time = this.metrics.measure(timeText, font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, time,
+        UiTextMetrics.Measured time = hovered
+                ? this.metrics.measure(font, timeText)
+                : this.metrics.fit(timeText, timeMaxWidth, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, time.text(), time.width(),
                 textX, rowY + 3, timeMaxWidth, timeColor, hovered, state.scrollTicks, false);
 
         // 行2：维度名称 + 坐标（坐标走统一格式化入口）
         String line2 = entryDimensionPosText(state);
-        PanelTextMetrics.Measured dimensionPos = this.metrics.measure(line2, font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, dimensionPos,
+        UiTextMetrics.Measured dimensionPos = hovered
+                ? this.metrics.measure(font, line2)
+                : this.metrics.fit(line2, textWidth, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, dimensionPos.text(), dimensionPos.width(),
                 textX, rowY + 14, textWidth, JournalLayout.LOG_ENTRY_DIM_POS_COLOR, hovered, state.scrollTicks, false);
 
         // 已备注标记：右下角绘制备注铅笔图集图标，悬停时高亮提示可点击编辑（几何与命中盒同一来源）

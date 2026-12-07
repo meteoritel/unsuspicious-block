@@ -2,8 +2,10 @@ package com.meteorite.unsuspiciousblock.client.config;
 
 import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiTextArea;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.unsuspiciousblock.client.ui.screen.ConfigFormScreen;
 import com.meteorite.unsuspiciousblock.platform.NeoForgeSpiritCatConfig;
@@ -54,9 +56,8 @@ public final class NeoForgeConfigEditor extends ConfigFormScreen {
         Supplier<Object> read;
         Consumer<Object> write;
         if (defaultValue instanceof Boolean) {
-            UiControl toggle = new UiControl();
-            toggle.setFocusable(true);
-            toggle.setTheme(theme(), UiControlRole.SECONDARY);
+            UiControl toggle = UiControls.button(theme(), UiControlRole.SECONDARY, new UiRect(0, 0, 0, 0),
+                    Minecraft.getInstance().font, Component.empty(), null);
             Consumer<Object> update = next -> {
                 toggle.setSelected((Boolean) next);
                 refreshToggle(toggle);

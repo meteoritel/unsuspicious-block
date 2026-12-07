@@ -7,8 +7,8 @@ import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifi
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.DisplayPath;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.SimplifiedPaths;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec.Chip;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
@@ -23,6 +23,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityForm
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
@@ -69,18 +70,18 @@ public final class JournalTooltipBuilder {
     /**
      * 构建物品格图标化富文本 Tooltip 规格（含可选标本箱预览图）。
      */
-    public static JournalTooltipSpec buildRich(ItemGridPanel.TooltipData data) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
+    public static UiRichTooltipSpec buildRich(ItemGridPanel.TooltipData data) {
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
         if (!data.discovered()) {
-            spec.line(Component.translatable(KEY_PREFIX + "undiscovered"), TooltipBuilder.LABEL);
-            spec.line(Component.translatable(KEY_PREFIX + "tooltip.undiscovered_hint"), TooltipBuilder.HINT);
+            spec.line(Component.translatable(KEY_PREFIX + "undiscovered").withStyle(TooltipBuilder.LABEL));
+            spec.line(Component.translatable(KEY_PREFIX + "tooltip.undiscovered_hint").withStyle(TooltipBuilder.HINT));
             return spec.build();
         }
 
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
-        spec.line(title, TooltipBuilder.BODY);
+        spec.line(title.copy().withStyle(TooltipBuilder.BODY));
         if (data.unknownInExcludedTable() && data.probability() instanceof Probability.Unknown unknown) {
-            spec.statStrip(List.of(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(unknown), true)));
+            spec.statStrip(List.of(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(unknown), true)), 0);
             JournalProbability.appendUnknownItem(spec, data.signature(), unknown);
             return spec.build();
         }
@@ -110,19 +111,19 @@ public final class JournalTooltipBuilder {
                         || hint instanceof PathHint.ReferencesParameter param && param.kind() == ParameterKind.LUCK);
         List<String> bonusGates = appendLuckChip(stats, data.acquisitionPaths(), hasLuckAdjustmentHint);
         if (!stats.isEmpty()) {
-            spec.statStrip(stats);
+            spec.statStrip(stats, 0);
         }
 
         JournalProbability.appendItemEvidence(spec, data.signature(), data.probability(), data.identityProbability());
         if (!data.declaredChances().isEmpty()) {
             spec.iconLine(UiAtlas.TT_CHANCE, Component.translatable(KEY_PREFIX + "probability_trigger",
                     ProbabilityFormat.formatDeclaredChances(data.declaredChances())
-                            .copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC)).withStyle(TooltipBuilder.LABEL));
+                            .copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC))
+                            .withStyle(TooltipBuilder.LABEL), 0, false);
         }
         for (String threshold : bonusGates) {
             spec.iconLine(UiAtlas.TT_LUCK_UP,
-                    Component.translatable(KEY_PREFIX + "path_hint.luck_bonus_rolls", threshold),
-                    TooltipBuilder.HINT);
+                    Component.translatable(KEY_PREFIX + "path_hint.luck_bonus_rolls", threshold).withStyle(TooltipBuilder.HINT), 0, false);
         }
 
         List<String> sources = data.acquisitionPaths().stream().map(LootAcquisitionPath::flattenedModSource)
@@ -130,15 +131,16 @@ public final class JournalTooltipBuilder {
                 .distinct().sorted().toList();
         for (String source : sources) {
             spec.iconLine(UiAtlas.TT_MOD,
-                    Component.translatable(KEY_PREFIX + "injected_source", LootReadableFormat.modDisplayName(source)),
-                    TooltipBuilder.ACCENT);
+                    Component.translatable(KEY_PREFIX + "injected_source", LootReadableFormat.modDisplayName(source))
+                            .withStyle(TooltipBuilder.ACCENT), 0, false);
         }
         if (data.injected() && sources.isEmpty() && data.activeSourceGroup() == null) {
-            spec.iconLine(UiAtlas.TT_MOD, Component.translatable(KEY_PREFIX + "injected_loot"), TooltipBuilder.ACCENT);
+            spec.iconLine(UiAtlas.TT_MOD,
+                    Component.translatable(KEY_PREFIX + "injected_loot").withStyle(TooltipBuilder.ACCENT), 0, false);
         }
         if (!data.acquisitionPaths().isEmpty()
                 && data.acquisitionPaths().stream().noneMatch(LootAcquisitionPath::countsForCompletion)) {
-            spec.line(Component.translatable(KEY_PREFIX + "optional_completion_hint"), TooltipBuilder.HINT);
+            spec.line(Component.translatable(KEY_PREFIX + "optional_completion_hint").withStyle(TooltipBuilder.HINT));
         }
         if (data.signature() == null && data.hint() != null) {
             spec.line(data.hint().copy().withStyle(TooltipBuilder.HINT, ChatFormatting.ITALIC));
@@ -149,7 +151,8 @@ public final class JournalTooltipBuilder {
         SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), hidePromotedSingleCount);
         boolean canOpenLightbox = hasLightboxDetail(data);
         if (canOpenLightbox) {
-            spec.overflowHintKey(KEY_PREFIX + "tooltip.overflow_lightbox");
+            spec.overflowHint(omitted -> Component.translatable(KEY_PREFIX + "tooltip.overflow_lightbox", omitted)
+                    .withStyle(TooltipBuilder.ACCENT));
         }
 
         boolean hasRules = simplified.hasDetails();
@@ -167,20 +170,20 @@ public final class JournalTooltipBuilder {
                 if (canOpenLightbox && (simplified.foldedAnyList() || simplified.paths().size() > 1)) {
                     spec.divider();
                     spec.iconLine(UiAtlas.TT_LIGHTBOX,
-                            Component.translatable(KEY_PREFIX + "tooltip.click_item_lightbox"), TooltipBuilder.HINT);
+                            Component.translatable(KEY_PREFIX + "tooltip.click_item_lightbox").withStyle(TooltipBuilder.HINT), 0, false);
                 }
             } else {
                 Component shiftKey = Component.literal(TooltipBuilder.SHIFT_KEY_LABEL).withStyle(TooltipBuilder.ACCENT);
-                spec.line(Component.translatable(TooltipBuilder.EXPAND_HINT_KEY, shiftKey), TooltipBuilder.HINT);
+                spec.line(Component.translatable(TooltipBuilder.EXPAND_HINT_KEY, shiftKey).withStyle(TooltipBuilder.HINT));
                 if (canOpenLightbox) {
                     spec.iconLine(UiAtlas.TT_LIGHTBOX,
-                            Component.translatable(KEY_PREFIX + "tooltip.click_item_lightbox"), TooltipBuilder.HINT);
+                            Component.translatable(KEY_PREFIX + "tooltip.click_item_lightbox").withStyle(TooltipBuilder.HINT), 0, false);
                 }
             }
         } else if (canOpenLightbox) {
             spec.divider();
             spec.iconLine(UiAtlas.TT_LIGHTBOX,
-                    Component.translatable(KEY_PREFIX + "tooltip.click_item_lightbox"), TooltipBuilder.HINT);
+                    Component.translatable(KEY_PREFIX + "tooltip.click_item_lightbox").withStyle(TooltipBuilder.HINT), 0, false);
         }
 
         data.stack().getTooltipImage().ifPresent(spec::image);
@@ -190,14 +193,14 @@ public final class JournalTooltipBuilder {
     /**
      * 构建子表入口 Tooltip 规格（卡片已显示名称、概率与四叶草角标，仅补充 ID、图标化入口条件与操作提示）。
      */
-    public static JournalTooltipSpec buildChildTableRich(Component displayName, ResourceLocation tableId,
+    public static UiRichTooltipSpec buildChildTableRich(Component displayName, ResourceLocation tableId,
                                                          Probability probability,
                                                          List<LootConditionInfo> conditions,
                                                          boolean luckAffected, List<PathHint> adjustmentHints) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
-        spec.line(displayName, TooltipBuilder.BODY);
-        if (JournalTooltipSpec.showAdvancedIds()) {
-            spec.line(Component.literal(tableId.toString()), TooltipBuilder.HINT);
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
+        spec.line(displayName.copy().withStyle(TooltipBuilder.BODY));
+        if (Minecraft.getInstance().options.advancedItemTooltips) {
+            spec.line(Component.literal(tableId.toString()).copy().withStyle(TooltipBuilder.HINT));
         }
         List<Chip> stats = new ArrayList<>();
         stats.add(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(probability), true));
@@ -205,7 +208,7 @@ public final class JournalTooltipBuilder {
             stats.add(new Chip(UiAtlas.TT_LUCK_UP,
                     Component.translatable(KEY_PREFIX + "luck_chip.affected").withStyle(TooltipBuilder.ACCENT), true));
         }
-        spec.statStrip(stats);
+        spec.statStrip(stats, 0);
         JournalProbability.appendValue(spec, CHILD, probability);
         JournalProbability.appendDetails(spec, probability);
         JournalProbability.appendCauses(spec, JournalProbability.causes(tableId.toString()));
@@ -216,47 +219,47 @@ public final class JournalTooltipBuilder {
         appendAdjustmentHints(spec, additional);
         if (!visibleConditions.isEmpty()) {
             spec.divider();
-            spec.section(Component.translatable(KEY_PREFIX + "parent_table_conditions_header"));
+            spec.line(Component.translatable(KEY_PREFIX + "parent_table_conditions_header").withStyle(TooltipBuilder.TITLE));
             for (DisplayCondition cond : visibleConditions) {
                 appendDisplayCondition(spec, cond, 0, false, 4);
             }
         }
         spec.divider();
-        spec.line(Component.translatable(KEY_PREFIX + "child_table_open"), TooltipBuilder.HINT);
+        spec.line(Component.translatable(KEY_PREFIX + "child_table_open").withStyle(TooltipBuilder.HINT));
         return spec.build();
     }
 
     /** 构建物品标签合集入口 Tooltip 规格。 */
-    public static JournalTooltipSpec buildTagRich(ResourceLocation tagId) {
+    public static UiRichTooltipSpec buildTagRich(ResourceLocation tagId) {
         return buildCollectionGroupRich(localizedTagName(tagId), "#" + tagId, null, null,
                 KEY_PREFIX + "tag_group_open");
     }
 
     /** 构建模组来源分组入口 Tooltip 规格。 */
-    public static JournalTooltipSpec buildSourceGroupRich(String sourceNamespace, Component displayName,
+    public static UiRichTooltipSpec buildSourceGroupRich(String sourceNamespace, Component displayName,
                                                           @Nullable Probability probability, Component progress) {
         return buildCollectionGroupRich(displayName, sourceNamespace, probability, progress,
                 KEY_PREFIX + "source_group_open");
     }
 
     /** 构建网格合集成员页「返回」格子的共享 Tooltip 规格。 */
-    public static JournalTooltipSpec buildGroupBackRich(Component title, @Nullable String advancedId) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
-        spec.line(title, TooltipBuilder.BODY);
-        if (JournalTooltipSpec.showAdvancedIds() && advancedId != null && !advancedId.isBlank()) {
-            spec.line(Component.literal(advancedId), TooltipBuilder.HINT);
+    public static UiRichTooltipSpec buildGroupBackRich(Component title, @Nullable String advancedId) {
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
+        spec.line(title.copy().withStyle(TooltipBuilder.BODY));
+        if (Minecraft.getInstance().options.advancedItemTooltips && advancedId != null && !advancedId.isBlank()) {
+            spec.line(Component.literal(advancedId).copy().withStyle(TooltipBuilder.HINT));
         }
-        spec.line(Component.translatable(KEY_PREFIX + "tag_group_back_tooltip"), TooltipBuilder.HINT);
+        spec.line(Component.translatable(KEY_PREFIX + "tag_group_back_tooltip").withStyle(TooltipBuilder.HINT));
         return spec.build();
     }
 
-    private static JournalTooltipSpec buildCollectionGroupRich(Component title, @Nullable String advancedId,
+    private static UiRichTooltipSpec buildCollectionGroupRich(Component title, @Nullable String advancedId,
                                                                @Nullable Probability probability,
                                                                @Nullable Component progress, String openKey) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
-        spec.line(title, TooltipBuilder.BODY);
-        if (JournalTooltipSpec.showAdvancedIds() && advancedId != null && !advancedId.isBlank()) {
-            spec.line(Component.literal(advancedId), TooltipBuilder.HINT);
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
+        spec.line(title.copy().withStyle(TooltipBuilder.BODY));
+        if (Minecraft.getInstance().options.advancedItemTooltips && advancedId != null && !advancedId.isBlank()) {
+            spec.line(Component.literal(advancedId).copy().withStyle(TooltipBuilder.HINT));
         }
         if (probability != null || progress != null) {
             List<Chip> chips = new ArrayList<>();
@@ -266,7 +269,7 @@ public final class JournalTooltipBuilder {
             if (progress != null) {
                 chips.add(new Chip(UiAtlas.TT_COUNT, progress.copy().withStyle(TooltipBuilder.LABEL), true));
             }
-            spec.statStrip(chips);
+            spec.statStrip(chips, 0);
             if (probability != null) {
                 JournalProbability.appendValue(spec, JournalProbability.outputScope(), probability);
                 JournalProbability.appendDetails(spec, probability);
@@ -274,15 +277,15 @@ public final class JournalTooltipBuilder {
             }
             spec.divider();
         }
-        spec.line(Component.translatable(openKey), TooltipBuilder.HINT);
+        spec.line(Component.translatable(openKey).withStyle(TooltipBuilder.HINT));
         return spec.build();
     }
 
     /** 构建网格右上角「推荐求解」星标的 Tooltip 规格。 */
-    public static JournalTooltipSpec buildRecommendRich(Component targetName) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
-        spec.line(Component.translatable(KEY_PREFIX + "tooltip.recommend_desc", targetName), TooltipBuilder.TITLE);
-        spec.line(ScenarioSession.text("recommend.branch_tooltip"), TooltipBuilder.HINT);
+    public static UiRichTooltipSpec buildRecommendRich(Component targetName) {
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
+        spec.line(Component.translatable(KEY_PREFIX + "tooltip.recommend_desc", targetName).withStyle(TooltipBuilder.TITLE));
+        spec.line(ScenarioSession.text("recommend.branch_tooltip").copy().withStyle(TooltipBuilder.HINT));
         return spec.build();
     }
 
@@ -309,30 +312,30 @@ public final class JournalTooltipBuilder {
         return !hasNested && items <= INLINE_RULE_MAX_ITEMS;
     }
 
-    private static void appendSimplifiedPaths(JournalTooltipSpec.Builder spec, SimplifiedPaths simplified) {
+    private static void appendSimplifiedPaths(UiRichTooltipSpec.Builder spec, SimplifiedPaths simplified) {
         int listLimit = simplified.listLimitForTooltip();
-        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
 
         // 1. 单路径直接扁平展示，消除无意义的「路径 1 → 掉落条件」多层套娃
         if (simplified.paths().size() == 1) {
             DisplayPath only = simplified.paths().getFirst();
             if (!only.conditions().isEmpty()) {
-                spec.section(Component.translatable(KEY_PREFIX + "conditions_header"));
+                spec.line(Component.translatable(KEY_PREFIX + "conditions_header").withStyle(TooltipBuilder.TITLE));
                 for (DisplayCondition cond : only.conditions()) {
                     appendDisplayCondition(spec, cond, 0, false, listLimit);
                 }
             }
             for (Component luck : only.luckLines()) {
-                spec.iconLine(UiAtlas.TT_LUCK_UP, luck);
+                spec.iconLine(UiAtlas.TT_LUCK_UP, luck, 0, false);
             }
             for (Component source : only.sources()) {
-                spec.iconLine(UiAtlas.TT_MOD, source);
+                spec.iconLine(UiAtlas.TT_MOD, source, 0, false);
             }
             if (!only.functions().isEmpty()) {
                 if (!only.conditions().isEmpty() || !only.sources().isEmpty() || !only.luckLines().isEmpty()) {
                     spec.divider();
                 }
-                spec.section(Component.translatable(KEY_PREFIX + "function.rules_header"));
+                spec.line(Component.translatable(KEY_PREFIX + "function.rules_header").withStyle(TooltipBuilder.TITLE));
                 appendFunctionList(spec, only.functions(), 0, false, 0);
             }
             if (advanced && !only.advancedIds().isEmpty()) {
@@ -347,7 +350,7 @@ public final class JournalTooltipBuilder {
                 || !simplified.commonSources().isEmpty()
                 || !simplified.commonFunctions().isEmpty();
         if (hasCommon) {
-            spec.section(Component.translatable(KEY_PREFIX + "common_conditions_header"));
+            spec.line(Component.translatable(KEY_PREFIX + "common_conditions_header").withStyle(TooltipBuilder.TITLE));
             List<Chip> chips = new ArrayList<>();
             List<DisplayCondition> longCommon = new ArrayList<>();
             for (DisplayCondition cond : simplified.commonConditions()) {
@@ -364,7 +367,7 @@ public final class JournalTooltipBuilder {
                 chips.add(new Chip(UiAtlas.TT_MOD, source, true));
             }
             if (!chips.isEmpty()) {
-                spec.statStrip(chips);
+                spec.statStrip(chips, 0);
             }
             for (DisplayCondition cond : longCommon) {
                 appendDisplayCondition(spec, cond, 0, false, listLimit);
@@ -379,7 +382,7 @@ public final class JournalTooltipBuilder {
         }
 
         // 3. 多路径差异区：使用铜金序号徽章与左竖标区隔，最多展示 MAX_TOOLTIP_PATHS 条，其余归入溢出提示
-        spec.section(Component.translatable(KEY_PREFIX + "acquisition_paths_alternatives_header"));
+        spec.line(Component.translatable(KEY_PREFIX + "acquisition_paths_alternatives_header").withStyle(TooltipBuilder.TITLE));
         int totalPaths = simplified.paths().size();
         int shown = Math.min(totalPaths, MAX_TOOLTIP_PATHS);
         for (int i = 0; i < shown; i++) {
@@ -387,7 +390,7 @@ public final class JournalTooltipBuilder {
             Component subtitle = path.isEmpty()
                     ? Component.translatable(KEY_PREFIX + "acquisition_path_unconditional").withStyle(TooltipBuilder.POSITIVE)
                     : null;
-            spec.pathHeader(path.index(), subtitle);
+            spec.sectionHeader(Component.literal("#" + path.index()), subtitle);
             Component quantity = describePathQuantity(path.rawPaths());
             if (quantity != null) spec.iconLine(UiAtlas.TT_STACK, quantity, 4, true);
             for (DisplayCondition cond : path.conditions()) {
@@ -408,12 +411,11 @@ public final class JournalTooltipBuilder {
         }
         if (totalPaths > shown) {
             spec.iconLine(UiAtlas.TT_LIGHTBOX,
-                    Component.translatable(KEY_PREFIX + "tooltip.more_paths", totalPaths - shown),
-                    TooltipBuilder.ACCENT);
+                    Component.translatable(KEY_PREFIX + "tooltip.more_paths", totalPaths - shown).withStyle(TooltipBuilder.ACCENT), 0, false);
         }
     }
 
-    private static void appendDisplayCondition(JournalTooltipSpec.Builder spec, DisplayCondition cond,
+    private static void appendDisplayCondition(UiRichTooltipSpec.Builder spec, DisplayCondition cond,
                                                int indent, boolean accentBar, int listLimit) {
         spec.iconLine(cond.icon(), cond.compactText(listLimit), indent, accentBar);
         for (DisplayCondition child : cond.children()) {
@@ -421,13 +423,13 @@ public final class JournalTooltipBuilder {
         }
     }
 
-    private static void appendAdvancedRuleIdLine(JournalTooltipSpec.Builder spec, Set<ResourceLocation> ids,
+    private static void appendAdvancedRuleIdLine(UiRichTooltipSpec.Builder spec, Set<ResourceLocation> ids,
                                                  int indent, boolean accentBar) {
         String joined = String.join(", ", ids.stream().map(ResourceLocation::toString).toList());
         spec.line(Component.literal(joined).withStyle(TooltipBuilder.HINT), indent, accentBar);
     }
 
-    private static void appendFunctionList(JournalTooltipSpec.Builder spec, List<LootFunctionInfo> chain,
+    private static void appendFunctionList(UiRichTooltipSpec.Builder spec, List<LootFunctionInfo> chain,
                                            int indent, boolean accentBar, int depth) {
         List<LootFunctionInfo> visible = AcquisitionPathSimplifier.visibleFunctions(chain, false);
         if (visible.isEmpty()) {
@@ -491,13 +493,13 @@ public final class JournalTooltipBuilder {
         return sb.toString();
     }
 
-    private static void appendAdjustmentHints(JournalTooltipSpec.Builder spec, List<PathHint> hints) {
+    private static void appendAdjustmentHints(UiRichTooltipSpec.Builder spec, List<PathHint> hints) {
         List<Component> lines = ProbabilityFormat.describePathHints(hints);
         if (lines.isEmpty()) return;
         spec.divider();
-        spec.line(Component.translatable(KEY_PREFIX + "probability_needs_condition_detail"), TooltipBuilder.NEGATIVE);
+        spec.line(Component.translatable(KEY_PREFIX + "probability_needs_condition_detail").withStyle(TooltipBuilder.NEGATIVE));
         for (Component hint : lines) {
-            spec.iconLine(UiAtlas.TT_SPECIAL, hint.copy().withStyle(TooltipBuilder.BODY));
+            spec.iconLine(UiAtlas.TT_SPECIAL, hint.copy().withStyle(TooltipBuilder.BODY), 0, false);
         }
     }
 

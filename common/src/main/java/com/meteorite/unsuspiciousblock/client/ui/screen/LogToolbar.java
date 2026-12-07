@@ -1,14 +1,19 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
+import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.unsuspiciousblock.client.ui.journal.catalog.CatalogToolbar;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.panel.LogPanel;
 import com.meteorite.unsuspiciousblock.client.ui.support.LogGrouper;
 import com.meteorite.meteosuikit.api.control.UiControl;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
@@ -68,8 +73,8 @@ public class LogToolbar {
         this.sortDescending = !this.sortDescending;
         logPanel.setView(sortDescending, groupMode);
         if (this.sortDirBtn != null) {
-            JournalControls.configureIcon(sortDirBtn, sortDirectionIcon(sortDescending),
-                    sortDirectionTooltipLines(sortDescending), () -> toggleSortDirection(logPanel));
+            UiControls.configureIcon(sortDirBtn, Minecraft.getInstance().font,
+                    UiAtlas.icon(sortDirectionIcon(sortDescending)), sortDirectionTooltipLines(sortDescending), () -> toggleSortDirection(logPanel));
         }
     }
 
@@ -80,8 +85,8 @@ public class LogToolbar {
         this.groupMode = this.groupMode.next();
         logPanel.setView(sortDescending, groupMode);
         if (this.groupBtn != null) {
-            JournalControls.configureIcon(groupBtn, groupModeIcon(groupMode),
-                    groupModeTooltipLines(groupMode), () -> cycleGroupMode(logPanel));
+            UiControls.configureIcon(groupBtn, Minecraft.getInstance().font,
+                    UiAtlas.icon(groupModeIcon(groupMode)), groupModeTooltipLines(groupMode), () -> cycleGroupMode(logPanel));
         }
     }
 
@@ -118,6 +123,7 @@ public class LogToolbar {
                               LogPanel logPanel,
                               Runnable onOpenRetention, Runnable onToggleBatch, Runnable onExecuteBatch,
                               Runnable onClearTable, Runnable onClearAll) {
+        Font font = Minecraft.getInstance().font;
         logPanel.setView(sortDescending, groupMode);
         this.onToggleBatch = onToggleBatch;
         int logToolbarY = bookLayout.rightPageY() + JournalLayout.LOG_LIST_LABEL_Y
@@ -126,74 +132,60 @@ public class LogToolbar {
         int logToolbarRightX = bookLayout.rightPageX() + bookLayout.rightPageWidth() - 8;
 
         // 排序方向按钮（最右侧）
-        this.sortDirBtn = JournalControls.iconButton(
-                logToolbarRightX - JournalLayout.LOG_SORT_ICON_SIZE,
-                logToolbarY,
-                JournalLayout.LOG_SORT_ICON_SIZE,
-                sortDirectionIcon(this.sortDescending),
-                sortDirectionTooltipLines(this.sortDescending),
-                () -> toggleSortDirection(logPanel));
+        this.sortDirBtn = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(logToolbarRightX - JournalLayout.LOG_SORT_ICON_SIZE, logToolbarY,
+                        JournalLayout.LOG_SORT_ICON_SIZE, JournalLayout.LOG_SORT_ICON_SIZE),
+                font, UiAtlas.icon(sortDirectionIcon(this.sortDescending)),
+                sortDirectionTooltipLines(this.sortDescending), () -> toggleSortDirection(logPanel));
         registerToolbarButton(screen, this.sortDirBtn);
 
         // 分组按钮
         int logGroupX = logToolbarRightX - JournalLayout.LOG_SORT_ICON_SIZE - JournalLayout.LOG_TOOLBAR_GAP
                 - JournalLayout.LOG_GROUP_ICON_SIZE;
-        this.groupBtn = JournalControls.iconButton(
-                logGroupX, logToolbarY,
-                JournalLayout.LOG_GROUP_ICON_SIZE,
-                groupModeIcon(this.groupMode),
-                groupModeTooltipLines(this.groupMode),
-                () -> cycleGroupMode(logPanel));
+        this.groupBtn = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(logGroupX, logToolbarY, JournalLayout.LOG_GROUP_ICON_SIZE, JournalLayout.LOG_GROUP_ICON_SIZE),
+                font, UiAtlas.icon(groupModeIcon(this.groupMode)),
+                groupModeTooltipLines(this.groupMode), () -> cycleGroupMode(logPanel));
         registerToolbarButton(screen, this.groupBtn);
 
         // 清空操作与右侧视图设置排成一行。
         int clearAllX = logGroupX - JournalLayout.LOG_TOOLBAR_GAP - JournalLayout.LOG_GROUP_ICON_SIZE;
-        this.clearAllBtn = JournalControls.iconButton(
-                clearAllX, logToolbarY,
-                JournalLayout.LOG_GROUP_ICON_SIZE,
-                UiAtlas.Icon.TRASH_FULL,
-                destructiveTooltipLines("screen.unsuspiciousblock.archaeology_journal.log_delete.all_tooltip"),
-                onClearAll);
+        this.clearAllBtn = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(clearAllX, logToolbarY, JournalLayout.LOG_GROUP_ICON_SIZE, JournalLayout.LOG_GROUP_ICON_SIZE),
+                font, UiAtlas.icon(UiAtlas.Icon.TRASH_FULL),
+                destructiveTooltipLines("screen.unsuspiciousblock.archaeology_journal.log_delete.all_tooltip"), onClearAll::run);
         registerToolbarButton(screen, clearAllBtn);
 
         int clearTableX = clearAllX - JournalLayout.LOG_TOOLBAR_GAP - JournalLayout.LOG_GROUP_ICON_SIZE;
-        this.clearTableBtn = JournalControls.iconButton(
-                clearTableX, logToolbarY,
-                JournalLayout.LOG_GROUP_ICON_SIZE,
-                UiAtlas.Icon.TRASH_EMPTY,
-                destructiveTooltipLines("screen.unsuspiciousblock.archaeology_journal.log_delete.table_tooltip"),
-                onClearTable);
+        this.clearTableBtn = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(clearTableX, logToolbarY, JournalLayout.LOG_GROUP_ICON_SIZE, JournalLayout.LOG_GROUP_ICON_SIZE),
+                font, UiAtlas.icon(UiAtlas.Icon.TRASH_EMPTY),
+                destructiveTooltipLines("screen.unsuspiciousblock.archaeology_journal.log_delete.table_tooltip"), onClearTable::run);
         clearTableBtn.setLayoutKey("journal/log-clear-table");
         registerToolbarButton(screen, clearTableBtn);
 
         // 保留配置、批量选择、执行三个固定槽位，批量模式切换时布局不会跳动。
         int executeBatchX = logToolbarLeftX
                 + (JournalLayout.LOG_GROUP_ICON_SIZE + JournalLayout.LOG_TOOLBAR_GAP) * 2;
-        this.executeBatchBtn = JournalControls.iconButton(
-                executeBatchX, logToolbarY,
-                JournalLayout.LOG_GROUP_ICON_SIZE,
-                UiAtlas.Icon.CHECK,
-                destructiveTooltipLines("screen.unsuspiciousblock.archaeology_journal.log_delete.execute_batch_tooltip"),
-                onExecuteBatch);
+        this.executeBatchBtn = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(executeBatchX, logToolbarY, JournalLayout.LOG_GROUP_ICON_SIZE, JournalLayout.LOG_GROUP_ICON_SIZE),
+                font, UiAtlas.icon(UiAtlas.Icon.CHECK),
+                destructiveTooltipLines("screen.unsuspiciousblock.archaeology_journal.log_delete.execute_batch_tooltip"), onExecuteBatch::run);
         registerToolbarButton(screen, this.executeBatchBtn);
 
         int batchSelectX = logToolbarLeftX + JournalLayout.LOG_GROUP_ICON_SIZE
                 + JournalLayout.LOG_TOOLBAR_GAP;
-        this.batchSelectBtn = JournalControls.iconButton(
-                batchSelectX, logToolbarY,
-                JournalLayout.LOG_GROUP_ICON_SIZE,
-                UiAtlas.Icon.SQUARE,
-                batchSelectTooltipLines(logPanel.isBatchSelectionMode()),
-                onToggleBatch);
+        this.batchSelectBtn = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(batchSelectX, logToolbarY, JournalLayout.LOG_GROUP_ICON_SIZE, JournalLayout.LOG_GROUP_ICON_SIZE),
+                font, UiAtlas.icon(UiAtlas.Icon.SQUARE),
+                batchSelectTooltipLines(logPanel.isBatchSelectionMode()), onToggleBatch::run);
         registerToolbarButton(screen, this.batchSelectBtn);
 
-        this.retentionBtn = JournalControls.iconButton(
-                logToolbarLeftX, logToolbarY,
-                JournalLayout.LOG_GROUP_ICON_SIZE,
-                UiAtlas.Icon.GEAR,
+        this.retentionBtn = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(logToolbarLeftX, logToolbarY, JournalLayout.LOG_GROUP_ICON_SIZE, JournalLayout.LOG_GROUP_ICON_SIZE),
+                font, UiAtlas.icon(UiAtlas.Icon.GEAR),
                 List.of(Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_retention.open_tooltip")
-                        .withStyle(TooltipBuilder.BODY)),
-                onOpenRetention);
+                        .withStyle(TooltipBuilder.BODY)), onOpenRetention::run);
         registerToolbarButton(screen, retentionBtn);
     }
 
@@ -249,8 +241,8 @@ public class LogToolbar {
         batchSelectBtn.setVisible(listReady && (hasEntries || batchSelectionMode));
         if (batchSelectBtn.isSelected() != batchSelectionMode) {
             batchSelectBtn.setSelected(batchSelectionMode);
-            JournalControls.configureIcon(batchSelectBtn, batchSelectionMode ? UiAtlas.Icon.GROUP : UiAtlas.Icon.SQUARE,
-                    batchSelectTooltipLines(batchSelectionMode), onToggleBatch::run);
+            UiControls.configureIcon(batchSelectBtn, Minecraft.getInstance().font,
+                    UiAtlas.icon(batchSelectionMode ? UiAtlas.Icon.GROUP : UiAtlas.Icon.SQUARE), batchSelectTooltipLines(batchSelectionMode), onToggleBatch::run);
         }
         executeBatchBtn.setVisible(showEntries && batchSelectionMode);
         executeBatchBtn.setEnabled(canEdit && selectedEntryCount > 0);

@@ -2,11 +2,11 @@ package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiListView;
 import com.meteorite.meteosuikit.api.control.UiOverlay;
 import com.meteorite.meteosuikit.api.control.UiWidgetRow;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputContext;
@@ -20,6 +20,7 @@ import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
@@ -36,7 +37,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
@@ -72,6 +72,7 @@ import java.util.function.Function;
  * 下方滚动列表按地点模式专注呈现原表与当前计入模组的可调条件。
  */
 final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInputContainer {
+    private static final UiTextScheme TEXT_COLORS = UnsuspiciousUiTheme.PARCHMENT.textScheme();
     private static final int OVERLAY_MAX_WIDTH = 316;
     private static final int LIST_ROW_HEIGHT = 16;
     private static final int ENV_ROW_HEIGHT = 16;
@@ -151,14 +152,17 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         list.setOnActivate(this::toggle);
         refreshConditionRows();
 
-        probe = button(font, ScenarioSession.text("probe.short"), UiAtlas.SYNC_PLAYER, this::syncPlayer);
-        paramsButton = button(font, ScenarioSession.text("params.short"), UiAtlas.icon(UiAtlas.Icon.PARAMS), () ->
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        probe = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, ScenarioSession.text("probe.short"), UiAtlas.SYNC_PLAYER, List.of(), this::syncPlayer);
+        paramsButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, ScenarioSession.text("params.short"), UiAtlas.icon(UiAtlas.Icon.PARAMS), List.of(), () ->
                 owner.push(new ScenarioParamsOverlay(owner, options, draft(), updated -> {
                     params = updated;
                     error = null;
                 })));
-        clear = button(font, ScenarioSession.text("scope.reset_default"),
-                UiAtlas.icon(UiAtlas.Icon.RESET), () -> {
+        clear = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, ScenarioSession.text("scope.reset_default"), UiAtlas.icon(UiAtlas.Icon.RESET), List.of(), () -> {
                     var defaults = options.defaultInput(params);
                     draftConditions.clear();
                     draftConditions.addAll(defaults.enabledConditions());
@@ -172,25 +176,26 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (showEnvironmentSelector) {
             for (Environment environment : ScenarioControlsView.environmentOrder()) {
                 Component label = ScenarioControlsView.environmentLabel(environment);
-                UiControl envButton = button(font, label, null, () -> selectDraftEnvironment(environment));
-                actions.remove(envButton);
+                UiControl envButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                        unlaid, font, label, () -> selectDraftEnvironment(environment));
                 environmentButtons.put(environment, envButton);
                 environmentRow.add(envButton, UiLinearLayout.Child.remain());
             }
             syncEnvironmentButtons();
         }
 
-        primaryButton = button(font, ScenarioSession.text("params.apply_calculate"), null, this::submitPrimary);
-        primaryButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
-        applyOnlyButton = button(font, ScenarioSession.text("params.apply_only"), null,
-                () -> submitDraft(session::applyDraft));
-        var cancelButton = button(font, Component.translatable("gui.cancel"), null, () -> {
+        primaryButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY,
+                unlaid, font, ScenarioSession.text("params.apply_calculate"), this::submitPrimary);
+        applyOnlyButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, ScenarioSession.text("params.apply_only"), () -> submitDraft(session::applyDraft));
+        var cancelButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, Component.translatable("gui.cancel"), () -> {
             session.discardDraft(baseDraft);
             discardOnClose = true;
             owner.pop();
         });
+        actions.addAll(List.of(probe, paramsButton, clear));
         for (UiControl action : List.of(primaryButton, applyOnlyButton, cancelButton)) {
-            actions.remove(action);
             confirmationRow.add(action, UiLinearLayout.Child.remain());
         }
 
@@ -239,8 +244,8 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         int textY = row.y() + (row.height() - rowFont.lineHeight) / 2;
         if (option instanceof Heading(var title)) {
             graphics.fill(row.x() + 1, row.y() + 1, row.right() - 1, row.bottom(), JournalPalette.CARD_SUBTLE_LIGHT);
-            String clipped = ScenarioLabel.clipWithEllipsis(rowFont, title.getString(), row.width() - 14);
-            graphics.drawString(rowFont, clipped, row.x() + 7, textY, UiTextScheme.PARCHMENT.title(), false);
+            String clipped = TextScroll.trimToWidth(rowFont, title.getString(), row.width() - 14, TextScroll.DEFAULT_ELLIPSIS);
+            graphics.drawString(rowFont, clipped, row.x() + 7, textY, TEXT_COLORS.title(), false);
             return;
         }
 
@@ -252,7 +257,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             boolean chosen = ScenarioControlsView.selected(group, choice, rowInput);
             title = label;
             icon = chosen ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
-            color = chosen ? UiTextScheme.PARCHMENT.positive() : UiTextScheme.PARCHMENT.body();
+            color = chosen ? TEXT_COLORS.positive() : TEXT_COLORS.body();
         } else {
             Row condition = ((Independent) option).row();
             var state = condition.state(options, rowInput, rowWorld);
@@ -273,18 +278,8 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             textX += UiAtlas.ICON_SIZE + 4;
         }
         int nameWidth = Math.max(0, row.right() - 6 - badgeReserve - textX);
-        String clipped = ScenarioLabel.clipWithEllipsis(rowFont, title.getString(), nameWidth);
+        String clipped = TextScroll.trimToWidth(rowFont, title.getString(), nameWidth, TextScroll.DEFAULT_ELLIPSIS);
         graphics.drawString(rowFont, clipped, textX, textY, color, false);
-    }
-
-    private UiControl button(Font font, Component label, @Nullable UiIcon icon, UiAction action) {
-        UiControl button = new UiControl();
-        button.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
-        button.setFocusable(true);
-        button.configure(font, label, icon, List.of(), action);
-        button.setAccessibleName(label);
-        actions.add(button);
-        return button;
     }
 
     private void refreshConditionRows() {
@@ -445,7 +440,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         ScenarioUi.renderPage(graphics, bounds);
         graphics.drawString(font, ScenarioSession.text(hasMods ? "scope.overlay_title" : "conditions.overlay_title"),
-                bounds.x() + 8, bounds.y() + 9, UiTextScheme.PARCHMENT.title(), false);
+                bounds.x() + 8, bounds.y() + 9, TEXT_COLORS.title(), false);
 
         Status status = calculation.status();
         Component statusLabel = statusLabel();
@@ -460,42 +455,40 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (showEnvironmentSelector) {
             environmentRow.render(graphics, font, pointer);
             if (envCaption != null) {
-                String caption = ScenarioLabel.clipWithEllipsis(font, envCaption.getString(), envCaptionBounds.width());
+                String caption = TextScroll.trimToWidth(font, envCaption.getString(), envCaptionBounds.width(), TextScroll.DEFAULT_ELLIPSIS);
                 graphics.drawString(font, caption, envCaptionBounds.x(), envCaptionBounds.y(),
-                        UiTextScheme.PARCHMENT.label(), false);
+                        TEXT_COLORS.label(), false);
             }
         }
         if (hasMods) {
             graphics.drawString(font, ScenarioSession.text("scope.bar_label"),
                     bounds.x() + 8, modBarTop + (MOD_CHIP_HEIGHT - font.lineHeight) / 2,
-                    UiTextScheme.PARCHMENT.label(), false);
+                    TEXT_COLORS.label(), false);
             modControls.render(graphics, font, pointer);
         }
 
         list.render(graphics, font, pointer);
         if (rows.isEmpty()) {
             JournalPalette.drawEmptyState(graphics, font, list.bounds(), new ItemStack(Items.COMPASS),
-                    emptyListMessage());
+                    emptyListMessage(), UnsuspiciousUiTheme.PARCHMENT.textScheme());
         }
         if (error != null || !probeNotes.isEmpty()) {
             Component message = error == null ? probeNotes.getFirst() : error;
-            String clipped = ScenarioLabel.clipWithEllipsis(font, message.getString(), feedbackBounds.width());
+            String clipped = TextScroll.trimToWidth(font, message.getString(), feedbackBounds.width(), TextScroll.DEFAULT_ELLIPSIS);
             graphics.drawString(font, clipped, feedbackBounds.x(), feedbackBounds.y(),
-                    error == null ? UiTextScheme.PARCHMENT.label() : UiTextScheme.PARCHMENT.negative(), false);
+                    error == null ? TEXT_COLORS.label() : TEXT_COLORS.negative(), false);
         }
         graphics.fill(bounds.x() + 8, bounds.bottom() - 35, bounds.right() - 8, bounds.bottom() - 34, JournalPalette.SEPARATOR);
         confirmationRow.render(graphics, font, pointer);
-        if (pointer.allowsTooltip() && pointer.hit() != null) {
-            UiTooltipPresenter.render(graphics, font, pointer.hit(), UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(),
-                    (int) pointer.x(), (int) pointer.y());
-        }
+        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
+                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private int statusPillColor(Status status) {
         return switch (status) {
-            case FAILED, QUERY_FAILED -> UiTextScheme.PARCHMENT.negative();
-            case CACHED -> UiTextScheme.PARCHMENT.positive();
-            default -> UiTextScheme.PARCHMENT.label();
+            case FAILED, QUERY_FAILED -> TEXT_COLORS.negative();
+            case CACHED -> TEXT_COLORS.positive();
+            default -> TEXT_COLORS.label();
         };
     }
 
@@ -513,20 +506,20 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     public @Nullable UiPointerHit hitTest(double x, double y) {
         if (statusPillBounds.contains(x, y)) {
             var hit = UiPointerHit.leaf(this, x, y).withTextTooltip(buildStatusPillTooltip(), statusPillBounds);
-            return JournalRichTooltip.attachText(hit).within(this);
+            return JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP).within(this);
         }
         if (envCaption != null && envCaptionBounds.contains(x, y)) {
             var hit = UiPointerHit.leaf(this, x, y).withTextTooltip(
                     ScenarioControlsView.environmentTooltip(options, draftEnvironment), envCaptionBounds);
-            return JournalRichTooltip.attachText(hit).within(this);
+            return JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP).within(this);
         }
         if ((error != null || !probeNotes.isEmpty()) && feedbackBounds.contains(x, y)) {
             List<Component> notes = error == null ? probeNotes : List.of(error);
             return JournalRichTooltip.attachText(
-                    UiPointerHit.leaf(this, x, y).withTextTooltip(notes, feedbackBounds));
+                    UiPointerHit.leaf(this, x, y).withTextTooltip(notes, feedbackBounds), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
         }
         if (hasMods) {
-            boolean advanced = JournalTooltipSpec.showAdvancedIds();
+            boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
             for (var entry : modButtons.entrySet()) {
                 UiControl control = entry.getValue();
                 if (!control.isEnabled() && control.bounds().contains(x, y) && modConflict(entry.getKey())) {
@@ -535,7 +528,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                     var hit = UiPointerHit.leaf(control, x, y).withTextTooltip(
                             ScenarioControlsView.modToggleTooltip(modName, !disabledMods.contains(modId), true,
                                     modSummaries.get(modId), advanced), control.bounds());
-                    return JournalRichTooltip.attachText(hit).within(this);
+                    return JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP).within(this);
                 }
             }
         }
@@ -579,7 +572,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                 break;
             }
         }
-        return JournalRichTooltip.attachText(hit).within(this);
+        return JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP).within(this);
     }
 
     @Override
@@ -706,7 +699,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     }
 
     private void syncModControls(Font font, int originX, int originY, UiFlowLayout.Wrap wrap) {
-        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
         modControls.beginUpdate();
         modButtons.clear();
         int index = 0;
@@ -716,14 +709,13 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             boolean included = !disabledMods.contains(modId);
             boolean conflict = modConflict(modId);
             UiRect chipRect = wrap.bounds(index++);
-            UiControl control = modControls.obtain(modId);
+            UiControl control = modControls.obtain(modId, UiControlRole.SECONDARY);
             control.setBounds(originX + chipRect.x(), originY + chipRect.y(), chipRect.width(), chipRect.height());
-            control.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
             control.setSelected(included && !conflict);
             control.setFocusable(true);
             UiIcon icon = conflict ? UiAtlas.icon(UiAtlas.Icon.DISABLED)
                     : included ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
-            int textColor = conflict || !included ? UiTextScheme.PARCHMENT.hint() : UiTextScheme.PARCHMENT.title();
+            int textColor = conflict || !included ? TEXT_COLORS.hint() : TEXT_COLORS.title();
             List<Component> tooltip = ScenarioControlsView.modToggleTooltip(
                     modName, included, conflict, modSummaries.get(modId), advanced);
             control.configure(font, modName, textColor, icon, tooltip, () -> toggleMod(modId));

@@ -1,20 +1,19 @@
 package com.meteorite.unsuspiciousblock.client.ui.theme;
 
+import com.meteorite.meteosuikit.api.control.UiProgressBar;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * 羊皮纸书页 GUI 的结构色板与共用进度条绘制工具。
+ * 羊皮纸书页的结构色、进度条样式与图集绘制。
  *
- * <p>文本语义色统一使用 {@link UiTextScheme#PARCHMENT} 与 {@link JournalTextColors}；
+ * <p>文字颜色由羊皮纸主题和 {@link JournalTextColors} 提供。
  * 本类收拢边框、卡片底纹、分隔线、进度条与遮罩等非文本结构色（全部采用显式 8 位 ARGB），
  * 确保各页观感一致，同时避免漏写 Alpha 通道导致 {@code GuiGraphics.fill} 透明失效。</p>
  */
@@ -43,7 +42,11 @@ public final class JournalPalette {
     public static final int PROGRESS_TRACK = 0xFFD8C0A0;
     public static final int PROGRESS_FILL_ACTIVE = 0xFFC89B48;
     public static final int PROGRESS_FILL_DONE = 0xFF98B964;
-    public static final int PROGRESS_TEXT = UiTextScheme.PARCHMENT.title();
+    public static final int PROGRESS_TEXT = UnsuspiciousUiTheme.PARCHMENT.textScheme().title();
+    private static final int PROGRESS_HIGHLIGHT = 0xFFD6B376;
+    /** 目录、介绍和日志详情共用羊皮纸色系。 */
+    public static final UiProgressBar.Style PROGRESS_STYLE = new UiProgressBar.Style(
+            PROGRESS_TRACK, PROGRESS_FILL_ACTIVE, PROGRESS_BORDER, PROGRESS_HIGHLIGHT);
 
     // —— 卡片内流式标签、状态微胶囊与附注底纹（不透明预烘焙，适配亮象牙羊皮纸卡） ——
     public static final int CHIP_BG = 0xFFEFE3C8;
@@ -84,60 +87,11 @@ public final class JournalPalette {
     }
 
     /**
-     * 绘制与 {@code radius=3} 圆角胶囊九宫格严丝合缝的 1px 圆角外描边（用于筛选胶囊选中态，避免直角套圆角）。
-     */
-    public static void drawRoundedOutline(GuiGraphics graphics, UiRect rect, int color) {
-        if (rect.width() < 6 || rect.height() < 6) {
-            return;
-        }
-        int x = rect.x();
-        int y = rect.y();
-        int r = rect.right();
-        int b = rect.bottom();
-        graphics.fill(x + 2, y, r - 2, y + 1, color);
-        graphics.fill(x + 2, b - 1, r - 2, b, color);
-        graphics.fill(x, y + 2, x + 1, b - 2, color);
-        graphics.fill(r - 1, y + 2, r, b - 2, color);
-        graphics.fill(x + 1, y + 1, x + 2, y + 2, color);
-        graphics.fill(r - 2, y + 1, r - 1, y + 2, color);
-        graphics.fill(x + 1, b - 2, x + 2, b - 1, color);
-        graphics.fill(r - 2, b - 2, r - 1, b - 1, color);
-    }
-
-    /**
-     * 绘制 1px 切角圆润像素风标签芯片或状态微胶囊（跳过四角像素，视觉柔和且边缘利落）。
-     */
-    public static void drawTagChip(GuiGraphics graphics, UiRect rect, int fill, int border) {
-        if (rect.width() < 4 || rect.height() < 4) {
-            return;
-        }
-        int x = rect.x();
-        int y = rect.y();
-        int r = rect.right();
-        int b = rect.bottom();
-        graphics.fill(x + 1, y + 1, r - 1, b - 1, fill);
-        graphics.fill(x + 1, y, r - 1, y + 1, border);
-        graphics.fill(x + 1, b - 1, r - 1, b, border);
-        graphics.fill(x, y + 1, x + 1, b - 1, border);
-        graphics.fill(r - 1, y + 1, r, b - 1, border);
-    }
-
-    /**
-     * 在 {@code radius=3} 圆角卡片内侧绘制左侧状态竖带，上下自动避开圆角避免穿出外框。
-     */
-    public static void drawCardAccentStripe(GuiGraphics graphics, UiRect cardRect, int stripeWidth, int color) {
-        if (stripeWidth <= 0 || cardRect.height() <= 6) {
-            return;
-        }
-        graphics.fill(cardRect.x() + 1, cardRect.y() + 3,
-                cardRect.x() + 1 + stripeWidth, cardRect.bottom() - 3, color);
-    }
-
-    /**
-     * 绘制居中空状态占位卡片（带装饰物品插槽与自动换行说明文本）。
+     * 绘制带物品插槽的居中空状态，说明文字按区域宽度换行。
+     * @param colors 当前表面的语义色，用于保持说明文字的对比度
      */
     public static void drawEmptyState(GuiGraphics graphics, Font font, UiRect area,
-                                      ItemStack icon, Component message) {
+                                      ItemStack icon, Component message, UiTextScheme colors) {
         if (area.width() < 24 || area.height() < 24) {
             return;
         }
@@ -162,48 +116,8 @@ public final class JournalPalette {
         for (var line : lines) {
             int lineWidth = font.width(line);
             int lineX = area.x() + (area.width() - lineWidth) / 2;
-            graphics.drawString(font, line, lineX, startY, UiTextScheme.PARCHMENT.label(), false);
+            graphics.drawString(font, line, lineX, startY, colors.label(), false);
             startY += font.lineHeight + 2;
         }
-    }
-
-    /**
-     * 绘制统一羊皮纸风格进度条（内凹槽 + 渐变高光填充 + 居中文本）。
-     *
-     * @param graphics 绘制上下文
-     * @param font     字体
-     * @param x        左上角 X
-     * @param y        左上角 Y
-     * @param width    总宽度
-     * @param height   总高度
-     * @param current  当前进度值
-     * @param total    总进度值
-     * @param label    条内显示文案
-     * @param hovered  指针是否悬停于进度条文本区（用于超宽走马灯）
-     * @param ticks    悬停走马灯计时
-     */
-    public static void drawProgressBar(GuiGraphics graphics, Font font, int x, int y, int width, int height,
-                                       int current, int total, Component label, boolean hovered, int ticks) {
-        graphics.fill(x, y, x + width, y + height, PROGRESS_BORDER);
-        graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, PROGRESS_TRACK);
-        // 凹槽内顶阴影与左侧阴影
-        graphics.fill(x + 1, y + 1, x + width - 1, y + 2, 0x30000000);
-        graphics.fill(x + 1, y + 1, x + 2, y + height - 1, 0x20000000);
-
-        int innerWidth = Math.max(0, width - 2);
-        if (total > 0 && innerWidth > 0) {
-            int clamped = Mth.clamp(current, 0, total);
-            int filled = Mth.clamp(Math.round(innerWidth * (clamped / (float) total)), 0, innerWidth);
-            if (filled > 0) {
-                int fillColor = clamped >= total ? PROGRESS_FILL_DONE : PROGRESS_FILL_ACTIVE;
-                graphics.fill(x + 1, y + 1, x + 1 + filled, y + height - 1, fillColor);
-                // 填充条上沿亮光与下沿微阴影，营造微立体质感
-                graphics.fill(x + 1, y + 1, x + 1 + filled, y + 2, 0x40FFFFFF);
-                graphics.fill(x + 1, y + height - 2, x + 1 + filled, y + height - 1, 0x30000000);
-            }
-        }
-        int textY = y + (height - font.lineHeight + 1) / 2;
-        EllipsisText.draw(graphics, font, label.getString(), x + 3, textY, Math.max(0, width - 6),
-                PROGRESS_TEXT, hovered, ticks, true);
     }
 }

@@ -1,18 +1,13 @@
 package com.meteorite.unsuspiciousblock.client.ui.theme;
 
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
-
 import com.meteorite.meteosuikit.api.render.UiIcon;
+import com.meteorite.meteosuikit.api.render.UiIconSheet;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
-import com.meteorite.meteosuikit.api.style.UiControlPainter;
-import com.meteorite.meteosuikit.api.style.UiControlSkin;
-import com.meteorite.meteosuikit.api.style.UiControlStyle;
 import com.meteorite.meteosuikit.api.style.UiSkinImages;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import net.minecraft.resources.ResourceLocation;
 
-import java.util.EnumMap;
 import java.util.Map;
 
 /**
@@ -146,7 +141,10 @@ public final class UiAtlas {
         }
     }
 
-    private static final Map<Icon, UiIcon> ICONS = buildIconMap();
+    private static final int ICON_COLUMNS = 12;
+    private static final int ICON_ROWS = 5;
+    private static final Map<Icon, UiIcon> ICONS = new UiIconSheet(TEXTURE, ICON_SIZE, ICON_SIZE, ICON_COLUMNS, ICON_ROWS)
+            .registry(Icon.class, Icon::row, Icon::column, 0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
     private static final UiIcon[] STATUS_BADGES = {
             sprite(128, 0, 12, 12),
             sprite(140, 0, 12, 12),
@@ -387,61 +385,19 @@ public final class UiAtlas {
 
     private static final UiSkinImages.Image QUIET_NORMAL = nineSliceImage(104, 76);
 
-    private static final UiControlStyle READOUT_STYLE = new UiControlStyle(
-            0, 0, 0, 0, 0,
-            UiControlStyle.PARCHMENT.focusOutline(),
-            UiControlStyle.PARCHMENT.scrollbarTrack(),
-            UiControlStyle.PARCHMENT.scrollbarThumb());
-
-    private static final UiControlSkin BASE_BODY_SKIN = new UiControlSkin(
-            UiControlStyle.PARCHMENT,
-            UiControlPainter.FILL,
-            UiTextScheme.PARCHMENT.body(),
-            UiTextScheme.PARCHMENT.hint());
-
-    private static final UiControlSkin BASE_TITLE_SKIN = new UiControlSkin(
-            UiControlStyle.PARCHMENT,
-            UiControlPainter.FILL,
-            UiTextScheme.PARCHMENT.title(),
-            UiTextScheme.PARCHMENT.hint());
-
-    /**
-     * 常规羊皮纸按钮 9-slice 皮肤（用于工具栏、目录、返回及一般浮层按钮）。
-     */
-    public static final UiControlSkin PARCHMENT_BUTTON_SKIN = new UiSkinImages(
+    static final UiSkinImages PARCHMENT_BUTTON_IMAGES = new UiSkinImages(
             PARCHMENT_NORMAL, PARCHMENT_HOVER, PARCHMENT_PRESSED,
-            PARCHMENT_SELECTED, PARCHMENT_DISABLED, PARCHMENT_HOVER
-    ).control(BASE_BODY_SKIN);
+            PARCHMENT_SELECTED, PARCHMENT_DISABLED, PARCHMENT_HOVER);
 
-    /**
-     * 铜金强调按钮 9-slice 皮肤（用于开始模拟、保存并计算等主路径操作）。
-     */
-    public static final UiControlSkin ACCENT_BUTTON_SKIN = new UiSkinImages(
+    static final UiSkinImages ACCENT_BUTTON_IMAGES = new UiSkinImages(
             ACCENT_NORMAL, ACCENT_HOVER, ACCENT_PRESSED,
-            ACCENT_HOVER, ACCENT_DISABLED, ACCENT_HOVER
-    ).control(BASE_TITLE_SKIN);
+            ACCENT_HOVER, ACCENT_DISABLED, ACCENT_HOVER);
 
-    /**
-     * 轻量内嵌按钮 9-slice 皮肤（用于页内下拉标题与复制坐标按钮）。
-     */
-    public static final UiControlSkin QUIET_BUTTON_SKIN = new UiSkinImages(
+    static final UiSkinImages QUIET_BUTTON_IMAGES = new UiSkinImages(
             QUIET_NORMAL, PARCHMENT_HOVER, PARCHMENT_PRESSED,
-            PARCHMENT_SELECTED, PARCHMENT_DISABLED, PARCHMENT_HOVER
-    ).control(BASE_BODY_SKIN);
+            PARCHMENT_SELECTED, PARCHMENT_DISABLED, PARCHMENT_HOVER);
 
-    /**
-     * 禁用态羊皮纸按钮 9-slice 皮肤。
-     */
-    public static final UiControlSkin PARCHMENT_DISABLED_SKIN = new UiSkinImages(
-            PARCHMENT_DISABLED
-    ).control(BASE_BODY_SKIN);
-
-    /**
-     * 透明只读标签皮肤（用于场景页只读数值与小节标题）。
-     */
-    public static final UiControlSkin READOUT_SKIN = new UiControlSkin(
-            READOUT_STYLE, UiControlPainter.FILL,
-            UiTextScheme.PARCHMENT.body(), UiTextScheme.PARCHMENT.hint());
+    static final UiSkinImages PARCHMENT_DISABLED_IMAGES = new UiSkinImages(PARCHMENT_DISABLED);
 
     private static final UiIcon[] PAGE_PREV_ARROWS = {
             sprite(0, 52, 23, 13),
@@ -494,14 +450,6 @@ public final class UiAtlas {
      */
     public static UiIcon sideTabPlate(SideTabKind kind, boolean highlighted) {
         return SIDE_TAB_PLATES[kind.ordinal()][highlighted ? 1 : 0];
-    }
-
-    private static Map<Icon, UiIcon> buildIconMap() {
-        EnumMap<Icon, UiIcon> map = new EnumMap<>(Icon.class);
-        for (Icon icon : Icon.values()) {
-            map.put(icon, sprite(icon.column * ICON_SIZE, icon.row * ICON_SIZE, ICON_SIZE, ICON_SIZE));
-        }
-        return Map.copyOf(map);
     }
 
     private static UiIcon sprite(int u, int v, int width, int height) {

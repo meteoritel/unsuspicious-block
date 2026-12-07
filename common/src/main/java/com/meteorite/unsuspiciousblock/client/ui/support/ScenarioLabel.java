@@ -1,13 +1,12 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec.Chip;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec.Chip;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -24,7 +23,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.Font;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
@@ -53,13 +52,6 @@ public final class ScenarioLabel {
     private static final long DAWN_TICKS = 6_000;
 
     private ScenarioLabel() {
-    }
-
-    /**
-     * 按像素宽度裁剪纯文本，超宽时在末尾追加省略号，避免半字腰斩。
-     */
-    public static String clipWithEllipsis(Font font, String text, int maxWidth) {
-        return EllipsisText.fit(font, text, maxWidth);
     }
 
     /**
@@ -122,35 +114,38 @@ public final class ScenarioLabel {
     }
 
     /** 按地点、天气、时段、前提与模组范围列出此场景的生效选择。 */
-    public static JournalTooltipSpec selectionTooltipSpec(SimulationOptions options, SimulationInput input) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
+    public static UiRichTooltipSpec selectionTooltipSpec(SimulationOptions options, SimulationInput input) {
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
         if (input.environment() == Environment.NATURAL) {
             Component place = naturalLocationLabel(options, true);
             Component name = ScenarioControlsView.environmentLabel(Environment.NATURAL);
-            spec.iconLine(UiAtlas.TT_LOCATION, place == null ? name : joined(List.of(name, place)), TooltipBuilder.BODY);
+            Component location = place == null ? name : joined(List.of(name, place));
+            spec.iconLine(UiAtlas.TT_LOCATION, location.copy().withStyle(TooltipBuilder.BODY), 0, false);
         }
         for (var group : ScenarioControlsView.groups(options)) {
             var option = selectedOption(group, input);
             if (option == null) continue;
             spec.line(ScenarioSession.text("groups.selection", groupTitle(group),
-                    groupOptionLabel(group, option).copy().withStyle(TooltipBuilder.POSITIVE)), TooltipBuilder.LABEL);
+                    groupOptionLabel(group, option).copy().withStyle(TooltipBuilder.POSITIVE)).copy().withStyle(TooltipBuilder.LABEL));
         }
         for (ConditionOption option : options.conditions()) {
             if (option.inverted() || !option.active(input.disabledMods())) continue;
             if (Boolean.TRUE.equals(option.outcome(input.enabledConditions(), input.environment()))
                     || ScenarioControlsView.isModified(option, input)) {
-                spec.iconLine(iconForOption(option), activeConditionLabel(option, input), TooltipBuilder.BODY);
+                spec.iconLine(iconForOption(option),
+                        activeConditionLabel(option, input).copy().withStyle(TooltipBuilder.BODY), 0, false);
             }
         }
         if (!options.controls().mods().isEmpty()) {
             spec.divider();
             if (input.disabledMods().isEmpty()) {
-                spec.iconLine(UiAtlas.TT_MOD, ScenarioSession.text("scope.all_included_value"), TooltipBuilder.POSITIVE);
+                spec.iconLine(UiAtlas.TT_MOD,
+                        ScenarioSession.text("scope.all_included_value").copy().withStyle(TooltipBuilder.POSITIVE), 0, false);
             } else {
                 options.controls().mods().forEach((modId, modName) -> {
                     if (input.disabledMods().contains(modId)) {
-                        spec.iconLine(UiAtlas.TT_MOD, joined(List.of(modName, ScenarioSession.text("scope.state_excluded"))),
-                                TooltipBuilder.LABEL);
+                        Component excluded = joined(List.of(modName, ScenarioSession.text("scope.state_excluded")));
+                        spec.iconLine(UiAtlas.TT_MOD, excluded.copy().withStyle(TooltipBuilder.LABEL), 0, false);
                     }
                 });
             }
@@ -169,12 +164,14 @@ public final class ScenarioLabel {
         }
         if (!gear.isEmpty() || !params.toolEnchantments().isEmpty()) {
             spec.divider();
-            if (!gear.isEmpty()) spec.statStrip(gear);
-            params.toolEnchantments().forEach((id, level) -> spec.iconLine(UiAtlas.TT_ENCHANT,
-                    ScenarioSession.text("params.enchant_level", ScenarioParamsOverlay.enchantmentName(id), level),
-                    TooltipBuilder.ACCENT));
+            if (!gear.isEmpty()) spec.statStrip(gear, 0);
+            params.toolEnchantments().forEach((id, level) -> {
+                Component enchantment = ScenarioSession.text("params.enchant_level",
+                        ScenarioParamsOverlay.enchantmentName(id), level);
+                spec.iconLine(UiAtlas.TT_ENCHANT, enchantment.copy().withStyle(TooltipBuilder.ACCENT), 0, false);
+            });
         }
-        spec.line(ScenarioSession.text("conditions.tooltip_open"), TooltipBuilder.HINT);
+        spec.line(ScenarioSession.text("conditions.tooltip_open").copy().withStyle(TooltipBuilder.HINT));
         return spec.build();
     }
 
@@ -288,22 +285,22 @@ public final class ScenarioLabel {
 
     private static List<Component> conditionTooltipLines(ConditionPresentation condition, boolean inverted,
                                                          @Nullable Boolean outcome, boolean explicit) {
-        JournalTooltipSpec.Builder spec = JournalTooltipSpec.builder();
+        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
         Component baseShort = plainShortLabel(condition);
         Component shortLabel = inverted
                 ? Component.translatable(CONDITION_PREFIX + "op.not").append(baseShort)
                 : baseShort;
         var titleStyle = Boolean.TRUE.equals(outcome) ? TooltipBuilder.POSITIVE
                 : explicit && Boolean.FALSE.equals(outcome) ? TooltipBuilder.NEGATIVE : TooltipBuilder.BODY;
-        spec.line(shortLabel, titleStyle);
+        spec.line(shortLabel.copy().withStyle(titleStyle));
         if (explicit) {
             var stateStyle = outcome == null ? TooltipBuilder.LABEL
                     : outcome ? TooltipBuilder.POSITIVE : TooltipBuilder.NEGATIVE;
             spec.line(ScenarioSession.text("scope.current_state",
-                    ScenarioControlsView.state(outcome).copy().withStyle(stateStyle)), TooltipBuilder.LABEL);
+                    ScenarioControlsView.state(outcome).copy().withStyle(stateStyle)).copy().withStyle(TooltipBuilder.LABEL));
         }
         if (inverted) {
-            spec.line(ScenarioSession.text("conditions.inverted_hint"), TooltipBuilder.LABEL);
+            spec.line(ScenarioSession.text("conditions.inverted_hint").copy().withStyle(TooltipBuilder.LABEL));
         }
 
         String titleText = baseShort.getString();
@@ -324,18 +321,18 @@ public final class ScenarioLabel {
             }
         }
 
-        if (JournalTooltipSpec.showAdvancedIds()) {
-            spec.line(Component.literal(condition.conditionType().toString()), TooltipBuilder.HINT);
+        if (Minecraft.getInstance().options.advancedItemTooltips) {
+            spec.line(Component.literal(condition.conditionType().toString()).copy().withStyle(TooltipBuilder.HINT));
         }
 
         if (!explicit) {
-            spec.line(ScenarioSession.text(Boolean.TRUE.equals(outcome) ? "conditions.click_uncheck" : "conditions.click_check"),
-                    TooltipBuilder.HINT);
+            String clickHint = Boolean.TRUE.equals(outcome) ? "conditions.click_uncheck" : "conditions.click_check";
+            spec.line(ScenarioSession.text(clickHint).copy().withStyle(TooltipBuilder.HINT));
         }
         return spec.build().lines();
     }
 
-    private static void appendWrapped(JournalTooltipSpec.Builder spec, Component text,
+    private static void appendWrapped(UiRichTooltipSpec.Builder spec, Component text,
                                       @Nullable ChatFormatting style) {
         Component styled = style == null ? text : text.copy().withStyle(style);
         for (Component line : ClientTooltipBridge.splitLines(styled, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH)) {
@@ -350,7 +347,7 @@ public final class ScenarioLabel {
     }
 
     public static Component symbol(String value) {
-        return Component.literal(value).withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.accent()));
+        return Component.literal(value).withStyle(style -> style.withColor(UnsuspiciousUiTheme.PARCHMENT.textScheme().accent()));
     }
 
     public static Component expression(ConditionPresentation condition) {
@@ -399,18 +396,18 @@ public final class ScenarioLabel {
 
     private static MutableComponent operator(String key) {
         return Component.translatable(CONDITION_PREFIX + key)
-                .withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.accent()));
+                .withStyle(style -> style.withColor(UnsuspiciousUiTheme.PARCHMENT.textScheme().accent()));
     }
 
     public static Component conditionText(ConditionPresentation condition) {
-        var label = displayDescription(condition).copy().withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.body()));
+        var label = displayDescription(condition).copy().withStyle(style -> style.withColor(UnsuspiciousUiTheme.PARCHMENT.textScheme().body()));
         if (label.getContents() instanceof TranslatableContents contents) {
             Object[] values = contents.getArgs().clone();
             for (int index = 0; index < values.length; index++) {
                 Component value = values[index] instanceof Component component ? component.copy()
                         : Component.literal(String.valueOf(values[index]));
                 value = compactListArgument(value);
-                values[index] = value.copy().withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.positive()));
+                values[index] = value.copy().withStyle(style -> style.withColor(UnsuspiciousUiTheme.PARCHMENT.textScheme().positive()));
             }
             String shortKey = contents.getKey().startsWith(CONDITION_PREFIX)
                     ? "screen.unsuspiciousblock.archaeology_journal.simulation.short."

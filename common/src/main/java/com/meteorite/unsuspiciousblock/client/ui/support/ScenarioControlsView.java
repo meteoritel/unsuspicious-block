@@ -5,6 +5,7 @@ import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
@@ -41,6 +42,7 @@ import java.util.Set;
 
 /** 浮层、顶栏与场景文档共用的来源分组、稳定排序、图标状态、模组影响聚合与操作提示。 */
 public final class ScenarioControlsView {
+    private static final UiTextScheme TEXT_COLORS = UnsuspiciousUiTheme.PARCHMENT.textScheme();
     private static final String CONDITION_PREFIX = "screen.unsuspiciousblock.archaeology_journal.condition.";
     private static final String DIMENSION_KEY = CONDITION_PREFIX + "location_check_dimension";
     private static final String BIOMES_KEY = CONDITION_PREFIX + "location_check_biomes";
@@ -159,20 +161,20 @@ public final class ScenarioControlsView {
 
         /** 羊皮纸浅底下的主名称文字色。 */
         public int nameColor(ConditionState current) {
-            if (!current.active() || current.conflict() && !current.showOutcome()) return UiTextScheme.PARCHMENT.hint();
-            if (condition == null) return UiTextScheme.PARCHMENT.title();
+            if (!current.active() || current.conflict() && !current.showOutcome()) return TEXT_COLORS.hint();
+            if (condition == null) return TEXT_COLORS.title();
             Boolean value = current.outcome();
             if (Boolean.TRUE.equals(value)) return JournalTextColors.COMPLETED;
             if (current.showOutcome() && Boolean.FALSE.equals(value)) return JournalTextColors.SEVERE;
-            return UiTextScheme.PARCHMENT.body();
+            return TEXT_COLORS.body();
         }
 
         /** 羊皮纸浅底下的右侧状态短词语义色。 */
         public int statusColor(ConditionState current) {
-            if (!current.active()) return UiTextScheme.PARCHMENT.hint();
+            if (!current.active()) return TEXT_COLORS.hint();
             if (condition == null) return JournalTextColors.COMPLETED;
             Boolean value = current.outcome();
-            if (value == null) return UiTextScheme.PARCHMENT.label();
+            if (value == null) return TEXT_COLORS.label();
             return value ? JournalTextColors.COMPLETED : JournalTextColors.SEVERE;
         }
 
@@ -184,7 +186,7 @@ public final class ScenarioControlsView {
             int nameColor = nameColor(current);
             MutableComponent result = title.copy().withStyle(style -> style.withColor(nameColor));
             if (current.threeState() && Boolean.FALSE.equals(current.outcome())) {
-                result.append(Component.literal(" · ").withStyle(style -> style.withColor(UiTextScheme.PARCHMENT.hint())))
+                result.append(Component.literal(" · ").withStyle(style -> style.withColor(TEXT_COLORS.hint())))
                         .append(ScenarioControlsView.state(false).copy().withStyle(style -> style.withColor(statusColor(current))));
             }
             return result;

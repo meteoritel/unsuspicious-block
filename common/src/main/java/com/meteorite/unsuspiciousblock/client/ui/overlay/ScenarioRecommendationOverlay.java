@@ -15,7 +15,6 @@ import com.meteorite.meteosuikit.api.layout.UiNode;
 import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextMeasurer;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
@@ -25,7 +24,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
@@ -147,7 +145,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         var snapshot = session.snapshot(table);
         String kind = target.kind() == SimulationAssistTarget.Kind.CHILD_TABLE ? "table" : "item";
         String value = target.value();
-        boolean advanced = JournalTooltipSpec.showAdvancedIds();
+        boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
         if (target.kind() == SimulationAssistTarget.Kind.BRANCH && snapshot != null) {
             var branch = snapshot.descriptor().branches().stream().filter(b -> b.reference().equals(target.value())).findFirst().orElse(null);
             if (branch != null) {
@@ -188,7 +186,7 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
             content.addAll(notes);
         }
         document.setContent(content.stream()
-                .<UiNode>map(line -> new UiNode.Row(line, UiTextScheme.PARCHMENT.body()))
+                .<UiNode>map(line -> new UiNode.Row(line, UnsuspiciousUiTheme.PARCHMENT.textScheme().body()))
                 .toList());
     }
 
@@ -201,16 +199,15 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         int secondaryWidth = Math.max(0, (width - gap * 2) / 4);
         if (ready) {
             int primaryWidth = Math.max(0, width - (secondaryWidth + gap) * 2);
-            UiControl apply = button(font, "apply", text("recommend.apply_calculate"), x, y, primaryWidth,
+            placeButton(font, "apply", UiControlRole.PRIMARY, text("recommend.apply_calculate"), x, y, primaryWidth,
                     () -> submit(session::applyRecommendationAndSimulate));
-            apply.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
-            button(font, "save", text("params.apply_only"), x + primaryWidth + gap, y, secondaryWidth,
+            placeButton(font, "save", UiControlRole.SECONDARY, text("params.apply_only"), x + primaryWidth + gap, y, secondaryWidth,
                     () -> submit(session::applyRecommendation));
         } else {
             int retryWidth = Math.max(0, width - secondaryWidth - gap);
-            button(font, "retry", text("recommend.retry"), x, y, retryWidth, this::retry).setEnabled(canRequest);
+            placeButton(font, "retry", UiControlRole.SECONDARY, text("recommend.retry"), x, y, retryWidth, this::retry).setEnabled(canRequest);
         }
-        button(font, "cancel", Component.translatable("gui.cancel"), x + width - secondaryWidth, y, secondaryWidth,
+        placeButton(font, "cancel", UiControlRole.SECONDARY, Component.translatable("gui.cancel"), x + width - secondaryWidth, y, secondaryWidth,
                 owner::pop);
         controls.endUpdate();
     }
@@ -234,12 +231,11 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         }
     }
 
-    private UiControl button(Font font, String key, Component label, int x, int y, int width, UiAction action) {
-        UiControl control = controls.obtain(key);
+    private UiControl placeButton(Font font, String key, UiControlRole role, Component label,
+                                  int x, int y, int width, UiAction action) {
+        UiControl control = controls.obtain(key, role);
         control.setBounds(x, y, width, 16);
         control.configure(font, label, null, List.of(), action);
-        control.setFocusable(true);
-        control.setAccessibleName(label);
         return control;
     }
 
@@ -310,17 +306,17 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
 
     private void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         ScenarioUi.renderPage(graphics, bounds);
-        graphics.drawString(font, text("recommend.title"), bounds.x() + 8, bounds.y() + 8, UiTextScheme.PARCHMENT.title(), false);
+        graphics.drawString(font, text("recommend.title"), bounds.x() + 8, bounds.y() + 8, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
         document.render(graphics, font, pointer);
         controls.render(graphics, font, pointer);
-        if (pointer.allowsTooltip() && pointer.hit() != null) UiTooltipPresenter.render(graphics, font, pointer.hit(),
-                UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(), (int) pointer.x(), (int) pointer.y());
+        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
+                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     @Override
     public @Nullable UiPointerHit hitTest(double x, double y) {
         var hit = UiInputContainer.super.hitTest(x, y);
-        return hit == null ? null : JournalRichTooltip.attachText(hit);
+        return hit == null ? null : JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     @Override

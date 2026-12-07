@@ -1,10 +1,16 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-
 import com.meteorite.meteosuikit.api.control.UiControl;
-import com.meteorite.meteosuikit.api.input.*;
+import com.meteorite.meteosuikit.api.control.UiPaginationState;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
+import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiFocusTarget;
+import com.meteorite.meteosuikit.api.input.UiInputContainer;
+import com.meteorite.meteosuikit.api.input.UiInputRouter;
+import com.meteorite.meteosuikit.api.input.UiInputScope;
+import com.meteorite.meteosuikit.api.input.UiInputTarget;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
@@ -12,12 +18,15 @@ import com.meteorite.unsuspiciousblock.client.ui.journal.JournalReadingState.Pag
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioRecommendationOverlay;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -27,7 +36,12 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -78,7 +92,7 @@ public final class RightPageContainer implements UiInputContainer {
     private JournalBookBackground.BookLayout layout;
     private final ScenarioDetailPanel scenarioDetailPanel;
     private final ItemGridPanel gridPanel;
-    private final PageIndicator pageIndicator;
+    private final UiPaginationState indicatorPagination = new UiPaginationState(() -> activePanel().pageCount());
     private final List<UiControl> pageControls;
     private final DetailOverlayPanel detailPanel;
     private final LogPanel logPanel;
@@ -122,7 +136,6 @@ public final class RightPageContainer implements UiInputContainer {
                     if (currentTableId != null) ScenarioRecommendationOverlay.push(
                             overlays, currentTableId, target);
                 });
-        this.pageIndicator = new PageIndicator(layout);
         int pageCenterX = layout.rightPageX() + layout.rightPageWidth() / 2;
         int pageButtonY = layout.rightPageY() + JournalLayout.GRID_PAGE_INDICATOR_Y;
         this.pageControls = List.of(
@@ -190,6 +203,13 @@ public final class RightPageContainer implements UiInputContainer {
         return cachedBookmarkWidth;
     }
 
+    /** 资源重载后丢弃依赖当前字体或语言的文本度量。 */
+    public void invalidateResources() {
+        gridPanel.invalidateResources();
+        detailPanel.invalidateResources();
+        logPanel.invalidateResources();
+    }
+
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
         gridPanel.applyLayout(layout);
@@ -198,7 +218,6 @@ public final class RightPageContainer implements UiInputContainer {
         logDetailPanel.applyLayout(layout);
         scenarioPanel.applyLayout(layout);
         scenarioDetailPanel.applyLayout(layout);
-        pageIndicator.setCenterX(layout.rightPageX() + layout.rightPageWidth() / 2);
         syncBookmarkBounds();
         syncPageChrome();
     }
@@ -336,7 +355,10 @@ public final class RightPageContainer implements UiInputContainer {
         panel.render(guiGraphics, font, pointer);
         // 指示器的可见性与位置由当前页描述决定。
         if (isActivePageReady() && (activePage().alwaysIndicator() || panel.pageCount() > 1)) {
-            this.pageIndicator.render(guiGraphics, font);
+            indicatorPagination.setPage(panel.getPage());
+            int y = layout.rightPageY() + activePage().indicatorOffset();
+            UiRect bounds = new UiRect(layout.rightPageX(), y, layout.rightPageWidth(), font.lineHeight);
+            PageIndicator.render(guiGraphics, font, bounds, indicatorPagination, UnsuspiciousUiTheme.PARCHMENT.textScheme());
         }
     }
 
@@ -495,9 +517,7 @@ public final class RightPageContainer implements UiInputContainer {
     private void syncPageChrome() {
         syncActiveMember();
         int indicatorY = layout.rightPageY() + activePage().indicatorOffset();
-        this.pageIndicator.setTextY(indicatorY);
         PagePanel panel = activePanel();
-        this.pageIndicator.setPage(panel.getPage(), panel.pageCount());
         int buttonY = indicatorY + (Minecraft.getInstance().font.lineHeight - JournalLayout.PAGE_BUTTON_HEIGHT) / 2;
         int centerX = layout.rightPageX() + layout.rightPageWidth() / 2;
         pageControls.get(0).setBounds(centerX - JournalLayout.PAGE_BUTTON_CENTER_GAP

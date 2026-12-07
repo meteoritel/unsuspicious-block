@@ -1,13 +1,12 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
@@ -25,6 +24,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssis
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -168,9 +168,9 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
     int textColor(boolean secondary) {
         return switch (truth) {
             case FALSE -> JournalTextColors.SEVERE;
-            case TRUE -> !secondary || negated ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.label();
-            case UNKNOWN -> secondary ? UiTextScheme.PARCHMENT.label() : JournalTextColors.PROB_PROBABILISTIC;
-            case null -> UiTextScheme.PARCHMENT.label();
+            case TRUE -> !secondary || negated ? JournalTextColors.COMPLETED : UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
+            case UNKNOWN -> secondary ? UnsuspiciousUiTheme.PARCHMENT.textScheme().label() : JournalTextColors.PROB_PROBABILISTIC;
+            case null -> UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
         };
     }
 
@@ -195,7 +195,7 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
                     : Component.translatable("key.mouse.right").append(" · ")
                             .append(ScenarioSession.text("scope.reset_default")).withStyle(TooltipBuilder.HINT));
         }
-        if (JournalTooltipSpec.showAdvancedIds()) {
+        if (Minecraft.getInstance().options.advancedItemTooltips) {
             lines.add(Component.literal(detail.conditionType().toString()).withStyle(TooltipBuilder.HINT));
         }
         return lines;

@@ -10,14 +10,14 @@ import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
@@ -94,7 +94,8 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
         for (var row : hit.rows()) {
             if (row.owner() == choices) {
                 var choice = choices.items().get(row.index());
-                return JournalRichTooltip.attach(hit, JournalTooltipSpec.of(describe(choice.ref().address(), choice.probability())));
+                return JournalRichTooltip.attach(hit, describe(choice.ref().address(), choice.probability()),
+                        UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
             }
         }
         return hit;
@@ -103,13 +104,11 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
     private void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         ScenarioUi.renderPage(graphics, bounds);
         var title = text("invocation.choose_path", tableName);
-        graphics.drawString(font, font.plainSubstrByWidth(title.getString(), WIDTH - INSET * 2),
-                bounds.x() + INSET, bounds.y() + INSET, UiTextScheme.PARCHMENT.title(), false);
+        graphics.drawString(font, TextScroll.trimToWidth(font, title.getString(), WIDTH - INSET * 2, TextScroll.DEFAULT_ELLIPSIS),
+                bounds.x() + INSET, bounds.y() + INSET, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
         choices.render(graphics, font, pointer);
-        if (pointer.allowsTooltip() && pointer.hit() != null) {
-            UiTooltipPresenter.render(graphics, font, pointer.hit(), UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(),
-                    (int) pointer.x(), (int) pointer.y());
-        }
+        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
+                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private void renderChoice(GuiGraphics graphics, Font font, Choice choice, int index, UiRect row,
@@ -118,12 +117,12 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
         Component label = text("invocation.call", index + 1, mode(address));
         if (choice.probability() != null) label = text("invocation.with_probability", label,
                 JournalProbability.card(choice.probability()));
-        int color = selected ? JournalTextColors.SELECTED : UiTextScheme.PARCHMENT.body();
+        int color = selected ? JournalTextColors.SELECTED : UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
         int width = row.width() - INSET;
-        graphics.drawString(font, font.plainSubstrByWidth(label.getString(), width),
+        graphics.drawString(font, TextScroll.trimToWidth(font, label.getString(), width, TextScroll.DEFAULT_ELLIPSIS),
                 row.x() + INSET / 2, row.y() + 3, color, false);
-        graphics.drawString(font, font.plainSubstrByWidth(route(address).getString(), width),
-                row.x() + INSET / 2, row.y() + 15, UiTextScheme.PARCHMENT.hint(), false);
+        graphics.drawString(font, TextScroll.trimToWidth(font, route(address).getString(), width, TextScroll.DEFAULT_ELLIPSIS),
+                row.x() + INSET / 2, row.y() + 15, UnsuspiciousUiTheme.PARCHMENT.textScheme().hint(), false);
     }
 
     private static Component mode(LootInvocationAddress address) {
@@ -133,18 +132,18 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
         return text("invocation.mode." + address.mode().name().toLowerCase(Locale.ROOT));
     }
 
-    private static List<Component> describe(LootInvocationAddress address, @Nullable Probability probability) {
-        var result = JournalTooltipSpec.builder();
-        result.line(mode(address), TooltipBuilder.TITLE);
+    private static UiRichTooltipSpec describe(LootInvocationAddress address, @Nullable Probability probability) {
+        var result = UiRichTooltipSpec.builder();
+        result.line(mode(address).copy().withStyle(TooltipBuilder.TITLE));
         var scope = address.kind() == LootInvocationAddress.Kind.PREVIEW ? "preview" : "child";
-        result.line(text("invocation.scope." + scope), TooltipBuilder.LABEL);
-        result.line(route(address), TooltipBuilder.BODY);
+        result.line(text("invocation.scope." + scope).copy().withStyle(TooltipBuilder.LABEL));
+        result.line(route(address).copy().withStyle(TooltipBuilder.BODY));
         for (var edge : address.path()) {
             result.line(text("invocation.position", ClientLootTableLanguageStore.displayName(edge.source()),
-                    edge.position()), TooltipBuilder.HINT);
+                    edge.position()).copy().withStyle(TooltipBuilder.HINT));
         }
         if (probability != null) JournalProbability.appendSummary(result, JournalProbability.Scope.CHILD, probability);
-        return result.build().lines();
+        return result.build();
     }
 
     private static Component route(LootInvocationAddress address) {

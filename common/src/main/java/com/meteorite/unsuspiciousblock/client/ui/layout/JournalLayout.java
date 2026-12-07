@@ -1,8 +1,8 @@
 package com.meteorite.unsuspiciousblock.client.ui.layout;
 
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 
 /** 考古笔记 GUI 所有布局参数集中定义，便于手动调整测试 */
 public final class JournalLayout {
@@ -87,13 +87,13 @@ public final class JournalLayout {
 
     // 日志条目文字配色（统一引自语义色表与书页专属色）
     public static final int LOG_ENTRY_TIME_COLOR = JournalTextColors.NAME;
-    public static final int LOG_ENTRY_DIM_POS_COLOR = UiTextScheme.PARCHMENT.label();
+    public static final int LOG_ENTRY_DIM_POS_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
     public static final int LOG_ENTRY_NOTE_BADGE_BG_HOVER = JournalPalette.NOTE_BADGE_HOVER_BG;
 
     // 日志分组头
     public static final int LOG_GROUP_HEADER_HEIGHT = 14;   // 组头行高度
     public static final int LOG_GROUP_ICON_SIZE = LOG_TOOLBAR_ICON_SIZE; // 分组按钮图标尺寸
-    public static final int LOG_GROUP_HEADER_COLOR = UiTextScheme.PARCHMENT.body();
+    public static final int LOG_GROUP_HEADER_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
     public static final int LOG_GROUP_HEADER_BG = JournalPalette.CARD_SUBTLE_LIGHT;
     public static final int LOG_GROUP_HEADER_BORDER = JournalPalette.BORDER_SOFT;
 
@@ -117,9 +117,9 @@ public final class JournalLayout {
     public static final int LOG_DETAIL_META_ROWS = 6;             // 元信息行数（创建时间/更新时间/结构/群系/维度/坐标）
 
     // 文字配色：区分信息权重
-    public static final int LOG_DETAIL_LABEL_COLOR = UiTextScheme.PARCHMENT.label();
-    public static final int LOG_DETAIL_VALUE_COLOR = UiTextScheme.PARCHMENT.body();
-    public static final int LOG_DETAIL_UNKNOWN_COLOR = UiTextScheme.PARCHMENT.hint();
+    public static final int LOG_DETAIL_LABEL_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
+    public static final int LOG_DETAIL_VALUE_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
+    public static final int LOG_DETAIL_UNKNOWN_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().hint();
 
     // 战利品角标颜色
     public static final int LOG_DETAIL_LOOT_BADGE_FULL_COLOR = JournalPalette.LOOT_BADGE_FULL;

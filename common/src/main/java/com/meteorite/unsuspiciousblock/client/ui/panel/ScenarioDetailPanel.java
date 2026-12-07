@@ -1,16 +1,21 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiDocumentView;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.input.*;
+import com.meteorite.meteosuikit.api.input.UiAction;
+import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiInputContainer;
+import com.meteorite.meteosuikit.api.input.UiInputTarget;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiDocumentTarget;
 import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.layout.UiNode;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextMeasurer;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
@@ -20,8 +25,11 @@ import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
-import com.meteorite.unsuspiciousblock.client.ui.theme.*;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
+import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
@@ -38,7 +46,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -51,16 +63,14 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
     private final JournalOverlays overlays;
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
-    private final UiControl expandButton = new UiControl();
-    private final UiControl summary = new UiControl();
-    private final UiControl luck = new UiControl();
-    private final UiControl enchantments = new UiControl();
-    private final UiControl probeButton = new UiControl();
-    private final UiControl paramsButton = new UiControl();
-    private final UiControl calculateButton = new UiControl();
-    private final List<UiControl> controls = List.of(
-            expandButton, summary, luck, enchantments,
-            probeButton, paramsButton, calculateButton);
+    private final UiControl expandButton;
+    private final UiControl summary;
+    private final UiControl luck;
+    private final UiControl enchantments;
+    private final UiControl probeButton;
+    private final UiControl paramsButton;
+    private final UiControl calculateButton;
+    private final List<UiControl> controls;
     private final Map<String, Integer> conditionPositions = new LinkedHashMap<>();
 
     private BookLayout layout;
@@ -88,10 +98,27 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     public ScenarioDetailPanel(BookLayout layout, JournalOverlays overlays) {
         this.layout = layout;
         this.overlays = overlays;
+        Font font = Minecraft.getInstance().font;
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        expandButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, UiAtlas.icon(UiAtlas.Icon.EXPAND), List.of(), null);
+        summary = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL,
+                unlaid, font, null, List.of(), null);
+        luck = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL,
+                unlaid, font, Component.empty(), null);
+        enchantments = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL,
+                unlaid, font, Component.empty(), null);
+        summary.setFocusable(false);
+        luck.setFocusable(false);
+        enchantments.setFocusable(false);
+        probeButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, UiAtlas.SYNC_PLAYER, List.of(), null);
+        paramsButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, UiAtlas.icon(UiAtlas.Icon.PARAMS), List.of(), null);
+        calculateButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY,
+                unlaid, font, Component.empty(), null);
+        controls = List.of(expandButton, summary, luck, enchantments, probeButton, paramsButton, calculateButton);
         children.addAll(controls);
-        for (UiControl control : List.of(expandButton, probeButton, paramsButton, calculateButton)) {
-            control.setFocusable(true);
-        }
     }
 
     public void setTargetNavigation(BiConsumer<String, String> locate,
@@ -231,7 +258,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         UiDocumentView conditionView = ensureConditionView(font);
         ScenarioTableSnapshot snapshot = session.snapshot(table);
         Language nextLanguage = Language.getInstance();
-        boolean showAdvanced = JournalTooltipSpec.showAdvancedIds();
+        boolean showAdvanced = Minecraft.getInstance().options.advancedItemTooltips;
         if (!documentDirty && renderedSnapshot == snapshot && language == nextLanguage && advancedTooltips == showAdvanced) {
             return;
         }
@@ -326,10 +353,10 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
     private void configureUnavailable(Font font, UiDocumentView conditionView) {
         conditionTree = List.of(new UiNode.Row(ScenarioSession.text("unavailable"),
-                UiTextScheme.PARCHMENT.label()));
+                UnsuspiciousUiTheme.PARCHMENT.textScheme().label()));
         conditionView.setContent(conditionTree);
         for (UiControl control : controls) {
-            control.configure(font, Component.empty(), UiTextScheme.PARCHMENT.body(), null, List.of(), null);
+            control.configure(font, Component.empty(), UnsuspiciousUiTheme.PARCHMENT.textScheme().body(), null, List.of(), null);
             control.setVisible(false);
         }
     }
@@ -343,7 +370,6 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         var params = choice.params();
         for (UiControl control : controls) {
             control.setVisible(true);
-            control.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
         }
 
         conditionTree = ScenarioPageBuilder.buildConditions(snapshot, options,
@@ -374,9 +400,8 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                     toolName.copy().withStyle(TooltipBuilder.BODY),
                     ScenarioSession.text("params.readonly_hint").copy().withStyle(TooltipBuilder.HINT)
             );
-            summary.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL);
-            summary.configure(font, Component.empty(), JournalTextColors.NAME,
-                    toolIcon, summaryTooltip, openParams);
+            UiControls.configureIcon(summary, font, toolIcon, summaryTooltip, openParams);
+            summary.setTextColor(JournalTextColors.NAME);
             summary.setAccessibleName(toolName);
         }
 
@@ -406,7 +431,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 ScenarioSession.text("probe.button").copy().withStyle(TooltipBuilder.TITLE),
                 ScenarioSession.text("probe.hint").copy().withStyle(TooltipBuilder.LABEL)
         );
-        probeButton.configure(font, Component.empty(), UiAtlas.SYNC_PLAYER,
+        UiControls.configureIcon(probeButton, font, UiAtlas.SYNC_PLAYER,
                 probeTooltip,
                 () -> JournalClientConnection.scenario().requestPlayerProbe(currentTable));
         probeButton.setAccessibleName(ScenarioSession.text("probe.button"));
@@ -416,7 +441,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 ScenarioSession.text("params.title").copy().withStyle(TooltipBuilder.TITLE),
                 ScenarioSession.text("params.tooltip_open").copy().withStyle(TooltipBuilder.LABEL)
         );
-        paramsButton.configure(font, Component.empty(), UiAtlas.icon(UiAtlas.Icon.PARAMS),
+        UiControls.configureIcon(paramsButton, font, UiAtlas.icon(UiAtlas.Icon.PARAMS),
                 paramsTooltip, openParams);
         paramsButton.setAccessibleName(ScenarioSession.text("params.title"));
 
@@ -426,7 +451,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 ScenarioSession.text("frame.expand").copy().withStyle(TooltipBuilder.TITLE),
                 ScenarioSession.text("frame.expand_hint").copy().withStyle(TooltipBuilder.LABEL)
         );
-        expandButton.configure(font, Component.empty(), UiAtlas.icon(UiAtlas.Icon.EXPAND),
+        UiControls.configureIcon(expandButton, font, UiAtlas.icon(UiAtlas.Icon.EXPAND),
                 expandTooltip,
                 () -> ScenarioExpandedOverlay.openScenario(
                         overlays, currentTable, structure.displayName(),
@@ -448,7 +473,6 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         if (canCalculate) tooltip.add(ScenarioSession.text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
         UiAction action = cached ? () -> viewDrops.run()
                 : () -> JournalClientConnection.scenario().request(snapshot.structure().id(), true);
-        calculateButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY);
         calculateButton.configure(font, ScenarioSession.text(label), UiAtlas.statusBadge(status),
                 List.copyOf(tooltip), action);
         calculateButton.setEnabled(cached || canCalculate);
@@ -460,7 +484,6 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         int iconReserve = icon == null ? 0 : icon.width() + 4;
         Component label = font.width(full) <= control.bounds().width() - 4 - iconReserve
                 ? full : Component.literal(value);
-        control.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.LABEL);
         control.configure(font, label, icon, tooltip, action);
     }
 

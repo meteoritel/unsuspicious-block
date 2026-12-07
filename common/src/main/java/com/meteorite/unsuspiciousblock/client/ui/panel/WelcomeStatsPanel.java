@@ -9,13 +9,13 @@ import com.meteorite.meteosuikit.api.layout.UiGridMetrics;
 import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
 import com.meteorite.meteosuikit.api.render.UiIcon;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogSummary.Preview;
@@ -41,10 +41,10 @@ import java.util.function.Predicate;
  */
 public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiLayoutSource {
     // 与语义色表同值，直接引用以消除重复字面量（值未变）
-    private static final int TITLE_COLOR = UiTextScheme.PARCHMENT.title();
+    private static final int TITLE_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().title();
     // 次要标签：原字面量 0x8A7358 在书页底色 #E8DCBC 上只有 3.29:1，改引语义色表的 LABEL（5.03:1）。
-    private static final int LABEL_COLOR = UiTextScheme.PARCHMENT.label();
-    private static final int VALUE_COLOR = UiTextScheme.PARCHMENT.body();
+    private static final int LABEL_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
+    private static final int VALUE_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
     private static final int SEPARATOR_COLOR = JournalPalette.SEPARATOR;
     private static final int COLUMN_GAP = 8;
     private static final int ITEM_SIZE = 16;
@@ -131,7 +131,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
                 "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record");
         graphics.drawString(font, recentLabel.getString(), contentX, recent.y(), LABEL_COLOR, false);
         int recordValY = recent.y() + font.lineHeight + 2;
-        String valText = EllipsisText.fit(font, this.latestRecordText.getString(), contentWidth);
+        String valText = TextScroll.trimToWidth(font, this.latestRecordText.getString(), contentWidth, TextScroll.DEFAULT_ELLIPSIS);
         graphics.drawString(font, valText, contentX, recordValY, VALUE_COLOR, false);
 
         int discoveryY = discoveryY(font);
@@ -142,7 +142,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         int hiddenCount = Math.max(0, this.latestItems.size() - visibleCount);
         UiRect overflow = hiddenCount > 0 ? overflowBounds(font, hiddenCount, discoveryY) : null;
         int labelMaxWidth = overflow == null ? contentWidth : Math.max(0, overflow.x() - contentX - 4);
-        graphics.drawString(font, EllipsisText.fit(font, discoveryLabel.getString(), labelMaxWidth),
+        graphics.drawString(font, TextScroll.trimToWidth(font, discoveryLabel.getString(), labelMaxWidth, TextScroll.DEFAULT_ELLIPSIS),
                 contentX, discoveryY, LABEL_COLOR, false);
         if (overflow != null) {
             boolean overflowHovered = canNavigate && pagePointer.contains(overflow);
@@ -151,7 +151,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
                         JournalPalette.CARD_SUBTLE_HOVER);
             }
             graphics.drawString(font, moreItemsText(hiddenCount), overflow.x() + 2, discoveryY,
-                    overflowHovered ? UiTextScheme.PARCHMENT.title() : LABEL_COLOR, false);
+                    overflowHovered ? UnsuspiciousUiTheme.PARCHMENT.textScheme().title() : LABEL_COLOR, false);
         }
         int itemsY = discoveryY + 14;
         if (this.latestItems.isEmpty()) {
@@ -274,7 +274,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
                     lines.add(Component.translatable(
                             "screen.unsuspiciousblock.archaeology_journal.welcome.open_record").withStyle(TooltipBuilder.HINT));
                 }
-                return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, overflow));
+                return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, overflow), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
             }
         }
         UiRect recent = recentBounds(font);
@@ -285,7 +285,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         List<Component> lines = canNavigate() ? List.of(title, Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.welcome.open_record").withStyle(TooltipBuilder.HINT))
                 : List.of(title);
-        return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, recent));
+        return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, recent), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     @Override
@@ -371,15 +371,15 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         Component label = Component.translatable(labelKey);
         int valueWidth = font.width(value);
         int labelWidth = Math.max(0, width - valueWidth - 4);
-        String labelText = EllipsisText.fit(font, label.getString(), labelWidth);
+        String labelText = TextScroll.trimToWidth(font, label.getString(), labelWidth, TextScroll.DEFAULT_ELLIPSIS);
         graphics.drawString(font, labelText, x + 1, y, LABEL_COLOR, false);
-        graphics.drawString(font, value, x + width - valueWidth - 1, y, UiTextScheme.PARCHMENT.title(), false);
+        graphics.drawString(font, value, x + width - valueWidth - 1, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
     }
 
 
     private static void drawCenteredTrimmed(GuiGraphics graphics, Font font, Component text,
                                             int x, int y, int width, int color) {
-        String rendered = EllipsisText.fit(font, text.getString(), width);
+        String rendered = TextScroll.trimToWidth(font, text.getString(), width, TextScroll.DEFAULT_ELLIPSIS);
         graphics.drawString(font, rendered, x + (width - font.width(rendered)) / 2, y, color, false);
     }
 }

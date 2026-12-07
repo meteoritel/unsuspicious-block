@@ -1,7 +1,9 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 
 import com.meteorite.meteosuikit.api.layout.UiFormLayout;
@@ -28,7 +30,6 @@ import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.control.UiWidget;
 import com.meteorite.meteosuikit.api.style.UiThemeContext;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
@@ -83,6 +84,20 @@ public final class LootTableManagementScreen extends UiThemedScreen {
             return content;
         }
 
+        /** 让数据行的表 ID 随指针命中结果进入统一的提示管线。 */
+        @Override
+        public @Nullable UiPointerHit hitTest(double x, double y) {
+            UiPointerHit hit = UiInputContainer.super.hitTest(x, y);
+            if (hit == null) return null;
+            for (UiPointerHit.Row row : hit.rows()) {
+                if (row.owner() == list && row.key() instanceof TreeRow treeRow && treeRow.entry() != null) {
+                    Component id = Component.literal(treeRow.entry().tableId().toString());
+                    return hit.withTextTooltip(List.of(id), row.bounds());
+                }
+            }
+            return hit;
+        }
+
         @Override
         public boolean mousePressed(UiInputContext context) {
             for (UiPointerHit.Row hit : context.hit().rows()) {
@@ -104,7 +119,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
     private final UiListView<TreeRow> list;
     private final UiTextInput searchBox;
     private final LootTableNameEditor names;
-    private final UiControl filterButton = new UiControl();
+    private final UiControl filterButton;
     private final UiWidgetRow searchRow = new UiWidgetRow(4, UiWidgetRow.Alignment.START);
     private UiControl backButton;
     private UiControl applyButton;
@@ -149,11 +164,11 @@ public final class LootTableManagementScreen extends UiThemedScreen {
             }
             int available = Math.max(0, rect.right() - x);
             int labelY = row.entry() == null ? rect.y() + 6 : rect.y() + 1;
-            graphics.drawString(rowFont, EllipsisText.fit(rowFont, row.label(), available),
-                    x, labelY, UiTextScheme.PARCHMENT.body(), false);
+            graphics.drawString(rowFont, TextScroll.trimToWidth(rowFont, row.label(), available, TextScroll.DEFAULT_ELLIPSIS),
+                    x, labelY, theme().get().textScheme().body(), false);
             if (row.entry() != null) {
-                graphics.drawString(rowFont, EllipsisText.fit(rowFont, row.entry().tableId().toString(), available),
-                        x, labelY + rowFont.lineHeight, UiTextScheme.PARCHMENT.hint(), false);
+                graphics.drawString(rowFont, TextScroll.trimToWidth(rowFont, row.entry().tableId().toString(), available, TextScroll.DEFAULT_ELLIPSIS),
+                        x, labelY + rowFont.lineHeight, theme().get().textScheme().hint(), false);
             }
         });
         list.setRowHeight(ROW_HEIGHT);
@@ -170,14 +185,14 @@ public final class LootTableManagementScreen extends UiThemedScreen {
             if (row.expandable()) toggleExpanded(row);
         });
         details = new UiFormBody(theme(), TextMeasurer.of(font));
-        filterButton.setTheme(theme(), UiControlRole.SECONDARY);
-        filterButton.setFocusable(true);
+        filterButton = UiControls.button(theme(), UiControlRole.SECONDARY, new UiRect(0, 0, 0, 0),
+                font, filter.label(), this::chooseFilter);
         searchRow.add(searchBox, UiLinearLayout.Child.remain());
         searchRow.add(filterButton, UiLinearLayout.Child.fixed(72));
         content.addAll(List.of(searchRow, list, details, controls));
         scope.setEscape(this::onClose);
         scope.focus().setListener((previous, current) -> details.reveal(current));
-        modals.setOnScopeChanged(this::refreshUiState);
+        installModalStack(modals);
     }
 
     @Override
@@ -202,18 +217,16 @@ public final class LootTableManagementScreen extends UiThemedScreen {
             requested = true;
             LootTableManagementClientState.requestSnapshot();
         }
-        names.configure();
         names.reopenDraft();
         refreshSnapshot();
         syncControls();
     }
 
     private void configureControls() {
-        filterButton.configure(font, filter.label(), null, List.of(), this::chooseFilter);
         editRules = detailControls.obtain("rules");
         editRules.configure(font, Component.translatable(PREFIX + "world_rules"), null, List.of(),
                 () -> Minecraft.getInstance().setScreen(new LootTrackingConfigScreen(this)));
-        applyButton = detailControls.obtain("tracking");
+        applyButton = detailControls.obtain("tracking", UiControlRole.PRIMARY);
         editNames = detailControls.obtain("names");
         clearOverride = detailControls.obtain("clear-override");
         clearOverride.configure(font, Component.translatable(PREFIX + "clear_override"), null, List.of(),
@@ -238,7 +251,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
         UiListView<Filter> filters = new UiListView<>(theme(),
                 (graphics, font, item, index, bounds, selected, hovered, focused) ->
                         graphics.drawString(font, item.label(), bounds.x(), bounds.y() + 5,
-                                UiTextScheme.PARCHMENT.body(), false));
+                                theme().get().textScheme().body(), false));
         filters.setItems(List.of(Filter.values())).setSelectedIndex(filter.ordinal());
         modals.push(UiModal.create(theme(), font).title(Component.translatable(PREFIX + "filter.title"))
                 .contentWidget(filters, 92)
@@ -253,19 +266,13 @@ public final class LootTableManagementScreen extends UiThemedScreen {
 
     @Override
     protected UiInputScope inputScope() {
-        return modals.isEmpty() ? scope : modals.top().inputScope();
+        return scope;
     }
 
     @Override
     protected void prepareUi() {
         refreshSnapshot();
         syncControls();
-        modals.prepareUi();
-    }
-
-    @Override
-    protected void advanceUiFrame() {
-        modals.tick();
     }
 
     @Override
@@ -288,7 +295,6 @@ public final class LootTableManagementScreen extends UiThemedScreen {
         importButton.setBounds(detailsX, backY, actionWidth, 20);
         backButton.setBounds(detailsX + actionWidth + 5, backY, actionWidth, 20);
         syncListGeometry();
-        modals.setBounds(0, 0, width, height);
     }
 
     @Override
@@ -303,7 +309,7 @@ public final class LootTableManagementScreen extends UiThemedScreen {
         applyButton.configure(font, Component.translatable(PREFIX
                 + (isRootCandidate ? "exclude_root" : "include_root")), null, List.of(),
                 () -> submitTracking(isRootCandidate ? TableEdit.EXCLUDE : TableEdit.INCLUDE));
-        applyButton.setTheme(theme(), isRootCandidate ? UiControlRole.SECONDARY : UiControlRole.PRIMARY);
+        detailControls.obtain("tracking", isRootCandidate ? UiControlRole.SECONDARY : UiControlRole.PRIMARY);
         clearOverride.setEnabled(canEditTable && entry.hasExactOverride());
         editRules.setEnabled(pendingTrackingRequest == null);
         editRules.setVisible(!namesOpen);
@@ -371,17 +377,13 @@ public final class LootTableManagementScreen extends UiThemedScreen {
         int detailsX = left + INNER_MARGIN + listWidth() + COLUMN_GAP;
         JournalPalette.drawStatPill(graphics, detailsX - 3, top + 27, detailsWidth() + 6, pHeight - 64, false);
 
-        graphics.drawCenteredString(font, title, width / 2, top + 8, UiTextScheme.PARCHMENT.title());
+        graphics.drawCenteredString(font, title, width / 2, top + 8, theme().get().textScheme().title());
         UiPointer pointer = scope.pointer(x, y).resolve(content);
         list.render(graphics, font, pointer);
         searchRow.render(graphics, font, pointer);
         details.render(graphics, font, pointer);
         controls.render(graphics, font, pointer);
-        if (pointer.allowsTooltip() && pointer.hit() != null) {
-            int index = pointer.hit().rowIndex(list);
-            var entry = index < 0 ? null : visibleRows.get(index).entry();
-            if (entry != null) graphics.renderTooltip(font, Component.literal(entry.tableId().toString()), x, y);
-        }
+        UiTooltipPresenter.renderActive(graphics, font, scope, x, y, theme().get());
         modals.render(graphics, font, UiPointer.at(x, y));
     }
 
@@ -424,32 +426,32 @@ public final class LootTableManagementScreen extends UiThemedScreen {
 
         private void refresh() {
             List<DetailLine> next = new ArrayList<>();
-            next.add(new DetailLine(Component.translatable(PREFIX + "details"), UiTextScheme.PARCHMENT.title()));
+            next.add(new DetailLine(Component.translatable(PREFIX + "details"), theme().get().textScheme().title()));
             var selected = selectedEntry();
             if (selected != null) {
-                next.add(new DetailLine(Component.literal(displayName(selected.tableId())), UiTextScheme.PARCHMENT.title()));
-                next.add(new DetailLine(Component.literal(selected.tableId().toString()), UiTextScheme.PARCHMENT.label()));
+                next.add(new DetailLine(Component.literal(displayName(selected.tableId())), theme().get().textScheme().title()));
+                next.add(new DetailLine(Component.literal(selected.tableId().toString()), theme().get().textScheme().label()));
                 String match = selected.match().name().toLowerCase(Locale.ROOT);
-                next.add(new DetailLine(Component.translatable(PREFIX + "match." + match), UiTextScheme.PARCHMENT.label()));
+                next.add(new DetailLine(Component.translatable(PREFIX + "match." + match), theme().get().textScheme().label()));
                 String catalog = selected.isCatalogRoot() ? "root" : selected.isCollected() ? "child"
                         : selected.foldedHosts().isEmpty() ? "absent" : "folded";
                 next.add(new DetailLine(Component.translatable(PREFIX + "catalog." + catalog),
-                        selected.isCollected() ? UiTextScheme.PARCHMENT.positive() : UiTextScheme.PARCHMENT.hint()));
+                        selected.isCollected() ? theme().get().textScheme().positive() : theme().get().textScheme().hint()));
                 selected.parents().forEach(id -> next.add(new DetailLine(
-                        Component.translatable(PREFIX + "parent", displayName(id)), UiTextScheme.PARCHMENT.label())));
+                        Component.translatable(PREFIX + "parent", displayName(id)), theme().get().textScheme().label())));
                 selected.foldedHosts().forEach(id -> next.add(new DetailLine(
-                        Component.translatable(PREFIX + "folded_host", displayName(id)), UiTextScheme.PARCHMENT.label())));
+                        Component.translatable(PREFIX + "folded_host", displayName(id)), theme().get().textScheme().label())));
                 if (!selected.selectors().isEmpty()) {
                     next.add(new DetailLine(Component.literal(String.join(", ", selected.selectors())),
-                            UiTextScheme.PARCHMENT.hint()));
+                            theme().get().textScheme().hint()));
                 }
             }
             if (namesOpen) next.addAll(names.summary());
             var config = LootTableManagementClientState.configuration();
             if (config != null && config.application() != Application.APPLIED) {
-                next.add(new DetailLine(LootTrackingConfigScreen.applicationMessage(config), UiTextScheme.PARCHMENT.accent()));
+                next.add(new DetailLine(LootTrackingConfigScreen.applicationMessage(config), theme().get().textScheme().accent()));
             }
-            if (trackingStatus != null) next.add(new DetailLine(trackingStatus, UiTextScheme.PARCHMENT.accent()));
+            if (trackingStatus != null) next.add(new DetailLine(trackingStatus, theme().get().textScheme().accent()));
             if (next.equals(content)) return;
             content = List.copyOf(next);
             details.invalidateLayout();

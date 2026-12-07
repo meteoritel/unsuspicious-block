@@ -1,23 +1,29 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 
-import com.meteorite.meteosuikit.api.layout.UiFormLayout;
-import com.meteorite.meteosuikit.api.text.TextMeasurer;
-
-import com.meteorite.meteosuikit.api.input.UiAction;
-
-import com.meteorite.meteosuikit.api.control.*;
+import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.control.UiFormBody;
+import com.meteorite.meteosuikit.api.control.UiTextInput;
+import com.meteorite.meteosuikit.api.control.UiThemedScreen;
+import com.meteorite.meteosuikit.api.control.UiWidget;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.input.*;
+import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiInputScope;
+import com.meteorite.meteosuikit.api.input.UiInputTarget;
+import com.meteorite.meteosuikit.api.input.UiPointer;
+import com.meteorite.meteosuikit.api.layout.UiFormLayout;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiThemeContext;
+import com.meteorite.meteosuikit.api.text.TextMeasurer;
+import com.meteorite.unsuspiciousblock.client.network.ClientNetwork;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogRetentionPayload;
-import com.meteorite.unsuspiciousblock.client.network.ClientNetwork;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -25,8 +31,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.UUID;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload;
 
 /**
  * 日志保留与一次性清理设置；数值草稿在明确提交时按对应业务范围校验。
@@ -41,9 +45,9 @@ public final class JournalLogRetentionScreen extends UiThemedScreen {
     private final UiFormBody body;
     private final UiTextInput retention;
     private final UiTextInput recent;
-    private final UiControl apply = new UiControl();
-    private final UiControl prune = new UiControl();
-    private final UiControl done = new UiControl();
+    private final UiControl apply;
+    private final UiControl prune;
+    private final UiControl done;
     private @Nullable Component validationMessage;
 
     public JournalLogRetentionScreen(Screen parent, ResourceLocation tableId, int initialRetentionLimit, int currentEntryCount) {
@@ -55,7 +59,17 @@ public final class JournalLogRetentionScreen extends UiThemedScreen {
         Component recentLabel = Component.translatable(PREFIX + "keep_recent_label");
         retention = numericField(limitLabel, limit);
         recent = numericField(recentLabel, Math.clamp(currentEntryCount, 0, limit));
-        body = new UiFormBody(theme(), TextMeasurer.of(Minecraft.getInstance().font));
+        Font uiFont = Minecraft.getInstance().font;
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        apply = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid,
+                uiFont, Component.translatable(PREFIX + "apply_limit"),
+                () -> submit(UpdateJournalLogRetentionPayload.Action.SET_LIMIT, retention, 1));
+        prune = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid,
+                uiFont, Component.translatable(PREFIX + "prune_now"),
+                () -> submit(UpdateJournalLogRetentionPayload.Action.PRUNE_KEEP_RECENT, recent, 0));
+        done = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid,
+                uiFont, Component.translatable("gui.done"), this::onClose);
+        body = new UiFormBody(theme(), TextMeasurer.of(uiFont));
         body.add(limitLabel, retention, 20);
         body.add(Component.empty(), apply, 20);
         body.add(recentLabel, recent, 20);
@@ -67,7 +81,7 @@ public final class JournalLogRetentionScreen extends UiThemedScreen {
         scope.focus().setListener((previous, current) -> body.reveal(current));
     }
 
-    private static final class ProtectionNotice implements UiWidget, UiFormLayout.Control {
+    private final class ProtectionNotice implements UiWidget, UiFormLayout.Control {
         private final Component message = Component.translatable(PREFIX + "note_protection");
         private UiRect bounds = new UiRect(0, 0, 0, 0);
         private List<Component> lines = List.of();
@@ -98,7 +112,7 @@ public final class JournalLogRetentionScreen extends UiThemedScreen {
         public void render(GuiGraphics graphics, Font font, UiPointer pointer) {
             int y = bounds.y();
             for (Component line : lines) {
-                graphics.drawString(font, line, bounds.x(), y, UiTextScheme.DARK.accent(), false);
+                graphics.drawString(font, line, bounds.x(), y, theme().get().textScheme().accent(), false);
                 y += font.lineHeight + 2;
             }
         }
@@ -108,21 +122,6 @@ public final class JournalLogRetentionScreen extends UiThemedScreen {
         return new UiTextInput(theme(), Minecraft.getInstance().font, label)
                 .setMaxLength(10).setFilter(text -> text.chars().allMatch(c -> c >= '0' && c <= '9'))
                 .setValue(Integer.toString(value)).setOnCancel(this::onClose);
-    }
-
-    @Override
-    protected void init() {
-        configure(apply, Component.translatable(PREFIX + "apply_limit"),
-                () -> submit(UpdateJournalLogRetentionPayload.Action.SET_LIMIT, retention, 1));
-        configure(prune, Component.translatable(PREFIX + "prune_now"),
-                () -> submit(UpdateJournalLogRetentionPayload.Action.PRUNE_KEEP_RECENT, recent, 0));
-        configure(done, Component.translatable("gui.done"), this::onClose);
-    }
-
-    private void configure(UiControl control, Component label, UiAction action) {
-        control.setTheme(theme(), UiControlRole.SECONDARY);
-        control.setFocusable(true);
-        control.configure(font, label, null, List.of(), action);
     }
 
     @Override
@@ -188,14 +187,14 @@ public final class JournalLogRetentionScreen extends UiThemedScreen {
 
     @Override
     protected void renderThemedUi(GuiGraphics graphics, int x, int y, float delta) {
-        graphics.drawCenteredString(font, title, width / 2, 18, UiTextScheme.DARK.title());
+        graphics.drawCenteredString(font, title, width / 2, 18, theme().get().textScheme().title());
         graphics.drawCenteredString(font, Component.translatable(PREFIX + "table", tableId.toString()),
-                width / 2, 33, UiTextScheme.DARK.label());
+                width / 2, 33, theme().get().textScheme().label());
         var pointer = scope.pointer(x, y).resolve(content);
         body.render(graphics, font, pointer);
         done.render(graphics, font, pointer);
         if (validationMessage != null) graphics.drawCenteredString(font, validationMessage,
-                width / 2, height - 13, UiTextScheme.DARK.negative());
+                width / 2, height - 13, theme().get().textScheme().negative());
     }
 
     @Override

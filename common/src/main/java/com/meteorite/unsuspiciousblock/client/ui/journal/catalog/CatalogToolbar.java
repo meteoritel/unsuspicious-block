@@ -1,16 +1,19 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
+import com.meteorite.meteosuikit.api.geometry.UiRect;
+import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
 import com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen;
 import com.meteorite.unsuspiciousblock.client.ui.support.CatalogSorter;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
@@ -197,8 +200,8 @@ public class CatalogToolbar {
     public void cycleSortOrder() {
         this.currentSortOrder = this.currentSortOrder.next();
         if (this.sortButton != null) {
-            JournalControls.configureIcon(sortButton, sortOrderIcon(currentSortOrder),
-                    sortOrderTooltipLines(currentSortOrder), this::cycleSortOrder);
+            UiControls.configureIcon(sortButton, Minecraft.getInstance().font,
+                    UiAtlas.icon(sortOrderIcon(currentSortOrder)), sortOrderTooltipLines(currentSortOrder), this::cycleSortOrder);
         }
         this.onContentChanged.run();
     }
@@ -209,8 +212,8 @@ public class CatalogToolbar {
     public void toggleSortDirection() {
         this.sortDescending = !this.sortDescending;
         if (this.sortOrderButton != null) {
-            JournalControls.configureIcon(sortOrderButton, sortDirectionIcon(sortDescending),
-                    sortDirectionTooltipLines(sortDescending), this::toggleSortDirection);
+            UiControls.configureIcon(sortOrderButton, Minecraft.getInstance().font,
+                    UiAtlas.icon(sortDirectionIcon(sortDescending)), sortDirectionTooltipLines(sortDescending), this::toggleSortDirection);
         }
         this.onContentChanged.run();
     }
@@ -221,8 +224,8 @@ public class CatalogToolbar {
     public void toggleHideLocked() {
         this.hideLocked = !this.hideLocked;
         if (this.hideLockedButton != null) {
-            JournalControls.configureIcon(hideLockedButton, hideLockedIcon(hideLocked),
-                    hideLockedTooltipLines(hideLocked), this::toggleHideLocked);
+            UiControls.configureIcon(hideLockedButton, Minecraft.getInstance().font,
+                    UiAtlas.icon(hideLockedIcon(hideLocked)), hideLockedTooltipLines(hideLocked), this::toggleHideLocked);
         }
         this.onContentChanged.run();
     }
@@ -300,13 +303,10 @@ public class CatalogToolbar {
                 + JournalLayout.CATALOG_X_OFFSET + this.horizontalOffset;
 
         String tooltipBase = "screen.unsuspiciousblock.archaeology_journal.search_tooltip";
-        UiControl searchToggleButton = JournalControls.iconButton(
-                toolbarX, toolbarY,
-                JournalLayout.SEARCH_ICON_SIZE,
-                this.searchExpanded ? UiAtlas.Icon.CLOSE : UiAtlas.Icon.SEARCH,
-                searchTooltipLines(tooltipBase),
-                this::toggleSearch
-        );
+        UiControl searchToggleButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(toolbarX, toolbarY, JournalLayout.SEARCH_ICON_SIZE, JournalLayout.SEARCH_ICON_SIZE),
+                font, UiAtlas.icon(this.searchExpanded ? UiAtlas.Icon.CLOSE : UiAtlas.Icon.SEARCH),
+                searchTooltipLines(tooltipBase), this::toggleSearch);
         searchToggleButton.setLayoutKey("journal/search-toggle");
         screen.registerWidget(searchToggleButton);
 
@@ -314,35 +314,26 @@ public class CatalogToolbar {
         int sortOrderX = this.searchExpanded
                 ? toolbarX + JournalLayout.SEARCH_ICON_SIZE + this.expandedSearchFieldWidth + JournalLayout.TOOLBAR_GAP
                 : toolbarX + JournalLayout.SEARCH_ICON_SIZE + JournalLayout.TOOLBAR_GAP;
-        this.sortButton = JournalControls.iconButton(
-                sortOrderX, toolbarY,
-                JournalLayout.SORT_ICON_SIZE,
-                sortOrderIcon(this.currentSortOrder),
-                sortOrderTooltipLines(this.currentSortOrder),
-                this::cycleSortOrder
-        );
+        this.sortButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(sortOrderX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
+                font, UiAtlas.icon(sortOrderIcon(this.currentSortOrder)),
+                sortOrderTooltipLines(this.currentSortOrder), this::cycleSortOrder);
         screen.registerWidget(this.sortButton);
 
         // 排序方向按钮
         int sortDirectionX = sortOrderX + JournalLayout.SORT_ICON_SIZE + JournalLayout.TOOLBAR_GAP;
-        this.sortOrderButton = JournalControls.iconButton(
-                sortDirectionX, toolbarY,
-                JournalLayout.SORT_ICON_SIZE,
-                sortDirectionIcon(this.sortDescending),
-                sortDirectionTooltipLines(this.sortDescending),
-                this::toggleSortDirection
-        );
+        this.sortOrderButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(sortDirectionX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
+                font, UiAtlas.icon(sortDirectionIcon(this.sortDescending)),
+                sortDirectionTooltipLines(this.sortDescending), this::toggleSortDirection);
         screen.registerWidget(this.sortOrderButton);
 
         // 隐藏未解锁条目按钮
         int hideLockedX = sortDirectionX + JournalLayout.SORT_ICON_SIZE + JournalLayout.TOOLBAR_GAP;
-        this.hideLockedButton = JournalControls.iconButton(
-                hideLockedX, toolbarY,
-                JournalLayout.SORT_ICON_SIZE,
-                hideLockedIcon(this.hideLocked),
-                hideLockedTooltipLines(this.hideLocked),
-                this::toggleHideLocked
-        );
+        this.hideLockedButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(hideLockedX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
+                font, UiAtlas.icon(hideLockedIcon(this.hideLocked)),
+                hideLockedTooltipLines(this.hideLocked), this::toggleHideLocked);
         screen.registerWidget(this.hideLockedButton);
 
         if (searchField == null) {

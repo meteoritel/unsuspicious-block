@@ -6,10 +6,10 @@ import com.meteorite.meteosuikit.api.input.UiInteractionSession;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.number.UiScalarSlider;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
@@ -125,7 +125,7 @@ final class ScenarioLuckMarkers implements UiInteractionSession.Target {
     void render(GuiGraphics graphics, Font font, UiPointer pointer) {
         int zero = (int) Math.round(markX(ZERO));
         int top = bounds.y();
-        int referenceColor = UiTextScheme.PARCHMENT.label();
+        int referenceColor = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
         graphics.fill(zero, top + 1, zero + 1, top + ZERO_LABEL_Y - 1, referenceColor);
         graphics.drawString(font, "0", zero - font.width("0") / 2, top + ZERO_LABEL_Y, referenceColor, false);
 

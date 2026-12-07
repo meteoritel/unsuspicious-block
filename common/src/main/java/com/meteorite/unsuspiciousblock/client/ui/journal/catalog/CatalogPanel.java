@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
-import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
+import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.meteosuikit.api.text.UiTextMetrics;
 import com.meteorite.meteosuikit.api.control.UiScrollView;
 import com.meteorite.meteosuikit.api.control.UiScrollContainer;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
@@ -17,7 +17,6 @@ import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
@@ -147,7 +146,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     private static final int[] UNLOCKED_STATE_V = {0, 19, 38};
     private static final int LOCKED_STATE_V = 57;
     private static final int CHILD_COLOR = JournalTextColors.COLLECTION;
-    private static final int NORMAL_COLOR = UiTextScheme.PARCHMENT.body();
+    private static final int NORMAL_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
     private static final int SELECTED_COLOR = JournalTextColors.SELECTED;
     private static final int CARD_BORDER = JournalPalette.BORDER_WARM;
     private static final int CARD_BG = JournalPalette.CARD_BG;
@@ -179,7 +178,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
     private final Map<ResourceLocation, Integer> entryScrollTicks = new HashMap<>();
     private final Map<Object, String> nameTextCache = new IdentityHashMap<>();
     private final Map<Object, String> progressTextCache = new IdentityHashMap<>();
-    private final PanelTextMetrics metrics = new PanelTextMetrics();
+    private final UiTextMetrics metrics = new UiTextMetrics();
     private Language cachedLanguage;
     private Mode mode = Mode.CATEGORIES;
     private @Nullable ResourceLocation directoryCategory;
@@ -191,6 +190,12 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         this.view.setScrollbarVisible(true);
         syncViewport();
         syncContentHeight();
+    }
+
+    /** 资源重载后丢弃依赖当前字体或语言的文本度量。 */
+    public void invalidateResources() {
+        cachedLanguage = null;
+        metrics.clear();
     }
 
     public void applyLayout(JournalBookBackground.BookLayout layout) {
@@ -355,7 +360,6 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
 
     public void render(GuiGraphics graphics, Font font, int selectedIndex, UiPointer pointer) {
         refreshTextCacheLanguage();
-        this.metrics.beginFrame(font);
         container.render(graphics, pointer, () -> UnsuspiciousUiTheme.PARCHMENT, clipped -> {
             if (mode == Mode.CATEGORIES) renderCategories(graphics, font, selectedIndex, clipped);
             else renderEntries(graphics, font, selectedIndex, clipped);
@@ -381,13 +385,18 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
 
             int ticks = hovered ? this.categoryScrollTicks.merge(category.id(), 1, Integer::sum) : 0;
             if (!hovered) this.categoryScrollTicks.put(category.id(), 0);
-            PanelTextMetrics.Measured name = this.metrics.measure(categoryNameText(category), font);
-            EllipsisText.draw(graphics, font, this.metrics, name, rect.x() + 3, rect.y() + 25,
-                    rect.width() - 6, NORMAL_COLOR, hovered, ticks, true);
-            PanelTextMetrics.Measured progress = this.metrics.measure(categoryProgressText(category), font);
-            EllipsisText.draw(graphics, font, this.metrics, progress,
+            int labelWidth = rect.width() - 6;
+            UiTextMetrics.Measured name = hovered
+                    ? this.metrics.measure(font, categoryNameText(category))
+                    : this.metrics.fit(categoryNameText(category), labelWidth, font);
+            TextScroll.drawWithEllipsis(graphics, font, name.text(), name.width(), rect.x() + 3, rect.y() + 25,
+                    labelWidth, NORMAL_COLOR, hovered, ticks, true);
+            UiTextMetrics.Measured progress = hovered
+                    ? this.metrics.measure(font, categoryProgressText(category))
+                    : this.metrics.fit(categoryProgressText(category), labelWidth, font);
+            TextScroll.drawWithEllipsis(graphics, font, progress.text(), progress.width(),
                     rect.x() + 3, rect.bottom() - 14,
-                    rect.width() - 6, UiTextScheme.PARCHMENT.label(), hovered, ticks, true);
+                    labelWidth, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), hovered, ticks, true);
 
             // 卡片底部 2 像素精致迷你进度条
             if (category.total() > 0) {
@@ -431,9 +440,12 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         String text = entry.unlocked() ? entryNameText(entry) : "";
         int ticks = hovered ? this.entryScrollTicks.merge(entry.id(), 1, Integer::sum) : 0;
         if (!hovered) this.entryScrollTicks.put(entry.id(), 0);
-        PanelTextMetrics.Measured measured = this.metrics.measure(text, font);
-        EllipsisText.draw(graphics, font, this.metrics, measured, textX, y + 7,
-                Math.max(8, x + buttonWidth() - rightReserve - textX),
+        int labelWidth = Math.max(8, x + buttonWidth() - rightReserve - textX);
+        UiTextMetrics.Measured measured = hovered
+                ? this.metrics.measure(font, text)
+                : this.metrics.fit(text, labelWidth, font);
+        TextScroll.drawWithEllipsis(graphics, font, measured.text(), measured.width(), textX, y + 7,
+                labelWidth,
                 entry.child() ? CHILD_COLOR : selected ? SELECTED_COLOR : NORMAL_COLOR,
                 hovered, ticks, false);
         int right = x + buttonWidth() - ENTRY_RIGHT_PAD;

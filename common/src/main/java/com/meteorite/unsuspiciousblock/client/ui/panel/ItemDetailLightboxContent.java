@@ -4,8 +4,10 @@ import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
+import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
@@ -17,12 +19,12 @@ import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifi
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalItemDetailAppender;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -38,6 +40,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditi
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.locale.Language;
@@ -64,6 +67,7 @@ import java.util.function.Supplier;
  * 并实时标注当前场景下各条件的满足状态。</p>
  */
 final class ItemDetailLightboxContent extends LightboxBoardContent {
+    private static final UiTextScheme TEXT_COLORS = UnsuspiciousUiTheme.PARCHMENT.textScheme();
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
     private static final int PAD = 8;
     private static final int SECTION_GAP = 8;
@@ -158,7 +162,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         ItemGridPanel.TooltipData data = dataSupplier.get();
         ScenarioTableSnapshot snapshot = JournalClientConnection.scenario().snapshot(tableId);
         Language lang = Language.getInstance();
-        boolean adv = JournalTooltipSpec.showAdvancedIds();
+        boolean adv = Minecraft.getInstance().options.advancedItemTooltips;
         return cachedFont != font
                 || cachedViewportWidth != viewport.width()
                 || cachedLanguage != lang
@@ -172,7 +176,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         cachedFont = font;
         cachedViewportWidth = viewport.width();
         cachedLanguage = Language.getInstance();
-        cachedAdvanced = JournalTooltipSpec.showAdvancedIds();
+        cachedAdvanced = Minecraft.getInstance().options.advancedItemTooltips;
         cachedData = dataSupplier.get();
         cachedSnapshot = JournalClientConnection.scenario().snapshot(tableId);
 
@@ -247,7 +251,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             actionButtons.add(new ActionButton("item_recommend", btnRect, label,
                     UiAtlas.icon(UiAtlas.Icon.RECOMMEND), true, onRecommend));
             registerHotspot("item_recommend", btnRect,
-                    JournalTooltipSpec.of(List.of(ScenarioSession.text("recommend.branch_tooltip")
+                    UiRichTooltipSpec.of(List.of(ScenarioSession.text("recommend.branch_tooltip")
                             .copy().withStyle(TooltipBuilder.LABEL))),
                     onRecommend);
             btnCursorX -= 4;
@@ -275,7 +279,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         int textX = innerX + slotSize + 8;
         int titleMaxW = Math.max(60, btnCursorX - textX);
         Component rawTitle = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
-        Component title = Component.literal(ScenarioLabel.clipWithEllipsis(font, rawTitle.getString(), titleMaxW));
+        Component title = Component.literal(TextScroll.trimToWidth(font, rawTitle.getString(), titleMaxW, TextScroll.DEFAULT_ELLIPSIS));
 
         int curY = innerY + font.lineHeight + 3;
         List<Component> rawVariants = new ArrayList<>();
@@ -313,7 +317,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
         // 概率/来源附注（放入柔和内衬提示条，避免紧贴底边或与上方信息混成一团）
         List<FormattedCharSequence> notes = new ArrayList<>();
-        JournalTooltipSpec.Builder probNotes = JournalTooltipSpec.builder();
+        UiRichTooltipSpec.Builder probNotes = UiRichTooltipSpec.builder();
         JournalProbability.appendItemEvidence(probNotes, data.signature(), data.probability(), data.identityProbability());
         int noteBoxW = width - CARD_PAD * 2;
         int noteTextW = Math.max(60, noteBoxW - 24);
@@ -347,7 +351,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         if (data.count() >= 0) {
             entries.add(new StatEntry(null,
                     Component.translatable(KEY_PREFIX + "acquired_value", data.count()),
-                    data.count() > 0 ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.label()));
+                    data.count() > 0 ? JournalTextColors.COMPLETED : TEXT_COLORS.label()));
         }
         if (!data.declaredChances().isEmpty()) {
             entries.add(new StatEntry(null,
@@ -373,7 +377,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             int luckColor = switch (trend) {
                 case INCREASES -> JournalTextColors.COMPLETED;
                 case DECREASES -> JournalTextColors.SEVERE;
-                case MIXED, NONE -> UiTextScheme.PARCHMENT.accent();
+                case MIXED, NONE -> TEXT_COLORS.accent();
             };
             entries.add(new StatEntry(UiAtlas.LUCK_ICON, luckLabel, luckColor));
         }
@@ -434,7 +438,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         int statusColor = switch (pathTruth) {
             case TRUE -> JournalTextColors.COMPLETED;
             case FALSE -> JournalTextColors.SEVERE;
-            case UNKNOWN -> UiTextScheme.PARCHMENT.label();
+            case UNKNOWN -> TEXT_COLORS.label();
         };
         int badgeBg = switch (pathTruth) {
             case TRUE -> JournalPalette.BADGE_MET_BG;
@@ -480,7 +484,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         Component quantity = JournalTooltipBuilder.describePathQuantity(path.rawPaths());
         if (quantity != null) {
             var lines = font.split(quantity, Math.max(30, innerW - 13));
-            extras.add(new TextBlock(innerX, curY, UiAtlas.TT_STACK, lines, UiTextScheme.PARCHMENT.body()));
+            extras.add(new TextBlock(innerX, curY, UiAtlas.TT_STACK, lines, TEXT_COLORS.body()));
             curY += Math.max(10, lines.size() * (font.lineHeight + 1)) + 2;
         }
         curY = layoutExtras(font, path.luckLines(), path.sources(), path.functions(),
@@ -510,11 +514,11 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             textColor = switch (truth) {
                 case TRUE -> JournalTextColors.COMPLETED;
                 case FALSE -> JournalTextColors.SEVERE;
-                case UNKNOWN -> UiTextScheme.PARCHMENT.body();
+                case UNKNOWN -> TEXT_COLORS.body();
             };
         } else {
             icon = UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW);
-            textColor = UiTextScheme.PARCHMENT.label();
+            textColor = TEXT_COLORS.label();
         }
 
         int textX = x + 13;
@@ -539,7 +543,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                     tagY += tagH + 3;
                 }
                 tags.add(new TagChip(new UiRect(tagX, tagY, tagW, tagH),
-                        ScenarioLabel.clipWithEllipsis(font, text, tagW - 8)));
+                        TextScroll.trimToWidth(font, text, tagW - 8, TextScroll.DEFAULT_ELLIPSIS)));
                 tagX += tagW + 4;
             }
             if (shown < cond.listItems().size()) {
@@ -551,11 +555,11 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                     tagY += tagH + 3;
                 }
                 UiRect moreRect = new UiRect(tagX, tagY, tagW, tagH);
-                tags.add(new TagChip(moreRect, ScenarioLabel.clipWithEllipsis(font, more, tagW - 8)));
+                tags.add(new TagChip(moreRect, TextScroll.trimToWidth(font, more, tagW - 8, TextScroll.DEFAULT_ELLIPSIS)));
                 // 折叠项仍可查阅：悬停汇总标签列出未展开的全部条目
                 List<Component> folded = List.copyOf(cond.listItems().subList(shown, cond.listItems().size()));
                 registerHotspot("chips_more/" + cond.kind() + "/" + tags.size() + "/" + y, moreRect,
-                        JournalTooltipSpec.of(folded), null);
+                        UiRichTooltipSpec.of(folded), null);
             }
             int totalH = (tagY + tagH) - y;
             row = new ConditionRow(x, y, totalH, guideX, depth > 0, lastChild, icon, headLines, textColor, tags);
@@ -589,7 +593,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         int textW = Math.max(30, width - 13);
         for (Component luck : luckLines) {
             List<FormattedCharSequence> lines = font.split(Component.literal(luck.getString()), textW);
-            out.add(new TextBlock(x, curY, UiAtlas.LUCK_ICON, lines, UiTextScheme.PARCHMENT.accent()));
+            out.add(new TextBlock(x, curY, UiAtlas.LUCK_ICON, lines, TEXT_COLORS.accent()));
             curY += Math.max(10, lines.size() * (font.lineHeight + 1)) + 2;
         }
         for (Component source : sources) {
@@ -612,14 +616,14 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         for (LootFunctionInfo fn : visible) {
             List<FormattedCharSequence> lines = font.split(Component.literal(fn.description().getString()), availW);
             out.add(new TextBlock(indentX, curY, UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW),
-                    lines, UiTextScheme.PARCHMENT.body()));
+                    lines, TEXT_COLORS.body()));
             curY += Math.max(10, lines.size() * (font.lineHeight + 1)) + 2;
             if (fn.hasConditions()) {
                 for (DisplayCondition cond : AcquisitionPathSimplifier.describeConditions(fn.conditions())) {
                     List<FormattedCharSequence> cLines = font.split(
                             Component.literal(cond.fullText().getString()), Math.max(24, availW - 8));
                     out.add(new TextBlock(indentX + 8, curY, UiAtlas.icon(UiAtlas.Icon.HELP),
-                            cLines, UiTextScheme.PARCHMENT.label()));
+                            cLines, TEXT_COLORS.label()));
                     curY += Math.max(10, cLines.size() * (font.lineHeight + 1)) + 2;
                 }
             }
@@ -668,7 +672,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         graphics.drawString(font, card.title(), textX, curY, JournalTextColors.NAME, false);
         curY += font.lineHeight + 3;
         for (FormattedCharSequence line : card.variants()) {
-            graphics.drawString(font, line, textX, curY, UiTextScheme.PARCHMENT.label(), false);
+            graphics.drawString(font, line, textX, curY, TEXT_COLORS.label(), false);
             curY += font.lineHeight + 1;
         }
 
@@ -686,11 +690,11 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
         if (card.noteBoxRect() != null && !card.notes().isEmpty()) {
             UiRect nb = card.noteBoxRect();
-            JournalPalette.drawTagChip(graphics, nb, JournalPalette.NOTE_BANNER_BG, JournalPalette.NOTE_BANNER_BORDER);
+            UiPixelShapes.drawTagChip(graphics, nb, JournalPalette.NOTE_BANNER_BG, JournalPalette.NOTE_BANNER_BORDER);
             card.noteIcon().render(graphics, nb.x() + 5, nb.y() + 4);
             int noteY = nb.y() + 4;
             for (FormattedCharSequence line : card.notes()) {
-                graphics.drawString(font, line, nb.x() + 18, noteY, UiTextScheme.PARCHMENT.label(), false);
+                graphics.drawString(font, line, nb.x() + 18, noteY, TEXT_COLORS.label(), false);
                 noteY += font.lineHeight + 2;
             }
         }
@@ -711,7 +715,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
                 btn.icon().render(graphics, cx, btn.rect().y() + (btn.rect().height() - btn.icon().height()) / 2);
                 cx += btn.icon().width() + 3;
             }
-            int color = btn.primary() ? JournalTextColors.COMPLETED : UiTextScheme.PARCHMENT.title();
+            int color = btn.primary() ? JournalTextColors.COMPLETED : TEXT_COLORS.title();
             graphics.drawString(font, btn.label(), cx,
                     btn.rect().y() + (btn.rect().height() - font.lineHeight + 1) / 2,
                     color, false);
@@ -722,7 +726,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         UiAtlas.STAT_PILL_SUBTLE.render(graphics, card.rect());
         int innerX = card.rect().x() + CARD_PAD;
         int headY = card.rect().y() + CARD_PAD;
-        graphics.drawString(font, card.heading(), innerX, headY, UiTextScheme.PARCHMENT.title(), false);
+        graphics.drawString(font, card.heading(), innerX, headY, TEXT_COLORS.title(), false);
         graphics.fill(innerX, card.dividerY(), card.rect().right() - CARD_PAD,
                 card.dividerY() + 1, JournalPalette.SEPARATOR);
         for (ConditionRow row : card.conditions()) {
@@ -736,15 +740,18 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
     private void renderPathCard(GuiGraphics graphics, Font font, PathCard card) {
         ScenarioAtlas.CARD.render(graphics, card.rect());
-        JournalPalette.drawCardAccentStripe(graphics, card.rect(), ACCENT_STRIPE_W, card.stripeColor());
+        UiRect cardBounds = card.rect();
+        UiRect stripeArea = new UiRect(cardBounds.x() + 1, cardBounds.y() + 3,
+                Math.max(0, cardBounds.width() - 1), Math.max(0, cardBounds.height() - 6));
+        UiPixelShapes.drawAccentStripe(graphics, stripeArea, ACCENT_STRIPE_W, card.stripeColor());
 
         int innerX = card.rect().x() + ACCENT_STRIPE_W + CARD_PAD;
         int titleY = card.statusBadgeRect().y() + (card.statusBadgeRect().height() - font.lineHeight + 1) / 2;
         Component title = Component.translatable(KEY_PREFIX + "acquisition_path", card.index());
-        graphics.drawString(font, title, innerX, titleY, UiTextScheme.PARCHMENT.title(), false);
+        graphics.drawString(font, title, innerX, titleY, TEXT_COLORS.title(), false);
 
         UiRect badge = card.statusBadgeRect();
-        JournalPalette.drawTagChip(graphics, badge, card.badgeBg(), card.badgeBorder());
+        UiPixelShapes.drawTagChip(graphics, badge, card.badgeBg(), card.badgeBorder());
         card.statusIcon().render(graphics, badge.x() + 4, badge.y() + (badge.height() - 10) / 2);
         graphics.drawString(font, card.statusLabel(), badge.x() + 17,
                 badge.y() + (badge.height() - font.lineHeight + 1) / 2, card.statusColor(), false);
@@ -776,10 +783,10 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         }
         for (TagChip tag : row.tags()) {
             UiRect r = tag.rect();
-            JournalPalette.drawTagChip(graphics, r, JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
+            UiPixelShapes.drawTagChip(graphics, r, JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
             graphics.drawString(font, tag.text(), r.x() + 5,
                     r.y() + (r.height() - font.lineHeight + 1) / 2,
-                    UiTextScheme.PARCHMENT.body(), false);
+                    TEXT_COLORS.body(), false);
         }
     }
 
@@ -802,7 +809,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         }
         int y = bottomY - lines.size() * (font.lineHeight + 1);
         for (FormattedCharSequence line : lines) {
-            graphics.drawString(font, line, x, y, UiTextScheme.PARCHMENT.hint(), false);
+            graphics.drawString(font, line, x, y, TEXT_COLORS.hint(), false);
             y += font.lineHeight + 1;
         }
     }

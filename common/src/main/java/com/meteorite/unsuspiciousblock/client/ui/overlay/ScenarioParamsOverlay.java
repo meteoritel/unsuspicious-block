@@ -1,12 +1,12 @@
 package com.meteorite.unsuspiciousblock.client.ui.overlay;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiListView;
 import com.meteorite.meteosuikit.api.control.UiOverlay;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.control.UiWidgetRow;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
@@ -18,13 +18,14 @@ import com.meteorite.meteosuikit.api.number.UiNumberPolicy;
 import com.meteorite.meteosuikit.api.number.UiScalarSlider;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiLayer;
+import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.style.UiSliderRole;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
@@ -32,7 +33,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
@@ -88,7 +88,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     private static final int SUMMARY_HEIGHT = 26;
     private static final int SUMMARY_SLOT = 18;
     private static final int ACCENT_STRIPE_WIDTH = 2;
-    private static final UiTextScheme TEXT = UiTextScheme.PARCHMENT;
+    private static final UiTextScheme TEXT = UnsuspiciousUiTheme.PARCHMENT.textScheme();
 
     /** 摘要卡图标缓存键：幸运不参与构栈，拖动滑条时不必重建物品。 */
     private record SummaryKey(ResourceLocation tool, Map<ResourceLocation, Integer> enchantments) {
@@ -153,10 +153,10 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         ScenarioParams current = draft.input().params();
         Font font = Minecraft.getInstance().font;
 
-        probeButton = button(font, text("probe.short"), UiControlRole.SECONDARY, this::syncPlayer);
-        probeButton.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-        probeButton.configure(font, text("probe.short"), UiAtlas.SYNC_PLAYER, List.of(text("probe.hint")),
-                this::syncPlayer);
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        probeButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, text("probe.short"), UiAtlas.SYNC_PLAYER, List.of(text("probe.hint")), this::syncPlayer);
+        probeButton.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
         probeButton.setAccessibleName(text("probe.short"));
         children.add(probeButton);
 
@@ -181,16 +181,17 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         for (int value : LUCK_PRESETS) {
             Component label = Component.literal(value > 0 ? "+" + value : Integer.toString(value));
             Component hint = text("params.luck_short", ProbabilityFormat.formatLuck(value));
-            UiControl preset = button(font, label, UiControlRole.SECONDARY, () -> setLuck(value));
-            preset.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-            preset.configure(font, label, null, List.of(hint), () -> setLuck(value));
+            UiControl preset = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                    unlaid, font, label, null, List.of(hint), () -> setLuck(value));
+            preset.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
             int chipWidth = preset.preferredWidth(font, CHIP_PADDING);
             presets.add(preset, UiLinearLayout.Child.fixed(chipWidth));
             presetsWidth += chipWidth + CHIP_GAP;
         }
         fixedPresetsWidth = presetsWidth;
-        playerPreset = button(font, Component.empty(), UiControlRole.SECONDARY, () -> { });
-        playerPreset.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
+        playerPreset = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, Component.empty(), null);
+        playerPreset.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
         playerPreset.setVisible(false);
         presets.add(playerPreset, UiLinearLayout.Child.fixed(0));
         children.add(presets);
@@ -206,21 +207,23 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
 
         Component primaryLabel = onConfirm == null ? text("params.apply_calculate")
                 : text("params.confirm_draft");
-        primaryButton = button(font, primaryLabel, UiControlRole.PRIMARY, this::confirm);
+        primaryButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.PRIMARY,
+                unlaid, font, primaryLabel, this::confirm);
         confirmationRow.add(primaryButton, UiLinearLayout.Child.remain());
         if (onConfirm == null) {
-            applyOnlyButton = button(font, text("params.apply_only"), UiControlRole.SECONDARY,
-                    () -> submitDraft(session::applyDraft));
+            applyOnlyButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, text("params.apply_only"), () -> submitDraft(session::applyDraft));
             confirmationRow.add(applyOnlyButton, UiLinearLayout.Child.remain());
-            confirmationRow.add(button(font, Component.translatable("gui.cancel"), UiControlRole.SECONDARY, () -> {
+            confirmationRow.add(UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                    unlaid, font, Component.translatable("gui.cancel"), () -> {
                 session.discardDraft(baseDraft);
                 discardOnClose = true;
                 owner.pop();
             }), UiLinearLayout.Child.remain());
         } else {
             applyOnlyButton = null;
-            confirmationRow.add(button(font, text("params.back"),
-                    UiControlRole.SECONDARY, owner::pop), UiLinearLayout.Child.remain());
+            confirmationRow.add(UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                    unlaid, font, text("params.back"), owner::pop), UiLinearLayout.Child.remain());
         }
         children.add(confirmationRow);
         layer = owner.layer(new UiOverlay(this),
@@ -232,14 +235,16 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         UiListView<ToolOption> list = new UiListView<>(() -> UnsuspiciousUiTheme.PARCHMENT,
                 (graphics, font, tool, index, row, selected, hovered, focused) -> {
                     if (selected) {
-                        JournalPalette.drawCardAccentStripe(graphics, row, ACCENT_STRIPE_WIDTH, JournalPalette.SELECTED_BAR);
+                        UiRect stripeArea = new UiRect(row.x() + 1, row.y() + 3,
+                                Math.max(0, row.width() - 1), Math.max(0, row.height() - 6));
+                        UiPixelShapes.drawAccentStripe(graphics, stripeArea, ACCENT_STRIPE_WIDTH, JournalPalette.SELECTED_BAR);
                     }
                     JournalPalette.drawSlot(graphics, row.x() + 2, row.y() + 2, 18, hovered || selected);
                     new UiIcon.Item(new ItemStack(BuiltInRegistries.ITEM.get(tool.id())))
                             .render(graphics, row.x() + 3, row.y() + 3);
                     int color = selected ? JournalTextColors.SELECTED : TEXT.body();
-                    String name = ScenarioLabel.clipWithEllipsis(font, tool.displayName().getString(),
-                            Math.max(0, row.width() - 26));
+                    String name = TextScroll.trimToWidth(font, tool.displayName().getString(),
+                            Math.max(0, row.width() - 26), TextScroll.DEFAULT_ELLIPSIS);
                     graphics.drawString(font, name, row.x() + 24, row.y() + 7, color, false);
                 });
         List<ToolOption> displayed = canSelect ? options
@@ -253,15 +258,6 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
             }
         }
         return list;
-    }
-
-    private static UiControl button(Font font, Component label, UiControlRole role, UiAction action) {
-        UiControl button = new UiControl();
-        button.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, role);
-        button.setFocusable(true);
-        button.configure(font, label, null, List.of(), action);
-        button.setAccessibleName(label);
-        return button;
     }
 
     private static @Nullable Double parseLuck(String text) {
@@ -537,10 +533,8 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         drawDivider(graphics, footerDividerY);
         renderStatus(graphics, font, left, bounds.width() - PADDING * 2);
         confirmationRow.render(graphics, font, pointer);
-        if (pointer.allowsTooltip() && pointer.hit() != null) {
-            UiTooltipPresenter.render(graphics, font, pointer.hit(), UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(),
-                    (int) pointer.x(), (int) pointer.y());
-        }
+        UiTooltipPresenter.renderActive(graphics, font, layer.scope(), pointer.x(), pointer.y(),
+                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private void renderLuckCard(GuiGraphics graphics, Font font, UiPointer pointer) {
@@ -589,8 +583,8 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
                 right, chipY);
         drawChip(graphics, font, text("params.luck_short", ProbabilityFormat.formatLuck(params.luck())),
                 right, chipY);
-        String name = ScenarioLabel.clipWithEllipsis(font, toolName(params.toolId()).getString(),
-                Math.max(0, right - (slotX + SUMMARY_SLOT + CARD_PADDING)));
+        String name = TextScroll.trimToWidth(font, toolName(params.toolId()).getString(),
+                Math.max(0, right - (slotX + SUMMARY_SLOT + CARD_PADDING)), TextScroll.DEFAULT_ELLIPSIS);
         graphics.drawString(font, name, slotX + SUMMARY_SLOT + CARD_PADDING, textY, TEXT.title(), false);
     }
 
@@ -598,7 +592,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
     private static int drawChip(GuiGraphics graphics, Font font, Component label, int right, int y) {
         int width = font.width(label) + CHIP_PADDING * 2;
         int x = right - width;
-        JournalPalette.drawTagChip(graphics, new UiRect(x, y, width, font.lineHeight + 1),
+        UiPixelShapes.drawTagChip(graphics, new UiRect(x, y, width, font.lineHeight + 1),
                 JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
         graphics.drawString(font, label, x + CHIP_PADDING, y, JournalTextColors.SELECTED, false);
         return x - CHIP_GAP;
@@ -648,7 +642,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         if (hit == null) {
             if (summaryBounds.width() <= 0 || !summaryBounds.contains(x, y)) return null;
             return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y)
-                    .withTextTooltip(summaryTooltip(), summaryBounds));
+                    .withTextTooltip(summaryTooltip(), summaryBounds), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
         }
         if (tools != null && hit.rowIndex(tools) >= 0) {
             ToolOption tool = tools.items().get(hit.rowIndex(tools));
@@ -656,7 +650,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
             if (tool.predicateText() != null) {
                 lines.add(tool.predicateText().copy().withStyle(TooltipBuilder.LABEL));
             }
-            if (JournalTooltipSpec.showAdvancedIds()) {
+            if (Minecraft.getInstance().options.advancedItemTooltips) {
                 lines.add(Component.literal(tool.id().toString()).withStyle(TooltipBuilder.HINT));
             }
             if (!lines.isEmpty()) hit = hit.withTextTooltip(lines, tools.bounds());
@@ -665,7 +659,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
                     text("params.luck_description").copy().withStyle(TooltipBuilder.LABEL),
                     text("params.luck_slider").copy().withStyle(TooltipBuilder.HINT)), luck.bounds());
         }
-        return JournalRichTooltip.attachText(hit);
+        return JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private List<Component> summaryTooltip() {
@@ -673,7 +667,7 @@ public final class ScenarioParamsOverlay implements JournalOverlays.Surface, UiI
         if (params == null) params = baseDraft.input().params();
         List<Component> lines = new ArrayList<>();
         lines.add(text("params.simulation_only").copy().withStyle(TooltipBuilder.LABEL));
-        if (JournalTooltipSpec.showAdvancedIds()) {
+        if (Minecraft.getInstance().options.advancedItemTooltips) {
             lines.add(Component.literal(params.toolId().toString()).withStyle(TooltipBuilder.HINT));
         }
         return lines;

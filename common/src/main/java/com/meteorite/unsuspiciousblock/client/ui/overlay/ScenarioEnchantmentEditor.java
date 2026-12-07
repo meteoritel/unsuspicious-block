@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.overlay;
 
 import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiListView;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
@@ -10,16 +11,16 @@ import com.meteorite.meteosuikit.api.input.UiInputContext;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
+import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
@@ -86,13 +87,10 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
             rowActions.add(decrease);
             rowActions.add(increase);
         }
-        clearButton = new UiControl();
-        clearButton.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
-        clearButton.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
-        clearButton.setFocusable(true);
         Component clearLabel = ScenarioSession.text("params.clear_enchantments");
-        clearButton.configure(font, Component.empty(), UiAtlas.icon(UiAtlas.Icon.RESET), List.of(clearLabel), this::clear);
-        clearButton.setAccessibleName(clearLabel);
+        clearButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(0, 0, 0, 0), font, UiAtlas.icon(UiAtlas.Icon.RESET), List.of(clearLabel), this::clear);
+        clearButton.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
 
         children.add(clearButton);
         children.add(search);
@@ -103,15 +101,13 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
     }
 
     private UiControl stepper(Font font, ResourceLocation id, int delta, UiAtlas.Icon icon, String tooltipKey) {
-        UiControl button = new UiControl();
-        button.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY);
-        button.setSkin(UiAtlas.QUIET_BUTTON_SKIN);
         Component label = ScenarioSession.text(tooltipKey);
-        button.configure(font, Component.empty(), UiAtlas.icon(icon), List.of(label), () -> {
+        UiControl button = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(0, 0, 0, 0), font, UiAtlas.icon(icon), List.of(label), () -> {
             list.setSelectedIndex(list.items().indexOf(id));
             changeLevel(id, delta);
         });
-        button.setAccessibleName(label);
+        button.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
         return button;
     }
 
@@ -222,7 +218,7 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
     private void renderRow(GuiGraphics graphics, Font font, ResourceLocation id, int index, UiRect row,
                            boolean selected, boolean hovered, boolean focused) {
         int level = levels.getOrDefault(id, 0);
-        var colors = UiTextScheme.PARCHMENT;
+        var colors = UnsuspiciousUiTheme.PARCHMENT.textScheme();
         // 已选行整行提亮并带左侧强调条，让「哪些附魔已生效」在长列表里一眼可辨。
         if (level > 0) {
             graphics.fill(row.x() + 1, row.y() + 1, row.right() - 1, row.bottom() - 1, JournalPalette.CARD_SUBTLE_LIGHT);
@@ -233,7 +229,7 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
         int nameX = row.x() + ROW_GAP + ACCENT_STRIPE_WIDTH;
         int steppersX = steppersLeft(row);
         int nameWidth = Math.max(0, steppersX - nameX - ROW_GAP);
-        String name = ScenarioLabel.clipWithEllipsis(font, ScenarioParamsOverlay.enchantmentName(id), nameWidth);
+        String name = TextScroll.trimToWidth(font, ScenarioParamsOverlay.enchantmentName(id), nameWidth, TextScroll.DEFAULT_ELLIPSIS);
         graphics.drawString(font, name, nameX, textY, selected || level > 0 ? JournalTextColors.SELECTED : colors.body(), false);
 
         String readout = levelLabel(level, maxLevels.get(id));
@@ -241,7 +237,7 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
         if (level > 0) {
             int chipWidth = Math.max(readoutWidth, font.width(readout)) + CHIP_PADDING * 2;
             int chipX = readoutLeft + (readoutWidth - font.width(readout)) / 2 - CHIP_PADDING;
-            JournalPalette.drawTagChip(graphics, new UiRect(chipX, textY - 1, chipWidth, font.lineHeight + 1),
+            UiPixelShapes.drawTagChip(graphics, new UiRect(chipX, textY - 1, chipWidth, font.lineHeight + 1),
                     JournalPalette.CHIP_BG, JournalPalette.CHIP_BORDER);
         }
         int readoutX = readoutLeft + (readoutWidth - font.width(readout)) / 2;
@@ -262,16 +258,16 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
         int textY = heading.y() + (heading.height() - font.lineHeight) / 2;
         int left = search.bounds().x();
         Component title = ScenarioSession.text("params.attribute.enchantments");
-        graphics.drawString(font, title, left, textY, UiTextScheme.PARCHMENT.label(), false);
+        graphics.drawString(font, title, left, textY, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
         Component count = ScenarioSession.text("params.enchantments_selected", selectedCount());
         int countWidth = font.width(count) + CHIP_PADDING * 2;
         int chipX = heading.x() - ROW_GAP - countWidth;
         if (chipX > left + font.width(title) + ROW_GAP) {
-            JournalPalette.drawTagChip(graphics, new UiRect(chipX, textY - 1, countWidth, font.lineHeight + 1),
+            UiPixelShapes.drawTagChip(graphics, new UiRect(chipX, textY - 1, countWidth, font.lineHeight + 1),
                     levels.isEmpty() ? JournalPalette.BADGE_NEUTRAL_BG : JournalPalette.CHIP_BG,
                     levels.isEmpty() ? JournalPalette.BADGE_NEUTRAL_BORDER : JournalPalette.CHIP_BORDER);
             graphics.drawString(font, count, chipX + CHIP_PADDING, textY,
-                    levels.isEmpty() ? UiTextScheme.PARCHMENT.label() : JournalTextColors.SELECTED, false);
+                    levels.isEmpty() ? UnsuspiciousUiTheme.PARCHMENT.textScheme().label() : JournalTextColors.SELECTED, false);
         }
     }
 
@@ -298,7 +294,7 @@ final class ScenarioEnchantmentEditor implements UiInputContainer {
         lines.add(ScenarioSession.text("params.enchant_level", ScenarioParamsOverlay.enchantmentName(id),
                         levelLabel(level, maxLevels.get(id)))
                 .copy().withStyle(level > 0 ? TooltipBuilder.ACCENT : TooltipBuilder.BODY));
-        if (JournalTooltipSpec.showAdvancedIds()) {
+        if (Minecraft.getInstance().options.advancedItemTooltips) {
             lines.add(Component.literal(id.toString()).withStyle(TooltipBuilder.HINT));
         }
         return hit.withTextTooltip(lines, list.bounds());

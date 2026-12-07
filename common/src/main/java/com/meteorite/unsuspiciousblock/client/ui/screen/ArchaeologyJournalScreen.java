@@ -1,5 +1,10 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
+import com.meteorite.meteosuikit.api.control.UiActions;
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.meteosuikit.api.control.UiProgressBar;
+import com.meteorite.meteosuikit.api.style.UiControlRole;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
 import java.util.Map;
 
@@ -21,8 +26,6 @@ import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiLayers;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
 import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.LootInvocationOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.ChildTableEntry;
@@ -67,6 +70,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -121,12 +126,10 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private boolean arrangedCatalogHome;
     private RightPageContainer rightPage;
     // 未收录提示行的只读热点：只提供 tooltip，点击不触发任何写入。
-    private final UiControl catalogNoticeControl = new UiControl();
-    private final UiControl logNoticeControl = new UiControl();
+    private final UiControl catalogNoticeControl;
+    private final UiControl logNoticeControl;
     private int catalogNoticeScrollTicks;
-    /**
-     * 模态浮层：打开期间接管全部输入，是本页面唯一的浮层来源。
-     */
+    // 笔记业务浮层位于确认对话框下方。
     private final JournalOverlays overlays = new JournalOverlays();
     private WelcomeStatsPanel welcomeStatsPanel;
     private List<UiControl> externalLinkButtons = List.of();
@@ -135,7 +138,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private int emptyCatalogScrollTicks;
     private long displayedLogRevision = -1;
     private long displayedLogEpoch = -1;
-    private int catalogProgressScrollTicks;
+    private static final int CATALOG_PROGRESS_HEIGHT = 11;
+    private final UiProgressBar catalogProgress =
+            new UiProgressBar(JournalPalette.PROGRESS_STYLE, JournalPalette.PROGRESS_FILL_DONE);
     @Nullable
     private final ResourceLocation initialItemSearch;
     private boolean initialItemLocated;
@@ -195,7 +200,15 @@ public class ArchaeologyJournalScreen extends UiScreen {
         this.initialItemSearch = initialItemSearch;
         scope.setEscape(this::onClose);
         scope.setNavigationBack(this::goBack);
-        confirmations.setOnScopeChanged(this::refreshUiState);
+        Font font = Minecraft.getInstance().font;
+        UiRect unlaid = new UiRect(0, 0, 0, 0);
+        catalogNoticeControl = UiControls.hotspot(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, null, List.of(), null);
+        logNoticeControl = UiControls.hotspot(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, null, List.of(), null);
+        catalogNoticeControl.setFocusable(false);
+        logNoticeControl.setFocusable(false);
+        installModalStack(confirmations);
     }
 
     @Override
@@ -267,7 +280,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
         JournalUiPreferencesStore.rememberReadingState(pendingReading != null ? pendingReading.state()
                 : new JournalReadingState(resumeState.table(), resumeState.invocation(), resumeState.rightPage()));
         this.overlays.close();
-        this.confirmations.clear();
         SimulationPreferenceStore.flush();
         JournalUiPreferencesStore.rememberDirectoryState(this.viewModel.isCategoryHomeMode(),
                 this.viewModel.selectedCategory(), this.viewModel.expandedRoots(),
@@ -292,10 +304,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     @Override
     protected UiInputScope inputScope() {
-        List<UiLayer> topLayers = new ArrayList<>(overlays.layers());
-        topLayers.addAll(confirmations.layers());
-        layers.setOverlays(topLayers);
-        return layers.activeScope();
+        List<UiLayer> overlayLayers = overlays.layers();
+        return overlayLayers.isEmpty() ? scope : overlayLayers.getLast().scope();
     }
 
     @Override
@@ -313,31 +323,24 @@ public class ArchaeologyJournalScreen extends UiScreen {
         rightPage.prepareUi();
         overlays.prepare(font);
         syncButtonState();
-        confirmations.prepareUi();
         applySearchFocusRequest();
     }
 
     @Override
     protected void invalidateUiResources() {
-        if (rightPage != null) rebuildViewModels();
+        if (catalogPanel != null) catalogPanel.invalidateResources();
+        if (rightPage != null) {
+            rightPage.invalidateResources();
+            rebuildViewModels();
+        }
         overlays.invalidateResources();
-    }
-
-    @Override
-    protected void advanceUiFrame() {
-        confirmations.tick();
-    }
-
-    @Override
-    protected void layoutUi() {
-        confirmations.setBounds(0, 0, viewport().logicalWidth(), viewport().logicalHeight());
     }
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         pendingReading = null;
         return trackNavigation(() -> {
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE && overlays.dismissOnEscape(inputScope())) return true;
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE && !hasActiveModal() && overlays.dismissOnEscape(inputScope())) return true;
             if (super.keyPressed(keyCode, scanCode, modifiers)) return true;
             if (catalogToolbar.isSearchFocused()) return false;
             if (this.minecraft != null && this.minecraft.options.keyInventory.matches(keyCode, scanCode)) {
@@ -491,6 +494,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     @Override
     protected void renderUi(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
+        List<UiLayer> topLayers = new ArrayList<>(overlays.layers());
+        topLayers.addAll(confirmations.layers());
+        layers.setOverlays(topLayers);
         layers.render(guiGraphics, font, mouseX, mouseY);
     }
 
@@ -509,13 +515,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
                         : "screen.unsuspiciousblock.archaeology_journal.data_unavailable";
             guiGraphics.drawCenteredString(font, Component.translatable(key),
                     this.bookLayout.rightPageX() + this.bookLayout.rightPageWidth() / 2,
-                    this.bookLayout.rightPageY() + 4, UiTextScheme.PARCHMENT.label());
+                    this.bookLayout.rightPageY() + 4, UnsuspiciousUiTheme.PARCHMENT.textScheme().label());
         }
         if (hasSelectedTable()) rightPage.renderControls(guiGraphics, font, pointer);
         for (UiWidget widget : widgets) if (widget.isVisible()) widget.render(guiGraphics, font, pointer);
-        if (pointer.allowsTooltip() && pointer.hit() != null)
-            UiTooltipPresenter.render(guiGraphics, font, pointer.hit(), UnsuspiciousUiTheme.PARCHMENT.tooltipSkin(),
-                    (int) pointer.x(), (int) pointer.y());
+        UiTooltipPresenter.renderActive(guiGraphics, font, scope, pointer.x(), pointer.y(),
+                UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     // 检测服务端数据变更并按需刷新
@@ -563,7 +568,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         renderUntrackedCatalogNotice(guiGraphics, pointer);
 
         if (this.viewModel.totalTableCount() > 0) {
-            renderCatalogProgress(guiGraphics, pointer);
+            renderCatalogProgress(guiGraphics);
         }
 
         if (!this.viewModel.isCategoryHome() && this.viewModel.isEmpty()) {
@@ -574,9 +579,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
             int width = JournalLayout.CATALOG_TEXTURE_WIDTH - JournalLayout.CATALOG_LEFT_PAD * 2;
             boolean hovered = isTextHovered(pointer, x, y, width);
             this.emptyCatalogScrollTicks = hovered ? this.emptyCatalogScrollTicks + 1 : 0;
-            EllipsisText.draw(guiGraphics, this.font,
+            TextScroll.drawWithEllipsis(guiGraphics, this.font,
                     Component.translatable("screen.unsuspiciousblock.archaeology_journal.empty_catalog").getString(),
-                    x, y, width, UiTextScheme.PARCHMENT.label(), hovered, this.emptyCatalogScrollTicks, false);
+                    x, y, width, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), hovered, this.emptyCatalogScrollTicks, false);
         } else {
             this.emptyCatalogScrollTicks = 0;
         }
@@ -588,12 +593,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
         if (bounds == null) return;
         boolean hovered = isTextHovered(pointer, bounds.x(), bounds.y(), bounds.width());
         this.catalogNoticeScrollTicks = hovered ? this.catalogNoticeScrollTicks + 1 : 0;
-        EllipsisText.draw(graphics, this.font, UntrackedCatalogNoticeClientState.line().getString(),
-                bounds.x(), bounds.y(), bounds.width(), UiTextScheme.PARCHMENT.label(),
+        TextScroll.drawWithEllipsis(graphics, this.font, UntrackedCatalogNoticeClientState.line().getString(),
+                bounds.x(), bounds.y(), bounds.width(), UnsuspiciousUiTheme.PARCHMENT.textScheme().label(),
                 hovered, this.catalogNoticeScrollTicks, false);
     }
 
-    private void renderCatalogProgress(GuiGraphics graphics, UiPointer pointer) {
+    private void renderCatalogProgress(GuiGraphics graphics) {
         int unlocked = this.viewModel.displayedUnlockedTableCount();
         int total = this.viewModel.displayedTableCount();
         int x = this.bookLayout.leftPageX()
@@ -601,13 +606,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 + JournalLayout.CATALOG_X_OFFSET;
         int y = this.bookLayout.leftPageY() + JournalLayout.CATALOG_SUMMARY_Y - 1;
         int width = JournalLayout.CATALOG_TEXTURE_WIDTH;
-        int height = 11;
         Component label = Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.unlocked_tables", unlocked, total);
-        boolean hovered = isTextHovered(pointer, x + 2, y + 1, width - 4);
-        this.catalogProgressScrollTicks = hovered ? this.catalogProgressScrollTicks + 1 : 0;
-        JournalPalette.drawProgressBar(graphics, this.font, x, y, width, height, unlocked, total,
-                label, hovered, this.catalogProgressScrollTicks);
+        double progress = total > 0 ? (double) unlocked / total : 0.0;
+        catalogProgress.render(graphics, new UiRect(x, y, width, CATALOG_PROGRESS_HEIGHT),
+                progress, false, Util.getMillis(), font, label, JournalPalette.PROGRESS_TEXT,
+                total > 0 && unlocked >= total);
     }
 
     private boolean isTextHovered(UiPointer pointer, int x, int y, int width) {
@@ -625,7 +629,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         int x = this.bookLayout.rightPageX() + 16;
         int y = this.bookLayout.rightPageY() + 72;
         for (var line : this.font.split(message, width)) {
-            graphics.drawString(this.font, line, x, y, UiTextScheme.PARCHMENT.label(), false);
+            graphics.drawString(this.font, line, x, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
             y += this.font.lineHeight + 2;
         }
     }
@@ -764,7 +768,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             if (catalogPanel != null && hit.owns(catalogPanel)) {
                 hit = catalogTooltip(hit);
             }
-            return JournalRichTooltip.attachText(hit);
+            return JournalRichTooltip.attachText(hit, UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
         }
 
         @Override
@@ -845,10 +849,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
                     + JournalLayout.CATALOG_X_OFFSET;
             int backY = this.bookLayout.leftPageY() + JournalLayout.TOOLBAR_Y;
             Component backLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.category.back");
-            var directoryBack = JournalControls.iconButton(
-                    backX, backY, JournalLayout.SEARCH_ICON_SIZE, UiAtlas.Icon.BACK,
-                    backLabel.copy().withStyle(TooltipBuilder.BODY),
-                    () -> {
+            var directoryBack = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                    new UiRect(backX, backY, JournalLayout.SEARCH_ICON_SIZE, JournalLayout.SEARCH_ICON_SIZE),
+                    font, UiAtlas.icon(UiAtlas.Icon.BACK), List.of(backLabel.copy().withStyle(TooltipBuilder.BODY)), () -> {
                         ResourceLocation current = this.viewModel.selectedCategory();
                         if (current != null) {
                             for (int index = 0; index < this.viewModel.categoryViews().size(); index++) {
@@ -946,10 +949,10 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private UiControl createExternalLinkButton(int x, int y, UiIcon icon,
                                                String url, String tooltipKey) {
         Component label = Component.translatable(tooltipKey);
-        UiControl button = JournalControls.iconButton(x, y, WELCOME_LINK_BUTTON_SIZE, icon,
-                List.of(label.copy().withStyle(TooltipBuilder.BODY),
-                        Component.translatable("chat.link.open").withStyle(TooltipBuilder.HINT)),
-                () -> confirmExternalLink(url));
+        UiControl button = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(x, y, WELCOME_LINK_BUTTON_SIZE, WELCOME_LINK_BUTTON_SIZE),
+                font, icon, List.of(label.copy().withStyle(TooltipBuilder.BODY),
+                        Component.translatable("chat.link.open").withStyle(TooltipBuilder.HINT)), () -> confirmExternalLink(url));
         return registerWidget(button);
     }
 
@@ -1219,9 +1222,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
             return;
         }
         control.setBounds(bounds.x(), bounds.y(), bounds.width(), bounds.height());
-        JournalControls.configureHotspot(control, UntrackedCatalogNoticeClientState.line(),
-                UntrackedCatalogNoticeClientState.tooltipLines(UNTRACKED_NOTICE_TOOLTIP_TABLES), () -> {
-                });
+        UiControls.configureIcon(control, Minecraft.getInstance().font, null,
+                UntrackedCatalogNoticeClientState.tooltipLines(UNTRACKED_NOTICE_TOOLTIP_TABLES), () -> { });
+        control.setAccessibleName(UntrackedCatalogNoticeClientState.line());
         control.setVisible(true);
         control.setEnabled(true);
     }
@@ -1352,7 +1355,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 .title(Component.translatable("chat.link.confirm"))
                 .message(Component.literal(url))
                 .confirm(Component.translatable("chat.link.open"), () -> Util.getPlatform().openUri(url))
-                .confirm(Component.translatable("chat.copy"), () -> Objects.requireNonNull(minecraft).keyboardHandler.setClipboard(url))
+                .confirm(Component.translatable("chat.copy"), () -> UiActions.copyToClipboard(url))
                 .cancel(Component.translatable("gui.cancel")));
     }
 
@@ -1389,12 +1392,13 @@ public class ArchaeologyJournalScreen extends UiScreen {
         }
         prepareUi();
         UiViewport viewport = viewport();
-        return inputScope().content().hitTest(viewport.toLogical(mouseX), viewport.toLogical(mouseY));
+        UiInputScope activeScope = hasActiveModal() ? confirmations.top().inputScope() : inputScope();
+        return activeScope.content().hitTest(viewport.toLogical(mouseX), viewport.toLogical(mouseY));
     }
 
     // 将原版 GUI 坐标转换为手册逻辑坐标，并返回当前悬停的已解锁物品。
     public Optional<ItemStack> getHoveredItemStack(double mouseX, double mouseY) {
-        if (this.rightPage == null || (this.overlays.isOpen() || !confirmations.isEmpty())) {
+        if (this.rightPage == null || (this.overlays.isOpen() || hasActiveModal())) {
             return Optional.empty();
         }
         double logicalMouseX = viewport().toLogical(mouseX);

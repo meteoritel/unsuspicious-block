@@ -1,9 +1,12 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.meteosuikit.api.control.UiProgressBar;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.client.ui.text.EllipsisText;
-import com.meteorite.unsuspiciousblock.client.ui.text.PanelTextMetrics;
-import com.meteorite.meteosuikit.api.style.UiTextScheme;
+import com.meteorite.meteosuikit.api.text.UiTextMetrics;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
+import java.util.Objects;
+import net.minecraft.Util;
 
 import com.meteorite.meteosuikit.api.input.UiInputContext;
 import com.meteorite.meteosuikit.api.input.UiInteractionSession;
@@ -37,15 +40,15 @@ import java.util.function.Consumer;
  */
 public final class DetailOverlayPanel implements PagePanel, UiInteractionSession.Target {
     private static final int BAR_HEIGHT = 12;
-    // 与语义色表 BODY 同值，直接引用以消除重复字面量（值未变）
-    private static final int LABEL_COLOR = UiTextScheme.PARCHMENT.body();
-    // 空态等弱化文本：原字面量 #7A6247 在书页底色 #E8DCBC 上只有 4.20:1，改引语义色表 LABEL（5.03:1）。
-    private static final int MUTED_COLOR = UiTextScheme.PARCHMENT.label();
+    private static final int LABEL_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
+    private static final int MUTED_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
     private static final int ITEM_ROW_HEIGHT = 16;
     private static final int FOOTER_HEIGHT = 32;
     private static final int MOD_SOURCE_TOP_OFFSET = 42;
 
     private final Consumer<LootResultSignature> locateItem;
+    private final UiProgressBar parseProgress =
+            new UiProgressBar(JournalPalette.PROGRESS_STYLE, JournalPalette.PROGRESS_FILL_DONE);
     private JournalBookBackground.BookLayout layout;
     private final UiPaginationState pagination = new UiPaginationState(this::computePageCount);
     private @Nullable ResourceLocation tableId;
@@ -58,10 +61,14 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
     private int discoveredLabelScrollTicks;
     private int emptyStateScrollTicks;
     private List<DiscoveredItemEntry> unlockedItems = List.of();
-    // 已测宽度缓存（P-10）：与 setData 同一失效事件（外加语言/字体实例变化）
-    private final PanelTextMetrics metrics = new PanelTextMetrics();
+    private final UiTextMetrics metrics = new UiTextMetrics();
 
     private record ItemTarget(ResourceLocation tableId, LootResultSignature signature) {}
+
+    /** 资源重载后丢弃依赖当前字体或语言的文本度量。 */
+    public void invalidateResources() {
+        metrics.clear();
+    }
 
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
@@ -78,6 +85,9 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
 
     public void setData(ResourceLocation tableId, int parsedCount, int totalCount, boolean candidatesComplete,
                         List<IntroItem> allItems) {
+        if (!Objects.equals(this.tableId, tableId)) {
+            parseProgress.reset(totalCount > 0 ? (double) parsedCount / totalCount : 0.0, Util.getMillis());
+        }
         this.tableId = tableId;
         this.parsedCount = parsedCount;
         this.totalCount = totalCount;
@@ -114,45 +124,47 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
     }
 
     public void render(GuiGraphics guiGraphics, Font font, UiPointer pointer) {
-        this.metrics.beginFrame(font);
         int leftX = this.layout.rightPageX() + 8;
         int contentWidth = this.layout.rightPageWidth() - 20;
         int y = this.layout.rightPageY() + JournalLayout.INTRO_TOP;
 
         // 解析进度标题
         Component progressLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.parse_progress");
-        PanelTextMetrics.Measured progressLabelText = this.metrics.measure(progressLabel.getString(), font);
-        int progressLabelWidth = progressLabelText.width();
         boolean progressLabelHovered = pointer.contains(new UiRect(leftX, y, contentWidth, font.lineHeight));
         this.progressLabelScrollTicks = progressLabelHovered ? this.progressLabelScrollTicks + 1 : 0;
-        EllipsisText.draw(guiGraphics, font, this.metrics, progressLabelText,
+        UiTextMetrics.Measured progressLabelText = progressLabelHovered
+                ? this.metrics.measure(font, progressLabel.getString())
+                : this.metrics.fit(progressLabel.getString(), contentWidth, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, progressLabelText.text(), progressLabelText.width(),
                 leftX, y, contentWidth,
                 LABEL_COLOR, progressLabelHovered, this.progressLabelScrollTicks, false);
 
         y += 14;
 
-        // 进度条本体（与目录、日志详情统一使用 JournalPalette 羊皮纸色系进度条）
-        int barTop = y;
+        double progress = totalCount > 0 ? (double) parsedCount / totalCount : 0.0;
         Component barLabel = Component.empty();
         if (!this.candidatesComplete) {
             barLabel = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.parse_progress_incomplete", this.parsedCount);
         } else if (this.totalCount > 0) {
-            int percent = (int) ((double) this.parsedCount / this.totalCount * 100.0);
+            int percent = (int) (progress * 100.0);
             barLabel = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.parse_progress_value",
                     percent, this.parsedCount, this.totalCount);
         }
-        JournalPalette.drawProgressBar(guiGraphics, font, leftX, barTop, contentWidth, BAR_HEIGHT,
-                this.parsedCount, this.totalCount, barLabel, false, 0);
+        parseProgress.render(guiGraphics, new UiRect(leftX, y, contentWidth, BAR_HEIGHT),
+                progress, false, Util.getMillis(), font, barLabel, JournalPalette.PROGRESS_TEXT,
+                candidatesComplete && totalCount > 0 && parsedCount >= totalCount);
         y += BAR_HEIGHT + 10;
 
         // 已发现物品列表
         Component discoveredLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.discovered_items");
         boolean discoveredLabelHovered = pointer.contains(new UiRect(leftX, y, contentWidth, font.lineHeight));
         this.discoveredLabelScrollTicks = discoveredLabelHovered ? this.discoveredLabelScrollTicks + 1 : 0;
-        PanelTextMetrics.Measured discoveredText = this.metrics.measure(discoveredLabel.getString(), font);
-        EllipsisText.draw(guiGraphics, font, this.metrics, discoveredText,
+        UiTextMetrics.Measured discoveredText = discoveredLabelHovered
+                ? this.metrics.measure(font, discoveredLabel.getString())
+                : this.metrics.fit(discoveredLabel.getString(), contentWidth, font);
+        TextScroll.drawWithEllipsis(guiGraphics, font, discoveredText.text(), discoveredText.width(),
                 leftX, y, contentWidth,
                 LABEL_COLOR, discoveredLabelHovered, this.discoveredLabelScrollTicks, false);
         y = listStartY(y);
@@ -161,9 +173,12 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
             int emptyWidth = contentWidth - 4;
             boolean emptyHovered = pointer.contains(new UiRect(leftX + 2, y, emptyWidth, font.lineHeight));
             this.emptyStateScrollTicks = emptyHovered ? this.emptyStateScrollTicks + 1 : 0;
-            PanelTextMetrics.Measured emptyText = this.metrics.measure(Component.translatable(
-                    "screen.unsuspiciousblock.archaeology_journal.no_discoveries").getString(), font);
-            EllipsisText.draw(guiGraphics, font, this.metrics, emptyText,
+            String emptyLabel = Component.translatable(
+                    "screen.unsuspiciousblock.archaeology_journal.no_discoveries").getString();
+            UiTextMetrics.Measured emptyText = emptyHovered
+                    ? this.metrics.measure(font, emptyLabel)
+                    : this.metrics.fit(emptyLabel, emptyWidth, font);
+            TextScroll.drawWithEllipsis(guiGraphics, font, emptyText.text(), emptyText.width(),
                     leftX + 2, y, emptyWidth, MUTED_COLOR, emptyHovered, this.emptyStateScrollTicks, false);
             y += 12;
         } else {
@@ -176,8 +191,8 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
             int showCount = Math.max(0, to - from);
             int countColumnWidth = 0;
             for (int i = from; i < to; i++) {
-                countColumnWidth = Math.max(countColumnWidth, this.metrics.measure(
-                        formatCount(this.unlockedItems.get(i).item.count()), font).width());
+                countColumnWidth = Math.max(countColumnWidth, this.metrics.measure(font,
+                        formatCount(this.unlockedItems.get(i).item.count())).width());
             }
 
             for (int i = 0; i < showCount; i++) {
@@ -197,7 +212,7 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
                 });
 
                 // 获得次数
-                PanelTextMetrics.Measured count = this.metrics.measure(formatCount(item.count()), font);
+                UiTextMetrics.Measured count = this.metrics.measure(font, formatCount(item.count()));
                 int countX = leftX + contentWidth - countColumnWidth;
                 guiGraphics.drawString(font, count.text(), countX + countColumnWidth - count.width(),
                         rowY + 2, LABEL_COLOR, false);
@@ -215,8 +230,10 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
                 }
                 // 名称（搜索不匹配时变暗）
                 int nameColor = entry.highlighted ? LABEL_COLOR : MUTED_COLOR;
-                PanelTextMetrics.Measured name = this.metrics.measure(item.displayName().getString(), font);
-                EllipsisText.draw(guiGraphics, font, this.metrics, name,
+                UiTextMetrics.Measured name = hovered
+                        ? this.metrics.measure(font, item.displayName().getString())
+                        : this.metrics.fit(item.displayName().getString(), nameMaxWidth, font);
+                TextScroll.drawWithEllipsis(guiGraphics, font, name.text(), name.width(),
                         nameX, rowY + 2, nameMaxWidth, nameColor, hovered, entry.scrollTicks, false);
             }
             y += showCount * ITEM_ROW_HEIGHT + 6;
@@ -225,10 +242,10 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
         // 模组来源：名称足够短时与标签同行，过长时从下一行开始换行
         y = Math.max(y, this.layout.rightPageBottom() - MOD_SOURCE_TOP_OFFSET);
         Component modLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.mod_source");
-        PanelTextMetrics.Measured labelText = this.metrics.measure(modLabel.getString(), font);
+        UiTextMetrics.Measured labelText = this.metrics.measure(font, modLabel.getString());
         int labelWidth = labelText.width();
-        int gap = this.metrics.measure(" ", font).width();
-        int sourceWidth = this.metrics.measure(this.modSource, font).width();
+        int gap = this.metrics.measure(font, " ").width();
+        int sourceWidth = this.metrics.measure(font, this.modSource).width();
         guiGraphics.drawString(font, labelText.text(), leftX, y, LABEL_COLOR, false);
         if (labelWidth + gap + sourceWidth <= contentWidth) {
             guiGraphics.drawString(font, this.modSource, leftX + labelWidth + gap, y, LABEL_COLOR, false);

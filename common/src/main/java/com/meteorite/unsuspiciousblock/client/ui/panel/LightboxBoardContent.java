@@ -15,8 +15,9 @@ import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalTooltipSpec;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -53,7 +54,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     protected record Hotspot(
             String id,
             UiRect rect,
-            @Nullable JournalTooltipSpec tooltip,
+            @Nullable UiRichTooltipSpec tooltip,
             @Nullable UiAction action,
             @Nullable UiAction secondaryAction
     ) {
@@ -121,12 +122,12 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
 
     /** 子类在 {@link #rebuildBoard} 内登记可悬停或可点击热点（后登记者命中优先级更高）。 */
     protected final void registerHotspot(String id, UiRect rect,
-                                         @Nullable JournalTooltipSpec tooltip, @Nullable UiAction action) {
+                                         @Nullable UiRichTooltipSpec tooltip, @Nullable UiAction action) {
         registerHotspot(id, rect, tooltip, action, null);
     }
 
     /** 登记同一热点的主键动作与可选右键短按动作。 */
-    protected final void registerHotspot(String id, UiRect rect, @Nullable JournalTooltipSpec tooltip,
+    protected final void registerHotspot(String id, UiRect rect, @Nullable UiRichTooltipSpec tooltip,
                                          @Nullable UiAction action, @Nullable UiAction secondaryAction) {
         hotspots.add(new Hotspot(id, rect, tooltip, action, secondaryAction));
     }
@@ -594,7 +595,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         if (hit == null || hit.tooltip() == null || hit.tooltip().isEmpty()) {
             return base;
         }
-        return JournalRichTooltip.attach(base, hit.tooltip());
+        return JournalRichTooltip.attach(base, hit.tooltip(), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     @Override
