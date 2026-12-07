@@ -1,39 +1,40 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Entrance;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Cause;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Stage;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadValues;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Origin;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Query;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramEvaluator.Event;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
-import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.GsonHelper;
 import net.minecraft.world.item.Item;
 
-import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-/** 原始观测的线下表示。物品、来源和查询只使用具名值。 */
+/** 以具名值编码原始观测，使证据可在不同服务端进程间复用。 */
 public final class LootObservationCodec {
-    private static final String TABLE = "table";
     private static final Codec<Item> ITEM = BuiltInRegistries.ITEM.byNameCodec();
     private static final Codec<Set<Item>> ITEMS = ITEM.listOf().xmap(Set::copyOf, items -> items.stream()
             .sorted(Comparator.comparing(BuiltInRegistries.ITEM::getKey))
@@ -43,7 +44,7 @@ public final class LootObservationCodec {
     private static final Codec<UnknownReason> REASON = enumCodec(UnknownReason.class);
     private static final Codec<Bounds.IntervalProof> PROOF = enumCodec(Bounds.IntervalProof.class);
 
-    static final Codec<LootCallSite> SITE = RecordCodecBuilder.create(instance -> instance.group(
+    private static final Codec<LootCallSite> SITE = RecordCodecBuilder.create(instance -> instance.group(
             ResourceLocation.CODEC.fieldOf("source").forGetter(LootCallSite::source),
             ResourceLocation.CODEC.fieldOf("target").forGetter(LootCallSite::target),
             Codec.STRING.fieldOf("position").forGetter(LootCallSite::position),
@@ -57,7 +58,7 @@ public final class LootObservationCodec {
 
     private static final Codec<List<LootCallSite>> PATH = SITE.listOf();
     private static final Codec<Set<List<LootCallSite>>> PATHS = PATH.listOf().xmap(Set::copyOf, paths -> paths.stream()
-            .sorted(Comparator.comparing(path -> canonicalText(encodePath(path)))).toList());
+            .sorted(Comparator.comparing(path -> LootCacheDigest.of(encodePath(path)))).toList());
 
     private static final Codec<Entrance> ENTRANCE = RecordCodecBuilder.create(instance -> instance.group(
             ResourceLocation.CODEC.fieldOf("target").forGetter(Entrance::target),
@@ -65,7 +66,7 @@ public final class LootObservationCodec {
             PATHS.optionalFieldOf("paths", Set.of()).forGetter(Entrance::paths)
     ).apply(instance, (target, site, paths) -> new Entrance(target, site.orElse(null), paths)));
 
-    static final Codec<Query> QUERY = RecordCodecBuilder.create(instance -> instance.group(
+    private static final Codec<Query> QUERY = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.optionalFieldOf("signature").forGetter(query -> Optional.ofNullable(query.signature())),
             ORIGIN.optionalFieldOf("origin").forGetter(query -> Optional.ofNullable(query.origin())),
             ENTRANCE.optionalFieldOf("entrance").forGetter(query -> Optional.ofNullable(query.entrance())),
@@ -86,13 +87,16 @@ public final class LootObservationCodec {
     ).apply(instance, (item, child, raw, query) -> new Event(item.orElse(null), child.orElse(null), raw, query.orElse(null))));
 
     private static final Codec<Bounds> BOUNDS = RecordCodecBuilder.<Bounds>create(instance -> instance.group(
-            Codec.doubleRange(0, 1).fieldOf("lower").forGetter(Bounds::lower),
-            Codec.doubleRange(0, 1).fieldOf("upper").forGetter(Bounds::upper),
+            Codec.DOUBLE.fieldOf("lower").forGetter(Bounds::lower),
+            Codec.DOUBLE.fieldOf("upper").forGetter(Bounds::upper),
             REASON.optionalFieldOf("reason").forGetter(bounds -> Optional.ofNullable(bounds.reason())),
             PROOF.optionalFieldOf("proof", Bounds.IntervalProof.NONE).forGetter(Bounds::proof)
     ).apply(instance, (lower, upper, reason, proof) -> new Bounds(lower, upper, reason.orElse(null), proof)))
+            // 加权求和会越过概率端点数个 ULP，保留原始精度以复用后续递推。
             .validate(bounds -> Double.isFinite(bounds.lower()) && Double.isFinite(bounds.upper())
-                    && bounds.lower() <= bounds.upper()
+                    && bounds.lower() >= -LootProbabilityMath.EPSILON
+                    && bounds.upper() <= 1 + LootProbabilityMath.EPSILON
+                    && bounds.lower() <= bounds.upper() + LootProbabilityMath.EPSILON
                     ? DataResult.success(bounds) : DataResult.error(() -> "Invalid observed probability bounds"));
 
     private static final Codec<LootResultSignature> SIGNATURE = Codec.STRING.comapFlatMap(key -> {
@@ -110,76 +114,70 @@ public final class LootObservationCodec {
             Codec.STRING.fieldOf("operation").forGetter(Cause::operation)
     ).apply(instance, Cause::new));
 
-    static CompoundTag reads(ReadValues reads) {
-        var encoded = new CompoundTag();
-        for (var entry : reads.values().entrySet()) {
-            String name = entry.getKey().domain().toString();
-            var domain = encoded.getCompound(name);
-            domain.put(entry.getKey().subject(), entry.getValue());
-            encoded.put(name, domain);
-        }
-        return encoded;
-    }
-
     static Tag encodePath(List<LootCallSite> path) {
         return PATH.encodeStart(NbtOps.INSTANCE, path).getOrThrow();
     }
 
-    static ListTag orderedEvents(Iterable<Event> values) {
-        return ordered(EVENT, values);
-    }
-
-    private static void requireList(CompoundTag value, String key, int elementType) {
-        if (value.get(key) instanceof ListTag list && (list.isEmpty() || list.getElementType() == elementType)) return;
-        throw new IllegalArgumentException("Invalid observation list " + key);
-    }
-
-    /** 校验存档中的查询和证据，派生缓存中的异常记录可独立重算。 */
-    public static boolean validStoredEvidence(CompoundTag query, CompoundTag evidence) {
-        try {
-            if (!query.contains(TABLE, Tag.TAG_STRING) || ResourceLocation.tryParse(query.getString(TABLE)) == null) return false;
-            requireList(query, "observations", Tag.TAG_COMPOUND);
-            EVENT.listOf().parse(NbtOps.INSTANCE, query.get("observations")).getOrThrow();
-            var vector = Evidence.CODEC.parse(NbtOps.INSTANCE, evidence).getOrThrow();
-            if (vector.values().stream().map(Value::event).distinct().count() != vector.values().size()) return false;
-            if (vector.causes().stream().map(TargetCauses::query).distinct().count() != vector.causes().size()) return false;
-            return vector.signatureItems().stream().map(SignatureItem::signature).distinct().count()
-                    == vector.signatureItems().size();
-        } catch (RuntimeException exception) {
-            return false;
+    static ListTag orderedEvents(Collection<Event> values) {
+        record EncodedEvent(LootCacheDigest digest, Tag tag) {}
+        var encoded = new ArrayList<EncodedEvent>(values.size());
+        for (Event value : values) {
+            var tag = EVENT.encodeStart(NbtOps.INSTANCE, value).getOrThrow();
+            encoded.add(new EncodedEvent(LootCacheDigest.of(tag), tag));
         }
-    }
-
-    static void checkEncoding(CompoundTag key, CompoundTag evidence) throws IOException {
-        try (var output = new DataOutputStream(OutputStream.nullOutputStream())) {
-            // NBT 字符串编码长度以字节计，有独立于观测容量的上限。
-            key.write(output);
-            evidence.write(output);
-        }
-    }
-
-    private static <T> ListTag ordered(Codec<T> codec, Iterable<T> values) {
-        var encoded = new ArrayList<Tag>();
-        for (T value : values) encoded.add(codec.encodeStart(NbtOps.INSTANCE, value).getOrThrow());
-        encoded.sort(Comparator.comparing(LootObservationCodec::canonicalText));
+        encoded.sort(Comparator.comparing(EncodedEvent::digest));
         var list = new ListTag();
-        list.addAll(encoded);
+        encoded.forEach(value -> list.add(value.tag()));
         return list;
     }
 
-    private static String canonicalText(Tag tag) {
-        if (!(tag instanceof CompoundTag) && !(tag instanceof ListTag)) return tag.toString();
-        var text = new StringBuilder();
-        if (tag instanceof CompoundTag compound) {
-            text.append('{');
-            for (String key : compound.getAllKeys().stream().sorted().toList()) {
-                text.append(StringTag.valueOf(key)).append(':').append(canonicalText(compound.get(key))).append(',');
-            }
-            return text.append('}').toString();
+    static DataResult<StoredEvidence> encode(Evidence evidence) {
+        return Evidence.CODEC.encodeStart(JsonOps.INSTANCE, evidence).map(json -> {
+            var bytes = json.toString().getBytes(StandardCharsets.UTF_8);
+            return new StoredEvidence(new ByteArrayTag(bytes), evidence);
+        });
+    }
+
+    /** 在磁盘边界解析一次证据，供同分片的后台查询复用。 */
+    public static StoredEvidence decode(ByteArrayTag tag) throws IOException {
+        var payload = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(tag.getAsByteArray())).toString();
+        var result = Evidence.CODEC.parse(JsonOps.INSTANCE, GsonHelper.parse(payload));
+        var evidence = result.result().orElseThrow(() -> new IOException(
+                result.error().orElseThrow().message()));
+        if (evidence.values().stream().map(Value::event).distinct().count() != evidence.values().size()
+                || evidence.causes().stream().map(TargetCauses::query).distinct().count() != evidence.causes().size()
+                || evidence.signatureItems().stream().map(SignatureItem::signature).distinct().count()
+                != evidence.signatureItems().size()
+                || evidence.unavailable().stream().map(UnavailableTarget::event).distinct().count()
+                != evidence.unavailable().size()) {
+            throw new IOException("Duplicate observed evidence keys");
         }
-        text.append('[');
-        for (Tag element : (ListTag) tag) text.append(canonicalText(element)).append(',');
-        return text.append(']').toString();
+        return new StoredEvidence(tag, evidence);
+    }
+
+    /** 证据自带已编码的字节体，主线程可以直接计量和提交。 */
+    public static final class StoredEvidence {
+        private final ByteArrayTag encoded;
+        private final Evidence evidence;
+
+        private StoredEvidence(ByteArrayTag encoded, Evidence evidence) {
+            this.encoded = encoded;
+            this.evidence = evidence;
+        }
+
+        /** 只计量纯证据体，查询和依赖摘要另计入分片开销。 */
+        public int bytes() {
+            return encoded.size();
+        }
+
+        /** 交给分片写盘的副本与后台保留的证据分离。 */
+        public Tag toTag() {
+            return encoded.copy();
+        }
+
+        Evidence evidence() {
+            return evidence;
+        }
     }
 
     record Value(Event event, Bounds bounds) {
@@ -192,7 +190,15 @@ public final class LootObservationCodec {
     record Evidence(List<Value> values, Bounds items, Bounds children, List<LootResultSignature> discoveries,
                     List<SignatureItem> signatureItems, List<TargetCauses> causes,
                     List<UnavailableTarget> unavailable, boolean excludedEntries) {
-        static final Codec<Evidence> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+        Evidence {
+            values = List.copyOf(values);
+            discoveries = List.copyOf(discoveries);
+            signatureItems = List.copyOf(signatureItems);
+            causes = List.copyOf(causes);
+            unavailable = List.copyOf(unavailable);
+        }
+
+        private static final Codec<Evidence> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 Value.CODEC.listOf().fieldOf("values").forGetter(Evidence::values),
                 BOUNDS.fieldOf("items").forGetter(Evidence::items),
                 BOUNDS.fieldOf("children").forGetter(Evidence::children),
@@ -212,6 +218,10 @@ public final class LootObservationCodec {
     }
 
     record TargetCauses(Query query, List<Cause> causes) {
+        TargetCauses {
+            causes = List.copyOf(causes);
+        }
+
         private static final Codec<TargetCauses> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                 QUERY.fieldOf("query").forGetter(TargetCauses::query),
                 CAUSE.listOf().fieldOf("causes").forGetter(TargetCauses::causes)

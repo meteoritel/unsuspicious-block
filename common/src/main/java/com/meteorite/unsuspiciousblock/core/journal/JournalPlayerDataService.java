@@ -3,16 +3,17 @@ package com.meteorite.unsuspiciousblock.core.journal;
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalDataMigrationManager;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalLogState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSession;
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSessionHolder;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage;
 import com.meteorite.unsuspiciousblock.core.network.ArchaeologyJournalNetwork;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
 import com.meteorite.unsuspiciousblock.core.world.JournalLogStorage;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -21,12 +22,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
-/**
- * 玩家考古手册数据的统一管理入口。
- * <p>
- * 解锁进度仍由玩家 NBT 持久化，日志仍由分片存储持久化；本服务只统一二者的
- * 服务端生命周期、登录恢复和迁移顺序，不改变任何现有数据格式。
- */
+/** 统一玩家笔记的登录恢复与迁移顺序，并驱动笔记相关的存档分片。 */
 public final class JournalPlayerDataService {
     private static final String PLAYER_TAG = "unsuspiciousblock_archaeology_journal";
 
@@ -42,19 +38,25 @@ public final class JournalPlayerDataService {
     private JournalPlayerDataService() {
     }
 
-    // 服务端启动时初始化日志存储并执行必要的存储布局迁移
+    /** 在首个目录请求之前建立日志与概率缓存的存档入口。 */
     public static void onServerStarted(MinecraftServer server) {
         JournalLogStorage.start(server);
+        LootCacheStorage.onServerStarted(server);
     }
 
-    // 服务端停止前统一刷新日志分片
+    /** 释放存档之前提交日志和已接受的概率缓存分片。 */
     public static void onServerStopped(MinecraftServer server) {
-        JournalLogStorage.stop(server);
+        try {
+            JournalLogStorage.stop(server);
+        } finally {
+            LootCacheStorage.onServerStopped(server);
+        }
     }
 
-    // 服务端 tick 驱动日志分片的限量落盘
+    /** 按各存储的节拍落盘，避免每次玩家变更都触发磁盘写入。 */
     public static void onServerTick(MinecraftServer server) {
         JournalLogStorage.tick(server);
+        LootCacheStorage.onServerTick(server);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             JournalLogHandler.tick(player);
             JournalStateHandler.tick(player);

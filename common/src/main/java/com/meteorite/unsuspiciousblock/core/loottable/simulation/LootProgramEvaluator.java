@@ -2,7 +2,11 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest.Writer;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData.Address;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.ObservationDigestKey;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -18,24 +22,19 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRul
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Cause;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Stage;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadKey;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadValues;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationCodec.StoredEvidence;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
-import com.mojang.serialization.DataResult;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.function.*;
@@ -116,26 +115,26 @@ final class LootProgramEvaluator {
         private final Map<LootProgram.Table, Map<ObservationQuery, Observation>> entries = new IdentityHashMap<>();
         private final LootObservationData.Snapshot saved;
         private final LootObservationInputs inputs;
-        private final Map<CompoundTag, CompoundTag> writes = new LinkedHashMap<>();
-        private final Set<CompoundTag> savedHits = new LinkedHashSet<>();
+        private final ResourceLocation rootTable;
+        private final Map<Address, StoredEvidence> writes = new LinkedHashMap<>();
+        private final Set<Address> savedHits = new LinkedHashSet<>();
         private long stagedBytes;
         private int size;
         private int diskHits;
         private int misses;
         private int differentDependencies;
-        private int invalidEvidence;
-        private int keyFailures;
+        private int uncacheable;
         private int evidenceEncodingFailures;
-        private int nbtEncodingFailures;
         private int oversized;
         private int stagingRefusals;
         private int recursions;
         private long lookupNanos;
         private long nativeNanos;
 
-        ObservationCache(LootObservationData.Snapshot saved, LootObservationInputs inputs) {
+        ObservationCache(LootObservationData.Snapshot saved, LootObservationInputs inputs, ResourceLocation rootTable) {
             this.saved = saved;
             this.inputs = inputs;
+            this.rootTable = rootTable;
         }
 
         private @Nullable Observation get(LootProgram.Table table, ObservationQuery key) {
@@ -149,50 +148,35 @@ final class LootProgramEvaluator {
             size++;
         }
 
-        private @Nullable Observation restore(@Nullable CompoundTag key) {
-            var tag = lookup(key);
-            if (tag == null) return null;
-            var reading = LootObservationCodec.Evidence.CODEC.parse(NbtOps.INSTANCE, tag).result().orElse(null);
-            if (reading == null) {
-                invalidEvidence++;
-                return null;
-            }
-            Map<Event, Bounds> events = new LinkedHashMap<>();
-            for (var value : reading.values()) {
-                if (events.put(value.event(), value.bounds()) != null) {
-                    invalidEvidence++;
+        private @Nullable Observation restore(@Nullable Address address) {
+            if (address == null) return null;
+            var stored = writes.get(address);
+            if (stored == null) {
+                var reading = saved.lookup(address);
+                if (reading.otherDependencies()) differentDependencies++;
+                stored = reading.evidence();
+                if (stored == null) {
+                    misses++;
                     return null;
                 }
+                diskHits++;
+                if (savedHits.size() < MAX_OBSERVATIONS) savedHits.add(address);
             }
+            var evidence = stored.evidence();
+            var events = new LinkedHashMap<Event, Bounds>();
+            evidence.values().forEach(value -> events.put(value.event(), value.bounds()));
             var outputs = new ObservedOutputs(List.of());
-            outputs.signatures.addAll(reading.discoveries());
-            reading.signatureItems().forEach(item -> outputs.items.put(item.signature(), item.item()));
-            reading.causes().forEach(target -> outputs.causes.put(target.query(), Set.copyOf(target.causes())));
-            acceptHit(key);
+            outputs.signatures.addAll(evidence.discoveries());
+            evidence.signatureItems().forEach(item -> outputs.items.put(item.signature(), item.item()));
+            evidence.causes().forEach(target -> outputs.causes.put(target.query(), Set.copyOf(target.causes())));
             var unavailable = new LinkedHashMap<Event, UnknownReason>();
-            reading.unavailable().forEach(value -> unavailable.put(value.event(), value.reason()));
-            var gaps = Gaps.of(unavailable, reading.excludedEntries());
-            return new Observation(new Vector(events, reading.items(), reading.children(), gaps), outputs);
+            evidence.unavailable().forEach(value -> unavailable.put(value.event(), value.reason()));
+            var gaps = Gaps.of(unavailable, evidence.excludedEntries());
+            return new Observation(new Vector(events, evidence.items(), evidence.children(), gaps), outputs);
         }
 
-        private @Nullable CompoundTag lookup(@Nullable CompoundTag key) {
-            if (key == null) return null;
-            var staged = writes.get(key);
-            if (staged != null) return staged;
-            var reading = saved.lookup(key);
-            if (reading.otherDependencies()) differentDependencies++;
-            if (reading.evidence() == null) misses++;
-            return reading.evidence();
-        }
-
-        private void acceptHit(CompoundTag key) {
-            if (writes.containsKey(key)) return;
-            diskHits++;
-            if (savedHits.size() < MAX_OBSERVATIONS) savedHits.add(key);
-        }
-
-        private void stage(@Nullable CompoundTag key, Observation observed) {
-            if (key == null) return;
+        private void stage(@Nullable Address address, Observation observed) {
+            if (address == null || writes.containsKey(address)) return;
             var result = observed.result();
             var values = result.events().entrySet().stream()
                     .map(entry -> new LootObservationCodec.Value(entry.getKey(), entry.getValue())).toList();
@@ -204,63 +188,50 @@ final class LootProgramEvaluator {
                     .map(entry -> new LootObservationCodec.UnavailableTarget(entry.getKey(), entry.getValue())).toList();
             var evidence = new LootObservationCodec.Evidence(values, result.items(), result.children(),
                     List.copyOf(observed.outputs().signatures), signatures, causes, unavailable, result.gaps().excluded());
-            var encoded = LootObservationCodec.Evidence.CODEC.encodeStart(NbtOps.INSTANCE, evidence);
-            if (encoded.result().orElse(null) instanceof CompoundTag tag) {
-                stage(key, tag);
+            var encoded = LootObservationCodec.encode(evidence);
+            var stored = encoded.result().orElse(null);
+            if (stored == null) {
+                evidenceEncodingFailures++;
+                Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                        .log("{}Loot observation encoding failure: stage=evidence_codec table={} reason={}",
+                                Constants.LOG_TAG, address.table(),
+                                encoded.error().orElseThrow().message());
                 return;
             }
-            evidenceEncodingFailures++;
-            Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                    .log("{}Loot observation encoding failure: stage=evidence_codec table={} reason={}",
-                            Constants.LOG_TAG, LootObservationData.queryTable(key),
-                            encoded.error().map(DataResult.Error::message).orElse("expected compound tag"));
-        }
-
-        private void stage(CompoundTag key, CompoundTag evidence) {
-            if (writes.containsKey(key)) return;
-            long bytes = LootObservationData.recordSize(key, evidence);
-            if (LootObservationData.exceedsRecordLimit(bytes)) {
+            int bytes = stored.bytes();
+            if (LootObservationData.exceedsEvidenceLimit(bytes)) {
                 oversized++;
-                LootObservationData.logOversizedRecord(key, evidence, bytes);
+                Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                        .log("{}Loot observation oversized: table={} query={} evidence_bytes={}",
+                                Constants.LOG_TAG, address.table(), address.key().queryDigest(), bytes);
                 return;
             }
             if (writes.size() >= MAX_OBSERVATIONS || stagedBytes + bytes > MAX_WRITE_BYTES) {
                 stagingRefusals++;
                 return;
             }
-            try {
-                LootObservationCodec.checkEncoding(key, evidence);
-            } catch (IOException exception) {
-                nbtEncodingFailures++;
-                Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                        .log("{}Loot observation encoding failure: stage=check_encoding table={} reason={}",
-                                Constants.LOG_TAG, LootObservationData.queryTable(key), exception.getMessage());
-                return;
-            }
-            writes.put(key, evidence);
+            writes.put(address, stored);
             stagedBytes += bytes;
         }
 
-        private @Nullable CompoundTag keyFailure(LootProgram.Table table, String reason) {
-            keyFailures++;
+        private @Nullable Address uncacheable(LootProgram.Table table, String reason) {
+            uncacheable++;
             Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                    .log("{}Loot observation encoding failure: stage=observation_key address={} reason={}",
+                    .log("{}Loot observation has uncaptured inputs: address={} reason={}",
                             Constants.LOG_TAG, table.address(), reason);
             return null;
         }
 
         void commit(LootObservationData data, boolean baseline) {
-            data.commit(writes, savedHits, baseline);
+            data.commit(saved, writes, savedHits, baseline);
         }
 
         String diagnostics() {
             return "observation_hits=" + diskHits + " observation_misses=" + misses
                     + " observation_read_mismatch=" + differentDependencies
-                    + " observation_invalid_evidence=" + invalidEvidence
-                    + " observation_encoding_failures=" + (keyFailures + evidenceEncodingFailures + nbtEncodingFailures)
-                    + " observation_key_failures=" + keyFailures
+                    + " observation_uncacheable=" + uncacheable
+                    + " observation_encoding_failures=" + evidenceEncodingFailures
                     + " observation_evidence_codec_failures=" + evidenceEncodingFailures
-                    + " observation_check_encoding_failures=" + nbtEncodingFailures
                     + " observation_oversized=" + oversized + " observation_staging_refusals=" + stagingRefusals
                     + " observation_staged_bytes=" + stagedBytes
                     + " native_evaluations=" + recursions + " observation_lookup_us=" + lookupNanos / 1_000
@@ -781,14 +752,10 @@ final class LootProgramEvaluator {
     private Vector table(LootProgram.Table table, TableUse use) {
         var query = new ObservationQuery(use, requestedObservations, collectSignatureItems, factReads(table, use));
         Observation cached = observations.get(table, query);
-        CompoundTag durable = null;
+        Address durable = null;
         if (cached == null) {
             long started = System.nanoTime();
-            try {
-                durable = observationKey(table, query);
-            } catch (RuntimeException exception) {
-                observations.keyFailure(table, exception.toString());
-            }
+            durable = observationKey(table, query);
             cached = observations.restore(durable);
             observations.lookupNanos += System.nanoTime() - started;
             if (cached != null) observations.put(table, query, cached);
@@ -840,54 +807,57 @@ final class LootProgramEvaluator {
         }
     }
 
-    private @Nullable CompoundTag observationKey(LootProgram.Table table, ObservationQuery query) {
-        var address = table.address();
+    private @Nullable Address observationKey(LootProgram.Table table, ObservationQuery query) {
         var inputs = observations.inputs.table(table);
-        if (address == null) return observations.keyFailure(table, "missing table address");
-        if (inputs == null) return observations.keyFailure(table, "uncapturable table inputs");
+        if (inputs == null) return observations.uncacheable(table, "table rules");
 
-        var name = new CompoundTag();
-        name.putString("table", address.table().toString());
+        var address = table.address();
+        var tableId = address == null ? observations.rootTable : address.table();
         var use = query.use();
-        boolean split = use.split() || use.probes().stream().anyMatch(EntranceProbe::split);
-        name.put("route", observingRoute(use.route()));
-        name.putBoolean("split", use.split());
-        name.putBoolean("collect_signature_items", query.collectSignatureItems());
-        name.put("observations", LootObservationCodec.orderedEvents(query.events()));
-        if (query.events().stream().anyMatch(LootProgramEvaluator::needsCallPath)) {
-            name.put("path", LootObservationCodec.encodePath(use.path()));
-        }
-        if (!use.probes().isEmpty()) {
-            var probes = new ListTag();
-            for (var probe : use.probes()) {
-                var value = new CompoundTag();
-                value.putInt("outer_functions", probe.outerFunctions());
-                value.putBoolean("split", probe.split());
-                value.put("observations", LootObservationCodec.orderedEvents(probe.observations()));
-                probes.add(value);
-            }
-            name.put("probes", probes);
-        }
+        var reads = new LootObservationInputs.Reads();
+        reads.include(inputs);
+        var outer = LootObservationInputs.functions(use.functions(), reads);
+        if (!reads.complete) return observations.uncacheable(table, "outer functions");
 
-        var additional = new LootObservationInputs.Reads();
-        additional.items.addAll(inputs.items());
-        var outer = LootObservationInputs.functions(use.functions(), additional);
-        if (!additional.complete) return observations.keyFailure(table, "uncapturable outer functions");
-        var captured = observations.inputs.readValues(table, split);
-        if (captured == ReadValues.EMPTY) return observations.keyFailure(table, "uncapturable table reads");
-        var combined = new LinkedHashMap<>(captured.values());
-        if (!observations.inputs.appendAdditional(combined, additional, split)) {
-            return observations.keyFailure(table, "uncapturable additional reads");
+        boolean split = use.split() || use.probes().stream().anyMatch(EntranceProbe::split);
+        var dependencies = new LinkedHashMap<ReadKey, LootCacheDigest>();
+        dependencies.put(LootObservationInputs.tableRead(tableId), inputs.rules());
+        if (!observations.inputs.appendItemReads(dependencies, reads, split)) {
+            return observations.uncacheable(table, "item defaults");
         }
-        if (!outer.isEmpty()) combined.put(OUTER_FUNCTIONS, outer);
+        if (!outer.isEmpty()) dependencies.put(OUTER_FUNCTIONS, LootCacheDigest.of(outer));
         if (!query.factReads().isEmpty()) {
             var values = new CompoundTag();
             query.factReads().forEach((identity, selected) ->
                     values.putBoolean((identity.semantic() ? "semantic:" : "opaque:") + identity.key(), selected));
-            combined.put(SHARED_FACTS, values);
+            dependencies.put(SHARED_FACTS, LootCacheDigest.of(values));
         }
-        appendRouteReads(table, use.route(), combined);
-        return LootObservationData.key(name, LootObservationCodec.reads(new ReadValues(combined)));
+        dependencies.put(CALL_ROUTES, LootCacheDigest.of(writer ->
+                appendRouteReads(table, use.route(), writer, new IdentityHashMap<>())));
+        return new Address(tableId, new ObservationDigestKey(queryDigest(tableId, query),
+                LootObservationInputs.dependencies(dependencies)));
+    }
+
+    private LootCacheDigest queryDigest(ResourceLocation tableId, ObservationQuery query) {
+        var use = query.use();
+        boolean hasPath = query.events().stream().anyMatch(LootProgramEvaluator::needsCallPath)
+                || use.probes().stream().flatMap(probe -> probe.observations().stream())
+                .anyMatch(LootProgramEvaluator::needsCallPath);
+        return LootCacheDigest.of(writer -> {
+            writer.text(tableId.toString());
+            writer.tag(observingRoute(use.route()));
+            writer.integer(use.split() ? 1 : 0);
+            writer.integer(query.collectSignatureItems() ? 1 : 0);
+            writer.tag(LootObservationCodec.orderedEvents(query.events()));
+            writer.integer(hasPath ? 1 : 0);
+            if (hasPath) writer.tag(LootObservationCodec.encodePath(use.path()));
+            writer.integer(use.probes().size());
+            for (var probe : use.probes()) {
+                writer.integer(probe.outerFunctions());
+                writer.integer(probe.split() ? 1 : 0);
+                writer.tag(LootObservationCodec.orderedEvents(probe.observations()));
+            }
+        });
     }
 
     private Map<ConditionIdentity, Boolean> factReads(LootProgram.Table table, TableUse use) {
@@ -906,13 +876,7 @@ final class LootProgramEvaluator {
         return query != null && query.entrance() != null && !query.entrance().paths().isEmpty();
     }
 
-    private void appendRouteReads(LootProgram.Table table, Route<LootCallSite> parent, Map<ReadKey, Tag> dependencies) {
-        var reads = new ListTag();
-        appendRouteReads(table, parent, reads, new IdentityHashMap<>());
-        if (!reads.isEmpty()) dependencies.put(CALL_ROUTES, reads);
-    }
-
-    private void appendRouteReads(LootProgram.Table table, Route<LootCallSite> parent, ListTag reads,
+    private void appendRouteReads(LootProgram.Table table, Route<LootCallSite> parent, Writer reads,
                                   Map<LootProgram.Table, Set<Route<LootCallSite>>> visited) {
         if (!parent.open() || !visited.computeIfAbsent(table, ignored -> new LinkedHashSet<>()).add(parent)) return;
         for (var pool : table.pools()) {
@@ -921,7 +885,7 @@ final class LootProgramEvaluator {
         }
     }
 
-    private void appendRouteReads(List<LootProgram.Entry> entries, Route<LootCallSite> parent, ListTag reads,
+    private void appendRouteReads(List<LootProgram.Entry> entries, Route<LootCallSite> parent, Writer reads,
                                   Map<LootProgram.Table, Set<Route<LootCallSite>>> visited) {
         for (var entry : entries) {
             if (entry.gate().chance() == 0) continue;
@@ -933,7 +897,7 @@ final class LootProgramEvaluator {
                 if (site != null) {
                     var resolved = observingRoute(route);
                     resolved.put("site", LootObservationInputs.site(site));
-                    reads.add(resolved);
+                    reads.tag(resolved);
                 }
                 appendRouteReads(call.table(), route, reads, visited);
             }
@@ -1483,31 +1447,31 @@ final class LootProgramEvaluator {
         Set<DataComponentType<?>> retained = new LinkedHashSet<>();
         Set<Item> reachable = new LinkedHashSet<>();
         if (item != null) reachable.add(item);
-        if (!collectStackReads(remaining, reachable, retained)) return null;
+        if (hasUnboundedStackReads(remaining, reachable, retained)) return null;
         for (var candidate : reachable) retained.addAll(signaturePolicy.components(BuiltInRegistries.ITEM.getKey(candidate)));
         return retained;
     }
 
-    private static boolean collectStackReads(List<LootProgram.Function> remaining, Set<Item> reachable,
+    private static boolean hasUnboundedStackReads(List<LootProgram.Function> remaining, Set<Item> reachable,
                                              Set<DataComponentType<?>> retained) {
         for (var function : remaining) {
             var group = function.group();
             if (group != null) {
                 var predicate = group.predicate();
                 if (predicate != null) {
-                    if (!predicate.subPredicates().isEmpty()) return false;
+                    if (!predicate.subPredicates().isEmpty()) return true;
                     predicate.components().asPatch().entrySet().forEach(entry -> retained.add(entry.getKey()));
                 }
-                if (!collectStackReads(group.steps(), reachable, retained)) return false;
+                if (hasUnboundedStackReads(group.steps(), reachable, retained)) return true;
             } else {
                 if (function.input() == null && function.effect().writes().isEmpty()
-                        && function.uncertainReplacement() != Items.AIR) return false;
+                        && function.uncertainReplacement() != Items.AIR) return true;
                 var transfer = function.effect().transfer();
                 if (transfer != null) reachable.add(transfer);
                 retained.addAll(function.effect().reads());
             }
         }
-        return true;
+        return false;
     }
 
     private static boolean readsCount(LootProgram.Function function) {

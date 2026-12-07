@@ -175,7 +175,6 @@ final class LootProbabilitySimulationJob {
                         .add(signature);
             }
             var reads = new LootObservationInputs(level.registryAccess(), features, exclusions, candidates);
-            this.observations = new LootProgramEvaluator.ObservationCache(LootObservationData.get(level).snapshot(), reads);
             var signatureOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
             this.preparation = new Preparation(tables, rules, profile, host, plan, reads, candidates, exclusions, features,
                     signatureOps);
@@ -201,6 +200,8 @@ final class LootProbabilitySimulationJob {
         boolean missingProgram = state.programs.size() != regions.size();
         boolean samplingAllowed = state.complete && state.programs.size() == 1;
         var frozen = List.copyOf(state.programs);
+        this.observations = new LootProgramEvaluator.ObservationCache(
+                LootObservationData.get(level).snapshot(), state.reads, tableId);
         var gap = regions.isEmpty() ? UnknownReason.NO_REACHABLE_ENVIRONMENT
                 : missingProgram ? UnknownReason.BUDGET_EXHAUSTED : null;
         this.preparation = null;

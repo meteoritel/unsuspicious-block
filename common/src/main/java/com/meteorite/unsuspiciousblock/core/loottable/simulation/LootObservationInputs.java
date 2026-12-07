@@ -1,18 +1,17 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.HolderLookup;
-import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
@@ -25,13 +24,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /** 从原始表已绑定的算子读取本次观测的输入。 */
 final class LootObservationInputs {
@@ -43,8 +44,6 @@ final class LootObservationInputs {
     private final Map<Item, List<String>> signatures;
     private final Map<LootProgram.Table, Inputs> tables = new IdentityHashMap<>();
     private final Map<Item, ItemInput> items = new IdentityHashMap<>();
-    private final Set<DataComponentType<?>> componentReads = new LinkedHashSet<>();
-    private boolean readsEveryComponent;
 
     LootObservationInputs(HolderLookup.Provider registries, FeatureFlagSet features, LootSignaturePolicy signaturePolicy,
                           Map<Item, List<LootResultSignature>> signatures) {
@@ -58,57 +57,11 @@ final class LootObservationInputs {
     }
 
     void capture(LootProgram program) {
-        var visited = Collections.newSetFromMap(new IdentityHashMap<LootProgram.Table, Boolean>());
-        int previousReads = componentReads.size();
-        boolean previousAll = readsEveryComponent;
-        collectReads(program.root(), visited);
-        for (var modifier : program.modifiers()) {
-            for (var effect : modifier.paths()) {
-                for (var call : effect.draws()) collectReads(call.table(), visited);
-            }
-        }
-        if (componentReads.size() != previousReads || readsEveryComponent != previousAll) {
-            var captured = List.copyOf(items.keySet());
-            items.clear();
-            captured.forEach(this::captureItem);
-        }
         captureTable(program.root());
         for (var modifier : program.modifiers()) {
             for (var effect : modifier.paths()) {
                 for (var call : effect.draws()) captureTable(call.table());
             }
-        }
-    }
-
-    private void collectReads(LootProgram.Table table, Set<LootProgram.Table> visited) {
-        if (readsEveryComponent || !visited.add(table)) return;
-        collectFunctionReads(table.functions());
-        for (var pool : table.pools()) {
-            collectFunctionReads(pool.functions());
-            collectEntryReads(pool.entries(), visited);
-        }
-    }
-
-    private void collectEntryReads(List<LootProgram.Entry> entries, Set<LootProgram.Table> visited) {
-        for (var entry : entries) {
-            collectEntryReads(entry.children(), visited);
-            for (var ticket : entry.tickets()) {
-                collectFunctionReads(ticket.functions());
-                if (ticket.child() != null) collectReads(ticket.child().table(), visited);
-            }
-        }
-    }
-
-    private void collectFunctionReads(List<LootProgram.Function> functions) {
-        for (var function : functions) {
-            componentReads.addAll(function.effect().reads());
-            if (function.group() == null) continue;
-            var predicate = function.group().predicate();
-            if (predicate != null) {
-                readsEveryComponent |= !predicate.subPredicates().isEmpty();
-                predicate.components().asPatch().entrySet().forEach(entry -> componentReads.add(entry.getKey()));
-            }
-            collectFunctionReads(function.group().steps());
         }
     }
 
@@ -122,51 +75,51 @@ final class LootObservationInputs {
             ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_enchantability");
     private static final ResourceLocation FEATURE_READ = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "loot_feature");
 
-    ReadValues readValues(LootProgram.Table table, boolean split) {
-        var input = tables.get(table);
-        if (input == null || table.address() == null) return ReadValues.EMPTY;
-        var values = new LinkedHashMap<ReadKey, Tag>();
-        values.put(new ReadKey(TABLE_READ, table.address().table().toString()), input.rules());
-        input.children().forEach((name, tag) -> values.put(new ReadKey(TABLE_READ, name), tag));
-        if (!appendItemReads(values, input.items(), input.enchantableItems(), split)) return ReadValues.EMPTY;
-        return new ReadValues(values);
-    }
-
-    boolean appendAdditional(Map<ReadKey, Tag> values, Reads reads, boolean split) {
-        return appendItemReads(values, reads.items, reads.enchantableItems, split);
-    }
-
-    private boolean appendItemReads(Map<ReadKey, Tag> values, Set<Item> used, Set<Item> enchantable, boolean split) {
-        for (var item : used) {
+    boolean appendItemReads(Map<ReadKey, LootCacheDigest> values, Reads reads, boolean split) {
+        for (var item : reads.items) {
             var itemInput = items.get(item);
             if (itemInput == null) return false;
-            String id = BuiltInRegistries.ITEM.getKey(item).toString();
-            values.put(new ReadKey(ITEM_READ, id), itemInput.properties());
-            if (enchantable.contains(item)) values.put(new ReadKey(ENCHANTABILITY_READ, id), itemInput.enchantability());
-            if (split) values.put(new ReadKey(FEATURE_READ, id), ByteTag.valueOf(itemInput.enabled()));
+            Predicate<DataComponentType<?>> selected = type -> reads.everyComponent || reads.components.contains(type)
+                    || itemInput.identity().contains(type);
+            if (itemInput.unencodable().stream().anyMatch(selected)) return false;
+            var components = itemInput.components().stream().filter(component -> selected.test(component.type())).toList();
+            var fingerprint = LootCacheDigest.of(writer -> {
+                writer.digest(itemInput.signatures());
+                writer.integer(components.size());
+                for (var component : components) {
+                    writer.text(component.name());
+                    writer.digest(component.value());
+                }
+            });
+            String id = itemInput.id().toString();
+            values.put(new ReadKey(ITEM_READ, id), fingerprint);
+            if (reads.enchantableItems.contains(item)) {
+                values.put(new ReadKey(ENCHANTABILITY_READ, id), itemInput.enchantability());
+            }
+            if (split) values.put(new ReadKey(FEATURE_READ, id), itemInput.enabled());
         }
         return true;
     }
 
-    record ReadKey(ResourceLocation domain, String subject) {}
+    static LootCacheDigest dependencies(Map<ReadKey, LootCacheDigest> values) {
+        var ordered = values.entrySet().stream().sorted(Map.Entry.comparingByKey(ReadKey.ORDER)).toList();
+        return LootCacheDigest.of(writer -> {
+            writer.integer(ordered.size());
+            for (var entry : ordered) {
+                writer.text(entry.getKey().domain().toString());
+                writer.text(entry.getKey().subject());
+                writer.digest(entry.getValue());
+            }
+        });
+    }
 
-    record ReadValues(Map<ReadKey, Tag> values) {
-        static final ReadValues EMPTY = new ReadValues(Map.of());
+    static ReadKey tableRead(ResourceLocation table) {
+        return new ReadKey(TABLE_READ, table.toString());
+    }
 
-        ReadValues {
-            values = copy(values);
-        }
-
-        @Override
-        public Map<ReadKey, Tag> values() {
-            return copy(values);
-        }
-
-        private static Map<ReadKey, Tag> copy(Map<ReadKey, Tag> values) {
-            var detached = new LinkedHashMap<ReadKey, Tag>();
-            values.forEach((key, tag) -> detached.put(key, tag.copy()));
-            return Map.copyOf(detached);
-        }
+    record ReadKey(ResourceLocation domain, String subject) {
+        private static final Comparator<ReadKey> ORDER = Comparator.comparing(ReadKey::domain)
+                .thenComparing(ReadKey::subject);
     }
 
     private @Nullable Inputs captureTable(LootProgram.Table table) {
@@ -191,8 +144,8 @@ final class LootObservationInputs {
         rules.put("pools", pools);
         rules.put("functions", functions(table.functions(), reads));
         reads.items.forEach(this::captureItem);
-        var result = reads.complete ? new Inputs(rules, Map.copyOf(reads.children), Set.copyOf(reads.items),
-                Set.copyOf(reads.enchantableItems)) : null;
+        var result = reads.complete ? new Inputs(LootCacheDigest.of(rules), Set.copyOf(reads.items),
+                Set.copyOf(reads.enchantableItems), Set.copyOf(reads.components), reads.everyComponent) : null;
         tables.put(table, result);
         return result;
     }
@@ -218,11 +171,9 @@ final class LootObservationInputs {
                 for (ItemStack stack : ticket.items()) {
                     Item item = stack.getItem();
                     ticketReads.items.add(item);
-                    captureItem(item);
-                    var itemInput = items.get(item);
                     var changed = stack.getComponentsPatch();
                     var patch = DataComponentPatch.CODEC.encodeStart(ops, changed).result().orElse(null);
-                    if (itemInput == null || patch == null) {
+                    if (patch == null) {
                         ticketReads.complete = false;
                         continue;
                     }
@@ -238,16 +189,11 @@ final class LootObservationInputs {
                     var called = captureTable(call.table());
                     if (called == null) ticketReads.complete = false;
                     else {
-                        ticketReads.items.addAll(called.items());
-                        ticketReads.enchantableItems.addAll(called.enchantableItems());
-                        ticketReads.children.putAll(called.children());
+                        ticketReads.include(called);
                         var address = call.table().address();
-                        if (address == null) bound.put("inline_draw", called.rules());
-                        else {
-                            var id = address.table().toString();
-                            bound.putString("draw", id);
-                            ticketReads.children.put(id, called.rules());
-                        }
+                        if (address != null) bound.putString("draw", address.table().toString());
+                        // 摘要沿调用边绑定，保留同一表 ID 在不同调用下生效的规则。
+                        bound.putString("draw_rules", called.rules().toString());
                     }
                     if (call.site() != null) {
                         bound.put("site", site(call.site()));
@@ -267,26 +213,44 @@ final class LootObservationInputs {
         var values = new ListTag();
         for (var function : functions) {
             if (function.gate().chance() == 0) continue;
-            if (function.input() == null) {
+            var input = function.input();
+            boolean opaque = input == null && function.group() == null && function.stackOutcomes() == null
+                    && function.outcomes().isEmpty();
+            if (input == null && !opaque) {
                 reads.complete = false;
                 continue;
             }
             var value = new CompoundTag();
             value.put("gate", gate(function.gate()));
-            value.put("effect", restrictEnchantments(function.input(), reads.items));
-            if (function.group() != null) value.put("steps", functions(function.group().steps(), reads));
-            if (function.input() instanceof CompoundTag input && LootNativeFunctions.SMELTING.equals(input.getString("kind"))) {
-                var outputs = input.getCompound("outputs");
-                for (String id : outputs.getAllKeys()) {
-                    if (reads.items.contains(BuiltInRegistries.ITEM.get(ResourceLocation.parse(id)))) {
-                        var output = outputs.getCompound(id);
-                        if (output.contains("id", Tag.TAG_STRING)) {
-                            reads.items.add(BuiltInRegistries.ITEM.get(ResourceLocation.parse(output.getString("id"))));
-                        }
-                    }
-                }
+            reads.components.addAll(function.effect().reads());
+            if (opaque) {
+                // 原生求值对无结果算子走保守分支，行为由组件影响、原因和替换目标决定。
+                value.put("opaque_writes", componentNames(function.effect().writes()));
+                value.put("opaque_overwrites", componentNames(function.effect().overwrites()));
+                value.put("opaque_reads", componentNames(function.effect().reads()));
+            } else if (input instanceof CompoundTag smelting
+                    && LootNativeFunctions.SMELTING.equals(smelting.getString("kind"))) {
+                value.put("effect", smeltingReads(smelting, reads.items));
+            } else {
+                value.put("effect", restrictEnchantments(input, reads.items));
             }
-            if (function.input() instanceof CompoundTag input && ENCHANT_WITH_LEVELS.equals(input.getString("kind"))) {
+            var group = function.group();
+            if (group != null) {
+                var predicate = group.predicate();
+                if (predicate != null) {
+                    reads.everyComponent |= !predicate.subPredicates().isEmpty();
+                    predicate.components().asPatch().entrySet().forEach(entry -> reads.components.add(entry.getKey()));
+                    // 已匹配标签展开为当前物品 ID，资源重载改变成员时对应规则会失效。
+                    predicate.items().ifPresent(holders -> {
+                        var members = new ListTag();
+                        holders.stream().map(holder -> BuiltInRegistries.ITEM.getKey(holder.value())).sorted()
+                                .forEach(id -> members.add(StringTag.valueOf(id.toString())));
+                        value.put("predicate_members", members);
+                    });
+                }
+                value.put("steps", functions(group.steps(), reads));
+            }
+            if (input instanceof CompoundTag effect && ENCHANT_WITH_LEVELS.equals(effect.getString("kind"))) {
                 reads.enchantableItems.addAll(reads.items);
             }
             if (function.uncertainty() != null) value.putString("reason", function.uncertainty().name());
@@ -299,11 +263,46 @@ final class LootObservationInputs {
                     Set.of(DataComponents.ENCHANTMENTS, DataComponents.STORED_ENCHANTMENTS))) {
                 reads.items.add(Items.ENCHANTED_BOOK);
             }
-            if (function.effect().transfer() != null) reads.items.add(function.effect().transfer());
-            if (function.input().equals(StringTag.valueOf("exploration_map"))) reads.items.add(Items.FILLED_MAP);
+            var transfer = function.effect().transfer();
+            if (transfer != null) {
+                reads.items.add(transfer);
+                value.putString("transfer", BuiltInRegistries.ITEM.getKey(transfer).toString());
+            }
+            if (input instanceof StringTag effect && effect.getAsString().equals("exploration_map")) {
+                reads.items.add(Items.FILLED_MAP);
+            }
             values.add(value);
         }
         return values;
+    }
+
+    private static ListTag componentNames(Set<DataComponentType<?>> types) {
+        var names = new ListTag();
+        types.stream().map(type -> BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(type).orElseThrow().location())
+                .sorted()
+                .forEach(id -> names.add(StringTag.valueOf(id.toString())));
+        return names;
+    }
+
+    private static CompoundTag smeltingReads(CompoundTag input, Set<Item> reachable) {
+        var results = new CompoundTag();
+        var outputs = input.getCompound("outputs");
+        var produced = new LinkedHashSet<Item>();
+        for (var item : reachable) {
+            var id = BuiltInRegistries.ITEM.getKey(item).toString();
+            if (!(outputs.get(id) instanceof CompoundTag output) || output.isEmpty()) continue;
+            var result = new CompoundTag();
+            result.put("stack", output);
+            int count = output.contains("count", Tag.TAG_ANY_NUMERIC) ? output.getInt("count") : 1;
+            result.putInt("yield", Services.PLATFORM.lootSmeltingYield(count));
+            results.put(id, result);
+            produced.add(BuiltInRegistries.ITEM.get(ResourceLocation.parse(output.getString("id"))));
+        }
+        reachable.addAll(produced);
+        var effect = new CompoundTag();
+        effect.putString("kind", LootNativeFunctions.SMELTING);
+        effect.put("outputs", results);
+        return effect;
     }
 
     private static Tag restrictEnchantments(Tag input, Set<Item> reachable) {
@@ -348,31 +347,36 @@ final class LootObservationInputs {
     private void captureItem(Item item) {
         if (items.containsKey(item)) return;
         var stack = new ItemStack(item);
-        var defaults = stack.getComponents();
         var id = BuiltInRegistries.ITEM.getKey(item);
-        if (!readsEveryComponent) {
-            var identity = signaturePolicy.components(id);
-            var enchanted = item == Items.BOOK
-                    ? signaturePolicy.components(BuiltInRegistries.ITEM.getKey(Items.ENCHANTED_BOOK))
-                    : Set.<DataComponentType<?>>of();
-            defaults = defaults.filter(type -> identity.contains(type) || enchanted.contains(type) || componentReads.contains(type));
+        var identity = new LinkedHashSet<>(signaturePolicy.components(id));
+        if (item == Items.BOOK) {
+            identity.addAll(signaturePolicy.components(BuiltInRegistries.ITEM.getKey(Items.ENCHANTED_BOOK)));
         }
-        Tag components = DataComponentMap.CODEC.encodeStart(ops, defaults).result().orElse(null);
-        if (components == null) {
-            items.put(item, null);
-            return;
+        var defaults = new ArrayList<ComponentInput>();
+        var unencodable = new LinkedHashSet<DataComponentType<?>>();
+        for (var component : stack.getComponents()) {
+            var type = component.type();
+            var name = BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(type);
+            var encoded = component.encodeValue(ops).result();
+            if (name.isEmpty() || encoded.isEmpty()) {
+                unencodable.add(type);
+                continue;
+            }
+            defaults.add(new ComponentInput(type, name.get().location().toString(), LootCacheDigest.of(encoded.get())));
         }
-        var value = new CompoundTag();
-        value.put("defaults", components);
-        var candidates = new ListTag();
-        signatures.getOrDefault(item, List.of()).forEach(signature -> candidates.add(StringTag.valueOf(signature)));
-        value.put("signatures", candidates);
-        var identity = new ListTag();
-        signaturePolicy.declarations().getOrDefault(id, List.of())
-                .forEach(component -> identity.add(StringTag.valueOf(component.toString())));
-        value.put("identity_components", identity);
-        items.put(item, new ItemInput(value, IntTag.valueOf(item.getEnchantmentValue()),
-                stack.isItemEnabled(features)));
+        defaults.sort(Comparator.comparing(ComponentInput::name));
+        var declarations = signaturePolicy.declarations().getOrDefault(id, List.of());
+        var candidates = signatures.getOrDefault(item, List.of());
+        var signatureDigest = LootCacheDigest.of(writer -> {
+            writer.integer(declarations.size());
+            declarations.forEach(component -> writer.text(component.toString()));
+            writer.integer(candidates.size());
+            candidates.forEach(writer::text);
+        });
+        var enchantability = LootCacheDigest.of(writer -> writer.integer(item.getEnchantmentValue()));
+        var enabled = LootCacheDigest.of(writer -> writer.integer(stack.isItemEnabled(features) ? 1 : 0));
+        items.put(item, new ItemInput(id, signatureDigest, List.copyOf(defaults), Set.copyOf(unencodable),
+                Set.copyOf(identity), enchantability, enabled));
     }
 
     private static CompoundTag gate(LootProgram.Gate gate) {
@@ -418,21 +422,34 @@ final class LootObservationInputs {
         return value;
     }
 
-    record Inputs(CompoundTag rules, Map<String, CompoundTag> children, Set<Item> items,
-                  Set<Item> enchantableItems) {}
+    record Inputs(LootCacheDigest rules, Set<Item> items, Set<Item> enchantableItems,
+                  Set<DataComponentType<?>> components, boolean everyComponent) {}
 
-    record ItemInput(CompoundTag properties, IntTag enchantability, boolean enabled) {}
+    private record ComponentInput(DataComponentType<?> type, String name, LootCacheDigest value) {}
+
+    private record ItemInput(ResourceLocation id, LootCacheDigest signatures, List<ComponentInput> components,
+                             Set<DataComponentType<?>> unencodable, Set<DataComponentType<?>> identity,
+                             LootCacheDigest enchantability, LootCacheDigest enabled) {}
 
     static final class Reads {
         final Set<Item> items = new LinkedHashSet<>();
         final Set<Item> enchantableItems = new LinkedHashSet<>();
-        final Map<String, CompoundTag> children = new LinkedHashMap<>();
+        final Set<DataComponentType<?>> components = new LinkedHashSet<>();
+        boolean everyComponent;
         boolean complete = true;
+
+        void include(Inputs inputs) {
+            items.addAll(inputs.items());
+            enchantableItems.addAll(inputs.enchantableItems());
+            components.addAll(inputs.components());
+            everyComponent |= inputs.everyComponent();
+        }
 
         void merge(Reads other) {
             items.addAll(other.items);
             enchantableItems.addAll(other.enchantableItems);
-            children.putAll(other.children);
+            components.addAll(other.components);
+            everyComponent |= other.everyComponent;
             complete &= other.complete;
         }
     }
