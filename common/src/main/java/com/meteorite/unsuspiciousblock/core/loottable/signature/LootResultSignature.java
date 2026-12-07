@@ -1,9 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.signature;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.component.DataComponentPatch;
@@ -171,21 +170,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
     @Nullable
     private static String encodeComponentPatch(DataComponentPatch patch, DynamicOps<JsonElement> ops) {
         return DataComponentPatch.CODEC.encodeStart(ops, patch).result()
-                .map(LootResultSignature::orderedComponentValue).map(JsonElement::toString).orElse(null);
-    }
-
-    private static JsonElement orderedComponentValue(JsonElement value) {
-        if (value instanceof JsonObject object) {
-            var ordered = new JsonObject();
-            object.keySet().stream().sorted().forEach(key -> ordered.add(key, orderedComponentValue(object.get(key))));
-            return ordered;
-        }
-        if (value instanceof JsonArray array) {
-            var ordered = new JsonArray(array.size());
-            for (var element : array) ordered.add(orderedComponentValue(element));
-            return ordered;
-        }
-        return value;
+                .map(LootCodecCanonicalizer::componentPatchJson).map(JsonElement::toString).orElse(null);
     }
 
     /** 使用当前注册表解析持久化组件补丁。 */

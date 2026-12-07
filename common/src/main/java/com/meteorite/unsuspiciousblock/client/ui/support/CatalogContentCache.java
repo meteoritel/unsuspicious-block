@@ -109,7 +109,8 @@ public final class CatalogContentCache {
                 try {
                     data = decode.apply(readBody(content, size, directory.resolve(name)));
                 } catch (EOFException | NoSuchFileException | RuntimeException corrupt) {
-                    Constants.LOG.debug("{}Discarding invalid archaeology catalog cache block {}", Constants.LOG_TAG, name, corrupt);
+                    Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                            .log("{}Discarding invalid archaeology catalog cache block {}", Constants.LOG_TAG, name, corrupt);
                     remove(name);
                     persistManifest();
                     return null;

@@ -1,8 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
@@ -10,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -58,20 +56,9 @@ public record ConditionIdentity(String key, boolean semantic) implements Compara
         return compared != 0 ? compared : Boolean.compare(semantic, other.semantic);
     }
 
-    /** 按键规范化对象，保留数组中有语义的执行顺序。 */
+    /** 复用战利品 Codec 规约，使条件里的组件谓词也能生成稳定身份。 */
     public static JsonElement canonicalJson(JsonElement value) {
-        if (value.isJsonObject()) {
-            JsonObject sorted = new JsonObject();
-            value.getAsJsonObject().entrySet().stream().sorted(Map.Entry.comparingByKey())
-                    .forEach(entry -> sorted.add(entry.getKey(), canonicalJson(entry.getValue())));
-            return sorted;
-        }
-        if (value.isJsonArray()) {
-            JsonArray array = new JsonArray();
-            value.getAsJsonArray().forEach(child -> array.add(canonicalJson(child)));
-            return array;
-        }
-        return value;
+        return LootCodecCanonicalizer.json(value);
     }
 
     private static String hash(String source) {

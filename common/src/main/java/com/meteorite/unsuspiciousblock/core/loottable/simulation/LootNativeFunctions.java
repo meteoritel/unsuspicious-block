@@ -14,6 +14,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramComp
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootSmelting;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import net.minecraft.core.Holder;
 import net.minecraft.world.item.component.CustomModelData;
@@ -377,7 +378,10 @@ final class LootNativeFunctions {
             for (var entry : captured.first().entrySet()) {
                 var result = entry.getValue().result();
                 Tag encoded = result.isEmpty() ? new CompoundTag() : encode(ItemStack.CODEC, result);
-                if (encoded != null) outputs.put(BuiltInRegistries.ITEM.getKey(entry.getKey()).toString(), encoded);
+                if (encoded != null) {
+                    outputs.put(BuiltInRegistries.ITEM.getKey(entry.getKey()).toString(),
+                            LootCodecCanonicalizer.stack(NbtOps.INSTANCE, encoded));
+                }
                 maxYield = Math.max(maxYield, LootSmelting.yieldPerInput(result));
             }
             var input = new CompoundTag();
@@ -771,7 +775,7 @@ final class LootNativeFunctions {
     private static CompoundTag componentPatchInput(Tag patch) {
         var input = new CompoundTag();
         input.putString("kind", "component_patch");
-        input.put("components", patch);
+        input.put("components", LootCodecCanonicalizer.componentPatch(NbtOps.INSTANCE, patch));
         return input;
     }
 

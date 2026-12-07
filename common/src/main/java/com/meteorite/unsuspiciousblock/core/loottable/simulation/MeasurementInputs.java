@@ -13,6 +13,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.Codec;
@@ -108,7 +109,7 @@ public final class MeasurementInputs {
         optional(out, plan.scope().freshContext(), (writer, context) -> writer.text(context.name()));
         optional(out, plan.scope().randomRoot(), MeasurementInputs::site);
         var host = plan.host();
-        json(out, encode(LootContextParamSets.CODEC, lootOps, host.parameters()));
+        json(out, LootCodecCanonicalizer.json(encode(LootContextParamSets.CODEC, lootOps, host.parameters())));
         out.text(host.actor().name());
         bool(out, host.bound());
         var facts = host.facts().entrySet().stream()
@@ -168,7 +169,8 @@ public final class MeasurementInputs {
             number(writer, point.y);
             number(writer, point.z);
         });
-        optional(out, profile.blockState(), (writer, state) -> json(writer, encode(BlockState.CODEC, runtimeOps, state)));
+        optional(out, profile.blockState(), (writer, state) ->
+                json(writer, LootCodecCanonicalizer.json(encode(BlockState.CODEC, runtimeOps, state))));
         optional(out, profile.damageSource(), (writer, source) ->
                 id(writer, source.typeHolder().unwrapKey().orElseThrow(UncapturedInput::new).location()));
         number(out, profile.explosionRadius());
@@ -361,9 +363,11 @@ public final class MeasurementInputs {
                         .location())).toList();
         out.integer(values.size());
         for (var component : values) {
-            id(out, BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(component.type()).orElseThrow(UncapturedInput::new)
-                    .location());
-            out.tag(component.encodeValue(ops).result().orElseThrow(UncapturedInput::new));
+            var id = BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(component.type())
+                    .orElseThrow(UncapturedInput::new).location();
+            id(out, id);
+            var encoded = component.encodeValue(ops).result().orElseThrow(UncapturedInput::new);
+            out.tag(LootCodecCanonicalizer.component(NbtOps.INSTANCE, id.toString(), encoded));
         }
     }
 
@@ -373,8 +377,9 @@ public final class MeasurementInputs {
     }
 
     private void inspect(Writer out, JsonElement value) {
-        json(out, value);
-        discover(out, value);
+        var canonical = LootCodecCanonicalizer.json(value);
+        json(out, canonical);
+        discover(out, canonical);
     }
 
     private void discover(Writer out, JsonElement value) {
@@ -406,7 +411,7 @@ public final class MeasurementInputs {
                     members.forEach(member -> items.add(BuiltInRegistries.ITEM.getKey(member.value())));
                 }
             }
-            object.keySet().stream().sorted().forEach(key -> discover(out, object.get(key)));
+            object.keySet().forEach(key -> discover(out, object.get(key)));
         } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
             var name = value.getAsString();
             if (name.startsWith("#")) {
@@ -509,6 +514,7 @@ public final class MeasurementInputs {
 
     private static <T> Optional<HolderSet.Named<T>> tag(Writer out, Registry<T> registry, ResourceLocation id) {
         var tag = registry.getTag(TagKey.create(registry.key(), id));
+        // 标签成员的绑定顺序会参与按索引抽取候选。
         optional(out, tag.orElse(null), (writer, members) ->
                 list(writer, members.stream().toList(), (target, holder) ->
                         id(target, holder.unwrapKey().orElseThrow(UncapturedInput::new).location())));
@@ -539,7 +545,7 @@ public final class MeasurementInputs {
     private static void json(Writer out, JsonElement value) {
         if (value instanceof JsonObject object) {
             out.integer(0);
-            list(out, object.keySet().stream().sorted().toList(), (writer, key) -> {
+            list(out, object.keySet(), (writer, key) -> {
                 writer.text(key);
                 json(writer, object.get(key));
             });

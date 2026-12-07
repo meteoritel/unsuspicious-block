@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.component.DataComponentPatch;
@@ -180,7 +181,7 @@ final class LootObservationInputs {
                     var actual = new CompoundTag();
                     actual.putString("item", BuiltInRegistries.ITEM.getKey(item).toString());
                     actual.putInt("count", stack.getCount());
-                    actual.put("components", patch);
+                    actual.put("components", LootCodecCanonicalizer.componentPatch(NbtOps.INSTANCE, patch));
                     stacks.add(actual);
                 }
                 bound.put("stacks", stacks);
@@ -362,7 +363,9 @@ final class LootObservationInputs {
                 unencodable.add(type);
                 continue;
             }
-            defaults.add(new ComponentInput(type, name.get().location().toString(), LootCacheDigest.of(encoded.get())));
+            var idString = name.get().location().toString();
+            var value = LootCodecCanonicalizer.component(NbtOps.INSTANCE, idString, encoded.get());
+            defaults.add(new ComponentInput(type, idString, LootCacheDigest.of(value)));
         }
         defaults.sort(Comparator.comparing(ComponentInput::name));
         var declarations = signaturePolicy.declarations().getOrDefault(id, List.of());
