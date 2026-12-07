@@ -23,10 +23,19 @@ tasks.withType(Javadoc).configureEach {
 
 repositories {
     exclusiveContent {
-        forRepository { maven {
+        def localMaven = providers.gradleProperty('meteos_ui_kit_maven_dir').filter { !it.isEmpty() }
+        def uiKitRepositories = []
+        if (localMaven.isPresent()) {
+            uiKitRepositories.add(maven {
+                name = 'MeteosLocal'
+                url = rootProject.uri(localMaven.get())
+            })
+        }
+        uiKitRepositories.add(maven {
             name = 'MeteosUiKit'
             url = 'https://meteoritel.github.io/meteo-s-ui-kit/'
-        } }
+        })
+        forRepositories(*uiKitRepositories)
         filter { includeGroup('com.meteorite.meteosuikit') }
     }
     mavenCentral()
