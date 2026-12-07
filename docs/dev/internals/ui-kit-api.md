@@ -21,7 +21,7 @@
 
 三端使用 [`gradle.properties`](../../../gradle.properties) 中 `meteos_ui_kit_version` 锁定的同一精确版本。Gradle 从上游远程 Maven 仓库解析依赖。[远程 Maven](https://meteoritel.github.io/meteo-s-ui-kit/) · [各平台依赖坐标](../foundation/architecture.md#45-meteos-ui-kit-依赖环境)
 
-Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar 使用 `[版本]`，Jar-in-Jar 同时配置 `prefer`。`checkUiKitPackaging` 核对两端归档内嵌的库与元数据版本。[v0.1.1-rc1 固定版本消费约定](https://github.com/meteoritel/meteo-s-ui-kit/blob/v0.1.1-rc1/docs/integration.md#固定版本消费)
+Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar 使用 `[版本]`，Jar-in-Jar 同时配置 `prefer`。`checkUiKitPackaging` 核对两端归档内嵌的库与元数据版本。[v0.1.1-rc2 固定版本消费约定](https://github.com/meteoritel/meteo-s-ui-kit/blob/v0.1.1-rc2/docs/integration.md#固定版本消费)
 
 ## 3. 接入规范
 
@@ -66,7 +66,7 @@ Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar �
 
 - **`PotteryWheelScreen`**：保留原版 `AbstractContainerScreen`、Menu 与 Slot；模式按钮、预览交互和灯箱由唯一 router 与 `UiScreenBridge` 接入。bridge 使用原生 GUI 恒等视口，共同执行准备、布局、选域与帧推进；事件未被 kit 消费或阻断时回退父类。提示直接用 `UiTooltipPresenter` 的默认层，无命中（null 或 EMPTY 的 owners 为空）才回退原版槽位提示，真实 kit 命中保留遮挡关系。预览投影为 `UiIcon.Item` 或 `UiIcon.Rendered`，页面和 `UiIconLightboxContent` 共用同一投影规则；有效左键配对、输出未变、未拖动且释放仍在预览内时打开灯箱。输出变化、隐藏、resize 或切域结清旧按压，拖动保持旋转。灯箱通过 `UiScreenBridge.attach(this)` 在平台前置事件中接收鼠标，并暂停底层槽位悬停。JEI 的并排界面与进度箭头配方热区跟随灯箱状态，关闭后随容器作用域恢复。文字通过本地化 Labels 提供。资源失效钩子刷新模式文案与灯箱标题/布局，图标绘制读取当前游戏资源并保留灯箱缩放和平移。
 - **`SpecimenBoxScreen`**：无自有交互控件，仅用 UI Kit 图标与文本能力绘制表面，槽位交互完全交由容器父类。
-- **进度与客户端动作**。目录、介绍页与日志详情分别持有 `UiProgressBar`，共享 `JournalPalette` 的样式。宿主提供进度比例、完成状态和单调毫秒时间，控件负责平滑过渡、扫光与可选标签。坐标按钮使用 `UiActions` 写入剪贴板、播放点击音效并显示动作栏反馈，笔记外链确认复用剪贴板动作。
+- **进度与客户端动作**。目录、介绍页与日志详情分别持有 `UiProgressBar`，共享 `JournalPalette` 的样式。宿主提供进度比例、完成状态和单调毫秒时间，控件负责确定性静态填充、平滑过渡与可选标签。坐标按钮使用 `UiActions` 写入剪贴板、播放点击音效并显示动作栏反馈，笔记外链确认复用剪贴板动作。
 - **Toast 半透明九宫格**。`ToastFrame` 使用 `UiNineSlice.renderBlended` 绘制外框与插槽底板。该入口在启用默认混合前提交已有批次，绘制后提交该九宫格并关闭混合。
 - **HUD、Toast 与局部模型层**：HUD、Toast、富 Tooltip 与 JEI 自有界面保持各自原有生命周期，按需调用 UI Kit 绘制表面、文本或图标；3D 物品与模型在 `UiRenderLayers.item` / `model` 局部深度上下文内渲染，装饰层与主图标处于同一局部层，数量角标绘制在前景层，模型共享 GPU 工作区由 UI Kit 的客户端资源世代与终止事件统一释放，关屏只清理宿主业务资源。
 
