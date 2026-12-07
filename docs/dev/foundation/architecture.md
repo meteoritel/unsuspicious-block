@@ -146,9 +146,7 @@ Trinkets、Curios、Artifacts、ModMenu、Jade 与 JEI 均采用 `compileOnly`�
 
 ### 4.5 Meteo's UI Kit 依赖环境
 
-模组自有 GUI 消费 **Meteo's UI Kit** 的公开 API，依赖版本由 [`gradle.properties`](../../../gradle.properties) 的 `meteos_ui_kit_version` 锁定。[共享构建插件](../../../buildSrc/src/main/groovy/multiloader-common.gradle)通过 `exclusiveContent` 为 `com.meteorite.meteosuikit` 单独指定 Maven 仓库。
-
-设置非空的 `meteos_ui_kit_maven_dir` 时，Gradle 优先查找该目录下的 Maven 仓库。相对路径以根项目为基准。本地未找到所需版本时回退到远程 Maven。属性未设置或为空时直接使用远程 Maven。[远程 Maven](https://meteoritel.github.io/meteo-s-ui-kit/)
+模组自有 GUI 消费 **Meteo's UI Kit** 的公开 API，依赖版本由 [`gradle.properties`](../../../gradle.properties) 的 `meteos_ui_kit_version` 锁定。[共享构建插件](../../../buildSrc/src/main/groovy/multiloader-common.gradle)通过 `exclusiveContent` 将 `com.meteorite.meteosuikit` 的依赖解析限定在上游远程 Maven 仓库。[远程 Maven](https://meteoritel.github.io/meteo-s-ui-kit/) · [v0.1.1-rc1 固定版本消费约定](https://github.com/meteoritel/meteo-s-ui-kit/blob/v0.1.1-rc1/docs/integration.md#固定版本消费)
 
 | 构建单元 | 依赖声明 | 说明 |
 |---|---|---|

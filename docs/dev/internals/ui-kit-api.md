@@ -19,9 +19,9 @@
 
 ## 2. 版本与兼容策略
 
-三端使用 [`gradle.properties`](../../../gradle.properties) 中 `meteos_ui_kit_version` 锁定的同一精确版本。本地验证可通过 `meteos_ui_kit_maven_dir` 指向已发布该版本的本地 Maven 仓库。各平台坐标和仓库解析顺序见[架构总览](../foundation/architecture.md#45-meteos-ui-kit-依赖环境)。
+三端使用 [`gradle.properties`](../../../gradle.properties) 中 `meteos_ui_kit_version` 锁定的同一精确版本。Gradle 从上游远程 Maven 仓库解析依赖。[远程 Maven](https://meteoritel.github.io/meteo-s-ui-kit/) · [各平台依赖坐标](../foundation/architecture.md#45-meteos-ui-kit-依赖环境)
 
-Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar 使用 `[版本]`，Jar-in-Jar 同时配置 `prefer`。`checkUiKitPackaging` 核对两端归档内嵌的库与元数据版本。[上游固定版本消费约定](https://github.com/meteoritel/meteo-s-ui-kit/blob/master/docs/integration.md#固定版本消费)
+Fabric 元数据采用精确版本字符串。NeoForge 元数据与 Jar-in-Jar 使用 `[版本]`，Jar-in-Jar 同时配置 `prefer`。`checkUiKitPackaging` 核对两端归档内嵌的库与元数据版本。[v0.1.1-rc1 固定版本消费约定](https://github.com/meteoritel/meteo-s-ui-kit/blob/v0.1.1-rc1/docs/integration.md#固定版本消费)
 
 ## 3. 接入规范
 
