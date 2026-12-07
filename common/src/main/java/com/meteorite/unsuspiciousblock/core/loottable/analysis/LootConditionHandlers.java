@@ -46,7 +46,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.damagesource.DamageType;
-import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.LevelBasedValue;
@@ -80,9 +79,11 @@ import org.jetbrains.annotations.Nullable;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.LinkedHashSet;
@@ -263,6 +264,7 @@ public final class LootConditionHandlers {
     }
 
     private record Analysis(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {}
+    private static final ThreadLocal<String> CONDITION_POSITION = new ThreadLocal<>();
 
     private static final ThreadLocal<Analysis> ANALYSIS = new ThreadLocal<>();
     private static final ThreadLocal<Set<ResourceLocation>> ACTIVE_REFERENCES = ThreadLocal.withInitial(LinkedHashSet::new);
@@ -274,13 +276,23 @@ public final class LootConditionHandlers {
      */
     public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
                                                      LootConditionDescriptions descriptions) {
+        return analyzeAll(conditions, ops, descriptions, null);
+    }
+
+    /** 绑定声明位置，让无法编码的条件也能在重建时复用其出处。 */
+    public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
+                                                     LootConditionDescriptions descriptions, @Nullable String position) {
         Analysis previous = ANALYSIS.get();
+        String previousPosition = CONDITION_POSITION.get();
         ANALYSIS.set(new Analysis(ops, descriptions));
+        CONDITION_POSITION.set(position);
         try {
             return analyzeAll(conditions);
         } finally {
             if (previous == null) ANALYSIS.remove();
             else ANALYSIS.set(previous);
+            if (previousPosition == null) CONDITION_POSITION.remove();
+            else CONDITION_POSITION.set(previousPosition);
         }
     }
 
@@ -288,46 +300,50 @@ public final class LootConditionHandlers {
      * 批量分析入口：遍历已通过 Codec 解析的条件列表，对每个条件调用对应 handler 的 analyze。
      *
      * @param conditions 通过 {@link LootItemCondition#DIRECT_CODEC} 解析后的条件列表
-     * @return 非空条件信息列表（纯运行时条件返回 null，不纳入结果）
+     * @return 按声明顺序排列的条件信息，含不可静态解释的占位
      */
     public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions) {
-        List<LootConditionInfo> results = new ArrayList<>();
-        for (LootItemCondition condition : conditions) {
-            if (condition == null) {
-                results.add(unreadable(fallbackInfo(null)));
-                continue;
+        List<LootConditionInfo> results = new ArrayList<>(conditions.size());
+        String parent = CONDITION_POSITION.get();
+        try {
+            for (int index = 0; index < conditions.size(); index++) {
+                if (parent != null) CONDITION_POSITION.set(parent + "/" + index);
+                results.add(analyze(conditions.get(index)));
             }
-            ResourceLocation conditionId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-            Double configured = Services.PLATFORM.lootConfigurationChance(condition);
-            if (configured != null) {
-                var info = new LootConditionInfo(conditionId, Component.translatable(
-                        I18N_PREFIX + "loot_config", ProbabilityFormat.roundedPercent(configured)), configured.floatValue());
-                if (configured > 0.0 && configured < 1.0) {
-                    String value = Double.toString(configured);
-                    info = info.withMetadata(DeclaredChance.MIN_KEY, value)
-                            .withMetadata(DeclaredChance.MAX_KEY, value);
-                }
-                results.add(withSimulationMetadata(info, condition).withSemantics(new ConditionSemantics.Chance(configured.floatValue())));
-                continue;
-            }
-            LootConditionHandler handler = get(conditionId);
-            if (handler != null) {
-                LootConditionInfo info;
-                try {
-                    info = handler.analyze(condition);
-                } catch (RuntimeException exception) {
-                    Constants.LOG.warn("{}Failed to analyze loot condition {}", Constants.LOG_TAG, conditionId, exception);
-                    info = null;
-                }
-                results.add(withSimulationMetadata(
-                        info != null ? info : unreadable(fallbackInfo(conditionId)), condition));
-            } else {
-                Analysis analysis = ANALYSIS.get();
-                LootConditionInfo description = analysis == null ? null : analysis.descriptions().describe(condition, analysis.ops());
-                results.add(withSimulationMetadata(description != null ? description : unreadable(fallbackInfo(conditionId)), condition));
-            }
+        } finally {
+            if (parent == null) CONDITION_POSITION.remove();
+            else CONDITION_POSITION.set(parent);
         }
         return results;
+    }
+
+    private static LootConditionInfo analyze(LootItemCondition condition) {
+        ResourceLocation conditionId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        Double configured = Services.PLATFORM.lootConfigurationChance(condition);
+        if (configured != null) {
+            var info = new LootConditionInfo(conditionId, Component.translatable(
+                    I18N_PREFIX + "loot_config", ProbabilityFormat.roundedPercent(configured)), configured.floatValue());
+            if (configured > 0.0 && configured < 1.0) {
+                String value = Double.toString(configured);
+                info = info.withMetadata(DeclaredChance.MIN_KEY, value)
+                        .withMetadata(DeclaredChance.MAX_KEY, value);
+            }
+            return withSimulationMetadata(info, condition).withSemantics(new ConditionSemantics.Chance(configured.floatValue()));
+        }
+        LootConditionHandler handler = get(conditionId);
+        if (handler != null) {
+            LootConditionInfo info;
+            try {
+                info = handler.analyze(condition);
+            } catch (RuntimeException exception) {
+                Constants.LOG.warn("{}Failed to analyze loot condition {}", Constants.LOG_TAG, conditionId, exception);
+                info = null;
+            }
+            return withSimulationMetadata(info != null ? info : unreadable(fallbackInfo(conditionId)), condition);
+        }
+        Analysis analysis = ANALYSIS.get();
+        LootConditionInfo description = analysis == null ? null : analysis.descriptions().describe(condition, analysis.ops());
+        return withSimulationMetadata(description != null ? description : unreadable(fallbackInfo(conditionId)), condition);
     }
 
     // 写入场景规划所需的机器可读元数据：条件指纹，以及该指纹是否可跨解析期/运行时稳定复现
@@ -348,8 +364,10 @@ public final class LootConditionHandlers {
                 }
             }
         }
+        String position = CONDITION_POSITION.get();
         return info.withSource(condition).withSemantics(semantics)
-                .withIdentity(ConditionIdentity.ofRaw(condition, ops != null ? ops : JsonOps.INSTANCE));
+                .withIdentity(ConditionIdentity.ofRaw(condition, ops != null ? ops : JsonOps.INSTANCE,
+                        () -> position == null ? info.identity() : ConditionIdentity.controlFlow(position)));
     }
 
     // ==================== 共享工具方法 ====================
@@ -511,7 +529,7 @@ public final class LootConditionHandlers {
             return encoded != null ? encoded.toString() : "?";
         }
         List<String> values = new ArrayList<>();
-        for (Map.Entry<String, JsonElement> entry : encoded.getAsJsonObject().entrySet()) {
+        for (var entry : encoded.getAsJsonObject().entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
             JsonElement value = entry.getValue();
             if (value.isJsonObject()) {
                 JsonObject bounds = value.getAsJsonObject();
@@ -707,9 +725,10 @@ public final class LootConditionHandlers {
                     return partial(info.withSemantics(new ConditionSemantics.Unknown(reason)));
                 }
             }
+            ResourceLocation providerId = BuiltInRegistries.LOOT_NUMBER_PROVIDER_TYPE.getKey(provider.getType());
             return partial(new LootConditionInfo(id,
                     Component.translatable(I18N_PREFIX + "random_chance_dynamic"), null)
-                    .withSemantics(new ConditionSemantics.Unknown("chance_provider:" + provider.getClass().getName())));
+                    .withSemantics(new ConditionSemantics.Unknown("chance_provider:" + providerId)));
         }
 
         private static @Nullable Float finiteValue(NumberProvider provider) {
@@ -864,7 +883,12 @@ public final class LootConditionHandlers {
         Analysis analysis = ANALYSIS.get();
         DynamicOps<JsonElement> ops = analysis == null ? JsonOps.INSTANCE : analysis.ops();
         boolean hasDurability = false;
-        for (var subPredicate : predicate.subPredicates().values()) {
+        var subPredicates = predicate.subPredicates().entrySet().stream()
+                .sorted(Comparator.comparing(entry ->
+                        Objects.requireNonNull(BuiltInRegistries.ITEM_SUB_PREDICATE_TYPE.getKey(entry.getKey()))))
+                .toList();
+        for (var entry : subPredicates) {
+            var subPredicate = entry.getValue();
             if (subPredicate instanceof ItemEnchantmentsPredicate.Enchantments enchantments) {
                 addEnchantmentPredicate(ownerId, children, enchantmentFacts, unbound, EnchantmentComponent.APPLIED,
                         ItemEnchantmentsPredicate.Enchantments.CODEC.encodeStart(ops, enchantments).result().orElse(null), ops);
@@ -884,7 +908,7 @@ public final class LootConditionHandlers {
                             Component.translatable(I18N_PREFIX + "match_tool_damage", damageText), null));
                 }
             } else {
-                unbound.add("item_sub_predicate:" + subPredicate.getClass().getName());
+                unbound.add("item_sub_predicate:" + BuiltInRegistries.ITEM_SUB_PREDICATE_TYPE.getKey(entry.getKey()));
             }
         }
         boolean partialDescription = !unbound.isEmpty();
@@ -1390,8 +1414,11 @@ public final class LootConditionHandlers {
 
     private static void appendMobEffects(ResourceLocation ownerId, List<LootConditionInfo> children,
                                          MobEffectsPredicate effects) {
-        for (Map.Entry<Holder<MobEffect>, MobEffectsPredicate.MobEffectInstancePredicate> entry
-                : effects.effectMap().entrySet()) {
+        var ordered = effects.effectMap().entrySet().stream()
+                .sorted(Comparator.comparing(entry ->
+                        Objects.requireNonNull(BuiltInRegistries.MOB_EFFECT.getKey(entry.getKey().value()))))
+                .toList();
+        for (var entry : ordered) {
             Component name = entry.getKey().value().getDisplayName();
             MinMaxBounds.Ints amp = entry.getValue().amplifier();
             if (amp.min().isPresent() && amp.min().get() > 0) {
@@ -1444,6 +1471,7 @@ public final class LootConditionHandlers {
                 return null;
             }
             List<LootConditionInfo> children = scores.entrySet().stream()
+                    .sorted(Map.Entry.comparingByKey())
                     .map(score -> scoreInfo(condition, score))
                     .toList();
             return new LootConditionInfo(keyOf(condition),

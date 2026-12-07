@@ -10,8 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.UUID;
 import java.util.Map;
+import java.util.UUID;
+import java.util.function.Supplier;
 
 /** 条件的语义身份或本代出处身份；opaque 出处只用于保序去重，不作为运行时覆盖键。 */
 public record ConditionIdentity(String key, boolean semantic) implements Comparable<ConditionIdentity> {
@@ -20,20 +21,25 @@ public record ConditionIdentity(String key, boolean semantic) implements Compara
         return new ConditionIdentity(UUID.randomUUID().toString(), false);
     }
 
-    /** 有稳定结构位置的控制流出处，始终保持不可覆盖。 */
-    static ConditionIdentity controlFlow(String source) {
+    /** 有稳定结构位置的条件出处，始终保持不可覆盖。 */
+    public static ConditionIdentity controlFlow(String source) {
         return new ConditionIdentity(hash("control-flow:" + source), false);
     }
 
     /** 使用实际注册表上下文编码条件；编码失败的扩展保留 opaque 出处。 */
     public static ConditionIdentity ofRaw(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+        return ofRaw(condition, ops, ConditionIdentity::occurrence);
+    }
+
+    static ConditionIdentity ofRaw(LootItemCondition condition, DynamicOps<JsonElement> ops,
+                                   Supplier<ConditionIdentity> fallback) {
         try {
             JsonElement encoded = LootItemCondition.DIRECT_CODEC.encodeStart(ops, condition).result().orElse(null);
             if (encoded != null) return new ConditionIdentity(hash(canonicalJson(encoded).toString()), true);
         } catch (RuntimeException exception) {
             // 第三方 Codec 可以要求未提供的上下文；这种条件仍展示，但不伪造可覆盖身份。
         }
-        return occurrence();
+        return fallback.get();
     }
 
     /** 节点身份不依赖描述文本、对象地址或展示行。 */

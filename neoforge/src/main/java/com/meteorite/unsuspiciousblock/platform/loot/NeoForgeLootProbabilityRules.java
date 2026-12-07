@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
-import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
@@ -26,12 +25,10 @@ import net.neoforged.neoforge.common.loot.LootModifier;
 import net.neoforged.neoforge.common.loot.LootTableIdCondition;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -126,20 +123,9 @@ public final class NeoForgeLootProbabilityRules {
 
     private static List<ActiveModifier> active() {
         var manager = LootModifierManagerAccess.unsuspiciousblock$getLootModifierManager();
-        Map<IGlobalLootModifier, ArrayDeque<ResourceLocation>> ids = new IdentityHashMap<>();
-        ((ActiveLootModifierAccess) manager).unsuspiciousblock$rules().forEach((id, modifier) ->
-                ids.computeIfAbsent(modifier, ignored -> new ArrayDeque<>()).addLast(id));
-        List<ActiveModifier> ordered = new ArrayList<>();
-        for (IGlobalLootModifier modifier : manager.getAllLootMods()) {
-            var keys = ids.get(modifier);
-            ResourceLocation id = keys == null ? null : keys.pollFirst();
-            if (id == null) {
-                id = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "unidentified_glm/" + ordered.size());
-                Constants.LOG.warn("{}NeoForge did not provide a GLM resource ID for {}", Constants.LOG_TAG, modifier.getClass().getName());
-            }
-            ordered.add(new ActiveModifier(id, modifier));
-        }
-        return ordered;
+        return ((ActiveLootModifierAccess) manager).unsuspiciousblock$rules().entrySet().stream()
+                .map(entry -> new ActiveModifier(entry.getKey(), entry.getValue()))
+                .toList();
     }
 
     private enum ScopeKind { NEVER, BUILTIN, SCOPED, UNRESTRICTED }
@@ -255,7 +241,7 @@ public final class NeoForgeLootProbabilityRules {
                 return new Activation(activeRules, false);
             }
             boolean changed = false;
-            for (ResourceLocation table : tables) {
+            for (ResourceLocation table : tables.stream().sorted().toList()) {
                 List<Slot> candidates = scopedByTable.get(table);
                 if (candidates == null) continue;
                 for (Slot slot : candidates) {

@@ -1,7 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.Constants;
-
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalTransferOutbox;
@@ -27,6 +26,7 @@ public final class CatalogReadSnapshot {
         this.wire = wire;
     }
 
+    /** 用同一身份关联公告、发送与内容校验。 */
     public CatalogIdentity identity() { return identity; }
 
     int wireBytes() {
@@ -49,9 +49,13 @@ public final class CatalogReadSnapshot {
                         Constants.LOG_TAG, generation, revision, body.length, buffer.maxWritableBytes());
                 return new CatalogReadSnapshot(identity, null);
             }
+            int identityBytes = buffer.writerIndex();
             buffer.writeBytes(body);
             byte[] wire = new byte[buffer.readableBytes()];
             buffer.readBytes(wire);
+            Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                    .log("{}Frozen archaeology catalog: generation={} revision={} bytes={} identity={} body={} sha256={}",
+                            Constants.LOG_TAG, generation, revision, wire.length, identityBytes, body.length, identity.hash());
             return new CatalogReadSnapshot(identity, wire);
         } catch (IndexOutOfBoundsException exception) {
             Constants.LOG.warn("{}Catalog generation {} revision {} exceeds the encoding capacity of {} bytes",
@@ -62,19 +66,25 @@ public final class CatalogReadSnapshot {
         }
     }
 
+    /** 同一连接的新请求替换在途目录，共享本版已冻结的字节。 */
     public void enqueue(JournalTransferOutbox outbox, long ticket) {
         outbox.clear();
         outbox.offer(Kind.CATALOG, identity.revision(), ticket, wire);
+        Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                .log("{}Queued archaeology catalog: ticket={} generation={} revision={} bytes={}",
+                        Constants.LOG_TAG, ticket, identity.generation(), identity.revision(), wireBytes());
     }
 
     /** 完整匹配公告身份和内容摘要后才解析目录。 */
-    public static JournalCatalogData decode(byte[] bytes, CatalogIdentity expected, RegistryAccess registries) {
+    public static JournalCatalogData decode(byte[] bytes, CatalogIdentity expected, RegistryAccess registries,
+                                            Runnable digestVerified) {
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(bytes), registries);
         try {
             CatalogIdentity actual = CatalogIdentity.read(buffer);
             if (!actual.equals(expected) || !actual.hash().equals(CatalogIdentity.digest(bytes, buffer.readerIndex()))) {
                 throw new DecoderException("Archaeology catalog identity or content digest mismatch");
             }
+            digestVerified.run();
             JournalCatalogData data = JournalCatalogData.STREAM_CODEC.decode(buffer);
             if (buffer.isReadable()) throw new DecoderException("Unexpected trailing bytes in the archaeology catalog");
             return data;

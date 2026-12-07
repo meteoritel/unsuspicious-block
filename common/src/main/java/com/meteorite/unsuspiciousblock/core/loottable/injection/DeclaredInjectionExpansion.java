@@ -33,6 +33,8 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCon
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -93,8 +95,10 @@ public final class DeclaredInjectionExpansion {
             HolderLookup.Provider registries) {
         DynamicOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, registries);
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
-        tables.forEach((id, raw) -> {
-            if (!topology.retains(id)) return;
+        // 注入沿用原生投影的表 ID 顺序，共享额度按同一顺序分配。
+        for (ResourceLocation id : tables.keySet().stream().sorted(Comparator.comparing(ResourceLocation::toString)).toList()) {
+            if (!topology.retains(id)) continue;
+            TableDefinition raw = tables.get(id);
             var budget = budgets.get(id);
             List<ExpandedContribution> contributions = new ArrayList<>();
             Set<PathSource> pathSources = new HashSet<>();
@@ -143,8 +147,8 @@ public final class DeclaredInjectionExpansion {
                     raw.evaluationStatus(), childTables, children, coverage.merge(budget.coverage()),
                     raw.possibleUnlisted(), sourceGroups, raw.modifierNotices());
             result.put(id, new ExpandedTable(raw, planned, planned, contributions, allEntrances, entrances.get(id)));
-        });
-        return Map.copyOf(result);
+        }
+        return Collections.unmodifiableMap(result);
     }
 
     private static ExpandedContribution expandDeclaration(ResourceLocation id, DeclaredLootInjection rule,

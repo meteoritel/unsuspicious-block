@@ -11,9 +11,8 @@ import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceKey;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.Util;
@@ -578,7 +577,7 @@ public final class LootFunctionHandlers {
             List<String> metaParts = new ArrayList<>();
             if (enchantments != null) {
                 int index = 0;
-                for (Map.Entry<String, JsonElement> entry : enchantments.entrySet()) {
+                for (var entry : enchantments.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
                     if (index++ >= 8) {
                         break;
                     }
@@ -860,7 +859,7 @@ public final class LootFunctionHandlers {
                     : fnVariant("toggle_tooltips", "dynamic");
             List<String> metaParts = new ArrayList<>();
             if (toggles != null) {
-                for (Map.Entry<String, JsonElement> entry : toggles.entrySet()) {
+                for (var entry : toggles.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList()) {
                     metaParts.add(entry.getKey() + "=" + plainText(entry.getValue()));
                 }
             }
@@ -1134,8 +1133,9 @@ public final class LootFunctionHandlers {
         @Override
         public FunctionPreviewResult apply(ItemStack previewStack, LootItemFunction function, LootFunctionInfo description) {
             LootFunctionPreviewContext context = LootFunctionDescriptions.previewContext();
-            return context != null ? new FunctionPreviewResult.Applied(context.smelt(previewStack))
-                    : new FunctionPreviewResult.NeedsContext(description.semantics().failureUncertainty());
+            var result = context == null ? null : context.smelt(previewStack);
+            return result == null ? new FunctionPreviewResult.NeedsContext(description.semantics().failureUncertainty())
+                    : new FunctionPreviewResult.Applied(result);
         }
 
         // 描述遵循熔炼语义；具体图标由同代服务器配方解析。

@@ -5,11 +5,14 @@ import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
-import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.item.crafting.SmeltingRecipe;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,13 +21,23 @@ import java.util.Map;
 public final class LootSmelting {
     private LootSmelting() {}
 
-    /** 查询原生函数同样读取的预览产物，未转化时返回空栈。 */
-    public static ItemStack preview(ServerLevel level, ItemStack stack) {
-        return level.getRecipeManager().getRecipeFor(RecipeType.SMELTING, new SingleRecipeInput(stack), level)
-                .map(recipe -> recipe.value().getResultItem(level.registryAccess()))
-                .filter(result -> !result.isEmpty())
-                .map(result -> result.copyWithCount(stack.getCount() * yieldPerInput(result)))
-                .orElse(ItemStack.EMPTY);
+    /** 原料和配方产物一致时才可在目录静态预览中确定变换。 */
+    public static List<ItemStack> catalogResults(ServerLevel level, Item item) {
+        var recipes = level.getRecipeManager().getAllRecipesFor(RecipeType.SMELTING).stream()
+                .sorted(Comparator.comparing(RecipeHolder::id)).toList();
+        var input = new ItemStack(item);
+        List<ItemStack> results = new ArrayList<>();
+        boolean guaranteed = false;
+        for (var holder : recipes) {
+            var recipe = holder.value();
+            var ingredient = fixedIngredient(recipe);
+            if (ingredient != null && !ingredient.test(input)) continue;
+            guaranteed |= ingredient != null;
+            var result = recipe.getResultItem(level.registryAccess());
+            if (results.stream().noneMatch(stack -> ItemStack.matches(stack, result))) results.add(result.copy());
+        }
+        if (!guaranteed && results.stream().noneMatch(ItemStack::isEmpty)) results.add(ItemStack.EMPTY);
+        return List.copyOf(results);
     }
 
     /** 返回每份输入的产量，空配方结果会保留输入。 */
@@ -41,16 +54,20 @@ public final class LootSmelting {
             var recipe = recipes.get(position).value();
             var result = recipe.getResultItem(level.registryAccess()).copy();
             var match = new Match(position, result);
-            if (recipe.getClass() == SmeltingRecipe.class || recipe instanceof PotterySmeltingRecipe) {
-                var ingredient = recipe.getIngredients().getFirst();
-                if (Services.PLATFORM.ingredientMatchesByItem(ingredient)) {
-                    for (var input : ingredient.getItems()) first.putIfAbsent(input.getItem(), match);
-                    continue;
-                }
+            var ingredient = fixedIngredient(recipe);
+            if (ingredient == null) {
+                conditional.add(match);
+            } else {
+                for (var input : ingredient.getItems()) first.putIfAbsent(input.getItem(), match);
             }
-            conditional.add(match);
         }
         return new Matches(Map.copyOf(first), List.copyOf(conditional));
+    }
+
+    private static @Nullable Ingredient fixedIngredient(SmeltingRecipe recipe) {
+        if (recipe.getClass() != SmeltingRecipe.class && !(recipe instanceof PotterySmeltingRecipe)) return null;
+        var ingredient = recipe.getIngredients().getFirst();
+        return Services.PLATFORM.ingredientMatchesByItem(ingredient) ? ingredient : null;
     }
 
     /** 配方位置及原生战利品熔炼读取的固定产物。 */

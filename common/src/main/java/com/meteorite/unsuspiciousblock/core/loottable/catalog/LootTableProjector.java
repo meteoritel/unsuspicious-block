@@ -151,10 +151,9 @@ public final class LootTableProjector {
                 case CompiledLootTable.ItemPath item ->
                         projectItem(item.itemId(), null, path, frame.route(), walk);
                 case CompiledLootTable.TagPath tag -> {
-                    var members = this.sources.tagMembers(tag.tag()).iterator();
-                    while (members.hasNext()) {
+                    for (var member : this.sources.catalogTagMembers(tag.tag())) {
                         if (!walk.budget.spend(Stage.VISIT, 1)) return;
-                        var item = members.next().value();
+                        var item = member.value();
                         if (item != Items.AIR) {
                             projectItem(BuiltInRegistries.ITEM.getKey(item), tag.tag().location(), path, frame.route(), walk);
                         }

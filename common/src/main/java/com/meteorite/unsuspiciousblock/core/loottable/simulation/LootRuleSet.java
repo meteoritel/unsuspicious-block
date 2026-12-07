@@ -67,6 +67,7 @@ public final class LootRuleSet {
     private static final int MAX_LABEL_LENGTH = 96;
     private final Map<String, Component> sourceLabels = new HashMap<>();
     private final LootRuleCapture capture;
+    private final HolderLookup.Provider registries;
     private final DynamicOps<JsonElement> ops;
     private final LootConditionDescriptions descriptions;
     private final LootTableSourceSnapshot sources;
@@ -79,6 +80,7 @@ public final class LootRuleSet {
     public LootRuleSet(LootRuleCapture capture, HolderLookup.Provider registries, LootConditionDescriptions descriptions,
                        LootTableSourceSnapshot sources) {
         this.capture = capture;
+        this.registries = registries;
         this.descriptions = descriptions;
         this.sources = sources;
         this.ops = RegistryOps.create(JsonOps.INSTANCE, registries);
@@ -135,15 +137,17 @@ public final class LootRuleSet {
             String source = disableableSource(rule.id().getNamespace());
             var conditions = sources.computeIfAbsent(source == null ? ConditionOption.TABLE : source,
                     ignored -> new ArrayList<>());
-            var weightedConditions = new LinkedHashSet<LootItemCondition>();
+            var weightedConditions = new LinkedHashMap<ConditionIdentity, LootConditionInfo>();
             for (var path : matchingPaths(rule, table)) {
                 conditions.addAll(describe(table, rule, path, host));
-                path.weightedDraws().stream().flatMap(draw -> draw.choices().stream())
-                        .filter(choice -> choice.conditions().stream().noneMatch(condition -> truth(condition, table) == Truth.FALSE))
-                        .forEach(choice -> weightedConditions.addAll(choice.conditions()));
+                for (var choice : describeChoices(table, path, rulePosition(rule, path))) {
+                    for (var condition : choice.conditions()) {
+                        weightedConditions.putIfAbsent(condition.identity(), condition);
+                    }
+                }
             }
             // 加权候选即使没有独立的物品获取路径，也会影响同一次抽取的总权重。
-            conditions.addAll(LootConditionHandlers.analyzeAll(List.copyOf(weightedConditions), ops, descriptions));
+            conditions.addAll(weightedConditions.values());
         }
         return sources;
     }
@@ -367,7 +371,7 @@ public final class LootRuleSet {
         int remaining = MAX_NOTICE_WEIGHT;
         for (ModifierNotice notice : matches.values()) {
             if (visible.size() == ModifierNotice.MAX_NOTICES) break;
-            int weight = notice.id().toString().length() + notice.source().getString().length() + notice.diagnostic().length();
+            int weight = notice.id().toString().length() + componentWeight(notice.source()) + notice.diagnostic().length();
             for (ConditionPresentation condition : notice.conditions()) {
                 weight += conditionWeight(condition, 0);
                 if (weight > remaining) break;
@@ -432,9 +436,14 @@ public final class LootRuleSet {
                 && info.logicChildren().stream().allMatch(LootRuleSet::isPureEnvironmentOrChance);
     }
 
-    private static int conditionWeight(ConditionPresentation condition, int depth) {
+    // 截断按组件的资源表示计量，集成服的当前客户端语言不参与目录构建。
+    private int componentWeight(Component component) {
+        return Component.Serializer.toJson(component, registries).length();
+    }
+
+    private int conditionWeight(ConditionPresentation condition, int depth) {
         if (depth >= MAX_NOTICE_DEPTH) return MAX_NOTICE_WEIGHT + 1;
-        int weight = condition.conditionType().toString().length() + condition.description().getString().length();
+        int weight = condition.conditionType().toString().length() + componentWeight(condition.description());
         if (condition instanceof LootConditionInfo info) weight += info.identity().key().length();
         for (var entry : condition.metadata().entrySet()) weight += entry.getKey().length() + entry.getValue().length();
         for (ConditionPresentation child : condition.displayChildren()) {
@@ -478,29 +487,28 @@ public final class LootRuleSet {
                     result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
                             mode(path), 1, conditions, path.notes().countsForCompletion(), true, null));
                 }
-                for (var draw : path.weightedDraws()) {
-                    for (var choice : draw.choices()) {
-                        if (choice.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE)) continue;
-                        var eligibility = new ArrayList<>(conditions);
-                        eligibility.addAll(LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions));
-                        for (var stack : choice.items()) {
-                            if (stack.isEmpty()) continue;
-                            result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
-                                    rule.id().getNamespace(), mode(path), 1, eligibility, path.notes().countsForCompletion(), true,
-                                    LootPathQuantity.exact(stack.getCount())));
-                        }
-                        for (var item : choice.identityItems()) {
-                            result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
-                                    mode(path), 1, eligibility, path.notes().countsForCompletion(), true, null));
-                        }
+                for (var choice : describeChoices(table, path, rulePosition(rule, path))) {
+                    var eligibility = new ArrayList<>(conditions);
+                    eligibility.addAll(choice.conditions());
+                    for (var stack : choice.output().items()) {
+                        if (stack.isEmpty()) continue;
+                        result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
+                                rule.id().getNamespace(), mode(path), 1, eligibility, path.notes().countsForCompletion(), true,
+                                LootPathQuantity.exact(stack.getCount())));
+                    }
+                    for (var item : choice.output().identityItems()) {
+                        result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
+                                mode(path), 1, eligibility, path.notes().countsForCompletion(), true, null));
                     }
                 }
                 if (!supplements) continue;
-                for (var candidate : rule.candidates()) {
+                for (int index = 0; index < rule.candidates().size(); index++) {
+                    var candidate = rule.candidates().get(index);
                     if (!candidate.tables().contains(table)
                             || candidate.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE)) continue;
                     var candidateConditions = new ArrayList<>(conditions);
-                    candidateConditions.addAll(LootConditionHandlers.analyzeAll(candidate.conditions(), ops, descriptions));
+                    candidateConditions.addAll(LootConditionHandlers.analyzeAll(candidate.conditions(), ops, descriptions,
+                            "modifier:" + rule.id() + "/candidates/" + index));
                     for (var item : candidate.items()) {
                         result.add(new DeclaredLootInjection(LootResultSignature.plain(item), rule.id().getNamespace(),
                                 mode(path), 1, candidateConditions, candidate.countsForCompletion(), true, null));
@@ -527,20 +535,34 @@ public final class LootRuleSet {
                             LootPathQuantity.exact(stack.getCount())));
                 }
             }
-            for (var draw : path.weightedDraws()) {
-                for (var choice : draw.choices()) {
-                    if (choice.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE)) continue;
-                    var evidence = new ArrayList<>(conditions);
-                    evidence.add(declarationNote(rule, declaration, choice.weight()));
-                    evidence.addAll(LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions));
-                    for (var stack : choice.items()) {
-                        result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
-                                rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true,
-                                LootPathQuantity.exact(stack.getCount())));
-                    }
+            for (var choice : describeChoices(table, path, rulePosition(rule, path))) {
+                var evidence = new ArrayList<>(conditions);
+                evidence.add(declarationNote(rule, declaration, choice.output().weight()));
+                evidence.addAll(choice.conditions());
+                for (var stack : choice.output().items()) {
+                    result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops),
+                            rule.id().getNamespace(), mode(path), 1, evidence, path.notes().countsForCompletion(), true,
+                            LootPathQuantity.exact(stack.getCount())));
                 }
             }
         }
+    }
+
+    private record DescribedChoice(LootModifierRule.WeightedChoice output, List<LootConditionInfo> conditions) {}
+
+    private List<DescribedChoice> describeChoices(ResourceLocation table, Path path, String position) {
+        List<DescribedChoice> result = new ArrayList<>();
+        for (int drawIndex = 0; drawIndex < path.weightedDraws().size(); drawIndex++) {
+            var choices = path.weightedDraws().get(drawIndex).choices();
+            for (int choiceIndex = 0; choiceIndex < choices.size(); choiceIndex++) {
+                var choice = choices.get(choiceIndex);
+                if (choice.conditions().stream().anyMatch(condition -> truth(condition, table) == Truth.FALSE)) continue;
+                var conditions = LootConditionHandlers.analyzeAll(choice.conditions(), ops, descriptions,
+                        position + "/draws/" + drawIndex + "/choices/" + choiceIndex);
+                result.add(new DescribedChoice(choice, conditions));
+            }
+        }
+        return result;
     }
 
     private static LootConditionInfo declarationNote(LootModifierRule rule, DeclaredPath declaration,
@@ -593,14 +615,26 @@ public final class LootRuleSet {
         return result.isEmpty() ? List.of() : List.copyOf(result);
     }
 
+    private static String rulePosition(LootModifierRule rule, Path path) {
+        for (int index = 0; index < rule.paths().size(); index++) {
+            if (rule.paths().get(index) == path) return "modifier:" + rule.id() + "/paths/" + index;
+        }
+        for (int index = 0; index < rule.declarations().size(); index++) {
+            if (rule.declarations().get(index).path() == path) return "modifier:" + rule.id() + "/declarations/" + index;
+        }
+        throw new IllegalArgumentException("Path is outside modifier " + rule.id());
+    }
+
     private List<LootConditionInfo> describe(ResourceLocation table, LootModifierRule rule, LootModifierRule.Path path) {
         return describe(table, rule, path, null);
     }
 
     private List<LootConditionInfo> describe(ResourceLocation table, LootModifierRule rule, LootModifierRule.Path path,
                                              @Nullable LootHost boundHost) {
-        var declared = LootConditionHandlers.analyzeAll(Stream.concat(rule.conditions().stream(), path.conditions().stream())
-                .filter(condition -> tableCondition(condition).isEmpty()).toList(), ops, descriptions);
+        var declared = LootConditionHandlers.analyzeAll(rule.conditions().stream()
+                .filter(condition -> tableCondition(condition).isEmpty()).toList(), ops, descriptions, "modifier:" + rule.id());
+        declared.addAll(LootConditionHandlers.analyzeAll(path.conditions().stream()
+                .filter(condition -> tableCondition(condition).isEmpty()).toList(), ops, descriptions, rulePosition(rule, path)));
         if (path.tests().isEmpty() && path.parameters().isEmpty() && path.notes().conditions().isEmpty()) return declared;
         String prefix = "screen.unsuspiciousblock.archaeology_journal.condition.previous_drops.";
         List<LootConditionInfo> result = new ArrayList<>(declared);
@@ -631,7 +665,8 @@ public final class LootRuleSet {
                             .withSemantics(new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.PLAYER_CONTEXT));
                     var predicate = test.matches() ? player
                             : LootConditionInfo.branch(ConditionTree.Kind.NOT, ConditionTree.NOT,
-                            Component.translatable(conditionText + "inverted", player.description()), List.of(player));
+                            Component.translatable(conditionText + "inverted", player.description()), List.of(player))
+                            .withIdentity(ConditionIdentity.controlFlow(rule.id() + "/inverted-player-context"));
                     if (result.stream().noneMatch(value -> value.identity().equals(predicate.identity()))) result.add(predicate);
                 } else {
                     hasOpaqueContextConstraint = true;

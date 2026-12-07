@@ -73,6 +73,9 @@ public final class ArchaeologyJournalClientState {
         private @Nullable CatalogIdentity announcedCatalog;
         private @Nullable CatalogIdentity committedCatalog;
         private long catalogTicket;
+        private long catalogAnnouncementAppliedNanos;
+        private long catalogRequestedNanos;
+        private long catalogFirstFragmentNanos;
         private long catalogDeadline;
         private boolean catalogWaiting;
         private boolean catalogRetried;
@@ -144,6 +147,11 @@ public final class ArchaeologyJournalClientState {
         CatalogIdentity identity = payload.identity();
         if (state.announcedCatalog != null && identity.compareTo(state.announcedCatalog) < 0) return;
         if (!identity.equals(state.announcedCatalog)) {
+            long received = JournalClientConnection.inboundNanos();
+            state.catalogAnnouncementAppliedNanos = System.nanoTime();
+            JournalClientConnection.profileCatalog("announcement_received", received, 0, 0, identity, 0);
+            JournalClientConnection.profileCatalog("announcement_applied", state.catalogAnnouncementAppliedNanos,
+                    received, 0, identity, 0);
             state.announcedCatalog = identity;
             state.catalogRetried = false;
             state.catalogFailed = false;
@@ -168,7 +176,15 @@ public final class ArchaeologyJournalClientState {
         state.catalogCapacityExceeded = false;
         state.catalogWaiting = true;
         state.catalogDeadline = System.currentTimeMillis() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
-        ClientNetwork.sendToServer(new RequestCatalogPayload(++state.catalogTicket, state.announcedCatalog));
+        long ticket = ++state.catalogTicket;
+        state.catalogRequestedNanos = System.nanoTime();
+        state.catalogFirstFragmentNanos = 0;
+        String stage = ticket == 1 ? "first_request" : state.catalogRetried ? "retry_request" : "request";
+        long since = state.catalogAnnouncementAppliedNanos == 0 ? JournalClientConnection.preferencesLoadedNanos()
+                : state.catalogAnnouncementAppliedNanos;
+        JournalClientConnection.profileCatalog(stage, state.catalogRequestedNanos, since,
+                ticket, state.announcedCatalog, 0);
+        ClientNetwork.sendToServer(new RequestCatalogPayload(ticket, state.announcedCatalog));
     }
 
     static void receiveCatalogTransfer(JournalTransferPayload piece, RegistryAccess registries) {
@@ -176,6 +192,11 @@ public final class ArchaeologyJournalClientState {
         CatalogIdentity expected = state.announcedCatalog;
         if (!state.catalogWaiting || piece.ticket() != state.catalogTicket || expected == null
                 || piece.revision() != expected.revision()) return;
+        if (piece.offset() == 0 && state.catalogFirstFragmentNanos == 0) {
+            state.catalogFirstFragmentNanos = JournalClientConnection.inboundNanos();
+            JournalClientConnection.profileCatalog("first_fragment", state.catalogFirstFragmentNanos,
+                    state.catalogRequestedNanos, piece.ticket(), expected, piece.total());
+        }
         if (piece.total() == 0) {
             state.catalogCapacityExceeded = true;
             failCatalog(state);
@@ -184,11 +205,25 @@ public final class ArchaeologyJournalClientState {
         try {
             byte[] content = state.catalogAssembly.accept(piece, System.currentTimeMillis());
             if (content == null) return;
-            JournalCatalogData data = CatalogReadSnapshot.decode(content, expected, registries);
+            long received = JournalClientConnection.inboundNanos();
+            long assembled = System.nanoTime();
+            long[] verified = new long[1];
+            JournalCatalogData data = CatalogReadSnapshot.decode(content, expected, registries,
+                    () -> verified[0] = System.nanoTime());
+            long decoded = System.nanoTime();
             state.catalogWaiting = false;
             applyCatalog(data);
             state.committedCatalog = expected;
             state.catalogRetried = false;
+            long committed = System.nanoTime();
+            JournalClientConnection.profileCatalog("last_fragment", received, state.catalogFirstFragmentNanos,
+                    piece.ticket(), expected, content.length);
+            JournalClientConnection.profileCatalog("assembled", assembled, received, piece.ticket(), expected, content.length);
+            JournalClientConnection.profileCatalog("digest_verified", verified[0], assembled,
+                    piece.ticket(), expected, content.length);
+            JournalClientConnection.profileCatalog("decoded", decoded, verified[0], piece.ticket(), expected, content.length);
+            JournalClientConnection.profileCatalog("committed", committed, decoded,
+                    piece.ticket(), expected, content.length, data.catalog().size());
         } catch (RuntimeException exception) {
             Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply the archaeology catalog transaction", exception);
             recoverCatalog(state);
@@ -198,10 +233,12 @@ public final class ArchaeologyJournalClientState {
     static void tickCatalog() {
         ConnectionState state = connectionState;
         if (state.catalogFailed) return;
-        long now = System.currentTimeMillis();
         if (state.catalogDeadline == 0) {
-            state.catalogDeadline = now + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
+            // 首个连接 tick 已处理到达的公告，可直接向服务端查询尚未知晓的目录身份。
+            requestCatalog(state);
+            return;
         }
+        long now = System.currentTimeMillis();
         if (state.catalogAssembly.expired(now) || (!state.catalogInitialized || state.catalogWaiting)
                 && !state.catalogAssembly.active() && now >= state.catalogDeadline) recoverCatalog(state);
     }

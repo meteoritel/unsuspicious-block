@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -25,16 +26,26 @@ public record JournalCatalogData(List<CatalogTableDto> catalog, CatalogStructure
             StreamCodec.of(JournalCatalogData::encode, JournalCatalogData::decode);
 
     private static void encode(RegistryFriendlyByteBuf buf, JournalCatalogData payload) {
+        var profile = Constants.LOG.isEnabledForLevel(Constants.LOOT_PROFILE_LEVEL)
+                ? new CatalogEncodingProfile(buf) : null;
+        int start = buf.writerIndex();
         buf.writeVarInt(payload.catalog.size());
+        int tableCountBytes = buf.writerIndex() - start;
         for (CatalogTableDto table : payload.catalog) {
-            CatalogStreamCodec.writeTable(buf, table);
+            var tableProfile = profile == null ? null : new CatalogEncodingProfile(buf);
+            CatalogStreamCodec.writeTable(buf, table, tableProfile);
+            if (tableProfile != null) tableProfile.log(table.id(), profile);
         }
+        start = buf.writerIndex();
         CatalogStreamCodec.writeStructure(buf, payload.structure());
+        int categoryBytes = buf.writerIndex() - start;
+        start = buf.writerIndex();
         buf.writeVarInt(payload.itemVariants.size());
         for (var item : payload.itemVariants.keySet().stream().sorted().toList()) {
             buf.writeResourceLocation(item);
             buf.writeCollection(payload.itemVariants.get(item), FriendlyByteBuf::writeResourceLocation);
         }
+        if (profile != null) profile.logTotal(tableCountBytes, categoryBytes, buf.writerIndex() - start);
     }
 
     private static JournalCatalogData decode(RegistryFriendlyByteBuf buf) {

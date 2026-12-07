@@ -107,7 +107,7 @@ public final class LootTableCompiler {
         collectMetadata(element, metadata);
         CompileState state = new CompileState(tableId);
         state.referencedEnchantments.addAll(metadata.enchantments);
-        walkTable(this.sources.shape(tableId), state);
+        walkTable(this.sources.shape(tableId), state, "");
         if (!metadata.unknownConditions.isEmpty()) {
             Set<ResourceLocation> resolved = collectResolvedConditionTypes(state.events);
             for (ResourceLocation type : metadata.unknownConditions) {
@@ -277,20 +277,20 @@ public final class LootTableCompiler {
         }
     }
 
-    private void walkTable(TableShape shape, CompileState state) {
+    private void walkTable(TableShape shape, CompileState state, String position) {
         if (shape.table().getClass() != LootTable.class) state.opaqueEntries = true;
         List<JsonElement> previousFunctions = state.inheritedFunctions;
         try {
             state.inheritedFunctions = prependFunctions(encodeFunctions(shape.table().functions), previousFunctions);
-            for (PoolShape pool : shape.pools()) {
-                walkPool(pool, state);
+            for (int index = 0; index < shape.pools().size(); index++) {
+                walkPool(shape.pools().get(index), state, position + "/pools/" + index);
             }
         } finally {
             state.inheritedFunctions = previousFunctions;
         }
     }
 
-    private void walkPool(PoolShape shape, CompileState state) {
+    private void walkPool(PoolShape shape, CompileState state, String position) {
         LootPool pool = shape.pool();
         if (pool.getClass() != LootPool.class) state.opaqueEntries = true;
         List<LootConditionInfo> previousConditions = state.inheritedConditions;
@@ -302,7 +302,8 @@ public final class LootTableCompiler {
             state.luckAffected = previousLuckAffected || mayBeNonZero(pool.bonusRolls) || hasQuality(shape.entries());
             state.poolRolls = knownNumber(pool.rolls);
             state.poolBonusRolls = knownNumber(pool.bonusRolls);
-            state.inheritedConditions = LootParseUtil.appendConditions(previousConditions, conditions(pool.conditions));
+            state.inheritedConditions = LootParseUtil.appendConditions(previousConditions,
+                    conditions(pool.conditions, state.tableId + position + "/conditions"));
             state.inheritedFunctions = prependFunctions(encodeFunctions(pool.functions), previousFunctions);
             for (EntryShape entry : shape.entries()) {
                 walkEntry(entry, state);
@@ -344,13 +345,14 @@ public final class LootTableCompiler {
         };
     }
 
-    private List<LootConditionInfo> conditions(List<LootItemCondition> conditions) {
-        return LootConditionHandlers.analyzeAll(conditions, this.lootOps, this.conditionDescriptions);
+    private List<LootConditionInfo> conditions(List<LootItemCondition> conditions, String position) {
+        return LootConditionHandlers.analyzeAll(conditions, this.lootOps, this.conditionDescriptions, position);
     }
 
     // 组合短路使用展开结果。有效权重只决定池能否选中已发出的候选。
     private LootConditionInfo walkEntry(EntryShape shape, CompileState state) {
-        List<LootConditionInfo> conditions = conditions(shape.entry().conditions);
+        List<LootConditionInfo> conditions = conditions(shape.entry().conditions,
+                state.tableId + shape.position() + "/conditions");
         LootConditionInfo canRun = allOf(conditions);
         if (canRun == NEVER) return NEVER;
         switch (shape.kind()) {
@@ -488,6 +490,8 @@ public final class LootTableCompiler {
     }
 
     private void recordInlineTable(EntryShape shape, CompileState state, List<LootConditionInfo> conditions) {
+        TableShape inline = shape.inline();
+        assert inline != null;
         List<LootConditionInfo> outerConditions = state.inheritedConditions;
         List<JsonElement> outerFunctions = state.inheritedFunctions;
         List<LuckSpec> outerLuck = state.inheritedLuckSpecs;
@@ -497,7 +501,7 @@ public final class LootTableCompiler {
             List<LuckSpec> luck = new ArrayList<>(outerLuck);
             luck.add(luckSpec(shape, state));
             state.inheritedLuckSpecs = List.copyOf(luck);
-            walkTable(shape.inline(), state);
+            walkTable(inline, state, shape.position() + "/value");
         } finally {
             state.inheritedConditions = outerConditions;
             state.inheritedFunctions = outerFunctions;

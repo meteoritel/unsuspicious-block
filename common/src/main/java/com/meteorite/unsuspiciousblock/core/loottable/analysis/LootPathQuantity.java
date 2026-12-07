@@ -167,7 +167,7 @@ public record LootPathQuantity(int min, int max) {
         private State smelt(State before) {
             if (before.quantity().max == 0) return before;
             if (before.item() == null || context == null) return new State(null, UNKNOWN);
-            return context.smeltingMatches().results(before.item()).stream()
+            return context.smeltingResults(before.item()).stream()
                     .map(result -> new State(result.isEmpty() ? before.item() : before.quantity().min == 0 ? null : result.getItem(),
                             multiply(before.quantity(), LootSmelting.yieldPerInput(result))))
                     .reduce(State::union).orElseThrow();

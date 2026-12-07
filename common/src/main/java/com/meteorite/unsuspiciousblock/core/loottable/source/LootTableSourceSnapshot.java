@@ -42,8 +42,10 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -65,6 +67,7 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> biomes;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
     private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
+    private final Map<TagKey<Item>, List<Holder<Item>>> catalogTags = new HashMap<>();
     private final Map<LootItemCondition, ConditionIdentity> conditionIdentities =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemFunction, Object> functionMetadata =
@@ -87,7 +90,9 @@ public final class LootTableSourceSnapshot {
     /** 使用已注册的生效表，包括由 Loader 或扩展模组生成的表。 */
     public static LootTableSourceSnapshot capture(MinecraftServer server) {
         var registries = server.reloadableRegistries();
-        Set<ResourceLocation> registeredIds = Set.copyOf(registries.getKeys(Registries.LOOT_TABLE));
+        Set<ResourceLocation> orderedIds = registries.getKeys(Registries.LOOT_TABLE)
+                .stream().sorted().collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<ResourceLocation> registeredIds = Collections.unmodifiableSet(orderedIds);
         return new LootTableSourceSnapshot(registeredIds, registries,
                 LootTableContextPrior.load(server, registeredIds),
                 server.levelKeys().stream().map(ResourceKey::location).collect(Collectors.toUnmodifiableSet()),
@@ -211,9 +216,16 @@ public final class LootTableSourceSnapshot {
         return EntryKind.OPAQUE;
     }
 
-    /** 同一资源代次按原版顺序复用 tag 的成员，目录与概率都使用此顺序。 */
+    /** 概率求值沿用原版 tag 成员顺序。 */
     public List<Holder<Item>> tagMembers(TagKey<Item> tag) {
         return this.itemTags.getOrDefault(tag, List.of());
+    }
+
+    /** 目录预算按成员 ID 分配，避免标签的枚举顺序改变保留的路径。 */
+    public List<Holder<Item>> catalogTagMembers(TagKey<Item> tag) {
+        return this.catalogTags.computeIfAbsent(tag, key -> tagMembers(key).stream()
+                .sorted(Comparator.comparing(holder -> BuiltInRegistries.ITEM.getKey(holder.value())))
+                .toList());
     }
 
     /** 生效表的池及其本地具名调用，内联表的调用保留出现顺序。 */

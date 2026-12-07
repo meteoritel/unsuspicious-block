@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /** 世界主线程持有原始观测，后台作业读取分离的快照。 */
@@ -72,7 +73,7 @@ public final class LootObservationData extends SavedData {
                 continue;
             }
             var key = key(query, dependencies);
-            if (!fitsRecord(key, evidence)) {
+            if (exceedsRecordLimit(recordSize(key, evidence))) {
                 oversized++;
                 continue;
             }
@@ -162,7 +163,7 @@ public final class LootObservationData extends SavedData {
     }
 
     private boolean put(CompoundTag key, CompoundTag evidence, boolean baseline) {
-        if (!fitsRecord(key, evidence)) return false;
+        if (exceedsRecordLimit(recordSize(key, evidence))) return false;
         var previous = entries.remove(key);
         if (previous != null) {
             bytes -= previous.bytes();
@@ -214,9 +215,35 @@ public final class LootObservationData extends SavedData {
         return (long) key.sizeInBytes() + evidence.sizeInBytes();
     }
 
-    /** 仅在单条容量范围内接收证据。 */
-    public static boolean fitsRecord(CompoundTag key, CompoundTag evidence) {
-        return recordSize(key, evidence) <= MAX_RECORD_BYTES;
+    /** 复用已计量的大小判断单条记录是否超过容量。 */
+    public static boolean exceedsRecordLimit(long bytes) {
+        return bytes > MAX_RECORD_BYTES;
+    }
+
+    /** 逐域还原单条容量的计算口径，便于定位大记录。 */
+    public static void logOversizedRecord(CompoundTag key, CompoundTag evidence, long totalBytes) {
+        if (!Constants.LOG.isEnabledForLevel(Constants.LOOT_PROFILE_LEVEL)) return;
+        var query = key.getCompound(QUERY);
+        var reads = key.getCompound(READS);
+        Map<String, Integer> domainBytes = new LinkedHashMap<>();
+        for (var domain : reads.getAllKeys().stream().sorted().toList()) {
+            domainBytes.put(domain, Objects.requireNonNull(reads.get(domain)).sizeInBytes());
+        }
+        int domainsBytes = domainBytes.values().stream().mapToInt(Integer::intValue).sum();
+        int queryBytes = query.sizeInBytes();
+        int readsBytes = reads.sizeInBytes();
+        int keyBytes = key.sizeInBytes();
+        Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                .log("{}Loot observation oversized: table={} total_bytes={} limit_bytes={} key_bytes={} query_bytes={} "
+                                + "read_domains_bytes={} reads_overhead_bytes={} key_overhead_bytes={} evidence_bytes={}",
+                        Constants.LOG_TAG, query.getString("table"), totalBytes, MAX_RECORD_BYTES, keyBytes, queryBytes,
+                        domainBytes, readsBytes - domainsBytes, keyBytes - queryBytes - readsBytes,
+                        evidence.sizeInBytes());
+    }
+
+    /** 为拒写诊断关联构造完成的观测键与所属表。 */
+    public static String queryTable(CompoundTag key) {
+        return key.getCompound(QUERY).getString("table");
     }
 
     /** 显式目录重建时淘汰本世界的观测。 */

@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import net.minecraft.advancements.critereon.LocationPredicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
@@ -12,15 +13,19 @@ import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 
 /** 从已加载位置读取战利品条件所需的原版事实。 */
 public final class LoadedLootLocation {
     private LoadedLootLocation() {}
 
-    /** 以原版 LocationCheck 表达零偏移的结构部件检查。 */
-    public static LocationCheck structurePieceCondition(HolderSet<Structure> structures) {
-        var predicate = new LocationPredicate(Optional.empty(), Optional.empty(), Optional.of(structures),
+    /** 结构部件检查只关心成员关系，按注册 ID 固定生成谓词的身份与展示顺序。 */
+    public static LocationCheck structurePieceCondition(List<Holder<Structure>> structures) {
+        var ordered = structures.stream().sorted(Comparator.comparing(holder -> holder.unwrapKey().orElseThrow().location()))
+                .toList();
+        var predicate = new LocationPredicate(Optional.empty(), Optional.empty(), Optional.of(HolderSet.direct(ordered)),
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
         return new LocationCheck(Optional.of(predicate), BlockPos.ZERO);
     }

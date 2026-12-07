@@ -94,19 +94,19 @@ public final class LootFunctionDescriptions {
         }
     }
 
-    // ROOT_CODEC 的数组是内联 sequence；只新建包装对象，不修改原始 JSON。
+    /** 规范函数对象的键顺序，使描述中的 JSON 片段与出处使用同一表示。 */
     @Nullable
     public static JsonObject normalizeSource(@Nullable JsonElement element) {
         if (element == null) {
             return null;
         }
         if (element.isJsonObject()) {
-            return element.getAsJsonObject();
+            return ConditionIdentity.canonicalJson(element).getAsJsonObject();
         }
         if (element.isJsonArray()) {
             JsonObject sequence = new JsonObject();
             sequence.addProperty("function", "minecraft:sequence");
-            sequence.add("functions", element.getAsJsonArray());
+            sequence.add("functions", ConditionIdentity.canonicalJson(element));
             return sequence;
         }
         return null;

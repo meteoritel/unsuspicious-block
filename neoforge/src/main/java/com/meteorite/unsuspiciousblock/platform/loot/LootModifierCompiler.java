@@ -136,6 +136,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.Set;
+import java.util.Spliterator;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -1274,14 +1275,14 @@ final class LootModifierCompiler {
         if (parameters[1].equals(Type.getType(Structure.class)) && argument instanceof Structure structure) {
             var key = registry.getResourceKey(structure).orElseThrow(() -> Unsupported.INSTANCE);
             var holder = registry.getHolder(key).orElseThrow(() -> Unsupported.INSTANCE);
-            return LoadedLootLocation.structurePieceCondition(HolderSet.direct(holder));
+            return LoadedLootLocation.structurePieceCondition(List.of(holder));
         }
         if (parameters[1].equals(Type.getType(TagKey.class))
                 && argument instanceof TagKey<?>(ResourceKey<?> registryKey, ResourceLocation location)
                 && registryKey.equals(Registries.STRUCTURE)) {
             var tag = TagKey.create(Registries.STRUCTURE, location);
             var holders = registry.getTag(tag).orElseThrow(() -> Unsupported.INSTANCE);
-            return LoadedLootLocation.structurePieceCondition(HolderSet.direct(holders.stream().toList()));
+            return LoadedLootLocation.structurePieceCondition(holders.stream().toList());
         }
         if (parameters[1].equals(Type.getType(HolderSet.class))
                 && (argument instanceof HolderSet.Direct<?> || argument instanceof HolderSet.Named<?>)) {
@@ -1296,7 +1297,7 @@ final class LootModifierCompiler {
                 if (current != holder) throw Unsupported.INSTANCE;
                 resolved.add(current);
             }
-            return LoadedLootLocation.structurePieceCondition(HolderSet.direct(resolved));
+            return LoadedLootLocation.structurePieceCondition(resolved);
         }
         throw Unsupported.INSTANCE;
     }
@@ -1710,9 +1711,9 @@ final class LootModifierCompiler {
                     return contents.get(index);
                 }
                 case "iterator()Ljava/util/Iterator;" -> {
-                    return new ItemIterator(new Object(), values, inspectCollection(values), 0);
+                    return new ItemIterator(new Object(), values, inspectSequence(values), 0);
                 }
-                case "stream()Ljava/util/stream/Stream;" -> { return new ValueStream(values, inspectCollection(values)); }
+                case "stream()Ljava/util/stream/Stream;" -> { return new ValueStream(values, inspectSequence(values)); }
             }
         }
         if (call.owner.equals("java/util/Iterator") && receiver instanceof ItemIterator iterator) {
@@ -2037,6 +2038,7 @@ final class LootModifierCompiler {
                         LocationPredicate.Builder.location().setBlock(BlockPredicate.Builder.block().of(blockTag))).build()));
             if (receiver instanceof ParameterValue parameter && parameter.id() == LootContextParams.BLOCK_STATE) {
                 var terms = BuiltInRegistries.BLOCK.getTag(blockTag).stream().flatMap(HolderSet.Named::stream)
+                        .sorted(Comparator.comparing(holder -> holder.unwrapKey().orElseThrow().location()))
                         .map(holder -> LootItemBlockStatePropertyCondition.hasBlockStateProperties(holder.value()))
                         .toArray(LootItemCondition.Builder[]::new);
                 return terms.length != 0 && observesCondition(AnyOfCondition.anyOf(terms).build());
@@ -2300,7 +2302,7 @@ final class LootModifierCompiler {
             return changed;
         }
         if (source instanceof Collection<?> values && !escapedInputs.contains(values) && knownCollection(values)) {
-            var contents = inspectCollection(values);
+            var contents = inspectSequence(values);
             if (contents.stream().anyMatch(value -> !(value instanceof ItemStack))) throw Unsupported.INSTANCE;
             target.items.addAll(contents);
             return !contents.isEmpty();
@@ -2399,6 +2401,15 @@ final class LootModifierCompiler {
     private List<?> inspectCollection(Collection<?> values) {
         work.spendCollection(values.size());
         return inputs.collection(values, MAX_ANALYSIS_WORK).orElseThrow(() -> Unsupported.INSTANCE);
+    }
+
+    private List<?> inspectSequence(Collection<?> values) {
+        var contents = inspectCollection(values);
+        // 无序集合可以提供成员关系，读取其序列时则无法证明后续产物与当前枚举次序无关。
+        if (contents.size() > 1 && !values.spliterator().hasCharacteristics(Spliterator.ORDERED)) {
+            throw Unsupported.INSTANCE;
+        }
+        return contents;
     }
 
     private Object conditionCall(MethodInsnNode call, Object receiver, Object[] args)

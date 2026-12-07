@@ -21,6 +21,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadValues;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
+import com.mojang.serialization.DataResult;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -123,7 +124,9 @@ final class LootProgramEvaluator {
         private int misses;
         private int differentDependencies;
         private int invalidEvidence;
-        private int encodingFailures;
+        private int keyFailures;
+        private int evidenceEncodingFailures;
+        private int nbtEncodingFailures;
         private int oversized;
         private int stagingRefusals;
         private int recursions;
@@ -201,19 +204,24 @@ final class LootProgramEvaluator {
                     .map(entry -> new LootObservationCodec.UnavailableTarget(entry.getKey(), entry.getValue())).toList();
             var evidence = new LootObservationCodec.Evidence(values, result.items(), result.children(),
                     List.copyOf(observed.outputs().signatures), signatures, causes, unavailable, result.gaps().excluded());
-            if (LootObservationCodec.Evidence.CODEC.encodeStart(NbtOps.INSTANCE, evidence).result().orElse(null)
-                    instanceof CompoundTag tag) {
+            var encoded = LootObservationCodec.Evidence.CODEC.encodeStart(NbtOps.INSTANCE, evidence);
+            if (encoded.result().orElse(null) instanceof CompoundTag tag) {
                 stage(key, tag);
-            } else {
-                encodingFailures++;
+                return;
             }
+            evidenceEncodingFailures++;
+            Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                    .log("{}Loot observation encoding failure: stage=evidence_codec table={} reason={}",
+                            Constants.LOG_TAG, LootObservationData.queryTable(key),
+                            encoded.error().map(DataResult.Error::message).orElse("expected compound tag"));
         }
 
         private void stage(CompoundTag key, CompoundTag evidence) {
             if (writes.containsKey(key)) return;
             long bytes = LootObservationData.recordSize(key, evidence);
-            if (!LootObservationData.fitsRecord(key, evidence)) {
+            if (LootObservationData.exceedsRecordLimit(bytes)) {
                 oversized++;
+                LootObservationData.logOversizedRecord(key, evidence, bytes);
                 return;
             }
             if (writes.size() >= MAX_OBSERVATIONS || stagedBytes + bytes > MAX_WRITE_BYTES) {
@@ -223,11 +231,22 @@ final class LootProgramEvaluator {
             try {
                 LootObservationCodec.checkEncoding(key, evidence);
             } catch (IOException exception) {
-                encodingFailures++;
+                nbtEncodingFailures++;
+                Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                        .log("{}Loot observation encoding failure: stage=check_encoding table={} reason={}",
+                                Constants.LOG_TAG, LootObservationData.queryTable(key), exception.getMessage());
                 return;
             }
             writes.put(key, evidence);
             stagedBytes += bytes;
+        }
+
+        private @Nullable CompoundTag keyFailure(LootProgram.Table table, String reason) {
+            keyFailures++;
+            Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                    .log("{}Loot observation encoding failure: stage=observation_key address={} reason={}",
+                            Constants.LOG_TAG, table.address(), reason);
+            return null;
         }
 
         void commit(LootObservationData data, boolean baseline) {
@@ -237,7 +256,11 @@ final class LootProgramEvaluator {
         String diagnostics() {
             return "observation_hits=" + diskHits + " observation_misses=" + misses
                     + " observation_read_mismatch=" + differentDependencies
-                    + " observation_invalid_evidence=" + invalidEvidence + " observation_encoding_failures=" + encodingFailures
+                    + " observation_invalid_evidence=" + invalidEvidence
+                    + " observation_encoding_failures=" + (keyFailures + evidenceEncodingFailures + nbtEncodingFailures)
+                    + " observation_key_failures=" + keyFailures
+                    + " observation_evidence_codec_failures=" + evidenceEncodingFailures
+                    + " observation_check_encoding_failures=" + nbtEncodingFailures
                     + " observation_oversized=" + oversized + " observation_staging_refusals=" + stagingRefusals
                     + " observation_staged_bytes=" + stagedBytes
                     + " native_evaluations=" + recursions + " observation_lookup_us=" + lookupNanos / 1_000
@@ -764,9 +787,8 @@ final class LootProgramEvaluator {
             try {
                 durable = observationKey(table, query);
             } catch (RuntimeException exception) {
-                Constants.LOG.debug("{}Could not encode loot observation query", Constants.LOG_TAG, exception);
+                observations.keyFailure(table, exception.toString());
             }
-            if (durable == null) observations.encodingFailures++;
             cached = observations.restore(durable);
             observations.lookupNanos += System.nanoTime() - started;
             if (cached != null) observations.put(table, query, cached);
@@ -821,7 +843,8 @@ final class LootProgramEvaluator {
     private @Nullable CompoundTag observationKey(LootProgram.Table table, ObservationQuery query) {
         var address = table.address();
         var inputs = observations.inputs.table(table);
-        if (address == null || inputs == null) return null;
+        if (address == null) return observations.keyFailure(table, "missing table address");
+        if (inputs == null) return observations.keyFailure(table, "uncapturable table inputs");
 
         var name = new CompoundTag();
         name.putString("table", address.table().toString());
@@ -849,11 +872,13 @@ final class LootProgramEvaluator {
         var additional = new LootObservationInputs.Reads();
         additional.items.addAll(inputs.items());
         var outer = LootObservationInputs.functions(use.functions(), additional);
-        if (!additional.complete) return null;
+        if (!additional.complete) return observations.keyFailure(table, "uncapturable outer functions");
         var captured = observations.inputs.readValues(table, split);
-        if (captured == ReadValues.EMPTY) return null;
+        if (captured == ReadValues.EMPTY) return observations.keyFailure(table, "uncapturable table reads");
         var combined = new LinkedHashMap<>(captured.values());
-        if (!observations.inputs.appendAdditional(combined, additional, split)) return null;
+        if (!observations.inputs.appendAdditional(combined, additional, split)) {
+            return observations.keyFailure(table, "uncapturable additional reads");
+        }
         if (!outer.isEmpty()) combined.put(OUTER_FUNCTIONS, outer);
         if (!query.factReads().isEmpty()) {
             var values = new CompoundTag();

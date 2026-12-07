@@ -31,7 +31,6 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
 import net.minecraft.core.Holder;
-import net.minecraft.core.HolderSet;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -794,7 +793,7 @@ final class NeoForgeLootRuleDeclarations {
                 structures.add(registry.getHolder(key).orElseThrow(() -> new IllegalArgumentException("Unknown structure: " + raw)));
             }
         }
-        return LoadedLootLocation.structurePieceCondition(HolderSet.direct(List.copyOf(structures)));
+        return LoadedLootLocation.structurePieceCondition(List.copyOf(structures));
     }
 
     private static Patch parse(ResourceLocation file, JsonObject json) {

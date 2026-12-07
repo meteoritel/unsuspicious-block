@@ -400,10 +400,11 @@ public final class LootProbabilitySimulationWorker {
                         item.job.samples(), (finishedNanos - item.startedNanos) / 1_000_000,
                         item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
                         item.job.captureMicros(), (finishedNanos - publishStart) / 1_000);
-                if (Constants.LOG.isDebugEnabled()) {
-                    Constants.LOG.debug(Constants.LOG_TAG + "Loot simulation details: table={} input={} {} {}",
-                            item.request.tableId(), item.request.input().key(), item.job.samplingSummary(),
-                            item.job.observationDiagnostics());
+                if (Constants.LOG.isEnabledForLevel(Constants.LOOT_PROFILE_LEVEL)) {
+                    Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                            .log("{}Loot simulation details: table={} input={} {} {}", Constants.LOG_TAG,
+                                    item.request.tableId(), item.request.input().key(), item.job.samplingSummary(),
+                                    item.job.observationDiagnostics());
                 }
             }
         }

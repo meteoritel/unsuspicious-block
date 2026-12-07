@@ -11,7 +11,6 @@ import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,14 +18,14 @@ import java.util.Map;
 /** 本代目录的只读预览上下文；配方、物品修饰器与战利品条件引用均取服务器当前加载结果。 */
 public final class LootFunctionPreviewContext {
     private final ServerLevel level;
-    private @Nullable LootSmelting.Matches smeltingMatches;
-    private final Map<Item, List<SmeltingPreview>> smelting = new IdentityHashMap<>();
+    private final Map<Item, List<ItemStack>> smelting = new IdentityHashMap<>();
 
+    /** 同一代次的描述与原料预览使用同一服务器资源视图。 */
     public LootFunctionPreviewContext(ServerLevel level) {
         this.level = level;
     }
 
-    // 缺失的引用保持为空，不自行执行或构造替代修饰器。
+    /** 只读本代条目，供函数引用复用其静态语义。 */
     @Nullable
     public LootItemFunction modifier(ResourceLocation id) {
         return level.getServer().reloadableRegistries().get().lookup(Registries.ITEM_MODIFIER)
@@ -42,36 +41,29 @@ public final class LootFunctionPreviewContext {
                 .map(Holder::value).orElse(null);
     }
 
-    /** 记住实际预览的首个匹配产物及宿主数量。 */
-    public ItemStack smelt(ItemStack stack) {
-        var previews = smelting.computeIfAbsent(stack.getItem(), ignored -> new ArrayList<>());
-        for (var preview : previews) {
-            if (ItemStack.matches(stack, preview.input())) return preview.display();
-        }
-        var preview = new SmeltingPreview(stack.copy(), LootSmelting.preview(level, stack));
-        previews.add(preview);
-        return preview.display();
+    /** 多个可能产物并存时，目录保留组件身份待定。 */
+    public @Nullable ItemStack smelt(ItemStack stack) {
+        var results = smeltingResults(stack.getItem());
+        if (results.size() != 1) return null;
+        var result = results.getFirst();
+        return result.isEmpty() ? stack : result.copyWithCount(stack.getCount() * LootSmelting.yieldPerInput(result));
     }
 
-    /** 仅验证目录预览实际读取过的配方查询。 */
+    /** 复用本代原料的候选结果，使组件预览与数量范围基于同一证据。 */
+    public List<ItemStack> smeltingResults(Item item) {
+        return smelting.computeIfAbsent(item, input -> LootSmelting.catalogResults(level, input));
+    }
+
+    /** 仅验证目录实际用过的原料。 */
     public boolean smeltingChanged() {
-        for (var previews : smelting.values()) {
-            for (var preview : previews) {
-                if (!ItemStack.matches(preview.output(), LootSmelting.preview(level, preview.input()))) return true;
+        for (var entry : smelting.entrySet()) {
+            var previous = entry.getValue();
+            var current = LootSmelting.catalogResults(level, entry.getKey());
+            if (current.size() != previous.size()) return true;
+            for (int index = 0; index < current.size(); index++) {
+                if (!ItemStack.matches(previous.get(index), current.get(index))) return true;
             }
         }
         return false;
-    }
-
-    /** 路径数量仅采用本代配方可证明的产量。 */
-    public LootSmelting.Matches smeltingMatches() {
-        if (smeltingMatches == null) smeltingMatches = LootSmelting.capture(level);
-        return smeltingMatches;
-    }
-
-    private record SmeltingPreview(ItemStack input, ItemStack output) {
-        ItemStack display() {
-            return (output.isEmpty() ? input : output).copy();
-        }
     }
 }

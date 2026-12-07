@@ -57,29 +57,23 @@ public final class LootParseUtil {
         if (!object.has("conditions") || !object.get("conditions").isJsonArray()) {
             return List.of();
         }
-        List<LootItemCondition> parsedConditions = new ArrayList<>();
-        for (JsonElement element : object.getAsJsonArray("conditions")) {
-            var result = LootItemCondition.DIRECT_CODEC.parse(lootOps, element);
-            result.result().ifPresentOrElse(
-                    parsedConditions::add,
-                    () -> {
-                        ResourceLocation conditionId = extractTypeId(element, "condition");
-                        String conditionType = conditionId != null ? conditionId.toString() : "<unknown>";
-                        Constants.LOG.warn(Constants.LOG_TAG + "Failed to decode loot condition: condition={}, error={}",
-                                conditionType, result.error().map(Object::toString).orElse("unknown"));
-                        parsedConditions.add(null);
-                    });
-        }
         List<LootConditionInfo> conditions = new ArrayList<>();
-        int parsedIndex = 0;
-        for (JsonElement element : object.getAsJsonArray("conditions")) {
-            LootItemCondition condition = parsedConditions.get(parsedIndex++);
+        String owner = "function:" + ConditionIdentity.canonicalJson(object);
+        var entries = object.getAsJsonArray("conditions");
+        for (int index = 0; index < entries.size(); index++) {
+            JsonElement element = entries.get(index);
+            String position = owner + "/conditions/" + index;
+            var result = LootItemCondition.DIRECT_CODEC.parse(lootOps, element);
+            var condition = result.result().orElse(null);
             if (condition != null) {
-                conditions.addAll(LootConditionHandlers.analyzeAll(List.of(condition), lootOps, descriptions));
-            } else {
-                conditions.add(LootConditionHandlers.unreadable(
-                        LootConditionHandlers.fallbackInfo(extractTypeId(element, "condition"))));
+                conditions.addAll(LootConditionHandlers.analyzeAll(List.of(condition), lootOps, descriptions, position));
+                continue;
             }
+            ResourceLocation conditionId = extractTypeId(element, "condition");
+            Constants.LOG.warn("{}Failed to decode loot condition: condition={}, error={}",
+                    Constants.LOG_TAG, conditionId, result.error().map(Object::toString).orElse("unknown"));
+            conditions.add(LootConditionHandlers.unreadable(LootConditionHandlers.fallbackInfo(conditionId))
+                    .withIdentity(ConditionIdentity.controlFlow(position)));
         }
         return conditions;
     }

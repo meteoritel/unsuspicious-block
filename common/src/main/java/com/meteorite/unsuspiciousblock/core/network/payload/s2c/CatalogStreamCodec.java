@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.Section;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.Value;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionDisplayRow;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
@@ -67,6 +69,9 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 
+import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.segment;
+import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.value;
+
 /**
  * 目录数据的线格式编解码——<b>全量目录同步</b>与<b>按需结果下发</b>共用这一份实现。
  * <p>
@@ -112,7 +117,12 @@ final class CatalogStreamCodec {
     // ==================== 单表 ====================
 
     static void writeTable(RegistryFriendlyByteBuf buf, CatalogTableDto table) {
-        writeOptions(buf, table.options());
+        writeTable(buf, table, null);
+    }
+
+    static void writeTable(RegistryFriendlyByteBuf buf, CatalogTableDto table, @Nullable CatalogEncodingProfile profile) {
+        int start = buf.writerIndex();
+        writeOptions(buf, table.options(), profile);
         buf.writeResourceLocation(table.id());
         buf.writeUtf(table.hash());
         buf.writeUtf(componentJson(table.displayName(), buf));
@@ -122,45 +132,61 @@ final class CatalogStreamCodec {
         buf.writeBoolean(table.excludedEntries());
         buf.writeCollection(table.projectionCoverage().gaps().stream().sorted().toList(), FriendlyByteBuf::writeEnum);
 
+        segment(profile, Section.HEADER, start);
+        start = buf.writerIndex();
         buf.writeVarInt(table.childTables().size());
         table.childTables().forEach(buf::writeResourceLocation);
+        segment(profile, Section.CHILDREN, start);
 
+        start = buf.writerIndex();
         buf.writeVarInt(table.items().size());
+        segment(profile, Section.ITEMS, start);
         for (ItemEntry item : table.items()) {
+            start = buf.writerIndex();
             buf.writeResourceLocation(item.id());
             buf.writeUtf(componentJson(item.displayName(), buf));
+            segment(profile, Section.ITEMS, start);
+            start = buf.writerIndex();
             buf.writeBoolean(item.tooltipHint() != null);
             if (item.tooltipHint() != null) {
                 buf.writeUtf(componentJson(item.tooltipHint(), buf));
             }
-            writeProbability(buf, item.probability());
+            segment(profile, Section.HINTS, start);
+            start = buf.writerIndex();
+            writeProbability(buf, item.probability(), profile);
             buf.writeUtf(item.signature().toStoredKey());
             buf.writeVarInt(item.acquisitionPaths().size());
+            segment(profile, Section.ITEMS, start);
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
-                writePath(buf, path);
+                writePath(buf, path, profile);
             }
+            start = buf.writerIndex();
             writeOrigins(buf, item.origins());
-            writePathHints(buf, item.adjustmentHints());
+            segment(profile, Section.ITEMS, start);
+            start = buf.writerIndex();
+            writePathHints(buf, item.adjustmentHints(), profile);
+            segment(profile, Section.HINTS, start);
         }
 
+        start = buf.writerIndex();
         buf.writeVarInt(table.childProbabilities().size());
         for (ChildTableEntry child : table.childProbabilities()) {
             buf.writeResourceLocation(child.tableId());
-            writeProbability(buf, child.probability());
-            writeConditionList(buf, child.conditions());
-            writePathHints(buf, child.adjustmentHints());
+            writeProbability(buf, child.probability(), profile);
+            writeConditionList(buf, child.conditions(), profile);
+            writePathHints(buf, child.adjustmentHints(), profile);
             buf.writeVarInt(child.calls().size());
             child.calls().entrySet().stream()
                     .sorted(Map.Entry.comparingByKey(Comparator.comparing(LootInvocationAddress::toString)))
                     .forEach(entry -> {
                         LootInvocationCodec.ADDRESS.encode(buf, entry.getKey());
-                        writeProbability(buf, entry.getValue());
+                        writeProbability(buf, entry.getValue(), profile);
                     });
         }
         buf.writeVarInt(table.sourceGroups().size());
         table.sourceGroups().keySet().stream().sorted().forEach(source -> {
             buf.writeUtf(source);
-            writeProbability(buf, table.sourceGroups().get(source));
+            writeProbability(buf, table.sourceGroups().get(source), profile);
         });
         buf.writeVarInt(table.modifierNotices().omitted());
         buf.writeVarInt(table.modifierNotices().notices().size());
@@ -170,9 +196,11 @@ final class CatalogStreamCodec {
             buf.writeEnum(notice.impact());
             buf.writeBoolean(notice.worldDependent());
             buf.writeUtf(notice.diagnostic(), ModifierNotice.MAX_DIAGNOSTIC_LENGTH);
-            writeConditionList(buf, notice.conditions());
+            writeConditionList(buf, notice.conditions(), profile);
         }
-        writeBranches(buf, table.branches());
+        segment(profile, Section.CHILDREN, start);
+        start = buf.writerIndex();
+        writeBranches(buf, table.branches(), profile);
         writeInvocations(buf, table.invocations());
         buf.writeVarInt(table.causes().size());
         table.causes().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
@@ -188,17 +216,23 @@ final class CatalogStreamCodec {
         buf.writeVarInt(table.identities().size());
         table.identities().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             buf.writeResourceLocation(entry.getKey());
-            writeProbability(buf, entry.getValue());
+            writeProbability(buf, entry.getValue(), profile);
         });
+        segment(profile, Section.HEADER, start);
     }
 
     static void writeBranches(RegistryFriendlyByteBuf buf, List<ScenarioBranch> branches) {
+        writeBranches(buf, branches, null);
+    }
+
+    private static void writeBranches(RegistryFriendlyByteBuf buf, List<ScenarioBranch> branches,
+                                      @Nullable CatalogEncodingProfile profile) {
         buf.writeVarInt(branches.size());
         for (var branch : branches) {
             buf.writeUtf(branch.kind());
             buf.writeUtf(branch.target());
-            writeConditionList(buf, branch.conditions());
-            writeConditionList(buf, branch.requirements());
+            writeConditionList(buf, branch.conditions(), profile);
+            writeConditionList(buf, branch.requirements(), profile);
             writeLuckGate(buf, branch.luck());
             buf.writeBoolean(branch.uncertain());
             buf.writeUtf(branch.injectionSource());
@@ -352,6 +386,11 @@ final class CatalogStreamCodec {
     }
 
     static void writeOptions(RegistryFriendlyByteBuf buf, @Nullable SimulationOptions options) {
+        writeOptions(buf, options, null);
+    }
+
+    private static void writeOptions(RegistryFriendlyByteBuf buf, @Nullable SimulationOptions options,
+                                     @Nullable CatalogEncodingProfile profile) {
         buf.writeBoolean(options != null);
         if (options == null) return;
         buf.writeVarLong(options.generation());
@@ -364,7 +403,7 @@ final class CatalogStreamCodec {
         buf.writeVarInt(options.conditions().size());
         for (var option : options.conditions()) {
             buf.writeUtf(option.id());
-            writeCondition(buf, option.condition());
+            writeCondition(buf, option.condition(), profile);
             buf.writeVarInt(option.owners().size());
             option.owners().stream().sorted().forEach(buf::writeUtf);
         }
@@ -453,7 +492,9 @@ final class CatalogStreamCodec {
                 buf.readBoolean(), buf.readBoolean(), ScenarioWorldConstraints.STREAM_CODEC.decode(buf));
     }
 
-    private static void writePath(RegistryFriendlyByteBuf buf, LootAcquisitionPath path) {
+    private static void writePath(RegistryFriendlyByteBuf buf, LootAcquisitionPath path,
+                                  @Nullable CatalogEncodingProfile profile) {
+        int start = buf.writerIndex();
         buf.writeBoolean(path.sourceChildTable() != null);
         if (path.sourceChildTable() != null) {
             buf.writeResourceLocation(path.sourceChildTable());
@@ -462,12 +503,20 @@ final class CatalogStreamCodec {
         if (path.sourceItemTag() != null) {
             buf.writeResourceLocation(path.sourceItemTag());
         }
-        writeConditionList(buf, path.entryConditions());
-        writeConditionList(buf, path.inheritedConditions());
+        segment(profile, Section.PATH, start);
+        start = buf.writerIndex();
+        writeConditionList(buf, path.entryConditions(), profile);
+        writeConditionList(buf, path.inheritedConditions(), profile);
+        segment(profile, Section.CONDITIONS, start);
+        start = buf.writerIndex();
         buf.writeEnum(path.functionUncertainty());
         buf.writeBoolean(path.luckAffected());
         writeLuckGate(buf, path.luckGate());
-        writeFunctionList(buf, path.functions());
+        segment(profile, Section.PATH, start);
+        start = buf.writerIndex();
+        writeFunctionList(buf, path.functions(), profile);
+        segment(profile, Section.FUNCTIONS, start);
+        start = buf.writerIndex();
         writeNullableUtf(buf, path.inlineSource());
         buf.writeBoolean(path.countsForCompletion());
         writeNullableUtf(buf, path.modifierSource());
@@ -477,6 +526,7 @@ final class CatalogStreamCodec {
             buf.writeVarInt(quantity.min());
             buf.writeVarInt(quantity.max());
         }
+        segment(profile, Section.PATH, start);
     }
 
     private static LootAcquisitionPath readPath(RegistryFriendlyByteBuf buf) {
@@ -518,7 +568,8 @@ final class CatalogStreamCodec {
     private static final int PROB_BASELINE = 5;
     private static final int PROB_EXCLUDED = 6;
 
-    static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
+    private static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability,
+                                         @Nullable CatalogEncodingProfile profile) {
         switch (probability) {
             case Probability.Unknown unknown -> {
                 buf.writeByte(PROB_UNKNOWN);
@@ -561,7 +612,7 @@ final class CatalogStreamCodec {
             }
             case Probability.NeedsCondition needsCondition -> {
                 buf.writeByte(PROB_NEEDS_CONDITION);
-                writePathHints(buf, needsCondition.hints());
+                writePathHints(buf, needsCondition.hints(), profile);
             }
             case Probability.Excluded ignored -> buf.writeByte(PROB_EXCLUDED);
         }
@@ -593,7 +644,8 @@ final class CatalogStreamCodec {
         };
     }
 
-    private static void writePathHints(RegistryFriendlyByteBuf buf, List<PathHint> hints) {
+    private static void writePathHints(RegistryFriendlyByteBuf buf, List<PathHint> hints,
+                                       @Nullable CatalogEncodingProfile profile) {
         buf.writeVarInt(hints.size());
         for (PathHint hint : hints) {
             switch (hint) {
@@ -607,11 +659,11 @@ final class CatalogStreamCodec {
                 }
                 case PathHint.ReferencesScenario scenario -> {
                     buf.writeByte(1);
-                    writeConditionList(buf, scenario.conditions());
+                    writeConditionList(buf, scenario.conditions(), profile);
                 }
                 case PathHint.UnresolvedConditions unresolved -> {
                     buf.writeByte(2);
-                    writeConditionList(buf, unresolved.conditions());
+                    writeConditionList(buf, unresolved.conditions(), profile);
                 }
                 case PathHint.LuckThreshold luck -> {
                     buf.writeByte(3);
@@ -709,7 +761,9 @@ final class CatalogStreamCodec {
     private static final int MAX_FUNCTION_DEPTH = 16;
     private static final int MAX_FUNCTION_METADATA = FunctionSemantics.MAX_METADATA;
 
-    private static void writeFunctionList(RegistryFriendlyByteBuf buf, List<LootFunctionInfo> functions) {
+    private static void writeFunctionList(RegistryFriendlyByteBuf buf, List<LootFunctionInfo> functions,
+                                          @Nullable CatalogEncodingProfile profile) {
+        int start = buf.writerIndex();
         int size = Math.min(functions.size(), MAX_FUNCTIONS_PER_PATH);
         buf.writeVarInt(size);
         for (int i = 0; i < size; i++) {
@@ -717,8 +771,9 @@ final class CatalogStreamCodec {
             if (i == size - 1 && functions.size() > size) {
                 info = info.withMetadata(LootFunctionInfo.METADATA_TRUNCATED, "siblings");
             }
-            writeFunction(buf, info, 0);
+            writeFunction(buf, info, 0, profile);
         }
+        value(profile, Value.FUNCTION_LIST, start);
     }
 
     private static boolean truncatedFunction(LootFunctionInfo info) {
@@ -736,12 +791,14 @@ final class CatalogStreamCodec {
     }
 
     // 递归写函数节点；到达深度上限时不再写子节点（读端按同样的上限解释）
-    private static void writeFunction(RegistryFriendlyByteBuf buf, LootFunctionInfo info, int depth) {
+    private static void writeFunction(RegistryFriendlyByteBuf buf, LootFunctionInfo info, int depth,
+                                      @Nullable CatalogEncodingProfile profile) {
+        int start = buf.writerIndex();
         buf.writeResourceLocation(info.functionType());
         buf.writeUtf(componentJson(info.description(), buf));
         buf.writeEnum(info.fidelity());
         buf.writeEnum(info.effect());
-        writeConditionList(buf, info.conditions());
+        writeConditionList(buf, info.conditions(), profile);
         // 子节点必须与读端同界：读端按 LootFunctionInfo.MAX_CHILDREN_PER_NODE 校验长度并拒绝越界。
         // 写端若不裁剪，一个合法的 65 个子函数的 sequence 就会让客户端整包解码失败。
         List<LootFunctionInfo> children = depth >= MAX_FUNCTION_DEPTH
@@ -759,10 +816,12 @@ final class CatalogStreamCodec {
             marked.put(LootFunctionInfo.METADATA_TRUNCATED, "children");
             metadata = marked;
         }
+        int childrenStart = buf.writerIndex();
         buf.writeVarInt(children.size());
         for (LootFunctionInfo child : children) {
-            writeFunction(buf, child, depth + 1);
+            writeFunction(buf, child, depth + 1, profile);
         }
+        value(profile, Value.FUNCTION_LIST, childrenStart);
         writeFunctionMetadata(buf, metadata);
         StaticCount count = info.staticCount();
         buf.writeBoolean(count != null);
@@ -771,6 +830,7 @@ final class CatalogStreamCodec {
             buf.writeDouble(count.max());
             buf.writeBoolean(count.add());
         }
+        value(profile, Value.FUNCTION, start);
     }
 
     private static LootFunctionInfo readFunction(RegistryFriendlyByteBuf buf, int depth) {
@@ -814,11 +874,14 @@ final class CatalogStreamCodec {
 
     // ==================== 条件树 ====================
 
-    static void writeConditionList(RegistryFriendlyByteBuf buf, List<LootConditionInfo> conditions) {
+    private static void writeConditionList(RegistryFriendlyByteBuf buf, List<LootConditionInfo> conditions,
+                                          @Nullable CatalogEncodingProfile profile) {
+        int start = buf.writerIndex();
         buf.writeVarInt(conditions.size());
         for (LootConditionInfo condition : conditions) {
-            writeCondition(buf, condition);
+            writeCondition(buf, condition, profile);
         }
+        value(profile, Value.CONDITION_LIST, start);
     }
 
     static List<LootConditionInfo> readConditionList(RegistryFriendlyByteBuf buf) {
@@ -830,7 +893,9 @@ final class CatalogStreamCodec {
         return conditions;
     }
 
-    private static void writeCondition(RegistryFriendlyByteBuf buf, LootConditionInfo info) {
+    private static void writeCondition(RegistryFriendlyByteBuf buf, LootConditionInfo info,
+                                       @Nullable CatalogEncodingProfile profile) {
+        int start = buf.writerIndex();
         buf.writeResourceLocation(info.conditionType());
         buf.writeUtf(componentJson(info.description(), buf));
         buf.writeBoolean(info.probability() != null);
@@ -838,10 +903,11 @@ final class CatalogStreamCodec {
         buf.writeUtf(info.identity().key());
         buf.writeBoolean(info.identity().semantic());
         buf.writeEnum(info.kind());
-        writeConditionList(buf, info.logicChildren());
+        writeConditionList(buf, info.logicChildren(), profile);
         writeDisplayRows(buf, info.displayRows());
         writeConditionMetadata(buf, info.metadata());
         writeSemantics(buf, info.semantics());
+        value(profile, Value.CONDITION, start);
     }
 
     private static LootConditionInfo readCondition(RegistryFriendlyByteBuf buf) {
