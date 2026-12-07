@@ -6,6 +6,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
@@ -54,6 +56,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -84,6 +87,11 @@ public final class CatalogGeneration {
     private final @Nullable InvocationResources invocationResources;
     private final Map<LootInvocationAddress, BoundInvocation> invocationBindings = new HashMap<>();
     private final Map<ResourceLocation, Baseline> baselines = new ConcurrentHashMap<>();
+    private final LinkedHashSet<ResourceLocation> newlyUnlockedBaselines = new LinkedHashSet<>();
+    private final LinkedHashSet<ResourceLocation> pendingBaselines = new LinkedHashSet<>();
+    private final Set<ResourceLocation> admittedBaselines = new HashSet<>();
+    private int l2Hits;
+    private int l2BaselineHits;
     private final Map<ResourceLocation, ExpandedTable> expansions;
     private final Map<String, String> sourceNames;
     private final RegistryAccess registries;
@@ -128,6 +136,10 @@ public final class CatalogGeneration {
 
     LootResultPreviewCache signaturePreviews() {
         return signaturePreviews;
+    }
+
+    ServerLevel simulationLevel() {
+        return Objects.requireNonNull(invocationResources).level();
     }
 
     LootProbabilitySimulationWorker.RuleInputs ruleInputs() {
@@ -382,6 +394,57 @@ public final class CatalogGeneration {
         return byInput == null ? null : byInput.get(input);
     }
 
+    @Nullable SimulationMeasurement restoreMeasurement(MeasurementFingerprint fingerprint, BoundInvocation bound,
+                                                      SimulationInput input, boolean baseline) {
+        var level = Objects.requireNonNull(invocationResources).level();
+        var reading = LootMeasurementData.get(level).lookup(fingerprint);
+        if (reading == null || !reading.matchesSignatures(itemIdentity, signaturePreviews.ops())) return null;
+        l2Hits++;
+        if (baseline) l2BaselineHits++;
+        return recordMeasurement(bound.ref().address(), input, reading, bound.constraints().baselineInput());
+    }
+
+    void registerPrewarm(ResourceLocation table, boolean priority) {
+        if (!isTracked(table) || admittedBaselines.contains(table) || hasBaselineOutcome(table)) return;
+        if (pendingBaselines.contains(table) || newlyUnlockedBaselines.contains(table)) return;
+        if (priority) newlyUnlockedBaselines.addFirst(table);
+        else pendingBaselines.add(table);
+    }
+
+    void prioritizePrewarm(ResourceLocation table) {
+        if (pendingBaselines.contains(table)) pendingBaselines.addFirst(table);
+    }
+
+    ResourceLocation pollPrewarm() {
+        return newlyUnlockedBaselines.isEmpty() ? pendingBaselines.removeFirst() : newlyUnlockedBaselines.removeFirst();
+    }
+
+    boolean hasPendingPrewarm() {
+        return !newlyUnlockedBaselines.isEmpty() || !pendingBaselines.isEmpty();
+    }
+
+    void admitBaseline(ResourceLocation table) {
+        pendingBaselines.remove(table);
+        newlyUnlockedBaselines.remove(table);
+        admittedBaselines.add(table);
+    }
+
+    void finishBaseline(ResourceLocation table) {
+        admittedBaselines.remove(table);
+    }
+
+    boolean isDefaultBaseline(BoundInvocation bound, SimulationInput input) {
+        if (!input.equals(bound.constraints().baselineInput())) return false;
+        var address = bound.ref().address();
+        var entries = entries(address.tableId(), ignored -> true);
+        return entries != null && entries.defaultRef() != null && address.equals(entries.defaultRef().address());
+    }
+
+    ArchaeologyJournalServerCatalog.PrewarmStatus prewarmStatus() {
+        return new ArchaeologyJournalServerCatalog.PrewarmStatus(newlyUnlockedBaselines.size() + pendingBaselines.size(),
+                admittedBaselines.size(), l2Hits, l2BaselineHits);
+    }
+
     SimulationMeasurement recordMeasurement(LootInvocationAddress address, SimulationInput input, SimulationMeasurement measured,
                                             SimulationInput baseline) {
         var byInput = measurements.computeIfAbsent(address, ignored -> new LinkedHashMap<>(16, 0.75F, true));
@@ -444,7 +507,10 @@ public final class CatalogGeneration {
 
     // 基准和场景 LRU 共享已接收的测量，由展示读取按需叠加。
     synchronized void publishSimulated(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading) {
-        baselines.put(bound.ref().address().tableId(), new Baseline(bound, input, reading));
+        var table = bound.ref().address().tableId();
+        pendingBaselines.remove(table);
+        newlyUnlockedBaselines.remove(table);
+        baselines.put(table, new Baseline(bound, input, reading));
     }
 
     // 保留已有成功基准，失败时仍能从调用读取同一份静态候选。

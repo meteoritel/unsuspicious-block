@@ -1,11 +1,15 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Exact;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.mojang.serialization.DynamicOps;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.List;
@@ -46,6 +50,23 @@ public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
     public static SimulationMeasurement empty() {
         return new SimulationMeasurement(Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(), false,
                 Map.of(), Map.of(), Map.of(), false);
+    }
+
+    /** 恢复时核对签名仍符合本代的注册物品和身份组件策略。 */
+    public boolean matchesSignatures(LootSignaturePolicy policy, DynamicOps<JsonElement> ops) {
+        for (var key : itemProbabilities.keySet()) {
+            var signature = LootResultSignature.fromStoredKey(key);
+            if (signature == null || !matchesSignature(signature, policy, ops)) return false;
+        }
+        return true;
+    }
+
+    private static boolean matchesSignature(LootResultSignature signature, LootSignaturePolicy policy,
+                                            DynamicOps<JsonElement> ops) {
+        if (!BuiltInRegistries.ITEM.containsKey(signature.itemId())) return false;
+        if (signature.type() != LootResultSignature.SignatureType.COMPONENT_EXACT) return true;
+        var patch = LootResultSignature.decodeComponentPatch(signature.data(), ops);
+        return patch != null && !patch.isEmpty() && policy.identityPatch(signature.itemId(), patch).equals(patch);
     }
 
     /** 候选覆盖闭合且每项概率观测均已有精确值。 */

@@ -56,13 +56,16 @@ public final class JournalCatalogCommand {
     private static int status(CommandSourceStack source) {
         ArchaeologyJournalServerCatalog.ensureLoaded(source.getServer());
         var counts = ArchaeologyJournalServerCatalog.baselineCounts();
+        var prewarm = ArchaeologyJournalServerCatalog.prewarmStatus();
         LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
         String status = ArchaeologyJournalServerCatalog.hasRebuildFailed() ? "rebuild.failed"
-                : worker != null && worker.isBusy() ? "busy" : "idle";
+                : prewarm.pending() > 0 || worker != null && worker.isBusy() ? "busy" : "idle";
         Component queue = Component.translatable(KEY + status);
         source.sendSuccess(() -> Component.translatable(KEY + "status", queue,
                 counts.getOrDefault(EvaluationStatus.COMPLETE, 0), counts.getOrDefault(EvaluationStatus.PENDING, 0),
                 counts.getOrDefault(EvaluationStatus.FAILED, 0)), false);
+        source.sendSuccess(() -> Component.literal("Prewarm pending=%d, baseline queued=%d, L2 hits=%d, L2 baseline hits=%d"
+                .formatted(prewarm.pending(), prewarm.queued(), prewarm.l2Hits(), prewarm.l2BaselineHits())), false);
         var failures = ArchaeologyJournalServerCatalog.compileFailures();
         if (!failures.isEmpty()) {
             source.sendSuccess(() -> Component.translatable(KEY + "compile_failures", failures.size()), false);

@@ -6,13 +6,13 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.SubmissionOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission.Publication;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
-import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -49,7 +49,7 @@ public final class LootProbabilitySimulationWorker {
      * 每 tick 用于准备和提交概率任务的时间预算。
      */
     static final long TICK_BUDGET_NANOS = 15_000_000L;
-    private static final int HIGH_TICKS_BEFORE_BASELINE = 4;
+    private static final int PREWARM_INTERVAL_TICKS = 10;
 
     /** 含玩家等待者的工作上限，覆盖排队和正在运行的任务。 */
     private static final int MAX_PENDING_PLAYER_REQUESTS = 32;
@@ -96,7 +96,7 @@ public final class LootProbabilitySimulationWorker {
 
     private WorkItem current;
     private int pendingPlayerTasks;
-    private int highTicks;
+    private @Nullable WorkItem cacheRequest;
     private int preemptions;
     private int exhaustedTicks;
     private int completedJobs;
@@ -156,7 +156,8 @@ public final class LootProbabilitySimulationWorker {
                                     CatalogTopology.View catalogView, LootInvocationPlan plan,
                                     Map<ResourceLocation, List<LootInvocationAddress>> callGroups,
                                     RuleInputs rules,
-                                    @Nullable UUID requester, @Nullable SimulationTicket ticket) {
+                                    @Nullable UUID requester, @Nullable SimulationTicket ticket, boolean baseline,
+                                    @Nullable MeasurementFingerprint fingerprint) {
         public SimulationRequest {
             callGroups = Map.copyOf(callGroups);
             if (!ref.address().equals(plan.address())) {
@@ -164,10 +165,18 @@ public final class LootProbabilitySimulationWorker {
             }
         }
 
+        /** 把同一次绑定的持久化键交给工作项，提交时沿用该输入快照。 */
+        public SimulationRequest withFingerprint(@Nullable MeasurementFingerprint value) {
+            return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, requester, ticket, baseline, value);
+        }
+
+        /** 从签发地址取得分片和求值共用的表身份。 */
         public ResourceLocation tableId() { return ref.address().tableId(); }
 
+        /** 从调用令牌取得代次，提交时据此拒绝重载前的任务。 */
         public long generation() { return ref.generation(); }
 
+        /** 使用已规范化的输入作为任务与测量的共同键。 */
         public SimulationInput input() { return plan.input(); }
 
         private WorkKey dedupKey() {
@@ -220,6 +229,22 @@ public final class LootProbabilitySimulationWorker {
         return EnqueueOutcome.ACCEPTED;
     }
 
+    /** 缓存状态询问可抢占同一任务，或启动一个有界的无票据高优求值。 */
+    public boolean enqueueCacheRequest(SimulationRequest request) {
+        var key = request.dedupKey();
+        var existing = enqueued.get(key);
+        if (existing != null) {
+            promote(existing);
+            return true;
+        }
+        if (cacheRequest != null) return false;
+        var item = new WorkItem(request, Priority.HIGH);
+        cacheRequest = item;
+        enqueued.put(key, item);
+        highQueue.addLast(item);
+        return true;
+    }
+
     /** 已解锁的共享基准按身份去重，玩家打开该场景时可提升同一任务。 */
     public void enqueueBaseline(SimulationRequest request) {
         WorkItem existing = this.enqueued.get(request.dedupKey());
@@ -247,7 +272,7 @@ public final class LootProbabilitySimulationWorker {
         enqueued.clear();
         playerInFlight.clear();
         pendingPlayerTasks = 0;
-        highTicks = 0;
+        cacheRequest = null;
         resetQueueStats();
         return waiting;
     }
@@ -270,7 +295,7 @@ public final class LootProbabilitySimulationWorker {
         long drainedGeneration = 0L;
         ServerLevel level = server.overworld();
 
-        startTick();
+        prioritizePlayers();
 
         boolean attempted = false;
         while (!attempted || System.nanoTime() < deadlineNanos) {
@@ -293,28 +318,23 @@ public final class LootProbabilitySimulationWorker {
             Constants.LOG.info(Constants.LOG_TAG + "Loot simulation queue drained: generation={} completed={} failed={} discarded={} priority_switches={} budget_limited_ticks={}",
                     drainedGeneration, completedJobs, failedJobs, discardedJobs, preemptions, exhaustedTicks);
             resetQueueStats();
-            JournalCatalogHandler.broadcast(server, drainedGeneration);
+        }
+        if (drainedGeneration == 0L && !isBusy() && server.getTickCount() % PREWARM_INTERVAL_TICKS == 0
+                && System.nanoTime() < deadlineNanos) {
+            ArchaeologyJournalServerCatalog.advancePrewarm(server, this);
         }
     }
 
-    // 连续推进高优先级任务后，给等待中的基准保留一个 tick 的推进机会。
-    private void startTick() {
-        boolean high = !highQueue.isEmpty() || current != null && current.priority == Priority.HIGH;
-        boolean low = !lowQueue.isEmpty() || current != null && current.priority == Priority.LOW;
-        if (!high || !low) {
-            highTicks = 0;
-            return;
+    private void prioritizePlayers() {
+        if (highQueue.isEmpty() || current == null || current.priority == Priority.HIGH) return;
+        // 求值线程只有一个，撤回后台作业才可让打开页面的请求立即取得执行权。
+        if (current.job != null) {
+            current.job.cancel();
+            current.job = null;
         }
-        Priority next = highTicks < HIGH_TICKS_BEFORE_BASELINE ? Priority.HIGH : Priority.LOW;
-        highTicks = next == Priority.HIGH ? highTicks + 1 : 0;
-        if (current != null && current.priority != next) {
-            (current.priority == Priority.HIGH ? highQueue : lowQueue).addFirst(current);
-            current = null;
-            preemptions++;
-        }
-        if (current == null) {
-            current = (next == Priority.HIGH ? highQueue : lowQueue).removeFirst();
-        }
+        lowQueue.addFirst(current);
+        current = null;
+        preemptions++;
     }
 
     private void resetQueueStats() {
@@ -367,6 +387,8 @@ public final class LootProbabilitySimulationWorker {
     private void complete(MinecraftServer server, WorkItem item,
                           @Nullable LootProbabilitySimulator.SimResult result) {
         this.enqueued.remove(item.request.dedupKey());
+        if (cacheRequest == item) cacheRequest = null;
+        if (item.publication == Publication.BASELINE) ArchaeologyJournalServerCatalog.finishBaseline(item.request);
         if (!item.requesters.isEmpty()) {
             this.pendingPlayerTasks--;
             for (UUID waiter : item.requesters.keySet()) {
@@ -392,6 +414,7 @@ public final class LootProbabilitySimulationWorker {
             }
             case COMMITTED, NO_WAITERS -> {
                 item.job.commitObservations(submission.publishesBaseline());
+                item.job.commitMeasurement(submission.publishesBaseline(), result.measurement());
                 this.completedJobs++;
                 Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
                                 + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",
@@ -444,7 +467,7 @@ public final class LootProbabilitySimulationWorker {
         private WorkItem(SimulationRequest request, Priority priority) {
             this.request = request;
             this.priority = priority;
-            this.publication = request.requester() == null ? Publication.BASELINE : Publication.REQUEST_ONLY;
+            this.publication = request.baseline() ? Publication.BASELINE : Publication.REQUEST_ONLY;
         }
     }
 

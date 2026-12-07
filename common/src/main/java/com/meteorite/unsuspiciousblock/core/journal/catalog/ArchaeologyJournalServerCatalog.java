@@ -17,6 +17,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.MeasurementInputs;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
@@ -179,7 +181,7 @@ public final class ArchaeologyJournalServerCatalog {
         JournalCatalogHandler.broadcast(server, generation.generation());
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             var state = ArchaeologyJournalStateHolder.getState(player);
-            if (state != null) demandBaseline(player, state.getTables().keySet());
+            if (state != null) registerPrewarm(player, state.getTables().keySet(), false);
             if (replacingCatalog) JournalCompletionRewardChecker.checkAndRewardAll(player);
         }
         return true;
@@ -773,7 +775,17 @@ public final class ArchaeologyJournalServerCatalog {
         if (resolved.isEmpty()) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         var input = resolved.get();
         var reading = generation.measurement(ref.address(), input);
-        if (reading == null) return new CachedStatus(CacheOutcome.MISS, input.key(), null);
+        if (reading == null) {
+            var request = simulationRequest(generation, bound, input, player.getUUID(), null);
+            reading = restoreMeasurement(generation, bound, request);
+            if (reading == null) {
+                var worker = LootProbabilitySimulationWorker.get();
+                if (worker != null && worker.enqueueCacheRequest(request) && request.baseline()) {
+                    generation.admitBaseline(request.tableId());
+                }
+                return new CachedStatus(CacheOutcome.MISS, input.key(), null);
+            }
+        }
         var selected = fetchSelected ? scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE) : null;
         return new CachedStatus(CacheOutcome.HIT, input.key(), selected);
     }
@@ -798,13 +810,16 @@ public final class ArchaeologyJournalServerCatalog {
                                                      CatalogGeneration.BoundInvocation bound,
                                                      SimulationInput input, SimulationTicket ticket) {
         var reading = generation.measurement(bound.ref().address(), input);
-        if (reading != null) {
-            return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input,
-                    scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
-        }
+        if (reading != null) return cacheHit(generation, bound, input, reading);
+        var request = simulationRequest(generation, bound, input, player.getUUID(), ticket);
+        reading = restoreMeasurement(generation, bound, request);
+        if (reading != null) return cacheHit(generation, bound, input, reading);
         var worker = LootProbabilitySimulationWorker.get();
         if (worker == null) return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
-        var outcome = worker.enqueuePlayerRequest(simulationRequest(generation, bound, input, player.getUUID(), ticket));
+        var outcome = worker.enqueuePlayerRequest(request);
+        if (outcome == LootProbabilitySimulationWorker.EnqueueOutcome.ACCEPTED && request.baseline()) {
+            generation.admitBaseline(request.tableId());
+        }
         return switch (outcome) {
             case ACCEPTED -> new OnDemandResult(OnDemandOutcome.QUEUED, input);
             case REJECTED_QUEUE_FULL -> new OnDemandResult(OnDemandOutcome.REJECTED_QUEUE_FULL, input);
@@ -812,7 +827,13 @@ public final class ArchaeologyJournalServerCatalog {
         };
     }
 
-    private static LootProbabilitySimulationWorker.SimulationRequest simulationRequest(
+    private static OnDemandResult cacheHit(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
+                                          SimulationInput input, SimulationMeasurement reading) {
+        return new OnDemandResult(OnDemandOutcome.CACHE_HIT, input,
+                scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
+    }
+
+    private static SimulationRequest simulationRequest(
             CatalogGeneration generation, CatalogGeneration.BoundInvocation bound, SimulationInput input,
             @Nullable UUID player, @Nullable SimulationTicket ticket) {
         var ref = bound.ref();
@@ -820,8 +841,24 @@ public final class ArchaeologyJournalServerCatalog {
         for (var group : generation.callGroups(ref.address())) {
             groups.put(group.tableId(), group.calls().stream().map(LootInvocationRef::address).toList());
         }
-        return new LootProbabilitySimulationWorker.SimulationRequest(ref, bound.planningTable(),
-                generation.topology().view(ref.address().tableId()), bound.plan(input), groups, generation.ruleInputs(), player, ticket);
+        var request = new SimulationRequest(ref, bound.planningTable(),
+                generation.topology().view(ref.address().tableId()), bound.plan(input), groups, generation.ruleInputs(),
+                player, ticket, generation.isDefaultBaseline(bound, input), null);
+        return request.withFingerprint(MeasurementInputs.capture(generation.simulationLevel(), request));
+    }
+
+    private static @Nullable SimulationMeasurement restoreMeasurement(CatalogGeneration generation,
+                                                                      CatalogGeneration.BoundInvocation bound,
+                                                                      SimulationRequest request) {
+        var fingerprint = request.fingerprint();
+        if (fingerprint == null) return null;
+        var reading = generation.restoreMeasurement(fingerprint, bound, request.input(), request.baseline());
+        if (reading == null) return null;
+        if (request.baseline()) generation.publishSimulated(bound, request.input(), reading);
+        Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL).log(
+                "{}Loot measurement L2 hit: table={} baseline={} generation={} native_evaluations=0 samples=0",
+                Constants.LOG_TAG, request.tableId(), request.baseline(), generation.generation());
+        return reading;
     }
 
     /**
@@ -832,22 +869,45 @@ public final class ArchaeologyJournalServerCatalog {
         return state != null && state.isTableUnlocked(tableId);
     }
 
-    /**
-     * 从已提交的玩家进度请求缺失的共享基准。多个玩家共享相同基准任务。
-     */
-    public static void demandBaseline(ServerPlayer player, Collection<ResourceLocation> tableIds) {
-        CatalogGeneration generation = currentGeneration();
-        LootProbabilitySimulationWorker worker = LootProbabilitySimulationWorker.get();
-        if (generation == null || worker == null || !generation.matchesResources(player.server)) return;
-        for (ResourceLocation tableId : tableIds) {
-            if (!canReadProbability(player, tableId) || generation.hasBaselineOutcome(tableId)) continue;
-            var entries = generation.entries(tableId, ignored -> true);
-            if (entries == null || entries.defaultRef() == null) continue;
-            var bound = generation.resolve(entries.defaultRef(), ignored -> true);
-            if (bound == null) continue;
-            worker.enqueueBaseline(simulationRequest(generation, bound, bound.constraints().baselineInput(), null, null));
+    /** 仅登记已解锁表 ID，避免登录或目录发布帧绑定全部调用。 */
+    public static void registerPrewarm(ServerPlayer player, Collection<ResourceLocation> tableIds, boolean newlyUnlocked) {
+        var generation = currentGeneration();
+        var state = ArchaeologyJournalStateHolder.getState(player);
+        if (generation == null || state == null || !generation.matchesResources(player.server)) return;
+        var ordered = tableIds.stream().sorted().toList();
+        for (var table : newlyUnlocked ? ordered.reversed() : ordered) {
+            if (state.isTableUnlocked(table)) generation.registerPrewarm(table, newlyUnlocked);
+        }
+        if (newlyUnlocked) return;
+        for (var recent : state.getRecentLootTables().reversed()) {
+            if (state.isTableUnlocked(recent.tableId())) generation.prioritizePrewarm(recent.tableId());
         }
     }
+
+    /** 由空闲 tick 消费最多一个 ID，并在编译前优先恢复共享基准。 */
+    public static void advancePrewarm(MinecraftServer server, LootProbabilitySimulationWorker worker) {
+        var generation = currentGeneration();
+        if (generation == null || !generation.hasPendingPrewarm() || !generation.matchesResources(server)
+                || capturedInputsChanged()) return;
+        var table = generation.pollPrewarm();
+        var entries = generation.entries(table, ignored -> true);
+        if (entries == null || entries.defaultRef() == null) return;
+        var bound = Objects.requireNonNull(generation.resolve(entries.defaultRef(), ignored -> true));
+        var input = bound.constraints().baselineInput();
+        var request = simulationRequest(generation, bound, input, null, null);
+        if (restoreMeasurement(generation, bound, request) != null) return;
+        worker.enqueueBaseline(request);
+        generation.admitBaseline(table);
+    }
+
+    /** 管理命令区分尚未绑定、已入队以及跨重启命中的基准。 */
+    public static PrewarmStatus prewarmStatus() {
+        var generation = currentGeneration();
+        return generation == null ? new PrewarmStatus(0, 0, 0, 0) : generation.prewarmStatus();
+    }
+
+    /** 当前代次的预热队列及 L2 命中计数。 */
+    public record PrewarmStatus(int pending, int queued, int l2Hits, int l2BaselineHits) {}
 
     /**
      * 按需请求的受理结果，已签发的输入提供回执所需的输入键。
@@ -942,10 +1002,14 @@ public final class ArchaeologyJournalServerCatalog {
             return submissionResult(SubmissionOutcome.STALE, submission, null);
         if (submission.publishesBaseline() && !input.equals(bound.constraints().baselineInput()))
             return submissionResult(SubmissionOutcome.STALE, submission, null);
-        if (!submission.publishesBaseline() && submission.requesters().keySet().stream().noneMatch(id -> {
-            var player = server.getPlayerList().getPlayer(id);
-            return player != null && generation.resolve(ref, table -> canReadProbability(player, table)) != null;
-        })) return submissionResult(SubmissionOutcome.STALE, submission, null);
+        if (!submission.publishesBaseline()) {
+            var requesters = submission.requesters().isEmpty() ? Set.of(Objects.requireNonNull(request.requester()))
+                    : submission.requesters().keySet();
+            if (requesters.stream().noneMatch(id -> {
+                var player = server.getPlayerList().getPlayer(id);
+                return player != null && generation.resolve(ref, table -> canReadProbability(player, table)) != null;
+            })) return submissionResult(SubmissionOutcome.STALE, submission, null);
+        }
         if (!result.successful()) {
             if (submission.publishesBaseline()) generation.publishBaselineFailure(bound, input);
             return submissionResult(SubmissionOutcome.FAILED, submission, null);
@@ -959,6 +1023,14 @@ public final class ArchaeologyJournalServerCatalog {
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
         return submissionResult(SubmissionOutcome.COMMITTED, submission,
                 scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
+    }
+
+    /** 终态与失效任务都释放基准的在途标记，允许后续需求重新登记。 */
+    public static void finishBaseline(SimulationRequest request) {
+        var generation = currentGeneration();
+        if (generation != null && generation.generation() == request.generation()) {
+            generation.finishBaseline(request.tableId());
+        }
     }
 
     private static SubmissionResult submissionResult(SubmissionOutcome outcome,

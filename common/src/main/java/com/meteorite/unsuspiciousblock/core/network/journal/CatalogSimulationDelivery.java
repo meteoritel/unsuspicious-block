@@ -21,6 +21,7 @@ public final class CatalogSimulationDelivery {
     private CatalogSimulationDelivery() {
     }
 
+    /** 按请求票据交付测量，使即时命中与异步完成走同一消费路径。 */
     public static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId) {
         deliverSimulation(player, result, requestId, null);
     }
@@ -29,6 +30,7 @@ public final class CatalogSimulationDelivery {
         deliverResult(player, result, requestId, true, descriptor);
     }
 
+    /** 将缓存状态查询附带的测量交给当前选中的场景。 */
     public static void deliverCached(ServerPlayer player, ScenarioResult result, long requestId) {
         deliverResult(player, result, requestId, false, null);
     }
@@ -42,6 +44,7 @@ public final class CatalogSimulationDelivery {
         }
     }
 
+    /** 向仍在线的请求者交付结果，共享基准由目录直接发布。 */
     public static void deliver(MinecraftServer server, SubmissionResult result) {
         for (var entry : result.requesters().entrySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());

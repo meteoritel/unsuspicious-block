@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
 import com.mojang.serialization.DynamicOps;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ExplorationMapAssumption;
@@ -588,7 +589,7 @@ final class LootNativeFunctions {
     private LootProgram.Function enchantRandomly(Gate gate, EnchantRandomlyFunction enchant) {
         var meta = this.sources.computeFunctionMeta(enchant, EnchantRandomlyMeta.class, ops -> {
             var source = EnchantRandomlyFunction.CODEC.codec().encodeStart(ops, enchant).getOrThrow().getAsJsonObject();
-            List<Holder<Enchantment>> candidates = enchantmentOptions(source, ops);
+            List<Holder<Enchantment>> candidates = enchantmentOptions(level, source, ops).getOrThrow();
             boolean onlyCompatible = !source.has("only_compatible") || source.get("only_compatible").getAsBoolean();
             int maxOutcomes = candidates.stream().mapToInt(holder -> holder.value().getMaxLevel() - holder.value().getMinLevel() + 1).sum();
             return new EnchantRandomlyMeta(List.copyOf(candidates), onlyCompatible, maxOutcomes);
@@ -619,19 +620,21 @@ final class LootNativeFunctions {
                 .withInput(enchantmentInput(candidates, onlyCompatible, null));
     }
 
-    private List<Holder<Enchantment>> enchantmentOptions(JsonObject source, DynamicOps<JsonElement> ops) {
+    static DataResult<List<Holder<Enchantment>>> enchantmentOptions(ServerLevel level, JsonObject source,
+                                                                    DynamicOps<JsonElement> ops) {
         if (source.has("options")) {
             return RegistryCodecs.homogeneousList(Registries.ENCHANTMENT).parse(ops, source.get("options"))
-                    .getOrThrow().stream().toList();
+                    .map(options -> options.stream().toList());
         }
-        return level.registryAccess().registryOrThrow(Registries.ENCHANTMENT).holders().<Holder<Enchantment>>map(holder -> holder).toList();
+        return DataResult.success(level.registryAccess().registryOrThrow(Registries.ENCHANTMENT)
+                .holders().<Holder<Enchantment>>map(holder -> holder).toList());
     }
 
     private LootProgram.Function enchantWithLevels(Gate gate, EnchantWithLevelsFunction enchant) {
         var meta = this.sources.computeFunctionMeta(enchant, EnchantWithLevelsMeta.class, ops -> {
             var source = EnchantWithLevelsFunction.CODEC.codec().encodeStart(ops, enchant).getOrThrow()
                     .getAsJsonObject();
-            List<Holder<Enchantment>> candidates = List.copyOf(enchantmentOptions(source, ops));
+            List<Holder<Enchantment>> candidates = enchantmentOptions(level, source, ops).getOrThrow();
             var provider = NumberProviders.CODEC.parse(ops, source.get("levels")).getOrThrow();
             Map<Integer, Double> levels;
             UnknownReason reason;
@@ -650,8 +653,8 @@ final class LootNativeFunctions {
                 .withInput(enchantmentInput(meta.candidates(), true, meta.levels()));
     }
 
-    private static CompoundTag enchantmentInput(List<Holder<Enchantment>> candidates, boolean compatible,
-                                                @Nullable Map<Integer, Double> levels) {
+    static CompoundTag enchantmentInput(List<Holder<Enchantment>> candidates, boolean compatible,
+                                         @Nullable Map<Integer, Double> levels) {
         var input = new CompoundTag();
         input.putString("kind", levels == null ? "enchant_randomly" : "enchant_with_levels");
         input.putBoolean("compatible", compatible);

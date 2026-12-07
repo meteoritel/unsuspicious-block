@@ -2,7 +2,9 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
@@ -14,6 +16,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.RuleInputs;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.mojang.serialization.DynamicOps;
@@ -27,8 +31,22 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.*;
-import java.util.concurrent.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -38,6 +56,8 @@ import java.util.function.Supplier;
  * 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。
  */
 final class LootProbabilitySimulationJob {
+    // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
+    static final int MEASUREMENT_ALGORITHM_VERSION = 1;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
@@ -45,10 +65,13 @@ final class LootProbabilitySimulationJob {
     private final TableDefinition rawTable;
     private final CatalogTopology.View catalogView;
     private final ServerLevel level;
-    private final LootProbabilitySimulationWorker.RuleInputs ruleInputs;
+    private final RuleInputs ruleInputs;
     private final LootInvocationPlan invocation;
     private final Map<ResourceLocation, List<LootInvocationAddress>> callGroups;
     private final SimulationInput input;
+    private final SimulationRequest request;
+    private final @Nullable MeasurementFingerprint fingerprint;
+    private boolean capturedAll;
     private SimResult result;
     private SimResult preview;
     private @Nullable Preparation preparation;
@@ -65,8 +88,9 @@ final class LootProbabilitySimulationJob {
     private long peakStateWeightSpan;
     private int evaluationLimits;
     private String samplingStatus = "not_requested";
+    private boolean samplingBudgetReached;
 
-    LootProbabilitySimulationJob(ServerLevel level, LootProbabilitySimulationWorker.SimulationRequest request) {
+    LootProbabilitySimulationJob(ServerLevel level, SimulationRequest request) {
         var invocation = request.plan();
         this.tableId = invocation.address().tableId();
         this.rawTable = request.rawTable();
@@ -75,6 +99,8 @@ final class LootProbabilitySimulationJob {
         this.ruleInputs = request.rules();
         this.invocation = invocation;
         this.input = invocation.input();
+        this.request = request;
+        this.fingerprint = request.fingerprint();
         this.callGroups = request.callGroups();
     }
 
@@ -198,6 +224,7 @@ final class LootProbabilitySimulationJob {
             }
         }
         boolean missingProgram = state.programs.size() != regions.size();
+        capturedAll = state.complete && !missingProgram;
         boolean samplingAllowed = state.complete && state.programs.size() == 1;
         var frozen = List.copyOf(state.programs);
         this.observations = new LootProgramEvaluator.ObservationCache(
@@ -355,15 +382,15 @@ final class LootProbabilitySimulationJob {
             this.samplingStatus = "no_replayable_target";
             return new Evaluation(exact, null);
         }
-        this.sampleSeed = ThreadLocalRandom.current().nextLong();
+        this.sampleSeed = fingerprint == null ? ThreadLocalRandom.current().nextLong() : fingerprint.digest().first();
         var program = programs.getFirst();
         return new Evaluation(exact, () -> {
             var partial = exact;
             if (outputsRequested) {
                 var sampler = new LootProgramSampler(projection.program(), enabled, this.catalogView, this.sampleSeed);
                 int draws = sampler.batchSize(MAX_SAMPLES);
-                this.samplingStatus = draws == 0 ? sampler.unavailableReason() : "running";
-                if (draws > 0) partial = sample(sampler, draws, exact, classify, itemTargets, groupTargets, unlisted);
+                if (draws == 0) samplingUnavailable(sampler.unavailableReason());
+                else partial = sample(sampler, draws, exact, classify, itemTargets, groupTargets, unlisted);
             }
             if (!callTargets.isEmpty()) {
                 var sampler = new LootProgramSampler(LootListProjection.replayCalls(program, callTargets),
@@ -422,7 +449,7 @@ final class LootProbabilitySimulationJob {
                 }
             }
         } catch (LootProgramSampler.Unavailable unavailable) {
-            this.samplingStatus = "operation_budget_exhausted";
+            samplingUnavailable(unavailable.getMessage());
             return partial;
         }
         this.samplingStatus = "complete";
@@ -447,7 +474,7 @@ final class LootProbabilitySimulationJob {
     private SimulationMeasurement sampleCalls(LootProgramSampler sampler, SimulationMeasurement partial, int parentDepth) {
         int draws = sampler.batchSize(MAX_SAMPLES);
         if (draws == 0) {
-            this.samplingStatus = sampler.unavailableReason();
+            samplingUnavailable(sampler.unavailableReason());
             return partial;
         }
         var paths = new LinkedHashMap<List<LootCallSite>, Set<ResourceLocation>>();
@@ -469,7 +496,7 @@ final class LootProbabilitySimulationJob {
                 groups.forEach(target -> groupHits.merge(target, 1, Integer::sum));
             }
         } catch (LootProgramSampler.Unavailable unavailable) {
-            this.samplingStatus = unavailable.getMessage();
+            samplingUnavailable(unavailable.getMessage());
             return partial;
         }
         this.samples += draws;
@@ -502,6 +529,11 @@ final class LootProbabilitySimulationJob {
                 Map.of(), Map.of(), Map.of(), false);
     }
 
+    private void samplingUnavailable(@Nullable String reason) {
+        this.samplingStatus = reason;
+        this.samplingBudgetReached |= "operation_budget_exhausted".equals(reason);
+    }
+
     void cancel() {
         this.preparation = null;
         if (this.computation != null) this.computation.cancel(true);
@@ -531,6 +563,13 @@ final class LootProbabilitySimulationJob {
 
     void commitObservations(boolean baseline) {
         if (observations != null) observations.commit(LootObservationData.get(level), baseline);
+    }
+
+    void commitMeasurement(boolean baseline, SimulationMeasurement reading) {
+        if (fingerprint == null || !capturedAll || evaluationLimits != 0 || weightLimits != 0 || samplingBudgetReached) return;
+        // 规则捕获和后台求值可跨 tick。提交前确认活配置与配方仍与查找键一致。
+        if (!fingerprint.equals(MeasurementInputs.capture(level, request))) return;
+        LootMeasurementData.get(level).put(fingerprint, reading, baseline);
     }
 
     String observationDiagnostics() {

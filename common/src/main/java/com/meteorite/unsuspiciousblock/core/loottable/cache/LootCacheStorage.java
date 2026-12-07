@@ -42,9 +42,11 @@ public final class LootCacheStorage {
 
     private final Path root;
     private final Area<LootObservationShard> l1 = new Area<>(LootObservationShard.FORMAT);
-    private final Map<String, Area<?>> areas = Map.of(l1.format.directory(), l1);
+    private final Area<LootMeasurementShard> l2 = new Area<>(LootMeasurementShard.FORMAT);
+    private final Map<String, Area<?>> areas = Map.of(l1.format.directory(), l1, l2.format.directory(), l2);
     private final Set<Slot<?>> dirty = new LinkedHashSet<>();
     private final LootObservationData observations = new LootObservationData(this, l1);
+    private final LootMeasurementData measurements = new LootMeasurementData(l2);
     private Map<ShardId, Revision> committed = Map.of();
     private long bytes;
     private long generation;
@@ -91,6 +93,10 @@ public final class LootCacheStorage {
 
     LootObservationData observations() {
         return observations;
+    }
+
+    LootMeasurementData measurements() {
+        return measurements;
     }
 
     long generation() {
