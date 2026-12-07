@@ -10,7 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManag
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
+
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
@@ -399,7 +399,7 @@ public final class ArchaeologyJournalServerCatalog {
         ServerLevel level = server.overworld();
         CatalogGeneration catalogGeneration = new CatalogGeneration(
                 loadResult.session(), loadResult.topology(), loadResult.structure(), staticTables,
-                expansions, sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
+                expansions, loadResult.rulePool(), sourceNames, server.registryAccess(), server.reloadableRegistries(), loadResult.parents(),
                 signatureExclusions,
                 new CatalogGeneration.InvocationResources(resources, level, loadResult.defaultTools()));
 
@@ -911,7 +911,7 @@ public final class ArchaeologyJournalServerCatalog {
             return player != null && generation.resolve(ref, table -> canReadProbability(player, table)) != null;
         })) return submissionResult(SubmissionOutcome.STALE, submission, null);
         if (!result.successful()) {
-            if (submission.publishesBaseline()) generation.publishBaselineFailure(request.rawTable());
+            if (submission.publishesBaseline()) generation.publishBaselineFailure(bound, input);
             return submissionResult(SubmissionOutcome.FAILED, submission, null);
         }
         if (!result.complete()) {
@@ -919,10 +919,10 @@ public final class ArchaeologyJournalServerCatalog {
                     scenarioResult(generation, bound, input, result.measurement(), EvaluationStatus.PENDING));
         }
         var reading = generation.recordMeasurement(ref.address(), input, result.measurement(), bound.constraints().baselineInput());
-        var scenario = scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE);
-        if (submission.publishesBaseline()) generation.publishSimulated(scenario.table().toTableDefinition());
+        if (submission.publishesBaseline()) generation.publishSimulated(bound, input, reading);
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
-        return submissionResult(SubmissionOutcome.COMMITTED, submission, scenario);
+        return submissionResult(SubmissionOutcome.COMMITTED, submission,
+                scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
     }
 
     private static SubmissionResult submissionResult(SubmissionOutcome outcome,
@@ -934,9 +934,7 @@ public final class ArchaeologyJournalServerCatalog {
 
     private static ScenarioResult scenarioResult(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
                                                  SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
-        var table = bound.planningTable();
-        var derived = CatalogDisplayDerivation.derive(table, bound.constraints(), table, input, reading, status,
-                generation.signaturePreviews().ops());
+        var derived = generation.derive(bound, input, reading, status);
         return new ScenarioResult(bound.ref(), input.key(), generation.project(derived, bound, reading));
     }
 

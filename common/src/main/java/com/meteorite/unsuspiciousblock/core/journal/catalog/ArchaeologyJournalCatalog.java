@@ -12,6 +12,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
@@ -34,6 +35,7 @@ import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -135,9 +137,10 @@ public final class ArchaeologyJournalCatalog {
                 referenceGraph, sourceSnapshot, closureInjectionEdges);
         Map<ResourceLocation, ProjectionCoverage> inputCoverage = nativeCoverage(
                 referenceGraph, sourceSnapshot, batch, excluded, cycleTables);
+        var rulePool = new NormalizedRulePool.Builder();
         LootTableProjector projector = new LootTableProjector(sourceSnapshot, compiledTables, excluded, inputCoverage,
                 topology, registries,
-                previewContext, signatureExclusions, resources.conditionDescriptions());
+                previewContext, signatureExclusions, resources.conditionDescriptions(), rulePool);
 
         // 仅原生折叠且没有修改器入边的非保留子表已在宿主投影时展开，跳过重复独立投影。
         Set<ResourceLocation> injectionTargets = new LinkedHashSet<>();
@@ -169,7 +172,7 @@ public final class ArchaeologyJournalCatalog {
             tables.put(tableId, new TableDefinition(tableId, displayName, projection.declaredType(),
                     projection.items(), EvaluationStatus.PENDING, children,
                     children.stream().map(ChildTableProbability::pending).toList(), projection.coverage(),
-                    lootRules.hasOpenOutputs(tableId), Map.of(), lootRules.notices(tableId)));
+                    lootRules.hasOpenOutputs(tableId), Map.of(), rulePool.notices(lootRules.notices(tableId))));
         }
         Map<ResourceLocation, List<DeclaredLootInjection>> declarations = new LinkedHashMap<>();
         tables.keySet().forEach(id -> {
@@ -178,9 +181,9 @@ public final class ArchaeologyJournalCatalog {
             }
         });
         Map<ResourceLocation, ExpandedTable> expansions = DeclaredInjectionExpansion.build(
-                tables, declarations, injectionsBySource, topology, entrances, budgets, inputCoverage, excluded, registries);
+                tables, declarations, injectionsBySource, topology, entrances, budgets, inputCoverage, excluded, registries, rulePool);
         Map<ResourceLocation, TableDefinition> collected = new LinkedHashMap<>();
-        expansions.forEach((id, expansion) -> collected.put(id, expansion.display()));
+        expansions.forEach((id, expansion) -> collected.put(id, expansion.table()));
         if (Constants.LOG.isDebugEnabled()) {
             Map<Gap, Integer> coverage = new EnumMap<>(Gap.class);
             for (var table : collected.values()) {
@@ -208,7 +211,8 @@ public final class ArchaeologyJournalCatalog {
         CatalogStructure structure = new CatalogStructure(categories.definitions(), rootCategories);
         LootTableAnalysisSession session = new LootTableAnalysisSession(generation, sourceSnapshot,
                 referenceGraph, compiledTables, batch.failures());
-        return new LoadResult(session, topology, structure, Map.copyOf(collected), Map.copyOf(defaultTools), expansions,
+        return new LoadResult(session, topology, structure, Collections.unmodifiableMap(collected),
+                Map.copyOf(defaultTools), expansions, rulePool.build(),
                 Map.copyOf(declarations), Map.copyOf(parents), nativeCycleComponents);
     }
 
@@ -260,7 +264,7 @@ public final class ArchaeologyJournalCatalog {
     public record LoadResult(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
                              Map<ResourceLocation, ResourceLocation> defaultTools,
-                             Map<ResourceLocation, ExpandedTable> expansions,
+                             Map<ResourceLocation, ExpandedTable> expansions, NormalizedRulePool rulePool,
                              Map<ResourceLocation, List<DeclaredLootInjection>> declarations,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
                              List<Set<ResourceLocation>> nativeCycleComponents) {

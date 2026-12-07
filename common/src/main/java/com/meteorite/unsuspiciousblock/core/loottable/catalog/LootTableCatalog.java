@@ -113,11 +113,11 @@ public final class LootTableCatalog {
                                       boolean countsForCompletion, @Nullable String modifierSource,
                                       @Nullable LootPathQuantity quantity) {
         public LootAcquisitionPath {
-            entryConditions = List.copyOf(entryConditions);
-            inheritedConditions = List.copyOf(inheritedConditions);
+            entryConditions = NormalizedRulePool.freeze(entryConditions);
+            inheritedConditions = NormalizedRulePool.freeze(inheritedConditions);
             luckRequirements = List.copyOf(luckRequirements);
             // 函数树纳入相等性与去重：条件相同、函数不同的路径不得被合并
-            functions = List.copyOf(functions);
+            functions = NormalizedRulePool.freeze(functions);
         }
 
         /** 获取路径的保序去重键，条件按语义或有效出处比较。 */
@@ -253,7 +253,7 @@ public final class LootTableCatalog {
     public record ChildTableProbability(ResourceLocation tableId, Probability probability,
                                         List<LootConditionInfo> conditions, List<PathHint> adjustmentHints) {
         public ChildTableProbability {
-            conditions = List.copyOf(conditions);
+            conditions = NormalizedRulePool.freeze(conditions);
             adjustmentHints = List.copyOf(adjustmentHints);
         }
 

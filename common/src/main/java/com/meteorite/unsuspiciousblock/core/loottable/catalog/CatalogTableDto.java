@@ -135,7 +135,7 @@ public record CatalogTableDto(
                                   List<LootConditionInfo> conditions, List<PathHint> adjustmentHints,
                                   Map<LootInvocationAddress, Probability> calls) {
         public ChildTableEntry {
-            conditions = List.copyOf(conditions);
+            conditions = NormalizedRulePool.freeze(conditions);
             adjustmentHints = List.copyOf(adjustmentHints);
             calls = Map.copyOf(calls);
         }

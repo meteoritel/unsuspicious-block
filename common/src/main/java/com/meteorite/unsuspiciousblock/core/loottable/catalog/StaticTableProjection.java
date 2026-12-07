@@ -25,7 +25,7 @@ public record StaticTableProjection(String declaredType, List<ItemDefinition> it
     public record ChildEntrance(ResourceLocation id, List<LootConditionInfo> conditions, LuckGate luck, boolean luckAffected,
                                 @Nullable String modifierSource) {
         public ChildEntrance {
-            conditions = List.copyOf(conditions);
+            conditions = NormalizedRulePool.freeze(conditions);
         }
 
         public ChildEntrance(ResourceLocation id, List<LootConditionInfo> conditions, LuckGate luck, boolean luckAffected) {

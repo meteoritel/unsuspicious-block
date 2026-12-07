@@ -23,7 +23,7 @@ import java.util.Set;
  * 展示名出现分歧时按签名重新解析；非空提示按组件结构去重、按路径出现顺序保留，
  * 用本地化分隔符表达不同路径的备选效果，不依赖服务端是否加载语言表。
  */
-public final class ItemDefinitionAccumulator {
+final class ItemDefinitionAccumulator {
     private final ResourceLocation id;
     private final LootResultSignature signature;
     private final Map<LootAcquisitionPath.Identity, LootAcquisitionPath> acquisitionPaths = new LinkedHashMap<>();
@@ -31,7 +31,7 @@ public final class ItemDefinitionAccumulator {
     private Component displayName;
     private final List<Component> tooltipHints = new ArrayList<>();
 
-    public ItemDefinitionAccumulator(ResourceLocation id, Component displayName,
+    ItemDefinitionAccumulator(ResourceLocation id, Component displayName,
                                      @Nullable Component tooltipHint, LootResultSignature signature) {
         this.id = id;
         this.displayName = displayName;
@@ -40,7 +40,7 @@ public final class ItemDefinitionAccumulator {
     }
 
     // 合并一条获取路径；提示不同不代表失效，必须保留各路径的已知信息。
-    public void merge(Component resolvedDisplayName, @Nullable Component resolvedTooltipHint,
+    void merge(Component resolvedDisplayName, @Nullable Component resolvedTooltipHint,
                       LootAcquisitionPath acquisitionPath, DynamicOps<JsonElement> ops) {
         this.acquisitionPaths.putIfAbsent(acquisitionPath.identity(), acquisitionPath);
         this.pathSources.add(new PathSource(acquisitionPath.sourceChildTable(), acquisitionPath.inlineSource()));
@@ -78,13 +78,11 @@ public final class ItemDefinitionAccumulator {
         return result;
     }
 
-    public LootResultSignature signature() {
-        return this.signature;
-    }
-
-    // 构建条目；概率保持未知占位，等待模拟填充。
-    public ItemDefinition build() {
-        return new ItemDefinition(this.id, this.displayName, mergedTooltipHint(),
+    // 相同展示提示在发布时共享，保留单一路径以及多路径合并后的结构。
+    ItemDefinition build(Map<Component, Component> hints) {
+        Component hint = mergedTooltipHint();
+        if (hint != null) hint = hints.computeIfAbsent(hint, key -> key);
+        return new ItemDefinition(this.id, this.displayName, hint,
                 Probability.unknown(UnknownReason.NOT_SIMULATED),
                 this.signature, List.copyOf(this.acquisitionPaths.values()), Set.of(LootOriginKind.STATIC));
     }

@@ -22,6 +22,7 @@ public final class CatalogProjection {
         if (paths.isEmpty()) return List.of();
         Map<ConditionIdentity, LootConditionInfo> common = indexConditions(paths.getFirst());
         for (var path : paths.subList(1, paths.size())) common.keySet().retainAll(indexConditions(path).keySet());
+        if (common.size() == paths.getFirst().size()) return NormalizedRulePool.freeze(paths.getFirst());
         return List.copyOf(common.values());
     }
 
@@ -44,6 +45,7 @@ public final class CatalogProjection {
         return Map.copyOf(result);
     }
 
+    /** 保留首次出现的条件身份，以注入边的说明为准。 */
     public static List<LootConditionInfo> mergeConditions(List<LootConditionInfo> first,
                                                           List<LootConditionInfo> second) {
         Map<ConditionIdentity, LootConditionInfo> merged = indexConditions(first);

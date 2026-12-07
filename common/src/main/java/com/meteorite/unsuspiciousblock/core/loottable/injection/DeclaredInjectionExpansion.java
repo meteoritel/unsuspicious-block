@@ -12,6 +12,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
@@ -46,43 +47,92 @@ import java.util.Set;
 public final class DeclaredInjectionExpansion {
     private DeclaredInjectionExpansion() {}
 
-    /** 同一声明在父表中的贡献；childTable 保存第一跳，items 保留完整路径。 */
-    public record ExpandedContribution(ResourceLocation parent, String source, String mode,
-            @Nullable ResourceLocation childTable, List<ItemDefinition> items,
-            List<LootConditionInfo> entryConditions) {
-        public ExpandedContribution {
-            items = List.copyOf(items);
-            entryConditions = List.copyOf(entryConditions);
+    /** 场景分支保留声明来源和路径见证，共用静态目录的签名与规则。 */
+    public record Contribution(String source, String mode, List<ContributionPath> paths) {
+        public Contribution {
+            paths = List.copyOf(paths);
         }
     }
 
-    /** 仅由展开入口构造的当代静态与规划读模型。 */
+    /** 将获取路径关联到分支实际产出的物品。 */
+    public record ContributionPath(LootResultSignature signature, LootAcquisitionPath path) {}
+
+    /** 宿主的权威静态表与原生调用、注入分支各自需要的差异。 */
     public static final class ExpandedTable {
-        private final TableDefinition nativeTable;
-        private final TableDefinition display;
-        private final TableDefinition planning;
-        private final List<ExpandedContribution> contributions;
+        private final TableDefinition table;
+        private final int nativeItemCount;
+        private final Map<Integer, NativeItem> nativeOverrides;
+        private final ProjectionCoverage nativeCoverage;
+        private final List<Contribution> contributions;
         private final List<ChildEntrance> entrances;
         private final List<ChildEntrance> nativeEntrances;
-        private ExpandedTable(TableDefinition nativeTable, TableDefinition display, TableDefinition planning,
-                List<ExpandedContribution> contributions, List<ChildEntrance> entrances, List<ChildEntrance> nativeEntrances) {
-            this.nativeTable = nativeTable;
-            this.display = display;
-            this.planning = planning;
-            this.contributions = List.copyOf(contributions);
+
+        private ExpandedTable(TableDefinition raw, TableDefinition table, List<PendingContribution> contributions,
+                              List<ChildEntrance> entrances, List<ChildEntrance> nativeEntrances) {
+            this.table = table;
+            this.nativeItemCount = raw.items().size();
+            Map<Integer, NativeItem> overrides = new LinkedHashMap<>();
+            for (int i = 0; i < nativeItemCount; i++) {
+                ItemDefinition original = raw.items().get(i);
+                if (original != table.items().get(i)) {
+                    overrides.put(i, new NativeItem(original.acquisitionPaths(), original.origins()));
+                }
+            }
+            this.nativeOverrides = Map.copyOf(overrides);
+            this.nativeCoverage = raw.projectionCoverage();
+            this.contributions = contributions.stream().map(PendingContribution::branches).toList();
             this.entrances = List.copyOf(entrances);
             this.nativeEntrances = List.copyOf(nativeEntrances);
         }
 
-        public TableDefinition nativeTable() { return nativeTable; }
-        public TableDefinition display() { return display; }
-        public TableDefinition planning() { return planning; }
-        public List<ExpandedContribution> contributions() { return contributions; }
+        /** 完整调用使用已合并声明与原生投影的静态表。 */
+        public TableDefinition table() {
+            return table;
+        }
+
+        /** 原生调用从静态表前缀读取条目，仅恢复被注入合并过的路径与来源。 */
+        public List<ItemDefinition> nativeItems() {
+            var prefix = table.items().subList(0, nativeItemCount);
+            if (nativeOverrides.isEmpty()) return prefix;
+            List<ItemDefinition> items = new ArrayList<>(prefix);
+            nativeOverrides.forEach((index, original) -> {
+                var item = items.get(index);
+                items.set(index, new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
+                        item.signature(), original.paths(), original.origins(), item.adjustmentHints()));
+            });
+            return List.copyOf(items);
+        }
+
+        /** 原生调用的覆盖只受原生表体与引用影响。 */
+        public ProjectionCoverage nativeCoverage() {
+            return nativeCoverage;
+        }
+
+        /** 分支规划保留合并前的注入路径归属与声明顺序。 */
+        public List<Contribution> contributions() {
+            return contributions;
+        }
+
         /** 捕获到首个保留表的入口条件与幸运门槛。 */
-        public List<ChildEntrance> entrances() { return entrances; }
+        public List<ChildEntrance> entrances() {
+            return entrances;
+        }
 
         /** 原生调用出口仅继承表体的入口条件。 */
-        public List<ChildEntrance> nativeEntrances() { return nativeEntrances; }
+        public List<ChildEntrance> nativeEntrances() {
+            return nativeEntrances;
+        }
+    }
+
+    private record NativeItem(List<LootAcquisitionPath> paths, Set<LootOriginKind> origins) {}
+
+    private record PendingContribution(String source, String mode, List<ItemDefinition> items) {
+        private Contribution branches() {
+            return new Contribution(source, mode, items.stream()
+                    .flatMap(item -> item.acquisitionPaths().stream()
+                            .map(path -> new ContributionPath(item.signature(), path)))
+                    .toList());
+        }
     }
 
     /** 原始声明只在这里转换一次；opaque 条件在后续复制中保持原有出处身份。 */
@@ -92,7 +142,7 @@ public final class DeclaredInjectionExpansion {
             CatalogTopology topology, Map<ResourceLocation, List<ChildEntrance>> entrances,
             Map<ResourceLocation, ProjectionBudget.Table> budgets,
             Map<ResourceLocation, ProjectionCoverage> inputCoverage, Set<ResourceLocation> excluded,
-            HolderLookup.Provider registries) {
+            HolderLookup.Provider registries, NormalizedRulePool.Builder rules) {
         DynamicOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, registries);
         Map<ResourceLocation, ExpandedTable> result = new LinkedHashMap<>();
         // 注入沿用原生投影的表 ID 顺序，共享额度按同一顺序分配。
@@ -100,15 +150,15 @@ public final class DeclaredInjectionExpansion {
             if (!topology.retains(id)) continue;
             TableDefinition raw = tables.get(id);
             var budget = budgets.get(id);
-            List<ExpandedContribution> contributions = new ArrayList<>();
+            List<PendingContribution> contributions = new ArrayList<>();
             Set<PathSource> pathSources = new HashSet<>();
             for (DeclaredLootInjection rule : declarations.getOrDefault(id, List.of())) {
                 if (!budget.spend(Stage.VISIT, 1)) break;
                 String source = CatalogTopology.injectionSource(rule.source());
                 var route = new PathSource(rule.signature(), null, source, rule.source(), rule.countsForCompletion());
-                long copies = rule.conditions().size() + (rule.chance() < 1.0F ? 1L : 0L);
-                if (!keepPath(pathSources, route, budget, copies, 2)) continue;
-                contributions.add(expandDeclaration(id, rule, source, ops));
+                long references = rule.conditions().size() + (rule.chance() < 1.0F ? 1L : 0L);
+                if (!keepPath(pathSources, route, budget, references, 2)) continue;
+                contributions.add(expandDeclaration(rule, source, ops, rules));
             }
             List<InjectionEdge> outgoing = bySource.getOrDefault(id, List.of());
             List<ChildEntrance> allEntrances = new ArrayList<>(entrances.get(id));
@@ -128,7 +178,7 @@ public final class DeclaredInjectionExpansion {
                 }
                 if (child != null) {
                     var contribution = expandChild(child, edge, topology.retains(target),
-                            entrances.get(target), allEntrances, entranceSources, pathSources, budget);
+                            entrances.get(target), allEntrances, entranceSources, pathSources, budget, rules);
                     if (contribution != null) contributions.add(contribution);
                 }
             }
@@ -140,34 +190,35 @@ public final class DeclaredInjectionExpansion {
             }
             List<ChildTableProbability> children = childTables.stream().map(child ->
                     new ChildTableProbability(child, Probability.unknown(UnknownReason.NOT_SIMULATED),
-                            CatalogProjection.commonConditions(conditions.getOrDefault(child, List.of())),
+                            rules.conditions(CatalogProjection.commonConditions(conditions.getOrDefault(child, List.of()))),
                             List.of())).toList();
             Map<String, Probability> sourceGroups = CatalogProjection.sourceGroups(items);
             TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), items,
                     raw.evaluationStatus(), childTables, children, coverage.merge(budget.coverage()),
                     raw.possibleUnlisted(), sourceGroups, raw.modifierNotices());
-            result.put(id, new ExpandedTable(raw, planned, planned, contributions, allEntrances, entrances.get(id)));
+            result.put(id, new ExpandedTable(raw, planned, contributions, allEntrances, entrances.get(id)));
         }
         return Collections.unmodifiableMap(result);
     }
 
-    private static ExpandedContribution expandDeclaration(ResourceLocation id, DeclaredLootInjection rule,
-            @Nullable String source, DynamicOps<JsonElement> ops) {
+    private static PendingContribution expandDeclaration(DeclaredLootInjection rule, @Nullable String source,
+                                                          DynamicOps<JsonElement> ops, NormalizedRulePool.Builder rules) {
         List<LootConditionInfo> conditions = new ArrayList<>(rule.conditions());
         if (rule.chance() < 1.0F) conditions.addAll(LootConditionHandlers.analyzeAll(List.of(
                 LootItemRandomChanceCondition.randomChance(rule.chance()).build()), ops, LootConditionDescriptions.EMPTY));
         ItemDefinition item = LootTableCatalog.buildDiscoveredDefinition(rule.signature(),
                 Probability.unknown(UnknownReason.NOT_SIMULATED), Set.of(LootOriginKind.MOD_INTEGRATION), ops);
         var uncertainty = rule.unresolved() ? UncertaintyLevel.RUNTIME : UncertaintyLevel.NONE;
-        item = withPaths(item, List.of(new LootAcquisitionPath(null, null, conditions, List.of(),
+        item = withPaths(item, List.of(new LootAcquisitionPath(null, null, rules.conditions(conditions), List.of(),
                 uncertainty, false, null, List.of(), List.of(), source,
                 rule.countsForCompletion(), source, rule.quantity())));
-        return new ExpandedContribution(id, rule.source(), rule.mode(), null, List.of(item), conditions);
+        return new PendingContribution(rule.source(), rule.mode(), List.of(item));
     }
 
-    private static @Nullable ExpandedContribution expandChild(TableDefinition target, InjectionEdge edge,
+    private static @Nullable PendingContribution expandChild(TableDefinition target, InjectionEdge edge,
             boolean retained, List<ChildEntrance> childEntrances, List<ChildEntrance> retainedEntrances,
-            Set<EntranceSource> entranceSources, Set<PathSource> pathSources, ProjectionBudget.Table budget) {
+            Set<EntranceSource> entranceSources, Set<PathSource> pathSources, ProjectionBudget.Table budget,
+            NormalizedRulePool.Builder rules) {
         ResourceLocation child = target.id();
         List<LootConditionInfo> conditions = edge.conditions();
         String source = CatalogTopology.injectionSource(edge.owner());
@@ -176,16 +227,16 @@ public final class DeclaredInjectionExpansion {
             var route = new EntranceSource(child, edge.owner());
             keptEntrance = keepPath(entranceSources, route, budget, conditions.size(), 1);
             if (keptEntrance) {
-                retainedEntrances.add(new ChildEntrance(child, conditions, LuckGate.NONE, false, source));
+                retainedEntrances.add(new ChildEntrance(child, rules.conditions(conditions), LuckGate.NONE, false, source));
             }
         } else {
             for (ChildEntrance entry : childEntrances) {
                 if (!budget.spend(Stage.VISIT, 1)) break;
                 var route = new EntranceSource(entry.id(), edge.owner());
-                long copies = (long) conditions.size() + entry.conditions().size();
-                if (!keepPath(entranceSources, route, budget, copies, 1)) continue;
+                long references = (long) conditions.size() + entry.conditions().size();
+                if (!keepPath(entranceSources, route, budget, references, 1)) continue;
                 retainedEntrances.add(new ChildEntrance(entry.id(),
-                        CatalogProjection.mergeConditions(conditions, entry.conditions()),
+                        rules.mergeConditions(conditions, entry.conditions()),
                         entry.luck(), entry.luckAffected(), source));
             }
         }
@@ -204,26 +255,25 @@ public final class DeclaredInjectionExpansion {
                 String inlineSource = childSource != null ? null : source != null ? source : path.inlineSource();
                 var route = new PathSource(item.signature(), childSource, inlineSource, edge.owner(),
                         path.countsForCompletion());
-                long copies = (long) conditions.size() + path.inheritedConditions().size()
+                long references = (long) conditions.size() + path.inheritedConditions().size()
                         + path.entryConditions().size() + path.luckRequirements().size() + path.functions().size();
-                if (!keepPath(pathSources, route, budget, copies, paths.isEmpty() ? 2 : 1)) continue;
+                if (!keepPath(pathSources, route, budget, references, paths.isEmpty() ? 2 : 1)) continue;
                 paths.add(new LootAcquisitionPath(childSource, path.sourceItemTag(), path.entryConditions(),
-                        CatalogProjection.mergeConditions(conditions, path.inheritedConditions()),
+                        rules.mergeConditions(conditions, path.inheritedConditions()),
                         path.functionUncertainty(), path.luckAffected(), path.luckGate(),
                         path.luckRequirements(), path.functions(), inlineSource, path.countsForCompletion(), source, path.quantity()));
             }
             if (!paths.isEmpty()) items.add(withPaths(item, paths));
         }
         if (items.isEmpty() && !keptEntrance) return null;
-        return new ExpandedContribution(edge.source(), edge.owner(), edge.mode(),
-                retained ? child : null, items, conditions);
+        return new PendingContribution(edge.owner(), edge.mode(), items);
     }
 
     // 首条路径保留来源和完成资格，同一来源的后续说明使用额外路径额度。
     private static <T> boolean keepPath(Set<T> sources, T route, ProjectionBudget.Table budget,
-                                        long copies, long outputs) {
-        if (sources.contains(route) && !budget.spendExtraPath(1 + copies)) return false;
-        if (!budget.spend(Stage.COPY, copies) || !budget.spend(Stage.OUTPUT, outputs)) return false;
+                                        long references, long outputs) {
+        if (sources.contains(route) && !budget.spendExtraPath(1 + references)) return false;
+        if (!budget.spend(Stage.RULE_REFERENCES, references) || !budget.spend(Stage.OUTPUT, outputs)) return false;
         sources.add(route);
         return true;
     }
@@ -233,11 +283,11 @@ public final class DeclaredInjectionExpansion {
 
     private record EntranceSource(ResourceLocation child, String owner) {}
 
-    private static List<ItemDefinition> merge(TableDefinition table, List<ExpandedContribution> contributions) {
+    private static List<ItemDefinition> merge(TableDefinition table, List<PendingContribution> contributions) {
         Map<LootResultSignature, ItemDefinition> items = new LinkedHashMap<>();
         Map<LootResultSignature, MergedItem> merged = new LinkedHashMap<>();
         table.items().forEach(item -> items.put(item.signature(), item));
-        for (ExpandedContribution contribution : contributions) {
+        for (PendingContribution contribution : contributions) {
             for (ItemDefinition added : contribution.items()) {
                 LootResultSignature signature = added.signature();
                 ItemDefinition previous = items.putIfAbsent(signature, added);

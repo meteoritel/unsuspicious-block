@@ -67,6 +67,8 @@ public final class LootTableProjector {
     private final Map<ResourceLocation, CompiledLootTable> compiledTables;
     private final Map<LootCallSite, CompiledLootTable> referenceTargets = new HashMap<>();
     private final Map<JsonElement, FunctionMetadata> functionMetadata = new IdentityHashMap<>();
+    private final Map<Component, Component> tooltipHints = new HashMap<>();
+    private final NormalizedRulePool.Builder rules;
     private final LootTableSourceSnapshot sources;
     private final Set<ResourceLocation> excludedReferences;
     private final Map<ResourceLocation, ProjectionCoverage> inputCoverage;
@@ -85,7 +87,9 @@ public final class LootTableProjector {
                               CatalogTopology topology,
                               HolderLookup.Provider registries,
                               @Nullable LootFunctionPreviewContext previewContext,
-                              LootSignaturePolicy signatureExclusions, LootConditionDescriptions conditionDescriptions) {
+                              LootSignaturePolicy signatureExclusions, LootConditionDescriptions conditionDescriptions,
+                              NormalizedRulePool.Builder rules) {
+        this.rules = rules;
         this.sources = sources;
         this.compiledTables = Map.copyOf(compiledTables);
         this.excludedReferences = Set.copyOf(excludedReferences);
@@ -126,7 +130,7 @@ public final class LootTableProjector {
                     return null;
                 }));
         List<ItemDefinition> definitions = walk.items.values().stream()
-                .map(ItemDefinitionAccumulator::build)
+                .map(item -> item.build(tooltipHints))
                 .sorted(Comparator.comparing((ItemDefinition definition) -> definition.id().toString())
                         .thenComparing(definition -> definition.signature().toStoredKey()))
                 .toList();
@@ -191,10 +195,10 @@ public final class LootTableProjector {
         if (frame.route().open() && route.child() != null) {
             long size = 1L + path.conditionCount + path.luckCount;
             boolean keep = walk.entranceTargets.add(target) || walk.budget.spendExtraPath(size);
-            if (keep && walk.budget.spend(Stage.COPY, size) && walk.budget.spend(Stage.OUTPUT, 1)) {
+            if (keep && walk.budget.spend(Stage.RULE_REFERENCES, size) && walk.budget.spend(Stage.OUTPUT, 1)) {
                 List<LuckSpec> luckSpecs = path.luckSpecs();
                 walk.entrances.add(new StaticTableProjection.ChildEntrance(target,
-                        path.conditions(path.local.conditions()), LuckGateAnalysis.analyzePath(luckSpecs),
+                        path.allConditions(), LuckGateAnalysis.analyzePath(luckSpecs),
                         path.luckAffected || luckSpecs.stream().anyMatch(spec -> !spec.luckNeutral())));
             }
         }
@@ -207,14 +211,20 @@ public final class LootTableProjector {
     private record Frame(ResourceLocation table, Iterator<Event> events, @Nullable PathContext context,
                          Route<ResourceLocation> route, int depth) {}
 
-    // 引用只保留本地片段和父路径，预算获准后再拼接输出所需的序列。
-    private static final class PathContext {
+    // 每个调用上下文只为已获准输出的路径构造规则切片，标签成员复用同一上下文。
+    private final class PathContext {
         private final @Nullable PathContext parent;
         private final EventContext local;
         private final int conditionCount;
         private final int functionCount;
         private final int luckCount;
         private final boolean luckAffected;
+
+        private @Nullable List<LootConditionInfo> entry;
+        private @Nullable List<LootConditionInfo> inherited;
+        private @Nullable List<LootConditionInfo> all;
+        private @Nullable FunctionChain functions;
+        private @Nullable List<LuckSpec> luck;
 
         private PathContext(@Nullable PathContext parent, EventContext local) {
             this.parent = parent;
@@ -227,37 +237,63 @@ public final class LootTableProjector {
             this.luckAffected = local.luckAffected() || parent != null && parent.luckAffected;
         }
 
-        private List<LootConditionInfo> conditions(List<LootConditionInfo> own) {
-            List<LootConditionInfo> conditions = new ArrayList<>(this.conditionCount);
-            conditions.addAll(own.reversed());
-            conditions.addAll(this.local.inheritedConditions().reversed());
-            for (PathContext path = this.parent; path != null; path = path.parent) {
-                conditions.addAll(path.local.conditions().reversed());
-                conditions.addAll(path.local.inheritedConditions().reversed());
-            }
-            Collections.reverse(conditions);
-            return conditions;
+        private List<LootConditionInfo> entryConditions() {
+            if (entry == null) entry = rules.conditions(local.conditions());
+            return entry;
         }
 
-        private List<JsonElement> functions() {
-            if (this.functionCount == 0) return List.of();
-            List<JsonElement> functions = new ArrayList<>(this.functionCount);
-            for (PathContext path = this; path != null; path = path.parent) {
-                functions.addAll(path.local.functions());
-                functions.addAll(path.local.inheritedFunctions());
+        private List<LootConditionInfo> inheritedConditions() {
+            if (inherited == null) {
+                inherited = rules.appendConditions(parent == null ? List.of() : parent.allConditions(),
+                        local.inheritedConditions());
+            }
+            return inherited;
+        }
+
+        private List<LootConditionInfo> allConditions() {
+            if (all == null) all = rules.appendConditions(inheritedConditions(), entryConditions());
+            return all;
+        }
+
+        private FunctionChain functions() {
+            if (functions == null) {
+                var own = local.functions();
+                var inheritedFunctions = local.inheritedFunctions();
+                if (own.isEmpty() && inheritedFunctions.isEmpty()) {
+                    functions = parent == null ? FunctionChain.EMPTY : parent.functions();
+                } else {
+                    List<FunctionMetadata> ordered = new ArrayList<>(functionCount);
+                    own.forEach(raw -> ordered.add(functionMetadata.computeIfAbsent(raw, LootTableProjector.this::describeFunction)));
+                    inheritedFunctions.forEach(raw -> ordered.add(
+                            functionMetadata.computeIfAbsent(raw, LootTableProjector.this::describeFunction)));
+                    var outer = parent == null ? FunctionChain.EMPTY : parent.functions();
+                    var descriptions = rules.prependFunctions(
+                            ordered.stream().map(FunctionMetadata::description).toList(), outer.descriptions());
+                    ordered.addAll(outer.metadata());
+                    functions = new FunctionChain(List.copyOf(ordered), descriptions,
+                            ordered.stream().map(FunctionMetadata::function).toList());
+                }
             }
             return functions;
         }
 
         private List<LuckSpec> luckSpecs() {
-            List<LuckSpec> specs = new ArrayList<>(this.luckCount);
-            for (PathContext path = this; path != null; path = path.parent) {
-                specs.add(path.local.luckSpec());
-                specs.addAll(path.local.inheritedLuckSpecs().reversed());
+            if (luck == null) {
+                List<LuckSpec> specs = new ArrayList<>(luckCount);
+                for (PathContext path = this; path != null; path = path.parent) {
+                    specs.add(path.local.luckSpec());
+                    specs.addAll(path.local.inheritedLuckSpecs().reversed());
+                }
+                Collections.reverse(specs);
+                luck = List.copyOf(specs);
             }
-            Collections.reverse(specs);
-            return specs;
+            return luck;
         }
+    }
+
+    private record FunctionChain(List<FunctionMetadata> metadata, List<LootFunctionInfo> descriptions,
+                                 List<LootItemFunction> executable) {
+        private static final FunctionChain EMPTY = new FunctionChain(List.of(), List.of(), List.of());
     }
 
     private static final class ProjectionWalk {
@@ -279,7 +315,7 @@ public final class LootTableProjector {
 
     private void projectItem(ResourceLocation itemId, @Nullable ResourceLocation itemTag, PathContext path,
                              Route<ResourceLocation> route, ProjectionWalk walk) {
-        if (!walk.budget.spend(Stage.COPY, 1L + path.functionCount + path.luckCount)) return;
+        if (!walk.budget.spend(Stage.RULE_REFERENCES, 1L + path.functionCount + path.luckCount)) return;
         if (!walk.budget.spend(Stage.OUTPUT, 2L + path.functionCount)) return;
 
         var item = BuiltInRegistries.ITEM.get(itemId);
@@ -288,28 +324,30 @@ public final class LootTableProjector {
         boolean signatureUncertain = false;
         UncertaintyLevel functionUncertainty = UncertaintyLevel.NONE;
         // 描述与预览解耦：只要解码成功就保留结构化描述，预览失败只额外提升不确定性（F02）
-        List<LootFunctionInfo> resolvedFunctions = new ArrayList<>();
         List<Component> functionHints = new ArrayList<>();
-
-        var functionChain = path.functions().stream()
-                .map(raw -> this.functionMetadata.computeIfAbsent(raw, this::describeFunction)).toList();
-        for (FunctionMetadata meta : functionChain) {
+        var functionChain = path.functions();
+        var descriptions = functionChain.descriptions();
+        List<LootFunctionInfo> specialized = null;
+        for (int i = 0; i < descriptions.size(); i++) {
+            var meta = functionChain.metadata().get(i);
             LootItemFunction function = meta.function();
             ResourceLocation functionId = meta.id();
-            LootFunctionInfo described = meta.description();
+            LootFunctionInfo original = descriptions.get(i);
             if (function == null) {
                 signatureUncertain = true;
                 functionUncertainty = UncertaintyLevel.RUNTIME;
-                resolvedFunctions.add(described);
+                if (specialized != null) specialized.add(original);
                 functionHints.add(unknownFunctionHint(functionId));
                 continue;
             }
-            described = described.semantics().proveNoOp(described, previewStack, resolvedFunctions);
-            if (described.semantics().displayNoOp()) {
-                resolvedFunctions.add(described);
-                continue;
+            var described = original.semantics().proveNoOp(original, previewStack,
+                    specialized == null ? descriptions.subList(0, i) : specialized);
+            if (described != original && specialized == null) {
+                specialized = new ArrayList<>(descriptions.size());
+                specialized.addAll(descriptions.subList(0, i));
             }
-            resolvedFunctions.add(described);
+            if (specialized != null) specialized.add(described);
+            if (described.semantics().displayNoOp()) continue;
             // 描述与预览解耦：预览成功也保留描述，提示因此不再只覆盖"求值失败"的那些函数（F02）
             addDescriptionHint(functionHints, described);
 
@@ -369,34 +407,33 @@ public final class LootTableProjector {
         }
         String signatureKey = signature.toStoredKey();
         ItemDefinitionAccumulator existing = walk.items.get(signatureKey);
-        long pathSize = 1L + path.conditionCount + resolvedFunctions.size() + path.luckCount;
+        long pathSize = 1L + path.conditionCount + path.functionCount + path.luckCount;
         if (existing != null && existing.hasPathFrom(route.child(), route.inlineSource())
                 && !walk.budget.spendExtraPath(pathSize)) return;
-        if (!walk.budget.spend(Stage.COPY, path.conditionCount)) return;
+        if (!walk.budget.spend(Stage.RULE_REFERENCES, path.conditionCount)) return;
 
         Component displayName = signature.type() == LootResultSignature.SignatureType.PLAIN
                 ? previewStack.getItem().getDescription() : resolveItemDisplayName(previewStack);
         Component tooltipHint = functionHints.isEmpty()
                 ? resolveItemTooltipHint(signatureUncertain) : joinFunctionHints(functionHints);
-
+        var functions = specialized == null ? descriptions : rules.functions(specialized);
         ResourceLocation resolvedItemId = currentItemId(previewStack);
         List<LuckSpec> luckSpecs = path.luckSpecs();
         LootResultSignature resolvedSignature = signature;
         ItemDefinitionAccumulator accumulator = walk.items.computeIfAbsent(signatureKey,
                 ignored -> new ItemDefinitionAccumulator(resolvedItemId, displayName, tooltipHint, resolvedSignature));
         accumulator.merge(displayName, tooltipHint, new LootAcquisitionPath(
-                route.child(), itemTag, path.local.conditions(), path.conditions(List.of()),
+                route.child(), itemTag, path.entryConditions(), path.inheritedConditions(),
                 functionUncertainty, path.luckAffected, luckGate(path.local.luckSpec(), luckSpecs),
-                luckSpecs, resolvedFunctions, route.inlineSource(), true, null,
-                LootPathQuantity.evaluate(item, functionChain.stream().map(FunctionMetadata::function).toList(),
-                        this.lootOps, this.previewContext)), this.lootOps);
+                luckSpecs, functions, route.inlineSource(), true, null,
+                LootPathQuantity.evaluate(item, functionChain.executable(), this.lootOps, this.previewContext)), this.lootOps);
     }
 
     // 描述依赖本次构建的注册表与条件处理器。无效果证明与预览仍读取每条路径的当前栈。
     private FunctionMetadata describeFunction(JsonElement raw) {
         JsonObject source = LootFunctionDescriptions.normalizeSource(raw);
         if (source == null) {
-            return new FunctionMetadata(null, null, LootFunctionDescriptions.unresolved(null, null), false);
+            return new FunctionMetadata(null, null, rules.function(LootFunctionDescriptions.unresolved(null, null)), false);
         }
         List<LootConditionInfo> conditions = LootParseUtil.parseConditions(source, this.lootOps, this.conditionDescriptions);
         var decoded = LootItemFunctions.TYPED_CODEC.parse(this.lootOps, source);
@@ -406,13 +443,14 @@ public final class LootTableProjector {
             Constants.LOG.warn(Constants.LOG_TAG + "Failed to decode loot function: function={}, error={}",
                     id, decoded.error().map(Object::toString).orElse("unknown"));
             return new FunctionMetadata(null, id,
-                    withFunctionConditions(LootFunctionDescriptions.unresolved(id, null), conditions), !conditions.isEmpty());
+                    rules.function(withFunctionConditions(LootFunctionDescriptions.unresolved(id, null), conditions)),
+                    !conditions.isEmpty());
         }
 
         ResourceLocation id = BuiltInRegistries.LOOT_FUNCTION_TYPE.getKey(function.getType());
         LootFunctionInfo description = withFunctionConditions(
                 LootFunctionDescriptions.describe(id, function, source), conditions);
-        return new FunctionMetadata(function, id, description, !conditions.isEmpty());
+        return new FunctionMetadata(function, id, rules.function(description), !conditions.isEmpty());
     }
 
     private record FunctionMetadata(@Nullable LootItemFunction function, @Nullable ResourceLocation id,

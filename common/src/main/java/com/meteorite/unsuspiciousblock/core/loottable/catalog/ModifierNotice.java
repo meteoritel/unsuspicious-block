@@ -14,7 +14,7 @@ public record ModifierNotice(ResourceLocation id, Component source, Impact impac
     public static final int MAX_DIAGNOSTIC_LENGTH = 240;
 
     public ModifierNotice {
-        conditions = List.copyOf(conditions);
+        conditions = NormalizedRulePool.freeze(conditions);
     }
 
     /** 此路径的诊断是否带有分析缺口。 */

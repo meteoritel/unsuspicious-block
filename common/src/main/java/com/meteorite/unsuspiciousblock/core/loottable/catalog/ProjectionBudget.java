@@ -4,7 +4,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage
 
 import java.util.EnumSet;
 
-/** 当代目录共享的投影额度。每张表另有独立的访问、复制与物化上限。 */
+/** 当代目录共享的投影额度，限制每张表的访问、逻辑规则引用与输出。 */
 public final class ProjectionBudget {
     public static final Limits DEFAULT = new Limits(120_000, 2_400_000, 24_000, 480_000, 128);
 
@@ -32,7 +32,7 @@ public final class ProjectionBudget {
         return new Table();
     }
 
-    /** 本代已消费的访问、复制和输出额度。 */
+    /** 本代已消费的访问、规则引用和输出额度。 */
     public long workSpent() {
         return limits.generationWork() - workRemaining;
     }
@@ -45,7 +45,8 @@ public final class ProjectionBudget {
     /** 计费拒绝时记录受到影响的处理阶段。 */
     public enum Stage {
         VISIT(Gap.TABLE_VISIT_BUDGET, Gap.GENERATION_VISIT_BUDGET),
-        COPY(Gap.TABLE_COPY_BUDGET, Gap.GENERATION_COPY_BUDGET),
+        // 每条路径按逻辑展开的长度计费，池命中不改变覆盖缺口和截断顺序。
+        RULE_REFERENCES(Gap.TABLE_COPY_BUDGET, Gap.GENERATION_COPY_BUDGET),
         OUTPUT(Gap.TABLE_OUTPUT_BUDGET, Gap.GENERATION_OUTPUT_BUDGET);
 
         private final Gap tableGap;

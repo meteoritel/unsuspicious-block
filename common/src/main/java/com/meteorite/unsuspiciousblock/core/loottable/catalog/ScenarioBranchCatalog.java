@@ -55,9 +55,9 @@ public final class ScenarioBranchCatalog {
     public static Plan plan(TableDefinition table, @Nullable ExpandedTable expansion, Map<String, String> names,
                             String scope, Set<ResourceLocation> retainedChildren, List<ChildEntrance> entrances) {
         Map<ScenarioBranch, List<Candidate>> grouped = new LinkedHashMap<>();
-        TableDefinition nativeTable = expansion == null ? table : expansion.nativeTable();
+        var nativeItems = expansion == null ? table.items() : expansion.nativeItems();
         int pathId = 1;
-        for (var item : nativeTable.items()) {
+        for (var item : nativeItems) {
             for (var path : item.acquisitionPaths()) {
                 if (path.luckImpossible() || retained(path, retainedChildren)) continue;
                 String source = path.inlineSource() == null ? "" : path.inlineSource();
@@ -67,13 +67,12 @@ public final class ScenarioBranchCatalog {
         }
         if (expansion != null) {
             for (var contribution : expansion.contributions()) {
-                for (var item : contribution.items()) {
-                    for (var path : item.acquisitionPaths()) {
-                        if (path.luckImpossible() || retained(path, retainedChildren)) continue;
-                        addPath(grouped, item.signature().toStoredKey(), path,
-                                names.getOrDefault(contribution.source(), contribution.source()),
-                                contribution.mode(), contribution.source(), pathId++);
-                    }
+                for (var candidate : contribution.paths()) {
+                    var path = candidate.path();
+                    if (path.luckImpossible() || retained(path, retainedChildren)) continue;
+                    addPath(grouped, candidate.signature().toStoredKey(), path,
+                            names.getOrDefault(contribution.source(), contribution.source()),
+                            contribution.mode(), contribution.source(), pathId++);
                 }
             }
         }

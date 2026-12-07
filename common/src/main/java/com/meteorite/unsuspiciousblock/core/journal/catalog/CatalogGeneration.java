@@ -1,12 +1,14 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
@@ -71,17 +73,14 @@ public final class CatalogGeneration {
     /**
      * 解析态视图（概率为 "?" 占位符），由本代静态投影转换而来，供模拟与无需概率的查询使用。
      */
-    private final Map<ResourceLocation, TableDefinition> staticTables;
+    private final CatalogQueryIndex staticTables;
+    private final NormalizedRulePool rulePool;
     private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
     private final String token;
     private final CatalogInvocationIndex invocations;
     private final @Nullable InvocationResources invocationResources;
     private final Map<LootInvocationAddress, BoundInvocation> invocationBindings = new HashMap<>();
-    /**
-     * 已填充概率的模拟结果，随模拟完成渐进增长。
-     */
-    private final Map<ResourceLocation, TableDefinition> simulatedTables = new ConcurrentHashMap<>();
-    private final Map<ResourceLocation, TableDefinition> failedBaselines = new ConcurrentHashMap<>();
+    private final Map<ResourceLocation, Baseline> baselines = new ConcurrentHashMap<>();
     private final Map<ResourceLocation, ExpandedTable> expansions;
     private final Map<String, String> sourceNames;
     private final RegistryAccess registries;
@@ -91,7 +90,7 @@ public final class CatalogGeneration {
 
     CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                              Map<ResourceLocation, TableDefinition> staticTables,
-                             Map<ResourceLocation, ExpandedTable> expansions,
+                             Map<ResourceLocation, ExpandedTable> expansions, NormalizedRulePool rulePool,
                              Map<String, String> sourceNames, RegistryAccess registries,
                              @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
                              Map<ResourceLocation, List<ResourceLocation>> parents,
@@ -107,7 +106,8 @@ public final class CatalogGeneration {
         this.structure = structure;
         this.parents = Map.copyOf(parents);
         this.itemIdentity = itemIdentity;
-        this.staticTables = Map.copyOf(staticTables);
+        this.staticTables = new CatalogQueryIndex(staticTables);
+        this.rulePool = rulePool;
         this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
         this.invocationResources = invocationResources;
         this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
@@ -119,7 +119,7 @@ public final class CatalogGeneration {
      */
     public static CatalogGeneration empty(long generation) {
         return new CatalogGeneration(LootTableAnalysisSession.empty(generation),
-                CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), Map.of(),
+                CatalogTopology.EMPTY, CatalogStructure.empty(), Map.of(), Map.of(), new NormalizedRulePool.Builder().build(), Map.of(),
                 RegistryAccess.EMPTY, null, Map.of(), LootSignaturePolicy.EMPTY, null);
     }
 
@@ -142,18 +142,21 @@ public final class CatalogGeneration {
     }
 
     CatalogTableDto project(TableDefinition table, BoundInvocation bound, SimulationMeasurement reading) {
-        var expansion = bound.ref().address().mode() == Mode.FULL ? this.expansions.get(table.id()) : null;
+        var expansion = bound.ref().address().mode() == Mode.FULL ? bound.staticProjection() : null;
         return CatalogTableDto.assemble(table, bound.ref().token(), bound.constraints(), expansion, this.sourceNames,
                 generation(), null, reading.callProbabilities(), reading.causes(),
                 new LinkedHashMap<>(reading.identityProbabilities()), reading.excludedEntries());
     }
 
-    /**
-     * 展开后的规划视图，复用构建时条件身份。
-     */
-    public @Nullable TableDefinition planningTable(ResourceLocation id) {
-        ExpandedTable expansion = this.expansions.get(id);
-        return expansion == null ? null : expansion.planning();
+    /** 单表静态详情从同代规则池中选择可达节点。 */
+    @SuppressWarnings("unused")
+    public NormalizedRulePool rulePool() {
+        return rulePool;
+    }
+
+    TableDefinition derive(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
+        var table = bound.planningTable();
+        return CatalogDisplayDerivation.derive(table, bound.constraints(), table, input, reading, status, signaturePreviews.ops());
     }
 
     /** 签发当前玩家可读的目录入口和搜索预览。 */
@@ -217,48 +220,67 @@ public final class CatalogGeneration {
         callGroups(address).forEach(group -> children.add(group.tableId()));
         var entrances = (full ? expansion.entrances() : expansion.nativeEntrances()).stream()
                 .filter(entrance -> children.contains(entrance.id())).toList();
-        var planning = planningTable(full ? expansion.planning() : expansion.nativeTable(), entrances, children, full);
+        var childProbabilities = childProbabilities(entrances, children);
+        var planning = planningTable(expansion, childProbabilities, full);
         var prior = sources.contextPrior(root);
         var constraint = ArchaeologyJournalServerCatalog.buildConstraintCatalog(resources.analysis(), session,
                 planning, entrances, children, resources.level(), defaultTool, context.host(), prior, full);
         String branchScope = Integer.toUnsignedString(invocationBindings.size(), Character.MAX_RADIX) + ".";
         var branchPlan = ScenarioBranchCatalog.plan(planning, full ? expansion : null, sourceNames, branchScope, children, entrances);
         var modifiers = full ? rules.forTable(tableId) : List.<LootModifierRule>of();
-        return new BoundInvocation(ref, constraint, planning, branchPlan, context, modifiers, registries);
+        return new BoundInvocation(ref, constraint, expansion, childProbabilities, branchPlan, context, modifiers, registries);
     }
 
-    private static TableDefinition planningTable(TableDefinition table, List<ChildEntrance> entrances,
-                                                  Set<ResourceLocation> children, boolean full) {
+    private static List<ChildTableProbability> childProbabilities(List<ChildEntrance> entrances,
+                                                                   Set<ResourceLocation> children) {
         var childConditions = new LinkedHashMap<ResourceLocation, List<List<LootConditionInfo>>>();
         for (var entrance : entrances) {
             childConditions.computeIfAbsent(entrance.id(), ignored -> new ArrayList<>()).add(entrance.conditions());
         }
-        var probabilities = children.stream().map(child -> new ChildTableProbability(child,
+        return children.stream().map(child -> new ChildTableProbability(child,
                 Probability.unknown(UnknownReason.NOT_SIMULATED),
                 CatalogProjection.commonConditions(childConditions.getOrDefault(child, List.of())), List.of())).toList();
-        return new TableDefinition(table.id(), table.displayName(), table.type(), table.items(), table.evaluationStatus(),
-                List.copyOf(children), probabilities, table.projectionCoverage(), full && table.possibleUnlisted(),
-                full ? table.sourceGroups() : CatalogProjection.sourceGroups(table.items()),
+    }
+
+    private static TableDefinition planningTable(ExpandedTable expansion, List<ChildTableProbability> children, boolean full) {
+        var table = expansion.table();
+        var items = full ? table.items() : expansion.nativeItems();
+        return new TableDefinition(table.id(), table.displayName(), table.type(), items, table.evaluationStatus(),
+                children.stream().map(ChildTableProbability::tableId).toList(), children,
+                full ? table.projectionCoverage() : expansion.nativeCoverage(), full && table.possibleUnlisted(),
+                full ? table.sourceGroups() : CatalogProjection.sourceGroups(items),
                 full ? table.modifierNotices() : new ModifierNotice.Summary(List.of(), 0));
     }
 
-    /** 同一已签发调用的约束、规划视图和分支都使用已绑定的宿主上下文。 */
+    /** 调用地址绑定到静态投影及当前调用的入口、场景和分支。 */
     public record BoundInvocation(LootInvocationRef ref, SimulationConstraintCatalog constraints,
-                                  TableDefinition planningTable, ScenarioBranchCatalog.Plan branches,
-                                  LootInvocationPlan.Context context, List<LootModifierRule> modifiers,
-                                  RegistryAccess registries) {
+                                  ExpandedTable staticProjection, List<ChildTableProbability> children,
+                                  ScenarioBranchCatalog.Plan branches, LootInvocationPlan.Context context,
+                                  List<LootModifierRule> modifiers, RegistryAccess registries) {
         public BoundInvocation {
+            children = List.copyOf(children);
             modifiers = List.copyOf(modifiers);
+        }
+
+        /** 在调用边界合成规划视图，静态候选与规则继续共享。 */
+        public TableDefinition planningTable() {
+            return CatalogGeneration.planningTable(staticProjection, children, ref.address().mode() == Mode.FULL);
         }
 
         /** 从已规范化的输入构建当前物理调用的冻结前计划。 */
         public LootInvocationPlan plan(SimulationInput input) {
             var world = constraints.worldSelection(input);
             var profile = input.params().applyTo(constraints.baseProfile(), registries);
-            var scenario = constraints.buildExecutionScenario(input, planningTable, profile, world);
+            var scenario = constraints.buildExecutionScenario(input, planningTable(), profile, world);
             var active = modifiers.stream().filter(rule -> !input.disabledMods().contains(rule.id().getNamespace())).toList();
             return new LootInvocationPlan(ref.address(), input, scenario, context.host(), world, context.queryId(),
                     active, context.scope());
+        }
+    }
+
+    private record Baseline(BoundInvocation bound, SimulationInput input, @Nullable SimulationMeasurement reading) {
+        private EvaluationStatus status() {
+            return reading == null ? EvaluationStatus.FAILED : EvaluationStatus.COMPLETE;
         }
     }
 
@@ -293,7 +315,12 @@ public final class CatalogGeneration {
 
     /** 同代静态候选构成的完成资格。 */
     public List<ItemDefinition> completionItems(ResourceLocation tableId) {
-        return CatalogQueryIndex.completionItems(this.staticTables, tableId);
+        return completion(tableId).items();
+    }
+
+    /** 为奖励与索引编码提供同一静态分母和候选覆盖标记。 */
+    public CatalogQueryIndex.Completion completion(ResourceLocation tableId) {
+        return staticTables.completion(tableId);
     }
 
     /**
@@ -342,14 +369,17 @@ public final class CatalogGeneration {
     /** 冻结当代展示定义，供使用运行时发现的管理查询。 */
     public synchronized Map<ResourceLocation, TableDefinition> displayTables() {
         Map<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
-        this.staticTables.keySet().forEach(id -> tables.put(id, displayTable(id)));
+        this.staticTables.forEach((id, table) -> tables.put(id, displayTable(id, table)));
         return Map.copyOf(tables);
     }
 
     /** 汇总当前基准输入的计算状态。 */
     public synchronized Map<EvaluationStatus, Integer> baselineCounts() {
         Map<EvaluationStatus, Integer> counts = new EnumMap<>(EvaluationStatus.class);
-        this.staticTables.forEach((id, table) -> counts.merge(displayTable(id, table).evaluationStatus(), 1, Integer::sum));
+        this.staticTables.forEach((id, table) -> {
+            var baseline = baselines.get(id);
+            counts.merge(baseline == null ? table.evaluationStatus() : baseline.status(), 1, Integer::sum);
+        });
         return Map.copyOf(counts);
     }
 
@@ -362,30 +392,29 @@ public final class CatalogGeneration {
 
     @Contract("_, !null -> !null")
     private @Nullable TableDefinition displayTable(ResourceLocation id, @Nullable TableDefinition fallback) {
-        TableDefinition simulated = this.simulatedTables.get(id);
-        return simulated == null ? this.failedBaselines.getOrDefault(id, fallback) : simulated;
+        var baseline = baselines.get(id);
+        if (baseline == null) return fallback;
+        var reading = baseline.reading();
+        if (reading == null) {
+            return baseline.bound().planningTable().withEvaluationStatus(EvaluationStatus.FAILED, UnknownReason.SIMULATION_FAILED);
+        }
+        return derive(baseline.bound(), baseline.input(), reading, EvaluationStatus.COMPLETE);
     }
 
-    /**
-     * 当前代次的共享基准是否已经完成或失败。
-     */
+    /** 当前代次的共享基准是否已经完成或失败。 */
     public boolean hasBaselineOutcome(ResourceLocation tableId) {
-        return this.simulatedTables.containsKey(tableId) || this.failedBaselines.containsKey(tableId);
+        return baselines.containsKey(tableId);
     }
 
-    /**
-     * 提交单表模拟结果，并失效本代目录哈希缓存。
-     */
-    public synchronized void publishSimulated(TableDefinition table) {
-        this.simulatedTables.put(table.id(), table);
-        this.failedBaselines.remove(table.id());
+    // 基准和场景 LRU 共享已接收的测量，由展示读取按需叠加。
+    synchronized void publishSimulated(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading) {
+        baselines.put(bound.ref().address().tableId(), new Baseline(bound, input, reading));
     }
 
-    /**
-     * 发布基准抽样失败的展示状态，保留静态候选与获取规则。
-     */
-    public synchronized void publishBaselineFailure(TableDefinition table) {
-        this.failedBaselines.put(table.id(), table.withEvaluationStatus(EvaluationStatus.FAILED, UnknownReason.SIMULATION_FAILED));
+    // 保留已有成功基准，失败时仍能从调用读取同一份静态候选。
+    synchronized void publishBaselineFailure(BoundInvocation bound, SimulationInput input) {
+        baselines.compute(bound.ref().address().tableId(), (id, current) ->
+                current != null && current.reading() != null ? current : new Baseline(bound, input, null));
     }
 
     /**
