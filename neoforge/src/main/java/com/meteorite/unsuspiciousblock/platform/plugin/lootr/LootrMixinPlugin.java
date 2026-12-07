@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.platform.plugin.lootr;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import net.neoforged.fml.loading.LoadingModList;
+import net.neoforged.neoforgespi.language.MavenVersionAdapter;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -31,11 +32,11 @@ public final class LootrMixinPlugin implements IMixinConfigPlugin {
         } catch (IOException failure) {
             throw new UncheckedIOException(ACTIVATION_RESOURCE, failure);
         }
-        List<String> versions = List.of(activation.getProperty("versions").split(","));
-        String installedVersion = mod.getVersion().toString();
-        if (!versions.contains(installedVersion)) {
-            Constants.LOG.warn(Constants.LOG_TAG + "Lootr {} integration disabled. Supported versions: {}",
-                    installedVersion, versions);
+        var versionRange = MavenVersionAdapter.createFromVersionSpec(activation.getProperty("versionRange"));
+        var installedVersion = mod.getVersion();
+        if (!versionRange.containsVersion(installedVersion)) {
+            Constants.LOG.warn(Constants.LOG_TAG + "Lootr {} integration disabled. Expected version in {}",
+                    installedVersion, versionRange);
             return List.of();
         }
         return List.of(activation.getProperty("mixins").split(","));

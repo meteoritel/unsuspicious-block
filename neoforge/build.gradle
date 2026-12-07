@@ -125,7 +125,7 @@ requiredMods = ["lootr"]
         def sharedConfig = rootProject.file("common/src/main/resources/${mod_id}.lootr.mixins.json")
         inputs.file(sharedConfig)
         def lootrActivation = [
-                versions: lootr_neoforge_versions,
+                versionRange: lootr_neoforge_version_range,
                 mixins: new JsonSlurper().parse(sharedConfig).mixins.join(',')
         ]
         inputs.properties(lootrActivation)

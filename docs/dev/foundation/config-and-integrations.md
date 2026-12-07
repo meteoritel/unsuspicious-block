@@ -81,7 +81,7 @@ Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 
 
 ### 4.3 Lootr 战利品追踪
 
-- NeoForge 按 `lootr_neoforge_versions` 中的完整版本号启用整套追踪适配。安装范围外的 Lootr 时，基础模组照常加载，启动日志记录联动停用原因。Fabric 默认关闭该联动。 [构建属性](../../../gradle.properties) · [Mixin 接线](mixin.md)
+- NeoForge 按 `lootr_neoforge_version_range` 启用整套追踪适配。该属性使用 Maven 左闭右开区间，端点采用包含 Minecraft 前缀的完整 Lootr 版本号。安装区间外的 Lootr 时，基础模组照常加载，启动日志记录联动停用原因。Fabric 默认关闭该联动。 [构建属性](../../../gradle.properties) · [Mixin 接线](mixin.md)
 - NeoForge 使用 Global Loot Modifier 注入考古奖励。启用 Fabric 联动时，Fabric 通过 `META-INF/services` 注册 Lootr Filter。 [Fabric Filter](../../../fabric/src/lootr/java/com/meteorite/unsuspiciousblock/core/plugin/lootr/LootrArchaeologyFilterProvider.java)
 - Lootr 管理玩家或队伍的库存分配，本模组按实际领取者记录考古笔记。扫描仪的授权与具体库存绑定。 [战利品追踪数据流](../internals/journal-tracking.md)
 - 原版埋藏宝藏和村庄武器匠表被同 ID 数据包替换时，Fabric 不追加内置奖励；NeoForge 在 Global Loot Modifier 仍启用时按表 ID 继续追加。数据包作者在 NeoForge 可通过全局修改器列表移除对应规则。
