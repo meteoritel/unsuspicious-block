@@ -4,13 +4,6 @@ import json
 from pathlib import Path
 import re
 import shutil
-import sys
-
-SOURCE = Path(__file__).resolve().parent
-ROOT = SOURCE.parents[2]
-if __package__ is None:
-    sys.path.insert(0, str(SOURCE.parent))
-    sys.path.insert(0, str(SOURCE.parent.parent))
 
 from diagnostics.loot_simulation_profile import COMPLETION
 from probelib.autojs import ProbeError
@@ -19,6 +12,10 @@ from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_art
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 from probelib.verdicts import wait_for
+
+
+SOURCE = Path(__file__).resolve().parent
+ROOT = SOURCE.parents[2]
 
 
 def expression(name, *args):
@@ -443,8 +440,7 @@ def parse(argv):
     return args
 
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
+def main(argv):
     if argv[:1] == ['observation']:
         from loot_injection import observation
         return observation.main(argv[1:])
@@ -603,7 +599,3 @@ def main(argv=None):
         result['cleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', result)
     return 2 if result['cleanupErrors'] else 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

@@ -9,13 +9,11 @@ import statistics
 import sys
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from toolslib.cli import configure_console
 from toolslib.repo import repo_root
-from probelib.autojs import ProbeError
-from probelib.benchmarks import BENCHMARKS, collect
-from probelib.runtime import Runtime, gradle, read_config, write_json
-from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
+from .autojs import ProbeError
+from .benchmarks import BENCHMARKS, collect
+from .runtime import Runtime, gradle, read_config, write_json
+from .workspace import RUN_DIR_HELP, resolve_run_directory
 
 
 SCHEMA = 1
@@ -144,9 +142,8 @@ def run(args):
     return 0
 
 
-def main():
-    configure_console()
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv):
+    parser = argparse.ArgumentParser(prog='run.py benchmark', description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('list', help='列出可单独采集的负载')
     launch = commands.add_parser('run', help='用真实发布物采集指定负载')
@@ -167,7 +164,7 @@ def main():
     comparison.add_argument('--output', type=Path, help='保存机器可读对照')
     comparison.add_argument('--report', type=Path, help='保存 Markdown 中位数对照')
     comparison.add_argument('--csv', type=Path, help='保存 CSV 中位数对照')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == 'list':
         for name, spec in BENCHMARKS.items():
             print(f'{name}\t{spec.primary}\t{spec.purpose}')
@@ -205,7 +202,3 @@ def main():
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return {'compared': 0, 'pass': 0, 'regression': 1, 'incomparable': 2}[result['status']]
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

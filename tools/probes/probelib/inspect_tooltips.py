@@ -2,16 +2,13 @@
 import argparse
 import json
 from pathlib import Path
-import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from toolslib.cli import configure_console
 from toolslib.repo import repo_root
-from probelib.cases import Case, wait_for
-from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, read_config, write_json
-from probelib.scenes import ARENA_FIXTURES, build_scene, move_player, require_blocks, stage_arena
-from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
-from probelib.screenshots import capture_frame
+from .cases import Case, wait_for
+from .runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, read_config, write_json
+from .scenes import ARENA_FIXTURES, build_scene, move_player, require_blocks, stage_arena
+from .screenshots import capture_frame
+from .workspace import RUN_DIR_HELP, resolve_run_directory
 
 DEFAULT_MAX_LINE_PX = 240
 CAT_STATES = [
@@ -158,9 +155,8 @@ def render_markdown(report: dict) -> str:
     return '\n'.join(lines)
 
 
-def main() -> int:
-    configure_console()
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv) -> int:
+    parser = argparse.ArgumentParser(prog='run.py inspect-tooltips', description=__doc__)
     parser.add_argument('--config', type=Path, help='本地依赖配置，默认 .local/probes.json')
     parser.add_argument('--artifact', type=Path, help='宿主 artifact.json，默认 build/probes/artifact.json')
     parser.add_argument('--lang', choices=('zh_cn', 'en_us', 'both'), default='both', help='检查语种')
@@ -171,7 +167,7 @@ def main() -> int:
     parser.add_argument('--max-line-px', type=int, default=DEFAULT_MAX_LINE_PX, help='单行最大像素宽度告警阈值')
     parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
     parser.add_argument('--background', action='store_true', help='在独立 Windows desktop 运行客户端')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     root = repo_root()
     base_dir = resolve_run_directory(root, args.run_dir, prefix='tooltip-')
@@ -205,7 +201,3 @@ def main() -> int:
     (base_dir / 'tooltip-report.md').write_text(render_markdown(report), encoding='utf-8')
     print(f'Tooltip 巡检完成：{base_dir}（告警 {len(all_warnings)} 条）')
     return 1 if all_warnings else 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

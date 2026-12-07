@@ -10,6 +10,8 @@
 
 Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授权范围。
 
+`tools/probes/run.py` 提供回归与素材用例选择，以及 `loot-injection`、`inspect-tooltips` 和 `benchmark` 专项命令。
+
 按[环境准备](../../docs/guides/probes.md#2-环境准备与快速校验)设置本地配置和依赖。命令日志用例只需要 `acceptEula`。可指定 `java`，默认使用独立运行工程的 Java 21 Toolchain。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
 
 AutoJS 使用 `/mcp` 的 `initialize → tools/list → status → eval_js`；每端独立进程、端口和 JS 作用域。脚本使用 `Java.loadClass`，仅依赖 Rhino，无需安装 KubeJS。客户端需要可用的桌面与 OpenGL 环境。Windows 使用 `--background` 或本地配置 `background: true` 在独立 desktop 启动客户端；启动器保留原生进程所有权，不切换用户输入 desktop。服务端与 Gradle 隐藏控制台运行。游戏与 MCP 仅监听 loopback，端口须互异且空闲。
@@ -28,7 +30,7 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 python tools/probes/run.py --artifact build/probes/artifact.json --only cat-bond-command
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
 python tools/probes/run.py loot-injection --background --fixture --expect tools/probes/loot_injection/joint-input.json
-python tools/probes/inspect_tooltips.py --background --artifact build/probes/artifact.json --lang both --shift both
+python tools/probes/run.py inspect-tooltips --background --artifact build/probes/artifact.json --lang both --shift both
 ```
 
 宿主构建和各会话串行执行。已有本次构建时，可传 `--artifact build/probes/artifact.json` 使用 Gradle `writeProbeArtifact` 生成的发布物清单。控制台输出本轮证据目录。运行目录和临时脚本遵循[运行目录与证据](../../docs/guides/probes.md#运行目录与证据)。
@@ -44,13 +46,26 @@ python tools/probes/inspect_tooltips.py --background --artifact build/probes/art
 ## 命令日志与素材
 
 - `cat-bond-command` 启动隔离服务端。看到提示后，用已安装相同宿主 Mod 的 Minecraft 1.21.1 NeoForge 客户端连接显示的地址。实际玩家进服后，运行器经 stdin 触发数据包函数并核对羁绊返回值。`commandLog` 保存本轮日志及字节位置。
-- `--suite assets` 为 `en_us`、`zh_cn` 分别生成 JEI 配方卡片、猫之瞳工作台截图、可疑解析仪范围扫描 HUD 截图和考古笔记截图。每个素材用例使用独立会话。可重复指定 `--language` 选择语言和顺序。单个素材用例默认 `en_us`。配方筛选及专用输入见 [JEI 配方卡片](recipe_cards/README.md)。
+- `--suite assets` 为 `en_us`、`zh_cn` 分别生成 JEI 配方卡片、猫之瞳工作台截图、可疑解析仪范围扫描 HUD 截图和考古笔记截图。每个素材用例使用独立会话。可重复指定 `--language` 选择语言和顺序。单个素材用例默认 `en_us`。[JEI 配方卡片](#jei-配方卡片)
 - 范围扫描用例在 HUD 聚焦后自动触发原版 F2，可与其余素材一起在 Windows 后台采集。考古笔记用例通过实际扫描和取物生成发掘记录，然后依次采集首页、已解锁及未解锁表、日志详情、场景、模拟装备、宽屏工作台及物品获取详情。
 - 在控制台给出的运行目录打开 `index.html`，按用例和语言打开相应 PNG 或配方清单。截图保存在编号会话目录，JEI 卡片和清单保存在对应会话的 `recipe-cards/`。选定发布素材后复制到文档图片目录。
 
-> **专项巡检模板**：[`inspect_tooltips.py`](inspect_tooltips.py) 配合 [`scripts/tooltip_inspect.js`](scripts/tooltip_inspect.js) 提供纯检查全部物品 Tooltip 的独立入口（支持 `--lang zh_cn|en_us|both`、`--shift up|down|both`、`--items` 与 `--no-screenshots`），输出 `tooltip-report.json` / `tooltip-report.md` 及容器槽位悬停 PNG，不拖慢日常核心回归套件。
+> `run.py inspect-tooltips` 检查物品 Tooltip 的双语文案、配色与行宽，输出 `tooltip-report.json`、`tooltip-report.md` 及容器槽位悬停 PNG。可用 `--lang`、`--shift` 和 `--items` 选择样本，或传 `--no-screenshots` 只采集结构化信息。[Tooltip 脚本](scripts/tooltip_inspect.js)
 
 运行器先请求游戏正常退出，以保留存档。Windows 上 Gradle 和每个游戏进程在执行前加入本次启动的 Job Object。回收时等待仍存活的子进程退出，运行器异常退出时由系统终止 Job 中的进程。游戏进程的回收结果记入会话清单。超时后的 AutoJS 动作先查询结果，状态不明时结束实例。退出码 `0` 为选定集合通过，`1` 为业务断言失败，`2` 为配置、协议、采集或环境错误。
+
+### JEI 配方卡片
+
+`--only recipe-card-export` 由桥接中的 JEI 插件在帧末绘制实际 JEI 布局，Python 串行导出 PNG。可重复传入 `--language en_us --language zh_cn` 分别导出两种语言。
+
+- `--recipe-card-namespace` 默认 `unsuspiciousblock`，传 `"*"` 查询全部。用 `--recipe-card-category` 和 `--recipe-card` 指定 JEI 分类 ID 和配方 ID。同一维度的重复参数取并集，跨维度取交集，匿名配方按分类命名空间匹配。
+- `--recipe-card-scale` 使用整数倍率，默认 `3`。`--recipe-card-variant` 默认选择第一个候选，每个槽位按原候选顺序取模，动态产物随展示输入更新。
+- `--recipe-card-sealing-previews` 补齐符合筛选条件的沙子和沙砾封装示例。工具用实际配方试合成钻石并核对容器内容。
+- `--recipe-card-mekanism <jar>` 将指定的 Mekanism NeoForge JAR 装入导出会话的两端。
+
+导出会话只在客户端装入 JEI 和配方卡脚本，`manifest.json` 的 `probeBridge` 和 `clientDependencies` 记录桥接与 JEI 产物。脚本通过 `Probe.*` 推进和分页读取清单，按原请求 ID 查询导出状态。JEI runtime 重载会使旧清单和待绘制请求失效，已进入写盘阶段的请求继续发布终态。[配方卡脚本](scripts/recipe_cards.js) · [导出用例](probelib/recipe_cards.py)
+
+`probe-run.json` 通过 `recipeCardManifest` 关联 `recipe-cards.json`。清单保存配方身份、请求 ID、状态、语言、像素尺寸、实际展示槽位与 PNG 摘要。匿名配方位置在当前 JEI 清单内有效。导出中断时可以从清单查看已完成的图片和最后一次记录的请求状态。导出错误日志带 `[usb_probe_bridge]` 标记。
 
 ## 运行拓扑与证据
 
@@ -130,14 +145,14 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 
 ## 性能基准
 
-[`benchmark.py`](benchmark.py) 复用 NeoForge 隔离运行器和发布物清单。 `list` 枚举负载，`run --only <id>` 采样，`compare` 离线读取两份原始 JSON。功能用例的通过条件由业务断言决定，性能结果有自己的记录与退出码。
+`run.py benchmark` 复用 NeoForge 隔离运行器和发布物清单。`list` 枚举负载，`run --only <id>` 采样，`compare` 离线读取两份原始 JSON。功能用例的通过条件由业务断言决定，性能结果有自己的记录与退出码。
 
 ```powershell
-python tools/probes/benchmark.py list
-python tools/probes/benchmark.py run --only loot-projection --artifact build/probes/artifact.json --run-dir .local/probes/runs/candidate
+python tools/probes/run.py benchmark list
+python tools/probes/run.py benchmark run --only loot-projection --artifact build/probes/artifact.json --run-dir .local/probes/runs/candidate
 $baseline = '.local/probes/runs/baseline/benchmark.json'
 $candidate = '.local/probes/runs/candidate/benchmark.json'
-python tools/probes/benchmark.py compare $baseline $candidate --report .local/probes/runs/candidate/perf.md --csv .local/probes/runs/candidate/perf.csv
+python tools/probes/run.py benchmark compare $baseline $candidate --report .local/probes/runs/candidate/perf.md --csv .local/probes/runs/candidate/perf.csv
 ```
 
 | 负载 | 计量边界 |

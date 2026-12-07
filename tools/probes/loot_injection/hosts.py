@@ -2,10 +2,6 @@
 import argparse
 from json import dumps
 from pathlib import Path
-import sys
-
-if __package__ is None:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, observe, session
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
@@ -29,7 +25,7 @@ def fixture(server):
                    {'type': kind, 'pools': [{'rolls': 1, 'entries': [entry]}]})
 
 
-def main(argv=None):
+def main(argv):
     parser = argparse.ArgumentParser(prog='run.py loot-injection hosts', description=__doc__)
     add_session_arguments(parser)
     parser.add_argument('--lootr', type=Path, required=True)
@@ -76,7 +72,3 @@ def main(argv=None):
         result['cleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', result)
     return 2 if result['cleanupErrors'] else 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

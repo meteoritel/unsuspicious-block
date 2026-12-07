@@ -1,6 +1,6 @@
 # 仓库工具
 
-`tools/` 统一收纳源码与发布校验、纹理生成、运行诊断及 NeoForge 探针。命令入口基于 Python 3.12+ 与 Git（`drawer/` 额外依赖 Pillow，探针按用例使用 AutoJS 或独立 Java/JEI 插件），默认从自身位置向上定位仓库根目录，中文诊断输出统一使用 UTF-8。
+`tools/` 统一收纳源码与发布校验、纹理生成、运行诊断及 NeoForge 探针。命令入口基于 Python 3.12+ 与 Git，默认从自身位置向上定位仓库根目录，中文诊断输出统一使用 UTF-8。`drawer/` 额外依赖 Pillow，探针按用例装入 AutoJS、Java 桥接与 JEI。
 
 ## 目录分包与依赖架构
 
@@ -17,8 +17,8 @@ flowchart LR
     CK["checks/ (源码与构建门禁)"] --> CL["checks/checkslib/"]
     DR["drawer/ (贴图生成与 --check)"] --> DL["drawer/drawlib/"]
     DG["diagnostics/ (日志与存档诊断)"] --> TL["toolslib/ (仓库定位与 CLI)"]
-    PR["probes/ (本地开发探针)"] --> TL
-    PR --> RC["probes/recipe_cards/ (JEI 卡片插件)"]
+    PR["probes/run.py (本地开发探针)"] --> TL
+    PR --> Bridge["probes/bridge/ (AutoJS 与 JEI 桥接)"]
     CL --> TL
     DL --> TL
 ```

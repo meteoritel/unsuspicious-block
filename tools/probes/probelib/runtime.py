@@ -20,7 +20,6 @@ from .workspace import resolve_session_directory
 
 
 WITH_CLIENT = ('server', 'client')
-RECIPE_CARD_DIR = Path('tools/probes/recipe_cards')
 BRIDGE_DIR = Path('tools/probes/bridge')
 PORT_DEFAULTS = {'serverMcpPort': 25585, 'clientMcpPort': 25586, 'gamePort': 25575}
 
@@ -160,7 +159,7 @@ class Runtime:
             runtime_args = ['-p', str(runtime), f'-Pprobe_sides={",".join(developer_sides)}',
                             f'-Pprobe_neoforge_version={launch_version}',
                             f'-Pprobe_launch_dir={launch_dir}']
-            if self.recipe_cards is not None:
+            if self.needs.recipe_cards:
                 runtime_args.append('-Pinclude_recipe_cards=true')
             if offline:
                 runtime_args.append('--offline')
@@ -216,7 +215,7 @@ class Runtime:
         if self.compatibility_jar is not None:
             self.manifest['compatibilityDependencies'] = [
                 dict(path=str(self.compatibility_jar), sha256=digest(self.compatibility_jar))]
-        if self.recipe_cards is not None:
+        if self.needs.recipe_cards:
             jei = validate_mod_jar(Path(self.launch['jeiJar']), 'jei')
             self.manifest['clientDependencies'] = [
                 dict(path=str(jei), sha256=digest(jei), version=self.launch['jei']),
@@ -361,14 +360,16 @@ class Runtime:
         return control
 
     def install(self, side: str):
-        source = (self.root / 'tools/probes/scripts/shared.js').read_text(encoding='utf-8')
-        source += f'\nProbe.runId = {json.dumps(self.directory.name)};\n'
-        source += (self.root / f'tools/probes/scripts/{side}.js').read_text(encoding='utf-8')
+        scripts = self.root / 'tools/probes/scripts'
+        names = [f'{side}.js']
         if side == 'client':
-            source += (self.root / 'tools/probes/scripts/ui.js').read_text(encoding='utf-8')
-            if self.recipe_cards is not None:
-                source += '\n' + (self.root / RECIPE_CARD_DIR / 'export.js').read_text(encoding='utf-8')
-        self.controls[side].install(source)
+            names.append('ui.js')
+            if self.needs.recipe_cards:
+                names.append('recipe_cards.js')
+        sources = [(scripts / 'shared.js').read_text(encoding='utf-8'),
+                   f'Probe.runId = {json.dumps(self.directory.name)};']
+        sources.extend((scripts / name).read_text(encoding='utf-8') for name in names)
+        self.controls[side].install('\n'.join(sources))
 
     def stop(self, side: str):
         process = self.processes.get(side)

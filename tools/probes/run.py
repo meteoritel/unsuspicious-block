@@ -1,4 +1,4 @@
-"""构建确切 JAR、隔离运行 NeoForge 并执行核心探针。"""
+"""运行 NeoForge 回归、素材、专项巡检和性能探针。"""
 import argparse
 import json
 from pathlib import Path
@@ -104,13 +104,23 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
     return exit_code
 
 
-def main():
+def main(argv=None):
     configure_console()
-    if sys.argv[1:2] == ['loot-injection']:
-        from loot_injection import run
-        return run.main(sys.argv[2:])
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     epilog='战利品数据流专项：run.py loot-injection --help')
+    argv = sys.argv[1:] if argv is None else argv
+    match argv[:1]:
+        case ['loot-injection']:
+            from loot_injection import run
+            return run.main(argv[1:])
+        case ['benchmark']:
+            from probelib import benchmark
+            return benchmark.main(argv[1:])
+        case ['inspect-tooltips']:
+            from probelib import inspect_tooltips
+            return inspect_tooltips.main(argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        '专项命令：loot-injection（战利品数据流）、benchmark（性能基准）、inspect-tooltips（Tooltip 巡检）。'
+        '运行 run.py <专项命令> --help 查看参数。'
+    ))
     parser.add_argument('--config', type=Path, help='本地依赖配置，默认 .local/probes.json')
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--list', action='store_true', help='列出用例、套件和启动需求')
@@ -135,7 +145,7 @@ def main():
     parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
     parser.add_argument('--artifact', type=Path, help='使用本次已构建的 artifact manifest，跳过宿主构建')
     parser.add_argument('--background', action='store_true', help='在独立 Windows desktop 运行客户端，不抢焦点或鼠标')
-    arguments = parser.parse_args()
+    arguments = parser.parse_args(argv)
     if arguments.list:
         print(json.dumps(describe_cases(), ensure_ascii=False, indent=2))
         return 0
