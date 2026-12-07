@@ -17,8 +17,12 @@ Probe.benchmarkEnvironment = function() {
             tickRate: this.server().tickRateManager().tickrate()};
 };
 
+Probe.benchmarkCatalog = function() {
+    return this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+};
+
 Probe.codecSample = function() {
-    var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    var catalog = this.benchmarkCatalog();
     // @java static ArchaeologyJournalServerCatalog#readSnapshot() -> CatalogReadSnapshot
     // @java method CatalogReadSnapshot#identity() -> CatalogIdentity
     var snapshot = catalog.readSnapshot(), identity = snapshot.identity();
@@ -48,7 +52,7 @@ Probe.codecSample = function() {
 };
 
 Probe.simulationWorkload = function() {
-    var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
+    var catalog = this.benchmarkCatalog();
     // @java static ArchaeologyJournalServerCatalog#displayTables() -> Map
     var tables = catalog.displayTables().values().iterator(), workload = {};
     while (tables.hasNext()) {

@@ -1,0 +1,214 @@
+package com.meteorite.tools.probe.client;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 在客户端主线程读取目录同步和当前场景结果。 */
+public final class CatalogClientProbe {
+    private static final Gson JSON = new GsonBuilder().serializeNulls().create();
+
+    private CatalogClientProbe() {}
+
+    /** 返回修改器来源在客户端的模组显示名。 */
+    public static String sourceName(String id) {
+        return Services.PLATFORM.getModDisplayName(id);
+    }
+
+    /** 返回服务端是否已为此表同步可用的调用入口。 */
+    public static boolean invocationReady(ResourceLocation id) {
+        return JournalClientConnection.scenario().entries(id) != null;
+    }
+
+    /** 通过客户端场景会话打开此表的默认调用。 */
+    public static void viewInvocation(ResourceLocation id) {
+        JournalClientConnection.scenario().viewInvocation(id, null);
+    }
+
+    /** 通过客户端会话恢复此表的场景控件。 */
+    public static void resetControls(ResourceLocation id) {
+        JournalClientConnection.scenario().resetControls(id);
+    }
+
+    /** 为钓鱼夹具选择淘泥附魔并发起正常场景请求。 */
+    public static String requestMudProbability(ResourceLocation id) {
+        var session = JournalClientConnection.scenario();
+        var levels = Map.of(ResourceLocation.fromNamespaceAndPath("unsuspiciousblock", "mud_dredging"), 1);
+        session.select(id, List.of(), new ScenarioParams(0, ResourceLocation.withDefaultNamespace("fishing_rod"), levels));
+        session.request(id, true);
+        return simulationState(id);
+    }
+
+    /** 返回当前输入的状态和计算结果，等待调用描述时返回 JSON null。 */
+    public static String simulationState(ResourceLocation id) {
+        return JSON.toJson(simulation(JournalClientConnection.scenario(), id, null));
+    }
+
+    /** 返回钓鱼场景的结果范围及指定子表概率。 */
+    public static String mudProbability(ResourceLocation id, ResourceLocation child) {
+        return JSON.toJson(simulation(JournalClientConnection.scenario(), id, child));
+    }
+
+    private static @Nullable Map<String, Object> simulation(ScenarioSession session, ResourceLocation id,
+                                                            @Nullable ResourceLocation child) {
+        var descriptor = session.descriptor(id);
+        var input = resolvedInput(session, id);
+        if (descriptor == null || input == null) return null;
+        var key = input.key();
+        var result = session.result(id, key);
+        var calculation = session.calculation(id, key);
+        Map<String, Object> state = new LinkedHashMap<>();
+        state.put("generation", descriptor.ref().generation());
+        state.put("input", key);
+        state.put("luck", input.params().luck());
+        state.put("status", calculation.status().key());
+        state.put("failure", calculation instanceof ScenarioSession.Failed failed ? failed.reason() : null);
+        state.put("evaluation", result == null ? null : result.evaluationStatus().toString());
+        state.put("name", result == null ? null : result.displayName().getString());
+        Map<String, Object> items = new LinkedHashMap<>();
+        if (result != null) {
+            result.items().forEach(item -> {
+                var probability = item.probability();
+                items.put(item.id().toString(), child == null
+                        ? rangeWithKind(probability) : new double[]{probability.lowerBound(), probability.upperBound()});
+            });
+            if (child != null) {
+                result.childProbabilities().stream().filter(entry -> entry.tableId().equals(child))
+                        .forEach(entry -> state.put("child", new double[]{entry.probability().lowerBound(), entry.probability().upperBound()}));
+            }
+        }
+        state.put("items", items);
+        state.put("revision", session.projectionRevision());
+        return state;
+    }
+
+    /** 返回活动场景的状态、条件和提示，在目标表尚未显示时返回 JSON null。 */
+    public static String observationScenario(ResourceLocation id) {
+        var session = JournalClientConnection.scenario();
+        var ref = session.visibleInvocation();
+        if (ref == null || !ref.address().tableId().equals(id)) return "null";
+        var snapshot = session.snapshot(id);
+        if (snapshot == null) return "null";
+        var notes = snapshot.notes();
+        return JSON.toJson(Map.of("notes", notes.stream().map(note -> note.getString()).toList(),
+                "noteKeys", notes.stream().map(note -> note.getContents() instanceof TranslatableContents translated
+                        ? translated.getKey() : note.getString()).toList(), "conditions", snapshot.choice().conditions(),
+                "pending", snapshot.assistPending(), "environment", snapshot.choice().environment().toString(),
+                "status", snapshot.status().toString(), "input", snapshot.inputKey()));
+    }
+
+    /** 返回已同步目录和指定表的场景展示，在表或引用缺失时返回 JSON null。 */
+    public static String catalogView(ResourceLocation id) {
+        var session = JournalClientConnection.scenario();
+        var tables = ArchaeologyJournalClientState.getCatalog();
+        var table = tables.get(id);
+        var dto = session.table(id);
+        var references = session.entries(id);
+        if (dto == null || references == null || table == null) return "null";
+        var descriptor = session.descriptor(id);
+        var snapshot = session.snapshot(id);
+        var measurement = snapshot == null ? null : snapshot.measurement();
+        var reading = measurement == null ? dto : measurement;
+        var items = reading.items().stream().map(item -> Map.of("id", item.id().toString(),
+                "state", viewKind(item.probability()), "lower", item.probability().lowerBound(),
+                "upper", item.probability().upperBound())).toList();
+        var branches = descriptor == null ? List.of() : descriptor.branches().stream().map(branch -> Map.of(
+                "kind", branch.kind(), "target", branch.target(), "source", String.valueOf(branch.injectionSource()),
+                "conditions", labels(branch.conditions()), "requirements", branch.requirements().stream()
+                        .map(CatalogClientProbe::requirement).toList())).toList();
+        var children = measurement == null
+                ? table.childTableProbabilities().stream().map(child -> child(child.tableId(), child.conditions(),
+                        List.of(), child.probability())).toList()
+                : measurement.childProbabilities().stream().map(child -> child(child.tableId(), child.conditions(),
+                        child.calls().keySet().stream().map(address -> address.path().getLast().kind().toString())
+                                .sorted().toList(), child.probability())).toList();
+        var notices = reading.modifierNotices().notices().stream().map(notice -> Map.of(
+                "id", notice.id().toString(), "impact", notice.impact().toString(),
+                "source", notice.source().getString())).toList();
+        var preferred = references.defaultRef();
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("notices", notices);
+        view.put("ready", ArchaeologyJournalClientState.isReadingReady());
+        view.put("generation", references.previewRef().generation());
+        view.put("entryIndex", preferred == null ? 0 : references.entryRefs().indexOf(preferred) + 1);
+        view.put("described", descriptor != null);
+        view.put("preferred", descriptor != null && descriptor.ref().equals(preferred));
+        view.put("measured", reading.evaluationStatus().toString());
+        view.put("shared", dto.evaluationStatus().toString());
+        view.put("items", items);
+        view.put("branches", branches);
+        view.put("children", children);
+        view.put("fixtures", fixtureCatalog(tables));
+        view.put("logs", JournalClientConnection.log().totals().count());
+        return JSON.toJson(view);
+    }
+
+    private static Map<String, ?> fixtureCatalog(Map<ResourceLocation, TableDefinition> tables) {
+        Map<String, List<String>> members = new LinkedHashMap<>();
+        tables.forEach((id, table) -> {
+            if (id.getNamespace().equals("usb_probe")) {
+                members.put(id.toString(), table.childTables().stream().map(ResourceLocation::toString).sorted().toList());
+            }
+        });
+        Map<String, String> roots = new LinkedHashMap<>();
+        ArchaeologyJournalClientState.getCatalogStructure().rootCategories().forEach((id, category) -> {
+            if (id.getNamespace().equals("usb_probe")) roots.put(id.toString(), category.toString());
+        });
+        return Map.of("members", members, "roots", roots);
+    }
+
+    private static Map<String, ?> requirement(LootConditionInfo condition) {
+        var type = String.valueOf(condition.conditionType());
+        var label = condition.description().getString();
+        var chance = condition.metadata().get("declared_chance_min");
+        return chance == null ? Map.of("type", type, "label", label)
+                : Map.of("type", type, "label", label, "chance", Double.parseDouble(chance));
+    }
+
+    private static Map<String, ?> child(ResourceLocation target, List<LootConditionInfo> conditions,
+                                        List<String> calls, Probability probability) {
+        return Map.of("target", target.toString(), "conditions", labels(conditions), "calls", calls,
+                "lower", probability.lowerBound(), "upper", probability.upperBound());
+    }
+
+    private static List<String> labels(List<LootConditionInfo> conditions) {
+        return conditions.stream().map(condition -> condition.description().getString()).toList();
+    }
+
+    private static String viewKind(Probability probability) {
+        return switch (probability) {
+            case Probability.Unknown unknown -> unknown.reason().toString();
+            case Probability.Exact ignored -> "EXACT";
+            case Probability.Baseline ignored -> "BASELINE";
+            default -> probability.toString();
+        };
+    }
+
+    private static Map<String, ?> rangeWithKind(Probability probability) {
+        return Map.of("lower", probability.lowerBound(), "upper", probability.upperBound(),
+                "kind", probability.getClass().getSimpleName());
+    }
+
+    static @Nullable SimulationInput resolvedInput(ScenarioSession session, ResourceLocation id) {
+        var descriptor = session.descriptor(id);
+        var selection = session.selection(id);
+        if (descriptor == null || descriptor.options() == null || selection == null) return null;
+        return descriptor.options().resolve(selection.conditions(), selection.disabledMods(),
+                selection.params(), selection.environment()).orElseThrow();
+    }
+}

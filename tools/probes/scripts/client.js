@@ -1,3 +1,5 @@
+Probe.scenarioBridge = function() { return this.type('com.meteorite.tools.probe.client.ScenarioClientProbe'); };
+Probe.catalogClientBridge = function() { return this.type('com.meteorite.tools.probe.client.CatalogClientProbe'); };
 Probe.client = function() { return this.type('net.minecraft.client.Minecraft').getInstance(); };
 Probe.screenName = function() { return this.client().screen === null ? null : JSON.parse(String(AutoJS.ui())).screen['class']; };
 Probe.ready = function() {
@@ -29,16 +31,11 @@ Probe.use = function() {
     client.options.keyUse.setDown(false);
     return {tick: client.player.tickCount};
 };
+Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.client.JournalClientProbe'); };
 Probe.scanInputReady = function() {
-    var client = this.client(), hit = client.hitResult;
-    var items = this.type('com.meteorite.unsuspiciousblock.core.item.ModItems');
-    return client.screen === null && client.getOverlay() === null
-            && client.player.getMainHandItem().is(items.SUSPICIOUS_READER)
-            && client.player.getOffhandItem().is(items.ARCHAEOLOGICAL_SHOVEL)
-            && hit instanceof this.type('net.minecraft.world.phys.BlockHitResult')
-            && String(hit.getType()) === 'BLOCK'
-            && hit.getBlockPos().equals(new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1))
-            && client.level.getBlockState(hit.getBlockPos()).is(this.type('net.minecraft.world.level.block.Blocks').SUSPICIOUS_SAND);
+    var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
+    // @java static JournalClientProbe#scanInputReady(Minecraft,BlockPos) -> boolean
+    return this.journalBridge().scanInputReady(this.client(), pos);
 };
 Probe.entityInput = function() {
     var client = this.client(), hit = client.hitResult;
@@ -47,8 +44,8 @@ Probe.entityInput = function() {
         item: String(this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(client.player.getMainHandItem().getItem()))};
 };
 Probe.catMirror = function() {
-    var state = this.type('com.meteorite.unsuspiciousblock.client.state.HandOfCatClientState');
-    return {bond: state.getCachedCatBond(), lives: state.getCachedNineLivesCount(), relationship: state.isRelationshipEstablished()};
+    // @java static CatClientProbe#mirror() -> String
+    return JSON.parse(String(this.type('com.meteorite.tools.probe.client.CatClientProbe').mirror()));
 };
 Probe.holdUse = function() {
     var client = this.client();
@@ -64,21 +61,8 @@ Probe.openJournal = function() {
     return this.use();
 };
 Probe.journal = function(table) {
-    var state = this.type('com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState').getState();
-    var mirror = this.journalMirror(), id = this.id(table), summary = mirror.summary(id);
-    var result = this.progress(state, table);
-    if (summary !== null) {
-        var tag = summary.toTag();
-        result.history = {retentionLimit: summary.retention(),
-            firstUnlock: {gameTime: tag.contains('first_game') ? this.longTag(tag.get('first_game')) : null,
-                dayTime: tag.contains('first_day') ? this.longTag(tag.get('first_day')) : null,
-                source: summary.firstSource() === null ? null : String(summary.firstSource().id())}};
-    }
-    if (mirror.isDisplaying(id) && String(mirror.status()) === 'READY') result.logs = this.logEntries(mirror.history());
-    return result;
-};
-Probe.journalMirror = function() {
-    return this.type('com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection').log();
+    // @java static JournalClientProbe#journal(ResourceLocation) -> String
+    return JSON.parse(String(this.journalBridge().journal(this.id(table))));
 };
 Probe.pressF2 = function() {
     var client = this.client(), window = client.getWindow().getWindow();

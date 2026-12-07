@@ -14,7 +14,7 @@ from loot_injection.observation_fixture import (
     install, put_instrument_tag, swap_parent_modifiers, table_file,
 )
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
-from probelib.cases import Case
+from probelib.cases import Case, catalog_generation
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, gradle, read_artifact, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
 from probelib.screenshots import capture_frame
@@ -294,9 +294,7 @@ def reload_fixture(case, pack, before):
     put_instrument_tag(pack, ['minecraft:seek_goat_horn'])
     swap_parent_modifiers(pack)
     case.commands('reload')
-    query = ('Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.'
-             'ArchaeologyJournalServerCatalog").currentGenerationId())')
-    wait_for(lambda: case.server.evaluate(query), lambda value: value > before, timeout=120)
+    wait_for(lambda: catalog_generation(case.server), lambda value: value > before, timeout=120)
     for side in ('server', 'client'):
         case.runtime.install(side)
     install_observers(case)

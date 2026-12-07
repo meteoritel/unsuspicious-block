@@ -88,10 +88,9 @@ Probe.observationHistograms = function (routes, seeds) {
 };
 
 Probe.observationActiveOrder = function (ids) {
-    var access = this.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
-    var manager = access.unsuspiciousblock$getLootModifierManager();
     var types = this.type('java.util.IdentityHashMap');
-    var idsToModifiers = manager.unsuspiciousblock$rules();
+    // @java static LootModifierProbe#active() -> Map
+    var idsToModifiers = this.lootModifierBridge().active();
     var modify = this.type('com.meteorite.tools.lootprobe.ObservedFilter');
     var selected = new types();
     for (var i = 0; i < ids.length; i++) {
@@ -101,8 +100,9 @@ Probe.observationActiveOrder = function (ids) {
         selected.put(instance, {id: id, operation: instance instanceof modify ? 'filter' : 'append'});
     }
     var order = [];
-    manager.getAllLootMods().forEach(function (modifier) {
-        var entry = selected.get(modifier);
+    // @java static LootModifierProbe#activeOrder() -> List
+    this.lootModifierBridge().activeOrder().forEach(function (id) {
+        var entry = selected.get(idsToModifiers.get(Probe.id(String(id))));
         if (entry !== null) order.push(entry);
     });
     return order;
@@ -110,11 +110,10 @@ Probe.observationActiveOrder = function (ids) {
 
 Probe.observationEquipTools = function () {
     var player = this.player();
-    var modItems = this.type('com.meteorite.unsuspiciousblock.core.item.ModItems');
     var vanillaItems = this.type('net.minecraft.world.item.Items');
     var ItemStack = this.type('net.minecraft.world.item.ItemStack');
     player.getInventory().setItem(0, new ItemStack(vanillaItems.BRUSH));
-    player.getInventory().setItem(1, new ItemStack(modItems.ARCHAEOLOGY_JOURNAL));
+    player.getInventory().setItem(1, this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.get(this.id('unsuspiciousblock:archaeology_journal')).getDefaultInstance());
     player.getInventory().selected = 0;
     player.inventoryMenu.broadcastChanges();
     return true;

@@ -31,21 +31,8 @@ Probe.archOpenBox = function(offhand) {
 };
 
 Probe.archConsumeBoxTotem = function() {
-    var player = this.player();
-    player.removeAllEffects();
-    player.setAbsorptionAmount(0);
-    player.setHealth(player.getMaxHealth());
-    player.invulnerableTime = 0;
-    player.hurt(player.serverLevel().damageSources().generic(), 1000);
-    var menu = player.containerMenu;
-    var click = this.type('net.minecraft.world.inventory.ClickType');
-    menu.clicked(1, 0, click.QUICK_MOVE, player);
-    var contents = this.type('com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxContents').read(this.archBox);
-    var replacement = this.archStack('unsuspiciousblock:specimen_box', 1);
-    player.getInventory().setItem(this.archBoxSlot, replacement);
-    return {alive: player.isAlive(), consumed: contents.get(0).isEmpty(),
-            moved: contents.get(1).isEmpty() && this.inventoryCount('minecraft:stone') === 1,
-            invalid: !menu.stillValid(player)};
+    // @java static ArchaeologyProbe#consumeBoxTotem(ServerPlayer,ItemStack,int) -> String
+    return JSON.parse(String(this.archaeologyBridge().consumeBoxTotem(this.player(), this.archBox, this.archBoxSlot)));
 };
 
 Probe.archOpenSmithing = function(full) {
@@ -68,124 +55,44 @@ Probe.archOpenSmithing = function(full) {
 };
 
 Probe.archTakeSmithing = function(mode) {
-    var player = this.player();
-    var menu = player.containerMenu;
-    var click = this.type('net.minecraft.world.inventory.ClickType');
-    menu.clicked(3, 0, click[mode], player);
-    var book = menu.getCarried();
-    var enchanted = this.type('net.minecraft.world.item.Items').ENCHANTED_BOOK;
-    var inventory = player.getInventory();
-    for (var index = 0; !book.is(enchanted) && index < inventory.getContainerSize(); index++) {
-        var item = inventory.getItem(index);
-        if (item.is(enchanted)) book = item;
-    }
-    var components = this.type('net.minecraft.core.component.DataComponents');
-    var stored = this.type('net.minecraft.world.item.enchantment.ItemEnchantments');
-    var roller = this.type('com.meteorite.unsuspiciousblock.core.enchantment.EnchantedBookRoller');
-    return {enchanted: book.is(enchanted) && !book.getOrDefault(components.STORED_ENCHANTMENTS, stored.EMPTY).isEmpty(),
-            emptyInputs: !menu.getSlot(0).hasItem() && !menu.getSlot(1).hasItem() && !menu.getSlot(2).hasItem(),
-            pending: roller.isPending(menu.getSlot(3).getItem())};
+    // @java static ArchaeologyProbe#takeSmithing(ServerPlayer,String) -> String
+    return JSON.parse(String(this.archaeologyBridge().takeSmithing(this.player(), mode)));
 };
 
 Probe.archBreakBone = function(enchanted) {
-    var player = this.player();
-    var level = player.serverLevel();
-    var tracker = this.type('com.meteorite.unsuspiciousblock.core.world.NaturalBoneBlockTracker');
-    var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
     this.command('setblock 0 100 1 minecraft:bone_block');
-    tracker.markNatural(level, pos);
-    var tool = this.archStack('minecraft:diamond_pickaxe', 1);
-    if (enchanted) {
-        var keys = this.type('net.minecraft.core.registries.Registries');
-        var enchant = this.type('net.minecraft.resources.ResourceKey').create(keys.ENCHANTMENT,
-            this.id('unsuspiciousblock:fossil_hunter'));
-        tool.enchant(level.registryAccess().registryOrThrow(keys.ENCHANTMENT).getHolderOrThrow(enchant), 1);
-        tool.setDamageValue(tool.getMaxDamage() - 1);
-        player.getRandom().setSeed(4096);
-    }
-    player.getInventory().setItem(0, tool);
-    player.getInventory().selected = 0;
-    var broken = player.gameMode.destroyBlock(pos);
-    var bone = this.type('net.minecraft.world.item.Items').BONE;
-    var entityClass = this.type('net.minecraft.world.entity.item.ItemEntity');
-    var bounds = new (this.type('net.minecraft.world.phys.AABB'))(-1, 99, 0, 2, 103, 3);
-    var drops = level.getEntitiesOfClass(entityClass, bounds).iterator();
-    var bonus = false;
-    while (drops.hasNext()) {
-        if (drops.next().getItem().is(bone)) bonus = true;
-    }
-    return {broken: broken && level.getBlockState(pos).isAir(), cleared: !tracker.isNatural(level, pos),
-            emptyTool: player.getMainHandItem().isEmpty(), bonus: bonus};
+    var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
+    // @java static ArchaeologyProbe#breakBone(ServerPlayer,BlockPos,boolean) -> String
+    return JSON.parse(String(this.archaeologyBridge().breakBone(this.player(), pos, enchanted)));
 };
 
 Probe.archPottery = function() {
     this.command('setblock 0 100 1 unsuspiciousblock:pottery_wheel');
-    var Pos = this.type('net.minecraft.core.BlockPos');
-    var wheel = this.player().serverLevel().getBlockEntity(new Pos(0, 100, 1));
-    var Wheel = this.type('com.meteorite.unsuspiciousblock.core.blockentity.PotteryWheelBlockEntity');
-    for (var slot = Wheel.TOP; slot <= Wheel.BOTTOM; slot++) {
-        wheel.setItem(slot, this.archStack('minecraft:angler_pottery_sherd', 1));
-    }
-    wheel.setItem(Wheel.CLAY, this.archStack('minecraft:clay_ball', 1));
-    var water = this.archStack('minecraft:potion', 1);
-    water.set(this.type('net.minecraft.core.component.DataComponents').POTION_CONTENTS,
-        new (this.type('net.minecraft.world.item.alchemy.PotionContents'))(
-            this.type('net.minecraft.world.item.alchemy.Potions').WATER));
-    wheel.setItem(Wheel.WATER, water);
-    var preview = Wheel.getPreviewResult(wheel);
-    this.archWheel = wheel;
-    return this.archItemId(preview);
+    var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
+    // @java static ArchaeologyProbe#preparePottery(ServerLevel,BlockPos) -> String
+    return String(this.archaeologyBridge().preparePottery(this.player().serverLevel(), pos));
 };
 
 Probe.archPotteryResult = function() {
-    var Wheel = this.type('com.meteorite.unsuspiciousblock.core.blockentity.PotteryWheelBlockEntity');
-    return {output: this.archItemId(this.archWheel.getItem(Wheel.OUTPUT)),
-            water: this.archItemId(this.archWheel.getItem(Wheel.WATER)),
-            clayEmpty: this.archWheel.getItem(Wheel.CLAY).isEmpty()};
+    var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
+    // @java static ArchaeologyProbe#potteryResult(ServerLevel,BlockPos) -> String
+    return JSON.parse(String(this.archaeologyBridge().potteryResult(this.player().serverLevel(), pos)));
 };
 
 Probe.archPrepareMerchant = function() {
-    var level = this.player().serverLevel();
-    var merchant = this.type('com.meteorite.unsuspiciousblock.core.entity.ModEntities').MERCHANT_CAT.get().create(level);
-    merchant.moveTo(0.5, 101, 0.5, 0, 0);
-    merchant.activateDuty(12);
-    var saved = this.type('com.meteorite.unsuspiciousblock.core.cat.merchant.MerchantCatSpawnData').get(level);
-    var spawned = level.addFreshEntity(merchant);
-    if (spawned) saved.recordSuccess(merchant);
-    this.archMerchant = merchant;
-    merchant.setRemoved(this.type('net.minecraft.world.entity.Entity$RemovalReason').UNLOADED_TO_CHUNK);
-    return {spawned: spawned, unloaded: level.getEntity(merchant.getUUID()) === null,
-            occupied: saved.hasActiveMerchant(level)};
+    // @java static CatProbe#prepareMerchant(ServerLevel) -> String
+    return JSON.parse(String(this.catBridge().prepareMerchant(this.player().serverLevel())));
 };
 
 Probe.archMerchantOccupied = function() {
-    var level = this.player().serverLevel();
-    return this.type('com.meteorite.unsuspiciousblock.core.cat.merchant.MerchantCatSpawnData').get(level).hasActiveMerchant(level);
+    // @java static CatProbe#merchantOccupied(ServerLevel) -> boolean
+    return this.catBridge().merchantOccupied(this.player().serverLevel());
 };
 
 Probe.archCatalogTable = function(path) {
     var id = this.id(path);
-    var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var definition = catalog.displayTable(id) || catalog.staticTable(id);
-    var Exact = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
-    var staticItems = {};
-    var items = definition.items().iterator();
-    while (items.hasNext()) {
-        var item = items.next();
-        var route = item.acquisitionPaths().getFirst();
-        var gating = route.allConditions().stream().map(function(condition) {
-            return String(condition.kind().name());
-        }).toList();
-        var prob = item.probability();
-        staticItems[String(item.id())] = {
-            blockedByWeight: route.luckImpossible(),
-            gating: String(gating),
-            probabilityKind: String(prob).split('[')[0],
-            lower: Number(prob.lowerBound()),
-            upper: Number(prob.upperBound()),
-            exact: prob instanceof Exact
-        };
-    }
+    // @java static LootCatalogProbe#architectureTable(ResourceLocation) -> String
+    var captured = JSON.parse(String(this.lootCatalogBridge().architectureTable(id)));
     var server = this.server();
     var keys = this.type('net.minecraft.core.registries.Registries');
     var key = this.type('net.minecraft.resources.ResourceKey').create(keys.LOOT_TABLE, id);
@@ -199,8 +106,8 @@ Probe.archCatalogTable = function(path) {
         var drops = loot.getRandomItems(params).iterator();
         while (drops.hasNext()) generated[this.archItemId(drops.next())] = true;
     }
-    return {staticItems: staticItems, drops: Object.keys(generated).sort(),
-            child: definition.childTables().contains(this.id('usb_probe:archaeology/architecture_leaf'))};
+    captured.drops = Object.keys(generated).sort();
+    return captured;
 };
 
 Probe.graphProjection = function(path) {
@@ -249,52 +156,29 @@ Probe.graphFacts = function(result) {
 };
 
 Probe.archProjectGraph = function(path) {
-    var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var id = this.id(path);
-    var table = catalog.displayTable(id) || catalog.staticTable(id);
-    if (table === null) throw new Error('真实服务端目录缺少已追踪表: ' + path);
-    return this.graphFacts(table);
+    // @java static LootCatalogProbe#publishedGraph(ResourceLocation) -> String
+    return JSON.parse(String(this.lootCatalogBridge().publishedGraph(this.id(path))));
 };
 
 Probe.archTradeOffers = function() {
-    var offers = this.type('com.meteorite.unsuspiciousblock.core.cat.merchant.MerchantCatTradeManager')
-        .createOffers(this.server().overworld(), this.type('net.minecraft.util.RandomSource').create(1234), 100);
-    var candidates = [];
-    var iterator = offers.iterator();
-    while (iterator.hasNext()) candidates.push(this.archItemId(iterator.next().getResult()));
-    return candidates.sort();
+    // @java static CatProbe#tradeOffers(ServerLevel) -> String
+    return JSON.parse(String(this.catBridge().tradeOffers(this.server().overworld())));
 };
 
 Probe.archLedgerDeadline = function() {
-    var level = this.player().serverLevel();
-    var Ledger = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger');
-    var source = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger$Source');
-    var uuid = this.type('java.util.UUID').randomUUID();
-    var pos = new (this.type('net.minecraft.core.BlockPos'))(100, 100, 100);
-    var ledger = Ledger.of(level);
-    var variant = this.type('com.meteorite.unsuspiciousblock.core.pan.variant.ShimmerVariants').WATER_ID;
-    this.archLedgerUuid = uuid;
-    this.archLedgerBaseline = Number(ledger.countNatural(variant));
-    ledger.register(uuid, pos, source.NATURAL, variant, level.getGameTime() + 4);
-    return Number(ledger.countNatural(variant)) === this.archLedgerBaseline + 1;
+    // @java static PanningProbe#ledgerDeadline(ServerLevel) -> String
+    this.archLedger = JSON.parse(String(this.panningBridge().ledgerDeadline(this.player().serverLevel())));
+    return this.archLedger.registered;
 };
 
 Probe.archLedgerExpired = function() {
-    var ledger = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger').of(this.player().serverLevel());
-    var variant = this.type('com.meteorite.unsuspiciousblock.core.pan.variant.ShimmerVariants').WATER_ID;
-    return ledger.isExpired(this.archLedgerUuid) && Number(ledger.countNatural(variant)) === this.archLedgerBaseline;
+    // @java static PanningProbe#ledgerExpired(ServerLevel,String,int) -> boolean
+    return this.panningBridge().ledgerExpired(this.player().serverLevel(), this.archLedger.id, this.archLedger.baseline);
 };
 
 Probe.archCatalogState = function() {
-    var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var resource = this.id('usb_probe:archaeology/architecture_ordered');
-    var snapshot = catalog.readSnapshot();
-    var table = catalog.displayTable(resource);
-    var cached = table !== null && String(table.evaluationStatus()) === 'COMPLETE';
-    var worker = this.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
-    return {generation: Number(snapshot.identity().generation()), hash: String(snapshot.identity().hash()),
-            canExecute: catalog.canExecute(this.server()), failed: catalog.hasRebuildFailed(), cached: cached,
-            busy: worker.get().isBusy()};
+    // @java static LootCatalogProbe#architectureState(MinecraftServer,ResourceLocation) -> String
+    return JSON.parse(String(this.lootCatalogBridge().architectureState(this.server(), this.id('usb_probe:archaeology/architecture_ordered'))));
 };
 
 Probe.archWriteLegacyState = function(folder) {
@@ -329,16 +213,8 @@ Probe.archWriteLegacyState = function(folder) {
 };
 
 Probe.archReadLegacyState = function() {
-    var level = this.server().overworld();
-    var UUID = this.type('java.util.UUID');
-    var Compound = this.type('net.minecraft.nbt.CompoundTag');
-    var merchant = this.type('com.meteorite.unsuspiciousblock.core.cat.merchant.MerchantCatSpawnData').get(level);
-    var shimmer = this.type('com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger').of(level);
-    var occupied = merchant.hasActiveMerchant(level);
-    var data = merchant.save(new Compound(), level.registryAccess());
-    return {occupied: occupied, merchantDeadline: Number(data.getLong('active_until')),
-            shimmerDeadline: Number(shimmer.expirationOf(UUID.fromString('bd148693-e0b8-4c3f-a1c7-b97cb7ad67aa'), -1)),
-            time: Number(level.getGameTime())};
+    // @java static CatProbe#legacyState(ServerLevel,String) -> String
+    return JSON.parse(String(this.catBridge().legacyState(this.server().overworld(), 'bd148693-e0b8-4c3f-a1c7-b97cb7ad67aa')));
 };
 
 'core architecture installed';

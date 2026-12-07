@@ -21,6 +21,7 @@ from .workspace import resolve_session_directory
 
 WITH_CLIENT = ('server', 'client')
 RECIPE_CARD_DIR = Path('tools/probes/recipe_cards')
+BRIDGE_DIR = Path('tools/probes/bridge')
 PORT_DEFAULTS = {'serverMcpPort': 25585, 'clientMcpPort': 25586, 'gamePort': 25575}
 
 
@@ -93,27 +94,6 @@ def read_artifact(path: Path) -> dict:
     return host
 
 
-def read_recipe_card_artifact(path: Path, host: dict) -> dict:
-    """读取并校验工具专属产物，防止探针加载错误版本的客户端 Mod。"""
-    try:
-        artifact = json.loads(path.read_text(encoding='utf-8'))
-    except FileNotFoundError as error:
-        raise ProbeError(f'配方卡片工具产物清单不存在：{path}') from error
-    if not isinstance(artifact, dict) or any(not isinstance(artifact.get(key), str) or not artifact[key]
-                                            for key in ('jar', 'minecraft', 'neoforge', 'jei')):
-        raise ProbeError('配方卡片产物 manifest 需要 jar、minecraft、neoforge、jei 字符串')
-    expected_jei = None
-    for line in (Path(__file__).resolve().parents[3] / 'gradle.properties').read_text(encoding='utf-8').splitlines():
-        if line.startswith('jei_version='):
-            expected_jei = line.split('=', 1)[1].strip()
-            break
-    if (artifact['minecraft'], artifact['neoforge']) != (host['minecraft'], host['neoforge']) \
-            or (expected_jei is not None and artifact['jei'] != expected_jei):
-        raise ProbeError('配方卡片工具与宿主 Minecraft、NeoForge 或 JEI 版本不一致')
-    jar = validate_mod_jar(Path(artifact['jar']), 'usb_recipe_cards')
-    return dict(artifact, jar=str(jar), sha256=digest(jar))
-
-
 def gradle(root: Path, arguments: list[str], log: Path):
     wrapper = root / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
     command = [str(wrapper), '--no-daemon', '--console=plain', *arguments]
@@ -157,9 +137,8 @@ class Runtime:
         self.compatibility_jar = compatibility_jar
         self.loot_profile = loot_profile
         self.neoforge_version = neoforge_version
-        self.recipe_card_artifact = None
 
-    def prepare(self, artifact: Path, recipe_card_artifact: Path | None = None, *,
+    def prepare(self, artifact: Path, *,
                 installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (),
                 offline: bool = False, world: Path | None = None):
         if self.needs.script_sides:
@@ -172,16 +151,6 @@ class Runtime:
                       for name in archive.namelist() if name.endswith('.jar')}
             if not any('meteos-ui-kit' in name for name in nested):
                 raise ProbeError('宿主发布 JAR 未内嵌 kit')
-        if self.recipe_cards is not None:
-            tool_runtime = self.root / RECIPE_CARD_DIR / 'runtime'
-            tool_manifest = recipe_card_artifact or tool_runtime / 'build/artifact.json'
-            if recipe_card_artifact is not None and not tool_manifest.exists():
-                raise ProbeError(f'指定的配方卡片工具产物清单不存在：{tool_manifest}')
-            if recipe_card_artifact is None:
-                gradle(self.root, ['-p', str(tool_runtime), 'writeToolArtifact'],
-                      self.directory / 'recipe-cards-build.log')
-            self.recipe_card_artifact = read_recipe_card_artifact(tool_manifest, host)
-
         launch_dir = self.directory / 'launch'
         launch_version = self.neoforge_version or host['neoforge']
         developer_sides = tuple(side for side in self.needs.sides
@@ -204,16 +173,24 @@ class Runtime:
             write_json(launch_dir / 'launch.json', self.launch)
         if (host['minecraft'], launch_version) != (self.launch['minecraft'], self.launch['neoforge']):
             raise ProbeError('当前探针启动材料的 Minecraft 或 NeoForge 版本不符')
-        if self.recipe_cards is not None and self.launch.get('jei') != self.recipe_card_artifact['jei']:
-            raise ProbeError('探针启动面未包含与工具匹配的 JEI runtime')
         # 独立工程无需宿主输出；意外接入源码时提前拒绝。
         for path in launch_dir.glob('*Classpath.txt'):
             text = path.read_text(encoding='utf-8').replace('\\\\', '/').replace('\\', '/')
             if '/classes/java/main' in text or '/resources/main' in text or 'unsuspiciousBlock-1.21.1-multi/neoforge/build' in text:
                 raise ProbeError(f'运行面混入宿主源码: {path}')
         scripts = []
+        bridge = None
+        host_digest = digest(host_jar)
         if self.needs.script_sides:
             scripts = [Path(self.config['autojsJar']), Path(self.config['rhinoJar'])]
+            bridge_build = self.directory / 'bridge'
+            arguments = ['-p', str(self.root / BRIDGE_DIR), f'-Pprobe_neoforge_version={launch_version}',
+                         f'-Pprobe_host_jar={host_jar}', f'-Pprobe_build_dir={bridge_build}', 'jar']
+            if offline:
+                arguments.append('--offline')
+            gradle(self.root, arguments, self.directory / 'bridge-build.log')
+            bridge_jar = validate_mod_jar(bridge_build / 'libs/usb-probe-bridge.jar', 'usb_probe_bridge')
+            bridge = dict(path=str(bridge_jar), sha256=digest(bridge_jar), hostSha256=host_digest)
         jars = [host_jar, *scripts]
         resolved_extras = list(extra_mods)
         if self.needs.loot_fixture:
@@ -225,21 +202,24 @@ class Runtime:
             resolved_extras.append(fixture_dir / 'build/libs/loot-injection-fixture.jar')
         extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]
         filenames = [jar.name for jar in jars] + [Path(entry['path']).name for entry in extras]
+        if bridge is not None:
+            filenames.append(Path(bridge['path']).name)
         if len(set(filenames)) != len(filenames):
             raise ProbeError('宿主、脚本依赖和附加模组的文件名须互异')
         self.manifest = dict(artifactMode='jar', host=host, nested=nested,
-                             dependencies=[dict(path=str(jar), sha256=digest(jar)) for jar in jars],
+                             dependencies=[dict(path=str(host_jar), sha256=host_digest),
+                                           *(dict(path=str(jar), sha256=digest(jar)) for jar in scripts)],
                              launch=self.launch, processes=self.history, needs=self.needs.describe(), fixtures={},
                              extraMods=extras)
+        if bridge is not None:
+            self.manifest['probeBridge'] = bridge
         if self.compatibility_jar is not None:
             self.manifest['compatibilityDependencies'] = [
                 dict(path=str(self.compatibility_jar), sha256=digest(self.compatibility_jar))]
-        if self.recipe_card_artifact is not None:
-            self.manifest['recipeCardTool'] = self.recipe_card_artifact
-            jei = Path(self.launch['jeiJar'])
+        if self.recipe_cards is not None:
+            jei = validate_mod_jar(Path(self.launch['jeiJar']), 'jei')
             self.manifest['clientDependencies'] = [
-                dict(path=self.recipe_card_artifact['jar'], sha256=self.recipe_card_artifact['sha256']),
-                dict(path=str(jei), sha256=digest(jei)),
+                dict(path=str(jei), sha256=digest(jei), version=self.launch['jei']),
             ]
         write_json(self.directory / 'manifest.json', self.manifest)
         for side in self.needs.sides:
@@ -247,6 +227,8 @@ class Runtime:
             (game / 'mods').mkdir(parents=True)
             scripted = side in self.needs.script_sides
             side_jars = self.manifest['dependencies'] if scripted else self.manifest['dependencies'][:1]
+            if scripted:
+                side_jars = [*side_jars, bridge]
             side_jars = side_jars + extras + self.manifest.get('compatibilityDependencies', [])
             if side == 'client':
                 side_jars = side_jars + self.manifest.get('clientDependencies', [])

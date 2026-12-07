@@ -12,6 +12,14 @@ from .screenshots import capture_f2, capture_frame
 from .verdicts import Verdict, wait_for
 
 
+def catalog_generation(control):
+    """读取服务端目录代次，供 reload 重建 AutoJS 作用域期间轮询。"""
+    # @java static LootCatalogProbe#generation() -> String
+    return int(control.evaluate(
+        'String(Java.loadClass("com.meteorite.tools.probe.server.LootCatalogProbe").generation())'
+    ))
+
+
 class Case:
     def __init__(self, runtime, record, required=()):
         self.runtime, self.record = runtime, record
@@ -428,10 +436,9 @@ def core_architecture_catalog(case):
     from .journal_cases import ensure_discovered_table
 
     _write_architecture_fixtures(case)
-    expr = 'Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog").currentGenerationId())'
-    before = case.server.evaluate(expr)
+    before = catalog_generation(case.server)
     case.action('server', 'Probe.command("reload")')
-    case.expect('数据包实际发布新目录', lambda: case.server.evaluate(expr), lambda value: value > before,
+    case.expect('数据包实际发布新目录', lambda: catalog_generation(case.server), lambda value: value > before,
                 expected={'generationGreaterThan': before}, timeout=90)
     case.runtime.install('server')
     case.server.install((case.runtime.root / 'tools/probes/scripts/core_architecture.js').read_text(encoding='utf-8'))
@@ -468,10 +475,10 @@ def core_architecture_catalog(case):
     different = case.server.evaluate('Probe.archProjectGraph("usb_probe:architecture_graph/different_root")')
     case.equal('继承条件或函数不同的路径各自保留', different['paths'], 2)
 
-    _verify_catalog_rebuild_failure(case, expr)
-    before = case.server.evaluate(expr)
+    _verify_catalog_rebuild_failure(case)
+    before = catalog_generation(case.server)
     case.action('server', 'Probe.command("usb journal catalog rebuild")')
-    case.expect('强制重建发布新目录', lambda: case.server.evaluate(expr), lambda value: value > before,
+    case.expect('强制重建发布新目录', lambda: catalog_generation(case.server), lambda value: value > before,
                 expected={'generationGreaterThan': before})
 
 def merchant_trade_pool(case):
@@ -484,7 +491,7 @@ def merchant_trade_pool(case):
                actions=(case.last_action,), observation=sorted(offers))
 
 
-def _verify_catalog_rebuild_failure(case, generation_expression):
+def _verify_catalog_rebuild_failure(case):
     query = 'Probe.archCatalogState()'
     healthy = case.expect('基准测量已缓存', lambda: case.server.evaluate(query),
                           lambda state: state['cached'] and not state['busy'],
@@ -492,7 +499,8 @@ def _verify_catalog_rebuild_failure(case, generation_expression):
     failure = case.runtime.directory / 'server/world/datapacks/usb_probe/data/usb_probe/journal_categories/too_long.json'
     # 分类仍能读入，但目录 wire codec 会拒绝超过 writeUtf 长度的文本。
     write_json(failure, {'fallback': 'x' * 32768})
-    failed = 'Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog").hasRebuildFailed()'
+    # @java static LootCatalogProbe#rebuildFailed() -> boolean
+    failed = 'Java.loadClass("com.meteorite.tools.probe.server.LootCatalogProbe").rebuildFailed()'
     try:
         case.action('server', 'Probe.command("reload")')
         case.expect('候选目录构建确实失败', lambda: case.server.evaluate(failed), bool, expected=True)
@@ -505,7 +513,7 @@ def _verify_catalog_rebuild_failure(case, generation_expression):
     finally:
         failure.unlink()
     case.action('server', 'Probe.command("reload")')
-    case.expect('移除坏资源后恢复目录', lambda: case.server.evaluate(generation_expression),
+    case.expect('移除坏资源后恢复目录', lambda: catalog_generation(case.server),
                 lambda value: value > healthy['generation'], expected={'generationGreaterThan': healthy['generation']})
     for side in ('server', 'client'):
         case.runtime.install(side)

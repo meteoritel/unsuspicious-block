@@ -64,7 +64,7 @@ flowchart TD
     Control --> Assert["核心逻辑、真实 tick 与服务器断言"]
     Control --> Client["真实客户端进入世界与正常输入"]
     Client --> PNG["UI Kit 帧末 PNG 或原版 F2"]
-    Client -. "可选 recipe-card-export" .-> Cards["JEI bridge 帧末导出 PNG"]
+    Client -. "可选 recipe-card-export" .-> Cards["探针桥接接入 JEI，帧末导出 PNG"]
     Assert --> Record["probe-run.json 与 manifest.json"]
     Logs --> Record
     PNG --> Record

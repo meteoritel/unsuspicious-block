@@ -44,18 +44,17 @@ Probe.lootInjectionChestSeeds = function (tableId, seeds) {
 };
 
 Probe.lootInjectionUnlock = function (tableIds, player) {
-    var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var holder = Probe.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder');
     if (player === undefined) player = lootProbePlayer();
-    var state = holder.getState(player);
+    var catalog = Probe.lootCatalogBridge();
     var level = Probe.server().overworld();
     var pos = new (Probe.type('net.minecraft.core.BlockPos'))(0, 100, 0);
     level.setChunkForced(pos.getX() >> 4, pos.getZ() >> 4, true);
     var tables = new (Probe.type('java.util.ArrayList'))();
     var seeds = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    // @java static LootCatalogProbe#unlocked(ServerPlayer,ResourceLocation) -> boolean
     tableIds.forEach(function (tableId) {
         var id = Probe.id(tableId);
-        if (!state.isTableUnlocked(id)) {
+        if (!catalog.unlocked(player, id)) {
             var seed = lootBestChestSeeds(tableId, player, [0.5, 100.5, 0.5], seeds, false)[0];
             lootRunCommand('setblock 0 100 0 minecraft:air');
             lootRunCommand('setblock 0 100 0 minecraft:chest{LootTable:"' + tableId + '",LootTableSeed:' + seed + 'L}');
@@ -66,144 +65,23 @@ Probe.lootInjectionUnlock = function (tableIds, player) {
             }
             lootRunCommand('setblock 0 100 0 minecraft:air');
         }
-        if (state.isTableUnlocked(id)) tables.add(id);
+        if (catalog.unlocked(player, id)) tables.add(id);
     });
+    // @java static LootCatalogProbe#demandBaseline(ServerPlayer,List) -> void
     catalog.demandBaseline(player, tables);
 };
 
-Probe.lootInjectionContext = function (player, id) {
-    var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    // @java static ArchaeologyJournalServerCatalog#invocations(ServerPlayer,ResourceLocation) -> Entries
-    var entries = catalog.invocations(player, id);
-    if (entries === null) return null;
-    var ref = entries.defaultRef();
-    return ref === null ? null : catalog.simulationContext(player, ref);
-};
-
 Probe.lootInjectionScenario = function (tableId, luck, request) {
-    var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var paramsType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams');
-    var id = Probe.id(tableId), player = lootProbePlayer();
-    var context = Probe.lootInjectionContext(player, id);
-    if (context === null) throw new Error('目录未签发默认调用 ' + id);
-    var ref = context.ref();
-    var baseline = context.constraints().baselineInput();
-    var params = new paramsType(luck, baseline.params().toolId(), baseline.params().toolEnchantments());
-    var conditions = baseline.enabledConditions(), disabledMods = baseline.disabledMods();
-    var environment = baseline.environment();
-    if (request) {
-        var ticketType = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker$SimulationTicket');
-        var ticket = new ticketType(1, ref);
-        return String(catalog.requestSimulation(player, ref, conditions, disabledMods, params, environment, ticket).outcome());
-    }
-    var status = catalog.cachedStatus(player, ref, conditions, disabledMods, params, environment, true);
-    if (status.selected() === null) return null;
-    var apple = status.selected().table().items().stream().filter(function (item) {
-        return String(item.id()) === 'minecraft:apple';
-    }).findFirst().orElseThrow();
-    return {luck: luck, apple: Number(apple.probability().lowerBound())};
+    var bridge = this.lootCatalogBridge(), player = lootProbePlayer(), id = this.id(tableId);
+    // @java static LootCatalogProbe#requestLuck(ServerPlayer,ResourceLocation,float) -> String
+    // @java static LootCatalogProbe#inspectLuck(ServerPlayer,ResourceLocation,float) -> String
+    return request ? String(bridge.requestLuck(player, id, luck))
+        : JSON.parse(String(bridge.inspectLuck(player, id, luck)));
 };
 
 Probe.lootInjection = function (tableId) {
-    var catalog = Probe.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var worker = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker');
-    var id = Probe.id(tableId), table = catalog.displayTable(id);
-    var context = table === null ? null : Probe.lootInjectionContext(lootProbePlayer(), id);
-    var result = {busy: worker.get().isBusy(), generation: Number(catalog.currentGenerationId()), rules: [], calls: [],
-                  status: table === null ? null : String(table.evaluationStatus()), items: {}, children: {},
-                  evidence: {}, childEvidence: {}, groups: {}, groupEvidence: {}, signatures: {}};
-    function describe(probability) {
-        return [Number(probability.lowerBound()), Number(probability.upperBound())];
-    }
-    if (table !== null) {
-        var Exact = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Exact');
-        var Interval = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Interval');
-        var Sampled = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Sampled');
-        var Unknown = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Unknown');
-        var Baseline = Probe.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability$Baseline');
-        var evidence = function (probability) {
-            if (probability instanceof Sampled)
-                return {kind: 'Sampled', hits: Number(probability.hits()), draws: Number(probability.draws())};
-            if (probability instanceof Exact) return {kind: 'Exact'};
-            if (probability instanceof Interval) return {kind: 'Interval', reason: String(probability.reason())};
-            if (probability instanceof Baseline) {
-                var excluded = [];
-                probability.excludedRules().forEach(function (id) { excluded.push(String(id)); });
-                return {kind: 'Baseline', lower: Number(probability.lower()), upper: Number(probability.upper()),
-                    reason: String(probability.reason()), excludedRules: excluded.sort()};
-            }
-            if (probability instanceof Unknown) return {kind: 'Unknown', reason: String(probability.reason())};
-            return {kind: 'NeedsCondition'};
-        };
-        result.notices = [];
-        result.possibleUnlisted = Boolean(table.possibleUnlisted());
-        result.excludedEntries = Boolean(table.excludedEntries());
-        table.modifierNotices().notices().forEach(function (notice) {
-            result.notices.push({id: String(notice.id()), impact: String(notice.impact()),
-                worldDependent: Boolean(notice.worldDependent()), diagnostic: String(notice.diagnostic()),
-                conditions: Number(notice.conditions().size())});
-        });
-        result.completionItems = [];
-        catalog.completionItems(id).forEach(function (entry) { result.completionItems.push(String(entry.id())); });
-        result.completionItems.sort();
-        result.options = [];
-        if (context !== null) context.constraints().conditions().forEach(function (option) {
-            result.options.push({id: String(option.id()), type: String(option.condition().conditionType())});
-        });
-        table.items().forEach(function (entry) {
-            var item = String(entry.id()), probability = entry.probability();
-            result.items[item] = describe(probability);
-            result.evidence[item] = evidence(probability);
-            if (!result.signatures[item]) result.signatures[item] = [];
-            result.signatures[item].push(String(entry.signature().toStoredKey()));
-        });
-        table.childTableProbabilities().forEach(function (entry) {
-            var child = String(entry.tableId()), probability = entry.probability();
-            result.children[child] = describe(probability);
-            result.childEvidence[child] = evidence(probability);
-        });
-        table.sourceGroups().forEach(function (source, probability) {
-            result.groups[String(source)] = describe(probability);
-            result.groupEvidence[String(source)] = evidence(probability);
-        });
-    }
-    var server = Probe.server();
-    catalog.effectiveTables(server).shape(id).calls().forEach(function (call) {
-        result.calls.push({source: String(call.source()), target: String(call.target()),
-                           position: String(call.position()), kind: String(call.kind())});
-    });
-    catalog.effectiveRules(server).edges(Probe.type('java.util.Set').of(id)).forEach(function (edge) {
-        var call = edge.call();
-        result.calls.push({source: String(call.source()), target: String(call.target()),
-                           position: String(call.position()), kind: String(call.kind())});
-    });
-    catalog.effectiveModifiers(server, id).forEach(function (rule) {
-        var paths = [];
-        rule.paths().forEach(function (path) {
-            if (path.chance() === 0 || path.tables().stream().anyMatch(function (test) { return !test.passes(id); })) return;
-            var tests = [];
-            path.tests().forEach(function (test) {
-                tests.push({item: test.item() === null ? null : String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(test.item())),
-                            present: Boolean(test.present())});
-            });
-            var parameters = [];
-            path.parameters().forEach(function (test) {
-                parameters.push({id: String(test.parameter().getName()), present: Boolean(test.matches()),
-                                 type: test.type() === null ? null : String(test.type().getName())});
-            });
-            var draws = [];
-            path.draws().forEach(function (draw) {
-                draws.push({table: String(draw.table()), kind: String(draw.kind())});
-            });
-            paths.push({tests: tests, parameters: parameters, operation: String(path.operation()), chance: Number(path.chance()),
-                        child: draws.length === 1 ? draws[0].table : null, draws: draws,
-                        removedItem: path.removedItem() === null ? null : String(Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(path.removedItem()))});
-        });
-        var first = paths[0];
-        result.rules.push({id: String(rule.id()), operation: first.operation, child: first.child, paths: paths});
-    });
-    result.itemIds = Object.keys(result.items).sort();
-    return result;
+    // @java static LootCatalogProbe#inspectLoot(ServerPlayer,ResourceLocation) -> String
+    return JSON.parse(String(this.lootCatalogBridge().inspectLoot(lootProbePlayer(), this.id(tableId))));
 };
 
 Probe.lootInjectionDrawReady = function () {
@@ -224,11 +102,11 @@ Probe.lootInjectionDrops = function () {
 };
 
 Probe.lootModifierAudit = function (types) {
-    var access = Probe.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
     var launcher = Probe.type('cpw.mods.modlauncher.Launcher').INSTANCE;
     var key = Probe.type('cpw.mods.modlauncher.api.IEnvironment$Keys').AUDITTRAIL.get();
     var audit = launcher.environment().getProperty(key).get();
-    var active = access.unsuspiciousblock$getLootModifierManager().unsuspiciousblock$rules();
+    // @java static LootModifierProbe#active() -> Map
+    var active = Probe.lootModifierBridge().active();
     var result = [];
     active.forEach(function (id, modifier) {
         var name = types[String(id)];
@@ -250,8 +128,8 @@ Probe.lootModifierAudit = function (types) {
 };
 
 function activeLootModifier(modifierId) {
-    var access = Probe.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
-    return access.unsuspiciousblock$getLootModifierManager().unsuspiciousblock$rules().get(Probe.id(modifierId));
+    // @java static LootModifierProbe#active() -> Map
+    return Probe.lootModifierBridge().active().get(Probe.id(modifierId));
 }
 
 Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
@@ -267,17 +145,8 @@ Probe.lootInjectionSetFixtureWeight = function (modifierId, weight) {
 };
 
 Probe.lootInjectionActiveOrder = function () {
-    var access = Probe.type('com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess');
-    var manager = access.unsuspiciousblock$getLootModifierManager();
-    var ids = new (Probe.type('java.util.IdentityHashMap'))();
-    manager.unsuspiciousblock$rules().forEach(function (id, modifier) { ids.put(modifier, String(id)); });
-    var ordered = [];
-    manager.getAllLootMods().forEach(function (modifier) {
-        var id = ids.get(modifier);
-        if (id === null) throw new Error('活跃 GLM 缺少资源 ID');
-        ordered.push(String(id));
-    });
-    return ordered;
+    // @java static LootModifierProbe#activeOrder() -> List
+    return this.lootModifierBridge().activeOrder().toArray().map(String);
 };
 
 Probe.lootInjectionTicks = function () {

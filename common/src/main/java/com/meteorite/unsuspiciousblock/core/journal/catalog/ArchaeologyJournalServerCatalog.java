@@ -1,13 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
-import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite.Kind;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.JournalCompletionRewardChecker;
@@ -15,15 +10,22 @@ import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManag
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.*;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootDebugMode;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite.Kind;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
-import com.google.gson.JsonElement;
-import com.mojang.serialization.DynamicOps;
-import com.mojang.serialization.JsonOps;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.*;
@@ -37,18 +39,20 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCat
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload.Entry;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload.Reason;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import com.mojang.serialization.DynamicOps;
+import com.mojang.serialization.JsonOps;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import org.jetbrains.annotations.Contract;
@@ -212,25 +216,20 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     /**
-     * 返回当代已经捕获的修改器，保留当前根表的实际执行顺序。
+     * 在服务端主线程读取当前生效资源，支持尚未收录到目录的表。
+     * 原版调用边在前，修改器及其调用边保留根表执行顺序。
      */
-    public static List<LootModifierRule> effectiveModifiers(MinecraftServer server, ResourceLocation table) {
-        return resources(server).rules().forTable(table);
+    public static EffectiveLootEvidence inspectEffectiveLoot(MinecraftServer server, ResourceLocation table) {
+        var resources = resources(server);
+        var calls = new ArrayList<>(resources.sources().shape(table).calls());
+        for (var edge : resources.rules().edgesFor(table)) {
+            calls.add(edge.call());
+        }
+        return new EffectiveLootEvidence(List.copyOf(calls), resources.rules().forTable(table));
     }
 
-    /**
-     * 读取当前运行时资源的生效表快照。
-     */
-    public static LootTableSourceSnapshot effectiveTables(MinecraftServer server) {
-        return resources(server).sources();
-    }
-
-    /**
-     * 读取当前运行时资源的注入规则与条件配置。
-     */
-    public static LootRuleSet effectiveRules(MinecraftServer server) {
-        return resources(server).rules();
-    }
+    /** 同一份生效资源中的表调用边和适用修改器。 */
+    public record EffectiveLootEvidence(List<LootCallSite> calls, List<LootModifierRule> modifiers) {}
 
     static final class ResourceAnalysis {
         private final ReloadableServerRegistries.Holder registries;
@@ -257,15 +256,37 @@ public final class ArchaeologyJournalServerCatalog {
             this.conditionDescriptions = conditionDescriptions;
         }
 
-        ReloadableServerRegistries.Holder registries() { return registries; }
-        LootTableSourceSnapshot sources() { return sources; }
-        LootRuleSet rules() { return rules; }
-        LootRuleCapture captures() { return captures; }
-        LootTableCompiler compiler() { return compiler; }
-        JournalCategoryLoader.CategorySet categories() { return categories; }
-        LootConditionDescriptions conditionDescriptions() { return conditionDescriptions; }
+        ReloadableServerRegistries.Holder registries() {
+            return registries;
+        }
 
-        /** 入口事实延迟到存在追踪表时才扫描世界生成 processor_list，避免空目录期全量解析 JSON。 */
+        LootTableSourceSnapshot sources() {
+            return sources;
+        }
+
+        LootRuleSet rules() {
+            return rules;
+        }
+
+        LootRuleCapture captures() {
+            return captures;
+        }
+
+        LootTableCompiler compiler() {
+            return compiler;
+        }
+
+        JournalCategoryLoader.CategorySet categories() {
+            return categories;
+        }
+
+        LootConditionDescriptions conditionDescriptions() {
+            return conditionDescriptions;
+        }
+
+        /**
+         * 入口事实延迟到存在追踪表时才扫描世界生成 processor_list，避免空目录期全量解析 JSON。
+         */
         Map<ResourceLocation, LootEntryFacts.Entry> entries() {
             if (entries == null) {
                 entries = LootEntryFacts.capture(resourceManager, sources.tableIds());
@@ -387,9 +408,9 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     static SimulationConstraintCatalog buildConstraintCatalog(ResourceAnalysis resources, LootTableAnalysisSession session,
-            TableDefinition table, List<ChildEntrance> entrances, Set<ResourceLocation> retainedChildren,
-            ServerLevel level, ResourceLocation defaultToolId,
-            LootHost host, @Nullable LootTableContextPrior prior, boolean full) {
+                                                              TableDefinition table, List<ChildEntrance> entrances, Set<ResourceLocation> retainedChildren,
+                                                              ServerLevel level, ResourceLocation defaultToolId,
+                                                              LootHost host, @Nullable LootTableContextPrior prior, boolean full) {
         ResourceLocation tableId = table.id();
         SimulationScenarioPlanner.ConditionPlan plan = SimulationScenarioPlanner.planConditions(table, entrances, retainedChildren,
                 full ? resources.rules() : null, host);
@@ -475,7 +496,9 @@ public final class ArchaeologyJournalServerCatalog {
         return (generation == null ? CatalogGeneration.empty(generationCounter) : generation).readSnapshot();
     }
 
-    /** 获取当前玩家可读取的抽取入口。 */
+    /**
+     * 获取当前玩家可读取的抽取入口。
+     */
     @SuppressWarnings("unused") // 战利品注入探针通过 AutoJS 调用。
     public static @Nullable Entries invocations(ServerPlayer player, ResourceLocation table) {
         var current = currentGeneration();
@@ -483,14 +506,18 @@ public final class ArchaeologyJournalServerCatalog {
                 : current.entries(table, id -> canReadProbability(player, id));
     }
 
-    /** 读取当前玩家能够访问的调用说明。 */
+    /**
+     * 读取当前玩家能够访问的调用说明。
+     */
     public static @Nullable Descriptor describe(ServerPlayer player, LootInvocationRef ref) {
         var current = currentGeneration();
         return current == null || !current.matchesResources(player.server) ? null
                 : current.describe(ref, id -> canReadProbability(player, id));
     }
 
-    /** 在同一服务端调用中签发说明、恢复场景并读取或受理测量。 */
+    /**
+     * 在同一服务端调用中签发说明、恢复场景并读取或受理测量。
+     */
     public static @Nullable InvocationOpening openInvocation(ServerPlayer player, SimulationTicket ticket,
                                                              @Nullable SimulationInput preferred) {
         var generation = currentGeneration();
@@ -507,10 +534,15 @@ public final class ArchaeologyJournalServerCatalog {
         return new InvocationOpening(descriptor, result);
     }
 
-    /** 同份签发说明和对应的测量受理结果。 */
-    public record InvocationOpening(Descriptor descriptor, @Nullable OnDemandResult result) {}
+    /**
+     * 同份签发说明和对应的测量受理结果。
+     */
+    public record InvocationOpening(Descriptor descriptor, @Nullable OnDemandResult result) {
+    }
 
-    /** 查找实际调用的场景约束以及构建计划所需的数据。 */
+    /**
+     * 查找实际调用的场景约束以及构建计划所需的数据。
+     */
     public static CatalogGeneration.@Nullable BoundInvocation simulationContext(ServerPlayer player, LootInvocationRef ref) {
         return resolveInvocation(currentGeneration(), player, ref);
     }
@@ -579,13 +611,17 @@ public final class ArchaeologyJournalServerCatalog {
         return progress.viewFor(current.signatureExclusions(), current.catalog().signaturePreviews().ops());
     }
 
-    /** 使用服务端已发布目录的注册表读取本代候选签名。 */
+    /**
+     * 使用服务端已发布目录的注册表读取本代候选签名。
+     */
     public static ItemStack previewSignature(LootResultSignature signature) {
         var current = currentGeneration();
         return current == null ? signature.createPreviewStack() : current.signaturePreviews().apply(signature);
     }
 
-    /** 当前服务端目录的签名编解码上下文。 */
+    /**
+     * 当前服务端目录的签名编解码上下文。
+     */
     public static DynamicOps<JsonElement> signatureOps() {
         var current = currentGeneration();
         return current == null ? JsonOps.INSTANCE : current.signaturePreviews().ops();
@@ -706,17 +742,20 @@ public final class ArchaeologyJournalServerCatalog {
         return new CachedStatus(CacheOutcome.HIT, input.key(), selected);
     }
 
-    /** 受理一次签发调用的测量，命中时直接读取当代结果。 */
+    /**
+     * 受理一次签发调用的测量，命中时直接读取当代结果。
+     */
     public static OnDemandResult requestSimulation(ServerPlayer player, LootInvocationRef ref,
                                                    List<String> enabledConditions, List<String> disabledMods,
                                                    ScenarioParams params, SimulationInput.Environment environment, SimulationTicket ticket) {
-        if (!canReadProbability(player, ref.address().tableId())) return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
+        if (!canReadProbability(player, ref.address().tableId()))
+            return new OnDemandResult(OnDemandOutcome.UNKNOWN_TABLE, null);
         var generation = currentGeneration();
         var bound = resolveInvocation(generation, player, ref);
         if (bound == null) return new OnDemandResult(OnDemandOutcome.STALE_HASH, null);
-        var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
-        if (resolved.isEmpty()) return new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null);
-        return requestMeasurement(player, generation, bound, resolved.get(), ticket);
+        return bound.constraints().resolve(enabledConditions, disabledMods, params, environment)
+                .map(input -> requestMeasurement(player, generation, bound, input, ticket))
+                .orElseGet(() -> new OnDemandResult(OnDemandOutcome.REJECTED_INPUT, null));
     }
 
     private static OnDemandResult requestMeasurement(ServerPlayer player, CatalogGeneration generation,

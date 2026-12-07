@@ -1,0 +1,21 @@
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "MIT"
+
+[[mods]]
+modId = "usb_probe_bridge"
+version = "1"
+displayName = "Unsuspicious Block Probe Bridge"
+
+[[dependencies.usb_probe_bridge]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraft}]"
+side = "BOTH"
+
+[[dependencies.usb_probe_bridge]]
+modId = "unsuspiciousblock"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "BOTH"

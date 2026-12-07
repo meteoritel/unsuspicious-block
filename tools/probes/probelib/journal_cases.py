@@ -2,7 +2,7 @@
 import json
 import math
 
-from .cases import wait_for
+from .cases import catalog_generation, wait_for
 from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, require_blocks, stage_arena
 
 
@@ -345,9 +345,7 @@ def simulation_reload(case):
                (True, 1.0))
 
     case.action('server', 'Probe.command("reload")')
-    # reload 可重建 AutoJS 全局；代次查询不依赖 Probe。
-    expression = 'Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog").currentGenerationId())'
-    wait_for(lambda: case.server.evaluate(expression), lambda value: value > luck2_sim['generation'], timeout=90)
+    wait_for(lambda: catalog_generation(case.server), lambda value: value > luck2_sim['generation'], timeout=90)
     for side in ('server', 'client'):
         case.runtime.install(side)
     case.client.install(script)

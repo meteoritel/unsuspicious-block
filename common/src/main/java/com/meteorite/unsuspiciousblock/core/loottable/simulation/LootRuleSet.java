@@ -568,20 +568,6 @@ public final class LootRuleSet {
         return snapshot.edges.computeIfAbsent(table, id -> computeEdges(snapshot, id));
     }
 
-    /** 由给定表集合中的实际调用位点产生具名子表边。 */
-    @SuppressWarnings("unused") // 战利品注入探针通过 AutoJS 调用。
-    public List<InjectionEdge> edges(Set<ResourceLocation> tables) {
-        if (tables.isEmpty()) return List.of();
-        ensureScope(tables);
-        RuleIndex snapshot = this.index;
-        if (snapshot.childCalls.isEmpty()) return List.of();
-        List<InjectionEdge> result = new ArrayList<>();
-        for (ResourceLocation table : tables) {
-            result.addAll(snapshot.edges.computeIfAbsent(table, id -> computeEdges(snapshot, id)));
-        }
-        return List.copyOf(result);
-    }
-
     private List<InjectionEdge> computeEdges(RuleIndex snapshot, ResourceLocation table) {
         BitSet tableCalls = candidates(snapshot, table);
         tableCalls.and(snapshot.childCalls);

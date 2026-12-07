@@ -1,4 +1,13 @@
+Probe.lootModifierBridge = function() { return this.type('com.meteorite.tools.probe.server.LootModifierProbe'); };
+Probe.archaeologyBridge = function() { return this.type('com.meteorite.tools.probe.server.ArchaeologyProbe'); };
+Probe.catBridge = function() { return this.type('com.meteorite.tools.probe.server.CatProbe'); };
+Probe.panningBridge = function() { return this.type('com.meteorite.tools.probe.server.PanningProbe'); };
 Probe.server = function() { return this.type('net.neoforged.neoforge.server.ServerLifecycleHooks').getCurrentServer(); };
+Probe.lootCatalogBridge = function() { return this.type('com.meteorite.tools.probe.server.LootCatalogProbe'); };
+Probe.catalogGeneration = function() {
+    // @java static LootCatalogProbe#generation() -> String
+    return Number(this.lootCatalogBridge().generation());
+};
 Probe.player = function() { return this.server().getPlayerList().getPlayerByName('UsbProbe'); };
 Probe.artifact = function() {
     var mod = this.type('net.neoforged.fml.ModList').get().getModFileById('unsuspiciousblock');
@@ -76,39 +85,27 @@ Probe.restorePlayerState = function(state) {
     return true;
 };
 Probe.catalogReady = function(table) {
-    var catalog = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog');
-    var id = this.id(table);
-    var definition = catalog.staticTable(id);
-    return {tracked: catalog.tracked(id), exists: definition !== null,
-            generation: Number(catalog.currentGenerationId())};
+    // @java static LootCatalogProbe#ready(ResourceLocation) -> String
+    return JSON.parse(String(this.lootCatalogBridge().ready(this.id(table))));
 };
+Probe.journalBridge = function() { return this.type('com.meteorite.tools.probe.server.JournalProbe'); };
 Probe.equipScan = function(table) {
-    var player = this.player();
-    player.getInventory().clearContent();
-    player.getInventory().selected = 0;
-    var items = this.type('com.meteorite.unsuspiciousblock.core.item.ModItems');
-    var stack = this.type('net.minecraft.world.item.ItemStack');
-    var hand = this.type('net.minecraft.world.InteractionHand');
-    player.setItemInHand(hand.MAIN_HAND, new stack(items.SUSPICIOUS_READER));
-    player.setItemInHand(hand.OFF_HAND, new stack(items.ARCHAEOLOGICAL_SHOVEL));
-    player.getInventory().setItem(1, new stack(items.ARCHAEOLOGY_JOURNAL));
-    player.inventoryMenu.broadcastChanges();
+    // @java static JournalProbe#equipScan(ServerPlayer) -> void
+    this.journalBridge().equipScan(this.player());
     return this.scanState(table);
 };
 Probe.journal = function(table) {
-    var player = this.player();
-    var state = this.type('com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder').getState(player);
-    var logs = this.type('com.meteorite.unsuspiciousblock.core.world.JournalLogStorage').getPlayerState(this.server(), player.getUUID());
-    return this.serverJournalSnapshot(state, logs, table);
+    // @java static JournalProbe#journal(ServerPlayer,ResourceLocation) -> String
+    return JSON.parse(String(this.journalBridge().journal(this.player(), this.id(table))));
 };
 Probe.scanState = function(table) {
-    var player = this.player();
     var pos = new (this.type('net.minecraft.core.BlockPos'))(0, 100, 1);
-    var block = player.serverLevel().getBlockEntity(pos);
+    // @java static JournalProbe#scanBlock(ServerPlayer,BlockPos) -> String
+    var block = JSON.parse(String(this.journalBridge().scanBlock(this.player(), pos)));
     var result = this.journal(table);
-    result.scanned = block !== null && block.unsuspiciousblock$isScanner(player.getUUID());
-    result.pending = block !== null && block.unsuspiciousblock$pendingJournal().current() !== null;
-    result.loot = block === null ? 0 : Number(block.unsuspiciousblock$getItem().getCount());
+    result.scanned = block !== null && block.scanned;
+    result.pending = block !== null && block.pending;
+    result.loot = block === null ? 0 : block.count;
     result.iron = this.inventoryCount('minecraft:iron_ingot');
     result.emerald = this.inventoryCount('minecraft:emerald');
     result.coins = this.inventoryCount('unsuspiciousblock:ancient_coin');
@@ -141,12 +138,6 @@ Probe.cleanArena = function() {
     return true;
 };
 Probe.prepareRestartMetadata = function(table, entry) {
-    var handler = this.type('com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler');
-    var Note = this.type('com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogNotePayload');
-    var Retention = this.type('com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogRetentionPayload');
-    var Action = this.type('com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogRetentionPayload$Action');
-    var uuid = this.type('java.util.UUID');
-    handler.handleUpdateNote(this.player(), new Note(uuid.randomUUID(), this.id(table), uuid.fromString(entry), 'Probe recovery note'));
-    handler.handleUpdateRetention(this.player(), new Retention(uuid.randomUUID(), this.id(table), Action.SET_LIMIT, 7));
-    return this.journal(table);
+    // @java static JournalProbe#prepareRestartMetadata(ServerPlayer,ResourceLocation,String) -> String
+    return JSON.parse(String(this.journalBridge().prepareRestartMetadata(this.player(), this.id(table), entry)));
 };

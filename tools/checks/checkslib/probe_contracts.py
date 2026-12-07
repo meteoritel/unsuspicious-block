@@ -1,4 +1,5 @@
-"""核对 Rhino 的仓内类引用及调用点声明的关键 Java 契约。"""
+"""核对 Rhino 的宿主调用边界及调用点声明的 Java 契约。"""
+import ast
 from collections import defaultdict
 from pathlib import Path
 import re
@@ -11,9 +12,35 @@ from toolslib.repo import repository_files
 PROBES = Path('tools/probes')
 JAVA_ROOTS = (
     Path('common/src/main/java'), Path('neoforge/src/main/java'),
-    PROBES / 'loot_injection/fixture/src/main/java', PROBES / 'recipe_cards/runtime/src/main/java',
+    PROBES / 'bridge/src/main/java',
+    PROBES / 'loot_injection/fixture/src/main/java',
 )
-LOCAL_PREFIXES = ('com.meteorite.unsuspiciousblock.', 'com.meteorite.tools.')
+HOST_PREFIX = 'com.meteorite.unsuspiciousblock.'
+LOCAL_PREFIXES = (HOST_PREFIX, 'com.meteorite.tools.')
+# 专项必须直接观测的生产类型，按脚本路径和类名各授权一个加载点。
+HOST_LOAD_EXCEPTIONS = {
+    PROBES / 'scripts/core_architecture.js': {
+        'core.loottable.source.LootTableSourceSnapshot': '从独立资源快照建立编译输入',
+        'core.loottable.graph.LootTableReferenceGraph': '读取当前快照构成的引用图',
+        'core.loottable.analysis.LootTableCompiler': '独立执行编译阶段',
+        'core.loottable.catalog.LootTableProjector': '独立执行投影阶段',
+        'core.loottable.catalog.CatalogTopology': '查验投影所用拓扑',
+        'core.loottable.rules.LootConditionDescriptions': '为独立投影提供条件描述',
+        'core.loottable.signature.LootSignaturePolicy': '为独立投影提供签名排除规则',
+        'core.loottable.catalog.ProjectionBudget': '限定独立投影的预算',
+    },
+    PROBES / 'scripts/benchmark.js': {
+        'core.journal.catalog.ArchaeologyJournalServerCatalog': '定位已发布的冻结快照与模拟工作量',
+        'core.journal.catalog.CatalogReadSnapshot': '从冻结的线路字节解码基准输入',
+        'core.network.payload.s2c.JournalCatalogData': '计量生产线路编解码器的编码耗时',
+        'core.pan.ShimmerLedger': '计量跨 tick 获取淘洗账本的耗时',
+        'core.pan.ShimmerLedger$Source': '向账本基准登记自然来源条目',
+        'core.pan.variant.ShimmerVariants': '向账本基准登记水系条目',
+    },
+    PROBES / 'loot_injection/observe.js': {
+        'core.loottable.simulation.LoadedLootLocation': '核对场景位置读取保持目标区块未加载',
+    },
+}
 LOADER = r'\b(?:(?:Probe|this)\s*\.\s*type|Java\s*\.\s*loadClass)\s*\('
 LOAD = re.compile(LOADER + r'''\s*(['"])([\w.$]+)\1\s*\)''')
 CONTRACT = re.compile(
@@ -34,6 +61,7 @@ JS_PARTS = re.compile(
     r'''(?P<comment>/\*[\s\S]*?\*/|//[^\n]*)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`'''
     r'|(?P<load>' + LOADER + r')'
 )
+PYTHON_CONTRACT_COMMENT = re.compile(r'^[ \t]*#[^\n]*@java[^\n]*', re.MULTILINE)
 
 
 def erase_generics(text: str) -> str:
@@ -112,29 +140,43 @@ def check(root: Path) -> list[Finding]:
 
     findings = []
     member_index = {}
+    remaining_exceptions = {(path, name): purpose for path, classes in HOST_LOAD_EXCEPTIONS.items()
+                            for name, purpose in classes.items()}
     for path in files:
         relative = path.relative_to(root)
         if not relative.is_relative_to(PROBES) or path.suffix not in ('.js', '.py'):
             continue
         content = path.read_text(encoding='utf-8-sig')
         js_parts = list(JS_PARTS.finditer(content)) if path.suffix == '.js' else []
-        loads = list(LOAD.finditer(content)) if path.suffix == '.py' else []
+        loads = []
+        if path.suffix == '.py':
+            try:
+                tree = ast.parse(content)
+            except SyntaxError as error:
+                findings.append(Finding(relative.as_posix(), 'probe.python.syntax', error.msg, error.lineno))
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    loads.extend((match[2], node.lineno + node.value.count('\n', 0, match.start()))
+                                 for match in LOAD.finditer(node.value))
         for part in js_parts:
             if not part['load']:
                 continue
+            location = content.count('\n', 0, part.start()) + 1
             match = LOAD.match(content, part.start())
             if match:
-                loads.append(match)
+                loads.append((match[2], location))
             elif relative != PROBES / 'scripts/shared.js' or not content.startswith('name)', part.end()):
-                location = content.count('\n', 0, part.start()) + 1
                 findings.append(Finding(relative.as_posix(), 'probe.java.literal', '类加载需要字面量类名', location))
-        for match in loads:
-            if match[2].startswith(LOCAL_PREFIXES) and match[2].replace('$', '.') not in declarations:
-                location = content.count('\n', 0, match.start()) + 1
-                findings.append(Finding(relative.as_posix(), 'probe.java.type', f'找不到仓内类：{match[2]}', location))
-        for comment in js_parts:
-            if not comment['comment']:
-                continue
+        for name, location in loads:
+            if name.startswith(LOCAL_PREFIXES) and name.replace('$', '.') not in declarations:
+                findings.append(Finding(relative.as_posix(), 'probe.java.type', f'找不到仓内类：{name}', location))
+            if name.startswith(HOST_PREFIX) and remaining_exceptions.pop((relative, name.removeprefix(HOST_PREFIX)), None) is None:
+                findings.append(Finding(relative.as_posix(), 'probe.java.host',
+                                        f'宿主调用须经 Java 探针适配器：{name}', location))
+        comments = ([part for part in js_parts if part['comment']] if path.suffix == '.js'
+                    else PYTHON_CONTRACT_COMMENT.finditer(content))
+        for comment in comments:
             for offset, line in enumerate(comment[0].splitlines()):
                 if '@java' not in line:
                     continue
@@ -156,4 +198,7 @@ def check(root: Path) -> list[Finding]:
                 if key not in member_index[name]:
                     findings.append(Finding(relative.as_posix(), 'probe.java.member',
                                             f'{name} 缺少约定声明 {contract[0]}', location))
+    for (path, name), purpose in sorted(remaining_exceptions.items()):
+        findings.append(Finding(path.as_posix(), 'probe.java.exception',
+                                f'删除已失效的宿主类加载例外：{HOST_PREFIX}{name}（{purpose}）'))
     return findings

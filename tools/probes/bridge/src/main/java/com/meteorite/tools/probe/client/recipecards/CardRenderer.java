@@ -1,4 +1,4 @@
-package com.meteorite.tools.recipecards.client;
+package com.meteorite.tools.probe.client.recipecards;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;

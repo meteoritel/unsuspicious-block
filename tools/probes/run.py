@@ -13,8 +13,7 @@ from toolslib.repo import repo_root
 from probelib.autojs import ProbeError
 from probelib.cases import Case
 from probelib.report import render
-from probelib.runtime import (RECIPE_CARD_DIR, Runtime, digest, gradle, read_artifact, read_config,
-                              read_recipe_card_artifact, validate_mod_jar, write_json)
+from probelib.runtime import Runtime, digest, gradle, read_artifact, read_config, validate_mod_jar, write_json
 from probelib.selection import CASES, SUITES, describe_cases, sessions
 from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 
@@ -68,7 +67,6 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
         gradle(root, ['build', 'writeProbeArtifact'], directory / 'build.log')
         artifact = root / 'build/probes/artifact.json'
     release_hash = digest(Path(read_artifact(artifact)['jar']))
-    tool_artifact = arguments.recipe_card_artifact
     exit_code = 0
     for index, (needs, names) in enumerate(plan, start=1):
         session_dir = directory / f'{index:02d}'
@@ -81,9 +79,7 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
                           compatibility_jar=arguments.recipe_card_mekanism if needs.recipe_cards else None)
         try:
             record['phase'] = 'prepare'
-            runtime.prepare(artifact, tool_artifact if needs.recipe_cards else None)
-            if needs.recipe_cards and tool_artifact is None:
-                tool_artifact = root / RECIPE_CARD_DIR / 'runtime/build/artifact.json'
+            runtime.prepare(artifact)
             if runtime.manifest['dependencies'][0]['sha256'] != release_hash:
                 raise ProbeError('宿主发布物在会话之间发生变化')
             record['phase'] = 'launch'
@@ -122,8 +118,6 @@ def main():
     selection.add_argument('--suite', choices=SUITES, help='按任务选跑；assets 为 Wiki 截图与配方素材')
     parser.add_argument('--language', choices=('en_us', 'zh_cn'), action='append',
                         help='素材客户端语言，可重复，每种语言使用独立会话')
-    parser.add_argument('--recipe-card-artifact', type=Path,
-                        help='配方卡片工具 artifact.json；仅 recipe-card-export 分支使用')
     parser.add_argument('--recipe-card-namespace', action='append',
                         help='配方卡片分支的命名空间，可重复，默认 unsuspiciousblock；使用 * 表示全部')
     parser.add_argument('--recipe-card-category', action='append',
@@ -158,8 +152,7 @@ def main():
     plan = sessions(selected, languages)
     planned_cases = [(needs, name) for needs, names in plan for name in names]
     recipe_card_selected = any(needs.recipe_cards for needs, _ in plan)
-    recipe_card_arguments = (arguments.recipe_card_artifact is not None
-                             or arguments.recipe_card_namespace is not None
+    recipe_card_arguments = (arguments.recipe_card_namespace is not None
                              or arguments.recipe_card_category is not None
                              or arguments.recipe_card is not None
                              or arguments.recipe_card_sealing_previews
@@ -193,11 +186,6 @@ def main():
             config['background'] = True
         if arguments.artifact:
             read_artifact(arguments.artifact)
-        host_artifact = arguments.artifact or root / 'build/probes/artifact.json'
-        if arguments.recipe_card_artifact:
-            arguments.recipe_card_artifact = arguments.recipe_card_artifact.resolve(strict=True)
-            if host_artifact.exists():
-                read_recipe_card_artifact(arguments.recipe_card_artifact, read_artifact(host_artifact))
         if arguments.recipe_card_mekanism:
             arguments.recipe_card_mekanism = validate_mod_jar(arguments.recipe_card_mekanism, 'mekanism')
         if arguments.validate:

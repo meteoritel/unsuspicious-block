@@ -22,13 +22,8 @@ Intro.dune = function(x, z, rx, rz, height) {
 };
 
 Intro.equipReader = function() {
-    var player = Probe.player(), inventory = player.getInventory();
-    var reader = Probe.type('com.meteorite.unsuspiciousblock.core.item.ModItems').SUSPICIOUS_READER.getDefaultInstance();
-    Probe.type('com.meteorite.unsuspiciousblock.core.item.SuspiciousReaderItem').setScanLevel(reader, 3);
-    inventory.clearContent();
-    inventory.selected = 0;
-    inventory.setItem(0, reader);
-    player.inventoryMenu.broadcastChanges();
+    // @java static ReaderProbe#equip(ServerPlayer,int) -> void
+    Probe.type('com.meteorite.tools.probe.server.ReaderProbe').equip(Probe.player(), 3);
     return true;
 };
 
@@ -41,21 +36,15 @@ Intro.hit = function() {
 };
 
 Intro.scan = function() {
-    var state = Probe.type('com.meteorite.unsuspiciousblock.client.state.ReaderScanHudState');
-    var snap = state.snapshot(), focused = state.focusedTarget(), targets = [];
-    for (var i = 0; i < snap.blocks().size(); i++) {
-        var target = snap.blocks().get(i), entry = target.entry();
-        targets.push({pos: Intro.position(target.pos()), id: entry.isEmpty() ? null : String(entry.itemId()), count: Number(entry.count())});
-    }
-    return {range: Boolean(snap.range()), alpha: Number(snap.alpha(state.now())), targets: targets,
-        focused: focused === null ? null : Intro.position(focused.pos())};
+    // @java static WikiClientProbe#readerHud() -> String
+    return JSON.parse(String(Probe.type('com.meteorite.tools.probe.client.WikiClientProbe').readerHud()));
 };
 
 Intro.carryEye = function() {
     var player = Probe.player();
     player.getInventory().clearContent();
     player.getInventory().selected = 0;
-    player.getInventory().setItem(4, Probe.type('com.meteorite.unsuspiciousblock.core.item.ModItems').EYE_OF_CAT.getDefaultInstance());
+    player.getInventory().setItem(4, Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.get(Probe.id('unsuspiciousblock:eye_of_cat')).getDefaultInstance());
     player.inventoryMenu.broadcastChanges();
     return true;
 };
@@ -143,15 +132,10 @@ Intro.resultTooltip = function() {
 };
 
 Intro.enchantmentOffer = function(index) {
-    var mc = Probe.client(), screen = mc.screen, menu = screen.getMenu();
-    var state = Probe.type('com.meteorite.unsuspiciousblock.client.enchantment.EnchantmentRevealClientState');
-    var entries = state.getList(menu.containerId, index), result = [];
-    if (entries === null) return null;
-    for (var i = 0; i < entries.size(); i++) {
-        var entry = entries.get(i);
-        result.push({id: String(entry.enchantId()), level: Number(entry.level())});
-    }
-    return {cost: Number(menu.costs[index]), entries: result};
+    var menu = Probe.client().screen.getMenu();
+    // @java static WikiClientProbe#enchantments(int,int,int) -> String
+    return JSON.parse(String(Probe.type('com.meteorite.tools.probe.client.WikiClientProbe')
+        .enchantments(menu.containerId, index, Number(menu.costs[index]))));
 };
 
 Intro.enchantHover = function(index) {

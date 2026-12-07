@@ -5,9 +5,11 @@ Probe.nativeFishing = function(table, count, enchantmentLevel) {
     var loot = this.server().reloadableRegistries().getLootTable(key);
     var ItemStack = this.type('net.minecraft.world.item.ItemStack');
     var rod = new ItemStack(this.type('net.minecraft.world.item.Items').FISHING_ROD);
-    var enchantment = this.type('com.meteorite.unsuspiciousblock.core.enchantment.ModEnchantments').MUD_DREDGING;
     var registries = this.type('net.minecraft.core.registries.Registries');
-    if (enchantmentLevel > 0) rod.enchant(level.registryAccess().registryOrThrow(registries.ENCHANTMENT).getHolderOrThrow(enchantment), enchantmentLevel);
+    if (enchantmentLevel > 0) {
+        var enchantment = this.type('net.minecraft.resources.ResourceKey').create(registries.ENCHANTMENT, this.id('unsuspiciousblock:mud_dredging'));
+        rod.enchant(level.registryAccess().registryOrThrow(registries.ENCHANTMENT).getHolderOrThrow(enchantment), enchantmentLevel);
+    }
     var Param = this.type('net.minecraft.world.level.storage.loot.parameters.LootContextParams');
     var Sets = this.type('net.minecraft.world.level.storage.loot.parameters.LootContextParamSets');
     var Builder = this.type('net.minecraft.world.level.storage.loot.LootParams$Builder');
@@ -47,7 +49,8 @@ Probe.nativeLootr = function(table) {
         var stack = first.getItem(slot);
         if (!stack.isEmpty()) found.push(String(registry.getKey(stack.getItem())));
     }
+    // @java static ArchaeologyProbe#tracksGeneratedLoot(Container) -> boolean
     return {items: found, same: identity(first) === identity(again),
-            tracking: first instanceof this.type('com.meteorite.unsuspiciousblock.core.journal.tracking.GeneratedLootInventory'),
+            tracking: this.archaeologyBridge().tracksGeneratedLoot(first),
             journal: this.journal(table)};
 };

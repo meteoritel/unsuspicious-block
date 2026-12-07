@@ -1,12 +1,10 @@
 var WikiJournal = {};
 
 WikiJournal.blockLoot = function(x, y, z) {
-    var player = Probe.player(), Pos = Probe.type('net.minecraft.core.BlockPos');
-    var block = player.serverLevel().getBlockEntity(new Pos(x, y, z));
-    if (block === null) return null;
-    // @java method BrushableBlockEntityMixin#unsuspiciousblock$getItem() -> ItemStack
-    return {scanned: block.unsuspiciousblock$isScanner(player.getUUID()),
-        count: Number(block.unsuspiciousblock$getItem().getCount())};
+    var pos = new (Probe.type('net.minecraft.core.BlockPos'))(x, y, z);
+    // @java static JournalProbe#scanBlock(ServerPlayer,BlockPos) -> String
+    var result = JSON.parse(String(Probe.journalBridge().scanBlock(Probe.player(), pos)));
+    return result === null ? null : {scanned: result.scanned, count: result.count};
 };
 
 WikiJournal.takeChestLoot = function() {
@@ -23,11 +21,7 @@ WikiJournal.takeChestLoot = function() {
 };
 
 WikiJournal.annotate = function(table, entryId, text) {
-    var handler = Probe.type('com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler');
-    var Note = Probe.type('com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogNotePayload');
-    var UUID = Probe.type('java.util.UUID');
-    // @java new UpdateJournalLogNotePayload(UUID,ResourceLocation,UUID,String)
-    // @java static JournalLogHandler#handleUpdateNote(ServerPlayer,UpdateJournalLogNotePayload) -> void
-    handler.handleUpdateNote(Probe.player(), new Note(UUID.randomUUID(), Probe.id(table), UUID.fromString(entryId), text));
+    // @java static JournalProbe#annotate(ServerPlayer,ResourceLocation,String,String) -> void
+    Probe.journalBridge().annotate(Probe.player(), Probe.id(table), entryId, text);
     return true;
 };

@@ -1,0 +1,46 @@
+plugins { id 'net.neoforged.moddev' version '2.0.49-beta' }
+
+def host = new Properties()
+file('../../../gradle.properties').withInputStream { host.load(it) }
+def probeNeoForge = providers.gradleProperty('probe_neoforge_version').orElse(host.neoforge_version)
+def hostJar = providers.gradleProperty('probe_host_jar').map { file(it) }
+def buildDirectory = providers.gradleProperty('probe_build_dir').map { file(it) }
+layout.buildDirectory.set(layout.dir(buildDirectory).orElse(layout.projectDirectory.dir('build')))
+java.toolchain.languageVersion = JavaLanguageVersion.of(host.java_version as int)
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.blamejared.com' }
+}
+neoForge { version = probeNeoForge.get() }
+
+def nestedKit = layout.buildDirectory.file('dependencies/meteos-ui-kit.jar')
+def extractKit = tasks.register('extractProbeUiKit') {
+    inputs.file(hostJar)
+    outputs.file(nestedKit)
+    doLast {
+        def target = nestedKit.get().asFile
+        new java.util.zip.ZipFile(hostJar.get()).withCloseable { archive ->
+            def kits = archive.entries().findAll {
+                it.name.startsWith('META-INF/jarjar/meteos-ui-kit-') && it.name.endsWith('.jar')
+            }
+            if (kits.size() != 1) throw new GradleException('宿主发布物须内嵌一个 NeoForge UI Kit JAR')
+            target.parentFile.mkdirs()
+            archive.getInputStream(kits[0]).withCloseable { input ->
+                target.withOutputStream { output -> input.transferTo(output) }
+            }
+        }
+    }
+}
+
+dependencies {
+    compileOnly files(hostJar)
+    compileOnly files(nestedKit).builtBy(extractKit)
+    compileOnly "mezz.jei:jei-${host.minecraft_version}-neoforge-api:${host.jei_version}"
+}
+
+tasks.named('processResources') {
+    inputs.property('minecraft', host.minecraft_version)
+    filesMatching('META-INF/neoforge.mods.toml') { expand(minecraft: host.minecraft_version) }
+}

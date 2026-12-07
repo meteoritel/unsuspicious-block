@@ -38,7 +38,9 @@ setblock 8 100 10 minecraft:chest
 ## 3. 投递动作并读取结果
 
 - **控制台。** `ServerConsole.command(...)` 写入 stdin，`wait(...)` 从当前进程日志按偏移读取完整行。需要证明命令成功时，用 `execute store success` 和 `execute store result` 或直接读回受影响状态。日志证据绑定本轮运行标识与场景阶段。[日志接口](../../tools/probes/probelib/console.py) · [命令返回示例](../../tools/probes/datapack/data/usb_probe/function/cat_bond_command.mcfunction)
-- **AutoJS。** JS 在指定端调用游戏接口，只返回 Python 需要的 JSON 字段。`Probe.command(...)` 以控制台身份执行，抑制游戏输出，其 `true` 只表示调用返回。Java 类名用字面量传给 `Probe.type`，仓内关键成员用 `@java` 标注。Java `long` 使用十进制字符串跨端传递，Python 需要算术时再转 `int`。[命令与游戏入口](../../tools/probes/scripts/server.js) · [共享观察](../../tools/probes/scripts/shared.js) · [静态门禁](../../tools/probes/README.md#本地运行)
+- **AutoJS。** Python 通过 `Probe.*` 编排动作和读回，JS 负责指定执行端、投递动作和解码结果。`Probe.command(...)` 以控制台身份执行，抑制游戏输出，其 `true` 只表示调用返回。[命令与游戏入口](../../tools/probes/scripts/server.js) · [共享观察](../../tools/probes/scripts/shared.js)
+- **Java 桥接。** 宿主状态的观察和夹具操作写入 `tools/probes/bridge/` 下对应领域的静态适配器。每个入口提供完整的观察结果或执行一个明确的夹具动作，在 Javadoc 说明执行端、就绪条件和缺失值。使用宿主当前状态和活动 Screen 采集证据。Java 按报告需要投影 JSON，跨端传递的 Java `long` 用十进制字符串表示。会话使用所选宿主发布 JAR 编译桥接，仅在启用 AutoJS 的端装入，并将双方的 SHA-256 记入会话清单。[桥接工程](../../tools/probes/bridge/build.gradle) · [会话装配](../../tools/probes/probelib/runtime.py)
+- **脚本契约。** 将类名字面量传给 `Probe.type`，在 JS 和 Python 调用点用 `@java` 声明适配器成员。数据包重载期间需要轮询时，用 `Java.loadClass` 直接访问适配器，待状态就绪后恢复脚本作用域。目录编译与投影、性能基准和区块加载专项直接观察生产类型时，按脚本路径、类名和用途登记例外。脚本契约检查报告新增直连的调用行，并提示清理已失效的登记。[静态门禁](../../tools/checks/checkslib/probe_contracts.py) · [重载代次查询](../../tools/probes/probelib/cases.py)
 - **一次动作。** 有副作用的表达式走 `case.action(side, expression)`。`eval_js` 超时后游戏线程仍可能完成动作，现有接口按动作 ID 回查，结果不明则结束实例。轮询使用只读条件。重载、重建、发包和截图等先提交一次，再用 Python 等待新的代次、回包或帧回执。单次 AutoJS 同步求值上限为 3 秒，批量观察按这个上限拆分。[动作回查](../../tools/probes/probelib/autojs.py) · [重载观测](../../tools/probes/loot_injection/frequency.py)
 - **实际界面。** 用 `case.click(...)` 或 `case.hover(...)` 按稳定业务 key 或唯一语义选择器操作活动布局。等待输入目标可见并命中，操作后核对实际页面、字段或服务端结果。验证 Tab、滚轮或右键时投递对应输入。通过 `case.screenshot(...)` 采集完成帧，同页能显示的关键状态合并到一张图，结构化断言记录各值。[界面用例](../../tools/probes/probelib/ui_cases.py) · [截图接口](../../tools/probes/probelib/screenshots.py)
 

@@ -22,15 +22,18 @@ def filename(entry, variant):
 def read_selection(case, key, filters):
     client = case.client
     filters_json = json.dumps(filters, ensure_ascii=False)
-    case.action('client', f'RecipeCards.begin({key},{filters_json})')
-    state = wait_for(lambda: client.evaluate(f'RecipeCards.step({key})'),
+    case.action('client', f'Probe.recipeCardBegin({key},{filters_json})')
+    state = wait_for(lambda: client.evaluate(f'Probe.recipeCardStep({key})'),
                      lambda value: value['state'] != 'scanning', timeout=90)
     if state['state'] != 'ready':
         raise ProbeError(f'JEI 配方清单失败: {state}')
     total = int(state['total'])
     entries = []
-    for offset in range(0, total, 64):
-        entries.extend(client.evaluate(f'RecipeCards.page({key},{offset})'))
+    while len(entries) < total:
+        page = client.evaluate(f'Probe.recipeCardPage({key},{len(entries)})')
+        if not page:
+            break
+        entries.extend(page)
     if len(entries) != total:
         raise ProbeError(f'JEI 配方清单分页不完整: {len(entries)} / {total}')
     if not entries:
@@ -76,11 +79,11 @@ def export_recipe_cards(case):
         write_manifest(path, manifest)
         try:
             try:
-                case.action('client', f'RecipeCards.submit({selection},{card["index"]},{json.dumps(request)})')
+                case.action('client', f'Probe.recipeCardSubmit({selection},{card["index"]},{json.dumps(request)})')
             except ProbeError as error:
                 card['submitDiagnostic'] = str(error)
             submissions.append(case.last_action)
-            status = f'RecipeCards.status({json.dumps(card["requestId"])})'
+            status = f'Probe.recipeCardStatus({json.dumps(card["requestId"])})'
             result = wait_for(lambda: client.evaluate(status),
                               lambda value: value['state'] in ('done', 'failed', 'unknown'), timeout=60)
             card.update(state=result['state'], result=result)

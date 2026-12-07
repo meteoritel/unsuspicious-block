@@ -4,6 +4,7 @@ from random import Random
 import re
 
 from .autojs import ProbeError
+from .cases import catalog_generation
 from .scenes import ARENA_POSITION, build_scene, move_player, require_blocks, stage_loot_ui_arena
 from .verdicts import wait_for
 
@@ -431,11 +432,7 @@ def loot_parsing_ui(case):
         observations['reloadDeclarations'] = declarations
         generation = _catalog(case, (UI_MATRIX,))['generation']
         case.action('server', 'Probe.command("reload")')
-        generation_query = (
-            'Number(Java.loadClass("com.meteorite.unsuspiciousblock.core.journal.catalog.'
-            'ArchaeologyJournalServerCatalog").currentGenerationId())'
-        )
-        wait_for(lambda: case.server.evaluate(generation_query), lambda value: value > generation, timeout=90)
+        wait_for(lambda: catalog_generation(case.server), lambda value: value > generation, timeout=90)
         for side in ('server', 'client'):
             case.runtime.install(side)
         case.server.install(script)

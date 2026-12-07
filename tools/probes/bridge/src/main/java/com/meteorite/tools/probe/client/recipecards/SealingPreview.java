@@ -1,4 +1,4 @@
-package com.meteorite.tools.recipecards.client;
+package com.meteorite.tools.probe.client.recipecards;
 
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -17,17 +17,18 @@ import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.ShapelessRecipe;
 
 /** 为 Wiki 生成基于实际合成结果的封装配方示例。 */
-public final class SealingPreview {
+final class SealingPreview {
+    static final ResourceLocation PAYLOAD_ID = BuiltInRegistries.ITEM.getKey(Items.DIAMOND);
+
     private SealingPreview() {
     }
 
     /** 在已加入世界的客户端用钻石试合成，将有效输入与真实产物交给 JEI 展示。 */
-    public static RecipeHolder<ShapelessRecipe> create(String recipeId, String carrierId) {
+    static RecipeHolder<CraftingRecipe> create(ResourceLocation id, ResourceLocation carrierId) {
         var client = Minecraft.getInstance();
         var connection = client.getConnection();
-        var id = ResourceLocation.parse(recipeId);
         var recipe = connection.getRecipeManager().byKey(id).orElseThrow().value();
-        var carrier = BuiltInRegistries.ITEM.get(ResourceLocation.parse(carrierId)).getDefaultInstance();
+        var carrier = BuiltInRegistries.ITEM.get(carrierId).getDefaultInstance();
         var payload = Items.DIAMOND.getDefaultInstance();
         var input = CraftingInput.of(2, 1, List.of(carrier, payload));
         if (!(recipe instanceof CraftingRecipe crafting) || !crafting.matches(input, client.level)) {

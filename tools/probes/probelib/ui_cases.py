@@ -114,9 +114,7 @@ def form_bodies(case, table):
     case.click(first)
     case.action('client', 'Probe.replaceText("2")')
     case.click(_control(case, retention+'apply_limit'))
-    limit_query = ('Probe.type("com.meteorite.unsuspiciousblock.core.world.JournalLogStorage")'
-                   '.getPlayerState(Probe.server(),Probe.player().getUUID())'
-                   f'.getTable(Probe.id({json.dumps(table)})).getRetentionLimit()')
+    limit_query = f'Probe.journal({json.dumps(table)}).history.retentionLimit'
     case.await_check('retention-limit', lambda: case.server.evaluate(limit_query), 2, actions=(case.last_action,))
     case.click(_control(case, retention+'open_tooltip'))
     case.click(first)

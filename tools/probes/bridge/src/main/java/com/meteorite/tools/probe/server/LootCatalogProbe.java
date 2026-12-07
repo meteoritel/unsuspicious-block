@@ -1,0 +1,402 @@
+package com.meteorite.tools.probe.server;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParser;
+import com.meteorite.tools.probe.journal.JournalSnapshot;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BoundInvocation;
+import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.Item;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** 在服务端主线程采集目录和战利品的诊断数据。 */
+public final class LootCatalogProbe {
+    private static final Gson JSON = new GsonBuilder().serializeNulls().create();
+
+    private LootCatalogProbe() {}
+
+    private static EffectiveLoot effectiveLoot(MinecraftServer server, ResourceLocation table) {
+        var evidence = ArchaeologyJournalServerCatalog.inspectEffectiveLoot(server, table);
+        var calls = evidence.calls().stream().map(Call::from).toList();
+        var rules = evidence.modifiers().stream().map(rule -> inspectRule(rule, table)).toList();
+        return new EffectiveLoot(calls, rules);
+    }
+
+    /** 返回已发布的表结构、第一条获取路径以及基准状态，供 UI 用例与实际开奖对照。 */
+    public static String uiCatalog(MinecraftServer server, List<ResourceLocation> ids) {
+        ArchaeologyJournalServerCatalog.ensureLoaded(server);
+        var tables = new LinkedHashMap<String, Object>();
+        for (var id : ids) {
+            var table = displayOrStatic(id);
+            if (table == null) {
+                tables.put(id.toString(), null);
+                continue;
+            }
+            var data = new LinkedHashMap<String, Object>();
+            var category = ArchaeologyJournalServerCatalog.catalogCategory(id);
+            data.put("category", category == null ? null : category.toString());
+            data.put("evaluationStatus", table.evaluationStatus().toString());
+            data.put("possibleUnlisted", table.possibleUnlisted());
+            data.put("tracked", ArchaeologyJournalServerCatalog.tracked(id));
+            data.put("children", table.childTables().stream().map(ResourceLocation::toString).toList());
+            data.put("items", table.items().stream().map(LootCatalogProbe::uiItem).toList());
+            tables.put(id.toString(), data);
+        }
+        var failures = new LinkedHashMap<String, String>();
+        ArchaeologyJournalServerCatalog.compileFailures().forEach((id, error) -> failures.put(id.toString(), error.toString()));
+        return JSON.toJson(Map.of("generation", ArchaeologyJournalServerCatalog.currentGenerationId(),
+                "busy", LootProbabilitySimulationWorker.get().isBusy(), "baselineCounts",
+                ArchaeologyJournalServerCatalog.baselineCounts(), "compileFailures", failures, "tables", tables));
+    }
+
+    private static Map<String, Object> uiItem(ItemDefinition item) {
+        var paths = item.acquisitionPaths();
+        var first = paths.isEmpty() ? null : paths.getFirst();
+        var gate = first == null ? null : first.luckGate();
+        var result = new LinkedHashMap<String, Object>();
+        result.put("id", item.id().toString());
+        result.put("signature", item.signature().toStoredKey());
+        result.put("sigKind", item.signature().type().toString());
+        result.put("probability", JournalSnapshot.probability(item.probability()));
+        result.put("luckTrend", gate == null ? "NONE" : gate.trend().toString());
+        result.put("luckMin", gate == null || gate.minLuck().isEmpty() ? null : gate.minLuck().getAsDouble());
+        result.put("bonusRollsGate", gate == null || gate.bonusRollsGate().isEmpty() ? null : gate.bonusRollsGate().getAsDouble());
+        result.put("pathCount", paths.size());
+        result.put("conditions", first == null ? List.of() : first.allConditions().stream().map(condition ->
+                Map.of("type", String.valueOf(condition.conditionType()), "kind", condition.kind().toString(),
+                        "fidelity", condition.metadata().getOrDefault("analysis_fidelity", "full"))).toList());
+        return result;
+    }
+
+    private static @Nullable TableDefinition displayOrStatic(ResourceLocation id) {
+        var display = ArchaeologyJournalServerCatalog.displayTable(id);
+        return display == null ? ArchaeologyJournalServerCatalog.staticTable(id) : display;
+    }
+
+    /** 读取指定表的发布证据，供架构用例与独立开奖路径比较。 */
+    public static String architectureTable(ResourceLocation id) {
+        var table = requireTable(id);
+        var staticItems = new LinkedHashMap<String, Object>();
+        for (var item : table.items()) {
+            var path = item.acquisitionPaths().getFirst();
+            var probability = item.probability();
+            var gating = path.allConditions().stream().map(condition -> condition.kind().name()).toList();
+            staticItems.put(item.id().toString(), Map.of("blockedByWeight", path.luckImpossible(),
+                    "gating", gating.toString(), "probabilityKind", probability.getClass().getSimpleName(),
+                    "lower", probability.lowerBound(), "upper", probability.upperBound(), "exact", probability instanceof Probability.Exact));
+        }
+        return JSON.toJson(Map.of("staticItems", staticItems,
+                "child", table.childTables().contains(ResourceLocation.fromNamespaceAndPath("usb_probe", "archaeology/architecture_leaf"))));
+    }
+
+    /** 投影实际发布的目录结构，供编译图专项独立比较。 */
+    public static String publishedGraph(ResourceLocation id) {
+        var table = requireTable(id);
+        return JSON.toJson(Map.of("items", table.items().stream().map(item -> item.id().toString()).sorted().toList(),
+                "paths", table.items().isEmpty() ? 0 : table.items().getFirst().acquisitionPaths().size()));
+    }
+
+    private static TableDefinition requireTable(ResourceLocation id) {
+        var table = displayOrStatic(id);
+        if (table == null) throw new IllegalStateException("Missing published table: " + id);
+        return table;
+    }
+
+    /** 返回当前目录身份、执行资格、缓存与工作器状态。 */
+    public static String architectureState(MinecraftServer server, ResourceLocation id) {
+        var identity = ArchaeologyJournalServerCatalog.readSnapshot().identity();
+        var table = ArchaeologyJournalServerCatalog.displayTable(id);
+        return JSON.toJson(Map.of("generation", identity.generation(), "hash", identity.hash(),
+                "canExecute", ArchaeologyJournalServerCatalog.canExecute(server),
+                "failed", ArchaeologyJournalServerCatalog.hasRebuildFailed(),
+                "cached", table != null && table.evaluationStatus() == EvaluationStatus.COMPLETE,
+                "busy", LootProbabilitySimulationWorker.get().isBusy()));
+    }
+
+    /** 返回已发布目录的代次，脚本可根据既有字段类型转换。 */
+    public static String generation() {
+        return Long.toString(ArchaeologyJournalServerCatalog.currentGenerationId());
+    }
+
+    /** 返回最近一次目录重建是否失败。 */
+    public static boolean rebuildFailed() {
+        return ArchaeologyJournalServerCatalog.hasRebuildFailed();
+    }
+
+    /** 查询服务端当前目录的表注册状态和代次。 */
+    public static String ready(ResourceLocation id) {
+        return JSON.toJson(Map.of("tracked", ArchaeologyJournalServerCatalog.tracked(id),
+                "exists", ArchaeologyJournalServerCatalog.staticTable(id) != null,
+                "generation", ArchaeologyJournalServerCatalog.currentGenerationId()));
+    }
+
+    /** 查询指定表的基准计算状态。 */
+    public static String progress(ResourceLocation id) {
+        var table = ArchaeologyJournalServerCatalog.displayTable(id);
+        return JSON.toJson(Map.of("generation", ArchaeologyJournalServerCatalog.currentGenerationId(),
+                "busy", LootProbabilitySimulationWorker.get().isBusy(),
+                "measured", table != null && table.evaluationStatus() == EvaluationStatus.COMPLETE));
+    }
+
+    /** 返回当前代次的夹具目录结构和指定表的展示状态。 */
+    public static String snapshot(ResourceLocation id) {
+        var tables = ArchaeologyJournalServerCatalog.displayTables();
+        var table = tables.get(id);
+        Map<String, List<String>> members = new LinkedHashMap<>();
+        for (var member : tables.values()) {
+            if (member.id().getNamespace().equals("usb_probe")) {
+                members.put(member.id().toString(), member.childTables().stream().map(ResourceLocation::toString).sorted().toList());
+            }
+        }
+        Map<String, String> roots = new LinkedHashMap<>();
+        for (var root : ArchaeologyJournalServerCatalog.rootTableIds()) {
+            if (root.getNamespace().equals("usb_probe")) {
+                roots.put(root.toString(), String.valueOf(ArchaeologyJournalServerCatalog.catalogCategory(root)));
+            }
+        }
+        return JSON.toJson(new Snapshot(ArchaeologyJournalServerCatalog.currentGenerationId(),
+                table == null ? null : table.evaluationStatus().toString(), new Fixtures(members, roots),
+                LootProbabilitySimulationWorker.get().isBusy()));
+    }
+
+    /** 按目录签发的默认调用提交指定幸运值的场景，返回请求结果。 */
+    public static String requestLuck(ServerPlayer player, ResourceLocation id, float luck) {
+        var context = requireInvocation(player, id);
+        var input = context.constraints().baselineInput();
+        var params = new ScenarioParams(luck, input.params().toolId(), input.params().toolEnchantments());
+        return ArchaeologyJournalServerCatalog.requestSimulation(player, context.ref(), input.enabledConditions(),
+                input.disabledMods(), params, input.environment(), new SimulationTicket(1, context.ref())).outcome().toString();
+    }
+
+    /** 读取指定幸运值场景的苹果概率，场景尚无缓存时返回 JSON null。 */
+    public static String inspectLuck(ServerPlayer player, ResourceLocation id, float luck) {
+        var context = requireInvocation(player, id);
+        var input = context.constraints().baselineInput();
+        var params = new ScenarioParams(luck, input.params().toolId(), input.params().toolEnchantments());
+        var cached = ArchaeologyJournalServerCatalog.cachedStatus(player, context.ref(), input.enabledConditions(),
+                input.disabledMods(), params, input.environment(), true).selected();
+        if (cached == null) return "null";
+        var apple = ResourceLocation.withDefaultNamespace("apple");
+        var item = cached.table().items().stream().filter(entry -> entry.id().equals(apple)).findFirst().orElseThrow();
+        return JSON.toJson(Map.of("luck", luck, "apple", item.probability().lowerBound()));
+    }
+
+    /** 读取玩家实际场景的测量，或按夹具要求在缓存缺失时发起计算。 */
+    public static String frequencyInput(ServerPlayer player, ResourceLocation id, String assumptionsJson,
+                                        String exclusionsJson, boolean prepare) {
+        var context = requireInvocation(player, id);
+        var ref = context.ref();
+        var constraints = context.constraints();
+        var captured = PlayerStateProbe.probe(player, constraints, constraints.baselineInput(), context.context().host()).input();
+        if (captured.environment() != Environment.CONCRETE) {
+            throw new IllegalStateException("当前位置未签发具体场景: " + id);
+        }
+        var conditions = new ArrayList<>(captured.enabledConditions());
+        var assumptions = JsonParser.parseString(assumptionsJson).getAsJsonObject();
+        var disabledMods = JsonParser.parseString(exclusionsJson).getAsJsonArray().asList().stream()
+                .map(value -> value.getAsString()).toList();
+        for (var option : constraints.conditions()) {
+            if (option.inverted()) continue;
+            var key = option.id();
+            for (var assumption : assumptions.entrySet()) {
+                if (!key.contains("|assumption|" + assumption.getKey() + "|")) continue;
+                var negative = ConditionOption.negativeId(key);
+                conditions.remove(key);
+                conditions.remove(negative);
+                conditions.add(assumption.getValue().getAsBoolean() ? key : negative);
+            }
+        }
+        var selected = ArchaeologyJournalServerCatalog.cachedStatus(player, ref, conditions, disabledMods,
+                captured.params(), captured.environment(), true);
+        if (selected.selected() == null) {
+            if (!prepare) return "null";
+            var request = ArchaeologyJournalServerCatalog.requestSimulation(player, ref, conditions, disabledMods,
+                    captured.params(), captured.environment(), new SimulationTicket(1, ref));
+            return JSON.toJson(Map.of("outcome", request.outcome().toString()));
+        }
+        var input = constraints.resolve(conditions, disabledMods, captured.params(), captured.environment()).orElseThrow();
+        var definition = selected.selected().table();
+        Map<String, Map<String, ?>> items = new LinkedHashMap<>();
+        Map<String, Map<String, ?>> groups = new LinkedHashMap<>();
+        definition.items().forEach(item -> items.put(item.id().toString(), measured(item.probability())));
+        definition.sourceGroups().forEach((source, probability) -> groups.put(source, measured(probability)));
+        return JSON.toJson(Map.of("generation", ref.generation(), "items", items, "groups", groups,
+                "excludedEntries", definition.excludedEntries(), "input", Map.of("key", selected.inputKey(),
+                        "environment", input.environment().toString(), "conditions", input.enabledConditions())));
+    }
+
+    private static Map<String, ?> measured(Probability probability) {
+        var kind = probability.getClass().getSimpleName();
+        if (probability instanceof Probability.Sampled sampled) {
+            return Map.of("kind", kind, "value", sampled.lowerBound(), "upper", sampled.upperBound(),
+                    "hits", sampled.hits(), "draws", sampled.draws());
+        }
+        return Map.of("kind", kind, "value", probability.lowerBound(), "upper", probability.upperBound());
+    }
+
+    /** 判断该玩家是否已解锁指定表。 */
+    public static boolean unlocked(ServerPlayer player, ResourceLocation id) {
+        return ArchaeologyJournalStateHolder.getState(player).isTableUnlocked(id);
+    }
+
+    /** 为夹具已解锁的表触发常规基准计算。 */
+    public static void demandBaseline(ServerPlayer player, List<ResourceLocation> tables) {
+        ArchaeologyJournalServerCatalog.demandBaseline(player, tables);
+    }
+
+    /** 返回已发布目录的概率证据与同轮生效资源的调用和规则，包含未收录表的资源诊断。 */
+    public static String inspectLoot(ServerPlayer player, ResourceLocation id) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("busy", LootProbabilitySimulationWorker.get().isBusy());
+        result.put("generation", ArchaeologyJournalServerCatalog.currentGenerationId());
+        var table = ArchaeologyJournalServerCatalog.displayTable(id);
+        result.put("status", table == null ? null : table.evaluationStatus().toString());
+        var items = new ProbabilityRows();
+        var children = new ProbabilityRows();
+        var groups = new ProbabilityRows();
+        Map<String, List<String>> signatures = new LinkedHashMap<>();
+        if (table != null) {
+            var context = defaultInvocation(player, id);
+            var options = context == null ? List.of() : context.constraints().conditions().stream()
+                    .map(option -> Map.of("id", option.id(), "type", String.valueOf(option.condition().conditionType())))
+                    .toList();
+            var notices = table.modifierNotices().notices().stream()
+                    .map(notice -> Map.of("id", notice.id().toString(), "impact", notice.impact().toString(),
+                            "worldDependent", notice.worldDependent(), "diagnostic", String.valueOf(notice.diagnostic()),
+                            "conditions", notice.conditions().size())).toList();
+            result.put("notices", notices);
+            result.put("possibleUnlisted", table.possibleUnlisted());
+            result.put("excludedEntries", hasBaselineExclusions(player, context));
+            result.put("completionItems", ArchaeologyJournalServerCatalog.completionItems(id).stream()
+                    .map(item -> item.id().toString()).sorted().toList());
+            result.put("options", options);
+            table.items().forEach(entry -> {
+                var key = entry.id().toString();
+                items.add(key, entry.probability());
+                signatures.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry.signature().toStoredKey());
+            });
+            table.childTableProbabilities().forEach(entry -> children.add(entry.tableId().toString(), entry.probability()));
+            table.sourceGroups().forEach(groups::add);
+        }
+        result.put("items", items.bounds);
+        result.put("itemIds", items.bounds.keySet().stream().sorted().toList());
+        result.put("evidence", items.evidence);
+        result.put("signatures", signatures);
+        result.put("children", children.bounds);
+        result.put("childEvidence", children.evidence);
+        result.put("groups", groups.bounds);
+        result.put("groupEvidence", groups.evidence);
+        var effective = effectiveLoot(player.serverLevel().getServer(), id);
+        result.put("calls", effective.calls());
+        result.put("rules", effective.rules());
+        return JSON.toJson(result);
+    }
+
+    private static boolean hasBaselineExclusions(ServerPlayer player, @Nullable BoundInvocation context) {
+        if (context == null) return false;
+        var input = context.constraints().baselineInput();
+        var cached = ArchaeologyJournalServerCatalog.cachedStatus(player, context.ref(), input.enabledConditions(),
+                input.disabledMods(), input.params(), input.environment(), true).selected();
+        return cached != null && cached.table().excludedEntries();
+    }
+
+    private static final class ProbabilityRows {
+        private final Map<String, double[]> bounds = new LinkedHashMap<>();
+        private final Map<String, Map<String, ?>> evidence = new LinkedHashMap<>();
+
+        private void add(String key, Probability probability) {
+            bounds.put(key, new double[]{probability.lowerBound(), probability.upperBound()});
+            evidence.put(key, switch (probability) {
+                case Probability.Sampled sampled -> Map.of("kind", "Sampled", "hits", sampled.hits(), "draws", sampled.draws());
+                case Probability.Exact ignored -> Map.of("kind", "Exact");
+                case Probability.Interval interval -> Map.of("kind", "Interval", "reason", interval.reason().toString());
+                case Probability.Baseline baseline -> Map.of("kind", "Baseline", "lower", baseline.lower(), "upper", baseline.upper(),
+                        "reason", baseline.reason().toString(), "excludedRules",
+                        baseline.excludedRules().stream().map(Object::toString).sorted().toList());
+                case Probability.Unknown unknown -> Map.of("kind", "Unknown", "reason", unknown.reason().toString());
+                default -> Map.of("kind", "NeedsCondition");
+            });
+        }
+    }
+
+    private static @Nullable BoundInvocation defaultInvocation(ServerPlayer player, ResourceLocation id) {
+        var entries = ArchaeologyJournalServerCatalog.invocations(player, id);
+        return entries == null || entries.defaultRef() == null ? null
+                : ArchaeologyJournalServerCatalog.simulationContext(player, entries.defaultRef());
+    }
+
+    private static BoundInvocation requireInvocation(ServerPlayer player, ResourceLocation id) {
+        var invocation = defaultInvocation(player, id);
+        if (invocation == null) throw new IllegalStateException("目录未签发默认调用 " + id);
+        return invocation;
+    }
+
+    private static Rule inspectRule(LootModifierRule rule, ResourceLocation table) {
+        var paths = rule.paths().stream()
+                .filter(path -> path.chance() != 0 && path.tables().stream().allMatch(test -> test.passes(table)))
+                .map(LootCatalogProbe::inspectPath)
+                .toList();
+        var first = paths.getFirst();
+        return new Rule(rule.id().toString(), first.operation(), first.child(), paths);
+    }
+
+    private static RulePath inspectPath(LootModifierRule.Path path) {
+        var tests = path.tests().stream().map(test -> new InputTest(itemId(test.item()), test.present())).toList();
+        var parameters = path.parameters().stream().map(test -> new ParameterTest(
+                test.parameter().getName().toString(), test.matches(),
+                test.type() == null ? null : test.type().getName())).toList();
+        var draws = path.draws().stream().map(draw -> new Draw(draw.table().toString(), draw.kind().name())).toList();
+        String child = draws.size() == 1 ? draws.getFirst().table() : null;
+        return new RulePath(tests, parameters, path.operation().name(), path.chance(), child, draws,
+                itemId(path.removedItem()));
+    }
+
+    private static @Nullable String itemId(@Nullable Item item) {
+        return item == null ? null : BuiltInRegistries.ITEM.getKey(item).toString();
+    }
+
+    private record EffectiveLoot(List<Call> calls, List<Rule> rules) {}
+
+    private record Call(String source, String target, String position, String kind) {
+        private static Call from(LootCallSite call) {
+            return new Call(call.source().toString(), call.target().toString(), call.position(), call.kind().name());
+        }
+    }
+
+    private record Rule(String id, String operation, @Nullable String child, List<RulePath> paths) {}
+
+    private record RulePath(List<InputTest> tests, List<ParameterTest> parameters, String operation, double chance,
+                            @Nullable String child, List<Draw> draws, @Nullable String removedItem) {}
+
+    private record InputTest(@Nullable String item, boolean present) {}
+
+    private record ParameterTest(String id, boolean present, @Nullable String type) {}
+
+    private record Draw(String table, String kind) {}
+
+    private record Fixtures(Map<String, List<String>> members, Map<String, String> roots) {}
+
+    private record Snapshot(long generation, @Nullable String measured, Fixtures fixtures, boolean busy) {}
+}
