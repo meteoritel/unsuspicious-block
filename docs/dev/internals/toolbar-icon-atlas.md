@@ -9,9 +9,9 @@
 | 图集路径 | `common/src/main/resources/assets/unsuspiciousblock/textures/gui/ui_atlas.png` |
 | 图集尺寸 | `256 x 128 px`（RGBA 像素风，最近邻采样） |
 | 生成入口 | [`generate_ui_atlas.py`](../../../tools/drawer/generate_ui_atlas.py)（源码按界面来源拆分为 [`tools/drawer/atlas/`](../../../tools/drawer/atlas/) 各子模块） |
-| 取样契约 | `UiAtlas` 显式传入 `textureWidth = 256`、`textureHeight = 128` 构造 `UiIcon.Sprite` 与 `UiNineSlice` |
+| 取样契约 | `UiAtlas` 为网格图标、独立精灵和九宫格统一传入整张贴图的尺寸 |
 
-> `UiIconSheet` 按规则网格宽高乘积推导贴图尺寸；由于 `ui_atlas.png` 混排多种尺寸精灵与九宫格，[`UiAtlas`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/UiAtlas.java) 使用带总尺寸参数的 `UiIcon.Sprite` 与 `UiNineSlice` 取样，禁止手算或硬编码散落 UV。
+> Zone 1 使用 `UiIconSheet.registry(...)` 将 `UiAtlas.Icon` 的行列映射为图标，显式指定网格原点 `(0, 0)` 与整图尺寸 `256 x 128`。Zone 2 和 Zone 3 的独立精灵使用 `UiIcon.Sprite`，Zone 4 的九宫格使用 `UiNineSlice`。各区的取样坐标统一由 `UiAtlas` 管理。
 
 ## 2. 分区规划
 

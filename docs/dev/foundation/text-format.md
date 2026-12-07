@@ -98,9 +98,10 @@ lang 值一律为纯文本，样式由代码 `withStyle` 控制。
 | [`core/item/DescribedItem`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/item/DescribedItem.java) | 只需简介说明的素材类物品基类（古代金币 / 失落书页 / 基页 / 花火粉） |
 | [`core/block/SealedContentsDisplay`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/block/SealedContentsDisplay.java) | 封存信息行构建，物品 tooltip 与 Jade 共用 |
 | kit `style.UiTextScheme`、[`client/ui/theme/JournalTextColors`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalTextColors.java) | GUI 共同文字语义色与书页专属色（`NAME`、`SEVERE`、`SELECTED`、`COLLECTION`、`PROB_*`），见「GUI 内文本规范」 |
-| [`client/ui/theme/JournalPalette`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalPalette.java) | 羊皮纸书页边框、卡片底纹、遮罩与统一进度条（`drawProgressBar`），全部显式 8 位 ARGB |
+| [`client/ui/theme/JournalPalette`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalPalette.java) | 羊皮纸书页的结构色、遮罩、插槽及指标底纹。提供进度条共用的 `UiProgressBar.Style`、完成色与标签色 |
 | [`client/ui/support/JournalTooltipBuilder`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/support/JournalTooltipBuilder.java)、[`client/ui/support/AcquisitionPathSimplifier`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/support/AcquisitionPathSimplifier.java) | 考古笔记物品 / 子表 / 标签 Tooltip 规格构建与展示侧多路径化简（剥离通用与 `world_source` 包装、合并同构位置途径、提取公共条件并绑定暗底语义图标） |
-| [`client/ui/tooltip/JournalTooltipSpec`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/tooltip/JournalTooltipSpec.java)、[`JournalRichTooltip`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/tooltip/JournalRichTooltip.java) | 考古笔记富文本 Tooltip 规格与原版风格呈现器（基于 kit `UiTooltipPanel` 绘制古铜墨板外框、暗底图标行、流式指标/条件芯片条、细分隔线、途径竖标分组与可选 `TooltipComponent` 缩略图，内置两阶段宽度自适应与高度预算防截断） |
+| `UiRichTooltipSpec`、`UiRichTooltip` | `UiRichTooltipSpec` 承载文本行、图标行、芯片条、分隔线、分组标题与可选缩略图。`UiRichTooltip` 按主题绘制，并按可用宽度和高度重排或截断内容 |
+| [`JournalRichTooltip`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/tooltip/JournalRichTooltip.java) | 将 `UiRichTooltip.presentation` 绑定到命中结果，传入宿主样式与 `ModTooltipComponents` 图像解析器，并为未指定溢出提示的内容补充默认本地化文案 |
 | [`client/anvil/AnvilBreakdownTooltipBuilder`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/anvil/AnvilBreakdownTooltipBuilder.java)、[`client/grindstone/GrindstoneBreakdownTooltipBuilder`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/grindstone/GrindstoneBreakdownTooltipBuilder.java)、[`client/enchantment/EnchantmentRevealTooltipBuilder`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/enchantment/EnchantmentRevealTooltipBuilder.java) | 附魔台候选揭示与铁砧 / 砂轮分解预览（猫之瞳携带者可见），统一使用 `TooltipBuilder` 语义色常量 |
 
 ## 7. 扩展点：新增物品 tooltip 的标准流程
@@ -115,7 +116,7 @@ GUI 内文本提示的新增 / 修改流程见「GUI 内文本规范」的「新
 
 ## 8. GUI 内文本规范
 
-GUI 覆盖范围 = 屏幕内的 **hover tooltip**（按钮 / 条目 / 帮助等提示，一律走原版 `renderTooltip`、kit `withTextTooltip` 或基于 `UiTooltipPanel` + `UiTooltipSkin` 的 [`JournalRichTooltip`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/tooltip/JournalRichTooltip.java) 渲染）与**自绘文本**（面板标题、状态行、提示、空状态文案等）。Toast 与 HUD 文本暂不在本节范围内，需要时再扩展。
+本节涵盖屏幕内的 **hover tooltip**（按钮、条目与帮助提示）和**自绘文本**（面板标题、状态行、提示与空状态文案）。
 
 ### 8.1 结构规则（弱化五段式）
 
@@ -142,14 +143,14 @@ GUI 覆盖范围 = 屏幕内的 **hover tooltip**（按钮 / 条目 / 帮助等�
 ### 8.3 归并与边界规则
 
 - **按语义取色**：无损失标注使用 `positive`，提示使用 `hint`，转换标注使用 `accent`；书签 Tab 选中态与悬停态随 `UiTextScheme.PARCHMENT`（`title` / `body`），不使用与羊皮纸反差过大的高饱和黄色；
-- **书页结构色与显式 ARGB**：羊皮纸边框、卡片底纹、分隔线、暖色遮罩及三处进度条（目录、介绍页、日志详情）统一由 [`JournalPalette`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalPalette.java) 维护并共用 `JournalPalette.drawProgressBar`；所有传给 `GuiGraphics.fill` 或文本渲染的整数色值统一写成显式 8 位 ARGB（`0xAARRGGBB`），防止漏写 `0xFF` Alpha 导致填充透明失效；
+- **书页结构色与显式 ARGB**。羊皮纸边框、卡片底纹、分隔线与暖色遮罩由 `JournalPalette` 维护。目录、介绍页与日志详情各自持有 `UiProgressBar` 实例，共用 `JournalPalette` 的进度条样式与完成色。传给 `GuiGraphics.fill` 或文本渲染的整数色值统一使用显式 ARGB（`0xAARRGGBB`）。
 - **暗底界面收拢到 `UiTextScheme.DARK`**：战利品管理等暗色界面统一取 `UiTextScheme.DARK` 语义槽位；
-- hover tooltip 一律走原版 `renderTooltip`、kit `withTextTooltip` 或基于 `UiTooltipPanel` 的 [`JournalRichTooltip`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/tooltip/JournalRichTooltip.java) 渲染，只允许使用 `TooltipBuilder` 亮色语义常量或白字，不夹带 `UiTextScheme.PARCHMENT` / 棕色字；底层技术 ID（如条件注册名、子表或标签完整 ID）默认隐藏，仅在原版高级提示（`F3+H`）开启时展示；
+- **悬停提示**。普通提示走原版 `renderTooltip` 或 `UiPointerHit.withTextTooltip`，笔记富提示由 `JournalRichTooltip` 接入 kit `UiRichTooltip`。暗底提示文字使用 `TooltipBuilder` 的亮色语义常量或白字。底层技术 ID（如条件注册名、子表或标签完整 ID）仅在原版高级提示（`F3+H`）开启时展示。
 - lang 值一律纯文本、样式由代码控制（同「本地化键命名规则」的约束）。
 
 ### 8.4 新增 GUI 文本的标准流程
 
-1. 羊皮纸书页自绘文本 → 从 `UiTextScheme.PARCHMENT` 取共同语义，专属语义取 [`JournalTextColors`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalTextColors.java)；暗色界面取 `UiTextScheme.DARK`；非文本结构色、遮罩与进度条取 [`JournalPalette`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalPalette.java)；
-2. GUI 内 hover tooltip → 仅用 `TooltipBuilder` 语义常量构建 `List<Component>`，交原版 `renderTooltip` 或 `UiPointerHit.withTextTooltip` 渲染；
+1. 羊皮纸书页的共用文字色取 `UiTextScheme.PARCHMENT`，专属语义色取 `JournalTextColors`。暗色界面取 `UiTextScheme.DARK`。书页结构色、遮罩与进度条配色取 `JournalPalette`。
+2. 普通 hover tooltip 使用 `TooltipBuilder` 语义常量组装 `List<Component>`，交给原版 `renderTooltip` 或 `UiPointerHit.withTextTooltip`。需要图标行、芯片条或缩略图时，由宿主构造 `UiRichTooltipSpec`，通过 `JournalRichTooltip.attach` 绑定到命中结果。
 3. 长内容按 8.1 分段；需要展开详情 → 复用 `TooltipBuilder#expandable`；
 4. 键命名用 `screen.unsuspiciousblock.<screen>.<seg>`，同步添加 en_us / zh_cn 两个键，并校验 JSON。

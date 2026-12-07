@@ -42,7 +42,7 @@
 - 展开父表展示其直接子表。从父表跳转、历史回退与子页返回使用分类、完整父路径和表 ID 定位目录行。全局搜索及默认定位优先使用表自己的顶层入口，其余表沿从分类顶层出发的最短路径定位。
 - 对外暴露的滚动偏移 API（`getScrollOffset` / `setScrollOffset`）保持以条目为单位，内部按当前视图步长转换为像素并在模式切换或窗口变化后重新钳制。
 
-目录展示记录位于 `journal/catalog/CategoryEntryData` 与 `CatalogEntryData`。模型重建不接收面板，根 `syncCatalogProjection()` 提交分类或行，模式变化时同步装配工具栏。搜索和显式导航定位选择，同模式的数据刷新保留视口偏移。动态文本缓存 `text/PanelTextMetrics` 由具体面板持有，按业务内容、语言资源和 Font 身份失效。
+目录展示记录位于 `journal/catalog/CategoryEntryData` 与 `CatalogEntryData`。根 `syncCatalogProjection()` 将模型生成的分类或行提交给面板，模式变化时同步装配工具栏。搜索和显式导航定位选择，同模式的数据刷新保留视口偏移。面板持有 UI Kit 的 `UiTextMetrics`，缓存文本测宽和省略结果。缓存随 `Font` 或 `Language` 实例变化自动失效，面板在业务内容更新或资源重载时显式清空。
 
 ### 2.2 追踪管理页面 (`LootTableManagementScreen`)
 
