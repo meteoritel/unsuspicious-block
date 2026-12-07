@@ -23,9 +23,9 @@ public final class JournalTransferOutbox {
     /** 空数据向接收方报告容量失败。排队超限后用同一流的失败帧释放双方状态。 */
     public void offer(Kind kind, long revision, long ticket, byte @Nullable [] bytes) {
         if (overflow) return;
-        if (bytes != null && bytes.length > kind.maxBytes()) {
+        if (bytes != null && bytes.length > kind.maxWireBytes()) {
             Constants.LOG.warn("{}{} revision {} ticket {} has a {}-byte transaction; the limit is {} bytes",
-                    Constants.LOG_TAG, kind, revision, ticket, bytes.length, kind.maxBytes());
+                    Constants.LOG_TAG, kind, revision, ticket, bytes.length, kind.maxWireBytes());
             bytes = null;
         }
         if (bytes == null) bytes = new byte[0];

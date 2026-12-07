@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.platform.services.INetworkHelper;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -17,8 +16,7 @@ public class FabricNetworkHelper implements INetworkHelper {
     public boolean supportsJournal(ServerPlayer player) {
         return ServerPlayNetworking.canSend(player, JournalTransferPayload.TYPE)
                 && ServerPlayNetworking.canSend(player, SyncLootInvocationPayload.TYPE)
-                && ServerPlayNetworking.canSend(player, SyncScenarioResultPayload.TYPE)
-                && ServerPlayNetworking.canSend(player, SyncTableDetailPayload.TYPE);
+                && ServerPlayNetworking.canSend(player, SyncScenarioResultPayload.TYPE);
     }
 
     @Override

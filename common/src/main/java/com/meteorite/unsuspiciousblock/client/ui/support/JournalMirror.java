@@ -110,10 +110,10 @@ public final class JournalMirror {
             return;
         }
         try {
-            byte[] bytes = assembly.accept(piece, System.currentTimeMillis());
+            byte[] bytes = assembly.accept(piece, JournalClientConnection.transferTime());
             if (bytes == null) return;
             long nbtBudget = kind == Kind.LOG_HISTORY ? kind.maxBytes() + 1024L * 1024 : kind.maxBytes() * 2L;
-            CompoundTag tag = JournalWireNbt.decode(bytes, nbtBudget);
+            CompoundTag tag = JournalWireNbt.decode(bytes, kind.maxBytes(), nbtBudget);
             switch (kind) {
                 case LOG_SUMMARY -> applyBaseline(piece.revision(), tag);
                 case LOG_HISTORY -> applyHistory(tag);
@@ -132,7 +132,7 @@ public final class JournalMirror {
     }
 
     void tick() {
-        long now = System.currentTimeMillis();
+        long now = JournalClientConnection.transferTime();
         if (waitingSummary && deadline == 0) deadline = now + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         if (!failed && (assembly.expired(now)
                 || !assembly.active() && deadline != 0 && now >= deadline && (waitingSummary || status == Status.LOADING))) {
@@ -151,7 +151,7 @@ public final class JournalMirror {
         sortRevision++;
         commitTotals(next, revision);
         waitingSummary = false;
-        if (status == Status.LOADING) deadline = System.currentTimeMillis() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
+        if (status == Status.LOADING) deadline = JournalClientConnection.transferTime() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         else recovered = false;
     }
 
@@ -226,7 +226,7 @@ public final class JournalMirror {
         assembly.clear();
         waitingSummary = true;
         summaryTicket = ++nextTicket;
-        deadline = System.currentTimeMillis() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
+        deadline = JournalClientConnection.transferTime() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         send(Action.SUMMARY, summaryTicket, null);
         if (selected != null) requestHistory();
     }

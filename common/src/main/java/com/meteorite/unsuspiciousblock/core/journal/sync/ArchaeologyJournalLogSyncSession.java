@@ -8,6 +8,8 @@ import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogPublication;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalTransferOutbox;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalPublicationTickets;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Cancel;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Stream;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,7 +32,10 @@ public final class ArchaeologyJournalLogSyncSession {
     private @Nullable DeleteBatch deleteBatch;
     private JournalTransferOutbox catalog = new JournalTransferOutbox();
     private JournalPublicationTickets catalogTickets = new JournalPublicationTickets();
+    private JournalTransferOutbox detail = new JournalTransferOutbox();
     private JournalPublicationTickets detailTickets = new JournalPublicationTickets();
+    private JournalTransferOutbox invocation = new JournalTransferOutbox();
+    private JournalPublicationTickets invocationTickets = new JournalPublicationTickets();
     private JournalTransferOutbox progress = new JournalTransferOutbox();
     private JournalPublicationTickets progressTickets = new JournalPublicationTickets();
     private JournalLogPublication publication = new JournalLogPublication();
@@ -75,7 +80,10 @@ public final class ArchaeologyJournalLogSyncSession {
         this.publication = other.publication;
         this.catalog = other.catalog;
         this.catalogTickets = other.catalogTickets;
+        this.detail = other.detail;
         this.detailTickets = other.detailTickets;
+        this.invocation = other.invocation;
+        this.invocationTickets = other.invocationTickets;
         this.progress = other.progress;
         this.progressTickets = other.progressTickets;
         this.deleteBatch = other.deleteBatch;
@@ -132,8 +140,31 @@ public final class ArchaeologyJournalLogSyncSession {
 
     public JournalPublicationTickets catalogTickets() { return catalogTickets; }
 
-    /** 详情请求独立排序，防止重复请求触发重编码。 */
-    public JournalPublicationTickets detailTickets() { return detailTickets; }
+    /** 新票据只替换当前单表下行队列，重复请求共享已接受票据。 */
+    public boolean beginDetail(long ticket) {
+        if (!detailTickets.advance(ticket)) return false;
+        detail.clear();
+        return true;
+    }
+
+    /** 调用说明与静态详情各有一个在途事务，因此打开同一页时可以同时推进。 */
+    public boolean beginInvocation(long ticket) {
+        if (!invocationTickets.advance(ticket)) return false;
+        invocation.clear();
+        return true;
+    }
+
+    /** 独立发送窗口让大表的静态路径和调用说明可以分别交付。 */
+    public JournalTransferOutbox detail() { return detail; }
+
+    /** 保留调用说明的分片位置，后续切换调用可以单独撤回。 */
+    public JournalTransferOutbox invocation() { return invocation; }
+
+    /** 只释放被点名的在途事务，迟到的取消票据不会影响更新的请求。 */
+    public void cancel(Cancel cancel) {
+        if (cancel.stream() == Stream.DETAIL && cancel.ticket() == detailTickets.latest()) detail.clear();
+        if (cancel.stream() == Stream.INVOCATION && cancel.ticket() == invocationTickets.latest()) invocation.clear();
+    }
 
     /** 同连接的进度发布窗口。 */
     public JournalTransferOutbox progress() { return progress; }

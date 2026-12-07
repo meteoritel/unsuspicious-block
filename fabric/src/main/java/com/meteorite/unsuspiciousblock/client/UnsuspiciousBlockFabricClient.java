@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Cancel;
+
 import com.meteorite.unsuspiciousblock.client.render.PurrmintPotionModels;
 import com.meteorite.unsuspiciousblock.client.tooltip.BreakdownPreview;
 import com.meteorite.unsuspiciousblock.client.tooltip.PurrmintPotionTooltip;
@@ -50,7 +52,8 @@ public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
         ModClientLifecycle.install(ClientPlayNetworking::send,
                 () -> ClientPlayNetworking.canSend(RequestJournalLogPayload.TYPE)
                         && ClientPlayNetworking.canSend(RequestCatalogPayload.TYPE)
-                        && ClientPlayNetworking.canSend(RequestTableDetailPayload.TYPE));
+                        && ClientPlayNetworking.canSend(RequestTableDetailPayload.TYPE)
+                        && ClientPlayNetworking.canSend(Cancel.TYPE));
         BlockRenderLayerMap.INSTANCE.putBlocks(RenderType.cutout(),
                 ModBlocks.PURRMINT.get(), ModBlocks.PURRMINT_CROP.get(), ModBlocks.POTTED_PURRMINT.get());
         // 注册按键绑定

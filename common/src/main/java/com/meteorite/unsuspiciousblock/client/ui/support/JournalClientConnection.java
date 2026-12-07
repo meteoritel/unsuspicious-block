@@ -10,7 +10,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPrevie
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload.Operation;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload.Result;
@@ -23,6 +22,7 @@ import com.meteorite.unsuspiciousblock.client.ui.screen.JournalLogRetentionScree
 import com.meteorite.unsuspiciousblock.client.network.ClientNetwork;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.core.RegistryAccess;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -33,6 +33,7 @@ import java.util.function.Consumer;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 连接归属、加载、接包提交与持久化的唯一推进宿主。
@@ -43,7 +44,7 @@ public final class JournalClientConnection {
     private static long epoch;
     private static Consumer<Component> editNotifier = message -> {};
     private static final JournalMirror OFFLINE_LOG = new JournalMirror();
-    private static ScenarioSession scenario = new ScenarioSession(ClientNetwork::sendToServer, System::currentTimeMillis,
+    private static ScenarioSession scenario = new ScenarioSession(ClientNetwork::sendToServer, JournalClientConnection::transferTime,
                 ArchaeologyJournalClientState::refreshCatalog);
 
     /**
@@ -76,6 +77,9 @@ public final class JournalClientConnection {
         private final long epoch;
         private long receivedNanos;
         private long preferencesLoadedNanos;
+        private long lastTickNanos = startedNanos;
+        private long activeNanos;
+        private boolean paused;
         private final JournalMirror mirror;
         private final LootResultPreviewCache signaturePreviews;
         private final boolean supported;
@@ -90,6 +94,14 @@ public final class JournalClientConnection {
             this.signaturePreviews = new LootResultPreviewCache(source.registryAccess());
             if (!supported) this.mirror.unavailable();
         }
+
+        private void advanceClock(boolean paused) {
+            long now = System.nanoTime();
+            // 两端都处于运行态才计入间隔，避免恢复的第一个 tick 吃进暂停时间。
+            if (!this.paused && !paused) activeNanos += now - lastTickNanos;
+            lastTickNanos = now;
+            this.paused = paused;
+        }
     }
 
     private static final class PendingEdit {
@@ -97,7 +109,7 @@ public final class JournalClientConnection {
         private final Operation operation;
         private final @Nullable ResourceLocation table;
         private final Consumer<JournalLogEditResultPayload> complete;
-        private final long deadline = System.currentTimeMillis() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
+        private final long deadline = transferTime() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         private @Nullable JournalLogEditResultPayload result;
 
         private PendingEdit(UUID id, Operation operation, @Nullable ResourceLocation table,
@@ -171,7 +183,7 @@ public final class JournalClientConnection {
         if (pending == null) return;
         JournalLogEditResultPayload result = pending.result;
         if (result == null || result.revision() > session.mirror.committed()) {
-            if (System.currentTimeMillis() < pending.deadline) return;
+            if (transferTime() < pending.deadline) return;
             result = new JournalLogEditResultPayload(pending.id, pending.operation, pending.table,
                     Result.EXPIRED, 0, 0, 0, session.mirror.totals().limit());
         }
@@ -202,21 +214,23 @@ public final class JournalClientConnection {
         return session == null ? OFFLINE_LOG : session.mirror;
     }
 
+    /** 分片由当前连接使用各流的票据和注册表提交。 */
     public static void receiveTransfer(JournalTransferPayload piece) {
+        Session session = current;
+        if (session == null || !session.supported) return;
+        RegistryAccess registries = session.source.registryAccess();
         switch (piece.kind().stream()) {
-            case LOG -> log().receive(piece);
+            case LOG -> session.mirror.receive(piece);
             case PROGRESS -> ArchaeologyJournalClientState.receiveProgress(piece);
-            case CATALOG -> {
-                Session session = current;
-                if (session != null) ArchaeologyJournalClientState.receiveCatalogTransfer(piece, session.source.registryAccess());
-            }
+            case CATALOG -> ArchaeologyJournalClientState.receiveCatalogTransfer(piece, registries);
+            case DETAIL -> scenario.receiveDetailTransfer(piece, registries);
+            case INVOCATION -> scenario.receiveInvocationTransfer(piece, registries);
         }
     }
 
-    /** 详情解码使用提交此回执的连接注册表。 */
-    public static void receiveDetail(SyncTableDetailPayload payload) {
-        var session = current;
-        if (session != null) scenario.receiveDetail(payload, session.source.registryAccess());
+    static long transferTime() {
+        Session session = current;
+        return session == null ? 1L : 1L + TimeUnit.NANOSECONDS.toMillis(session.activeNanos);
     }
 
     /** Fabric 同连接协商缺少版本化通道时展示不可用状态。 */
@@ -254,7 +268,8 @@ public final class JournalClientConnection {
 
     /** 等到玩家就绪后加载偏好，再应用本连接收到的事务。 */
     public static void tick() {
-        ClientPacketListener source = Minecraft.getInstance().getConnection();
+        Minecraft minecraft = Minecraft.getInstance();
+        ClientPacketListener source = minecraft.getConnection();
         Session session = current;
         if (source == null) {
             if (session != null) {
@@ -270,9 +285,10 @@ public final class JournalClientConnection {
             current = session;
             profileCatalog("session_created", session.startedNanos, 0, 0, null, 0);
         }
+        session.advanceClock(minecraft.getSingleplayerServer() != null && minecraft.isPaused());
         if (!session.loaded) {
             // 偏好路径需要玩家身份，目录发布也要等到同一份偏好已应用。
-            if (Minecraft.getInstance().player == null) return;
+            if (minecraft.player == null) return;
             long ready = System.nanoTime();
             profileCatalog("player_ready", ready, session.startedNanos, 0, null, 0);
             Path preferencesPath = JournalLocalPersistence.resolveCurrentPath(JournalUiPreferencesStore.STORAGE_FILE);
@@ -292,7 +308,7 @@ public final class JournalClientConnection {
             }
         }
         JournalClientConnection.scenario().tick();
-        var screen = Minecraft.getInstance().screen;
+        var screen = minecraft.screen;
         if (!(screen instanceof ArchaeologyJournalScreen || screen instanceof JournalLogNoteEditScreen
                 || screen instanceof JournalLogRetentionScreen)) {
             session.mirror.select(null);
@@ -317,7 +333,7 @@ public final class JournalClientConnection {
     private static void resetConnectionStates() {
         ArchaeologyJournalClientState.resetConnectionMemory();
         scenario.retire();
-        scenario = new ScenarioSession(ClientNetwork::sendToServer, System::currentTimeMillis,
+        scenario = new ScenarioSession(ClientNetwork::sendToServer, JournalClientConnection::transferTime,
                 ArchaeologyJournalClientState::refreshCatalog);
         for (Runnable reset : connectionResets) {
             reset.run();

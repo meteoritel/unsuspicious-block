@@ -1,11 +1,17 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalTransferAssembly;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Cancel;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Stream;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
@@ -115,7 +121,7 @@ public final class ScenarioSession {
     private record ResultKey(LootInvocationRef ref, String input) {
     }
 
-    private record DescriptionRequest(long id, LootInvocationRef ref, long started) {
+    private record DescriptionRequest(long id, LootInvocationRef ref, long started, boolean openScenario, boolean retried) {
     }
 
     private record DraftProbe(long id, Draft draft, long started, Consumer<DraftProbeResult> complete) {
@@ -127,6 +133,8 @@ public final class ScenarioSession {
     private List<ResourceLocation> requestedTreePath = List.of();
     private long viewRevision;
     private @Nullable DescriptionRequest descriptionRequest;
+    private final JournalTransferAssembly invocationAssembly = new JournalTransferAssembly();
+    private @Nullable CustomPacketPayload earlyInvocationOutcome;
     private @Nullable Descriptor descriptor;
     private final Set<LootInvocationRef> unavailableDescriptors = new LinkedHashSet<>();
     private final Map<LootInvocationAddress, LootInvocationRef> catalogRefs = new HashMap<>();
@@ -134,9 +142,10 @@ public final class ScenarioSession {
     private long generation;
     private @Nullable ResourceLocation visibleTable;
     private @Nullable DetailRequest detailRequest;
+    private final JournalTransferAssembly detailAssembly = new JournalTransferAssembly();
     private @Nullable ResourceLocation unavailableDetail;
 
-    private record DetailRequest(long ticket, ResourceLocation table, long started) {}
+    private record DetailRequest(long ticket, ResourceLocation table, String hash, long started, boolean retried) {}
 
     private static final class State {
         private final Map<ResourceLocation, TableSummary> TABLES = new LinkedHashMap<>();
@@ -455,7 +464,7 @@ public final class ScenarioSession {
             generation = nextGeneration;
             state.DETAILS.clear();
             snapshots.clear();
-            detailRequest = null;
+            cancelDetail();
             unavailableDetail = null;
             state.RESULTS.clear();
             state.FAILURES.clear();
@@ -464,7 +473,7 @@ public final class ScenarioSession {
             descriptions.clear();
             unavailableDescriptors.clear();
             setVisibleRef(null);
-            descriptionRequest = null;
+            cancelDescription();
         }
         state.TABLES.clear();
         for (var table : tables) {
@@ -491,7 +500,7 @@ public final class ScenarioSession {
         state.FAILURES.keySet().removeIf(key -> hosts.contains(key.ref().address().tableId()));
         state.CACHE_QUERIES.keySet().removeAll(hosts);
         if (descriptionRequest != null && hosts.contains(descriptionRequest.ref().address().tableId())) {
-            descriptionRequest = null;
+            cancelDescription();
         }
         if (hosts.contains(visibleTable)) {
             unavailableDetail = null;
@@ -694,9 +703,9 @@ public final class ScenarioSession {
         if (!Objects.equals(visibleTable, table) || !Objects.equals(requestedAddress, address)
                 || !requestedTreePath.equals(path)) {
             setVisibleRef(null);
-            descriptionRequest = null;
+            cancelDescription();
             if (!Objects.equals(visibleTable, table)) {
-                detailRequest = null;
+                cancelDetail();
                 unavailableDetail = null;
             }
             visibleTable = table;
@@ -707,19 +716,34 @@ public final class ScenarioSession {
         updateVisibleTable();
     }
 
-    /** 提交仍在等待的调用说明，并接续同票据的测量。 */
-    public void receiveInvocation(SyncLootInvocationPayload payload) {
+    /** 两种交付路径都以同一票据提交调用说明，早到的测量等待说明完成。 */
+    public void receiveInvocationTransfer(JournalTransferPayload piece, RegistryAccess registries) {
         var pending = descriptionRequest;
-        if (!active || pending == null || pending.id() != payload.requestId()
-                || !pending.ref().equals(payload.ref()) || payload.ref().generation() != generation
-                || expired(pending.started(), CACHE_QUERY_TIMEOUT_MS)) return;
-        descriptionRequest = null;
-        var call = payload.descriptor();
-        if (call == null || !call.ref().equals(payload.ref())) {
-            unavailableDescriptors.add(payload.ref());
-            updateVisibleTable();
+        if (pending == null || pending.id() != piece.ticket() || piece.revision() != generation) return;
+        if (piece.total() == 0) {
+            failDescription(pending);
             return;
         }
+        SyncLootInvocationPayload.Reply reply;
+        try {
+            byte[] wire = invocationAssembly.accept(piece, clock.getAsLong());
+            if (wire == null) return;
+            reply = SyncLootInvocationPayload.decode(wire, registries);
+            if (!pending.ref().equals(reply.ref())) throw new DecoderException("Archaeology invocation reference mismatch");
+        } catch (RuntimeException exception) {
+            Constants.LOG.warn("{}Failed to decode archaeology invocation: ref={} ticket={}",
+                    Constants.LOG_TAG, pending.ref(), pending.id(), exception);
+            recoverDescription(pending);
+            return;
+        }
+        if (reply.descriptor() == null) {
+            failDescription(pending);
+            return;
+        }
+        descriptionRequest = null;
+        var outcome = earlyInvocationOutcome;
+        earlyInvocationOutcome = null;
+        var call = reply.descriptor();
         descriptions.put(call.ref(), call);
         while (descriptions.size() > INPUT_CACHE_CAPACITY) {
             descriptions.remove(descriptions.keySet().iterator().next());
@@ -728,9 +752,11 @@ public final class ScenarioSession {
         call.entries().entryRefs().forEach(this::index);
         if (call.ref().equals(visibleRef)) {
             var input = activateDescriptor(call);
-            String accepted = payload.inputKey();
+            String accepted = reply.inputKey();
             if (accepted != null && input != null && accepted.equals(input.key())) {
                 beginMeasurement(new ResultKey(call.ref(), accepted), pending.id());
+                if (outcome instanceof SyncScenarioResultPayload result) receive(result);
+                if (outcome instanceof ScenarioRequestRejectedPayload rejection) receiveRejection(rejection);
             }
         }
         updateVisibleTable();
@@ -780,44 +806,62 @@ public final class ScenarioSession {
 
     private void requestDetail(ResourceLocation id) {
         var summary = state.TABLES.get(id);
-        if (summary == null || state.DETAILS.containsKey(id) || id.equals(unavailableDetail)) return;
-        if (detailRequest != null) {
-            if (expired(detailRequest.started(), CACHE_QUERY_TIMEOUT_MS)) {
-                unavailableDetail = id;
-                detailRequest = null;
-            }
-            return;
-        }
-        long ticket = ++sequence;
-        detailRequest = new DetailRequest(ticket, id, clock.getAsLong());
-        send.accept(new RequestTableDetailPayload(ticket, generation, id, summary.detailHash()));
+        if (summary == null || state.DETAILS.containsKey(id) || id.equals(unavailableDetail) || detailRequest != null) return;
+        startDetail(id, summary.detailHash(), false);
     }
 
-    /** 详情只有在票据及索引摘要匹配后才进入本连接的内存。 */
-    public void receiveDetail(SyncTableDetailPayload payload, RegistryAccess registries) {
+    private void startDetail(ResourceLocation table, String hash, boolean retried) {
+        long ticket = ++sequence;
+        detailRequest = new DetailRequest(ticket, table, hash, clock.getAsLong(), retried);
+        send.accept(new RequestTableDetailPayload(ticket, generation, table, hash));
+    }
+
+    /** 详情只有在同代票据、索引摘要和表身份匹配后才进入本连接的内存。 */
+    public void receiveDetailTransfer(JournalTransferPayload piece, RegistryAccess registries) {
         var request = detailRequest;
-        if (request == null || request.ticket() != payload.ticket() || payload.generation() != generation
-                || !request.table().equals(payload.table())) return;
+        if (request == null || request.ticket() != piece.ticket() || piece.revision() != generation) return;
         var id = request.table();
-        var table = state.TABLES.get(id);
-        if (table == null || !table.detailHash().equals(payload.hash())) return;
-        detailRequest = null;
-        if (payload.body().length == 0) {
-            unavailableDetail = id;
+        if (piece.total() == 0) {
+            failDetail(request);
             return;
         }
         TableDetailData detail;
         try {
-            detail = payload.decodeDetail(registries);
+            byte[] wire = detailAssembly.accept(piece, clock.getAsLong());
+            if (wire == null) return;
+            byte[] body = JournalWireCompression.decode(wire, piece.kind().maxBytes());
+            detail = SyncTableDetailPayload.decodeCanonical(body, id, request.hash(), registries);
         } catch (RuntimeException exception) {
             Constants.LOG.warn("{}Failed to decode archaeology table detail: table={} generation={} ticket={}",
                     Constants.LOG_TAG, id, generation, request.ticket(), exception);
-            unavailableDetail = id;
+            recoverDetail(request);
             return;
         }
+        detailRequest = null;
         state.DETAILS.put(id, detail);
         if (state.DETAILS.size() > DETAIL_CACHE_CAPACITY) snapshots.remove(state.DETAILS.pollFirstEntry().getKey());
         projectionChanged(id);
+    }
+
+    private void recoverDetail(DetailRequest request) {
+        if (request.retried()) {
+            failDetail(request);
+            return;
+        }
+        detailAssembly.clear();
+        startDetail(request.table(), request.hash(), true);
+    }
+
+    private void failDetail(DetailRequest request) {
+        cancelDetail();
+        unavailableDetail = request.table();
+        projectionChanged(request.table());
+    }
+
+    private void cancelDetail() {
+        if (detailRequest != null) send.accept(new Cancel(Stream.DETAIL, detailRequest.ticket()));
+        detailAssembly.clear();
+        detailRequest = null;
     }
 
     private @Nullable LootInvocationRef resolveTreePath(List<ResourceLocation> path) {
@@ -864,16 +908,14 @@ public final class ScenarioSession {
     }
 
     private void requestDescription(LootInvocationRef ref, boolean openScenario) {
-        long now = clock.getAsLong();
-        if (descriptionRequest != null && descriptionRequest.ref().equals(ref)) {
-            if (now - descriptionRequest.started() < CACHE_QUERY_TIMEOUT_MS) return;
-            descriptionRequest = null;
-            unavailableDescriptors.add(ref);
-            projectionChanged(visibleTable);
-            return;
-        }
+        if (descriptionRequest != null && descriptionRequest.ref().equals(ref)) return;
+        cancelDescription();
+        startDescription(ref, openScenario, false);
+    }
+
+    private void startDescription(LootInvocationRef ref, boolean openScenario, boolean retried) {
         long id = ++sequence;
-        descriptionRequest = new DescriptionRequest(id, ref, now);
+        descriptionRequest = new DescriptionRequest(id, ref, clock.getAsLong(), openScenario, retried);
         if (openScenario) {
             var saved = SimulationPreferenceStore.get(ref.address());
             send.accept(RequestLootInvocationPayload.open(id, ref,
@@ -881,6 +923,34 @@ public final class ScenarioSession {
             return;
         }
         send.accept(new RequestLootInvocationPayload(id, ref, null));
+    }
+
+    private void recoverDescription(DescriptionRequest request) {
+        if (request.retried()) {
+            failDescription(request);
+            return;
+        }
+        invocationAssembly.clear();
+        earlyInvocationOutcome = null;
+        startDescription(request.ref(), request.openScenario(), true);
+    }
+
+    private void failDescription(DescriptionRequest request) {
+        cancelDescription();
+        unavailableDescriptors.add(request.ref());
+        updateVisibleTable();
+    }
+
+    private void cancelDescription() {
+        if (descriptionRequest != null) send.accept(new Cancel(Stream.INVOCATION, descriptionRequest.id()));
+        invocationAssembly.clear();
+        earlyInvocationOutcome = null;
+        descriptionRequest = null;
+    }
+
+    private boolean awaitingInvocation(long ticket, LootInvocationRef ref) {
+        return descriptionRequest != null && descriptionRequest.openScenario()
+                && descriptionRequest.id() == ticket && descriptionRequest.ref().equals(ref);
     }
 
     private void setVisibleRef(@Nullable LootInvocationRef ref) {
@@ -966,6 +1036,10 @@ public final class ScenarioSession {
         var ref = payload.ref();
         var table = ref.address().tableId();
         if (!active || ref.generation() != generation) return;
+        if (payload.simulation() && awaitingInvocation(payload.requestId(), ref)) {
+            earlyInvocationOutcome = payload;
+            return;
+        }
         var key = new ResultKey(ref, payload.inputKey());
         Pending pending = state.PENDING.get(key);
         if (payload.simulation()) {
@@ -998,6 +1072,10 @@ public final class ScenarioSession {
         var ref = payload.ref();
         var table = ref.address().tableId();
         if (!active || ref.generation() != generation) return;
+        if (awaitingInvocation(payload.requestId(), ref)) {
+            earlyInvocationOutcome = payload;
+            return;
+        }
         var rejected = state.PENDING.entrySet().stream().filter(entry -> entry.getKey().ref().equals(ref)
                 && entry.getValue().id() == payload.requestId()).findFirst().orElse(null);
         if (rejected == null || expired(rejected.getValue().started(), SIMULATION_TIMEOUT_MS)) return;
@@ -1233,6 +1311,10 @@ public final class ScenarioSession {
      */
     public void tick() {
         long now = clock.getAsLong();
+        if (detailRequest != null && detailAssembly.expired(now, detailRequest.started())) recoverDetail(detailRequest);
+        if (descriptionRequest != null && invocationAssembly.expired(now, descriptionRequest.started())) {
+            recoverDescription(descriptionRequest);
+        }
         state.PENDING.entrySet().removeIf(entry -> {
             if (now - entry.getValue().started() < SIMULATION_TIMEOUT_MS) {
                 return false;
@@ -1357,6 +1439,7 @@ public final class ScenarioSession {
         state = new State();
         visibleTable = null;
         detailRequest = null;
+        detailAssembly.clear();
         unavailableDetail = null;
         state.assistId = ++sequence;
         projection = null;
@@ -1364,6 +1447,8 @@ public final class ScenarioSession {
         requestedAddress = null;
         requestedTreePath = List.of();
         descriptionRequest = null;
+        invocationAssembly.clear();
+        earlyInvocationOutcome = null;
         descriptor = null;
         unavailableDescriptors.clear();
         catalogRefs.clear();

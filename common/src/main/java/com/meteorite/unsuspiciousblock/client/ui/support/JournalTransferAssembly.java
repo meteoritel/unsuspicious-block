@@ -5,8 +5,8 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
 import org.jetbrains.annotations.Nullable;
 
 /** 重组一个有序事务。调用方先按已提交版本和票据忽略过期事务。 */
-final class JournalTransferAssembly {
-    static final long RESPONSE_TIMEOUT_MS = 40_000L;
+public final class JournalTransferAssembly {
+    public static final long RESPONSE_TIMEOUT_MS = 40_000L;
     private static final long PIECE_TIMEOUT_MS = 5_000L;
 
     private byte @Nullable [] data;
@@ -16,7 +16,8 @@ final class JournalTransferAssembly {
     private int offset;
     private long lastPiece;
 
-    byte @Nullable [] accept(JournalTransferPayload piece, long now) {
+    /** 接收者传入活跃运行时间，保持片间期限和请求期限使用同一时钟。 */
+    public byte @Nullable [] accept(JournalTransferPayload piece, long now) {
         if (data == null) {
             if (piece.offset() != 0) throw new IllegalArgumentException("Missing first archaeology journal fragment");
             if (piece.bytes().length == piece.total()) return piece.bytes();
@@ -55,7 +56,13 @@ final class JournalTransferAssembly {
         return active() && now - lastPiece >= PIECE_TIMEOUT_MS;
     }
 
-    void clear() {
+    /** 有首片后改看片间期限，长事务可持续推进直到最后一片。 */
+    public boolean expired(long now, long requestedAt) {
+        return active() ? expired(now) : now - requestedAt >= RESPONSE_TIMEOUT_MS;
+    }
+
+    /** 新票据从偏移零开始，旧事务的缓冲可立即回收。 */
+    public void clear() {
         data = null;
         offset = 0;
     }

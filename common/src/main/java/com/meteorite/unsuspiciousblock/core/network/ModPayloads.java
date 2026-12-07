@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.core.network;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioCachePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload;
 
@@ -60,7 +59,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  */
 public final class ModPayloads {
     /** 同步目录与场景结果采用的网络协议版本。 */
-    public static final String PROTOCOL_VERSION = "4.48";
+    public static final String PROTOCOL_VERSION = "4.49";
 
     private ModPayloads() {
     }
@@ -85,6 +84,8 @@ public final class ModPayloads {
                     JournalCatalogHandler::handleRequestCatalog),
             new C2S<>(RequestTableDetailPayload.TYPE, RequestTableDetailPayload.STREAM_CODEC,
                     JournalCatalogHandler::handleRequestDetail),
+            new C2S<>(JournalTransferPayload.Cancel.TYPE, JournalTransferPayload.Cancel.STREAM_CODEC,
+                    JournalCatalogHandler::handleCancel),
             new C2S<>(RequestLootTableManagementPayload.TYPE, RequestLootTableManagementPayload.STREAM_CODEC,
                     LootTableManagementHandler::handleRequest),
             new C2S<>(UpdateTrackedLootTablePayload.TYPE, UpdateTrackedLootTablePayload.STREAM_CODEC,
@@ -146,8 +147,6 @@ public final class ModPayloads {
             new S2C<>(SyncLootInvocationPayload.TYPE, SyncLootInvocationPayload.STREAM_CODEC);
     public static final S2C<SyncScenarioCachePayload> SYNC_SCENARIO_CACHE =
             new S2C<>(SyncScenarioCachePayload.TYPE, SyncScenarioCachePayload.STREAM_CODEC);
-    public static final S2C<SyncTableDetailPayload> SYNC_TABLE_DETAIL =
-            new S2C<>(SyncTableDetailPayload.TYPE, SyncTableDetailPayload.STREAM_CODEC);
     public static final S2C<SyncScenarioResultPayload> SYNC_SCENARIO_RESULT =
             new S2C<>(SyncScenarioResultPayload.TYPE, SyncScenarioResultPayload.STREAM_CODEC);
     public static final S2C<ScenarioRequestRejectedPayload> SCENARIO_REQUEST_REJECTED =
@@ -172,7 +171,6 @@ public final class ModPayloads {
             SYNC_LOOT_INVOCATION,
             SYNC_SCENARIO_CACHE,
             SYNC_SCENARIO_RESULT,
-            SYNC_TABLE_DETAIL,
             SCENARIO_REQUEST_REJECTED,
             SYNC_SIMULATION_ASSIST,
             PANNING_STATE,

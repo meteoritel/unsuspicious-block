@@ -1,11 +1,13 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSessionHolder;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Cancel;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncCatalogHashPayload;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.server.MinecraftServer;
@@ -47,21 +49,39 @@ public final class JournalCatalogHandler {
         snapshot.enqueue(session.catalog(), request.ticket());
     }
 
-    /** 单包详情应答绑定到已公告目录与解锁权限，超出单包容量时返回空正文。 */
+    /** 详情按已授权的规范字节压缩，切表只替换详情流中的旧票据。 */
     public static void handleRequestDetail(ServerPlayer player, RequestTableDetailPayload request) {
-        if (!Services.NETWORK.supportsJournal(player)
+        if (request.generation() < 0 || !Services.NETWORK.supportsJournal(player)
                 || !(player instanceof ArchaeologyJournalLogSyncSessionHolder holder)) return;
         var session = holder.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
-        if (!session.detailTickets().advance(request.ticket())) return;
+        if (!session.beginDetail(request.ticket())) return;
         byte[] body = ArchaeologyJournalServerCatalog.tableDetail(player, request.generation(), request.table(), request.hash());
-        if (body == null || body.length > SyncTableDetailPayload.MAX_BODY_BYTES) body = new byte[0];
-        Services.NETWORK.sendToPlayer(player, new SyncTableDetailPayload(request.ticket(), request.generation(),
-                request.table(), request.hash(), body));
+        Kind kind = Kind.TABLE_DETAIL;
+        byte[] wire = null;
+        if (body != null) {
+            if (body.length <= kind.maxBytes()) {
+                wire = JournalWireCompression.encode(kind.maxBytes(), output -> output.write(body)).bytes();
+            } else {
+                Constants.LOG.warn("{}Archaeology table detail {} has {} bytes; capacity is {} bytes",
+                        Constants.LOG_TAG, request.table(), body.length, kind.maxBytes());
+            }
+        }
+        session.detail().offer(kind, request.generation(), request.ticket(), wire);
+    }
+
+    /** 精确撤回客户端放弃的单表事务，释放它占用的发送容量。 */
+    public static void handleCancel(ServerPlayer player, Cancel cancel) {
+        if (player instanceof ArchaeologyJournalLogSyncSessionHolder holder) {
+            holder.unsuspiciousblock$getArchaeologyJournalLogSyncSession().cancel(cancel);
+        }
     }
 
     public static void tick(ServerPlayer player) {
         if (player instanceof ArchaeologyJournalLogSyncSessionHolder holder) {
-            holder.unsuspiciousblock$getArchaeologyJournalLogSyncSession().catalog().tick(player);
+            var session = holder.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
+            session.catalog().tick(player);
+            session.detail().tick(player);
+            session.invocation().tick(player);
         }
     }
 }

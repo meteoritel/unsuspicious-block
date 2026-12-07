@@ -156,6 +156,7 @@ public final class ArchaeologyJournalClientState {
 
     /** 公告与场景查询共用同一在途请求。 */
     public static void receiveCatalogHash(SyncCatalogHashPayload payload) {
+        if (!JournalClientConnection.supportsJournal()) return;
         ConnectionState state = connectionState;
         CatalogIdentity identity = payload.identity();
         if (state.announcedCatalog != null && identity.compareTo(state.announcedCatalog) < 0) return;
@@ -188,7 +189,7 @@ public final class ArchaeologyJournalClientState {
         state.catalogAssembly.clear();
         state.catalogCapacityExceeded = false;
         state.catalogWaiting = true;
-        state.catalogDeadline = System.currentTimeMillis() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
+        state.catalogDeadline = JournalClientConnection.transferTime() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         long ticket = ++state.catalogTicket;
         state.catalogRequestedNanos = System.nanoTime();
         state.catalogFirstFragmentNanos = 0;
@@ -216,7 +217,7 @@ public final class ArchaeologyJournalClientState {
             return;
         }
         try {
-            byte[] content = state.catalogAssembly.accept(piece, System.currentTimeMillis());
+            byte[] content = state.catalogAssembly.accept(piece, JournalClientConnection.transferTime());
             if (content == null) return;
             long received = JournalClientConnection.inboundNanos();
             long assembled = System.nanoTime();
@@ -251,7 +252,7 @@ public final class ArchaeologyJournalClientState {
             requestCatalog(state);
             return;
         }
-        long now = System.currentTimeMillis();
+        long now = JournalClientConnection.transferTime();
         if (state.catalogAssembly.expired(now) || (!state.catalogInitialized || state.catalogWaiting)
                 && !state.catalogAssembly.active() && now >= state.catalogDeadline) recoverCatalog(state);
     }
@@ -312,9 +313,9 @@ public final class ArchaeologyJournalClientState {
         }
         if (baseline && piece.offset() == 0 && !state.progress.matches(piece)) state.progress.clear();
         try {
-            byte[] bytes = state.progress.accept(piece, System.currentTimeMillis());
+            byte[] bytes = state.progress.accept(piece, JournalClientConnection.transferTime());
             if (bytes == null) return;
-            CompoundTag tag = JournalWireNbt.decode(bytes, piece.kind().maxBytes() * 2L);
+            CompoundTag tag = JournalWireNbt.decode(bytes, piece.kind().maxBytes(), piece.kind().maxBytes() * 2L);
             Map<ResourceLocation, TableProgress> previous = state.journalState.applyPublication(tag, baseline);
             boolean first = !state.stateInitialized;
             state.committedProgress = piece.revision();
@@ -366,7 +367,7 @@ public final class ArchaeologyJournalClientState {
         state.progress.clear();
         state.waitingProgress = true;
         state.progressRetried = true;
-        state.progressDeadline = System.currentTimeMillis() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
+        state.progressDeadline = JournalClientConnection.transferTime() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         ClientNetwork.sendToServer(new RequestJournalStateFullPayload(++state.progressTicket));
     }
 

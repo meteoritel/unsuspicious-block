@@ -3,6 +3,8 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalTransferOutbox;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.SizeLimitException;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalCatalogData;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
 import io.netty.buffer.Unpooled;
@@ -10,6 +12,11 @@ import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.jetbrains.annotations.Nullable;
+
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 
 /** 每版目录只冻结一次可交付的线路字节，发送队列共享该快照。 */
 public final class CatalogReadSnapshot {
@@ -30,33 +37,28 @@ public final class CatalogReadSnapshot {
 
     static CatalogReadSnapshot freeze(long generation, CatalogIndexData index, RegistryAccess registries) {
         long revision = 0;
-        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(8192, Kind.CATALOG.maxBytes()), registries);
+        MessageDigest digest = sha256();
         try {
-            JournalCatalogData.STREAM_CODEC.encode(buffer, index);
-            byte[] body = new byte[buffer.readableBytes()];
-            buffer.readBytes(body);
-            CatalogIdentity identity = new CatalogIdentity(generation, revision, CatalogIdentity.digest(body, 0));
-            buffer.clear();
-            identity.write(buffer);
-            if (body.length > buffer.maxWritableBytes()) {
-                Constants.LOG.warn("{}Catalog generation {} revision {} is {} bytes; capacity is {} bytes",
-                        Constants.LOG_TAG, generation, revision, body.length, buffer.maxWritableBytes());
-                return new CatalogReadSnapshot(identity, null);
-            }
-            int identityBytes = buffer.writerIndex();
-            buffer.writeBytes(body);
-            byte[] wire = new byte[buffer.readableBytes()];
-            buffer.readBytes(wire);
+            var encoded = JournalWireCompression.encode(Kind.CATALOG.maxBytes(), output ->
+                    JournalWireCompression.writeRegistry(new DigestOutputStream(output, digest), registries,
+                            buffer -> JournalCatalogData.STREAM_CODEC.encode(buffer, index)));
+            var identity = new CatalogIdentity(generation, revision, HexFormat.of().formatHex(digest.digest()));
             Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                    .log("{}Frozen archaeology catalog: generation={} revision={} bytes={} identity={} body={} sha256={}",
-                            Constants.LOG_TAG, generation, revision, wire.length, identityBytes, body.length, identity.hash());
-            return new CatalogReadSnapshot(identity, wire);
-        } catch (IndexOutOfBoundsException exception) {
+                    .log("{}Frozen archaeology catalog: generation={} revision={} bytes={} body={} sha256={}",
+                            Constants.LOG_TAG, generation, revision, encoded.bytes().length, encoded.originalBytes(), identity.hash());
+            return new CatalogReadSnapshot(identity, encoded.bytes());
+        } catch (SizeLimitException exception) {
             Constants.LOG.warn("{}Catalog generation {} revision {} exceeds the encoding capacity of {} bytes",
                     Constants.LOG_TAG, generation, revision, Kind.CATALOG.maxBytes(), exception);
             return new CatalogReadSnapshot(new CatalogIdentity(generation, revision, "0".repeat(64)), null);
-        } finally {
-            buffer.release();
+        }
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
         }
     }
 
@@ -69,16 +71,22 @@ public final class CatalogReadSnapshot {
                         Constants.LOG_TAG, ticket, identity.generation(), identity.revision(), wireBytes());
     }
 
-    /** 完整匹配公告身份和内容摘要后才解析目录。 */
+    /** 分片正文由请求票据绑定公告，解压后与公告摘要核对。 */
     public static CatalogIndexData decode(byte[] bytes, CatalogIdentity expected, RegistryAccess registries,
                                             Runnable digestVerified) {
-        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(bytes), registries);
+        return decodeCanonical(JournalWireCompression.decode(bytes, Kind.CATALOG.maxBytes()), expected, registries,
+                digestVerified);
+    }
+
+    /** 规范正文的读法独立于压缩封装，网络与本地缓存共用摘要校验。 */
+    public static CatalogIndexData decodeCanonical(byte[] body, CatalogIdentity expected, RegistryAccess registries,
+                                                    Runnable digestVerified) {
+        if (!expected.hash().equals(CatalogIdentity.digest(body, 0))) {
+            throw new DecoderException("Archaeology catalog content digest mismatch");
+        }
+        digestVerified.run();
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(body), registries);
         try {
-            CatalogIdentity actual = CatalogIdentity.read(buffer);
-            if (!actual.equals(expected) || !actual.hash().equals(CatalogIdentity.digest(bytes, buffer.readerIndex()))) {
-                throw new DecoderException("Archaeology catalog identity or content digest mismatch");
-            }
-            digestVerified.run();
             var data = JournalCatalogData.STREAM_CODEC.decode(buffer);
             if (buffer.isReadable()) throw new DecoderException("Unexpected trailing bytes in the archaeology catalog");
             return data;
