@@ -14,6 +14,10 @@ Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授�
 
 按[环境准备](../../docs/guides/probes.md#2-环境准备与快速校验)设置本地配置和依赖。命令日志用例只需要 `acceptEula`。可指定 `java`，默认使用独立运行工程的 Java 21 Toolchain。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
 
+配置 `sparkJar` 后，独立会话会在各启动端装入 Spark。专项若显式传入 Spark JAR，运行器优先选用该文件，并将实际来源与 SHA-256 写入 `profilingDependencies`。Spark 辅助函数从服务端控制台采集 TPS 和剖析文件，并使用 `SparkProfileSummary.java` 读取服务端线程热点。
+
+启用 `-Dusb.loot.profile=true` 的客户端桥接会在 `[usb-journal-wire]` 日志记录索引、详情和调用说明的请求与分片，以及撤销、场景请求和测量回包。按连接、流和票据可核对分片偏移、压缩编码及正文大小。
+
 AutoJS 使用 `/mcp` 的 `initialize → tools/list → status → eval_js`；每端独立进程、端口和 JS 作用域。脚本使用 `Java.loadClass`，仅依赖 Rhino，无需安装 KubeJS。客户端需要可用的桌面与 OpenGL 环境。Windows 使用 `--background` 或本地配置 `background: true` 在独立 desktop 启动客户端；启动器保留原生进程所有权，不切换用户输入 desktop。服务端与 Gradle 隐藏控制台运行。游戏与 MCP 仅监听 loopback，端口须互异且空闲。
 
 ```powershell

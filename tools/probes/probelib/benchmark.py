@@ -123,7 +123,8 @@ def run(args):
         record['artifact'] = dict(host=manifest['dependencies'][0], nested=manifest['nested'])
         record['comparable'].update(fixtures=manifest['fixtures'], minecraft=manifest['launch']['minecraft'],
                                     neoforge=manifest['launch']['neoforge'],
-                                    dependencies=[entry['sha256'] for entry in manifest['dependencies'][1:]])
+                                    dependencies=[entry['sha256'] for entry in
+                                                  manifest['dependencies'][1:] + manifest['profilingDependencies']])
         runtime.start('server')
         collect(runtime, spec, args, record)
         record['status'] = 'sampled'

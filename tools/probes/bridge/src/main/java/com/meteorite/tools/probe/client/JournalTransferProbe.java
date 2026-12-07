@@ -1,0 +1,108 @@
+package com.meteorite.tools.probe.client;
+
+import com.meteorite.tools.probe.ProbeBridge;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogIdentity;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestLootInvocationPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioSimulationPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Cancel;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncCatalogHashPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
+import com.mojang.logging.LogUtils;
+import io.netty.channel.ChannelDuplexHandler;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelPromise;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.protocol.BundlePacket;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+
+import java.nio.ByteBuffer;
+
+/** 在启用战利品性能日志时记录真实连接上的目录信封及票据。 */
+@EventBusSubscriber(modid = ProbeBridge.ID, value = Dist.CLIENT)
+public final class JournalTransferProbe extends ChannelDuplexHandler {
+    private static final Logger LOG = LogUtils.getLogger();
+    private static final String HANDLER = "usb_probe_journal_transfer";
+    private volatile @Nullable CatalogIdentity announcement;
+
+    /** 游戏连接进入 Play 阶段后，在包处理器前观察已解码的消息。 */
+    @SubscribeEvent
+    public static void onLogin(ClientPlayerNetworkEvent.LoggingIn event) {
+        if (Boolean.getBoolean("usb.loot.profile")) {
+            event.getConnection().channel().pipeline().addBefore("packet_handler", HANDLER, new JournalTransferProbe());
+        }
+    }
+
+    static @Nullable CatalogIdentity announcement(Minecraft minecraft) {
+        var connection = minecraft.getConnection();
+        if (connection == null) return null;
+        var observer = connection.getConnection().channel().pipeline().get(JournalTransferProbe.class);
+        return observer == null ? null : observer.announcement;
+    }
+
+    @Override
+    public void channelRead(ChannelHandlerContext context, Object message) {
+        observe(message);
+        context.fireChannelRead(message);
+    }
+
+    @Override
+    public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) {
+        if (message instanceof ServerboundCustomPayloadPacket packet) {
+            switch (packet.payload()) {
+                case RequestCatalogPayload request -> LOG.info("[usb-journal-wire] request kind=CATALOG ticket={}", request.ticket());
+                case RequestTableDetailPayload request -> LOG.info(
+                        "[usb-journal-wire] request kind=TABLE_DETAIL ticket={} generation={} table={} hash={}",
+                        request.ticket(), request.generation(), request.table(), request.hash());
+                case RequestLootInvocationPayload request -> LOG.info(
+                        "[usb-journal-wire] request kind=LOOT_INVOCATION ticket={} table={}",
+                        request.requestId(), request.ref().address().tableId());
+                case RequestScenarioSimulationPayload request -> LOG.info(
+                        "[usb-journal-wire] request kind=SCENARIO ticket={} table={}",
+                        request.requestId(), request.selection().ref().address().tableId());
+                case Cancel cancel -> LOG.info("[usb-journal-wire] cancel stream={} ticket={}", cancel.stream(), cancel.ticket());
+                default -> {}
+            }
+        }
+        context.write(message, promise);
+    }
+
+    private void observe(Object message) {
+        if (message instanceof BundlePacket<?> bundle) {
+            bundle.subPackets().forEach(this::observe);
+        } else if (message instanceof ClientboundCustomPayloadPacket packet) {
+            switch (packet.payload()) {
+                case SyncCatalogHashPayload hash -> announcement = hash.identity();
+                case JournalTransferPayload piece -> logFragment(piece);
+                case SyncLootInvocationPayload invocation -> logFragment(invocation.asTransfer());
+                case SyncScenarioResultPayload result -> LOG.info(
+                        "[usb-journal-wire] measurement generation={} table={} request={} input={}",
+                        result.ref().generation(), result.ref().address().tableId(), result.requestId(), result.inputKey());
+                default -> {}
+            }
+        }
+    }
+
+    private static void logFragment(JournalTransferPayload piece) {
+        var bytes = piece.bytes();
+        // 压缩信封第一片的编码标识及正文长度来自线路原始字节。
+        boolean hasHeader = switch (piece.kind()) {
+            case CATALOG, TABLE_DETAIL, LOOT_INVOCATION -> piece.offset() == 0 && bytes.length >= Byte.BYTES + Integer.BYTES;
+            default -> false;
+        };
+        int encoding = hasHeader ? Byte.toUnsignedInt(bytes[0]) : -1;
+        int body = hasHeader ? ByteBuffer.wrap(bytes).getInt(Byte.BYTES) : -1;
+        LOG.info("[usb-journal-wire] fragment kind={} ticket={} revision={} total={} offset={} bytes={} encoding={} body={}",
+                piece.kind(), piece.ticket(), piece.revision(), piece.total(), piece.offset(), bytes.length, encoding, body);
+    }
+}

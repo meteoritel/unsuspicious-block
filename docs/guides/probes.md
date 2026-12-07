@@ -34,6 +34,8 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 3. **后台客户端**：Windows 在本地配置设置 `"background": true`，或命令行传入 `--background`。客户端在独立 desktop 内渲染，主桌面与系统鼠标保持原有归属；运行结果见 `manifest.json` 的 `desktop` 字段。
 4. **检查端口与配置**。游戏服务端使用 `gamePort`，默认 25575。声明 AutoJS 的端独占对应 MCP 端口，服务端默认 25585，客户端默认 25586。选定端口须互异且空闲。
 
+需要 Spark 剖析时，在本地配置的 `sparkJar` 填入 NeoForge Spark JAR 的绝对路径。运行器校验模组 ID，将 Spark 装入会话声明的各端，并在 `manifest.json` 的 `profilingDependencies` 记录实际 JAR 和 SHA-256。空值适用于无需 Spark 的会话。
+
 快速干跑验证配置与产物配对（不启动游戏进程）：
 
 ```powershell

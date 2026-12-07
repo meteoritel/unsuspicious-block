@@ -39,6 +39,22 @@ public final class LootCatalogProbe {
 
     private LootCatalogProbe() {}
 
+    /** 读取当前冻结索引的身份及同代目录成员，详情摘要由客户端提交的索引提供。 */
+    public static String catalogIndexSummary() {
+        var identity = ArchaeologyJournalServerCatalog.readSnapshot().identity();
+        return JSON.toJson(Map.of("generation", Long.toString(identity.generation()),
+                "revision", Long.toString(identity.revision()), "hash", identity.hash(),
+                "tables", ArchaeologyJournalServerCatalog.staticTables().keySet().stream()
+                        .map(ResourceLocation::toString).sorted().toList(),
+                "rootCount", ArchaeologyJournalServerCatalog.rootTableIds().size()));
+    }
+
+    /** 返回当前代次能写入玩家考古进度的追踪表 ID。 */
+    public static String listTrackedTables() {
+        return JSON.toJson(ArchaeologyJournalServerCatalog.staticTables().keySet().stream()
+                .filter(ArchaeologyJournalServerCatalog::tracked).map(ResourceLocation::toString).sorted().toList());
+    }
+
     /** 为独立投影样本提供新的规则池，避免基准样本间复用投影状态。 */
     public static Builder projectionRules() {
         return new Builder();

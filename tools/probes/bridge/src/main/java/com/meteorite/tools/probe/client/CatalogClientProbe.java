@@ -11,6 +11,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -24,6 +25,70 @@ public final class CatalogClientProbe {
     private static final Gson JSON = new GsonBuilder().serializeNulls().create();
 
     private CatalogClientProbe() {}
+
+    /** 读取已提交的索引和活动调用，可在详情请求前使用。 */
+    public static String indexDiagnostics() {
+        var minecraft = Minecraft.getInstance();
+        var session = JournalClientConnection.scenario();
+        var tables = ArchaeologyJournalClientState.catalogTables();
+        var ref = session.visibleInvocation();
+        var announced = JournalTransferProbe.announcement(minecraft);
+        var detailHashes = new LinkedHashMap<String, String>();
+        tables.forEach((id, summary) -> detailHashes.put(id.toString(), summary.detailHash()));
+        var entries = tables.isEmpty() ? null : session.entries(tables.firstEntry().getKey());
+        Long generation = entries == null ? null : entries.previewRef().generation();
+        var structure = ArchaeologyJournalClientState.getCatalogStructure();
+        var result = new LinkedHashMap<String, Object>();
+        result.put("ready", ArchaeologyJournalClientState.isReadingReady());
+        result.put("generation", generation == null ? null : generation.toString());
+        result.put("hash", announced != null && generation != null && announced.generation() == generation
+                ? announced.hash() : null);
+        result.put("tableCount", tables.size());
+        result.put("rootCount", structure.rootCategories().size());
+        result.put("categories", structure.categories().stream().map(category -> category.id().toString()).toList());
+        result.put("unlockedTableCount", tables.keySet().stream().filter(ArchaeologyJournalClientState::canReadTableDetail).count());
+        result.put("detailHashes", detailHashes);
+        result.put("activeTableId", ref == null ? null : ref.address().tableId().toString());
+        result.put("singleplayer", minecraft.hasSingleplayerServer());
+        result.put("paused", minecraft.isPaused());
+        return JSON.toJson(result);
+    }
+
+    /** 读取 JEI 快捷查询所用的直属候选、解锁匹配及索引完成分母。 */
+    public static String indexItemLookup(ResourceLocation itemId) {
+        var tables = new LinkedHashMap<String, Object>();
+        for (var table : ArchaeologyJournalClientState.catalogTables().keySet()) {
+            var matches = ArchaeologyJournalClientState.directItems(table).stream()
+                    .filter(item -> itemId.equals(item.itemId())).toList();
+            if (matches.isEmpty()) continue;
+            boolean unlocked = ArchaeologyJournalClientState.canReadTableDetail(table);
+            var progress = ArchaeologyJournalClientState.projectProgress(table);
+            var completion = ArchaeologyJournalClientState.completionSignatures(table);
+            tables.put(table.toString(), Map.of("unlocked", unlocked, "matchingSignatures", matches.size(),
+                    "unlockedMatchingSignatures", unlocked ? matches.stream()
+                            .filter(item -> progress.isItemUnlocked(item.signature())).count() : 0,
+                    "completionEligible", completion.size(), "completionDiscovered", unlocked ? completion.stream()
+                            .filter(progress::isItemUnlocked).count() : 0));
+        }
+        return JSON.toJson(Map.of("item", itemId.toString(), "searchable",
+                ArchaeologyJournalClientState.hasItemSearchResult(itemId), "tables", tables));
+    }
+
+    /** 读取当前表的详情及测量状态，避免为压力表构造完整展示 JSON。 */
+    public static String tableDetailState(ResourceLocation id) {
+        var session = JournalClientConnection.scenario();
+        var detail = session.detailStatus(id);
+        var descriptor = session.descriptor(id);
+        var snapshot = session.snapshot(id);
+        var measurement = snapshot == null ? null : snapshot.measurement();
+        var state = new LinkedHashMap<String, Object>();
+        state.put("detailStatus", detail.name());
+        state.put("hasDetail", detail == ScenarioSession.DetailStatus.READY);
+        state.put("described", descriptor != null);
+        state.put("branches", descriptor == null ? 0 : descriptor.branches().size());
+        state.put("measured", measurement == null ? null : measurement.evaluationStatus().name());
+        return JSON.toJson(state);
+    }
 
     /** 返回修改器来源在客户端的模组显示名。 */
     public static String sourceName(String id) {

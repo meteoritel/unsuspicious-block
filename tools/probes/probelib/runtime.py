@@ -49,7 +49,7 @@ class LaunchNeeds:
 
 def write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def digest(path: Path) -> str:
@@ -59,11 +59,18 @@ def digest(path: Path) -> str:
 
 def validate_mod_jar(path: Path, mod_id: str) -> Path:
     jar = path.resolve(strict=True)
-    with zipfile.ZipFile(jar) as archive:
-        metadata = tomllib.loads(archive.read('META-INF/neoforge.mods.toml').decode('utf-8'))
-        if mod_id not in {mod['modId'] for mod in metadata['mods']}:
-            raise ProbeError(f'JAR 缺少 NeoForge 模组 {mod_id}: {jar}')
+    if mod_id not in mod_ids(jar):
+        raise ProbeError(f'JAR 缺少 NeoForge 模组 {mod_id}: {jar}')
     return jar
+
+
+def mod_ids(jar: Path) -> set[str]:
+    with zipfile.ZipFile(jar) as archive:
+        descriptor = 'META-INF/neoforge.mods.toml'
+        if descriptor not in archive.namelist():
+            return set()
+        metadata = tomllib.loads(archive.read(descriptor).decode('utf-8'))
+    return {mod['modId'] for mod in metadata['mods']}
 
 
 def read_config(path: Path, script_sides: tuple[str, ...]) -> dict:
@@ -73,6 +80,8 @@ def read_config(path: Path, script_sides: tuple[str, ...]) -> dict:
     if script_sides:
         for key, mod_id in (('autojsJar', 'autojs'), ('rhinoJar', 'rhino')):
             config[key] = str(validate_mod_jar(Path(config[key]), mod_id))
+    if spark := config.get('sparkJar'):
+        config['sparkJar'] = str(validate_mod_jar(Path(spark), 'spark'))
     if config.get('acceptEula') is not True:
         raise ProbeError('首次运行需接受 Minecraft EULA，并在本地配置显式设置 acceptEula=true')
     keys = ('gamePort', *(f'{side}McpPort' for side in script_sides))
@@ -201,7 +210,17 @@ class Runtime:
             gradle(self.root, build, self.directory / 'fixture-build.log')
             resolved_extras.append(fixture_dir / 'build/libs/loot-injection-fixture.jar')
         extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]
-        filenames = [jar.name for jar in jars] + [Path(entry['path']).name for entry in extras]
+        profiling = []
+        if spark := self.config.get('sparkJar'):
+            configured = Path(spark)
+            configured_entry = dict(path=spark, sha256=digest(configured))
+            supplied = [entry for entry in extras if entry['sha256'] == configured_entry['sha256']
+                        or 'spark' in mod_ids(Path(entry['path']))]
+            profiling = supplied[:1] or [configured_entry]
+            spark_names = {configured.name.casefold(), Path(profiling[0]['path']).name.casefold()}
+            extras = [entry for entry in extras if entry not in supplied
+                      and Path(entry['path']).name.casefold() not in spark_names]
+        filenames = [jar.name for jar in jars] + [Path(entry['path']).name for entry in extras + profiling]
         if bridge is not None:
             filenames.append(Path(bridge['path']).name)
         if len(set(filenames)) != len(filenames):
@@ -210,7 +229,7 @@ class Runtime:
                              dependencies=[dict(path=str(host_jar), sha256=host_digest),
                                            *(dict(path=str(jar), sha256=digest(jar)) for jar in scripts)],
                              launch=self.launch, processes=self.history, needs=self.needs.describe(), fixtures={},
-                             extraMods=extras)
+                             extraMods=extras, profilingDependencies=profiling)
         if bridge is not None:
             self.manifest['probeBridge'] = bridge
         if self.compatibility_jar is not None:
@@ -229,7 +248,7 @@ class Runtime:
             side_jars = self.manifest['dependencies'] if scripted else self.manifest['dependencies'][:1]
             if scripted:
                 side_jars = [*side_jars, bridge]
-            side_jars = side_jars + extras + self.manifest.get('compatibilityDependencies', [])
+            side_jars = side_jars + extras + profiling + self.manifest.get('compatibilityDependencies', [])
             if side == 'client':
                 side_jars = side_jars + self.manifest.get('clientDependencies', [])
             for entry in side_jars:
@@ -243,6 +262,7 @@ class Runtime:
                            enableServerSide=True, enableClientSide=True, evalTimeoutMs=3000,
                            maxResultChars=100000, logEval=True))
         server = self.directory / 'server'
+        server.mkdir(exist_ok=True)
         view_distance = 9 if self.needs.wiki_desert else 3
         generator = ''
         if self.needs.wiki_desert:
@@ -307,7 +327,7 @@ class Runtime:
         return dict(java='java', minecraft=minecraft, neoforge=version, source=str(source),
                     server=['@' + str(args), 'nogui'])
 
-    def start(self, side: str, *, wait_for_tick: bool = False):
+    def start(self, side: str, *, wait_for_tick: bool = False, singleplayer_world: str | None = None):
         if side not in self.needs.sides:
             raise ProbeError(f'会话未声明 {side}')
         if side in self.processes:
@@ -328,8 +348,10 @@ class Runtime:
         if extra_jvm:
             argv[1:1] = extra_jvm
         if side == 'client':
+            quick_play = ['--quickPlaySingleplayer', singleplayer_world] if singleplayer_world else [
+                '--quickPlayMultiplayer', f'127.0.0.1:{self.config["gamePort"]}']
             argv += ['--username', 'UsbProbe', '--uuid', 'b9c5a31d4c87383899d08bb059420281',
-                     '--accessToken', '0', '--quickPlayMultiplayer', f'127.0.0.1:{self.config["gamePort"]}',
+                     '--accessToken', '0', *quick_play,
                      '--width', '1100', '--height', '720']
         environment = {key: value for key, value in os.environ.items() if not key.startswith('AUTOJS_')}
         try:
