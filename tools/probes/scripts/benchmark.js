@@ -24,18 +24,11 @@ Probe.benchmarkCatalog = function() {
 Probe.codecSample = function() {
     var catalog = this.benchmarkCatalog();
     // @java static ArchaeologyJournalServerCatalog#readSnapshot() -> CatalogReadSnapshot
-    // @java method CatalogReadSnapshot#identity() -> CatalogIdentity
-    var snapshot = catalog.readSnapshot(), identity = snapshot.identity();
+    var snapshot = catalog.readSnapshot();
     var registries = this.server().registryAccess();
-    var CatalogReadSnapshot = this.type('com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot');
     // 冻结线路只对发送队列开放。基准读取该版本实际发送的内容，并将解码排除在编码计时外。
-    // @java field CatalogReadSnapshot#wire() -> byte[]
-    var wire = snapshot.getClass().getDeclaredField('wire');
-    wire.setAccessible(true);
-    var bytes = wire.get(snapshot);
-    if (bytes === null) throw new Error('目录快照无可交付的线路内容');
-    // @java static CatalogReadSnapshot#decode(byte[],CatalogIdentity,RegistryAccess,Runnable) -> CatalogIndexData
-    var payload = CatalogReadSnapshot.decode(bytes, identity, registries, function() {});
+    // @java static LootCatalogProbe#decodeSnapshot(CatalogReadSnapshot,RegistryAccess) -> CatalogIndexData
+    var payload = this.lootCatalogBridge().decodeSnapshot(snapshot, registries);
     var buffer = new (this.type('net.minecraft.network.RegistryFriendlyByteBuf'))(
             this.type('io.netty.buffer.Unpooled').buffer(), registries);
     // @java field JournalCatalogData#STREAM_CODEC() -> StreamCodec

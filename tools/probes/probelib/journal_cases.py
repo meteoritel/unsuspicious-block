@@ -309,14 +309,19 @@ def calculate_scenario(case, luck, table=SCAN_TABLE):
 
     case.click({'name': label('params.title')})
     luck_name = label('params.luck')
-    apply_label = label('params.apply_calculate')
-    inputs = [node for node in case.stable_layout()['nodes'] if node['kind'] == 'TEXT_INPUT' and node['visible']]
+    apply_calc = label('params.apply_calculate')
+    apply_cached = label('params.apply')
+    nodes = case.stable_layout()['nodes']
+    inputs = [node for node in nodes if node['kind'] == 'TEXT_INPUT' and node['visible']]
     if any(node['name'] == luck_name for node in inputs):
         case.click({'kind': 'TEXT_INPUT', 'name': luck_name})
         case.action('client', f'Probe.replaceText({json.dumps(luck)})')
     else:
-        case.action('client', f'Probe.editNumber({json.dumps(luck_name)}, {json.dumps(luck)}, {json.dumps(apply_label)})')
-    case.click({'name': apply_label})
+        anchor = apply_calc if any(node['name'] == apply_calc and node['visible'] for node in nodes) else apply_cached
+        case.action('client', f'Probe.editNumber({json.dumps(luck_name)}, {json.dumps(luck)}, {json.dumps(anchor)})')
+    after_nodes = case.stable_layout()['nodes']
+    confirm_label = apply_calc if any(node['name'] == apply_calc and node['visible'] for node in after_nodes) else apply_cached
+    case.click({'name': confirm_label})
     result = case.expect('场景页输入模拟完成', lambda: case.client.evaluate(f'Probe.simulationState({json.dumps(table)})'),
                          lambda value: value and math.isclose(value['luck'], float(luck), abs_tol=1e-6)
                          and value['status'] == 'cached', expected={'luck': float(luck), 'status': 'cached'})

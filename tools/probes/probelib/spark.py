@@ -46,10 +46,12 @@ def read_tps(runtime):
     lines = []
 
     def summary(line, _):
-        body = re.search(r'\[spark-worker-pool-[^\]]+\]: (.*)', line)
+        body = re.search(r'\[spark-worker-pool-[^\]]+\]\s*(?:\[[^\]]+\])?:\s*(.*)', line)
         if body and (lines or 'TPS from last' in body[1]):
-            lines.append(body[1])
-            if len(lines) == 5:
+            text = body[1].strip()
+            if text and text != '[⚡]':
+                lines.append(text)
+            if '(process)' in text or len(lines) >= 7:
                 return lines
         return None
 

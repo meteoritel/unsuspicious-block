@@ -7,7 +7,9 @@ import com.meteorite.tools.probe.journal.JournalSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.OnDemandOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BoundInvocation;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
@@ -21,6 +23,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbability
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -166,6 +169,16 @@ public final class LootCatalogProbe {
     /** 返回最近一次目录重建是否失败。 */
     public static boolean rebuildFailed() {
         return ArchaeologyJournalServerCatalog.hasRebuildFailed();
+    }
+
+    /** 解码当前冻结目录快照的实际线路字节，供编解码基准复用同版目录对象。 */
+    public static CatalogIndexData decodeSnapshot(CatalogReadSnapshot snapshot, RegistryAccess registries)
+            throws ReflectiveOperationException {
+        var field = CatalogReadSnapshot.class.getDeclaredField("wire");
+        field.setAccessible(true);
+        var bytes = (byte[]) field.get(snapshot);
+        if (bytes == null) throw new IllegalStateException("目录快照无可交付的线路内容");
+        return CatalogReadSnapshot.decode(bytes, snapshot.identity(), registries, () -> {});
     }
 
     /** 查询服务端当前目录的表注册状态和代次。 */

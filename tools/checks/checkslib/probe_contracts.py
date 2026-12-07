@@ -31,7 +31,6 @@ HOST_LOAD_EXCEPTIONS = {
     },
     PROBES / 'scripts/benchmark.js': {
         'core.journal.catalog.ArchaeologyJournalServerCatalog': '定位已发布的冻结快照与模拟工作量',
-        'core.journal.catalog.CatalogReadSnapshot': '从冻结的线路字节解码基准输入',
         'core.network.payload.s2c.JournalCatalogData': '计量生产线路编解码器的编码耗时',
         'core.pan.ShimmerLedger': '计量跨 tick 获取淘洗账本的耗时',
         'core.pan.ShimmerLedger$Source': '向账本基准登记自然来源条目',
