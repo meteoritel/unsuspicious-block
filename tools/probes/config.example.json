@@ -1,6 +1,6 @@
 {
-  "autojsJar": "D:/probe-dependencies/AutoJS-neoforge-1.21.1-1.0.0.jar",
-  "rhinoJar": "D:/probe-dependencies/rhino-2101.2.7-build.81.jar",
+  "autojsJar": "D:/path/to/unsuspiciousBlock/.local/probes/dependences/AutoJS-neoforge-1.21.1-1.0.0.jar",
+  "rhinoJar": "D:/path/to/unsuspiciousBlock/.local/probes/dependences/rhino-2101.2.7-build.81.jar",
   "acceptEula": false,
   "background": true,
   "serverMcpPort": 25585,

@@ -2,7 +2,7 @@
 import json
 import math
 
-from .scenes import build_scene, load_area, move_player, require_blocks
+from .scenes import OVERWORLD, build_scene, load_area, move_player, require_blocks
 from .screenshots import capture_f2, capture_frame
 from .verdicts import wait_for
 
@@ -34,7 +34,7 @@ SCAN_TARGETS = {
 }
 
 
-def prepare_scene(case, scene, size, fov, bounds):
+def prepare_scene(case, scene, size, fov, bounds, *commands):
     client = case.client
     case.own_scene()
     source = (case.runtime.root / 'tools/probes/scripts/wiki_scenes.js').read_text(encoding='utf-8')
@@ -44,7 +44,7 @@ def prepare_scene(case, scene, size, fov, bounds):
     case.equal('客户端语言', language, case.runtime.needs.language)
     case.record['language'] = language
     load_area(case, *bounds)
-    build_scene(case, f'function usb_probe:wiki/{scene}')
+    build_scene(case, f'function usb_probe:wiki/{scene}', *commands)
     case.action('client', f'(Probe.client().options.fov().set(new (Probe.type("java.lang.Integer"))({fov})), true)')
     case.action('client', f'Probe.resize({size[0]}, {size[1]})')
     case.action('client', 'Probe.guiScale(4)')
@@ -70,6 +70,16 @@ def look_at(case, origin, target, *, face=None, reader=False):
              lambda hit: hit is not None and hit['pos'] == pos
              and (face is None or hit['face'] == face)
              and (not reader or hit['item'] == 'unsuspiciousblock:suspicious_reader'))
+
+
+def capture_screen(case, name, size):
+    path = case.runtime.directory / name
+    case.record['phase'] = 'capture'
+    frame = capture_frame(case, path)
+    case.record['screenshots'].append(dict(frame, relative=path.name))
+    case.equal('截图世界', frame['dimension'], OVERWORLD)
+    case.equal('截图画幅', [frame['width'], frame['height']], size)
+    return frame['screen'].rsplit('.', 1)[-1]
 
 
 def workshop_screenshot(case):
@@ -104,12 +114,7 @@ def workshop_screenshot(case):
             case.expect('输出槽出现猫之瞳预览', lambda: case.client.evaluate('Intro.resultTooltip()'),
                         lambda lines: lines is not None and title in lines, expected=title)
         case.action('client', 'Probe.dismissNotifications()')
-        path = case.runtime.directory / f'eye_of_cat_{name}.png'
-        frame = capture_frame(case, path)
-        case.equal('截图世界', frame['dimension'], 'minecraft:overworld')
-        case.equal('截图画幅', [frame['width'], frame['height']], size)
-        case.record['screenshots'].append(dict(frame, relative=path.name))
-        observed.append(frame['screen'].rsplit('.', 1)[-1])
+        observed.append(capture_screen(case, f'eye_of_cat_{name}.png', size))
         case.action('server', '(Probe.player().closeContainer(), true)')
         wait_for(lambda: case.client.evaluate('Probe.ready()'), lambda value: value['screen'] is None)
     case.check('workshop-screens', observed, [screen for _, screen in STATIONS.values()], actions=opened)
@@ -138,7 +143,10 @@ def scan_screenshot(case):
                 expected=[0, 103, 2])
     case.action('client', 'Probe.dismissNotifications()')
     path = case.runtime.directory / 'suspicious_reader_scan.png'
-    frame = capture_f2(case.runtime.directory / 'client/screenshots', path, timeout=25)
+    case.record['phase'] = 'capture'
+    frame = capture_f2(case.runtime.directory / 'client/screenshots', path, timeout=25,
+                       press=lambda: case.action('client', 'Probe.pressF2()'))
+    case.record['screenshots'].append(dict(frame, relative=path.name))
+    case.equal('F2 截取世界画面', frame['screen'], None)
     case.equal('F2 后扫描 HUD 仍可见', scan()['alpha'] > 0, True)
     case.equal('截图画幅', [frame['width'], frame['height']], size)
-    case.record['screenshots'].append(dict(frame, relative=path.name))

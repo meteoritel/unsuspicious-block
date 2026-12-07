@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import groupby
 
-from . import cases, command_cases, journal_cases, loot_ui_cases, recipe_cards, wiki_scenes, world_cases
+from . import cases, command_cases, journal_cases, loot_ui_cases, recipe_cards, wiki_journal, wiki_scenes, world_cases
 from .runtime import LaunchNeeds, WITH_CLIENT
 from .scenes import ARENA_FIXTURES
 from .verdicts import Check
@@ -148,11 +148,15 @@ CASES = {
     'wiki-workshop-screenshot': ProbeSpec(
         wiki_scenes.workshop_screenshot, 'gui', '猫之瞳铁砧、附魔台和砂轮截图',
         (Check('workshop-screens', '三个独立工作台的界面类型', 'UI Kit 的实际 Screen 回执'),),
-        LaunchNeeds(WITH_CLIENT, wiki_scenes.WORKSHOP_FIXTURES, own_world=True), asset=True),
+        LaunchNeeds(WITH_CLIENT, wiki_scenes.WORKSHOP_FIXTURES, own_world=True, wiki_desert=True), asset=True),
     'wiki-reader-screenshot': ProbeSpec(
         wiki_scenes.scan_screenshot, 'gui', '可疑读取器范围扫描 HUD 截图',
         (Check('scan-targets', '场景中固定坐标、物品和数量', '客户端实际范围扫描结果'),),
-        LaunchNeeds(WITH_CLIENT, wiki_scenes.SCAN_FIXTURES, own_world=True), manual=True, asset=True),
+        LaunchNeeds(WITH_CLIENT, wiki_scenes.SCAN_FIXTURES, own_world=True, wiki_desert=True), asset=True),
+    'wiki-journal-screenshot': ProbeSpec(
+        wiki_journal.journal_screenshot, 'gui', '考古笔记目录、网格、日志、场景和浮层截图',
+        (Check('journal-screens', '考古笔记素材文件名', '实际保存的 PNG 和帧回执'),),
+        LaunchNeeds(WITH_CLIENT, wiki_journal.FIXTURES, own_world=True), asset=True),
     'loot-parsing-ui': ProbeSpec(
         loot_ui_cases.loot_parsing_ui, 'gui', '采集复合 Debug 表的原生掉落、笔记与重载前后状态', (),
         LaunchNeeds(WITH_CLIENT, LOOT_UI_FIXTURES, language='zh_cn', loot_debug=True, loot_fixture=True,

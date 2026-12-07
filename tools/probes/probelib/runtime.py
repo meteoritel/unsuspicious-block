@@ -34,6 +34,7 @@ class LaunchNeeds:
     language: str = 'en_us'
     loot_debug: bool = False
     loot_fixture: bool = False
+    wiki_desert: bool = False
 
     @property
     def script_sides(self):
@@ -42,7 +43,7 @@ class LaunchNeeds:
     def describe(self):
         return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
                     recipeCards=self.recipe_cards, ownWorld=self.own_world, language=self.language,
-                    lootDebug=self.loot_debug, lootFixture=self.loot_fixture)
+                    lootDebug=self.loot_debug, lootFixture=self.loot_fixture, wikiDesert=self.wiki_desert)
 
 
 def write_json(path: Path, value):
@@ -260,12 +261,23 @@ class Runtime:
                            enableServerSide=True, enableClientSide=True, evalTimeoutMs=3000,
                            maxResultChars=100000, logEval=True))
         server = self.directory / 'server'
+        view_distance = 9 if self.needs.wiki_desert else 3
+        generator = ''
+        if self.needs.wiki_desert:
+            # 沙面延伸到布景以外，远景仍由同一高度的沙地填满。
+            desert = dict(biome='minecraft:desert', lakes=False, features=False, layers=[
+                dict(block='minecraft:bedrock', height=1),
+                dict(block='minecraft:sandstone', height=159),
+                dict(block='minecraft:sand', height=4),
+            ])
+            generator = f'generator-settings={json.dumps(desert, separators=(",", ":"))}\n'
         (server / 'eula.txt').write_text('eula=true\n', encoding='utf-8')
         (server / 'server.properties').write_text(
             f'server-ip=127.0.0.1\nserver-port={self.config["gamePort"]}\nonline-mode=false\n'
-            'level-type=minecraft:flat\nlevel-seed=1\nspawn-protection=0\nview-distance=3\nsimulation-distance=3\n'
+            f'level-type=minecraft:flat\nlevel-seed=1\nspawn-protection=0\nview-distance={view_distance}\n'
+            'simulation-distance=3\n'
             'max-players=1\nallow-flight=true\ngamemode=survival\ndifficulty=peaceful\n'
-            'function-permission-level=2\n', encoding='utf-8')
+            f'function-permission-level=2\n{generator}', encoding='utf-8')
         resources = self.root / 'tools/probes/datapack'
         if world is not None:
             shutil.copytree(world, server / 'world', ignore=shutil.ignore_patterns(
@@ -278,9 +290,11 @@ class Runtime:
                 shutil.copy2(resources / relative, target)
                 self.manifest['fixtures'][relative] = digest(target)
         if 'client' in self.needs.sides:
+            presentation = 'renderClouds:"false"\nshowAutosaveIndicator:false\nbobView:false\nattackIndicator:0\n'
             (self.directory / 'client/options.txt').write_text(
-                'pauseOnLostFocus:false\nguiScale:2\nrenderDistance:3\nmaxFps:30\nfullscreen:false\n'
-                f'onboardAccessibility:false\ntutorialStep:none\nlang:{self.needs.language}\n', encoding='utf-8')
+                f'pauseOnLostFocus:false\nguiScale:2\nrenderDistance:{view_distance}\nmaxFps:30\nfullscreen:false\n'
+                f'onboardAccessibility:false\ntutorialStep:none\nlang:{self.needs.language}\n'
+                + (presentation if self.needs.wiki_desert else ''), encoding='utf-8')
         write_json(self.directory / 'manifest.json', self.manifest)
 
     def installed_launch(self, installed: Path, directory: Path, minecraft: str, version: str):

@@ -10,7 +10,7 @@
 
 Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授权范围。
 
-将[配置示例](config.example.json)复制到 `.local/probes.json`。接受 Minecraft EULA 后设置 `acceptEula: true`。使用 AutoJS 的用例需要 AutoJS 和 Rhino NeoForge JAR 的绝对路径，命令日志用例只需要 `acceptEula`。可指定 `java`，默认使用独立运行工程的 Java 21 Toolchain。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
+按[环境准备](../../docs/guides/probes.md#2-环境准备与快速校验)设置本地配置和依赖。命令日志用例只需要 `acceptEula`。可指定 `java`，默认使用独立运行工程的 Java 21 Toolchain。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
 
 AutoJS 使用 `/mcp` 的 `initialize → tools/list → status → eval_js`；每端独立进程、端口和 JS 作用域。脚本使用 `Java.loadClass`，仅依赖 Rhino，无需安装 KubeJS。客户端需要可用的桌面与 OpenGL 环境。Windows 使用 `--background` 或本地配置 `background: true` 在独立 desktop 启动客户端；启动器保留原生进程所有权，不切换用户输入 desktop。服务端与 Gradle 隐藏控制台运行。游戏与 MCP 仅监听 loopback，端口须互异且空闲。
 
@@ -26,7 +26,7 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only recipe-card-export
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite assets --recipe-card-sealing-previews
 python tools/probes/run.py --artifact build/probes/artifact.json --only cat-bond-command
-python tools/probes/run.py --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
+python tools/probes/run.py --background --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
 python tools/probes/run.py loot-injection --background --fixture --expect tools/probes/loot_injection/joint-input.json
 python tools/probes/inspect_tooltips.py --background --artifact build/probes/artifact.json --lang both --shift both
 ```
@@ -44,8 +44,9 @@ python tools/probes/inspect_tooltips.py --background --artifact build/probes/art
 ## 命令日志与素材
 
 - `cat-bond-command` 启动隔离服务端。看到提示后，用已安装相同宿主 Mod 的 Minecraft 1.21.1 NeoForge 客户端连接显示的地址。实际玩家进服后，运行器经 stdin 触发数据包函数并核对羁绊返回值。`commandLog` 保存本轮日志及字节位置。
-- `--suite assets` 各使用独立客户端会话生成 `en_us`、`zh_cn` 的工作台截图和配方卡片。可重复指定 `--language` 选择语言顺序。单个素材用例默认 `en_us`。工作台 PNG 记录实际 Screen、维度和像素尺寸。配方筛选及专用输入见 [JEI 配方卡片](recipe_cards/README.md)。
-- `wiki-reader-screenshot` 使用可见客户端。看到运行器提示后，在扫描 HUD 保持聚焦时按 F2。运行器收取等待阶段产生的有效 PNG。手动用例用 `--only` 选择。
+- `--suite assets` 为 `en_us`、`zh_cn` 分别生成 JEI 配方卡片、猫之瞳工作台截图、可疑解析仪范围扫描 HUD 截图和考古笔记截图。每个素材用例使用独立会话。可重复指定 `--language` 选择语言和顺序。单个素材用例默认 `en_us`。配方筛选及专用输入见 [JEI 配方卡片](recipe_cards/README.md)。
+- 范围扫描用例在 HUD 聚焦后自动触发原版 F2，可与其余素材一起在 Windows 后台采集。考古笔记用例通过实际扫描和取物生成发掘记录，然后依次采集首页、已解锁及未解锁表、日志详情、场景、模拟装备、宽屏工作台及物品获取详情。
+- 在控制台给出的运行目录打开 `index.html`，按用例和语言打开相应 PNG 或配方清单。截图保存在编号会话目录，JEI 卡片和清单保存在对应会话的 `recipe-cards/`。选定发布素材后复制到文档图片目录。
 
 > **专项巡检模板**：[`inspect_tooltips.py`](inspect_tooltips.py) 配合 [`scripts/tooltip_inspect.js`](scripts/tooltip_inspect.js) 提供纯检查全部物品 Tooltip 的独立入口（支持 `--lang zh_cn|en_us|both`、`--shift up|down|both`、`--items` 与 `--no-screenshots`），输出 `tooltip-report.json` / `tooltip-report.md` 及容器槽位悬停 PNG，不拖慢日常核心回归套件。
 
@@ -109,7 +110,8 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 | `core-architecture-storage` | 专项 / server | 商人与淘洗点旧 NBT 的一次迁移、正常停服与重启读取 |
 | `cat-bond-command` | 手动 / server | 真实玩家进入后，经储存读回固定命令的羁绊值 |
 | `wiki-workshop-screenshot` | assets / gui | 中英工作台、Tooltip 或附魔候选、UI Kit 帧末 PNG |
-| `wiki-reader-screenshot` | 手动素材 / gui | 沙地范围扫描、埋藏物实测与 F2 截图 |
+| `wiki-reader-screenshot` | assets / gui | 沙地范围扫描、埋藏物实测与自动 F2 截图 |
+| `wiki-journal-screenshot` | assets / gui | 首页、战利品表、发掘日志、场景与浮层 PNG |
 | `recipe-card-export` | assets / gui | JEI 布局、筛选清单、串行 PNG、请求状态与来源清单 |
 
 `model` 通过独立状态和显式时间调用真实 Java 规则。模拟拒绝例用未签发工具触发真实网络回执。重载后的接收检查分别投递旧代和同代的对照负载，除代次外，两份负载的表、哈希、输入键与样本标记相同。两次分别读取客户端缓存，以验证接收或丢弃。

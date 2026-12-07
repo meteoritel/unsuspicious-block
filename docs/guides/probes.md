@@ -14,7 +14,7 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 |---|---|---|
 | **核心回归探针** | [`tools/probes/`](../../tools/probes/README.md) | 覆盖主链路记账、同步、持久化与关键视口；随代码长期演进并纳入 Git |
 | **战利品数据流探针** | [`tools/probes/loot_injection/`](../../tools/probes/loot_injection/README.md) | 从主入口运行 GLM、真实抽取、宿主场景和考古笔记概率验证，按需采集 Spark |
-| **命令日志 / Wiki 素材** | [`tools/probes/`](../../tools/probes/README.md#命令日志与素材) | 数据包函数与真实玩家验证、工作台和范围扫描截图、JEI 配方卡片 |
+| **命令日志 / Wiki 素材** | [`tools/probes/`](../../tools/probes/README.md#命令日志与素材) | 数据包函数与真实玩家验证、Wiki 界面截图、JEI 配方卡片 |
 | **可复用专项巡检模板** | [`tools/probes/inspect_tooltips.py`](../../tools/probes/inspect_tooltips.py) | 纯检查全部物品 Tooltip 双语文案、色值、像素行宽与真实容器悬停 PNG |
 | **性能基准** | [`tools/probes/benchmark.py`](../../tools/probes/benchmark.py) | 单独采集真实负载并比较同口径原始记录 |
 | **临时诊断 / 截图探针** | `.local/probes/scripts/` | 修改后定向验证 UI、切换语言截多图、排查崩溃 |
@@ -30,7 +30,7 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 首次在本机运行探针前完成以下步骤：
 
 1. **构建宿主 JAR 与 Manifest**：从远程 Maven 解析固定的 UI Kit 版本，运行 `./gradlew.bat build writeProbeArtifact --no-daemon` 生成 `build/probes/artifact.json`。
-2. **本地探针配置**。复制 [`config.example.json`](../../tools/probes/config.example.json) 为 `.local/probes.json`，接受 Minecraft EULA 后设置 `"acceptEula": true`。所选用例需要 AutoJS 时，填写本机 `autojsJar` 与 `rhinoJar` 的绝对路径。
+2. **本地探针配置**。复制 [`config.example.json`](../../tools/probes/config.example.json) 为 `.local/probes.json`，接受 Minecraft EULA 后设置 `"acceptEula": true`。所选用例需要 AutoJS 时，将 AutoJS 和 Rhino 的 NeoForge JAR 放入 `.local/probes/dependences/`，并在 `autojsJar` 与 `rhinoJar` 填入各自的绝对路径。
 3. **后台客户端**：Windows 在本地配置设置 `"background": true`，或命令行传入 `--background`。客户端在独立 desktop 内渲染，主桌面与系统鼠标保持原有归属；运行结果见 `manifest.json` 的 `desktop` 字段。
 4. **检查端口与配置**。游戏服务端使用 `gamePort`，默认 25575。声明 AutoJS 的端独占对应 MCP 端口，服务端默认 25585，客户端默认 25586。选定端口须互异且空闲。
 
@@ -70,7 +70,7 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 - 判定源为 `probe-run.json`。每个会话目录保存 `manifest.json`、运行日志与 PNG，HTML 和 JUnit 由原始记录派生。
 - 定向选跑映射表与核心用例职责见[核心探针](../../tools/probes/README.md)。
 
-运行时显式选择套件或用例。性能采样与对照的命令、范围和接入见[性能基准](../../tools/probes/README.md#性能基准)。发布用素材通过 `--suite assets` 或明确的用例 ID 获取。`wiki-reader-screenshot` 需要可见客户端按 F2。[命令日志与素材](../../tools/probes/README.md#命令日志与素材)
+运行时显式选择套件或用例。性能采样与对照的命令、范围和接入见[性能基准](../../tools/probes/README.md#性能基准)。发布用素材通过 `--suite assets` 或明确的用例 ID 获取。[命令日志与素材](../../tools/probes/README.md#命令日志与素材)
 
 探针场景、动作、判定和清理的编写方式见[探针编写指南](probe-authoring.md)。
 
