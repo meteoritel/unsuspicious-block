@@ -8,7 +8,7 @@
 | 层 | 位置 |
 |---|---|
 | 生命周期入口 | `core/journal/JournalPlayerDataService.java`（服务端启停、登录/退出、重生与迁移统一协调） |
-| 目录构建 | `core/journal/catalog/`：`ArchaeologyJournalServerCatalog`、`ArchaeologyJournalCatalog`、`LootTableAnalysisSession`、`CatalogGeneration`、`CatalogReadSnapshot`、`DeclaredInjectionExpansion`、`JournalCategoryLoader` |
+| 目录构建 | `core/journal/catalog/`：`ArchaeologyJournalServerCatalog`、`ArchaeologyJournalCatalog`、`LootTableAnalysisSession`、`CatalogGeneration`、`CatalogReadSnapshot`、`JournalCategoryLoader` |
 | 玩家状态 | `core/journal/state/`：`ArchaeologyJournalState`、`ArchaeologyJournalStateHolder`、`ArchaeologyJournalLogState`、`JournalLogMutation`、`ExcavationLogEntry`、`LootSourceType` |
 | 数据迁移 | `core/journal/migration/`：`JournalDataMigrationManager`、`JournalDataVersion`、`JournalNbtMigrator`、`LegacyJournalLogAccess` |
 | 战利品追踪 | `core/journal/tracking/`：`LootCapture`、`LootTrackingContext(+Holder)`、`LootSession`、`ArchaeologyLootRuntimeTracker`、`RecentLootTableService`、`ContainerTrackingService`、`DecoratedPotTrackingService`、`MenuTrackingSnapshot(Service)`、`WorldContextResolver`、`JournalLogRecorder`、`ArchaeologyChallengeChecker`、`JournalCompletionRewardChecker`、`PendingJournal`、`ContainerLootTracking`、`BrushableTracking`、`event/`、`settlement/` |
@@ -21,19 +21,17 @@
 
 ## 2. 核心数据流
 
-### 2.1 目录构建与增量回填
+### 2.1 目录构建与惰性预热
 
 ```mermaid
 flowchart LR
     Start["SERVER_STARTED"] --> Load["ArchaeologyJournalServerCatalog.ensureLoaded"]
-    Load --> Build["快照全表 → 建图 → 编译 → 投影 (未模拟概率占位为 ?)"]
-    Build --> Cache["从 SavedData 恢复已缓存基准"]
-    Cache --> Pub["原子发布目录并通知客户端"]
-    Pub --> Queue["未命中表入队，后台求值并由主线程发布"]
-    Pub --> Browse["客户端可浏览完整分类和表层级"]
-    Browse --> Queue
-    Queue --> Overlay["写回当代 overlay"]
-    Overlay --> Hash["排空后广播目录哈希，等待者直接收到单表结果"]
+    Load --> Build["快照全表 → 建图 → 编译 → 规范化规则池投影"]
+    Build --> Pub["原子发布目录并公告索引摘要"]
+    Pub --> Browse["客户端按摘要命中本地缓存或拉取压缩索引"]
+    Pub --> Prewarm["空闲 tick 低频预热已解锁表 (查 L2 分片缓存 / 低优入队)"]
+    Browse --> Open["打开表按需拉取静态详情并高优查 L2 / 加速求值"]
+    Open --> Delta["按调用单播 ScenarioMeasurementDelta"]
 ```
 
 ### 2.2 战利品发现与结算
@@ -57,7 +55,7 @@ flowchart LR
     Run["运行时变更"] --> Modes["三种同步路径：1. 进度 revision + 脏表增量同步；2. 目录 SHA-256 哈希按需重拉；3. 日志分片会话快照"]
 ```
 
-完整目录下发与哈希计算共同读取 `CatalogGeneration.readSnapshot()` 的冻结快照，确保与线上编解码严格一致（见[笔记目录构建细节](../internals/journal-catalog-build.md)）。
+目录索引下发与摘要计算共同读取 `CatalogGeneration.readSnapshot()` 的冻结压缩快照；单表静态详情按表惰性冻结复用，与客户端本地内容缓存共享未压缩规范正文的 SHA-256（见[笔记目录构建细节](../internals/journal-catalog-build.md)）。
 
 ## 3. 关键类
 
@@ -65,7 +63,7 @@ flowchart LR
 |---|---|
 | `JournalPlayerDataService` | 玩家笔记数据生命周期入口：服务端启停与 tick、登录恢复、退出落盘与重生复制 |
 | `ArchaeologyJournalServerCatalog` | 服务端目录入口：构建、模拟调度、缓存恢复与查询索引 |
-| `CatalogGeneration` | 一代目录不可变静态部分、约束与分支路径索引，以及模拟 overlay 的原子发布容器 |
+| `CatalogGeneration` | 一代目录不可变规范化规则池、静态表与完成度预计算索引、按表详情缓存、以及当代测量快照容器 |
 | `JournalLogMutation` | 日志变更领域意图（即时/延迟策略）与失败时的同对象恢复 |
 | `ArchaeologyJournalState` | 玩家进度核心模型（表/物品解锁状态、最近遇到表、`revision`、脏表集合） |
 | `LootTrackingContext` | 描述单次抽取的根表、来源、位置与子表栈的不可变记录 |
@@ -74,7 +72,7 @@ flowchart LR
 | `LootSettlementTarget` | sealed 结算目标（`IMMEDIATE` 立即写入 / `Deferred` 延迟暂存） |
 | `JournalLogStorage` | 按玩家 UUID 与表 ID 哈希分片的服务端权威日志存储 |
 | `JournalDataVersion` / `JournalNbtMigrator` | 各 NBT 格式独立版本轴、存储布局版本与连续升级迁移链 |
-| `ArchaeologyJournalClientState` | 客户端目录快照与玩家进度读模型 |
+| `ArchaeologyJournalClientState` | 客户端单一目录索引、进度与版本化投影/搜索读模型（`JournalCatalogIndex`），以及解锁与完成通知分发 |
 | `JournalClientConnection` / `ScenarioSession` | 客户端连接生命周期与场景交互入口；页面快照、草稿提交和局部刷新见[笔记 GUI 内部机制](../internals/journal-ui-internals.md#4-场景条件页与文档动作) |
 
 ## 4. 目录构建与分类规则
@@ -156,7 +154,7 @@ flowchart TD
 |---|---|---|
 | 进度增量 | `drainDirtyTables` | `revision` + 脏表增量（客户端检测到间隙后主动申请全量） |
 | 进度基线 | 登录、重同步、重置或移除表 | 有界分片，完整后按修订提交 |
-| 共享目录 | 目录公告或场景状态过期 | 按身份获取冻结字节，核对代次、修订和摘要后提交 |
+| 共享目录 | 目录公告或场景状态过期 | 公告索引摘要与代次；客户端优先命中本地内容缓存，未命中时拉取压缩分片索引；单表详情按表摘要缓存并按需分片拉取 |
 | 日志摘要和详情 | 登录、打开或切换日志页 | 登录发布统计和表摘要，选中表历史按查询票据与修订提交 |
 | 日志编辑 | 保存备注、删除或修改保留策略 | 回执关联请求和已接受的日志修订，客户端直接应用增删及统计 |
 | 扫描结果 | 可疑解析仪扫描 | 单次扫描汇总与目标坐标下发 |

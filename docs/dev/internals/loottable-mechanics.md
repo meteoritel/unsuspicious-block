@@ -167,7 +167,7 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追
 
 ## 4. 调度与性能观测
 
-`LootProbabilitySimulationWorker` 在服务端 tick 末尾按预算推进计划准备（多区域表跨 tick 分片编译并复用代次级条件/函数解码缓存）并提交结果。后台单线程计算已绑定场景的规则。已解锁表的共享基准按身份合并，玩家正在查看的场景优先。两个队列持续积压时，每四个高优先级调度 tick 后给基准一次推进机会。可抽样时先交付已有证据，再交付完整的有界批次。抽样预算耗尽时保留已有证据并记录原因。目录重载取消过期任务，交付时检查代次令牌、生效资源和玩家进度。
+`LootProbabilitySimulationWorker` 在服务端 tick 末尾按预算推进计划准备（多区域表跨 tick 分片编译并复用代次级条件/函数解码缓存）并提交结果。后台单线程计算已绑定场景的规则。登录、重建与脏表同步只向预热集合登记表 ID（新解锁优先，其次按最近遇到顺序），Worker 每 10 tick 在高优队列空闲时至多惰性绑定 1 张表并优先查 L2 分片缓存直接发布共享基准，未命中再以低并发（至多 1 项在途）送入 `LOW` 队列。玩家打开表或切场景时立刻查当代内存与 L2，未命中即合并或提升入 `HIGH` 队列加速计算。目录重载取消过期任务，交付时检查代次令牌、生效资源和玩家进度。
 
 列表投影可在后续规则无需读取该列表时略过不透明追加。略过后只补算能证明独立的目标，例如同表中未列入封闭新增候选的物品、可归属到其他来源的分组及已知子表入口。已存在的精确值和区间继续用于展示。目录候选仍来自规则和有来源证据的发现。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
@@ -177,29 +177,30 @@ INFO 记录目录、模拟完成及队列排空。DEBUG 记录完整输入键、
 
 完成日志的 `elapsed_ms` 从任务首次推进计至最终交付，涵盖跨 tick 等待和后台求值。`server_active_ms` 和 `server_cpu_ms` 只统计服务端线程的推进切片。`capture_us` 是准备规则的墙钟时间，`publish_us` 是最终提交和交付的墙钟时间。
 
-## 5. 结果缓存与失效机制
+## 5. 双层结果缓存与失效机制
 
-| 缓存 | 查询与证据 | 生命周期 |
+| 缓存层 | 索引键与证据 | 持久化与生命周期 |
 |---|---|---|
-| 原始表观测 | 原始调用、绑定后的具名依赖和观测请求。结果包含概率边界、签名、来源、受影响目标及排除标记 | 主世界 `SavedData`，格式版本 `20`，按记录限制容量并优先保留基准 |
-| 场景测量 | 调用地址与完整规范场景输入。包括物品身份、签名、逐调用入口、来源组和发现证据 | 当前目录代次，保护共享基准，其余按最近访问淘汰 |
+| **L1 原始表观测** | `ObservationDigestKey`（`queryDigest + dependencyDigest` 双定长 SHA-256，覆盖表规则、子表调用边、物品默认组件与签名、附魔、特性、外层函数、共享事实与熔炼候选）；单条 512 KiB 门槛仅约束纯证据体 | `<world>/data/unsuspiciousblock/loot_cache/l1/` 按表哈希分桶压缩分片，首次查询懒加载；只读命中仅更新内存热度，不重建全量快照、不标记分片脏写 |
+| **L2 最终场景测量** | `MeasurementFingerprint` 复合 SHA-256（覆盖缓存与测量算法版本、调用地址、规范输入、生效表及其原生/注入闭包、有序修改器与配置、签名策略、上下文先验、特性旗标与熔炼结果）；证据为完整 `SimulationMeasurement` | `<world>/data/unsuspiciousblock/loot_cache/l2/` 压缩分片，与 L1 共用 `manifest.dat` 原子提交索引、每 200 tick 限量刷盘（最多 2 桶）、停服刷盘与总容量 48 MiB 基准优先淘汰 |
+| **当代内存测量** | 调用地址与完整规范场景输入（`CatalogGeneration` 内存缓存） | 当前目录代次，保护共享基准，其余按最近访问淘汰 |
 
-Worker 在服务器线程绑定实际场景与调用上下文。原始表查询沿用原版池、具名子调用和上层函数链，保留列表联合事件。可复用的查询记录使用编译器读到的规则和观察到的当前归属。候选副本的语义值一致时跳过对应递推，缺项按原查询求值。GLM 按当代捕获的顺序组装最终结果。 [原始观测存储](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootObservationData.java)
+`LootCacheStorage` 由 `JournalPlayerDataService` 在服务端启停与 tick 驱动，世界启动时仅加载轻量 `manifest.dat`。动态依赖无法确定、求值预算耗尽或提交前指纹变化时，严格跳过 L2 写入并安全回落 L1 或重算。`/usb journal catalog rebuild` 在候选目录成功后原子清空 L1 与 L2。 [分片存储引擎](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootCacheStorage.java) · [L1 观测访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootObservationData.java) · [L2 测量访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootMeasurementData.java)
 
-熔炼预览使用输入栈和当前首个匹配产物。重新查询已使用的熔炼输入可以检测预览变化。求值在服务器线程冻结可按物品匹配的熔炼配方结果，原始观测读取生效配方和物品身份声明。存储格式不匹配时以空缓存启动，并在保存时以当前格式重写。
+熔炼静态预览按配方 ID 构造确定性候选证据，产物冲突时标记待定，数量按候选范围表达；求值冻结可按物品匹配的熔炼结果并纳入 L1/L2 指纹。存储格式版本不匹配或坏分片按空缓存重建。
 
 ### 启动、重载与失败保护
 
-- **基准与场景恢复**。在启动事件分发结束后的服务端 tick 构建目录。玩家解锁、进度恢复和资源重载后按需请求共享基准。打开调用时按当代签发选项恢复已保存的选择，缺省使用默认场景。首开、重开和手动计算共用测量受理，按调用地址和规范输入读取当代结果，缺失时直接入队。编辑场景后的只读缓存查询保留已有结果的预览语义。
+- **惰性预热与点开加速**。在启动事件分发结束后的服务端 tick 构建目录并发布索引摘要。登录恢复、新解锁与重载后登记待预热表，由 Worker 空闲低频逐表绑定并优先命中 L2 直接发布基准。打开调用时按当代签发选项恢复已保存选择，立刻查当代内存与 L2，命中即单播 `ScenarioMeasurementDelta`，缺失时高优入队。
 - **数据包重载和运行输入**。配置管理器在服务端 tick 观察资源代次。NeoForge 重新解释已观测到输入变化的 GLM。预览或求值配置读值变化时，目录签发新代次。
-- **作业完成**。最终提交验证当代资源、目录令牌、场景和已观测输入。部分进度可展示为待完成。已接受的完整工作提交原始观测和当代测量。显式重建在候选目录成功后清空原始观测。
+- **作业完成**。最终提交验证当代资源、目录令牌、场景和已观测输入。部分进度可展示为待完成。已接受的完整工作提交 L1 原始观测、L2 最终测量与当代内存。显式重建在候选目录成功后原子清空 L1 与 L2。
 - **基准失败**。异常维持「未知」证据，自动基准按代次记忆失败。新的目录代次可重新受理基准，玩家可显式再次请求模拟。
 
 ## 6. 约束目录与按需请求链路
 
 `SimulationConstraintCatalog` 按完整输入校验模拟、缓存和辅助请求。各区域的原始观测按实际读值复用。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。 [约束目录](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java)
 
-网络协议 `4.47` 传输环境口径、签发的单选组及成员，并随 `CatalogTableDto` 同步表级 `excludedEntries`。
+网络协议 `4.49` 传输四层目录与场景载荷（索引、单表详情、共享条件池调用说明与 `ScenarioMeasurementDelta`），并通过 `ScenarioMeasurementDelta.excludedEntries` 同步表级隔离标记。
 
 ```mermaid
 sequenceDiagram

@@ -84,8 +84,8 @@ Gradle 默认使用 `python`，可通过 `-Prepository_python=<解释器路径>`
 
 | 入口 | 用途 | 参数查 `--help` |
 |---|---|---|
-| [`loot_simulation_profile.py`](diagnostics/loot_simulation_profile.py) | 按目录代次关联 `/usb journal catalog rebuild` 的完成与排空日志，导出逐表计时和抽样次数 | 支持 `--log`、`--round`、`--baseline`、`--csv`、`--report` |
-| [`read_loot_probability_save.py`](diagnostics/read_loot_probability_save.py) | 读取 `unsuspiciousblock_loot_probability.dat`（gzip/zlib NBT）摘要与指定表输入键明细 | 支持显式 `.dat` 路径、`--table`、`--show-items` |
+| [`loot_simulation_profile.py`](diagnostics/loot_simulation_profile.py) | 关联目录重建或启动会话日志，导出逐表计时、L1/L2 命中、惰性预热与四层目录编码及客户端缓存诊断 | 支持 `--log`、`--client-log`、`--round`（含 `session`）、`--baseline`、`--csv`、`--report`、`--evidence` |
+| [`read_loot_probability_save.py`](diagnostics/read_loot_probability_save.py) | 读取 `<world>/data/unsuspiciousblock/loot_cache/`（`manifest.dat` 与 L1/L2 压缩分片）清单、账本及按表分布 | 支持显式目录或 `manifest.dat` 路径、`--table`、`--show-items` |
 
 ## 相关文档
 

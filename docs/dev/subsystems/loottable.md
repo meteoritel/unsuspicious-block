@@ -10,7 +10,7 @@
 | 资源快照 | `LootTableSourceSnapshot`（生效注册表、目录语义、可达引用与内容摘要） |
 | 引用图 | `core/loottable/graph/`：`LootTableReferenceGraph`（直接子表、可达集、子树与强连通环）、`LootCallSite`（调用位置和类型）、`RuntimeLootLinks`（平台注入门槛和钓鱼上下文） |
 | 编译 | `core/loottable/analysis/`：`LootTableCompiler`、`CompiledLootTable`、`LuckSpec`、`LuckGateAnalysis`、`LuckGate`、`LootConditionHandler(s)`、`LootConditionInfo`、`ConditionSemantics`、`LootFunctionHandler(s)`、`LootFunctionInfo`、`LootFunctionDescriptions`、`LootFunctionDescribeSupport`、`LootParseUtil` |
-| 读模型与查询 | `core/loottable/catalog/`：`LootTableCatalog`（跨模块共享记录类型）、`LootOriginKind`、`Probability`、`DeclaredChance`、`LootTableProjector`、`StaticTableProjection`、`ItemDefinitionAccumulator`、`CatalogQueryIndex`、`CatalogTableDto`、`LootTablePattern`、`LootTableNames`、`LootTableTranslationStore`、`MissingTranslationKeyExporter` |
+| 读模型与查询 | `core/loottable/catalog/`：`LootTableCatalog`（跨模块共享记录类型）、`NormalizedRulePool`（代次级共享条件/函数池）、`CatalogIndexData`、`TableDetailData`、`ScenarioMeasurementDelta`、`LootOriginKind`、`Probability`、`DeclaredChance`、`LootTableProjector`、`StaticTableProjection`、`ItemDefinitionAccumulator`、`CatalogQueryIndex`、`LootTablePattern`、`LootTableNames`、`LootTableTranslationStore`、`MissingTranslationKeyExporter` |
 | 签名 | `core/loottable/signature/`：`LootResultSignature`、`LootResultMatcher`、`LootResultPreviewCache`、`LootCounts`、`LootSignaturePolicy` |
 | 概率 | `LootRuleSet` 收集有序平台规则与配置，`LootProgramCompiler` 编译实际调用与场景，`LootProgramEvaluator` 计算经过原生函数与有序列表操作的联合观测，`LootProgramSampler` 执行受限抽样，`LootProbabilitySimulationWorker` 排队及发布。 |
 | 注入 | `core/loottable/injection/`：`ArchaeologyLootInjector`、`ArchaeologyLootInjectors` |
@@ -19,7 +19,7 @@
 | 上层组装 | `core/journal/catalog/`：`ArchaeologyJournalCatalog`、`LootTableAnalysisSession`、`CatalogGeneration` |
 | 声明注入展开 | `core/loottable/injection/DeclaredInjectionExpansion` 按宿主链接注入物品和子表，并保留原有路径归属。 |
 | 数据资源 | `data/unsuspiciousblock/loot_table/`；补充表名位于 `config/unsuspiciousblock/loot_table_lang/<language>.json` |
-| 网络 | `CatalogTableDto` 经 `CatalogStreamCodec` 编解码（见[网络与同步](../foundation/network.md)） |
+| 网络 | `CatalogIndexData`、`TableDetailData`、`Descriptor` 与 `ScenarioMeasurementDelta` 经 `CatalogStreamCodec` / `CatalogRuleCodec` / `CatalogComponentCodec` 紧凑编解码（见[网络与同步](../foundation/network.md)） |
 | Mixin | `NestedLootTableMixin` 记录真实抽取来源，`SimulationCompositeConditionMixin` 读取组合条件的子项；NeoForge 平台读取活跃 GLM 与外层条件 |
 | 平台差异 | 注入器：Fabric 显式调用 `maybeReplace`，NeoForge 空实现（由 GLM 在 `getRandomItems` 内完成）；重载监听：`ResourceManagerHelper` vs `AddReloadListenerEvent` |
 
@@ -36,9 +36,11 @@ flowchart LR
     Snap --> Comp["CompiledLootTable (上下文无关单表编译)"]
     Graph --> Proj["LootTableProjector (+ DeclaredInjectionExpansion)"]
     Comp --> Proj
-    Proj --> Static["StaticTableProjection (静态读模型)"]
-    Static --> Sim["概率模拟 / SavedData 缓存"]
-    Sim --> DTO["CatalogTableDto (原子发布整代目录)"]
+    Proj --> Pool["NormalizedRulePool (共享条件池/函数池/索引切片)"]
+    Pool --> Static["StaticTableProjection (规范化权威静态模型)"]
+    Static --> Sim["双层分片概率缓存 (L1/L2) 与按需求值"]
+    Static --> Wire["四层网络读模型 (索引 / 详情 / 说明 / 测量增量)"]
+    Sim --> Wire
 ```
 
 **编译产物上下文无关**：同一个子表在不同父表引用点拥有不同的前置条件与函数链，因此编译层只记录“本表直接路径 + 引用位点”，不缓存展开后的子表结果，而是在投影期沿实际路径拼接父表条件与函数链。
@@ -47,16 +49,19 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    Boot["服务端启动 / 重载"] --> Restore["建立目录并恢复有效缓存"]
-    Unlock["服务端解锁进度 / 已解锁进度恢复"] --> Low["共享基准队列"]
-    Req["玩家切场景 / 改参数 — RequestScenarioSimulationPayload"] --> Handler["ScenarioSimulationHandler (限流 + ScenarioParams 校验)"]
+    Boot["服务端启动 / 重载"] --> Build["建立目录与预计算完成度索引"]
+    Unlock["登录恢复 / 脏表解锁"] --> Prewarm["登记待预热集合 (新解锁与最近遇到优先)"]
+    Prewarm --> Idle["空闲 tick 低频绑定 1 表 → 查 L2 分片缓存"]
+    Idle -->|"L2 命中"| Publish["直接发布共享基准 (零求值)"]
+    Idle -->|"L2 未命中"| Low["低并发入 LOW 队列"]
+    Req["玩家打开表或切场景"] --> Handler["ScenarioSimulationHandler (限流 + 参数校验)"]
     Handler --> Catalog["SimulationConstraintCatalog 逐项核验"]
     Catalog -->|"越权或代次过期"| Reject["返回 ScenarioRequestRejectedPayload"]
-    Catalog -->|"命中缓存"| Hit["直接派生单表展示 DTO"]
-    Catalog -->|"未命中缓存"| High["入 HIGH 队列，由 Worker 捕获规则并提交后台计算"]
-    High --> Exact["精确求值"]
+    Catalog -->|"当代内存或 L2 命中"| Hit["直接派生 ScenarioMeasurementDelta 单播"]
+    Catalog -->|"未命中"| High["合并或提升入 HIGH 队列"]
+    High --> Exact["精确求值 (复用 L1 摘要分片观测)"]
     Low --> Exact
-    Exact -->|"候选与数值完整"| Done["发布终态证据"]
+    Exact -->|"候选与数值完整"| Done["发布终态证据并写回 L1/L2"]
     Exact -->|"缺口可纯执行"| Sample["有界抽样补算"]
     Exact -->|"保留可证范围"| Done
     Sample --> Done
@@ -133,9 +138,9 @@ classDiagram
 
 ### 4.2 结果证据与输入状态
 
-`Probability.Evidence` 表示精确值、保守区间、已知规则基准、抽样命中与完成次数，以及带原因的未知结果。SavedData、目录快照与单表回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
+`Probability.Evidence` 表示精确值、保守区间、已知规则基准、抽样命中与完成次数，以及带原因的未知结果。L1/L2 分片缓存与单表测量增量回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
 
-目录按调用提供默认场景和已签发选项。场景栏摘要使用当前选择，网格卡片与 Tooltip 读取同一输入的证据。测量包含隔离条目时，`CatalogTableDto.excludedEntries` 驱动表级提示，受影响的目标保留未知证据。[场景签发](../internals/loottable-mechanics.md#32-条件组合模型与按需规划-simulationscenarioplanner) · [呈现规则](../internals/loottable-functions-and-display.md)
+目录按调用提供默认场景和已签发选项。场景栏摘要使用当前选择，网格卡片与 Tooltip 读取同一输入的证据。测量包含隔离条目时，`ScenarioMeasurementDelta.excludedEntries` 驱动表级提示，受影响的目标保留未知证据。[场景签发](../internals/loottable-mechanics.md#32-条件组合模型与按需规划-simulationscenarioplanner) · [呈现规则](../internals/loottable-functions-and-display.md)
 
 ## 5. 收录范围与自定义表名
 

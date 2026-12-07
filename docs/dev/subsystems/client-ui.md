@@ -12,7 +12,7 @@
 | 笔记 UI 入口与分层 | `client/ui/ArchaeologyJournalUi`、`JournalBookBackground`、`PotteryPreviewRenderer`；分层包 `client/ui/{entry,layout,panel,screen,support,toast,widget,tooltip,overlay,theme}/`（详情见[笔记 GUI 内部机制](../internals/journal-ui-internals.md)） |
 | 独立 UI Kit | 消费 `com.meteorite.meteosuikit.api`；`client/ui/theme/` 提供宿主主题与皮肤 |
 | 客户端业务状态 | `client/state/`：`ArchaeologyJournalKeyHandler`、`HandOfCatClientState`、`CatHandClientState`、`ReaderScanHudState`、`SuspiciousReaderClientState`、`ScenarioSession`、`ScenarioTableSnapshot`、`SimulationPreferenceStore`、`JournalHoveredItemProvider` |
-| UI 侧状态 | `client/ui/support/`：`ArchaeologyJournalClientState`、`LootTableManagementClientState`、`ClientLootTableLanguageStore`、`JournalUiPreferencesStore`；`client/ui/journal/` 持有类型化阅读投影与 codec |
+| UI 侧状态 | `client/ui/support/`：`ArchaeologyJournalClientState`、`JournalCatalogIndex`、`CatalogContentCache`、`LootTableManagementClientState`、`ClientLootTableLanguageStore`、`JournalUiPreferencesStore`；`client/ui/journal/` 持有类型化阅读投影与 codec |
 | HUD 与模型 | `client/hud/`：`CatFavorHud`、`SuspiciousReaderHud`；`client/model/MessengerCatClothesModel`、`client/renderer/layer/` |
 | 渲染器与世界渲染 | `client/renderer/`：`ModEntityRenderers`、`ModModelLayers`、各实体/方块实体渲染器、`SuspiciousReaderRangeHighlight`、`CatFavorShieldRenderer`、`ShimmerSurfaceRenderer`（见[淘洗系统](panning.md)） |
 | 成本分解预览 | `client/anvil/`、`client/grindstone/`、`client/tooltip/BreakdownPreview` |

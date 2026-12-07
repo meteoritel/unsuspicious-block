@@ -12,29 +12,29 @@ flowchart TD
     Start["ensureLoaded(server)"] --> Build["buildGeneration(server) 在局部构建整代"]
     Build --> S1["复用本资源代次，编译并投影引用闭包"]
     S1 --> S2["投影目录成员、导航路径和注入来源"]
-    S2 --> S5["构造 CatalogGeneration 及调用索引"]
+    S2 --> S5["构造 CatalogGeneration、规范化规则池与完成度预计算索引"]
     S5 --> Pub["绑定已生效配置和签名策略，原子发布目录"]
-    Pub --> Queue["在线玩家已解锁表恢复基准需求"]
+    Pub --> Queue["在线玩家已解锁表登记入惰性低频预热集合"]
 ```
 
 ### 核心组件协同规则
 
 - **目录投影**由 `CatalogTopology` 从生效资源和收录根表构建。目录加载从收录根表出发沿原生引用与按需激活的修改器出边做不动点扩张，未落入追踪闭包的表与无关修改器不进入编译和投影；`LootEntryFacts` 仅在存在追踪表时懒加载处理器入口。收录根表、原版及本模组子表、语义不透明表和承担独立目录用途的共享表拥有独立条目。可识别的包装表及第三方注入子树在各宿主下内联，直到遇到保留子表；仅经原生边折叠且无修改器入边的非保留子表直接由宿主投影展开，不重复执行独立投影。管理预览、正式目录与父表求值共用该投影。物理引用图通过显式遍历栈检测原生调用的强连通分量和自环，并保留实际调用位点与生效规则。
-- **路径投影**由 `LootTableProjector` 和 `DeclaredInjectionExpansion` 链接可达物品路径。共享子表沿具名调用位点链接，tag 成员在投影时逐个访问。首个保留子表决定导航和入口观测，内联物品按可识别的来源命名空间归属。原生投影和注入展开共享每表与整代工作预算。输入缺口和预算耗尽随目录传播，区分候选集合与获取路径说明的覆盖。
-- **展示装配**由 `CatalogDisplayDerivation` 和 `CatalogTableDto.assemble` 读取静态表、约束、输入与测量快照。物品、子表入口、来源分组、场景分支与参数共用这一读模型。
+- **路径投影与规范化规则池**由 `LootTableProjector` 和 `DeclaredInjectionExpansion` 链接可达物品路径，并向代次级不可变 `NormalizedRulePool` 驻留等价条件节点、函数节点及有序 `int[]` 切片（`IndexSlice`）。标签成员与多父表引用直接复用已驻留切片，注入展开复用目标表规则节点；预算按逻辑展开量扣费，保持候选截断顺序。输入缺口与预算耗尽随目录传播，区分候选集合与获取路径说明的覆盖。
+- **展示装配与增量叠加**由 `CatalogDisplayDerivation` 负责：服务端由 `SimulationMeasurement` 直接派生 `ScenarioMeasurementDelta`；客户端将其与 `disabledMods` 叠加到按需加载的 `TableDetailData` 生成单表展示视图。
 - **完成资格与展示口径分离**：
-  - `completionItems()` 按发布代次的目录层级收集来源为 `STATIC` 和 `MOD_INTEGRATION` 的物品签名。受影响的目录子树有候选缺口时，首次奖励等待完整覆盖。路径说明截断且候选齐全时，收集判定照常进行。成功重载后按已有收集记录重新检查。
-  - `displayTable()` 优先读取基准测量，其次读取失败状态，最后使用当前静态表；`displayTables()` 发布这一展示读模型给管理解锁。
-  - `baselineCounts()` 从已发布展示状态统计待测、已测与失败。静态编译失败单独汇总。
-- **Worker 交付与重载生命周期**：玩家查看已解锁表且当前选择为待计算的基准输入时，按需请求加入同一个 `(调用地址, 规范输入)` 任务并提高其优先级。工作器将等待者汇总交付给 `CatalogSimulationSubmission`，目录核对代次、调用地址和规范输入后提交共享基准，`CatalogSimulationDelivery` 当即回传单表结果。目录只在有效资源代次匹配时执行模拟。资源切换后构建失败仍可读取旧快照。旧任务退役并结束在途请求，新资源上的根表追踪暂停，已捕获的延迟结算继续按原归属。资源未切换时，旧目录继续支持追踪与模拟。
+  - `CatalogGeneration` 在构代时预计算每表的 `completionItems()`（汇总目录子树 `STATIC` 和带 `countsForCompletion` 的 `MOD_INTEGRATION` 去重签名）与 `candidatesComplete` 标记，供首次完成奖励检查与首屏索引 `CatalogIndexData` 共用。路径说明截断且候选齐全时，收集判定照常进行。成功重载后按已有收集记录重新检查。
+  - `displayTable()` 按需从权威静态表与当代基准测量证据派生，不在全服内存中维护多份重复表定义；`displayTables()` 供管理解锁读取。
+  - `baselineCounts()` 与 `/usb journal catalog status` 汇总待预热、排队在途、L2 命中、已测、待测与失败状态。静态编译失败单独汇总。
+- **惰性预热、点开加速与重载生命周期**：登录、目录重载与脏表更新仅向预热集合登记表 ID（新解锁优先，其次按最近遇到表顺序）。Worker 每 10 tick 在高优队列空闲时至多惰性绑定 1 张表并优先查 L2 分片缓存直接发布基准，未命中再低并发入 `LOW` 队列。玩家打开某表时立刻高优绑定、查当代内存与 L2，未命中则合并或提升为 `HIGH` 队列加速计算，完成时经 `CatalogSimulationDelivery` 单播 `ScenarioMeasurementDelta`。目录只在有效资源代次匹配时执行模拟；资源切换后旧任务退役并结束在途请求。
 
-## 2. 冻结目录与按需同步
+## 2. 冻结索引、按表详情与内容寻址同步
 
-`CatalogGeneration.readSnapshot()` 是完整目录下发与摘要计算的唯一共享快照接口，封装当代冻结线路字节及其 SHA-256 摘要：
+`CatalogGeneration.readSnapshot()` 是首屏目录索引冻结与摘要计算的唯一共享入口，封装当代压缩后的 `CatalogIndexData` 线路字节及未压缩规范正文的 SHA-256：
 
-- **目录索引**。整代快照提供分类、层级、静态候选与表的初始入口引用。玩家打开表后，服务端根据进度签发可读入口、子调用路径和场景约束。概率和发现项随所选调用的测量单独交付。
-- **冻结线路字节**。`JournalCatalogData` 复用 `CatalogStreamCodec`，编码时固化函数树裁剪。公告和分片使用同一快照。客户端验证代次、修订、票据和内容摘要后提交目录索引。 [网络与同步](../foundation/network.md)
-- **目录令牌与快照摘要**。代次令牌用于校验单表模拟，完整目录摘要用于校验共享快照。
+- **四层读模型与确定性内容摘要**。整代首屏快照仅携带分类结构、表拓扑、轻量物品摘要（含直属与完成资格标记）、初始入口与每张表静态详情的确定性 SHA-256 摘要，索引正文摘要可跨目录代次复用。单表 `TableDetailData` 从 `rulePool().tableView(table)` 按需冻结并受 64 MiB LRU 缓存复用。概率与运行时发现沿 `ScenarioMeasurementDelta` 单独单播。
+- **流式压缩与本地缓存**。`CatalogReadSnapshot` 经 `JournalWireCompression` 边编码边计算未压缩规范正文的 SHA-256 并流式压缩；客户端按索引摘要与表详情摘要优先命中 `<gameDir>/unsuspiciousblock_cache/catalog/` 本地缓存，仅未命中或变更表向服务端分片拉取。[网络与同步](../foundation/network.md)
+- **目录令牌与快照摘要**。代次令牌用于校验单表模拟与详情请求，未压缩正文 SHA-256 用于校验本地与网络交付的内容完整性。
 
 数据包可在 `data/<namespace>/unsuspiciousblock/loot_invocation_entries/<path>.json` 声明独立抽取入口。文件资源 ID 标识入口，`schema_version` 为 `1`，`table` 指向生效战利品表，`host` 取 `chest`、`brush`、`fishing` 或 `panning`。可选 `tool` 引用默认工具物品。目录按玩家进度签发这些入口，收录范围取自战利品追踪设置。
 
@@ -42,9 +42,9 @@ flowchart TD
 
 `/usb journal` 的玩家进度由 `JournalCommand` 提供，共享目录维护由 `JournalCatalogCommand` 提供；根 `/usb` 统一检查 OP 2 权限。
 
-- **`catalog rebuild`**：目录所有者忽略旧缓存构建候选。候选成功后清缓存、发布读模型并切换任务，失败时保留已发布读模型和缓存。用 `catalog status` 查询失败状态、队列和目录覆盖。
-- **`catalog status`**。显示队列与基准状态，并列出静态编译失败的表及原因。模拟失败详情见服务端日志。
-- **构建诊断**。`Loot catalog projection` 的 DEBUG 记录提供投影工作量、额外路径说明工作量、耗时及覆盖原因。按 `generation` 与 `Loot catalog build` 关联，读取根表与闭包规模、修改器按需编译与跳过统计、整代构建耗时和首份目录的线路字节数。
+- **`catalog rebuild`**：目录所有者忽略旧缓存构建候选。候选成功后原子清空 L1/L2 分片概率缓存、发布读模型并切换任务，失败时保留已发布读模型和缓存。用 `catalog status` 查询待预热、在途基准、L2 命中、队列和目录覆盖。
+- **`catalog status`**。显示待预热、队列、L2 命中与基准状态，并列出静态编译失败的表及原因。模拟失败详情见服务端日志。
+- **构建诊断**。`Loot catalog projection` 的 DEBUG 记录提供投影工作量、额外路径说明工作量、耗时及覆盖原因。`Constants.LOOT_PROFILE_LEVEL`（支持 `-Dusb.loot.profile=true` 提升为 INFO）输出四层编码分段字节、规则池复用、客户端冷热缓存命中与时序拆段，以及 L1/L2 命中与拒写明细。
 - **`catalog list`**：列出当前静态目录，使用常规名称解析。缺失翻译仍在目录加载结束时集中汇总。
 - **`unlock tables <all|table_id>`**：读取启动即完整的静态视图（`staticTables()`）；选择目标为必填项。
 - **`unlock items <all|table_id>`**：按当前展示视图解锁本表与后代的去重物品。共享子表只遍历一次，后续求值发现的物品由实际发现或再次执行命令处理。

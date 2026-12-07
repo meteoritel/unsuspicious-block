@@ -76,7 +76,8 @@
 
 ## 4. 场景条件页与文档动作
 
-- **连接内动作所有者**。`JournalClientConnection` 创建、tick 推进并退役 `ScenarioSession`。客户端取得玩家身份后先加载本地偏好，再按连接 epoch 应用入站目录。选择、按输入缓存、模拟票据、辅助请求与提示由会话管理，退役会话的旧浮层动作停止提交。
+- **连接内动作所有者与单一存储**。`JournalClientConnection` 创建、tick 推进并退役 `ScenarioSession`。客户端取得玩家身份后先加载本地偏好，再按连接 epoch 应用入站目录。目录、场景与导航共享同一份只读 `CatalogIndexData`，单表静态详情采用 32 表内存 LRU（淘汰后按 `detailHash` 经 `CatalogContentCache` 磁盘缓存或服务端按需恢复），测量以轻量 `ScenarioMeasurementDelta` 缓存，右页仅对当前查看表按需叠加展示视图。`JournalCatalogIndex` 维护按 `(tableId, progressRevision, catalogGeneration)` 键控的进度投影缓存、子树完成度去重分母与 `itemId → 直属表集合` 倒排索引。
+- **详情异步加载态**。选中表或恢复阅读位置时若详情尚未就绪，考古页与场景页显示加载占位并保持选表、返回栈和阅读目标有效；详情到达后立即呈现完整静态路径、提示与数量，不等待概率测量完成。切表或目录重载立即撤回旧详情票据并按当代 `detailHash` 重新解析缓存。
 - **完整单表快照**。`ScenarioTableSnapshot` 聚合签发选项、原始选择、有效 inputKey、测值、推荐、目标可见性与单表 revision。`RightPageContainer` 从玩家进度派生可见性和名称，网格与场景页共用。独占于关闭来源的物品、分组和子表入口保留排除态。未发现目标使用未知图标与名称，跳转与推荐沿用同一可见性。
 - **局部失效**：选择与当前测值改变时只失效所属表投影；请求等待、推荐和提示只推进所属表呈现。其他表的 `TableDefinition` 保持对象复用。目录在场景结果改变候选时更新搜索和物品计数，纯概率变化只更新相应右页投影。发现变化更新目标展示并推进快照身份；`ScenarioDetailPanel` 按单表快照、语言与本地文档脏状态复用内容，字号/宽度排版由 reader 管理。
 - **网格顶栏**。`ScenarioPanel` 优先显示选中的场景成员和偏离默认的前提，回落到代表地点或「常规场景」。悬停可查看各组选项与自然生成地预设。右侧显示计算状态、联动入口或「已排除未知项」。有联动时可直达场景页的「模组联动」分区。概率仍由网格呈现。 [概率文案与诊断](loottable-functions-and-display.md)
@@ -121,6 +122,7 @@ Screen 在目录与进度尚未完整提交时保留待恢复目标。日志页�
 本地文件按世界和玩家隔离：
 
 - `journal_ui_preferences.dat` 由偏好 store 管理阅读投影、排序、过滤、收藏和模拟偏好；格式与连续迁移见[本地持久化](../foundation/persistence.md#21-客户端笔记偏好)。
+- `CatalogContentCache` 在 `<gameDir>/unsuspiciousblock_cache/catalog/` 以未压缩规范正文的 SHA-256 跨存档/跨服缓存目录索引与单表静态详情压缩块（上限 `64 MiB`，单后台线程负责读取、解码、原子替换与 LRU 淘汰）；命中本地缓存时跳过对应网络传输，坏块自动清理并回源。
 - `JournalMirror` 从服务端日志摘要渲染统计。日志页按需取得当前表历史，备注与保留设置子页延续父页查询。旧 `journal_log_state.dat` 留在原路径。
 
 `JournalLocalPersistence` 使用同目录临时文件和原子替换，保存失败保留待写冻结 NBT，由既有 tick/退出路径重试；同路径重连优先加载待写快照。切连接先保存旧路径，再推进 epoch 并复位。偏好格式读取失败或未来版本被拒时报告原因，当前路径保持只读以保留原文件。
