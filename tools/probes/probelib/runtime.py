@@ -21,6 +21,7 @@ from .workspace import resolve_session_directory
 
 WITH_CLIENT = ('server', 'client')
 BRIDGE_DIR = Path('tools/probes/bridge')
+LOOT_CACHE_PATH = Path('data/unsuspiciousblock/loot_cache')
 PORT_DEFAULTS = {'serverMcpPort': 25585, 'clientMcpPort': 25586, 'gamePort': 25575}
 
 
@@ -261,8 +262,14 @@ class Runtime:
             f'function-permission-level=2\n{generator}', encoding='utf-8')
         resources = self.root / 'tools/probes/datapack'
         if world is not None:
-            shutil.copytree(world, server / 'world', ignore=shutil.ignore_patterns(
-                'session.lock', 'unsuspiciousblock_loot_probability.dat'))
+            def ignore_world_files(directory, names):
+                relative = Path(directory).relative_to(world)
+                ignored = ('session.lock',) if relative == Path('.') else ()
+                if relative == LOOT_CACHE_PATH.parent:
+                    ignored = (LOOT_CACHE_PATH.name,)
+                return set(ignored).intersection(names)
+
+            shutil.copytree(world, server / 'world', ignore=ignore_world_files)
         if self.needs.fixtures:
             pack = server / 'world/datapacks/usb_probe'
             for relative in dict.fromkeys(('pack.mcmeta', *self.needs.fixtures)):

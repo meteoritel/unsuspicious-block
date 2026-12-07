@@ -141,9 +141,12 @@ Probe.graphProjection = function(path) {
     var topology = Topology.build(roots, compiled.keySet(), graph, snapshot, injections);
     var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy');
     var Budget = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget');
+    var bridge = this.lootCatalogBridge();
     return function() {
-        // @java new LootTableProjector(LootTableSourceSnapshot,Map,Set,Map,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootConditionDescriptions)
-        var projector = new Projector(snapshot, compiled, cycles, Map.of(), topology, registries, null, exclusions.EMPTY, descriptions);
+        // @java static LootCatalogProbe#projectionRules() -> Builder
+        // @java new LootTableProjector(LootTableSourceSnapshot,Map,Set,Map,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootConditionDescriptions,NormalizedRulePool.Builder)
+        var projector = new Projector(snapshot, compiled, cycles, Map.of(), topology, registries, null,
+            exclusions.EMPTY, descriptions, bridge.projectionRules());
         // @java method LootTableProjector#project(ResourceLocation,ProjectionBudget.Table) -> StaticTableProjection
         return projector.project(id, new Budget(Budget.DEFAULT).startTable());
     };

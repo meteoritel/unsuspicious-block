@@ -34,12 +34,12 @@ Probe.codecSample = function() {
     wire.setAccessible(true);
     var bytes = wire.get(snapshot);
     if (bytes === null) throw new Error('目录快照无可交付的线路内容');
-    // @java static CatalogReadSnapshot#decode(byte[],CatalogIdentity,RegistryAccess) -> JournalCatalogData
-    var payload = CatalogReadSnapshot.decode(bytes, identity, registries);
+    // @java static CatalogReadSnapshot#decode(byte[],CatalogIdentity,RegistryAccess,Runnable) -> CatalogIndexData
+    var payload = CatalogReadSnapshot.decode(bytes, identity, registries, function() {});
     var buffer = new (this.type('net.minecraft.network.RegistryFriendlyByteBuf'))(
             this.type('io.netty.buffer.Unpooled').buffer(), registries);
     // @java field JournalCatalogData#STREAM_CODEC() -> StreamCodec
-    // @java method JournalCatalogData#catalog() -> List
+    // @java method CatalogIndexData#catalog() -> List
     var codec = this.type('com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalCatalogData').STREAM_CODEC;
     var rows = payload.catalog().iterator(), members = [];
     while (rows.hasNext()) members.push(String(rows.next().id()));
@@ -51,18 +51,19 @@ Probe.codecSample = function() {
     }
 };
 
-Probe.simulationWorkload = function() {
+Probe.simulationWorkload = function(tableIds) {
     var catalog = this.benchmarkCatalog();
-    // @java static ArchaeologyJournalServerCatalog#displayTables() -> Map
-    var tables = catalog.displayTables().values().iterator(), workload = {};
-    while (tables.hasNext()) {
-        var table = tables.next(), items = [], children = [];
+    var probe = this, workload = {};
+    tableIds.forEach(function(tableId) {
+        // @java static ArchaeologyJournalServerCatalog#displayTable(ResourceLocation) -> TableDefinition
+        var table = catalog.displayTable(probe.id(tableId)), items = [], children = [];
+        if (table === null) throw new Error('未发布基准表 ' + tableId);
         table.items().forEach(function (item) { items.push(String(item.signature().toStoredKey())); });
         table.childTables().forEach(function (child) { children.push(String(child)); });
         workload[String(table.id())] = {
             status: String(table.evaluationStatus()), items: items.sort(), children: children.sort()
         };
-    }
+    });
     return workload;
 };
 

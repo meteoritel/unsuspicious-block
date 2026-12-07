@@ -382,15 +382,15 @@ def journal_catalog_loading(case):
     case.equal('重建完成后基准尚未模拟', (cold['generation'], cold['busy'], cold['measured']), (generation, True, 'PENDING'))
 
     query = lambda: case.client.evaluate(f'Probe.catalogView({table})')
-    pending = case.expect('客户端自然收到新代完整静态目录', query,
+    pending = case.expect('客户端自然收到新代目录索引', query,
                           lambda value: value and value['generation'] == generation and value['ready'],
                           expected={'generation': generation, 'ready': True})
     case.check('static-client', pending['fixtures'], CATALOG_FIXTURE, actions=(rebuilt,))
     case.equal('历史日志独立保留', pending['logs'], initial['logs'])
     locked = case.client.evaluate(f'Probe.catalogView({json.dumps(CATALOG_CHILD)})')
-    case.equal('未解锁子表同步静态候选与待计算状态',
-               (locked['generation'], locked['shared'], {item['id']: item['state'] for item in locked['items']}),
-               (generation, 'PENDING', {'minecraft:paper': 'NOT_SIMULATED', 'minecraft:book': 'NOT_SIMULATED'}))
+    case.equal('未解锁子表的候选可从索引读取',
+               (locked['generation'], locked['indexItems'], locked['canReadDetail'], locked['hasDetail'], locked['measured']),
+               (generation, ['minecraft:book', 'minecraft:paper'], False, False, None))
     welcome = case.stable_layout()
     if any(node['key'] == 'journal/search' and node['visible'] for node in welcome['nodes']):
         case.click('journal/search-toggle')
@@ -411,7 +411,7 @@ def journal_catalog_loading(case):
     selected = case.last_action
 
     ready = case.expect('求值后当前表概率单独回填', query,
-                        lambda value: value and value['measured'] == 'COMPLETE',
+                        lambda value: value and value['hasDetail'] and value['measured'] == 'COMPLETE',
                         expected='evaluation=COMPLETE')
     progress = case.server.evaluate(f'Probe.catalogProgress({table})')
     case.check('measured-current', (ready['generation'], progress['generation'], progress['measured']),
@@ -423,7 +423,7 @@ def journal_catalog_loading(case):
     case.screenshot('catalog-after-measurement')
 
     case.action('server', 'Probe.command("tick rate 20")')
-    case.expect('当代服务端基准队列排空', lambda: case.server.evaluate(f'Probe.catalogProgress({table})'),
+    case.expect('当代服务端预热与基准队列排空', lambda: case.server.evaluate(f'Probe.catalogProgress({table})'),
                 lambda value: value['generation'] == generation and not value['busy'],
                 expected={'generation': generation, 'busy': False})
     committed = query()

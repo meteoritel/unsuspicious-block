@@ -317,18 +317,19 @@ def commit_scenario(case, luck, *, table=CHILD, capture='committed-scenario'):
     return result
 
 
-def cache_logs(case, phase, *, tables=()):
+def cache_logs(case, phase, *, tables=(), after=None):
     directory = case.runtime.directory / 'server' / 'logs'
     names = ('latest.log', 'debug.log')
     matches = ['Loot simulation details: table=', 'Loot simulation completed: table=',
-               'Loot simulation result discarded: table=']
+               'Loot simulation result discarded: table=', 'Loot measurement L2 hit: table=']
     watched = tuple(f'table={table}{separator}' for table in tables for separator in (' ', ',')) if tables else (NAMESPACE + ':',)
     rows = {}
     for name in names:
         path = directory / name
         if path.is_file():
-            rows[name] = [line for line in path.read_text(encoding='utf-8', errors='replace').splitlines()
-                          if any(table in line for table in watched) and any(match in line for match in matches)]
+            related = [line for line in path.read_text(encoding='utf-8').splitlines()
+                       if any(table in line for table in watched) and any(match in line for match in matches)]
+            rows[name] = related if after is None else related[len(after[name]):]
     path = case.runtime.directory / f'observation-{phase}-server.json'
     write_json(path, rows)
     return rows
@@ -395,7 +396,7 @@ def run(case, pack, record):
     record['scenarioComparison'] = compare_draws(case, '已提交幸运值下的铁剑与原生抽取相容',
                                                  record['committedScenario']['items'][VARIANT_ITEM],
                                                  draws['scenario']['hits'][VARIANT_ITEM])
-    record['reloadLogs'] = cache_logs(case, 'reload')
+    record['reloadLogs'] = cache_logs(case, 'reload', after=record['initialLogs'])
 
     case.restart_server()
     install_observers(case)
@@ -406,14 +407,21 @@ def run(case, pack, record):
         case.equal(f'同世界重启恢复已提交场景的 {key}', record['restarted'][key], record['committedScenario'][key])
     case.screenshot('restarted')
     record['restartLogs'] = cache_logs(case, 'restart')
+    restarted_logs = record['restartLogs']['latest.log']
+    input_key = record['restarted']['input']
+    l2_hits = [line for line in restarted_logs if f'Loot measurement L2 hit: table={CHILD} baseline=false ' in line]
+    worker_completions = [line for line in restarted_logs if f'Loot simulation completed: table={CHILD} ' in line
+                          and f' input={input_key} ' in line]
     record['cache'] = {
         'initialEvaluations': observation_counter(record['initialLogs'], 'native_evaluations'),
         'reloadMismatches': observation_counter(record['reloadLogs'], 'observation_read_mismatch'),
-        'restartHits': observation_counter(record['restartLogs'], 'observation_hits'),
+        'restartL2ScenarioHits': l2_hits,
+        'restartScenarioWorkerCompletions': worker_completions,
     }
     case.equal('原生观测首次求值有实际计算', record['cache']['initialEvaluations'] > 0, True)
     case.equal('音色标签变更引发实际读值失配', record['cache']['reloadMismatches'] > 0, True)
-    case.equal('同世界重启读取了磁盘原始观测', record['cache']['restartHits'] > 0, True)
+    case.equal('同世界重启从 L2 恢复已提交场景', bool(l2_hits), True)
+    case.equal('同输入恢复跳过后台模拟作业', worker_completions, [])
 
 
 def main(argv=None):

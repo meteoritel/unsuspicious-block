@@ -5,12 +5,14 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
 import com.meteorite.tools.probe.journal.JournalSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.OnDemandOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BoundInvocation;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool.Builder;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
@@ -36,6 +38,11 @@ public final class LootCatalogProbe {
     private static final Gson JSON = new GsonBuilder().serializeNulls().create();
 
     private LootCatalogProbe() {}
+
+    /** 为独立投影样本提供新的规则池，避免基准样本间复用投影状态。 */
+    public static Builder projectionRules() {
+        return new Builder();
+    }
 
     private static EffectiveLoot effectiveLoot(MinecraftServer server, ResourceLocation table) {
         var evidence = ArchaeologyJournalServerCatalog.inspectEffectiveLoot(server, table);
@@ -67,7 +74,7 @@ public final class LootCatalogProbe {
         var failures = new LinkedHashMap<String, String>();
         ArchaeologyJournalServerCatalog.compileFailures().forEach((id, error) -> failures.put(id.toString(), error.toString()));
         return JSON.toJson(Map.of("generation", ArchaeologyJournalServerCatalog.currentGenerationId(),
-                "busy", LootProbabilitySimulationWorker.get().isBusy(), "baselineCounts",
+                "busy", simulationBusy(), "baselineCounts",
                 ArchaeologyJournalServerCatalog.baselineCounts(), "compileFailures", failures, "tables", tables));
     }
 
@@ -132,7 +139,7 @@ public final class LootCatalogProbe {
                 "canExecute", ArchaeologyJournalServerCatalog.canExecute(server),
                 "failed", ArchaeologyJournalServerCatalog.hasRebuildFailed(),
                 "cached", table != null && table.evaluationStatus() == EvaluationStatus.COMPLETE,
-                "busy", LootProbabilitySimulationWorker.get().isBusy()));
+                "busy", simulationBusy()));
     }
 
     /** 返回已发布目录的代次，脚本可根据既有字段类型转换。 */
@@ -155,15 +162,22 @@ public final class LootCatalogProbe {
     /** 查询指定表的基准计算状态。 */
     public static String progress(ResourceLocation id) {
         var table = ArchaeologyJournalServerCatalog.displayTable(id);
+        var prewarm = ArchaeologyJournalServerCatalog.prewarmStatus();
         return JSON.toJson(Map.of("generation", ArchaeologyJournalServerCatalog.currentGenerationId(),
-                "busy", LootProbabilitySimulationWorker.get().isBusy(),
+                "busy", simulationBusy(), "prewarm", prewarm,
                 "measured", table != null && table.evaluationStatus() == EvaluationStatus.COMPLETE));
+    }
+
+    private static boolean simulationBusy() {
+        var worker = LootProbabilitySimulationWorker.get();
+        var prewarm = ArchaeologyJournalServerCatalog.prewarmStatus();
+        return prewarm.pending() > 0 || prewarm.queued() > 0 || worker != null && worker.isBusy();
     }
 
     /** 返回当前代次的夹具目录结构和指定表的展示状态。 */
     public static String snapshot(ResourceLocation id) {
-        var tables = ArchaeologyJournalServerCatalog.displayTables();
-        var table = tables.get(id);
+        var tables = ArchaeologyJournalServerCatalog.staticTables();
+        var table = ArchaeologyJournalServerCatalog.displayTable(id);
         Map<String, List<String>> members = new LinkedHashMap<>();
         for (var member : tables.values()) {
             if (member.id().getNamespace().equals("usb_probe")) {
@@ -178,11 +192,14 @@ public final class LootCatalogProbe {
         }
         return JSON.toJson(new Snapshot(ArchaeologyJournalServerCatalog.currentGenerationId(),
                 table == null ? null : table.evaluationStatus().toString(), new Fixtures(members, roots),
-                LootProbabilitySimulationWorker.get().isBusy()));
+                simulationBusy()));
     }
 
     /** 按目录签发的默认调用提交指定幸运值的场景，返回请求结果。 */
     public static String requestLuck(ServerPlayer player, ResourceLocation id, float luck) {
+        if (!ArchaeologyJournalServerCatalog.canReadProbability(player, id)) {
+            return OnDemandOutcome.UNKNOWN_TABLE.toString();
+        }
         var context = requireInvocation(player, id);
         var input = context.constraints().baselineInput();
         var params = new ScenarioParams(luck, input.params().toolId(), input.params().toolEnchantments());
@@ -199,8 +216,7 @@ public final class LootCatalogProbe {
                 input.disabledMods(), params, input.environment(), true).selected();
         if (cached == null) return "null";
         var apple = ResourceLocation.withDefaultNamespace("apple");
-        var item = cached.table().items().stream().filter(entry -> entry.id().equals(apple)).findFirst().orElseThrow();
-        return JSON.toJson(Map.of("luck", luck, "apple", item.probability().lowerBound()));
+        return JSON.toJson(Map.of("luck", luck, "apple", cached.delta().identities().get(apple).lowerBound()));
     }
 
     /** 读取玩家实际场景的测量，或按夹具要求在缓存缺失时发起计算。 */
@@ -237,13 +253,13 @@ public final class LootCatalogProbe {
             return JSON.toJson(Map.of("outcome", request.outcome().toString()));
         }
         var input = constraints.resolve(conditions, disabledMods, captured.params(), captured.environment()).orElseThrow();
-        var definition = selected.selected().table();
+        var delta = selected.selected().delta();
         Map<String, Map<String, ?>> items = new LinkedHashMap<>();
         Map<String, Map<String, ?>> groups = new LinkedHashMap<>();
-        definition.items().forEach(item -> items.put(item.id().toString(), measured(item.probability())));
-        definition.sourceGroups().forEach((source, probability) -> groups.put(source, measured(probability)));
+        delta.identities().forEach((item, probability) -> items.put(item.toString(), measured(probability)));
+        delta.sourceGroups().forEach((source, probability) -> groups.put(source, measured(probability)));
         return JSON.toJson(Map.of("generation", ref.generation(), "items", items, "groups", groups,
-                "excludedEntries", definition.excludedEntries(), "input", Map.of("key", selected.inputKey(),
+                "excludedEntries", delta.excludedEntries(), "input", Map.of("key", selected.inputKey(),
                         "environment", input.environment().toString(), "conditions", input.enabledConditions())));
     }
 
@@ -261,15 +277,15 @@ public final class LootCatalogProbe {
         return ArchaeologyJournalStateHolder.getState(player).isTableUnlocked(id);
     }
 
-    /** 为夹具已解锁的表触发常规基准计算。 */
-    public static void demandBaseline(ServerPlayer player, List<ResourceLocation> tables) {
-        ArchaeologyJournalServerCatalog.demandBaseline(player, tables);
+    /** 将夹具已解锁的表交给常规惰性预热。 */
+    public static void registerPrewarm(ServerPlayer player, List<ResourceLocation> tables) {
+        ArchaeologyJournalServerCatalog.registerPrewarm(player, tables, true);
     }
 
     /** 返回已发布目录的概率证据与同轮生效资源的调用和规则，包含未收录表的资源诊断。 */
     public static String inspectLoot(ServerPlayer player, ResourceLocation id) {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("busy", LootProbabilitySimulationWorker.get().isBusy());
+        result.put("busy", simulationBusy());
         result.put("generation", ArchaeologyJournalServerCatalog.currentGenerationId());
         var table = ArchaeologyJournalServerCatalog.displayTable(id);
         result.put("status", table == null ? null : table.evaluationStatus().toString());
@@ -288,7 +304,8 @@ public final class LootCatalogProbe {
                             "conditions", notice.conditions().size())).toList();
             result.put("notices", notices);
             result.put("possibleUnlisted", table.possibleUnlisted());
-            result.put("excludedEntries", hasBaselineExclusions(player, context));
+            result.put("excludedEntries", table.evaluationStatus() == EvaluationStatus.COMPLETE
+                    && hasBaselineExclusions(player, context));
             result.put("completionItems", ArchaeologyJournalServerCatalog.completionItems(id).stream()
                     .map(item -> item.id().toString()).sorted().toList());
             result.put("options", options);
@@ -319,7 +336,7 @@ public final class LootCatalogProbe {
         var input = context.constraints().baselineInput();
         var cached = ArchaeologyJournalServerCatalog.cachedStatus(player, context.ref(), input.enabledConditions(),
                 input.disabledMods(), input.params(), input.environment(), true).selected();
-        return cached != null && cached.table().excludedEntries();
+        return cached != null && cached.delta().excludedEntries();
     }
 
     private static final class ProbabilityRows {

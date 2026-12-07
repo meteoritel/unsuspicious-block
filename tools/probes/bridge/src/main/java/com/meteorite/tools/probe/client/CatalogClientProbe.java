@@ -6,7 +6,7 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
@@ -79,17 +79,15 @@ public final class CatalogClientProbe {
         state.put("status", calculation.status().key());
         state.put("failure", calculation instanceof ScenarioSession.Failed failed ? failed.reason() : null);
         state.put("evaluation", result == null ? null : result.evaluationStatus().toString());
-        state.put("name", result == null ? null : result.displayName().getString());
+        var detail = session.table(id);
+        state.put("name", detail == null ? null : detail.displayName().getString());
         Map<String, Object> items = new LinkedHashMap<>();
         if (result != null) {
-            result.items().forEach(item -> {
-                var probability = item.probability();
-                items.put(item.id().toString(), child == null
-                        ? rangeWithKind(probability) : new double[]{probability.lowerBound(), probability.upperBound()});
-            });
-            if (child != null) {
-                result.childProbabilities().stream().filter(entry -> entry.tableId().equals(child))
-                        .forEach(entry -> state.put("child", new double[]{entry.probability().lowerBound(), entry.probability().upperBound()}));
+            result.identities().forEach((item, probability) -> items.put(item.toString(), child == null
+                    ? rangeWithKind(probability) : new double[]{probability.lowerBound(), probability.upperBound()}));
+            if (child != null && result.children().containsKey(child)) {
+                var probability = result.children().get(child).probability();
+                state.put("child", new double[]{probability.lowerBound(), probability.upperBound()});
             }
         }
         state.put("items", items);
@@ -112,32 +110,33 @@ public final class CatalogClientProbe {
                 "status", snapshot.status().toString(), "input", snapshot.inputKey()));
     }
 
-    /** 返回已同步目录和指定表的场景展示，在表或引用缺失时返回 JSON null。 */
+    /** 返回已同步的索引、按需详情状态与场景展示，索引中没有该表时返回 JSON null。 */
     public static String catalogView(ResourceLocation id) {
         var session = JournalClientConnection.scenario();
-        var tables = ArchaeologyJournalClientState.getCatalog();
-        var table = tables.get(id);
-        var dto = session.table(id);
+        var tables = ArchaeologyJournalClientState.catalogTables();
+        var summary = tables.get(id);
+        if (summary == null) return "null";
         var references = session.entries(id);
-        if (dto == null || references == null || table == null) return "null";
+        var detail = session.table(id);
         var descriptor = session.descriptor(id);
         var snapshot = session.snapshot(id);
         var measurement = snapshot == null ? null : snapshot.measurement();
-        var reading = measurement == null ? dto : measurement;
-        var items = reading.items().stream().map(item -> Map.of("id", item.id().toString(),
+        var presentation = session.presentation(id);
+        var reading = presentation == null ? detail : presentation;
+        var items = reading == null ? List.of() : reading.items().stream().map(item -> Map.of("id", item.id().toString(),
                 "state", viewKind(item.probability()), "lower", item.probability().lowerBound(),
                 "upper", item.probability().upperBound())).toList();
         var branches = descriptor == null ? List.of() : descriptor.branches().stream().map(branch -> Map.of(
                 "kind", branch.kind(), "target", branch.target(), "source", String.valueOf(branch.injectionSource()),
                 "conditions", labels(branch.conditions()), "requirements", branch.requirements().stream()
                         .map(CatalogClientProbe::requirement).toList())).toList();
-        var children = measurement == null
-                ? table.childTableProbabilities().stream().map(child -> child(child.tableId(), child.conditions(),
-                        List.of(), child.probability())).toList()
-                : measurement.childProbabilities().stream().map(child -> child(child.tableId(), child.conditions(),
-                        child.calls().keySet().stream().map(address -> address.path().getLast().kind().toString())
-                                .sorted().toList(), child.probability())).toList();
-        var notices = reading.modifierNotices().notices().stream().map(notice -> Map.of(
+        var children = reading == null ? List.of() : reading.childTableProbabilities().stream().map(child -> {
+            var measured = measurement == null ? null : measurement.children().get(child.tableId());
+            var calls = measured == null ? List.<String>of() : measured.calls().keySet().stream()
+                    .map(address -> address.path().getLast().kind().toString()).sorted().toList();
+            return child(child.tableId(), child.conditions(), calls, child.probability());
+        }).toList();
+        var notices = reading == null ? List.of() : reading.modifierNotices().notices().stream().map(notice -> Map.of(
                 "id", notice.id().toString(), "impact", notice.impact().toString(),
                 "source", notice.source().getString())).toList();
         var preferred = references.defaultRef();
@@ -148,8 +147,12 @@ public final class CatalogClientProbe {
         view.put("entryIndex", preferred == null ? 0 : references.entryRefs().indexOf(preferred) + 1);
         view.put("described", descriptor != null);
         view.put("preferred", descriptor != null && descriptor.ref().equals(preferred));
-        view.put("measured", reading.evaluationStatus().toString());
-        view.put("shared", dto.evaluationStatus().toString());
+        view.put("measured", measurement == null ? null : measurement.evaluationStatus().toString());
+        view.put("shared", detail == null ? null : detail.evaluationStatus().toString());
+        view.put("detailStatus", session.detailStatus(id).name());
+        view.put("hasDetail", detail != null);
+        view.put("canReadDetail", ArchaeologyJournalClientState.canReadTableDetail(id));
+        view.put("indexItems", summary.items().stream().map(item -> item.itemId().toString()).distinct().sorted().toList());
         view.put("items", items);
         view.put("branches", branches);
         view.put("children", children);
@@ -158,7 +161,7 @@ public final class CatalogClientProbe {
         return JSON.toJson(view);
     }
 
-    private static Map<String, ?> fixtureCatalog(Map<ResourceLocation, TableDefinition> tables) {
+    private static Map<String, ?> fixtureCatalog(Map<ResourceLocation, TableSummary> tables) {
         Map<String, List<String>> members = new LinkedHashMap<>();
         tables.forEach((id, table) -> {
             if (id.getNamespace().equals("usb_probe")) {

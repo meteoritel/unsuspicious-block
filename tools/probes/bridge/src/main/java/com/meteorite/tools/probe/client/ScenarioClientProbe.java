@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.client.ClientHooks;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -136,15 +137,15 @@ public final class ScenarioClientProbe {
         var rendered = JournalUiProbe.renderedProbabilities(client);
         var counts = new LinkedHashMap<String, Integer>();
         var items = new LinkedHashMap<String, Map<String, Object>>();
-        for (var item : result.items()) {
-            var name = item.id().toString();
+        result.items().forEach((signature, item) -> {
+            var name = signature.itemId().toString();
             counts.merge(name, 1, Integer::sum);
             items.computeIfAbsent(name, ignored -> {
                 var values = new LinkedHashMap<String, Object>(bounds(item.probability(), false));
-                values.put("text", rendered.get("item:" + item.signature().toStoredKey()));
+                values.put("text", rendered.get("item:" + signature.toStoredKey()));
                 return values;
             });
-        }
+        });
         counts.forEach((name, count) -> items.get(name).put("signatures", count));
         var groups = new LinkedHashMap<String, Map<String, Object>>();
         result.sourceGroups().forEach((source, probability) -> groups.put(source, bounds(probability, false)));
@@ -162,14 +163,14 @@ public final class ScenarioClientProbe {
         var measurement = snapshot.measurement();
         var items = new LinkedHashMap<String, Object>();
         measurement.identities().forEach((key, evidence) -> items.put(key.toString(), bounds(evidence, true)));
-        var variants = measurement.items().stream().map(item -> Map.of("item", item.id().toString(),
-                "name", item.displayName().getString(), "signature", item.signature().toStoredKey(),
-                "components", item.signature().data(), "probability", bounds(item.probability(), true))).toList();
+        var variants = session.presentation(address.tableId()).items().stream().map(item -> new Variant(
+                item.id().toString(), item.displayName().getString(), item.signature().toStoredKey(),
+                item.signature().data(), bounds(item.probability(), true))).toList();
         var children = new LinkedHashMap<String, Object>();
-        measurement.childProbabilities().forEach(child -> {
+        measurement.children().forEach((table, child) -> {
             var calls = new ArrayList<Map<String, Object>>();
             child.calls().forEach((call, evidence) -> calls.add(Map.of("path", path(call), "probability", bounds(evidence, true))));
-            children.put(child.tableId().toString(), Map.of("probability", bounds(child.probability(), true), "calls", calls));
+            children.put(table.toString(), Map.of("probability", bounds(child.probability(), true), "calls", calls));
         });
         var causes = new LinkedHashMap<String, Integer>();
         measurement.causes().values().forEach(values -> values.forEach(value ->
@@ -190,6 +191,9 @@ public final class ScenarioClientProbe {
                 : Map.of("kind", kind, "lower", lower, "upper", upper);
     }
 
+    private record Variant(String item, String name, String signature, @Nullable String components,
+                           Map<String, Object> probability) {}
+
     private static List<Map<String, String>> path(LootInvocationAddress address) {
         return address.path().stream().map(site -> Map.of("source", site.source().toString(), "target", site.target().toString(),
                 "position", site.position(), "kind", site.kind().toString())).toList();
@@ -205,19 +209,19 @@ public final class ScenarioClientProbe {
 
     /** 返回作用域控件、场景结果和说明，场景尚未到达时返回 JSON null。 */
     public static String snapshot(ResourceLocation id) {
-        var snapshot = JournalClientConnection.scenario().snapshot(id);
+        var session = JournalClientConnection.scenario();
+        var snapshot = session.snapshot(id);
         if (snapshot == null) return "null";
         var choice = snapshot.choice();
         var measurement = snapshot.measurement();
-        var owner = measurement == null ? snapshot.structure() : measurement;
         var items = new LinkedHashMap<String, Object>();
         var causes = new ArrayList<Map<String, String>>();
         if (measurement != null) {
-            measurement.items().forEach(item -> items.put(item.signature().toStoredKey(), Map.of("id", item.id().toString(),
+            session.presentation(id).items().forEach(item -> items.put(item.signature().toStoredKey(), Map.of("id", item.id().toString(),
                     "probability", JournalSnapshot.probability(item.probability()), "displayName", item.displayName().getString())));
             measurement.causes().values().forEach(values -> values.forEach(value -> causes.add(cause(value))));
         }
-        var notices = owner.modifierNotices().notices().stream().map(notice -> Map.of("id", notice.id().toString(),
+        var notices = snapshot.modifierNotices().notices().stream().map(notice -> Map.of("id", notice.id().toString(),
                 "impact", notice.impact().toString(), "source", notice.source().getString(),
                 "worldDependent", notice.worldDependent())).toList();
         var mods = new LinkedHashMap<String, String>();
@@ -239,7 +243,7 @@ public final class ScenarioClientProbe {
         values.put("conditionLabels", conditions);
         values.put("notes", snapshot.notes().stream().map(note -> note.getString()).toList());
         values.put("measurementStatus", measurement == null ? null : measurement.evaluationStatus().toString());
-        values.put("possibleUnlisted", owner.possibleUnlisted());
+        values.put("possibleUnlisted", snapshot.possibleUnlisted());
         values.put("items", items);
         values.put("notices", notices);
         values.put("causes", causes);

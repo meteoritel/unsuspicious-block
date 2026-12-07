@@ -67,8 +67,8 @@ Probe.lootInjectionUnlock = function (tableIds, player) {
         }
         if (catalog.unlocked(player, id)) tables.add(id);
     });
-    // @java static LootCatalogProbe#demandBaseline(ServerPlayer,List) -> void
-    catalog.demandBaseline(player, tables);
+    // @java static LootCatalogProbe#registerPrewarm(ServerPlayer,List) -> void
+    catalog.registerPrewarm(player, tables);
 };
 
 Probe.lootInjectionScenario = function (tableId, luck, request) {

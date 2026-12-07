@@ -5,10 +5,10 @@ from pathlib import Path
 import re
 import shutil
 
-from diagnostics.loot_simulation_profile import COMPLETION
+from diagnostics.loot_simulation_profile import COMPLETION, L2_HIT
 from probelib.autojs import ProbeError
 from probelib.cases import Case
-from probelib.runtime import LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
+from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 from probelib.verdicts import wait_for
@@ -234,7 +234,7 @@ def observe_client_tables(case, expected, result, frequency_specs):
                 case.click('journal/tab/archaeology')
                 wanted = dict(wanted, search=query_text)
         query = lambda: client.evaluate(expression('catalogView', table))
-        view = wait_for(query, lambda row: row and ('search' not in wanted or row['described']))
+        view = wait_for(query, lambda row: row and ('search' not in wanted or row['described'] and row['hasDetail']))
         select_default = 'search' in wanted and view['entryIndex'] > 0
         if select_default:
             case.click('invocation:select')
@@ -420,7 +420,7 @@ def parse(argv):
     parser.add_argument('--server-config', type=Path)
     parser.add_argument('--include-table', action='append', default=[], help='将指定表加入隔离世界的笔记收录规则')
     parser.add_argument('--world', type=Path)
-    parser.add_argument('--probability-cache', type=Path, help='将旧概率缓存复制到隔离世界')
+    parser.add_argument('--probability-cache', type=Path, help='将 loot_cache 目录复制到隔离世界，可传入 manifest.dat')
     parser.add_argument('--record-draws', action='store_true', help='记录观察表的固定种子掉落')
     parser.add_argument('--rebuild-tables', action='store_true', help='观察数据包重载与手动重建后的目录')
     parser.add_argument('--installed-server', type=Path)
@@ -437,6 +437,13 @@ def parse(argv):
         parser.error('--heap-gib 须大于零')
     if args.mods_dir is not None and not args.mods_dir.is_dir():
         parser.error('--mods-dir 须指向模组目录')
+    if args.probability_cache is not None:
+        cache = args.probability_cache
+        if cache.name == 'manifest.dat' and cache.is_file():
+            cache = cache.parent
+        if not (cache / 'manifest.dat').is_file():
+            parser.error('--probability-cache 须指向含 manifest.dat 的缓存目录或该清单')
+        args.probability_cache = cache
     return args
 
 
@@ -500,9 +507,7 @@ def main(argv):
             settings['additional_tracking_rules'] = list(dict.fromkeys([*current, *args.include_table]))
             write_json(config, settings)
         if args.probability_cache:
-            data = server / 'world/data'
-            data.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(args.probability_cache, data / 'unsuspiciousblock_loot_probability.dat')
+            shutil.copytree(args.probability_cache, server / 'world' / LOOT_CACHE_PATH)
         for source in args.datapack:
             shutil.copytree(source, server / 'world/datapacks' / source.name)
         declared = set(tables) | expected.get('worldDraws', {}).keys()
@@ -528,17 +533,20 @@ def main(argv):
         result['tables'] = observe(control, tables)
         if 'sampleCounts' in expected:
             server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
-            result['sampleCounts'] = {
+            samples = {match[1]: 0 for match in L2_HIT.finditer(server_log) if match[2] == 'true'}
+            samples.update({
                 match['table']: int(match['samples']) for match in COMPLETION.finditer(server_log)
                 if match['publication'] == 'BASELINE'
-            }
+            })
+            result['sampleCounts'] = samples
         if 'scenarios' in expected:
             result['scenarios'] = {}
             for table, wanted in expected['scenarios'].items():
                 luck = wanted['luck']
                 outcome = control.evaluate(expression('lootInjectionScenario', table, luck, True))
-                if outcome != 'QUEUED':
-                    raise AssertionError(f'已解锁表的冷场景未入队 {table}: {outcome}')
+                accepted = ('QUEUED', 'CACHE_HIT') if args.probability_cache else ('QUEUED',)
+                if outcome not in accepted:
+                    raise AssertionError(f'已解锁表的场景请求异常 {table}: {outcome}')
                 result['scenarios'][table] = wait_for(
                     lambda: control.evaluate(expression('lootInjectionScenario', table, luck, False)),
                     lambda row: row is not None)

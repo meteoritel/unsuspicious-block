@@ -11,7 +11,7 @@ from .autojs import ProbeError
 from .cases import Case, wait_for, write_graph_fixtures
 from .journal_cases import CATALOG_FIXTURE, SCAN_TABLE, prepare_table_selection, scan_and_take
 from .runtime import LaunchNeeds, WITH_CLIENT, digest
-from .selection import CATALOG_FIXTURES, PACK, SCAN, SCAN_ENTRY
+from .selection import CATALOG_FIXTURES, PACK, SCAN, SCAN_ENTRY, SCAN_FIXTURES
 
 
 POLL_SECONDS = .15
@@ -84,6 +84,7 @@ def rebuild(case):
 
 
 def journal_simulation(case):
+    scan_and_take(case)
     install(case, 'server', 'catalog_loading.js')
     query = catalog_query(case)
     log = case.runtime.directory / 'server/logs/latest.log'
@@ -100,17 +101,20 @@ def journal_simulation(case):
         tables = sorted(row['table'] for row in rows)
         if not completed['measured'] or SCAN_TABLE not in tables:
             raise ProbeError('完整轮次缺少固定表的基准结果')
-        projection = case.server.evaluate('Probe.simulationWorkload()')
-        workload = {table: projection[table] for table in tables}
+        workload = case.server.evaluate(f'Probe.simulationWorkload({json.dumps(tables)})')
         if any(table['status'] != 'COMPLETE' for table in workload.values()):
             raise ProbeError('模拟轮次的已发布样本不完整')
-        metrics = dict(round_observed_ns=elapsed, total_active_ms=sum(row['active_ms'] for row in rows),
-                       max_table_elapsed_ms=max(row['elapsed_ms'] for row in rows))
-        cpu_ms = sum(row['cpu_ms'] for row in rows)
-        if cpu_ms > 0:
-            metrics['total_cpu_ms'] = cpu_ms
+        worker_rows = [row for row in rows if row['source'] == 'worker']
+        metrics = dict(round_observed_ns=elapsed)
+        cpu_ms = sum(row['cpu_ms'] for row in worker_rows)
+        if worker_rows:
+            metrics.update(total_active_ms=sum(row['active_ms'] for row in worker_rows),
+                           max_table_elapsed_ms=max(row['elapsed_ms'] for row in worker_rows))
+            if cpu_ms > 0:
+                metrics['total_cpu_ms'] = cpu_ms
         return dict(metrics=metrics, workload=workload,
-                    observed=dict(logRound=ordinal, rows=rows, evidence=evidence, cpuTimeAvailable=cpu_ms > 0))
+                    observed=dict(logRound=ordinal, rows=rows, evidence=evidence, prewarm=completed['prewarm'],
+                                  cpuTimeAvailable=cpu_ms > 0))
 
     return sample
 
@@ -149,14 +153,17 @@ def journal_visible(case):
         generation = cold['generation']
         selection = time.perf_counter_ns()
         measured_before_selection = case.action('client', click)
+        _, detail = milestone(selection, client, lambda value: same(value) and value['hasDetail'])
         ready, table = milestone(selection, client, lambda value: same(value) and value['measured'] == 'COMPLETE')
         _, drained = milestone(started, query, lambda value: value['generation'] == generation and not value['busy'])
         if cold['fixtures'] != CATALOG_FIXTURE or ready['generation'] != generation:
             raise ProbeError('目录可见性采样的夹具或目录代次异常')
-        return dict(metrics=dict(directory_observed_ns=directory[1], selected_table_observed_ns=table[1],
+        return dict(metrics=dict(directory_observed_ns=directory[1], table_detail_observed_ns=detail[1],
+                                 selected_table_observed_ns=table[1],
                                  baseline_drained_ns=drained[1]),
                     workload=cold['fixtures'],
-                    observed=dict(directory=directory, selectedTable=table, baselineDrained=drained, generation=generation,
+                    observed=dict(directory=directory, detail=detail, selectedTable=table,
+                                  baselineDrained=drained, generation=generation,
                                   measuredBeforeSelection=measured_before_selection))
 
     return sample
@@ -176,12 +183,13 @@ class Benchmark:
 BENCHMARKS = {
     'loot-projection': Benchmark(projection, LaunchNeeds(fixtures=(PACK,)), '已编译引用图的根表投影',
                                  'fresh-projector', 'projection_ns', {'root': GRAPH_ROOT}, stage_projection),
-    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(SCAN, SCAN_ENTRY)), '冻结目录主体的 Codec 编码',
-                               'settled-catalog', 'codec_ns', {'body': 'JournalCatalogData'}),
+    'catalog-codec': Benchmark(catalog_codec, LaunchNeeds(fixtures=(SCAN, SCAN_ENTRY)), '冻结目录索引的 Codec 编码',
+                               'settled-catalog', 'codec_ns', {'body': 'CatalogIndexData'}),
     'shimmer-ledger': Benchmark(ledger, LaunchNeeds(), '写入未到期条目后的新 tick 维护',
                                 'initialized-ledger', 'maintenance_ns', {'entries': LEDGER_ENTRIES, 'due': 0}),
-    'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(fixtures=(SCAN, SCAN_ENTRY)), '命令重建后的完整模拟队列',
-                                    'warm-jvm-cold-cache', 'round_observed_ns', {'pollSeconds': POLL_SECONDS}),
+    'journal-simulation': Benchmark(journal_simulation, LaunchNeeds(WITH_CLIENT, (*SCAN_FIXTURES, SCAN, SCAN_ENTRY)),
+                                    '命令重建后已解锁表的预热和模拟', 'warm-jvm-cold-cache', 'round_observed_ns',
+                                    {'pollSeconds': POLL_SECONDS, 'unlockFixture': SCAN_TABLE}),
     'journal-visible': Benchmark(journal_visible, LaunchNeeds(WITH_CLIENT, CATALOG_FIXTURES), '目录与单表的客户端可见性',
                                  'warm-jvm-cold-cache', 'directory_observed_ns',
                                  {'pollSeconds': POLL_SECONDS, 'table': SCAN_TABLE, 'selection': 'search before rebuild'}),
