@@ -39,19 +39,22 @@ public final class JournalRichTooltip {
     }
 
     /** 从指针命中读取实际生效的提示规格，供探针检查。 */
+    @SuppressWarnings("unused") // 战利品界面探针通过 AutoJS 调用。
     public static @Nullable UiRichTooltipSpec extractSpec(@Nullable UiPointerHit hit) {
         return UiRichTooltip.extractSpec(hit);
     }
 
-    /** 使用笔记主题和模组图像解析器检查完整 GUI 内的提示布局。 */
+    /** 使用笔记提示主题和模组图像解析器检查完整 GUI 内的提示布局。 */
+    @SuppressWarnings("unused") // 战利品界面探针通过 AutoJS 调用。
     public static @Nullable LayoutSnapshot inspect(Font font, UiRichTooltipSpec spec, int guiWidth, int guiHeight) {
         return UiRichTooltip.inspect(font, new UiRect(0, 0, guiWidth, guiHeight), withDefaultOverflow(spec),
-                UnsuspiciousUiTheme.PARCHMENT, ModTooltipComponents::create);
+                UnsuspiciousUiTheme.JOURNAL_TOOLTIP, ModTooltipComponents::create);
     }
 
     /** 返回规格携带的默认溢出提示键，未携带默认提示时返回 {@code null}。 */
+    @SuppressWarnings("unused") // 战利品界面探针通过 AutoJS 调用。
     public static @Nullable String overflowHintKey(@Nullable UiRichTooltipSpec spec) {
-        return spec != null && spec.overflowHint() instanceof DefaultOverflowHint hint ? hint.key() : null;
+        return spec != null && spec.overflowHint() instanceof DefaultOverflowHint(var key) ? key : null;
     }
 
     private static UiRichTooltipSpec withDefaultOverflow(UiRichTooltipSpec spec) {

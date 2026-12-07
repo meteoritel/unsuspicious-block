@@ -43,6 +43,7 @@ public final class JournalPalette {
     public static final int PROGRESS_FILL_ACTIVE = 0xFFC89B48;
     public static final int PROGRESS_FILL_DONE = 0xFF98B964;
     public static final int PROGRESS_TEXT = UnsuspiciousUiTheme.PARCHMENT.textScheme().title();
+    /** 未知总量进度条的动画区段色（确定性进度条使用纯色静态填充）。 */
     private static final int PROGRESS_HIGHLIGHT = 0xFFD6B376;
     /** 目录、介绍和日志详情共用羊皮纸色系。 */
     public static final UiProgressBar.Style PROGRESS_STYLE = new UiProgressBar.Style(
