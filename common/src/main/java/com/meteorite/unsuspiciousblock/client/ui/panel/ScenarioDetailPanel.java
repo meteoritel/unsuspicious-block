@@ -264,8 +264,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
         String nextViewKey = table == null ? null : table.toString();
         boolean sameTable = nextViewKey != null && nextViewKey.equals(viewKey);
-        int previousOffset = sameTable ? conditionView.offset() : 0;
-        if (!sameTable) {
+        int previousOffset = sameTable && renderedSnapshot != null
+                ? conditionView.offset() : conditionPositions.getOrDefault(nextViewKey, 0);
+        if (!sameTable || snapshot == null) {
             saveCurrentPosition();
         }
         if (language != nextLanguage) {
@@ -289,8 +290,8 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
             layoutPanel(showTool, showEnchantments, conditionView);
             configureAvailable(font, conditionView, snapshot, options, showTool, showEnchantments, toolStack);
         }
-        if (nextViewKey != null) {
-            conditionView.setOffset(sameTable ? previousOffset : conditionPositions.getOrDefault(nextViewKey, 0));
+        if (snapshot != null) {
+            conditionView.setOffset(previousOffset);
         }
     }
 
@@ -512,7 +513,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     private void saveCurrentPosition() {
-        if (viewKey == null || conditions == null) {
+        if (viewKey == null || conditions == null || renderedSnapshot == null) {
             return;
         }
         remember(conditionPositions, viewKey, conditions.offset());

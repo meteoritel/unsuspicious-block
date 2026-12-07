@@ -45,7 +45,20 @@ public final class JournalClientConnection {
     private static Consumer<Component> editNotifier = message -> {};
     private static final JournalMirror OFFLINE_LOG = new JournalMirror();
     private static ScenarioSession scenario = new ScenarioSession(ClientNetwork::sendToServer, JournalClientConnection::transferTime,
-                ArchaeologyJournalClientState::refreshCatalog);
+                ArchaeologyJournalClientState::refreshCatalog, JournalClientConnection::catalogRegistries);
+
+    private static final class ContentCacheHolder {
+        private static final CatalogContentCache CACHE = new CatalogContentCache(Minecraft.getInstance().gameDirectory.toPath());
+    }
+
+    /** 客户端实例共享静态内容缓存，连接各自校验当前可见性。 */
+    public static CatalogContentCache contentCache() {
+        return ContentCacheHolder.CACHE;
+    }
+
+    static RegistryAccess catalogRegistries() {
+        return Objects.requireNonNull(current).source.registryAccess();
+    }
 
     /**
      * 当前连接唯一的场景动作与快照入口。
@@ -334,7 +347,7 @@ public final class JournalClientConnection {
         ArchaeologyJournalClientState.resetConnectionMemory();
         scenario.retire();
         scenario = new ScenarioSession(ClientNetwork::sendToServer, JournalClientConnection::transferTime,
-                ArchaeologyJournalClientState::refreshCatalog);
+                ArchaeologyJournalClientState::refreshCatalog, JournalClientConnection::catalogRegistries);
         for (Runnable reset : connectionResets) {
             reset.run();
         }

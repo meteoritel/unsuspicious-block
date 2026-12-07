@@ -26,6 +26,7 @@ import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiLayers;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.DetailStatus;
 import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.LootInvocationOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.ChildTableEntry;
@@ -1050,11 +1051,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
         if (result == displayedGrid) return;
         displayedGrid = result;
         if (result == null) {
-            this.rightPage.setTable(null, List.of(), List.of(), Map.of(), List.of(), 0, 0, true);
+            this.rightPage.setTable(null, List.of(), List.of(), Map.of(), List.of(), 0, 0, true, DetailStatus.NONE);
         } else {
+            DetailStatus detailStatus = session.detailStatus(result.tableId());
             this.rightPage.setTable(result.tableId(), result.gridItems(), result.childTables(), result.sourceGroups(), result.introItems(),
-                    result.parsedCount(), result.totalCount(), result.candidatesComplete());
-            if (initialItemSearch != null && !initialItemLocated) {
+                    result.parsedCount(), result.totalCount(), result.candidatesComplete(), detailStatus);
+            if (detailStatus == DetailStatus.READY && initialItemSearch != null && !initialItemLocated) {
                 for (var item : result.gridItems()) {
                     if (item.unlocked() && initialItemSearch.equals(item.id())) {
                         this.rightPage.locateGridTarget("item", item.signature().toStoredKey());

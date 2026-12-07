@@ -40,7 +40,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -78,6 +80,7 @@ public final class ArchaeologyJournalClientState {
         private final JournalTransferAssembly catalogAssembly = new JournalTransferAssembly();
         private @Nullable CatalogIdentity announcedCatalog;
         private @Nullable CatalogIdentity committedCatalog;
+        private @Nullable CompletableFuture<@Nullable CatalogIndexData> catalogLookup;
         private long catalogTicket;
         private long catalogAnnouncementAppliedNanos;
         private long catalogRequestedNanos;
@@ -125,6 +128,11 @@ public final class ArchaeologyJournalClientState {
         return connectionState.catalogInitialized && connectionState.stateInitialized;
     }
 
+    /** 共享内容缓存使用本连接的解锁进度，保持与服务端详情授权一致。 */
+    public static boolean canReadTableDetail(ResourceLocation table) {
+        return connectionState.journalState.isTableUnlocked(table);
+    }
+
     private static void applyCatalog(CatalogIndexData payload, long generation) {
         Map<ResourceLocation, TableSummary> index = new LinkedHashMap<>();
         Map<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
@@ -170,19 +178,28 @@ public final class ArchaeologyJournalClientState {
             state.catalogRetried = false;
             state.catalogFailed = false;
             state.catalogWaiting = false;
+            state.catalogAssembly.clear();
+            JournalClientConnection.scenario().awaitCatalog();
+            lookupCatalog(state, identity);
         }
-        if (!state.catalogWaiting && !state.catalogFailed && !identity.equals(state.committedCatalog)) {
-            requestCatalog(state);
-        }
+    }
+
+    private static void lookupCatalog(ConnectionState state, CatalogIdentity identity) {
+        if (state.catalogLookup != null) state.catalogLookup.cancel(false);
+        state.catalogLookup = JournalClientConnection.contentCache().readIndex(identity, JournalClientConnection.catalogRegistries());
     }
 
     /** 场景报告过期时重新检查共享目录。 */
     static void refreshCatalog() {
         ConnectionState state = connectionState;
-        if (state.catalogWaiting) return;
+        if (state.catalogWaiting || state.catalogLookup != null) return;
         state.catalogRetried = false;
         state.catalogFailed = false;
-        requestCatalog(state);
+        if (state.announcedCatalog != null && !state.announcedCatalog.equals(state.committedCatalog)) {
+            lookupCatalog(state, state.announcedCatalog);
+        } else {
+            requestCatalog(state);
+        }
     }
 
     private static void requestCatalog(ConnectionState state) {
@@ -225,10 +242,8 @@ public final class ArchaeologyJournalClientState {
             var data = CatalogReadSnapshot.decode(content, expected, registries,
                     () -> verified[0] = System.nanoTime());
             long decoded = System.nanoTime();
-            state.catalogWaiting = false;
-            applyCatalog(data, expected.generation());
-            state.committedCatalog = expected;
-            state.catalogRetried = false;
+            commitCatalog(state, expected, data);
+            JournalClientConnection.contentCache().storeIndex(expected, content);
             long committed = System.nanoTime();
             JournalClientConnection.profileCatalog("last_fragment", received, state.catalogFirstFragmentNanos,
                     piece.ticket(), expected, content.length);
@@ -247,14 +262,41 @@ public final class ArchaeologyJournalClientState {
     static void tickCatalog() {
         ConnectionState state = connectionState;
         if (state.catalogFailed) return;
-        if (state.catalogDeadline == 0) {
-            // 首个连接 tick 已处理到达的公告，可直接向服务端查询尚未知晓的目录身份。
-            requestCatalog(state);
+        var lookup = state.catalogLookup;
+        if (lookup != null) {
+            if (!lookup.isDone()) return;
+            state.catalogLookup = null;
+            var data = lookup.getNow(null);
+            if (data == null) {
+                requestCatalog(state);
+            } else {
+                CatalogIdentity identity = Objects.requireNonNull(state.announcedCatalog);
+                JournalClientConnection.profileCatalog("disk_cache_hit", System.nanoTime(),
+                        state.catalogAnnouncementAppliedNanos, 0, identity, 0, data.catalog().size());
+                commitCatalog(state, identity, data);
+            }
             return;
         }
         long now = JournalClientConnection.transferTime();
-        if (state.catalogAssembly.expired(now) || (!state.catalogInitialized || state.catalogWaiting)
-                && !state.catalogAssembly.active() && now >= state.catalogDeadline) recoverCatalog(state);
+        if (state.catalogDeadline == 0) {
+            // 正常登录先等服务端公告，只有公告逾期才主动查询身份。
+            state.catalogDeadline = now + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
+            return;
+        }
+        if (state.announcedCatalog == null && state.catalogTicket == 0 && now >= state.catalogDeadline) {
+            requestCatalog(state);
+        } else if (state.catalogWaiting && (state.catalogAssembly.expired(now)
+                || !state.catalogAssembly.active() && now >= state.catalogDeadline)) {
+            recoverCatalog(state);
+        }
+    }
+
+    private static void commitCatalog(ConnectionState state, CatalogIdentity identity, CatalogIndexData data) {
+        state.catalogWaiting = false;
+        state.catalogRetried = false;
+        state.catalogCapacityExceeded = false;
+        state.committedCatalog = identity;
+        applyCatalog(data, identity.generation());
     }
 
     private static void recoverCatalog(ConnectionState state) {
@@ -380,7 +422,7 @@ public final class ArchaeologyJournalClientState {
     // 收到服务端的 100% 完成奖励通知：解析表名后走回调（与另两条解锁通知同一解耦方式）
     public static void receiveTableCompletionReward(NotifyTableCompletionRewardPayload payload) {
         ConnectionState state = connectionState;
-        if ((!state.catalogInitialized || state.catalogWaiting) && !state.catalogFailed) {
+        if ((!state.catalogInitialized || state.catalogWaiting || state.catalogLookup != null) && !state.catalogFailed) {
             state.pendingRewards.add(payload.tableId());
             return;
         }
@@ -483,13 +525,15 @@ public final class ArchaeologyJournalClientState {
     }
 
     static void resetConnectionMemory() {
+        var lookup = connectionState.catalogLookup;
+        if (lookup != null) lookup.cancel(false);
         connectionState = new ConnectionState();
         catalogRevision.incrementAndGet();
         stateRevision.incrementAndGet();
     }
 
     private static void flushUnlocks(ConnectionState state) {
-        if (!state.catalogInitialized || state.catalogWaiting || state.pendingUnlocks.isEmpty()) return;
+        if (!state.catalogInitialized || state.catalogWaiting || state.catalogLookup != null || state.pendingUnlocks.isEmpty()) return;
         Map<ResourceLocation, TableDefinition> catalog = state.serverCatalog;
         List<Component> newTables = new ArrayList<>();
         List<Component> itemNames = new ArrayList<>();

@@ -657,6 +657,8 @@
   "screen.unsuspiciousblock.archaeology_journal.log_edit_expired": "日志操作超时。",
   "screen.unsuspiciousblock.archaeology_journal.incompatible": "双方安装相同版本后可同步笔记。",
   "screen.unsuspiciousblock.archaeology_journal.data_unavailable": "笔记数据暂不可用，重新打开可重试。",
+  "screen.unsuspiciousblock.archaeology_journal.detail_loading": "正在加载战利品表详情…",
+  "screen.unsuspiciousblock.archaeology_journal.detail_unavailable": "战利品表详情暂不可用。",
   "screen.unsuspiciousblock.archaeology_journal.catalog_capacity": "战利品目录超过服务端传输容量。",
   "screen.unsuspiciousblock.archaeology_journal.log_empty": "暂无发掘记录。",
   "screen.unsuspiciousblock.archaeology_journal.log_time_short": "第 %1$d 天 %2$s",

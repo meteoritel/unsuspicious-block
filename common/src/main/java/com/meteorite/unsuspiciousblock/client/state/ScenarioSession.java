@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTransferAssembly;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
@@ -56,8 +58,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
@@ -140,12 +144,19 @@ public final class ScenarioSession {
     private final Map<LootInvocationAddress, LootInvocationRef> catalogRefs = new HashMap<>();
     private final Map<LootInvocationRef, Descriptor> descriptions = new LinkedHashMap<>();
     private long generation;
+    private boolean catalogPending;
     private @Nullable ResourceLocation visibleTable;
+    private @Nullable DetailLookup detailLookup;
     private @Nullable DetailRequest detailRequest;
     private final JournalTransferAssembly detailAssembly = new JournalTransferAssembly();
     private @Nullable ResourceLocation unavailableDetail;
 
     private record DetailRequest(long ticket, ResourceLocation table, String hash, long started, boolean retried) {}
+
+    private record DetailLookup(ResourceLocation table, String hash, CompletableFuture<@Nullable TableDetailData> result) {}
+
+    /** 区分待交付与终态，以便右页保留阅读目标和分页。 */
+    public enum DetailStatus { NONE, LOADING, READY, UNAVAILABLE }
 
     private static final class State {
         private final Map<ResourceLocation, TableSummary> TABLES = new LinkedHashMap<>();
@@ -241,6 +252,7 @@ public final class ScenarioSession {
     private final Consumer<CustomPacketPayload> send;
     private final LongSupplier clock;
     private final Runnable refreshCatalog;
+    private final Supplier<RegistryAccess> registries;
     private final long identity = ++sequence;
     private boolean active = true;
     private final Map<ResourceLocation, Long> selectionRevisions = new HashMap<>();
@@ -249,10 +261,12 @@ public final class ScenarioSession {
     /**
      * 连接负责提供发送入口与毫秒时钟，退役时停止提交动作。
      */
-    public ScenarioSession(Consumer<CustomPacketPayload> send, LongSupplier clock, Runnable refreshCatalog) {
+    public ScenarioSession(Consumer<CustomPacketPayload> send, LongSupplier clock, Runnable refreshCatalog,
+                           Supplier<RegistryAccess> registries) {
         this.send = send;
         this.clock = clock;
         this.refreshCatalog = refreshCatalog;
+        this.registries = registries;
     }
 
     /**
@@ -409,6 +423,15 @@ public final class ScenarioSession {
         return detail == null ? null : detail.definition();
     }
 
+    /** 右页等待该表的静态详情，概率测量拥有独立生命周期。 */
+    public DetailStatus detailStatus(ResourceLocation table) {
+        if (!table.equals(visibleTable) || !state.TABLES.containsKey(table)
+                || !ArchaeologyJournalClientState.canReadTableDetail(table)) return DetailStatus.NONE;
+        if (state.DETAILS.containsKey(table)) return DetailStatus.READY;
+        if (table.equals(unavailableDetail)) return DetailStatus.UNAVAILABLE;
+        return DetailStatus.LOADING;
+    }
+
     /** 已加载的导航索引可以恢复阅读位置。 */
     public boolean containsTable(ResourceLocation id) {
         return state.TABLES.containsKey(id);
@@ -458,9 +481,16 @@ public final class ScenarioSession {
         return effectiveInput(table, selection).key();
     }
 
-    /** 每代目录重新签发页面地址，并退役属于上一代的场景票据。 */
+    /** 新公告一到就退役旧票据，目录查询完成后再恢复当前阅读地址。 */
+    public void awaitCatalog() {
+        catalogPending = true;
+        cancelDetail();
+        cancelDescription();
+    }
+
+    /** 每代目录重新签发页面地址，并按当代详情摘要恢复当前表。 */
     public void catalog(long nextGeneration, List<TableSummary> tables) {
-        if (generation != nextGeneration) {
+        if (catalogPending || generation != nextGeneration) {
             generation = nextGeneration;
             state.DETAILS.clear();
             snapshots.clear();
@@ -475,6 +505,7 @@ public final class ScenarioSession {
             setVisibleRef(null);
             cancelDescription();
         }
+        catalogPending = false;
         state.TABLES.clear();
         for (var table : tables) {
             state.TABLES.put(table.id(), table);
@@ -506,6 +537,15 @@ public final class ScenarioSession {
             unavailableDetail = null;
             // 已提交输入依赖签发描述，刷新期间一起退役，再按原地址恢复选择。
             setVisibleRef(null);
+        }
+        for (var table : changed) {
+            if (ArchaeologyJournalClientState.canReadTableDetail(table)) continue;
+            state.DETAILS.remove(table);
+            snapshots.remove(table);
+            if (table.equals(visibleTable)) {
+                cancelDetail();
+                projectionChanged(table);
+            }
         }
         updateVisibleTable();
     }
@@ -771,7 +811,7 @@ public final class ScenarioSession {
 
     private void updateVisibleTable() {
         ResourceLocation table = visibleTable;
-        if (!active || table == null) return;
+        if (!active || catalogPending || table == null) return;
         requestDetail(table);
         var ref = requestedTreePath.isEmpty()
                 ? requestedAddress == null ? defaultInvocation(table) : rebind(requestedAddress)
@@ -806,8 +846,26 @@ public final class ScenarioSession {
 
     private void requestDetail(ResourceLocation id) {
         var summary = state.TABLES.get(id);
-        if (summary == null || state.DETAILS.containsKey(id) || id.equals(unavailableDetail) || detailRequest != null) return;
-        startDetail(id, summary.detailHash(), false);
+        if (summary == null || !ArchaeologyJournalClientState.canReadTableDetail(id)
+                || state.DETAILS.containsKey(id) || id.equals(unavailableDetail)
+                || detailLookup != null || detailRequest != null) return;
+        String hash = summary.detailHash();
+        detailLookup = new DetailLookup(id, hash, JournalClientConnection.contentCache().readDetail(id, hash, registries.get()));
+    }
+
+    private void applyDetailLookup() {
+        var lookup = detailLookup;
+        if (lookup == null || !lookup.result().isDone()) return;
+        detailLookup = null;
+        var detail = lookup.result().getNow(null);
+        if (detail == null) {
+            startDetail(lookup.table(), lookup.hash(), false);
+        } else {
+            Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
+                    .log("{}Archaeology table detail disk cache hit: table={} generation={} sha256={}",
+                            Constants.LOG_TAG, lookup.table(), generation, lookup.hash());
+            commitDetail(lookup.table(), detail);
+        }
     }
 
     private void startDetail(ResourceLocation table, String hash, boolean retried) {
@@ -825,9 +883,10 @@ public final class ScenarioSession {
             failDetail(request);
             return;
         }
+        byte[] wire;
         TableDetailData detail;
         try {
-            byte[] wire = detailAssembly.accept(piece, clock.getAsLong());
+            wire = detailAssembly.accept(piece, clock.getAsLong());
             if (wire == null) return;
             byte[] body = JournalWireCompression.decode(wire, piece.kind().maxBytes());
             detail = SyncTableDetailPayload.decodeCanonical(body, id, request.hash(), registries);
@@ -838,6 +897,11 @@ public final class ScenarioSession {
             return;
         }
         detailRequest = null;
+        commitDetail(id, detail);
+        JournalClientConnection.contentCache().storeDetail(request.hash(), wire);
+    }
+
+    private void commitDetail(ResourceLocation id, TableDetailData detail) {
         state.DETAILS.put(id, detail);
         if (state.DETAILS.size() > DETAIL_CACHE_CAPACITY) snapshots.remove(state.DETAILS.pollFirstEntry().getKey());
         projectionChanged(id);
@@ -859,9 +923,17 @@ public final class ScenarioSession {
     }
 
     private void cancelDetail() {
+        cancelDetailLookup();
         if (detailRequest != null) send.accept(new Cancel(Stream.DETAIL, detailRequest.ticket()));
         detailAssembly.clear();
         detailRequest = null;
+    }
+
+    private void cancelDetailLookup() {
+        if (detailLookup != null) {
+            detailLookup.result().cancel(false);
+            detailLookup = null;
+        }
     }
 
     private @Nullable LootInvocationRef resolveTreePath(List<ResourceLocation> path) {
@@ -1310,6 +1382,7 @@ public final class ScenarioSession {
      * 客户端 tick 驱动超时清理。
      */
     public void tick() {
+        applyDetailLookup();
         long now = clock.getAsLong();
         if (detailRequest != null && detailAssembly.expired(now, detailRequest.started())) recoverDetail(detailRequest);
         if (descriptionRequest != null && invocationAssembly.expired(now, descriptionRequest.started())) {
@@ -1438,6 +1511,7 @@ public final class ScenarioSession {
     public void clear() {
         state = new State();
         visibleTable = null;
+        cancelDetailLookup();
         detailRequest = null;
         detailAssembly.clear();
         unavailableDetail = null;
@@ -1454,6 +1528,7 @@ public final class ScenarioSession {
         catalogRefs.clear();
         descriptions.clear();
         generation = 0;
+        catalogPending = false;
         snapshots.clear();
         targets.clear();
         presentationRevisions.clear();

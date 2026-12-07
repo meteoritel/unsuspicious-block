@@ -521,12 +521,18 @@ public final class ArchaeologyJournalServerCatalog {
         return result;
     }
 
-    /** 单表请求必须匹配当前代次、已解锁的表及公告中的详情内容。 */
-    public static byte @Nullable [] tableDetail(ServerPlayer player, long generation, ResourceLocation table, String hash) {
+    /** 过期请求通过目录公告恢复，权限或容量拒绝则直接结束详情事务。 */
+    public record TableDetailReply(boolean stale, byte @Nullable [] wire) {}
+
+    /** 只有当代已解锁表的摘要匹配后，才能读取共享的冻结详情。 */
+    public static TableDetailReply tableDetail(ServerPlayer player, long generation, ResourceLocation table, String hash) {
         var current = currentGeneration();
-        if (current == null || current.generation() != generation || !current.matchesResources(player.server)
-                || !canReadProbability(player, table)) return null;
-        return current.detail(table, hash);
+        if (current == null || current.generation() != generation || !current.matchesResources(player.server)) {
+            return new TableDetailReply(true, null);
+        }
+        if (!canReadProbability(player, table)) return new TableDetailReply(false, null);
+        if (!current.matchesDetail(table, hash)) return new TableDetailReply(true, null);
+        return new TableDetailReply(false, current.frozenDetail(table));
     }
 
     public static CatalogReadSnapshot readSnapshot() {

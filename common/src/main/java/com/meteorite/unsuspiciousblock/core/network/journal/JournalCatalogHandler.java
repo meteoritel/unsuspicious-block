@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
-import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSessionHolder;
@@ -49,24 +48,15 @@ public final class JournalCatalogHandler {
         snapshot.enqueue(session.catalog(), request.ticket());
     }
 
-    /** 详情按已授权的规范字节压缩，切表只替换详情流中的旧票据。 */
+    /** 直接发送当代冻结的详情，过期票据先用目录公告引导客户端重绑。 */
     public static void handleRequestDetail(ServerPlayer player, RequestTableDetailPayload request) {
         if (request.generation() < 0 || !Services.NETWORK.supportsJournal(player)
                 || !(player instanceof ArchaeologyJournalLogSyncSessionHolder holder)) return;
         var session = holder.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
         if (!session.beginDetail(request.ticket())) return;
-        byte[] body = ArchaeologyJournalServerCatalog.tableDetail(player, request.generation(), request.table(), request.hash());
-        Kind kind = Kind.TABLE_DETAIL;
-        byte[] wire = null;
-        if (body != null) {
-            if (body.length <= kind.maxBytes()) {
-                wire = JournalWireCompression.encode(kind.maxBytes(), output -> output.write(body)).bytes();
-            } else {
-                Constants.LOG.warn("{}Archaeology table detail {} has {} bytes; capacity is {} bytes",
-                        Constants.LOG_TAG, request.table(), body.length, kind.maxBytes());
-            }
-        }
-        session.detail().offer(kind, request.generation(), request.ticket(), wire);
+        var reply = ArchaeologyJournalServerCatalog.tableDetail(player, request.generation(), request.table(), request.hash());
+        if (reply.stale()) announce(player, ArchaeologyJournalServerCatalog.readSnapshot());
+        session.detail().offer(Kind.TABLE_DETAIL, request.generation(), request.ticket(), reply.wire());
     }
 
     /** 精确撤回客户端放弃的单表事务，释放它占用的发送容量。 */

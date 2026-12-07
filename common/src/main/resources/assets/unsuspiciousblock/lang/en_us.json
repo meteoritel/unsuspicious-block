@@ -657,6 +657,8 @@
   "screen.unsuspiciousblock.archaeology_journal.log_edit_expired": "The log operation timed out.",
   "screen.unsuspiciousblock.archaeology_journal.incompatible": "Journal requires the same mod version on both sides.",
   "screen.unsuspiciousblock.archaeology_journal.data_unavailable": "Journal data unavailable. Reopen to retry.",
+  "screen.unsuspiciousblock.archaeology_journal.detail_loading": "Loading table details…",
+  "screen.unsuspiciousblock.archaeology_journal.detail_unavailable": "Table details unavailable.",
   "screen.unsuspiciousblock.archaeology_journal.catalog_capacity": "The loot catalog exceeds the server's transfer capacity.",
   "screen.unsuspiciousblock.archaeology_journal.log_empty": "No excavation records yet.",
   "screen.unsuspiciousblock.archaeology_journal.log_time_short": "Day %1$d %2$s",

@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
@@ -41,10 +42,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConst
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogStreamCodec;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.SizeLimitException;
 import com.meteorite.unsuspiciousblock.platform.Services;
-import io.netty.buffer.Unpooled;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
@@ -52,11 +53,14 @@ import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
+import java.io.OutputStream;
+import java.security.DigestOutputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -66,20 +70,20 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
+import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind.TABLE_DETAIL;
+
 /**
  * 一代目录的不可变静态定义，以及随后提交的当代概率和展示快照。
  */
 public final class CatalogGeneration {
     private static final int MAX_MEASUREMENTS_PER_TABLE = 8;
+    private static final int DETAIL_CACHE_BYTES = 64 * 1024 * 1024;
 
     private final LootTableAnalysisSession session;
     private final CatalogTopology topology;
     private final CatalogStructure structure;
     private final Map<ResourceLocation, List<ResourceLocation>> parents;
     private final LootSignaturePolicy itemIdentity;
-    /**
-     * 解析态视图（概率为 "?" 占位符），由本代静态投影转换而来，供模拟与无需概率的查询使用。
-     */
     private final CatalogQueryIndex staticTables;
     private final NormalizedRulePool rulePool;
     private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
@@ -99,6 +103,8 @@ public final class CatalogGeneration {
     private final @Nullable ReloadableServerRegistries.Holder runtimeRegistries;
     private CatalogReadSnapshot readSnapshot;
     private Map<ResourceLocation, String> detailHashes = Map.of();
+    private final LinkedHashMap<ResourceLocation, byte[]> frozenDetails = new LinkedHashMap<>(16, 0.75F, true);
+    private long frozenDetailBytes;
 
     CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                       Map<ResourceLocation, TableDefinition> staticTables,
@@ -156,26 +162,43 @@ public final class CatalogGeneration {
                 bound.constraints(), input, reading, status, signaturePreviews.ops());
     }
 
-    /**
-     * 单表详情字节以公告摘要寻址，只有匹配当代索引才进行编码。
-     */
-    synchronized byte @Nullable [] detail(ResourceLocation id, String hash) {
+    synchronized boolean matchesDetail(ResourceLocation id, String hash) {
         readSnapshot();
-        if (!hash.equals(detailHashes.get(id))) return null;
-        return encodeDetail(expansions.get(id));
+        return hash.equals(detailHashes.get(id));
     }
 
-    private byte[] encodeDetail(ExpandedTable expansion) {
-        var detail = new TableDetailData(expansion.table(), expansion.nativeCoverage(), expansion.nativePathCounts());
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+    /** 只为已授权的请求冻结压缩块，后续连接复用当代字节。 */
+    synchronized byte @Nullable [] frozenDetail(ResourceLocation id) {
+        byte[] cached = frozenDetails.get(id);
+        if (cached != null) return cached;
+        byte[] wire;
         try {
-            CatalogStreamCodec.writeDetail(buffer, detail, rulePool);
-            byte[] bytes = new byte[buffer.readableBytes()];
-            buffer.readBytes(bytes);
-            return bytes;
-        } finally {
-            buffer.release();
+            wire = JournalWireCompression.encode(TABLE_DETAIL.maxBytes(),
+                    output -> writeDetail(output, expansions.get(id))).bytes();
+        } catch (SizeLimitException exception) {
+            Constants.LOG.warn("{}Archaeology table detail {} exceeds the encoding capacity of {} bytes",
+                    Constants.LOG_TAG, id, TABLE_DETAIL.maxBytes(), exception);
+            return null;
         }
+        if (wire.length <= DETAIL_CACHE_BYTES) {
+            while (frozenDetailBytes + wire.length > DETAIL_CACHE_BYTES) {
+                frozenDetailBytes -= frozenDetails.pollFirstEntry().getValue().length;
+            }
+            frozenDetails.put(id, wire);
+            frozenDetailBytes += wire.length;
+        }
+        return wire;
+    }
+
+    private void writeDetail(OutputStream output, ExpandedTable expansion) {
+        var detail = new TableDetailData(expansion.table(), expansion.nativeCoverage(), expansion.nativePathCounts());
+        JournalWireCompression.writeRegistry(output, registries, buffer -> CatalogStreamCodec.writeDetail(buffer, detail, rulePool));
+    }
+
+    private String detailHash(ResourceLocation id) {
+        var digest = CatalogReadSnapshot.sha256();
+        writeDetail(new DigestOutputStream(OutputStream.nullOutputStream(), digest), expansions.get(id));
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     /**
@@ -528,7 +551,7 @@ public final class CatalogGeneration {
             var tables = new ArrayList<TableSummary>(staticTables.size());
             for (var id : staticTables.keySet().stream().sorted(Comparator.comparing(ResourceLocation::toString)).toList()) {
                 var table = staticTables.get(id);
-                var hash = CatalogIdentity.digest(encodeDetail(expansions.get(id)), 0);
+                var hash = detailHash(id);
                 hashes.put(id, hash);
                 tables.add(TableSummary.from(table, invocations.initialEntry(id), hash, completion(id).candidatesComplete()));
             }
