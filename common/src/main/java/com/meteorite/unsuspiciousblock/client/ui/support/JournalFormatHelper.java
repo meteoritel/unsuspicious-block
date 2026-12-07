@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.unsuspiciousblock.core.world.GameTimeFormatHelper;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -43,11 +44,10 @@ public final class JournalFormatHelper {
         if (structureId != null) {
             return new StructureInfo(formatStructureName(structureId), false, false);
         }
-        if (tableId != null) {
-            var definition = ArchaeologyJournalClientState.getCatalog().get(tableId);
-            if (definition != null) {
-                return new StructureInfo(definition.displayName().getString(), true, false);
-            }
+        if (tableId != null && ArchaeologyJournalClientState.catalogTables().containsKey(tableId)) {
+            Component name = Component.translatableWithFallback(
+                    LootTableNames.translationKey(tableId), LootTableNames.fallbackName(tableId));
+            return new StructureInfo(name.getString(), true, false);
         }
         return new StructureInfo(
                 Component.translatable("screen.unsuspiciousblock.archaeology_journal.unknown_structure").getString(),

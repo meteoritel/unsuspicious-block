@@ -2,8 +2,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
@@ -46,15 +44,6 @@ public record CatalogIndexData(List<TableSummary> catalog, CatalogStructure stru
             return new Entries(first, preview, List.of());
         }
 
-        /** 向现有目录视图提供只含静态摘要的占位条目。 */
-        public TableDefinition preview() {
-            return new TableDefinition(id, Component.translatableWithFallback(
-                    LootTableNames.translationKey(id), LootTableNames.fallbackName(id)), type,
-                    items.stream().map(ItemSummary::preview).toList(), EvaluationStatus.PENDING,
-                    childTables, childTables.stream().map(ChildTableProbability::pending).toList(),
-                    projectionCoverage, possibleUnlisted, Map.of(), new ModifierNotice.Summary(List.of(), 0));
-        }
-
         /** 从权威静态候选派生标记及默认名称差异。 */
         public static TableSummary from(TableDefinition table, @Nullable ResourceLocation initialEntry,
                                         String detailHash, boolean candidatesComplete) {
@@ -78,11 +67,6 @@ public record CatalogIndexData(List<TableSummary> catalog, CatalogStructure stru
             return signature.itemId();
         }
 
-        /** 索引和详情统一从注册表派生默认名称。 */
-        public ItemDefinition preview() {
-            return new ItemDefinition(itemId(), displayName(itemId(), customName), null,
-                    Probability.unknown(UnknownReason.NOT_SIMULATED), signature, List.of(), origins);
-        }
     }
 
     /** 仅传输偏离默认物品名称的组件。 */

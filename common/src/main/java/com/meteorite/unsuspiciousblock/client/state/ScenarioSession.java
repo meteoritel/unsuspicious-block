@@ -4,7 +4,8 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTransferAssembly;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
@@ -49,6 +50,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -159,10 +161,9 @@ public final class ScenarioSession {
     public enum DetailStatus { NONE, LOADING, READY, UNAVAILABLE }
 
     private static final class State {
-        private final Map<ResourceLocation, TableSummary> TABLES = new LinkedHashMap<>();
         private final LinkedHashMap<ResourceLocation, TableDetailData> DETAILS = new LinkedHashMap<>(16, 0.75F, true);
         private final Map<ResourceLocation, SimulationPreferenceStore.Selection> SELECTIONS = new HashMap<>();
-        private final Map<ResultKey, ReceivedResult> RESULTS = new LinkedHashMap<>();
+        private final LinkedHashMap<ResultKey, ReceivedResult> RESULTS = new LinkedHashMap<>(16, 0.75F, true);
         private final Map<ResultKey, Pending> PENDING = new HashMap<>();
         private final Map<ResultKey, String> FAILURES = new LinkedHashMap<>();
         private final Map<ResourceLocation, CacheQuery> CACHE_QUERIES = new LinkedHashMap<>();
@@ -187,8 +188,11 @@ public final class ScenarioSession {
     private long projectionRevision;
     private final Map<ResourceLocation, Long> presentationRevisions = new HashMap<>();
     private @Nullable TableDefinition projection;
+    private @Nullable ScenarioMeasurementDelta indexedMeasurement;
+    private @Nullable RuntimeCandidates runtimeCandidates;
+    private long indexedProjectionRevision = -1;
     private final Map<ResourceLocation, Map<String, ScenarioTableSnapshot.Target>> targets = new HashMap<>();
-    private final Map<ResourceLocation, ScenarioTableSnapshot> snapshots = new HashMap<>();
+    private @Nullable ScenarioTableSnapshot snapshot;
 
     private void presentationChanged(ResourceLocation table) {
         if (table != null) presentationRevisions.merge(table, 1L, Long::sum);
@@ -218,7 +222,8 @@ public final class ScenarioSession {
     /**
      * 读取当前已提交选择的单表快照，未变化时复用对象身份。
      */
-    public @Nullable ScenarioTableSnapshot snapshot(ResourceLocation table) {
+    public @Nullable ScenarioTableSnapshot snapshot(@Nullable ResourceLocation table) {
+        if (table == null) return null;
         var choice = selection(table);
         if (choice == null) return null;
         return snapshot(table, choice);
@@ -237,13 +242,13 @@ public final class ScenarioSession {
         String input = resolved.get().key();
         CalculationState calculation = calculation(table, input);
         long version = presentationRevisions.getOrDefault(table, 0L);
-        var old = snapshots.get(table);
+        var old = snapshot;
         if (old != null && old.detail() == detail && old.descriptor() == call && old.choice().equals(choice)
                 && old.revision() == version && old.calculation().equals(calculation)) return old;
         var snapshot = new ScenarioTableSnapshot(detail, call, choice, result(table, input), input, calculation,
                 notesFor(table), table.equals(state.assistTable) && assistPending(),
                 recommendation(table), targets.getOrDefault(table, Map.of()), version);
-        if (choice.equals(selection(table))) snapshots.put(table, snapshot);
+        if (choice.equals(selection(table))) this.snapshot = snapshot;
         return snapshot;
     }
 
@@ -425,23 +430,18 @@ public final class ScenarioSession {
 
     /** 右页等待该表的静态详情，概率测量拥有独立生命周期。 */
     public DetailStatus detailStatus(ResourceLocation table) {
-        if (!table.equals(visibleTable) || !state.TABLES.containsKey(table)
+        if (!table.equals(visibleTable) || !ArchaeologyJournalClientState.catalogTables().containsKey(table)
                 || !ArchaeologyJournalClientState.canReadTableDetail(table)) return DetailStatus.NONE;
         if (state.DETAILS.containsKey(table)) return DetailStatus.READY;
         if (table.equals(unavailableDetail)) return DetailStatus.UNAVAILABLE;
         return DetailStatus.LOADING;
     }
 
-    /** 已加载的导航索引可以恢复阅读位置。 */
-    public boolean containsTable(ResourceLocation id) {
-        return state.TABLES.containsKey(id);
-    }
-
     /** 当前表的目录签发入口。 */
     public @Nullable LootInvocationCatalog.Entries entries(ResourceLocation table) {
         var current = descriptor(table);
         if (current != null) return current.entries();
-        var dto = state.TABLES.get(table);
+        var dto = ArchaeologyJournalClientState.catalogTables().get(table);
         return dto == null ? null : dto.invocations(generation);
     }
 
@@ -461,7 +461,14 @@ public final class ScenarioSession {
 
     /** 读取保存地址在当前代次得到的签发引用。 */
     public @Nullable LootInvocationRef rebind(LootInvocationAddress address) {
-        return catalogRefs.get(address);
+        var known = catalogRefs.get(address);
+        if (known != null) return known;
+        var summary = ArchaeologyJournalClientState.catalogTables().get(address.tableId());
+        if (summary == null) return null;
+        var initial = summary.invocations(generation);
+        if (initial.previewRef().address().equals(address)) return initial.previewRef();
+        var defaultRef = Objects.requireNonNull(initial.defaultRef());
+        return defaultRef.address().equals(address) ? defaultRef : null;
     }
 
     public @Nullable SimulationPreferenceStore.Selection selection(ResourceLocation id) {
@@ -489,11 +496,11 @@ public final class ScenarioSession {
     }
 
     /** 每代目录重新签发页面地址，并按当代详情摘要恢复当前表。 */
-    public void catalog(long nextGeneration, List<TableSummary> tables) {
+    public void catalog(long nextGeneration) {
         if (catalogPending || generation != nextGeneration) {
             generation = nextGeneration;
             state.DETAILS.clear();
-            snapshots.clear();
+            snapshot = null;
             cancelDetail();
             unavailableDetail = null;
             state.RESULTS.clear();
@@ -506,13 +513,6 @@ public final class ScenarioSession {
             cancelDescription();
         }
         catalogPending = false;
-        state.TABLES.clear();
-        for (var table : tables) {
-            state.TABLES.put(table.id(), table);
-            var entries = table.invocations(generation);
-            index(entries.previewRef());
-            index(Objects.requireNonNull(entries.defaultRef()));
-        }
         projectionChanged(visibleTable);
         updateVisibleTable();
     }
@@ -521,7 +521,7 @@ public final class ScenarioSession {
     public void progressVisibilityChanged(Set<ResourceLocation> changed) {
         if (!active || changed.isEmpty()) return;
         var hosts = new HashSet<>(changed);
-        for (var table : state.TABLES.values()) {
+        for (var table : ArchaeologyJournalClientState.catalogTables().values()) {
             if (!Collections.disjoint(table.childTables(), changed)) hosts.add(table.id());
         }
         descriptions.keySet().removeIf(ref -> hosts.contains(ref.address().tableId()));
@@ -541,7 +541,6 @@ public final class ScenarioSession {
         for (var table : changed) {
             if (ArchaeologyJournalClientState.canReadTableDetail(table)) continue;
             state.DETAILS.remove(table);
-            snapshots.remove(table);
             if (table.equals(visibleTable)) {
                 cancelDetail();
                 projectionChanged(table);
@@ -845,7 +844,7 @@ public final class ScenarioSession {
     }
 
     private void requestDetail(ResourceLocation id) {
-        var summary = state.TABLES.get(id);
+        var summary = ArchaeologyJournalClientState.catalogTables().get(id);
         if (summary == null || !ArchaeologyJournalClientState.canReadTableDetail(id)
                 || state.DETAILS.containsKey(id) || id.equals(unavailableDetail)
                 || detailLookup != null || detailRequest != null) return;
@@ -903,7 +902,7 @@ public final class ScenarioSession {
 
     private void commitDetail(ResourceLocation id, TableDetailData detail) {
         state.DETAILS.put(id, detail);
-        if (state.DETAILS.size() > DETAIL_CACHE_CAPACITY) snapshots.remove(state.DETAILS.pollFirstEntry().getKey());
+        if (state.DETAILS.size() > DETAIL_CACHE_CAPACITY) state.DETAILS.pollFirstEntry();
         projectionChanged(id);
     }
 
@@ -1032,7 +1031,7 @@ public final class ScenarioSession {
             state.SELECTIONS.remove(visibleTable);
             recoverableSelections.remove(visibleTable);
             selectionRevisions.remove(visibleTable);
-            snapshots.remove(visibleTable);
+            snapshot = null;
             targets.remove(visibleTable);
         }
         visibleRef = ref;
@@ -1128,15 +1127,15 @@ public final class ScenarioSession {
         if (previous != null && (previous.requestId() > payload.requestId()
                 || previous.requestId() == payload.requestId()
                 && (previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE || !complete))) return;
+        var currentTable = visibleTable;
+        var oldMeasurement = currentTable == null ? null : activeMeasurement(currentTable);
         state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.delta()));
-        while (state.RESULTS.size() > INPUT_CACHE_CAPACITY) {
-            state.RESULTS.remove(state.RESULTS.keySet().iterator().next());
-        }
+        if (state.RESULTS.size() > INPUT_CACHE_CAPACITY) state.RESULTS.pollFirstEntry();
         if (payload.simulation() && complete) {
             state.PENDING.remove(key);
             state.FAILURES.remove(key);
         }
-        projectionChanged(table);
+        if (currentTable != null && oldMeasurement != activeMeasurement(currentTable)) projectionChanged(currentTable);
     }
 
     /** 接收与当前引用、规范输入及票据匹配的拒绝回执。 */
@@ -1169,21 +1168,62 @@ public final class ScenarioSession {
         return found == null ? null : found.delta();
     }
 
-    /** 当前页只展示该调用的测量，目录静态候选用于计算前的未知占位。 */
-    public Map<ResourceLocation, TableDefinition> overlay(Map<ResourceLocation, TableDefinition> base) {
-        ResourceLocation id = visibleTable;
-        if (id == null || !base.containsKey(id)) return base;
-        var detail = state.DETAILS.get(id);
-        if (detail == null) return base;
+    /** 仅合成当前表的路径和测量，详情到达即允许展示静态内容。 */
+    public @Nullable TableDefinition presentation(ResourceLocation table) {
+        if (!table.equals(visibleTable)) return null;
+        var detail = state.DETAILS.get(table);
+        if (detail == null) return null;
         if (projection == null) {
-            var choice = selection(id);
-            var measured = choice == null ? null : result(id, inputKey(id, choice));
-            projection = CatalogDisplayDerivation.overlay(detail, descriptor, measured,
+            var choice = selection(table);
+            projection = CatalogDisplayDerivation.overlay(detail, descriptor, activeMeasurement(table),
                     choice == null ? List.of() : choice.disabledMods());
         }
-        Map<ResourceLocation, TableDefinition> output = new LinkedHashMap<>(base);
-        output.put(id, projection);
-        return output;
+        return projection;
+    }
+
+    private @Nullable ScenarioMeasurementDelta activeMeasurement(ResourceLocation table) {
+        if (!table.equals(visibleTable)) return null;
+        var choice = selection(table);
+        return choice == null ? null : result(table, inputKey(table, choice));
+    }
+
+    /** 当前输入的新发现只扩展该表的候选，完成度仍使用静态索引。 */
+    public record RuntimeCandidates(ResourceLocation table, List<ItemSummary> items,
+                                    Map<ResourceLocation, List<ItemSummary>> directByItem) {}
+
+    /** 从当前测量提取新发现，在切表和切输入时随测量一起更新。 */
+    public @Nullable RuntimeCandidates runtimeCandidates() {
+        if (indexedProjectionRevision == projectionRevision) return runtimeCandidates;
+        indexedProjectionRevision = projectionRevision;
+        var table = visibleTable;
+        if (table == null) {
+            indexedMeasurement = null;
+            runtimeCandidates = null;
+            return null;
+        }
+        var measurement = activeMeasurement(table);
+        if (indexedMeasurement == measurement) return runtimeCandidates;
+        indexedMeasurement = measurement;
+        if (measurement == null) {
+            runtimeCandidates = null;
+            return null;
+        }
+        var items = new ArrayList<ItemSummary>();
+        var direct = new LinkedHashMap<ResourceLocation, List<ItemSummary>>();
+        for (var entry : measurement.items().entrySet()) {
+            var reading = entry.getValue();
+            var discovery = reading.discovery();
+            if (discovery == null) continue;
+            boolean directSource = reading.direct() || !reading.inlineSources().isEmpty() || reading.childSources().isEmpty();
+            var item = new ItemSummary(entry.getKey(), directSource, false, Set.of(LootOriginKind.UNKNOWN_RUNTIME),
+                    discovery.customName());
+            items.add(item);
+            if (directSource) direct.computeIfAbsent(item.itemId(), ignored -> new ArrayList<>()).add(item);
+        }
+        items.sort(Comparator.comparing(item -> item.signature().toStoredKey()));
+        direct.replaceAll((id, candidates) -> List.copyOf(candidates));
+        runtimeCandidates = items.isEmpty() ? null : new RuntimeCandidates(table, List.copyOf(items), Map.copyOf(direct));
+        return runtimeCandidates;
     }
 
     /**
@@ -1511,6 +1551,8 @@ public final class ScenarioSession {
     public void clear() {
         state = new State();
         visibleTable = null;
+        indexedMeasurement = null;
+        runtimeCandidates = null;
         cancelDetailLookup();
         detailRequest = null;
         detailAssembly.clear();
@@ -1529,7 +1571,7 @@ public final class ScenarioSession {
         descriptions.clear();
         generation = 0;
         catalogPending = false;
-        snapshots.clear();
+        snapshot = null;
         targets.clear();
         presentationRevisions.clear();
         selectionRevisions.clear();

@@ -703,7 +703,7 @@ public final class AcquisitionPathSimplifier {
     private static List<Component> collectSources(LootAcquisitionPath path) {
         List<Component> sources = new ArrayList<>();
         if (path.sourceChildTable() != null
-                && ArchaeologyJournalClientState.getCatalog().containsKey(path.sourceChildTable())) {
+                && ArchaeologyJournalClientState.catalogTables().containsKey(path.sourceChildTable())) {
             Component childTableName = ClientLootTableLanguageStore.displayName(path.sourceChildTable());
             sources.add(Component.translatable(KEY_PREFIX + "from_child_table", childTableName)
                     .withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC));

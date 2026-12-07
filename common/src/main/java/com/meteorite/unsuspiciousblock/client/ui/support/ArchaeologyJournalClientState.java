@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireNbt;
@@ -11,16 +10,13 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
 import net.minecraft.nbt.CompoundTag;
 import java.io.IOException;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalStateFullPayload;
@@ -31,19 +27,19 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
-import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.SequencedMap;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -61,22 +57,16 @@ public final class ArchaeologyJournalClientState {
     private static volatile Consumer<List<Component>> tableUnlockNotifier;
     private static volatile BiConsumer<List<Component>, List<ItemStack>> itemUnlockNotifier;
     private static volatile Consumer<Component> tableCompletionNotifier;
-    private static final AtomicLong catalogRevision = new AtomicLong();
     private static final AtomicLong stateRevision = new AtomicLong();
     private static volatile ConnectionState connectionState = new ConnectionState();
 
     private static final class ConnectionState {
-        private Map<ResourceLocation, TableDefinition> serverCatalog = Collections.emptyMap();
-        private Map<ResourceLocation, TableSummary> index = Map.of();
-        private Map<ResourceLocation, Set<LootResultSignature>> directSignatures = Map.of();
-        private CatalogStructure catalogStructure = CatalogStructure.empty();
+        private JournalCatalogIndex index = JournalCatalogIndex.EMPTY;
         private LootSignaturePolicy exclusions = LootSignaturePolicy.EMPTY;
         private final ArchaeologyJournalState journalState = new ArchaeologyJournalState();
-        private Map<ResourceLocation, TableDefinition> catalogProjection = Collections.emptyMap();
-        private long catalogProjectionRevision = -1L;
-        private long observedCatalog = -1L;
-        private long observedSimulation = -1L;
-        private long viewRevision;
+        private final Map<ResourceLocation, ProjectedProgress> projectedProgress = new HashMap<>();
+        private final Map<ResourceLocation, Long> tableProgressRevisions = new HashMap<>();
+        private long baselineProgressRevision = -1;
         private final JournalTransferAssembly catalogAssembly = new JournalTransferAssembly();
         private @Nullable CatalogIdentity announcedCatalog;
         private @Nullable CatalogIdentity committedCatalog;
@@ -134,32 +124,85 @@ public final class ArchaeologyJournalClientState {
     }
 
     private static void applyCatalog(CatalogIndexData payload, long generation) {
-        Map<ResourceLocation, TableSummary> index = new LinkedHashMap<>();
-        Map<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
-        for (var table : payload.catalog()) {
-            index.put(table.id(), table);
-            tables.put(table.id(), table.preview());
-        }
-        connectionState.index = Collections.unmodifiableMap(index);
-        var direct = new LinkedHashMap<ResourceLocation, Set<LootResultSignature>>();
-        index.forEach((id, summary) -> direct.put(id, summary.items().stream().filter(ItemSummary::hasDirectSource)
-                .map(ItemSummary::signature).collect(Collectors.toUnmodifiableSet())));
-        connectionState.directSignatures = Map.copyOf(direct);
-        JournalClientConnection.scenario().catalog(generation, payload.catalog());
-        connectionState.serverCatalog = Collections.unmodifiableMap(tables);
-        connectionState.catalogStructure = payload.structure();
+        connectionState.index = new JournalCatalogIndex(payload);
         connectionState.exclusions = LootSignaturePolicy.fromDeclarations(payload.itemVariants());
+        connectionState.projectedProgress.clear();
+        JournalClientConnection.scenario().catalog(generation);
         connectionState.catalogInitialized = true;
-        catalogRevision.incrementAndGet();
         flushUnlocks(connectionState);
         flushRewards(connectionState);
     }
 
-    /** 按服务端目录同代的签名候选读取玩家进度。 */
-    @Contract("null -> null; !null -> !null")
-    public static @Nullable TableProgress projectProgress(@Nullable TableProgress progress) {
-        if (progress == null) return null;
-        return progress.viewFor(connectionState.exclusions, JournalClientConnection.signatureOps());
+    /** 只在该表进度或目录版本变动后重新解释历史签名。 */
+    public static @Nullable ProgressView projectProgress(ResourceLocation table) {
+        ConnectionState state = connectionState;
+        var stored = state.journalState.getTable(table);
+        if (stored == null) return null;
+        long revision = state.tableProgressRevisions.getOrDefault(table, state.baselineProgressRevision);
+        long generation = state.committedCatalog == null ? -1 : state.committedCatalog.generation();
+        var cached = state.projectedProgress.get(table);
+        if (cached != null && cached.revision() == revision && cached.generation() == generation) return cached.view();
+        var projected = stored.viewFor(state.exclusions, JournalClientConnection.signatureOps());
+        var view = new ProgressView(stored, projected);
+        state.projectedProgress.put(table, new ProjectedProgress(revision, generation, view));
+        return view;
+    }
+
+    private record ProjectedProgress(long revision, long generation, ProgressView view) {}
+
+    /** 同一次进度发布共享签名投影和按物品 ID 合并的近似收集计数。 */
+    public static final class ProgressView {
+        private final Map<LootResultSignature, Integer> exactCounts = new HashMap<>();
+        private final Map<ResourceLocation, Integer> approximateCounts = new HashMap<>();
+        private final SequencedMap<LootResultSignature, Integer> historicalItems;
+
+        private ProgressView(TableProgress stored, TableProgress projected) {
+            var historical = new LinkedHashMap<LootResultSignature, Integer>();
+            for (var signature : projected.getItemSignatures()) {
+                var progress = Objects.requireNonNull(projected.getItemProgress(signature));
+                if (!progress.isUnlocked()) continue;
+                exactCounts.put(signature, progress.getCount());
+                approximateCounts.merge(signature.itemId(), progress.getCount(), Integer::sum);
+                if (stored == projected && signature.type() == LootResultSignature.SignatureType.PLAIN) {
+                    historical.put(signature, progress.getCount());
+                }
+            }
+            if (stored != projected) {
+                for (var signature : stored.getItemSignatures()) {
+                    if (signature.type() == LootResultSignature.SignatureType.PLAIN && stored.isItemUnlocked(signature)) {
+                        historical.put(signature, stored.getItemCount(signature));
+                    }
+                }
+            }
+            historicalItems = Collections.unmodifiableSequencedMap(historical);
+        }
+
+        /** 近似候选使用物品级收集证据，精确候选仍按完整签名匹配。 */
+        public boolean isItemUnlocked(LootResultSignature signature) {
+            return signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY
+                    ? approximateCounts.containsKey(signature.itemId()) : exactCounts.containsKey(signature);
+        }
+
+        /** 复用近似物品的汇总计数，避免逐个候选重新解码整张表的进度。 */
+        public int getItemCount(LootResultSignature signature) {
+            return signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY
+                    ? approximateCounts.getOrDefault(signature.itemId(), 0) : getItemCountExact(signature);
+        }
+
+        /** 介绍页按精确签名显示已存次数。 */
+        public int getItemCountExact(LootResultSignature signature) {
+            return exactCounts.getOrDefault(signature, 0);
+        }
+
+        /** 介绍页以精确签名区分已解锁但尚无计数的候选。 */
+        public boolean isItemUnlockedExact(LootResultSignature signature) {
+            return exactCounts.containsKey(signature);
+        }
+
+        /** 介绍页仍能展示从当前目录移除的历史普通物品。 */
+        public Map<LootResultSignature, Integer> historicalItems() {
+            return historicalItems;
+        }
     }
 
     /** 公告与场景查询共用同一在途请求。 */
@@ -359,6 +402,16 @@ public final class ArchaeologyJournalClientState {
             if (bytes == null) return;
             CompoundTag tag = JournalWireNbt.decode(bytes, piece.kind().maxBytes(), piece.kind().maxBytes() * 2L);
             Map<ResourceLocation, TableProgress> previous = state.journalState.applyPublication(tag, baseline);
+            if (baseline) {
+                state.baselineProgressRevision = piece.revision();
+                state.tableProgressRevisions.clear();
+                state.projectedProgress.clear();
+            } else {
+                for (var id : previous.keySet()) {
+                    state.tableProgressRevisions.put(id, piece.revision());
+                    state.projectedProgress.remove(id);
+                }
+            }
             boolean first = !state.stateInitialized;
             state.committedProgress = piece.revision();
             state.stateInitialized = true;
@@ -435,8 +488,7 @@ public final class ArchaeologyJournalClientState {
     }
 
     private static void notifyReward(ResourceLocation tableId) {
-        TableDefinition def = connectionState.serverCatalog.get(tableId);
-        Component tableName = def != null ? ClientLootTableLanguageStore.displayName(tableId)
+        Component tableName = catalogTables().containsKey(tableId) ? ClientLootTableLanguageStore.displayName(tableId)
                 : Component.literal(tableId.getPath());
         Consumer<Component> notifier = tableCompletionNotifier;
         if (notifier != null) {
@@ -444,76 +496,43 @@ public final class ArchaeologyJournalClientState {
         }
     }
 
-    /**
-     * 目录投影：在原始目录上叠加当前模拟选择与结果，供日志详情、tooltip 与网格共用。
-     * <p>
-     * 目录版本与场景投影版本分别观察，任一变化推进单调视图版本：
-     * 收到完整目录（{@link #applyCatalog}）、模拟选择/当前测值变化（投影版本）、
-     * 断连重置（由 {@link JournalClientConnection} 负责）。命中时返回同一份**不可修改**映射，
-     * 调用方只能读取。语言切换无需失效：投影只持有 {@code Component} 与 record，翻译在渲染时解析。
-     */
-    public static Map<ResourceLocation, TableDefinition> getCatalog() {
-        long revision = getCatalogRevision();
-        if (connectionState.catalogProjectionRevision == revision) {
-            return connectionState.catalogProjection;
-        }
-        Map<ResourceLocation, TableDefinition> projection = Collections.unmodifiableMap(
-                JournalClientConnection.scenario().overlay(connectionState.serverCatalog));
-        // 先发布投影再发布版本号，读取方看到新版本号时必然能看到对应投影
-        connectionState.catalogProjection = projection;
-        connectionState.catalogProjectionRevision = revision;
-        return projection;
-    }
-
-    // 按物品注册名预检当前可见目录是否存在搜索结果，避免打开空白手册。
+    /** 快捷搜索只检查该物品的直属候选和已解锁进度。 */
     public static boolean hasItemSearchResult(ResourceLocation itemId) {
-        JournalSearchQuery query = JournalSearchQuery.forItemId(itemId);
-        ArchaeologyJournalState state = connectionState.journalState;
-        for (var table : connectionState.index.values()) {
-            TableProgress progress = projectProgress(state.getTable(table.id()));
-            if (progress == null || !progress.isUnlocked()) continue;
-            for (var item : table.items()) {
-                if (item.hasDirectSource() && progress.isItemUnlocked(item.signature())
-                        && query.matchesItem(item.itemId(), CatalogIndexData.displayName(item.itemId(), item.customName()).getString())) return true;
-            }
+        for (var candidate : connectionState.index.itemTables(itemId).entrySet()) {
+            if (!canReadTableDetail(candidate.getKey())) continue;
+            var progress = Objects.requireNonNull(projectProgress(candidate.getKey()));
+            if (candidate.getValue().stream().anyMatch(progress::isItemUnlocked)) return true;
         }
-        return false;
+        var runtime = JournalClientConnection.scenario().runtimeCandidates();
+        if (runtime == null || !canReadTableDetail(runtime.table())) return false;
+        var progress = Objects.requireNonNull(projectProgress(runtime.table()));
+        return runtime.directByItem().getOrDefault(itemId, List.of()).stream()
+                .anyMatch(item -> progress.isItemUnlocked(item.signature()));
     }
 
-    /** 判断当前候选能否出现在表级物品搜索和右页网格。 */
-    public static boolean hasDirectSource(TableDefinition table, ItemDefinition item) {
-        if (table != connectionState.serverCatalog.get(table.id())) return CatalogQueryIndex.hasDirectSource(item);
-        return connectionState.directSignatures.get(table.id()).contains(item.signature());
+    /** 目录消费者共享同一批轻量摘要，按表定位时无需构造详情。 */
+    public static SequencedMap<ResourceLocation, TableSummary> catalogTables() {
+        return connectionState.index.tables();
     }
 
-    /** 从轻量规则标记读取静态完成分母，详情加载进度不影响结果。 */
-    public static List<ItemSummary> completionItems(ResourceLocation id) {
-        return CatalogIndexData.completionItems(connectionState.index, id);
+    /** 直属摘要驱动物品搜索和目录行计数。 */
+    public static List<ItemSummary> directItems(ResourceLocation table) {
+        return connectionState.index.directItems(table);
     }
 
-    /** 整个静态子树的候选覆盖随索引发布。 */
-    public static boolean candidatesComplete(ResourceLocation id) {
-        return connectionState.index.get(id).candidatesComplete();
+    /** 子表预览和介绍按目录拓扑去重读取摘要。 */
+    public static List<ItemSummary> subtreeItems(ResourceLocation table) {
+        return connectionState.index.subtreeItems(table);
     }
 
-    /** 当前连接已提交的结构与直属候选，不含本地场景测值。 */
-    public static Map<ResourceLocation, TableDefinition> getBaseCatalog() {
-        return connectionState.serverCatalog;
+    /** 静态完成分母在目录提交时按服务端发布的资格去重。 */
+    public static Set<LootResultSignature> completionSignatures(ResourceLocation table) {
+        return connectionState.index.completion(table);
     }
 
+    /** 分类与父子关系来自同一个已提交的索引。 */
     public static CatalogStructure getCatalogStructure() {
-        return connectionState.catalogStructure;
-    }
-
-    public static long getCatalogRevision() {
-        long catalog = catalogRevision.get();
-        long simulation = JournalClientConnection.scenario().projectionRevision();
-        if (connectionState.observedCatalog != catalog || connectionState.observedSimulation != simulation) {
-            connectionState.observedCatalog = catalog;
-            connectionState.observedSimulation = simulation;
-            connectionState.viewRevision++;
-        }
-        return connectionState.viewRevision;
+        return connectionState.index.structure();
     }
 
     public static long getStateRevision() {
@@ -528,25 +547,24 @@ public final class ArchaeologyJournalClientState {
         var lookup = connectionState.catalogLookup;
         if (lookup != null) lookup.cancel(false);
         connectionState = new ConnectionState();
-        catalogRevision.incrementAndGet();
         stateRevision.incrementAndGet();
     }
 
     private static void flushUnlocks(ConnectionState state) {
         if (!state.catalogInitialized || state.catalogWaiting || state.catalogLookup != null || state.pendingUnlocks.isEmpty()) return;
-        Map<ResourceLocation, TableDefinition> catalog = state.serverCatalog;
         List<Component> newTables = new ArrayList<>();
         List<Component> itemNames = new ArrayList<>();
         List<ItemStack> itemIcons = new ArrayList<>();
         state.pendingUnlocks.forEach((tableId, oldProgress) -> {
-            if (!catalog.containsKey(tableId)) return;
+            var table = state.index.tables().get(tableId);
+            if (table == null) return;
             TableProgress newProgress = state.journalState.getTable(tableId);
             if (newProgress == null || !newProgress.isUnlocked()) return;
             if (oldProgress == null || !oldProgress.isUnlocked()) {
-                newTables.add(resolveTableName(tableId, catalog));
+                newTables.add(ClientLootTableLanguageStore.displayName(tableId));
             }
             if (oldProgress != null) {
-                collectItemUnlocks(tableId, newProgress, oldProgress, catalog, itemNames, itemIcons);
+                collectItemUnlocks(table, newProgress, oldProgress, itemNames, itemIcons);
             }
         });
         state.pendingUnlocks.clear();
@@ -566,32 +584,21 @@ public final class ArchaeologyJournalClientState {
     }
 
     // 收集单个表中物品的新解锁
-    private static void collectItemUnlocks(ResourceLocation tableId,
+    private static void collectItemUnlocks(TableSummary table,
                                            ArchaeologyJournalState.TableProgress newProgress,
                                            ArchaeologyJournalState.TableProgress oldProgress,
-                                           Map<ResourceLocation, TableDefinition> catalog,
                                            List<Component> outNames,
                                            List<ItemStack> outIcons) {
-        TableDefinition tableDef = catalog.get(tableId);
-        for (LootTableCatalog.ItemDefinition itemDef : tableDef != null ? tableDef.items() : List.<LootTableCatalog.ItemDefinition>of()) {
-            if (newProgress.isItemUnlocked(itemDef.signature())
-                    && !oldProgress.isItemUnlocked(itemDef.signature())) {
-                ItemStack icon = JournalClientConnection.previewSignature(itemDef.signature());
+        for (ItemSummary item : table.items()) {
+            if (newProgress.isItemUnlocked(item.signature())
+                    && !oldProgress.isItemUnlocked(item.signature())) {
+                ItemStack icon = JournalClientConnection.previewSignature(item.signature());
                 if (icon.isEmpty()) {
-                    icon = new ItemStack(BuiltInRegistries.ITEM.get(itemDef.id()));
+                    icon = new ItemStack(BuiltInRegistries.ITEM.get(item.itemId()));
                 }
-                outNames.add(itemDef.displayName());
+                outNames.add(CatalogIndexData.displayName(item.itemId(), item.customName()));
                 outIcons.add(icon);
             }
         }
-    }
-
-    // 从目录定义中解析表显示名，若不存在则使用 ResourceLocation 路径
-    private static Component resolveTableName(ResourceLocation tableId, Map<ResourceLocation, TableDefinition> catalog) {
-        TableDefinition def = catalog.get(tableId);
-        if (def != null) {
-            return ClientLootTableLanguageStore.displayName(tableId);
-        }
-        return Component.literal(tableId.getPath());
     }
 }

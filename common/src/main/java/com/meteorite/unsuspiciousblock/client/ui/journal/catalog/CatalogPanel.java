@@ -33,11 +33,13 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.IntPredicate;
 
@@ -257,6 +259,7 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         if (!sameMode) this.view.setOffset(itemsToPixels(carriedOffset));
     }
 
+    /** 同一目录重新排序时沿用未变化的行及文本缓存，避免测量刷新已读条目。 */
     public void setEntries(@Nullable ResourceLocation category, List<CatalogEntryData> values) {
         boolean sameMode = this.mode == Mode.TABLES;
         boolean sameDirectory = sameMode && Objects.equals(directoryCategory, category);
@@ -265,11 +268,21 @@ public final class CatalogPanel implements UiFocusTarget, UiInteractionSession.T
         int carriedPixelOffset = this.view.offset();
         int carriedItemOffset = firstVisibleIndex();
         this.mode = Mode.TABLES;
-        this.entries.clear();
-        this.entries.addAll(values);
-        this.nameTextCache.clear();
-        this.progressTextCache.clear();
-        this.metrics.clear();
+        if (sameDirectory) {
+            var previous = new HashMap<CatalogEntryData, CatalogEntryData>();
+            for (var entry : entries) previous.put(entry, entry);
+            entries.clear();
+            for (var value : values) entries.add(previous.getOrDefault(value, value));
+            Set<Object> retained = Collections.newSetFromMap(new IdentityHashMap<>());
+            retained.addAll(entries);
+            nameTextCache.keySet().retainAll(retained);
+        } else {
+            this.entries.clear();
+            this.entries.addAll(values);
+            this.nameTextCache.clear();
+            this.progressTextCache.clear();
+            this.metrics.clear();
+        }
         syncContentHeight();
         if (!sameDirectory) this.view.setOffset(sameMode ? carriedPixelOffset : itemsToPixels(carriedItemOffset));
     }

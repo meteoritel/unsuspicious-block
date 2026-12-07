@@ -183,7 +183,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         if (state.table() == null) {
             return viewModel.categoryViews().stream().anyMatch(category -> category.id().equals(state.category()));
         }
-        return JournalClientConnection.scenario().containsTable(state.table())
+        return ArchaeologyJournalClientState.catalogTables().containsKey(state.table())
                 && viewModel.isNavigationTargetValid(state.table());
     }
 
@@ -540,6 +540,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             this.viewModel.reorderRows();
             syncCatalogProjection(false);
             updateItemGridPanel();
+            syncButtonState();
         } else if (refresh == JournalViewModel.Refresh.RIGHT_PAGE) {
             updateItemGridPanel();
         }
