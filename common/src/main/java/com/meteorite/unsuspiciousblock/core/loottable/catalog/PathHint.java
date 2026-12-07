@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
@@ -38,9 +37,9 @@ public sealed interface PathHint {
     }
 
     /** 该路径引用了场景控制类型的条件（群系、天气、时间、分数等）。 */
-    record ReferencesScenario(List<LootConditionInfo> conditions) implements PathHint {
+    record ReferencesScenario(List<Component> labels) implements PathHint {
         public ReferencesScenario {
-            conditions = List.copyOf(conditions);
+            labels = List.copyOf(labels);
         }
     }
 
@@ -56,9 +55,9 @@ public sealed interface PathHint {
     }
 
     /** 路径含未解析条件；只表示分析缺口，不断言它是零命中的原因。 */
-    record UnresolvedConditions(List<LootConditionInfo> conditions) implements PathHint {
+    record UnresolvedConditions(List<Component> labels) implements PathHint {
         public UnresolvedConditions {
-            conditions = List.copyOf(conditions);
+            labels = List.copyOf(labels);
         }
     }
 }

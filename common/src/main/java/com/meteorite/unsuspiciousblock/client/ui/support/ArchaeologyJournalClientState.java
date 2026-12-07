@@ -12,8 +12,11 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
 import net.minecraft.nbt.CompoundTag;
 import java.io.IOException;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
@@ -21,7 +24,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.T
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalStateFullPayload;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalCatalogData;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncCatalogHashPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.NotifyTableCompletionRewardPayload;
 import com.meteorite.unsuspiciousblock.client.network.ClientNetwork;
@@ -38,6 +40,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -61,6 +65,8 @@ public final class ArchaeologyJournalClientState {
 
     private static final class ConnectionState {
         private Map<ResourceLocation, TableDefinition> serverCatalog = Collections.emptyMap();
+        private Map<ResourceLocation, TableSummary> index = Map.of();
+        private Map<ResourceLocation, Set<LootResultSignature>> directSignatures = Map.of();
         private CatalogStructure catalogStructure = CatalogStructure.empty();
         private LootSignaturePolicy exclusions = LootSignaturePolicy.EMPTY;
         private final ArchaeologyJournalState journalState = new ArchaeologyJournalState();
@@ -119,12 +125,19 @@ public final class ArchaeologyJournalClientState {
         return connectionState.catalogInitialized && connectionState.stateInitialized;
     }
 
-    private static void applyCatalog(JournalCatalogData payload) {
+    private static void applyCatalog(CatalogIndexData payload, long generation) {
+        Map<ResourceLocation, TableSummary> index = new LinkedHashMap<>();
         Map<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
-        for (CatalogTableDto table : payload.catalog()) {
-            tables.put(table.id(), table.toTableDefinition());
+        for (var table : payload.catalog()) {
+            index.put(table.id(), table);
+            tables.put(table.id(), table.preview());
         }
-        JournalClientConnection.scenario().catalog(payload.catalog());
+        connectionState.index = Collections.unmodifiableMap(index);
+        var direct = new LinkedHashMap<ResourceLocation, Set<LootResultSignature>>();
+        index.forEach((id, summary) -> direct.put(id, summary.items().stream().filter(ItemSummary::hasDirectSource)
+                .map(ItemSummary::signature).collect(Collectors.toUnmodifiableSet())));
+        connectionState.directSignatures = Map.copyOf(direct);
+        JournalClientConnection.scenario().catalog(generation, payload.catalog());
         connectionState.serverCatalog = Collections.unmodifiableMap(tables);
         connectionState.catalogStructure = payload.structure();
         connectionState.exclusions = LootSignaturePolicy.fromDeclarations(payload.itemVariants());
@@ -208,11 +221,11 @@ public final class ArchaeologyJournalClientState {
             long received = JournalClientConnection.inboundNanos();
             long assembled = System.nanoTime();
             long[] verified = new long[1];
-            JournalCatalogData data = CatalogReadSnapshot.decode(content, expected, registries,
+            var data = CatalogReadSnapshot.decode(content, expected, registries,
                     () -> verified[0] = System.nanoTime());
             long decoded = System.nanoTime();
             state.catalogWaiting = false;
-            applyCatalog(data);
+            applyCatalog(data, expected.generation());
             state.committedCatalog = expected;
             state.catalogRetried = false;
             long committed = System.nanoTime();
@@ -413,23 +426,31 @@ public final class ArchaeologyJournalClientState {
     public static boolean hasItemSearchResult(ResourceLocation itemId) {
         JournalSearchQuery query = JournalSearchQuery.forItemId(itemId);
         ArchaeologyJournalState state = connectionState.journalState;
-        for (Map.Entry<ResourceLocation, TableDefinition> entry : connectionState.serverCatalog.entrySet()) {
-            TableProgress progress = projectProgress(state.getTable(entry.getKey()));
-            if (progress == null || !progress.isUnlocked()) {
-                continue;
-            }
-            for (var item : entry.getValue().items()) {
-                if (isSearchableItem(item, progress) && query.matchesItem(item.id(), item.displayName().getString())) {
-                    return true;
-                }
+        for (var table : connectionState.index.values()) {
+            TableProgress progress = projectProgress(state.getTable(table.id()));
+            if (progress == null || !progress.isUnlocked()) continue;
+            for (var item : table.items()) {
+                if (item.hasDirectSource() && progress.isItemUnlocked(item.signature())
+                        && query.matchesItem(item.itemId(), CatalogIndexData.displayName(item.itemId(), item.customName()).getString())) return true;
             }
         }
         return false;
     }
 
-    /** 目录搜索与 JEI 跳转共用物品发现资格。 */
-    public static boolean isSearchableItem(ItemDefinition item, TableProgress progress) {
-        return progress.isItemUnlocked(item.signature()) && CatalogQueryIndex.hasDirectSource(item);
+    /** 判断当前候选能否出现在表级物品搜索和右页网格。 */
+    public static boolean hasDirectSource(TableDefinition table, ItemDefinition item) {
+        if (table != connectionState.serverCatalog.get(table.id())) return CatalogQueryIndex.hasDirectSource(item);
+        return connectionState.directSignatures.get(table.id()).contains(item.signature());
+    }
+
+    /** 从轻量规则标记读取静态完成分母，详情加载进度不影响结果。 */
+    public static List<ItemSummary> completionItems(ResourceLocation id) {
+        return CatalogIndexData.completionItems(connectionState.index, id);
+    }
+
+    /** 整个静态子树的候选覆盖随索引发布。 */
+    public static boolean candidatesComplete(ResourceLocation id) {
+        return connectionState.index.get(id).candidatesComplete();
     }
 
     /** 当前连接已提交的结构与直属候选，不含本地场景测值。 */

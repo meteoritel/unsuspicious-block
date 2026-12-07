@@ -30,7 +30,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
@@ -364,7 +363,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private void configureAvailable(Font font, UiDocumentView conditionView, ScenarioTableSnapshot snapshot,
                                     SimulationOptions options, boolean showTool, boolean showEnchantments,
                                     ItemStack toolStack) {
-        CatalogTableDto structure = snapshot.structure();
+        var structure = snapshot.structure();
         ResourceLocation currentTable = structure.id();
         var choice = snapshot.choice();
         var params = choice.params();

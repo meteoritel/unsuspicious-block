@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.meteosuikit.api.input.UiAction;
@@ -22,7 +24,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -138,7 +139,7 @@ final class ScenarioPageBuilder {
                                         BiConsumer<String, String> selectGroup,
                                         BiConsumer<String, String> locate,
                                         Consumer<SimulationAssistTarget> recommendTarget) {
-        CatalogTableDto structure = snapshot.structure();
+        var structure = snapshot.structure();
         var choice = snapshot.choice();
         ScenarioParams params = choice.params();
         List<Component> notes = snapshot.notes();
@@ -304,7 +305,7 @@ final class ScenarioPageBuilder {
                                                                        List<UiNode.InlineIcon> resetIcons,
                                                                        Consumer<String> toggleCondition,
                                                                        Consumer<String> toggleMod) {
-        CatalogTableDto structure = snapshot.structure();
+        var structure = snapshot.structure();
         var choice = snapshot.choice();
         Map<String, Component> controlMods = options.controls().mods();
         Set<ResourceLocation> excludedBaseline = ScenarioControlsView.collectBaselineExcludedRules(snapshot.measurement());
@@ -450,7 +451,7 @@ final class ScenarioPageBuilder {
                                   EvaluatedGroup evaluated,
                                   BiConsumer<String, String> locate) {
         ScenarioTableSnapshot snapshot = context.snapshot();
-        CatalogTableDto table = snapshot.structure();
+        var table = snapshot.structure();
         Group group = evaluated.group();
         List<ScenarioBranch> branches = evaluated.branches();
         BranchStatus status = evaluated.status();
@@ -533,7 +534,7 @@ final class ScenarioPageBuilder {
                     icon = new UiIcon.Item(JournalClientConnection.previewSignature(signature));
                     name = table.items().stream()
                             .filter(item -> item.signature().equals(signature))
-                            .map(CatalogTableDto.ItemEntry::displayName)
+                            .map(ItemDefinition::displayName)
                             .findFirst()
                             .orElse(Component.literal(signature.itemId().toString()));
                 } else {

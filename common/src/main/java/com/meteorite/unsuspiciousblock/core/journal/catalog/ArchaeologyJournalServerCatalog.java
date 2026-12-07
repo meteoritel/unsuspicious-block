@@ -8,10 +8,17 @@ import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStat
 import com.meteorite.unsuspiciousblock.core.journal.tracking.JournalCompletionRewardChecker;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager.Snapshot;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
 
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
@@ -28,9 +35,20 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.Inj
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.*;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulator.SimResult;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootTableContextPrior;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationProfile;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
@@ -58,7 +76,17 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -491,6 +519,14 @@ public final class ArchaeologyJournalServerCatalog {
         return result;
     }
 
+    /** 单表请求必须匹配当前代次、已解锁的表及公告中的详情内容。 */
+    public static byte @Nullable [] tableDetail(ServerPlayer player, long generation, ResourceLocation table, String hash) {
+        var current = currentGeneration();
+        if (current == null || current.generation() != generation || !current.matchesResources(player.server)
+                || !canReadProbability(player, table)) return null;
+        return current.detail(table, hash);
+    }
+
     public static CatalogReadSnapshot readSnapshot() {
         CatalogGeneration generation = currentGeneration();
         return (generation == null ? CatalogGeneration.empty(generationCounter) : generation).readSnapshot();
@@ -832,7 +868,7 @@ public final class ArchaeologyJournalServerCatalog {
     /**
      * 完整且归属于一份签发输入的展示结果。
      */
-    public record ScenarioResult(LootInvocationRef ref, String inputKey, CatalogTableDto table) {
+    public record ScenarioResult(LootInvocationRef ref, String inputKey, ScenarioMeasurementDelta delta) {
     }
 
     /**
@@ -934,8 +970,7 @@ public final class ArchaeologyJournalServerCatalog {
 
     private static ScenarioResult scenarioResult(CatalogGeneration generation, CatalogGeneration.BoundInvocation bound,
                                                  SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
-        var derived = generation.derive(bound, input, reading, status);
-        return new ScenarioResult(bound.ref(), input.key(), generation.project(derived, bound, reading));
+        return new ScenarioResult(bound.ref(), input.key(), generation.delta(bound, input, reading, status));
     }
 
     /**

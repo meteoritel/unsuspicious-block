@@ -89,10 +89,10 @@ public final class ProbabilityFormat {
                 }
                 case PathHint.ReferencesScenario scenario ->
                         lines.add(Component.translatable(KEY_PREFIX + "path_hint.scenario",
-                                joinConditionDescriptions(scenario)));
+                                joinDescriptions(scenario.labels())));
                 case PathHint.UnresolvedConditions unresolved ->
                         lines.add(Component.translatable(KEY_PREFIX + "path_hint.unresolved",
-                                joinDescriptions(unresolved.conditions())));
+                                joinDescriptions(unresolved.labels())));
                 case PathHint.LuckThreshold luck ->
                         lines.add(Component.translatable(KEY_PREFIX + "path_hint.luck_detail", describeLuckThreshold(luck)));
             }
@@ -157,9 +157,9 @@ public final class ProbabilityFormat {
                 .stripTrailingZeros().toPlainString();
     }
 
-    // 场景条件逐条列出，用与条件树相同的分隔符拼接；保留条件本身的保真度标记不动
-    private static Component joinConditionDescriptions(PathHint.ReferencesScenario scenario) {
-        return joinDescriptions(scenario.conditions());
+    /** 将说明节点转成可本地化的提示标签，测量无需持有条件树。 */
+    static List<Component> conditionLabels(List<LootConditionInfo> conditions) {
+        return flattenGenericWrappers(conditions).stream().map(ConditionPresentation::description).toList();
     }
 
     /**
@@ -228,14 +228,13 @@ public final class ProbabilityFormat {
                 || (LootConditionHandlers.I18N_PREFIX + "world_source.truncate").equals(key);
     }
 
-    private static Component joinDescriptions(List<LootConditionInfo> conditions) {
-        List<ConditionPresentation> flattened = flattenGenericWrappers(conditions);
+    private static Component joinDescriptions(List<Component> labels) {
         var result = Component.empty();
-        for (int index = 0; index < flattened.size(); index++) {
+        for (int index = 0; index < labels.size(); index++) {
             if (index > 0) {
                 result.append(Component.translatable(KEY_PREFIX + "item_hint.separator"));
             }
-            result.append(flattened.get(index).description().copy());
+            result.append(labels.get(index).copy());
         }
         return result;
     }

@@ -103,6 +103,17 @@ public final class DeclaredInjectionExpansion {
             return List.copyOf(items);
         }
 
+        /** 详情按静态条目顺序记录原生路径范围，支持不同物理调用复用同一详情。 */
+        public List<Integer> nativePathCounts() {
+            List<Integer> counts = new ArrayList<>(table.items().size());
+            for (int i = 0; i < table.items().size(); i++) {
+                var original = nativeOverrides.get(i);
+                counts.add(i >= nativeItemCount ? -1 : original == null
+                        ? table.items().get(i).acquisitionPaths().size() : original.paths().size());
+            }
+            return List.copyOf(counts);
+        }
+
         /** 原生调用的覆盖只受原生表体与引用影响。 */
         public ProjectionCoverage nativeCoverage() {
             return nativeCoverage;

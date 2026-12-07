@@ -42,13 +42,13 @@ final class CatalogInvocationIndex {
 
     CatalogInvocationIndex(LootTableAnalysisSession session, CatalogTopology topology, Set<ResourceLocation> members,
                            Map<ResourceLocation, List<ResourceLocation>> parents,
-                           Map<ResourceLocation, LootEntryFacts.Entry> entries, String token) {
+                           Map<ResourceLocation, LootEntryFacts.Entry> entries) {
         this.session = session;
         this.topology = topology;
         this.members = members;
         this.parents = parents;
         this.entries = entries;
-        this.token = token;
+        this.token = LootInvocationRef.generationToken(session.generation());
         entries.values().stream().filter(entry -> members.contains(entry.table())).sorted(ENTRY_ORDER)
                 .forEach(entry -> directEntries.computeIfAbsent(entry.table(), ignored -> new ArrayList<>()).add(entry));
     }
@@ -57,13 +57,16 @@ final class CatalogInvocationIndex {
         return entries.get(id);
     }
 
-    Entries bootstrap(ResourceLocation table) {
-        var preview = sign(new LootInvocationAddress(Kind.PREVIEW, table, table, List.of()));
+    @Nullable ResourceLocation initialEntry(ResourceLocation table) {
         var direct = directEntries.getOrDefault(table, List.of());
-        var preferred = direct.stream().filter(LootEntryFacts.Entry::preferred).findFirst();
-        var chosen = preferred.orElseGet(() -> direct.isEmpty() ? null : direct.getFirst());
-        var first = chosen == null ? preview
-                : sign(new LootInvocationAddress(Kind.ENTRY, chosen.id(), table, List.of()));
+        if (direct.isEmpty()) return null;
+        return direct.stream().filter(LootEntryFacts.Entry::preferred).findFirst().orElse(direct.getFirst()).id();
+    }
+
+    private Entries bootstrap(ResourceLocation table) {
+        var preview = sign(new LootInvocationAddress(Kind.PREVIEW, table, table, List.of()));
+        var id = initialEntry(table);
+        var first = id == null ? preview : sign(new LootInvocationAddress(Kind.ENTRY, id, table, List.of()));
         return new Entries(first, preview, List.of());
     }
 
@@ -106,10 +109,6 @@ final class CatalogInvocationIndex {
         return ref.generation() == session.generation() && token.equals(ref.token()) && readable(ref.address(), visible);
     }
 
-    @Nullable LootInvocationRef rebind(LootInvocationAddress address, Predicate<ResourceLocation> visible) {
-        return readable(address, visible) ? sign(address) : null;
-    }
-
     List<ChildGroup> children(LootInvocationAddress parent, Predicate<ResourceLocation> visible) {
         List<ChildGroup> result = new ArrayList<>();
         children(parent.tableId(), parent.mode() == Mode.FULL).forEach((table, paths) -> {
@@ -119,10 +118,6 @@ final class CatalogInvocationIndex {
             if (!refs.isEmpty()) result.add(new ChildGroup(table, refs));
         });
         return List.copyOf(result);
-    }
-
-    Set<ResourceLocation> children(ResourceLocation table, Mode mode) {
-        return children(table, mode == Mode.FULL).keySet();
     }
 
     private static boolean canExtend(int depth, List<LootCallSite> relative) {

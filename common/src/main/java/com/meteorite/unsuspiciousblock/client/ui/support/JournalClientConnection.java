@@ -10,6 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPrevie
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.world.item.ItemStack;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload.Operation;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalLogEditResultPayload.Result;
@@ -210,6 +211,12 @@ public final class JournalClientConnection {
                 if (session != null) ArchaeologyJournalClientState.receiveCatalogTransfer(piece, session.source.registryAccess());
             }
         }
+    }
+
+    /** 详情解码使用提交此回执的连接注册表。 */
+    public static void receiveDetail(SyncTableDetailPayload payload) {
+        var session = current;
+        if (session != null) scenario.receiveDetail(payload, session.source.registryAccess());
     }
 
     /** Fabric 同连接协商缺少版本化通道时展示不可用状态。 */

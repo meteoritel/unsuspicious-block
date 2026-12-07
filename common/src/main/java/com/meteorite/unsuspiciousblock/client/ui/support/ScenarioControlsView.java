@@ -8,7 +8,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
@@ -300,23 +300,23 @@ public final class ScenarioControlsView {
     }
 
     /** 检查当前测值中是否存在带星标的参考基线概率。 */
-    public static boolean hasBaselineProbability(@Nullable CatalogTableDto result) {
+    public static boolean hasBaselineProbability(@Nullable ScenarioMeasurementDelta result) {
         if (result == null) return false;
-        return result.items().stream().anyMatch(item -> item.probability() instanceof Probability.Baseline)
-                || result.childProbabilities().stream().anyMatch(child -> child.probability() instanceof Probability.Baseline)
+        return result.items().values().stream().anyMatch(item -> item.probability() instanceof Probability.Baseline)
+                || result.children().values().stream().anyMatch(child -> child.probability() instanceof Probability.Baseline)
                 || result.sourceGroups().values().stream().anyMatch(Probability.Baseline.class::isInstance);
     }
 
     /** 汇总当前测值中被参考基线略过的全部外部规则 ID。 */
-    public static Set<ResourceLocation> collectBaselineExcludedRules(@Nullable CatalogTableDto result) {
+    public static Set<ResourceLocation> collectBaselineExcludedRules(@Nullable ScenarioMeasurementDelta result) {
         if (result == null) return Set.of();
         Set<ResourceLocation> rules = new LinkedHashSet<>();
-        for (var item : result.items()) {
+        for (var item : result.items().values()) {
             if (item.probability() instanceof Probability.Baseline baseline) {
                 rules.addAll(baseline.excludedRules());
             }
         }
-        for (var child : result.childProbabilities()) {
+        for (var child : result.children().values()) {
             if (child.probability() instanceof Probability.Baseline baseline) {
                 rules.addAll(baseline.excludedRules());
             }

@@ -4,6 +4,8 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSessionHolder;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncCatalogHashPayload;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.server.MinecraftServer;
@@ -43,6 +45,18 @@ public final class JournalCatalogHandler {
             return;
         }
         snapshot.enqueue(session.catalog(), request.ticket());
+    }
+
+    /** 单包详情应答绑定到已公告目录与解锁权限，超出单包容量时返回空正文。 */
+    public static void handleRequestDetail(ServerPlayer player, RequestTableDetailPayload request) {
+        if (!Services.NETWORK.supportsJournal(player)
+                || !(player instanceof ArchaeologyJournalLogSyncSessionHolder holder)) return;
+        var session = holder.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
+        if (!session.detailTickets().advance(request.ticket())) return;
+        byte[] body = ArchaeologyJournalServerCatalog.tableDetail(player, request.generation(), request.table(), request.hash());
+        if (body == null || body.length > SyncTableDetailPayload.MAX_BODY_BYTES) body = new byte[0];
+        Services.NETWORK.sendToPlayer(player, new SyncTableDetailPayload(request.ticket(), request.generation(),
+                request.table(), request.hash(), body));
     }
 
     public static void tick(ServerPlayer player) {

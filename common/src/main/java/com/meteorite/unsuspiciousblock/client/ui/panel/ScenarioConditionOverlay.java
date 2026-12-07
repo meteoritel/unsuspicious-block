@@ -37,7 +37,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
@@ -109,7 +109,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private List<ConditionRow> rows = List.of();
     private SimulationInput rowInput;
     private Selection rowWorld;
-    private @Nullable CatalogTableDto draftResult;
+    private @Nullable ScenarioMeasurementDelta draftResult;
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private final UiListView<ConditionRow> list;
     private final UiChildren<UiControl> actions = new UiChildren<>();
@@ -228,7 +228,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     }
 
     private Map<String, ModSummary> buildModSummaries() {
-        CatalogTableDto structure = session.table(table);
+        var structure = session.table(table);
         if (structure == null) {
             return Map.of();
         }

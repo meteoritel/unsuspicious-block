@@ -34,6 +34,7 @@ public final class ClientPayloadBindings {
             bind(ModPayloads.SYNC_LOOT_INVOCATION, payload -> JournalClientConnection.scenario().receiveInvocation(payload)),
             bind(ModPayloads.SYNC_SCENARIO_CACHE, payload -> JournalClientConnection.scenario().receiveCache(payload)),
             bind(ModPayloads.SYNC_SCENARIO_RESULT, payload -> JournalClientConnection.scenario().receive(payload)),
+            bind(ModPayloads.SYNC_TABLE_DETAIL, JournalClientConnection::receiveDetail),
             bind(ModPayloads.SCENARIO_REQUEST_REJECTED, payload -> JournalClientConnection.scenario().receiveRejection(payload)),
             bind(ModPayloads.SYNC_SIMULATION_ASSIST, payload -> JournalClientConnection.scenario().receiveAssist(payload)),
             bind(ModPayloads.PANNING_STATE, ClientPanningState::receive),

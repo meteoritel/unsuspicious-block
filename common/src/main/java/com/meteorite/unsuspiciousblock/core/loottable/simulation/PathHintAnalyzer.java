@@ -105,10 +105,10 @@ public final class PathHintAnalyzer {
             }
         }
         if (!scenarioConditions.isEmpty()) {
-            hints.add(new PathHint.ReferencesScenario(List.copyOf(scenarioConditions.values())));
+            hints.add(new PathHint.ReferencesScenario(ProbabilityFormat.conditionLabels(List.copyOf(scenarioConditions.values()))));
         }
         if (!unresolvedConditions.isEmpty()) {
-            hints.add(new PathHint.UnresolvedConditions(List.copyOf(unresolvedConditions.values())));
+            hints.add(new PathHint.UnresolvedConditions(ProbabilityFormat.conditionLabels(List.copyOf(unresolvedConditions.values()))));
         }
         return List.copyOf(hints);
     }

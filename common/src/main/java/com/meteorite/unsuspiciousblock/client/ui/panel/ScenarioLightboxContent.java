@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+
 import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiAction;
@@ -37,7 +39,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
@@ -576,7 +577,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         Map<String, Component> controlMods = options.controls().mods();
         Set<ResourceLocation> excludedBaseline = ScenarioControlsView.collectBaselineExcludedRules(snapshot.measurement());
         Map<String, ModSummary> modSummaries = ScenarioControlsView.summarizeModifiers(
-                (snapshot.measurement() == null ? snapshot.structure() : snapshot.measurement()).modifierNotices(),
+                snapshot.modifierNotices(),
                 excludedBaseline, controlMods);
         List<ModSummary> noticeOnly = modSummaries.values().stream()
                 .filter(summary -> !controlMods.containsKey(summary.modId()))
@@ -1048,7 +1049,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         int perRow = Math.max(1, (innerW + SLOT_GAP) / (SLOT_SIZE + SLOT_GAP));
         int slotCol = 0;
         int slotRowY = curY;
-        CatalogTableDto table = snapshot.structure();
+        var table = snapshot.structure();
         for (ScenarioBranch branch : evaluated.branches()) {
             String dedupKey = branch.kind() + "#" + branch.target();
             if (!seen.add(dedupKey)) {
@@ -1083,7 +1084,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 } else {
                     Component name = table.items().stream()
                             .filter(item -> item.signature().equals(signature))
-                            .map(CatalogTableDto.ItemEntry::displayName)
+                            .map(ItemDefinition::displayName)
                             .findFirst()
                             .orElse(Component.literal(signature.itemId().toString()));
                     tip = UiRichTooltipSpec.of(List.of(

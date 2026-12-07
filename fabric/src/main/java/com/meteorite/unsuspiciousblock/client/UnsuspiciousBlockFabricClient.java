@@ -16,6 +16,7 @@ import com.meteorite.unsuspiciousblock.client.state.ArchaeologyJournalKeyHandler
 import com.meteorite.unsuspiciousblock.client.ui.screen.ModMenuScreens;
 import com.meteorite.unsuspiciousblock.client.network.ClientPayloadBindings;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestCatalogPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalLogPayload;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -48,7 +49,8 @@ public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
 
         ModClientLifecycle.install(ClientPlayNetworking::send,
                 () -> ClientPlayNetworking.canSend(RequestJournalLogPayload.TYPE)
-                        && ClientPlayNetworking.canSend(RequestCatalogPayload.TYPE));
+                        && ClientPlayNetworking.canSend(RequestCatalogPayload.TYPE)
+                        && ClientPlayNetworking.canSend(RequestTableDetailPayload.TYPE));
         BlockRenderLayerMap.INSTANCE.putBlocks(RenderType.cutout(),
                 ModBlocks.PURRMINT.get(), ModBlocks.PURRMINT_CROP.get(), ModBlocks.POTTED_PURRMINT.get());
         // 注册按键绑定

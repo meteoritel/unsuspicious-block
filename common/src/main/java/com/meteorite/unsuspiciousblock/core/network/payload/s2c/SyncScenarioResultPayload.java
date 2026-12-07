@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.network.payload.LootInvocationCodec;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -13,10 +13,10 @@ import org.jetbrains.annotations.NotNull;
 /** 回显已签发调用、规范输入与票据的单次场景测量。 */
 public record SyncScenarioResultPayload(long requestId, boolean simulation, LootInvocationRef ref,
                                         String inputKey,
-                                        CatalogTableDto table) implements CustomPacketPayload {
+                                        ScenarioMeasurementDelta delta) implements CustomPacketPayload {
 
     public static final Type<SyncScenarioResultPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v13"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v14"));
 
     @Override
     public @NotNull Type<SyncScenarioResultPayload> type() {
@@ -31,7 +31,7 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
         buf.writeBoolean(payload.simulation());
         LootInvocationCodec.REFERENCE.encode(buf, payload.ref());
         buf.writeUtf(payload.inputKey());
-        CatalogStreamCodec.writeTable(buf, payload.table());
+        CatalogStreamCodec.writeDelta(buf, payload.delta(), payload.ref().address());
     }
 
     private static SyncScenarioResultPayload decode(RegistryFriendlyByteBuf buf) {
@@ -40,6 +40,6 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
         var ref = LootInvocationCodec.REFERENCE.decode(buf);
         String inputKey = buf.readUtf();
         return new SyncScenarioResultPayload(requestId, simulation, ref, inputKey,
-                CatalogStreamCodec.readTable(buf));
+                CatalogStreamCodec.readDelta(buf));
     }
 }

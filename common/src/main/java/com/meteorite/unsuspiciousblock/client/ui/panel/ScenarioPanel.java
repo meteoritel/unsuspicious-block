@@ -119,10 +119,9 @@ public final class ScenarioPanel implements UiInputContainer {
             return;
         }
         var choice = presentation.choice();
-        var structure = presentation.structure();
         String input = presentation.inputKey();
         boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
-        String key = table + "#" + structure.hash() + "#" + input + "#" + presentation.status() + "#"
+        String key = table + "#" + presentation.descriptor().ref().token() + "#" + input + "#" + presentation.status() + "#"
                 + presentation.revision() + "#" + advanced + "#"
                 + Minecraft.getInstance().getLanguageManager().getSelected();
         if (headerKey.equals(key) && measuredFont == font) {
@@ -142,7 +141,7 @@ public final class ScenarioPanel implements UiInputContainer {
         boolean excluded = ready && JournalProbability.hasExcludedEntries(result);
         Component excludedLabel = JournalProbability.excludedEntriesLabel();
         int actionWidth = excluded ? Math.max(ACTION_WIDTH, font.width(excludedLabel) + ACTION_LABEL_PADDING) : ACTION_WIDTH;
-        var modifiers = structure.modifierNotices();
+        var modifiers = presentation.modifierNotices();
 
         UiControl scene = place("scene", UiControlRole.SECONDARY, x, y + 6, width - actionWidth - 2);
         scene.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
@@ -161,10 +160,9 @@ public final class ScenarioPanel implements UiInputContainer {
 
         boolean canCalculate = status.canCalculate();
         boolean showModifierAction = ready && (!modifiers.isEmpty() || !options.controls().mods().isEmpty());
-        var current = result == null ? structure : result;
-        var projectionCoverage = current.projectionCoverage();
+        var projectionCoverage = presentation.projectionCoverage();
         List<Component> projectionHints = new ArrayList<>();
-        if (current.possibleUnlisted()) {
+        if (presentation.possibleUnlisted()) {
             projectionHints.add(text("projection.runtime_outputs").copy().withStyle(TooltipBuilder.HINT));
         }
         if (advanced && !projectionCoverage.pathsComplete()) {
@@ -220,7 +218,7 @@ public final class ScenarioPanel implements UiInputContainer {
         } else {
             calculate.setFocusable(true);
             String labelKey = canCalculate ? "calculate" : "results.status." + status.key();
-            String coverage = result == null ? "" : result.coverage();
+            String coverage = result == null ? "" : result.coverage(projectionCoverage.candidatesComplete());
             List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(presentation.calculation(), canCalculate));
             if (!coverage.isEmpty()) {
                 tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));

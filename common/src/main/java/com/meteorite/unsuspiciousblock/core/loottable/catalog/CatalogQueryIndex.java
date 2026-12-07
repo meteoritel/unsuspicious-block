@@ -87,7 +87,8 @@ public final class CatalogQueryIndex extends AbstractMap<ResourceLocation, Table
         return subtreeItems(tables, tableId, CatalogQueryIndex::countsForCompletion);
     }
 
-    private static boolean countsForCompletion(ItemDefinition item) {
+    /** 统一索引摘要与完成奖励的单条静态资格。 */
+    public static boolean countsForCompletion(ItemDefinition item) {
         return item.origins().contains(LootOriginKind.STATIC)
                 || item.origins().contains(LootOriginKind.MOD_INTEGRATION)
                         && item.acquisitionPaths().stream().anyMatch(LootAcquisitionPath::countsForCompletion);

@@ -25,7 +25,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.client.Minecraft;
@@ -171,7 +170,7 @@ public final class RightPageContainer implements UiInputContainer {
                 },
                 itemData -> {
                     if (currentTableId == null) return;
-                    CatalogTableDto dto = JournalClientConnection.scenario().table(currentTableId);
+                    var dto = JournalClientConnection.scenario().table(currentTableId);
                     Component tableName = dto != null ? dto.displayName() : Component.literal(currentTableId.toString());
                     ScenarioExpandedOverlay.openItemDetail(
                             overlays, currentTableId, tableName, itemData,

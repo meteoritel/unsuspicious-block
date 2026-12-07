@@ -30,6 +30,7 @@ public final class ArchaeologyJournalLogSyncSession {
     private @Nullable DeleteBatch deleteBatch;
     private JournalTransferOutbox catalog = new JournalTransferOutbox();
     private JournalPublicationTickets catalogTickets = new JournalPublicationTickets();
+    private JournalPublicationTickets detailTickets = new JournalPublicationTickets();
     private JournalTransferOutbox progress = new JournalTransferOutbox();
     private JournalPublicationTickets progressTickets = new JournalPublicationTickets();
     private JournalLogPublication publication = new JournalLogPublication();
@@ -74,6 +75,7 @@ public final class ArchaeologyJournalLogSyncSession {
         this.publication = other.publication;
         this.catalog = other.catalog;
         this.catalogTickets = other.catalogTickets;
+        this.detailTickets = other.detailTickets;
         this.progress = other.progress;
         this.progressTickets = other.progressTickets;
         this.deleteBatch = other.deleteBatch;
@@ -129,6 +131,9 @@ public final class ArchaeologyJournalLogSyncSession {
     public JournalTransferOutbox catalog() { return catalog; }
 
     public JournalPublicationTickets catalogTickets() { return catalogTickets; }
+
+    /** 详情请求独立排序，防止重复请求触发重编码。 */
+    public JournalPublicationTickets detailTickets() { return detailTickets; }
 
     /** 同连接的进度发布窗口。 */
     public JournalTransferOutbox progress() { return progress; }

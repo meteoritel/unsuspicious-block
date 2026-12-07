@@ -1,7 +1,12 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestTableDetailPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
+import net.minecraft.core.RegistryAccess;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
@@ -12,7 +17,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.T
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation.Witness;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RecommendationSolver.Outcome;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
@@ -64,6 +68,7 @@ public final class ScenarioSession {
     private static final long CACHE_BUSY_RETRY_MS = 250;
     private static final int MAX_CACHE_ATTEMPTS = 3;
     private static final int INPUT_CACHE_CAPACITY = 64;
+    private static final int DETAIL_CACHE_CAPACITY = 32;
     private static final String TIMEOUT = "timeout";
     private static final SimulationAssistTarget PLAYER_STATE = new SimulationAssistTarget(
             SimulationAssistTarget.Kind.PLAYER_STATE, "");
@@ -104,7 +109,7 @@ public final class ScenarioSession {
     private record Pending(long id, long started) {
     }
 
-    private record ReceivedResult(long requestId, CatalogTableDto table) {
+    private record ReceivedResult(long requestId, ScenarioMeasurementDelta delta) {
     }
 
     private record ResultKey(LootInvocationRef ref, String input) {
@@ -128,9 +133,14 @@ public final class ScenarioSession {
     private final Map<LootInvocationRef, Descriptor> descriptions = new LinkedHashMap<>();
     private long generation;
     private @Nullable ResourceLocation visibleTable;
+    private @Nullable DetailRequest detailRequest;
+    private @Nullable ResourceLocation unavailableDetail;
+
+    private record DetailRequest(long ticket, ResourceLocation table, long started) {}
 
     private static final class State {
-        private final Map<ResourceLocation, CatalogTableDto> TABLES = new LinkedHashMap<>();
+        private final Map<ResourceLocation, TableSummary> TABLES = new LinkedHashMap<>();
+        private final LinkedHashMap<ResourceLocation, TableDetailData> DETAILS = new LinkedHashMap<>(16, 0.75F, true);
         private final Map<ResourceLocation, SimulationPreferenceStore.Selection> SELECTIONS = new HashMap<>();
         private final Map<ResultKey, ReceivedResult> RESULTS = new LinkedHashMap<>();
         private final Map<ResultKey, Pending> PENDING = new HashMap<>();
@@ -200,16 +210,17 @@ public final class ScenarioSession {
     public @Nullable ScenarioTableSnapshot snapshot(ResourceLocation table, SimulationPreferenceStore.Selection choice) {
         var call = descriptor(table);
         if (call == null || call.options() == null) return null;
-        var structure = Objects.requireNonNull(table(table));
+        var detail = state.DETAILS.get(table);
+        if (detail == null) return null;
         var resolved = call.options().resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment());
         if (resolved.isEmpty()) return null;
         String input = resolved.get().key();
         CalculationState calculation = calculation(table, input);
         long version = presentationRevisions.getOrDefault(table, 0L);
         var old = snapshots.get(table);
-        if (old != null && old.structure() == structure && old.descriptor() == call && old.choice().equals(choice)
+        if (old != null && old.detail() == detail && old.descriptor() == call && old.choice().equals(choice)
                 && old.revision() == version && old.calculation().equals(calculation)) return old;
-        var snapshot = new ScenarioTableSnapshot(structure, call, choice, result(table, input), input, calculation,
+        var snapshot = new ScenarioTableSnapshot(detail, call, choice, result(table, input), input, calculation,
                 notesFor(table), table.equals(state.assistTable) && assistPending(),
                 recommendation(table), targets.getOrDefault(table, Map.of()), version);
         if (choice.equals(selection(table))) snapshots.put(table, snapshot);
@@ -384,8 +395,14 @@ public final class ScenarioSession {
     }
 
     /** 目录静态表，供进度、名称及候选读取使用。 */
-    public @Nullable CatalogTableDto table(ResourceLocation id) {
-        return state.TABLES.get(id);
+    public @Nullable TableDefinition table(ResourceLocation id) {
+        var detail = state.DETAILS.get(id);
+        return detail == null ? null : detail.definition();
+    }
+
+    /** 已加载的导航索引可以恢复阅读位置。 */
+    public boolean containsTable(ResourceLocation id) {
+        return state.TABLES.containsKey(id);
     }
 
     /** 当前表的目录签发入口。 */
@@ -393,7 +410,7 @@ public final class ScenarioSession {
         var current = descriptor(table);
         if (current != null) return current.entries();
         var dto = state.TABLES.get(table);
-        return dto == null ? null : dto.invocations();
+        return dto == null ? null : dto.invocations(generation);
     }
 
     /** 当前页面已获得的签发引用。 */
@@ -433,11 +450,13 @@ public final class ScenarioSession {
     }
 
     /** 每代目录重新签发页面地址，并退役属于上一代的场景票据。 */
-    public void catalog(List<CatalogTableDto> tables) {
-        long nextGeneration = tables.stream().map(CatalogTableDto::invocations).filter(Objects::nonNull)
-                .mapToLong(entries -> entries.previewRef().generation()).findFirst().orElse(0L);
+    public void catalog(long nextGeneration, List<TableSummary> tables) {
         if (generation != nextGeneration) {
             generation = nextGeneration;
+            state.DETAILS.clear();
+            snapshots.clear();
+            detailRequest = null;
+            unavailableDetail = null;
             state.RESULTS.clear();
             state.FAILURES.clear();
             state.PENDING.clear();
@@ -448,13 +467,11 @@ public final class ScenarioSession {
             descriptionRequest = null;
         }
         state.TABLES.clear();
-        for (CatalogTableDto table : tables) {
+        for (var table : tables) {
             state.TABLES.put(table.id(), table);
-            var entries = table.invocations();
-            if (entries == null) continue;
+            var entries = table.invocations(generation);
             index(entries.previewRef());
-            if (entries.defaultRef() != null) index(entries.defaultRef());
-            entries.entryRefs().forEach(this::index);
+            index(Objects.requireNonNull(entries.defaultRef()));
         }
         projectionChanged(visibleTable);
         updateVisibleTable();
@@ -477,6 +494,7 @@ public final class ScenarioSession {
             descriptionRequest = null;
         }
         if (hosts.contains(visibleTable)) {
+            unavailableDetail = null;
             // 已提交输入依赖签发描述，刷新期间一起退役，再按原地址恢复选择。
             setVisibleRef(null);
         }
@@ -677,6 +695,10 @@ public final class ScenarioSession {
                 || !requestedTreePath.equals(path)) {
             setVisibleRef(null);
             descriptionRequest = null;
+            if (!Objects.equals(visibleTable, table)) {
+                detailRequest = null;
+                unavailableDetail = null;
+            }
             visibleTable = table;
             requestedAddress = address;
             requestedTreePath = path;
@@ -724,6 +746,7 @@ public final class ScenarioSession {
     private void updateVisibleTable() {
         ResourceLocation table = visibleTable;
         if (!active || table == null) return;
+        requestDetail(table);
         var ref = requestedTreePath.isEmpty()
                 ? requestedAddress == null ? defaultInvocation(table) : rebind(requestedAddress)
                 : resolveTreePath(requestedTreePath);
@@ -753,6 +776,48 @@ public final class ScenarioSession {
         } else {
             ensureCacheQuery(table);
         }
+    }
+
+    private void requestDetail(ResourceLocation id) {
+        var summary = state.TABLES.get(id);
+        if (summary == null || state.DETAILS.containsKey(id) || id.equals(unavailableDetail)) return;
+        if (detailRequest != null) {
+            if (expired(detailRequest.started(), CACHE_QUERY_TIMEOUT_MS)) {
+                unavailableDetail = id;
+                detailRequest = null;
+            }
+            return;
+        }
+        long ticket = ++sequence;
+        detailRequest = new DetailRequest(ticket, id, clock.getAsLong());
+        send.accept(new RequestTableDetailPayload(ticket, generation, id, summary.detailHash()));
+    }
+
+    /** 详情只有在票据及索引摘要匹配后才进入本连接的内存。 */
+    public void receiveDetail(SyncTableDetailPayload payload, RegistryAccess registries) {
+        var request = detailRequest;
+        if (request == null || request.ticket() != payload.ticket() || payload.generation() != generation
+                || !request.table().equals(payload.table())) return;
+        var id = request.table();
+        var table = state.TABLES.get(id);
+        if (table == null || !table.detailHash().equals(payload.hash())) return;
+        detailRequest = null;
+        if (payload.body().length == 0) {
+            unavailableDetail = id;
+            return;
+        }
+        TableDetailData detail;
+        try {
+            detail = payload.decodeDetail(registries);
+        } catch (RuntimeException exception) {
+            Constants.LOG.warn("{}Failed to decode archaeology table detail: table={} generation={} ticket={}",
+                    Constants.LOG_TAG, id, generation, request.ticket(), exception);
+            unavailableDetail = id;
+            return;
+        }
+        state.DETAILS.put(id, detail);
+        if (state.DETAILS.size() > DETAIL_CACHE_CAPACITY) snapshots.remove(state.DETAILS.pollFirstEntry().getKey());
+        projectionChanged(id);
     }
 
     private @Nullable LootInvocationRef resolveTreePath(List<ResourceLocation> path) {
@@ -900,7 +965,7 @@ public final class ScenarioSession {
     public void receive(SyncScenarioResultPayload payload) {
         var ref = payload.ref();
         var table = ref.address().tableId();
-        if (!active || ref.generation() != generation || !table.equals(payload.table().id())) return;
+        if (!active || ref.generation() != generation) return;
         var key = new ResultKey(ref, payload.inputKey());
         Pending pending = state.PENDING.get(key);
         if (payload.simulation()) {
@@ -912,12 +977,12 @@ public final class ScenarioSession {
             if (query == null || query.id() != payload.requestId() || !query.input().equals(payload.inputKey())
                     || expired(query.started(), CACHE_QUERY_TIMEOUT_MS) || pending != null && pending.id() > query.id()) return;
         }
-        boolean complete = payload.table().evaluationStatus() == EvaluationStatus.COMPLETE;
+        boolean complete = payload.delta().evaluationStatus() == EvaluationStatus.COMPLETE;
         ReceivedResult previous = state.RESULTS.get(key);
         if (previous != null && (previous.requestId() > payload.requestId()
                 || previous.requestId() == payload.requestId()
-                && (previous.table().evaluationStatus() == EvaluationStatus.COMPLETE || !complete))) return;
-        state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.table()));
+                && (previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE || !complete))) return;
+        state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.delta()));
         while (state.RESULTS.size() > INPUT_CACHE_CAPACITY) {
             state.RESULTS.remove(state.RESULTS.keySet().iterator().next());
         }
@@ -947,27 +1012,24 @@ public final class ScenarioSession {
     }
 
     /** 读取当前签发调用及规范输入已经发布的测量。 */
-    public @Nullable CatalogTableDto result(ResourceLocation table, String input) {
+    public @Nullable ScenarioMeasurementDelta result(ResourceLocation table, String input) {
         var ref = visibleInvocation(table);
         if (ref == null) return null;
         var found = state.RESULTS.get(new ResultKey(ref, input));
-        return found == null ? null : found.table();
+        return found == null ? null : found.delta();
     }
 
     /** 当前页只展示该调用的测量，目录静态候选用于计算前的未知占位。 */
     public Map<ResourceLocation, TableDefinition> overlay(Map<ResourceLocation, TableDefinition> base) {
         ResourceLocation id = visibleTable;
         if (id == null || !base.containsKey(id)) return base;
+        var detail = state.DETAILS.get(id);
+        if (detail == null) return base;
         if (projection == null) {
             var choice = selection(id);
-            CatalogTableDto measured = choice == null ? null : result(id, inputKey(id, choice));
-            var table = measured == null ? Objects.requireNonNull(table(id)) : measured;
-            if (measured == null && descriptor != null) table = table.visibleCalls(descriptor);
-            var reading = table.toTableDefinition();
-            if (measured == null) reading = reading.withEvaluationStatus(EvaluationStatus.PENDING, UnknownReason.NOT_SIMULATED);
-            projection = choice == null ? reading
-                    : CatalogDisplayDerivation.excludeSources(reading, Objects.requireNonNull(descriptor).branches(),
-                    choice.disabledMods());
+            var measured = choice == null ? null : result(id, inputKey(id, choice));
+            projection = CatalogDisplayDerivation.overlay(detail, descriptor, measured,
+                    choice == null ? List.of() : choice.disabledMods());
         }
         Map<ResourceLocation, TableDefinition> output = new LinkedHashMap<>(base);
         output.put(id, projection);
@@ -1294,6 +1356,8 @@ public final class ScenarioSession {
     public void clear() {
         state = new State();
         visibleTable = null;
+        detailRequest = null;
+        unavailableDetail = null;
         state.assistId = ++sequence;
         projection = null;
         visibleRef = null;

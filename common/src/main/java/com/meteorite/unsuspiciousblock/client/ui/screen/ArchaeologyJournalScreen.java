@@ -182,7 +182,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         if (state.table() == null) {
             return viewModel.categoryViews().stream().anyMatch(category -> category.id().equals(state.category()));
         }
-        return JournalClientConnection.scenario().table(state.table()) != null
+        return JournalClientConnection.scenario().containsTable(state.table())
                 && viewModel.isNavigationTargetValid(state.table());
     }
 

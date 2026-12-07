@@ -2,62 +2,66 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Mode;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
-import com.meteorite.unsuspiciousblock.platform.Services;
-import net.minecraft.core.RegistryAccess;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
-import net.minecraft.server.level.ServerLevel;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogStreamCodec;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
+import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.Objects;
-import java.util.function.Predicate;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 /**
  * 一代目录的不可变静态定义，以及随后提交的当代概率和展示快照。
@@ -76,7 +80,6 @@ public final class CatalogGeneration {
     private final CatalogQueryIndex staticTables;
     private final NormalizedRulePool rulePool;
     private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
-    private final String token;
     private final CatalogInvocationIndex invocations;
     private final @Nullable InvocationResources invocationResources;
     private final Map<LootInvocationAddress, BoundInvocation> invocationBindings = new HashMap<>();
@@ -87,15 +90,16 @@ public final class CatalogGeneration {
     private final LootResultPreviewCache signaturePreviews;
     private final @Nullable ReloadableServerRegistries.Holder runtimeRegistries;
     private CatalogReadSnapshot readSnapshot;
+    private Map<ResourceLocation, String> detailHashes = Map.of();
 
     CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
-                             Map<ResourceLocation, TableDefinition> staticTables,
-                             Map<ResourceLocation, ExpandedTable> expansions, NormalizedRulePool rulePool,
-                             Map<String, String> sourceNames, RegistryAccess registries,
-                             @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
-                             Map<ResourceLocation, List<ResourceLocation>> parents,
-                             LootSignaturePolicy itemIdentity,
-                             @Nullable InvocationResources invocationResources) {
+                      Map<ResourceLocation, TableDefinition> staticTables,
+                      Map<ResourceLocation, ExpandedTable> expansions, NormalizedRulePool rulePool,
+                      Map<String, String> sourceNames, RegistryAccess registries,
+                      @Nullable ReloadableServerRegistries.Holder runtimeRegistries,
+                      Map<ResourceLocation, List<ResourceLocation>> parents,
+                      LootSignaturePolicy itemIdentity,
+                      @Nullable InvocationResources invocationResources) {
         this.runtimeRegistries = runtimeRegistries;
         this.registries = registries;
         this.signaturePreviews = new LootResultPreviewCache(registries);
@@ -108,10 +112,9 @@ public final class CatalogGeneration {
         this.itemIdentity = itemIdentity;
         this.staticTables = new CatalogQueryIndex(staticTables);
         this.rulePool = rulePool;
-        this.token = Long.toUnsignedString(session.generation(), Character.MAX_RADIX);
         this.invocationResources = invocationResources;
         this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
-                invocationResources == null || this.staticTables.isEmpty() ? Map.of() : invocationResources.analysis().entries(), token);
+                invocationResources == null || this.staticTables.isEmpty() ? Map.of() : invocationResources.analysis().entries());
     }
 
     /**
@@ -136,40 +139,43 @@ public final class CatalogGeneration {
         return this.runtimeRegistries == server.reloadableRegistries();
     }
 
-    public CatalogTableDto project(TableDefinition table) {
-        return CatalogTableDto.assemble(table, token, null, null, this.sourceNames, generation(),
-                invocations.bootstrap(table.id()), Map.of(), Map.of(), Map.of(), false);
+    ScenarioMeasurementDelta delta(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
+        return CatalogDisplayDerivation.delta(bound.staticProjection().table(), bound.planningTable(),
+                bound.constraints(), input, reading, status, signaturePreviews.ops());
     }
 
-    CatalogTableDto project(TableDefinition table, BoundInvocation bound, SimulationMeasurement reading) {
-        var expansion = bound.ref().address().mode() == Mode.FULL ? bound.staticProjection() : null;
-        return CatalogTableDto.assemble(table, bound.ref().token(), bound.constraints(), expansion, this.sourceNames,
-                generation(), null, reading.callProbabilities(), reading.causes(),
-                new LinkedHashMap<>(reading.identityProbabilities()), reading.excludedEntries());
+    /**
+     * 单表详情字节以公告摘要寻址，只有匹配当代索引才进行编码。
+     */
+    synchronized byte @Nullable [] detail(ResourceLocation id, String hash) {
+        readSnapshot();
+        if (!hash.equals(detailHashes.get(id))) return null;
+        return encodeDetail(expansions.get(id));
     }
 
-    /** 单表静态详情从同代规则池中选择可达节点。 */
-    @SuppressWarnings("unused")
-    public NormalizedRulePool rulePool() {
-        return rulePool;
+    private byte[] encodeDetail(ExpandedTable expansion) {
+        var detail = new TableDetailData(expansion.table(), expansion.nativeCoverage(), expansion.nativePathCounts());
+        var buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+        try {
+            CatalogStreamCodec.writeDetail(buffer, detail, rulePool);
+            byte[] bytes = new byte[buffer.readableBytes()];
+            buffer.readBytes(bytes);
+            return bytes;
+        } finally {
+            buffer.release();
+        }
     }
 
-    TableDefinition derive(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
-        var table = bound.planningTable();
-        return CatalogDisplayDerivation.derive(table, bound.constraints(), table, input, reading, status, signaturePreviews.ops());
-    }
-
-    /** 签发当前玩家可读的目录入口和搜索预览。 */
+    /**
+     * 签发当前玩家可读的目录入口和搜索预览。
+     */
     public @Nullable Entries entries(ResourceLocation table, Predicate<ResourceLocation> visible) {
         return invocations.entries(table, visible);
     }
 
-    /** 仅重签仍可从当前入口抵达且沿途可读的地址。 */
-    public @Nullable LootInvocationRef rebind(LootInvocationAddress address, Predicate<ResourceLocation> visible) {
-        return invocations.rebind(address, visible);
-    }
-
-    /** 读取经过当代令牌和可见性校验的场景描述。 */
+    /**
+     * 读取经过当代令牌和可见性校验的场景描述。
+     */
     public @Nullable Descriptor describe(LootInvocationRef ref, Predicate<ResourceLocation> visible) {
         BoundInvocation bound = resolve(ref, visible);
         return bound == null ? null : describe(bound, visible);
@@ -180,18 +186,26 @@ public final class CatalogGeneration {
         var children = invocations.children(ref.address(), visible);
         var targets = new LinkedHashSet<ResourceLocation>();
         children.forEach(child -> targets.add(child.tableId()));
+        var conditions = new LinkedHashMap<ResourceLocation, List<LootConditionInfo>>();
+        for (var child : bound.children()) {
+            if (targets.contains(child.tableId())) conditions.put(child.tableId(), child.conditions());
+        }
         return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()),
                 bound.branches().visibleBranches(targets), children,
-                Objects.requireNonNull(invocations.entries(ref.address().tableId(), visible)));
+                Objects.requireNonNull(invocations.entries(ref.address().tableId(), visible)), conditions);
     }
 
-    /** 校验同代签发地址并绑定主线程后续使用的场景约束。 */
+    /**
+     * 校验同代签发地址并绑定主线程后续使用的场景约束。
+     */
     public @Nullable BoundInvocation resolve(LootInvocationRef ref, Predicate<ResourceLocation> visible) {
         if (!invocations.accepts(ref, visible)) return null;
         return invocationBindings.computeIfAbsent(ref.address(), address -> bindInvocation(ref));
     }
 
-    /** 交给模拟作业的完整子调用组，玩家发布时再按可见性筛选。 */
+    /**
+     * 交给模拟作业的完整子调用组，玩家发布时再按可见性筛选。
+     */
     public List<ChildGroup> callGroups(LootInvocationAddress address) {
         return invocations.children(address, ignored -> true);
     }
@@ -232,7 +246,7 @@ public final class CatalogGeneration {
     }
 
     private static List<ChildTableProbability> childProbabilities(List<ChildEntrance> entrances,
-                                                                   Set<ResourceLocation> children) {
+                                                                  Set<ResourceLocation> children) {
         var childConditions = new LinkedHashMap<ResourceLocation, List<List<LootConditionInfo>>>();
         for (var entrance : entrances) {
             childConditions.computeIfAbsent(entrance.id(), ignored -> new ArrayList<>()).add(entrance.conditions());
@@ -252,7 +266,9 @@ public final class CatalogGeneration {
                 full ? table.modifierNotices() : new ModifierNotice.Summary(List.of(), 0));
     }
 
-    /** 调用地址绑定到静态投影及当前调用的入口、场景和分支。 */
+    /**
+     * 调用地址绑定到静态投影及当前调用的入口、场景和分支。
+     */
     public record BoundInvocation(LootInvocationRef ref, SimulationConstraintCatalog constraints,
                                   ExpandedTable staticProjection, List<ChildTableProbability> children,
                                   ScenarioBranchCatalog.Plan branches, LootInvocationPlan.Context context,
@@ -262,12 +278,16 @@ public final class CatalogGeneration {
             modifiers = List.copyOf(modifiers);
         }
 
-        /** 在调用边界合成规划视图，静态候选与规则继续共享。 */
+        /**
+         * 在调用边界合成规划视图，静态候选与规则继续共享。
+         */
         public TableDefinition planningTable() {
             return CatalogGeneration.planningTable(staticProjection, children, ref.address().mode() == Mode.FULL);
         }
 
-        /** 从已规范化的输入构建当前物理调用的冻结前计划。 */
+        /**
+         * 从已规范化的输入构建当前物理调用的冻结前计划。
+         */
         public LootInvocationPlan plan(SimulationInput input) {
             var world = constraints.worldSelection(input);
             var profile = input.params().applyTo(constraints.baseProfile(), registries);
@@ -299,12 +319,16 @@ public final class CatalogGeneration {
         return this.session;
     }
 
-    /** 目录成员、折叠宿主和求值入口使用同一份投影。 */
+    /**
+     * 目录成员、折叠宿主和求值入口使用同一份投影。
+     */
     public CatalogTopology topology() {
         return this.topology;
     }
 
-    /** 当前目录中直接引用该表的父表。 */
+    /**
+     * 当前目录中直接引用该表的父表。
+     */
     public List<ResourceLocation> parents(ResourceLocation tableId) {
         return this.parents.getOrDefault(tableId, List.of());
     }
@@ -313,12 +337,16 @@ public final class CatalogGeneration {
         return this.structure;
     }
 
-    /** 同代静态候选构成的完成资格。 */
+    /**
+     * 同代静态候选构成的完成资格。
+     */
     public List<ItemDefinition> completionItems(ResourceLocation tableId) {
         return completion(tableId).items();
     }
 
-    /** 为奖励与索引编码提供同一静态分母和候选覆盖标记。 */
+    /**
+     * 为奖励与索引编码提供同一静态分母和候选覆盖标记。
+     */
     public CatalogQueryIndex.Completion completion(ResourceLocation tableId) {
         return staticTables.completion(tableId);
     }
@@ -366,14 +394,18 @@ public final class CatalogGeneration {
         return accepted;
     }
 
-    /** 冻结当代展示定义，供使用运行时发现的管理查询。 */
+    /**
+     * 冻结当代展示定义，供使用运行时发现的管理查询。
+     */
     public synchronized Map<ResourceLocation, TableDefinition> displayTables() {
         Map<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
         this.staticTables.forEach((id, table) -> tables.put(id, displayTable(id, table)));
         return Map.copyOf(tables);
     }
 
-    /** 汇总当前基准输入的计算状态。 */
+    /**
+     * 汇总当前基准输入的计算状态。
+     */
     public synchronized Map<EvaluationStatus, Integer> baselineCounts() {
         Map<EvaluationStatus, Integer> counts = new EnumMap<>(EvaluationStatus.class);
         this.staticTables.forEach((id, table) -> {
@@ -398,10 +430,14 @@ public final class CatalogGeneration {
         if (reading == null) {
             return baseline.bound().planningTable().withEvaluationStatus(EvaluationStatus.FAILED, UnknownReason.SIMULATION_FAILED);
         }
-        return derive(baseline.bound(), baseline.input(), reading, EvaluationStatus.COMPLETE);
+        var bound = baseline.bound();
+        return CatalogDisplayDerivation.derive(bound.planningTable(), bound.constraints(), baseline.input(),
+                reading, EvaluationStatus.COMPLETE, signaturePreviews.ops());
     }
 
-    /** 当前代次的共享基准是否已经完成或失败。 */
+    /**
+     * 当前代次的共享基准是否已经完成或失败。
+     */
     public boolean hasBaselineOutcome(ResourceLocation tableId) {
         return baselines.containsKey(tableId);
     }
@@ -422,12 +458,17 @@ public final class CatalogGeneration {
      */
     public synchronized CatalogReadSnapshot readSnapshot() {
         if (this.readSnapshot == null) {
-            List<CatalogTableDto> tables = this.staticTables.keySet().stream()
-                    .sorted(Comparator.comparing(ResourceLocation::toString))
-                    .map(this::staticTable)
-                    .map(this::project).toList();
-            this.readSnapshot = CatalogReadSnapshot.freeze(generation(), 0,
-                    tables, this.structure, this.registries, this.itemIdentity.declarations());
+            var hashes = new LinkedHashMap<ResourceLocation, String>();
+            var tables = new ArrayList<TableSummary>(staticTables.size());
+            for (var id : staticTables.keySet().stream().sorted(Comparator.comparing(ResourceLocation::toString)).toList()) {
+                var table = staticTables.get(id);
+                var hash = CatalogIdentity.digest(encodeDetail(expansions.get(id)), 0);
+                hashes.put(id, hash);
+                tables.add(TableSummary.from(table, invocations.initialEntry(id), hash, completion(id).candidatesComplete()));
+            }
+            detailHashes = Map.copyOf(hashes);
+            var index = new CatalogIndexData(tables, structure, itemIdentity.declarations());
+            readSnapshot = CatalogReadSnapshot.freeze(generation(), index, registries);
         }
         return this.readSnapshot;
     }

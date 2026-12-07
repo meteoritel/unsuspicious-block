@@ -2,6 +2,9 @@ package com.meteorite.unsuspiciousblock.platform;
 
 import com.meteorite.unsuspiciousblock.platform.services.INetworkHelper;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncTableDetailPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -11,7 +14,12 @@ import net.minecraft.server.level.ServerPlayer;
 public class FabricNetworkHelper implements INetworkHelper {
 
     @Override
-    public boolean supportsJournal(ServerPlayer player) { return ServerPlayNetworking.canSend(player, JournalTransferPayload.TYPE); }
+    public boolean supportsJournal(ServerPlayer player) {
+        return ServerPlayNetworking.canSend(player, JournalTransferPayload.TYPE)
+                && ServerPlayNetworking.canSend(player, SyncLootInvocationPayload.TYPE)
+                && ServerPlayNetworking.canSend(player, SyncScenarioResultPayload.TYPE)
+                && ServerPlayNetworking.canSend(player, SyncTableDetailPayload.TYPE);
+    }
 
     @Override
     public <T extends CustomPacketPayload> void sendToPlayer(ServerPlayer player, T payload) {

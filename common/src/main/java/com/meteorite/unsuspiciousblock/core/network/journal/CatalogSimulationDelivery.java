@@ -38,7 +38,7 @@ public final class CatalogSimulationDelivery {
         var visible = descriptor == null ? ArchaeologyJournalServerCatalog.describe(player, result.ref()) : descriptor;
         if (visible != null) {
             Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, simulation,
-                    result.ref(), result.inputKey(), result.table().visibleCalls(visible)));
+                    result.ref(), result.inputKey(), result.delta().visibleCalls(visible)));
         }
     }
 

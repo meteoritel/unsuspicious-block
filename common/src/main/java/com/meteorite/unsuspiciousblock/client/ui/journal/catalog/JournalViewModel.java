@@ -8,7 +8,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.client.ui.entry.ArchaeologyJournalEntry;
 import com.meteorite.unsuspiciousblock.client.ui.panel.DetailOverlayPanel;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
@@ -91,7 +92,7 @@ public class JournalViewModel {
 
     private @Nullable Map<ResourceLocation, List<ResourceLocation>> firstPathsByTableCache;
     private final Map<ResourceLocation, List<ItemDefinition>> subtreeItemsCache = new LinkedHashMap<>();
-    private final Map<ResourceLocation, List<ItemDefinition>> completionItemsCache = new LinkedHashMap<>();
+    private final Map<ResourceLocation, List<ItemSummary>> completionItemsCache = new LinkedHashMap<>();
     private @Nullable TableDefinition gridDefinition;
     private @Nullable GridCacheKey gridCacheKey;
     private @Nullable BuildGridResult gridCacheResult;
@@ -124,9 +125,6 @@ public class JournalViewModel {
     public void applyCatalogState(CatalogQueryState queryState) {
         if (currentSearch.isEmpty() != queryState.search().isEmpty()) selectedChildInvocation = null;
         this.currentSearch = queryState.search();
-        // 物品文本缓存只服务搜索匹配：离开搜索态即释放，避免大目录长期驻留整份物品小写名
-        if (this.currentSearch.isEmpty()) {
-        }
         this.currentSortOrder = queryState.sortOrder();
         this.sortDescending = queryState.sortDescending();
         this.hideLocked = queryState.hideLocked();
@@ -402,7 +400,7 @@ public class JournalViewModel {
         visibleDefinitions = ArchaeologyJournalClientState.getCatalog();
         directItemsByTable.clear();
         visibleDefinitions.forEach((id, definition) -> directItemsByTable.put(id,
-                definition.items().stream().filter(CatalogQueryIndex::hasDirectSource).toList()));
+                directItems(definition)));
         rebuildRelationshipIndexes();
         firstPathsByTableCache = null;
         subtreeItemsCache.clear();
@@ -458,8 +456,8 @@ public class JournalViewModel {
         for (var entry : next.entrySet()) {
             ResourceLocation id = entry.getKey();
             var previous = visibleDefinitions.get(id);
-            if (entry.getValue() == previous || sameCandidates(previous.items(), entry.getValue().items())) continue;
-            directItemsByTable.put(id, entry.getValue().items().stream().filter(CatalogQueryIndex::hasDirectSource).toList());
+            if (entry.getValue() == previous || sameCandidates(previous, entry.getValue())) continue;
+            directItemsByTable.put(id, directItems(entry.getValue()));
             changed = true;
         }
         visibleDefinitions = next;
@@ -470,13 +468,20 @@ public class JournalViewModel {
         return changed;
     }
 
-    private static boolean sameCandidates(List<ItemDefinition> before, List<ItemDefinition> after) {
+    private static List<ItemDefinition> directItems(TableDefinition table) {
+        return table.items().stream().filter(item -> ArchaeologyJournalClientState.hasDirectSource(table, item)).toList();
+    }
+
+    private static boolean sameCandidates(TableDefinition beforeTable, TableDefinition afterTable) {
+        var before = beforeTable.items();
+        var after = afterTable.items();
         if (before.size() != after.size()) return false;
         for (int index = 0; index < before.size(); index++) {
             ItemDefinition a = before.get(index);
             ItemDefinition b = after.get(index);
             if (!a.signature().equals(b.signature()) || !a.displayName().equals(b.displayName())
-                    || CatalogQueryIndex.hasDirectSource(a) != CatalogQueryIndex.hasDirectSource(b)) return false;
+                    || ArchaeologyJournalClientState.hasDirectSource(beforeTable, a)
+                            != ArchaeologyJournalClientState.hasDirectSource(afterTable, b)) return false;
         }
         return true;
     }
@@ -663,7 +668,7 @@ public class JournalViewModel {
             var progress = ArchaeologyJournalClientState.projectProgress(state.getTable(view.id()));
             if (progress == null) return false;
             return directItemsByTable.getOrDefault(view.id(), List.of()).stream()
-                    .filter(item -> ArchaeologyJournalClientState.isSearchableItem(item, progress))
+                    .filter(item -> progress.isItemUnlocked(item.signature()))
                     .anyMatch(item -> this.currentSearch.matchesItem(item.id(), item.displayName().getString()));
         }
         return this.currentSearch.matchesTableLowercase(view.id(), lowercaseTableName(view.id()), view.type());
@@ -785,7 +790,7 @@ public class JournalViewModel {
 
     private BuildGridResult rebuildGridItems(TableDefinition definition, @Nullable ArchaeologyJournalState.TableProgress stored,
                                               @Nullable LootInvocationCatalog.Descriptor descriptor,
-                                              @Nullable CatalogTableDto measurement) {
+                                              @Nullable ScenarioMeasurementDelta measurement) {
         ResourceLocation table = definition.id();
         var progress = ArchaeologyJournalClientState.projectProgress(stored);
         Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
@@ -798,7 +803,7 @@ public class JournalViewModel {
                     luckAffectedChildren.add(path.sourceChildTable());
                 }
             }
-            if (CatalogQueryIndex.hasDirectSource(item)) {
+            if (ArchaeologyJournalClientState.hasDirectSource(definition, item)) {
                 gridItems.add(buildDirectGridItem(item, progress, identities.get(item.id()), excludedEntries));
             }
         }
@@ -807,7 +812,7 @@ public class JournalViewModel {
         List<ItemGridPanel.ChildTableEntry> childEntries = new ArrayList<>();
         var childMeasurements = new HashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
         if (measurement != null) {
-            for (var child : measurement.childProbabilities()) childMeasurements.put(child.tableId(), child.calls());
+            measurement.children().forEach((id, child) -> childMeasurements.put(id, child.calls()));
         }
         var childCalls = new LinkedHashMap<ResourceLocation, List<LootInvocationRef>>();
         if (descriptor != null) {
@@ -830,13 +835,12 @@ public class JournalViewModel {
                     child.probability(), child.conditions(), preview, luckAffectedChildren.contains(child.tableId()),
                     child.adjustmentHints(), calls, probabilities));
         }
-        List<ItemDefinition> required = completionItemsCache.computeIfAbsent(table,
-                id -> CatalogQueryIndex.completionItems(catalogDefinitions, id));
+        var required = completionItemsCache.computeIfAbsent(table, ArchaeologyJournalClientState::completionItems);
         int parsedCount = progress == null ? 0 : (int) required.stream()
                 .filter(item -> progress.isItemUnlocked(item.signature())).count();
         return new BuildGridResult(table, List.copyOf(gridItems), List.copyOf(childEntries), definition.sourceGroups(),
                 buildIntroItems(table, stored, progress), parsedCount, required.size(),
-                CatalogQueryIndex.completionCandidatesComplete(catalogDefinitions, table));
+                ArchaeologyJournalClientState.candidatesComplete(table));
     }
 
     private List<ItemDefinition> subtreeItems(ResourceLocation tableId) {

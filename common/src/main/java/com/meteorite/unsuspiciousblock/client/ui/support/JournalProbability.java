@@ -3,7 +3,7 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTableDto;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -103,7 +103,7 @@ public final class JournalProbability {
     }
 
     /** 当前输入已经计算完成，但有未知条目未参与其余掉落的概率计算。 */
-    public static boolean hasExcludedEntries(@Nullable CatalogTableDto result) {
+    public static boolean hasExcludedEntries(@Nullable ScenarioMeasurementDelta result) {
         return result != null && result.excludedEntries();
     }
 

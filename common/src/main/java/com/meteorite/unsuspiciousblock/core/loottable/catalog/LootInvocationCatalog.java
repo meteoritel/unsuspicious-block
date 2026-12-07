@@ -1,10 +1,12 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Map;
 
 /** 目录和详情共用的已签发调用视图。 */
 public final class LootInvocationCatalog {
@@ -20,10 +22,12 @@ public final class LootInvocationCatalog {
 
     /** 选中调用的场景选项、签发分支及可见子卡。 */
     public record Descriptor(LootInvocationRef ref, @Nullable SimulationOptions options,
-                             List<ScenarioBranch> branches, List<ChildGroup> children, Entries entries) {
+                             List<ScenarioBranch> branches, List<ChildGroup> children, Entries entries,
+                             Map<ResourceLocation, List<LootConditionInfo>> childConditions) {
         public Descriptor {
             branches = List.copyOf(branches);
             children = List.copyOf(children);
+            childConditions = Map.copyOf(childConditions);
         }
     }
 
