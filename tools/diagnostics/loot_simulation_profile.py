@@ -27,6 +27,11 @@ COMPLETION = re.compile(
 DETAILS = re.compile(r"Loot simulation details: table=(\S+) input=")
 DRAINED = re.compile(r"Loot simulation queue drained: generation=(\d+) completed=(\d+) failed=(\d+) discarded=(\d+)")
 L2_HIT = re.compile(r"Loot measurement L2 hit: table=(\S+) baseline=(true|false) generation=(\d+)")
+CACHE_SUMMARY = re.compile(
+    r"Loot cache summary: generation=(?P<generation>\d+) l1_only_jobs=(?P<l1_jobs>\d+) "
+    r"l1_only_baseline_jobs=(?P<l1_baselines>\d+) l1_reused_observations=(?P<l1_hits>\d+) "
+    r"l2_hits=(?P<l2_hits>\d+) l2_baseline_hits=(?P<l2_baselines>\d+)"
+)
 PREWARM = re.compile(r"Prewarm pending=(\d+), baseline queued=(\d+), L2 hits=(\d+), L2 baseline hits=(\d+)")
 CATALOG = re.compile(r"(?:Frozen archaeology catalog|Loot catalog build): generation=(\d+)")
 QUEUED_CATALOG = re.compile(r"Queued archaeology catalog: ticket=\d+ generation=(\d+)")
@@ -56,6 +61,7 @@ class Generation:
     completions: int = 0
     drains: list[tuple[int, int, int]] = field(default_factory=list)
     l2_scenario_hits: int = 0
+    cache: Counter[str] = field(default_factory=Counter)
     observation: Counter[str] = field(default_factory=Counter)
     prewarm: list[str] = field(default_factory=list)
     catalog: list[str] = field(default_factory=list)
@@ -115,6 +121,11 @@ def scan_log(path: Path) -> Profile:
                                                 samples=0, native_evaluations=0))
                 else:
                     generation.l2_scenario_hits += 1
+            elif summary := CACHE_SUMMARY.search(line):
+                current = summary['generation']
+                generation = profile.generations.setdefault(current, Generation())
+                generation.cache.update({key: int(count) for key, count in summary.groupdict().items()
+                                         if key != 'generation'})
             elif (status := PREWARM.search(line)) and current is not None:
                 generation = profile.generations[current]
                 generation.prewarm.append(status[0])
@@ -147,10 +158,11 @@ def select_round(profile: Profile, round_number: str) -> tuple[str, Generation, 
         raise ValueError(f"轮次超出范围，日志包含 {len(profile.rebuilds)} 轮")
     generation_id, tables, start_line = profile.rebuilds[index]
     chosen = profile.generations[generation_id]
-    if (len(chosen.rows) > tables or len({row["table"] for row in chosen.rows}) != len(chosen.rows)
+    cached_baselines = chosen.cache['l1_baselines'] + chosen.cache['l2_baselines']
+    if (len(chosen.rows) + cached_baselines > tables or len({row["table"] for row in chosen.rows}) != len(chosen.rows)
             or sum(batch[0] for batch in chosen.drains) != chosen.completions
             or any(failed or discarded for _, failed, discarded in chosen.drains)
-            or not any(row["line"] > start_line for row in chosen.rows)):
+            or not (cached_baselines or any(row["line"] > start_line for row in chosen.rows))):
         raise ValueError(f"第 {index + 1} 轮缺少完整队列批次或含有重复表")
     return generation_id, chosen, index + 1
 
@@ -169,13 +181,15 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def render(rows, baseline, round_number, generation_id):
+def render(rows, baseline, round_number, generation_id, cache):
     cpu = [row["cpu_ms"] for row in rows if "cpu_ms" in row]
     total = sum(cpu)
     share = f"{sum(sorted(cpu, reverse=True)[:3]) / total:.1%}" if total else "未计量"
     median = f"{statistics.median(cpu):g}ms" if cpu else "未计量"
     label = f"重建第 {round_number} 轮" if round_number else "会话"
-    lines = [f"{label}（代次 {generation_id}）记录 {len(rows)} 个基准结果，L2 恢复 {sum(row['l2_hits'] for row in rows)} 个。",
+    l2_baselines = cache['l2_baselines'] + sum(row['l2_hits'] for row in rows)
+    baseline_count = len(rows) + cache['l1_baselines'] + cache['l2_baselines']
+    lines = [f"{label}（代次 {generation_id}）记录 {baseline_count} 个基准结果，L2 恢复 {l2_baselines} 个。",
              "", f"工作器 CPU 合计 {total if cpu else '未计量'}{'ms' if cpu else ''}，中位数 {median}，最慢三项占 {share}。",
              "CPU 与调度只统计服务端线程切片，任务历时还包括跨 tick 等待、后台求值与发布。", ""]
     if baseline is not None:
@@ -198,10 +212,14 @@ def render(rows, baseline, round_number, generation_id):
 
 
 def render_diagnostics(chosen, profiles):
+    scenario_hits = chosen.l2_scenario_hits + chosen.cache['l2_hits'] - chosen.cache['l2_baselines']
     lines = ["", "## 缓存、惰性预热与目录", "",
              f"- 工作队列排空批次 {len(chosen.drains)}，工作器完成 {chosen.completions} 项，"
              f"失败 {sum(batch[1] for batch in chosen.drains)}，丢弃 {sum(batch[2] for batch in chosen.drains)}，"
-             f"非基准 L2 命中 {chosen.l2_scenario_hits} 次。"]
+             f"非基准 L2 命中 {scenario_hits} 次。"]
+    if chosen.cache:
+        lines.append(f"- L1 缓存组装 {chosen.cache['l1_jobs']} 项，其中基准 {chosen.cache['l1_baselines']} 项，"
+                     f"复用原始观测 {chosen.cache['l1_hits']} 次。")
     if chosen.prewarm:
         lines.append(f"- 最近一次状态采样 {chosen.prewarm[-1]}")
     else:
@@ -244,7 +262,7 @@ def main():
         if args.baseline:
             with args.baseline.open(encoding="utf-8-sig", newline="") as source:
                 baseline = {row["table"]: row for row in csv.DictReader(source)}
-        lines = render(chosen.rows, baseline, round_number, generation_id)
+        lines = render(chosen.rows, baseline, round_number, generation_id, chosen.cache)
         lines.extend(render_diagnostics(chosen, profiles))
         write_csv(args.csv, chosen.rows)
         args.report.parent.mkdir(parents=True, exist_ok=True)

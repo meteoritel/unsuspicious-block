@@ -9,6 +9,7 @@ from random import Random
 import re
 import xml.etree.ElementTree as ET
 
+from diagnostics.loot_simulation_profile import CACHE_SUMMARY, L2_HIT
 from loot_injection.observation_fixture import (
     BRUSH, CHILD, ENCHANTED_BOOK, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, STEW_ITEM, VARIANT_ITEM,
     install, put_instrument_tag, swap_parent_modifiers, table_file,
@@ -328,7 +329,8 @@ def cache_logs(case, phase, *, tables=(), after=None):
         path = directory / name
         if path.is_file():
             related = [line for line in path.read_text(encoding='utf-8').splitlines()
-                       if any(table in line for table in watched) and any(match in line for match in matches)]
+                       if CACHE_SUMMARY.search(line)
+                       or (any(table in line for table in watched) and any(match in line for match in matches))]
             rows[name] = related if after is None else related[len(after[name]):]
     path = case.runtime.directory / f'observation-{phase}-server.json'
     write_json(path, rows)
@@ -356,6 +358,14 @@ def observation_counter(logs, counter):
     debug = logs.get('debug.log') or logs.get('latest.log', ())
     pattern = re.compile(r'\b' + counter + r'=(\d+)')
     return sum(int(match.group(1)) for line in debug if (match := pattern.search(line)))
+
+
+def restored_scenario_logs(path, generation):
+    lines = path.read_text(encoding='utf-8').splitlines()
+    return [line for line in lines
+            if ((summary := CACHE_SUMMARY.search(line)) and int(summary['generation']) == generation
+                and int(summary['l2_hits']) > int(summary['l2_baselines']))
+            or ((hit := L2_HIT.search(line)) and hit[1] == CHILD and hit[2] == 'false' and int(hit[3]) == generation)]
 
 
 def run(case, pack, record):
@@ -406,10 +416,11 @@ def run(case, pack, record):
     for key in ('items', 'children', 'input'):
         case.equal(f'同世界重启恢复已提交场景的 {key}', record['restarted'][key], record['committedScenario'][key])
     case.screenshot('restarted')
+    log_path = case.runtime.directory / 'server' / 'logs' / 'latest.log'
+    l2_hits = wait_for(lambda: restored_scenario_logs(log_path, record['restarted']['generation']), bool)
     record['restartLogs'] = cache_logs(case, 'restart')
     restarted_logs = record['restartLogs']['latest.log']
     input_key = record['restarted']['input']
-    l2_hits = [line for line in restarted_logs if f'Loot measurement L2 hit: table={CHILD} baseline=false ' in line]
     worker_completions = [line for line in restarted_logs if f'Loot simulation completed: table={CHILD} ' in line
                           and f' input={input_key} ' in line]
     record['cache'] = {

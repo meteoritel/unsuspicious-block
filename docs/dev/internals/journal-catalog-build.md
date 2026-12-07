@@ -44,7 +44,7 @@ flowchart TD
 
 - **`catalog rebuild`**：目录所有者忽略旧缓存构建候选。候选成功后原子清空 L1/L2 分片概率缓存、发布读模型并切换任务，失败时保留已发布读模型和缓存。用 `catalog status` 查询待预热、在途基准、L2 命中、队列和目录覆盖。
 - **`catalog status`**。显示待预热、队列、L2 命中与基准状态，并列出静态编译失败的表及原因。模拟失败详情见服务端日志。
-- **构建诊断**。`Loot catalog projection` 的 DEBUG 记录提供投影工作量、额外路径说明工作量、耗时及覆盖原因。`Constants.LOOT_PROFILE_LEVEL`（支持 `-Dusb.loot.profile=true` 提升为 INFO）输出四层编码分段字节、规则池复用、客户端冷热缓存命中与时序拆段，以及 L1/L2 命中与拒写明细。
+- **构建诊断**。`Loot catalog projection` 的 DEBUG 记录提供投影工作量、额外路径说明工作量、耗时及覆盖原因。`Constants.LOOT_PROFILE_LEVEL`（支持 `-Dusb.loot.profile=true` 提升为 INFO）输出四层编码分段字节、规则池复用、客户端冷热缓存命中与时序拆段，以及模拟详情。缓存汇总见[调度与性能观测](loottable-mechanics.md#4-调度与性能观测)。
 - **`catalog list`**：列出当前静态目录，使用常规名称解析。缺失翻译仍在目录加载结束时集中汇总。
 - **`unlock tables <all|table_id>`**：读取启动即完整的静态视图（`staticTables()`）；选择目标为必填项。
 - **`unlock items <all|table_id>`**：按当前展示视图解锁本表与后代的去重物品。共享子表只遍历一次，后续求值发现的物品由实际发现或再次执行命令处理。

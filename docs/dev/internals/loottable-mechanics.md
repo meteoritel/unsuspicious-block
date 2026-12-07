@@ -171,7 +171,7 @@ NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条路径保留追
 
 列表投影可在后续规则无需读取该列表时略过不透明追加。略过后只补算能证明独立的目标，例如同表中未列入封闭新增候选的物品、可归属到其他来源的分组及已知子表入口。已存在的精确值和区间继续用于展示。目录候选仍来自规则和有来源证据的发现。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
-INFO 记录目录、模拟完成及队列排空。DEBUG 记录完整输入键、回放状态、原始观测命中、语义读值失配、拒写和实际递推。单次主线程规则捕获达到调度软预算时记录 DEBUG，达到耗时告警门槛时记录 WARN。 [捕获诊断](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProbabilitySimulationJob.java)
+INFO 逐项记录新求值的模拟结果。`Loot cache summary` 在预热和模拟队列处理完毕后汇总 L2 恢复、仅用 L1 观测组装的任务及其中的基准数量。切换目录代次或停服时记录已累计的缓存摘要。模拟详情记录回放状态、原始观测命中、语义读值失配、拒写和实际递推。单次主线程规则捕获达到调度软预算时记录 DEBUG，达到耗时告警门槛时记录 WARN。 [捕获诊断](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProbabilitySimulationJob.java)
 
 求值详情记录单池权重预算与全局求值预算的耗尽次数，并记录实际构建的总权重状态峰值和该步权重跨度。结合目录构建诊断可以区分路径投影的开销与权重递推的开销。
 

@@ -861,9 +861,8 @@ public final class ArchaeologyJournalServerCatalog {
         var reading = generation.restoreMeasurement(fingerprint, bound, request.input(), request.baseline());
         if (reading == null) return null;
         if (request.baseline()) generation.publishSimulated(bound, request.input(), reading);
-        Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL).log(
-                "{}Loot measurement L2 hit: table={} baseline={} generation={} native_evaluations=0 samples=0",
-                Constants.LOG_TAG, request.tableId(), request.baseline(), generation.generation());
+        var worker = LootProbabilitySimulationWorker.get();
+        if (worker != null) worker.recordL2Hit(request.generation(), request.baseline());
         return reading;
     }
 

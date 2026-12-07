@@ -1,11 +1,12 @@
 """核对 NeoForge 战利品规则、真实抽取和考古笔记概率。"""
 import argparse
+from collections import Counter
 import json
 from pathlib import Path
 import re
 import shutil
 
-from diagnostics.loot_simulation_profile import COMPLETION, L2_HIT
+from diagnostics.loot_simulation_profile import CACHE_SUMMARY, COMPLETION, L2_HIT
 from probelib.autojs import ProbeError
 from probelib.cases import Case
 from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
@@ -538,6 +539,14 @@ def main(argv):
                 match['table']: int(match['samples']) for match in COMPLETION.finditer(server_log)
                 if match['publication'] == 'BASELINE'
             })
+            cached_baselines = Counter()
+            for summary in CACHE_SUMMARY.finditer(server_log):
+                cached_baselines[int(summary['generation'])] += int(summary['l1_baselines']) + int(summary['l2_baselines'])
+            for table in expected['sampleCounts']:
+                observed = result['tables'][table]
+                if table not in samples and observed['status'] == 'COMPLETE' and cached_baselines[observed['generation']] > 0:
+                    samples[table] = 0
+                    cached_baselines[observed['generation']] -= 1
             result['sampleCounts'] = samples
         if 'scenarios' in expected:
             result['scenarios'] = {}

@@ -552,6 +552,11 @@ final class LootProbabilitySimulationJob {
         return this.samples;
     }
 
+    int reusedObservationCount() {
+        return sampling == null && capturedAll && evaluationLimits == 0 && weightLimits == 0 && observations != null
+                ? observations.reusedObservationCount() : 0;
+    }
+
     String samplingSummary() {
         return "sampling=" + this.samplingStatus + (this.samples == 0 ? "" : " sample_seed=" + this.sampleSeed)
                 + " evaluation_limits=" + evaluationLimits + " weight_limits=" + weightLimits

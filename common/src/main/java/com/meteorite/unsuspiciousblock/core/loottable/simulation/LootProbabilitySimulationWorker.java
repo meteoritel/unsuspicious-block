@@ -102,6 +102,12 @@ public final class LootProbabilitySimulationWorker {
     private int completedJobs;
     private int failedJobs;
     private int discardedJobs;
+    private long cacheSummaryGeneration;
+    private int l1OnlyJobs;
+    private int l1OnlyBaselineJobs;
+    private int l1ReusedObservations;
+    private int l2Hits;
+    private int l2BaselineHits;
 
     private LootProbabilitySimulationWorker() {
     }
@@ -259,6 +265,7 @@ public final class LootProbabilitySimulationWorker {
 
     /** 退役任务并返回尚未结束的玩家请求。 */
     public List<CatalogSimulationSubmission> retire() {
+        logCacheSummary();
         for (WorkItem item : this.enqueued.values()) {
             if (item.job != null) item.job.cancel();
         }
@@ -315,14 +322,39 @@ public final class LootProbabilitySimulationWorker {
         }
         if (System.nanoTime() >= deadlineNanos && isBusy()) exhaustedTicks++;
         if (drainedGeneration != 0L && this.current == null && highQueue.isEmpty() && lowQueue.isEmpty()) {
-            Constants.LOG.info(Constants.LOG_TAG + "Loot simulation queue drained: generation={} completed={} failed={} discarded={} priority_switches={} budget_limited_ticks={}",
-                    drainedGeneration, completedJobs, failedJobs, discardedJobs, preemptions, exhaustedTicks);
+            if (completedJobs + failedJobs + discardedJobs > 0) {
+                Constants.LOG.info(Constants.LOG_TAG + "Loot simulation queue drained: generation={} completed={} failed={} discarded={} priority_switches={} budget_limited_ticks={}",
+                        drainedGeneration, completedJobs, failedJobs, discardedJobs, preemptions, exhaustedTicks);
+            }
             resetQueueStats();
         }
         if (drainedGeneration == 0L && !isBusy() && server.getTickCount() % PREWARM_INTERVAL_TICKS == 0
                 && System.nanoTime() < deadlineNanos) {
             ArchaeologyJournalServerCatalog.advancePrewarm(server, this);
         }
+        if (cacheSummaryGeneration != 0L && !isBusy() && ArchaeologyJournalServerCatalog.prewarmStatus().pending() == 0) {
+            logCacheSummary();
+        }
+    }
+
+    /** 记录从 L2 恢复的测量，供当前代次的缓存摘要汇总。 */
+    public void recordL2Hit(long generation, boolean baseline) {
+        cacheSummaryGeneration = generation;
+        l2Hits++;
+        if (baseline) l2BaselineHits++;
+    }
+
+    private void logCacheSummary() {
+        if (cacheSummaryGeneration == 0L) return;
+        Constants.LOG.info(
+                "{}Loot cache summary: generation={} l1_only_jobs={} l1_only_baseline_jobs={} l1_reused_observations={} l2_hits={} l2_baseline_hits={}",
+                Constants.LOG_TAG, cacheSummaryGeneration, l1OnlyJobs, l1OnlyBaselineJobs, l1ReusedObservations, l2Hits, l2BaselineHits);
+        cacheSummaryGeneration = 0L;
+        l1OnlyJobs = 0;
+        l1OnlyBaselineJobs = 0;
+        l1ReusedObservations = 0;
+        l2Hits = 0;
+        l2BaselineHits = 0;
     }
 
     private void prioritizePlayers() {
@@ -415,6 +447,14 @@ public final class LootProbabilitySimulationWorker {
             case COMMITTED, NO_WAITERS -> {
                 item.job.commitObservations(submission.publishesBaseline());
                 item.job.commitMeasurement(submission.publishesBaseline(), result.measurement());
+                int reusedObservations = item.job.reusedObservationCount();
+                if (reusedObservations > 0) {
+                    cacheSummaryGeneration = item.request.generation();
+                    l1OnlyJobs++;
+                    if (submission.publishesBaseline()) l1OnlyBaselineJobs++;
+                    l1ReusedObservations += reusedObservations;
+                    return;
+                }
                 this.completedJobs++;
                 Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
                                 + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",

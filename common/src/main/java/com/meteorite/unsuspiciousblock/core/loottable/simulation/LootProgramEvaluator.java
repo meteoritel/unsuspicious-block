@@ -226,6 +226,10 @@ final class LootProgramEvaluator {
             data.commit(saved, writes, savedHits, baseline);
         }
 
+        int reusedObservationCount() {
+            return recursions == 0 && misses == 0 ? diskHits : 0;
+        }
+
         String diagnostics() {
             return "observation_hits=" + diskHits + " observation_misses=" + misses
                     + " observation_read_mismatch=" + differentDependencies
