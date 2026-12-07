@@ -186,10 +186,13 @@ Probe.lootGridSlot = function (name) {
     if (nodes.length === 0) return -1;
     if (nodes.length !== 1) throw new Error('网格控件名称重复: ' + name);
     var node = nodes[0];
-    var screen = this.client().screen, viewport = screen.viewport();
+    var client = this.client(), viewport = client.screen.viewport();
     var layout = this.type('com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout');
+    var RightPage = this.type('com.meteorite.unsuspiciousblock.client.ui.panel.RightPageContainer');
+    // @java static RightPageContainer#bookmarkWidth(Font) -> int
+    // @java static JournalBookBackground#compute(int,int,int) -> BookLayout
     var book = this.type('com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground')
-        .compute(viewport.logicalWidth(), viewport.logicalHeight());
+        .compute(viewport.logicalWidth(), viewport.logicalHeight(), RightPage.bookmarkWidth(client.font));
     var Grid = this.type('com.meteorite.meteosuikit.api.layout.UiGridMetrics');
     var metrics = new Grid(layout.GRID_CELLS_PER_ROW, layout.GRID_CELL_WIDTH,
         layout.GRID_CELL_HEIGHT, layout.GRID_COLUMN_GAP, 0);

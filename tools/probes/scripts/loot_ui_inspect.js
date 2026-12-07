@@ -341,12 +341,16 @@ Probe.lootUiLanguageState = function() {
 };
 
 Probe.lootUiFindGridCells = function() {
-    var screen = this.client().screen;
+    var client = this.client();
+    var screen = client.screen;
     if (screen === null) return null;
     var viewport = screen.viewport();
     var layout = this.type('com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout');
+    var RightPage = this.type('com.meteorite.unsuspiciousblock.client.ui.panel.RightPageContainer');
+    // @java static RightPageContainer#bookmarkWidth(Font) -> int
+    // @java static JournalBookBackground#compute(int,int,int) -> BookLayout
     var book = this.type('com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground')
-        .compute(viewport.logicalWidth(), viewport.logicalHeight());
+        .compute(viewport.logicalWidth(), viewport.logicalHeight(), RightPage.bookmarkWidth(client.font));
     var Grid = this.type('com.meteorite.meteosuikit.api.layout.UiGridMetrics');
     var UiRect = this.type('com.meteorite.meteosuikit.api.geometry.UiRect');
     var metrics = new Grid(layout.GRID_CELLS_PER_ROW, layout.GRID_CELL_WIDTH,
@@ -374,6 +378,7 @@ Probe.lootUiScreenHitTest = function(screen, x, y) {
     if (screen === null) return null;
     var JournalScreenClass = this.type('com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen');
     if (screen instanceof JournalScreenClass) {
+        // @java method ArchaeologyJournalScreen#inspectPointerHit(double,double) -> UiPointerHit
         return screen.inspectPointerHit(Number(x), Number(y));
     }
     return null;
@@ -439,14 +444,15 @@ Probe.lootUiMeasureTooltipAt = function(x, y) {
     var screen = client.screen;
     if (screen === null) return {hasTooltip: false};
     var hit = this.lootUiScreenHitTest(screen, x, y);
-    if (hit === null) return {hasTooltip: false};
     var Rich = this.type('com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip');
+    // @java static JournalRichTooltip#extractSpec(UiPointerHit) -> UiRichTooltipSpec
     var spec = Rich.extractSpec(hit);
-    if (spec === null || spec.isEmpty()) return {hasTooltip: false};
+    if (spec === null) return {hasTooltip: false};
 
     var font = client.font;
     var guiWidth = client.getWindow().getGuiScaledWidth();
     var guiHeight = client.getWindow().getGuiScaledHeight();
+    // @java static JournalRichTooltip#inspect(Font,UiRichTooltipSpec,int,int) -> LayoutSnapshot
     var layoutSnap = Rich.inspect(font, spec, guiWidth, guiHeight);
     if (layoutSnap === null) return {hasTooltip: false};
 
@@ -478,7 +484,7 @@ Probe.lootUiMeasureTooltipAt = function(x, y) {
                 });
             });
             renderedRows.push({type: 'ChipFlowRow', width: w, height: h, chips: chips});
-        } else if (kind === 'PATH_HEADER') {
+        } else if (kind === 'SECTION_HEADER') {
             var sub = row.subtitle();
             renderedRows.push({
                 type: 'PathHeaderRow',
@@ -492,17 +498,22 @@ Probe.lootUiMeasureTooltipAt = function(x, y) {
             renderedRows.push({type: typeMap[kind] || kind, width: w, height: h});
         }
     });
+    // @java static JournalRichTooltip#overflowHintKey(UiRichTooltipSpec) -> String
+    var overflowHintKey = Rich.overflowHintKey(spec);
+    var TooltipBridge = this.type('com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge');
+    // @java static ClientTooltipBridge#isExpandKeyDown() -> boolean
+    var shiftDown = TooltipBridge.isExpandKeyDown();
     return {
         hasTooltip: true,
         advancedIds: Boolean(client.options.advancedItemTooltips),
-        shiftDown: Boolean(this.lootUiShiftState),
+        shiftDown: Boolean(shiftDown),
         guiScreen: [Number(guiWidth), Number(guiHeight)],
         budget: Number(layoutSnap.budget()),
         defaultBudget: Number(layoutSnap.defaultBudget()),
         wideBudget: Number(layoutSnap.wideBudget()),
         widened: Boolean(layoutSnap.widened()),
         clipped: Boolean(layoutSnap.clipped()),
-        overflowHintKey: spec.overflowHintKey() === null ? null : String(spec.overflowHintKey()),
+        overflowHintKey: overflowHintKey === null ? null : String(overflowHintKey),
         maxRowWidth: maxRowWidth,
         totalHeight: Number(layoutSnap.contentHeight()),
         maxContentHeight: Number(layoutSnap.maxContentHeight()),
