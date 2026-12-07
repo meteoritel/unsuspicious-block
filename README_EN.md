@@ -13,24 +13,6 @@
 
 ![Unsuspicious Block overview showing the Suspicious Reader scanning suspicious blocks with world outlines and HUD details](docs/image/readme/overview.png)
 
-## Core Features
-
-### Exploration & Discovery
-
-- **[Archaeology Journal](https://github.com/meteoritel/unsuspicious-block/wiki/en-Archaeology-Journal)**: Categorizes tracked loot tables and parent-child hierarchies, simulates drop odds across custom conditions, enchantments, and luck, and logs excavation coordinates and history.
-- **[Suspicious Reader & Archaeological Shovel](https://github.com/meteoritel/unsuspicious-block/wiki/en-Reader-and-Shovel)**: Scan and highlight suspicious blocks and unopened loot containers with HUD summaries and target details, then extract scanned loot or clear surrounding sand safely.
-- **[Eye of Cat](https://github.com/meteoritel/unsuspicious-block/wiki/en-Eye-of-Cat)**: Carry it in your inventory or a Charm slot to reveal full enchanting table candidates, anvil cost breakdowns, and grindstone previews.
-- **[Specimen Box](https://github.com/meteoritel/unsuspicious-block/wiki/en-Specimen-Box)**: A five-slot portable container that keeps carried utilities, compatible artifacts, and Totems of Undying active while inside your inventory.
-
-### Gathering, Crafting & World Features
-
-- **[Lost Pages & Enchantments](https://github.com/meteoritel/unsuspicious-block/wiki/en-Lost-Pages-and-Enchantments)**: Smith excavated Lost Pages into enchanted books carrying four dedicated enchantments for dredging, shearing, brushing, and fossil mining.
-- **[Fishing & Panning](https://github.com/meteoritel/unsuspicious-block/wiki/en-Fishing-and-Panning)**: Dredge biome-specific shipwreck loot from open water, or use Copper, Gold, and Obsidian Pans at river Shimmers and Nether lava Glimmers.
-- **[Decorated Pottery Wheel](https://github.com/meteoritel/unsuspicious-block/wiki/en-Pottery-Wheel)**: Duplicate pottery sherds and mold custom four-sided decorated pots using clay and water bottles, complete with a 3D preview lightbox and hopper automation.
-- **[Unsuspicious Blocks](https://github.com/meteoritel/unsuspicious-block/wiki/en-Unsuspicious-Blocks)**: Seal any item inside sand or gravel disguised as a suspicious block for hidden stashes or mapmaking.
-- **[Purrmint](https://github.com/meteoritel/unsuspicious-block/wiki/en-Purrmint)**: An ancient plant unearthed by Sniffers or river panning whose mature and potted forms repel Creepers and Phantoms through walls and block natural Phantom spawns inside its radius.
-- **[Spark Dust & Rewind Dust](https://github.com/meteoritel/unsuspicious-block/wiki/en-Spark-and-Rewind-Dust)**: Process Torchflowers into furnace fuel, or craft Rewind Dust to regenerate naturally generated structures in place (resetting chests, traps, and spawners; overwrites player edits inside the structure bounds).
-
 ## Requirements & Dependencies
 
 | Item | Requirement |
@@ -44,19 +26,6 @@
 - **Fabric**: Requires [Fabric API](https://modrinth.com/mod/fabric-api).
 - **NeoForge**: No additional required mods.
 - **UI Library**: Built with [Meteo's UI Kit](https://github.com/meteoritel/meteo-s-ui-kit) (`0.1.0-rc1`). Release JARs bundle the library automatically, so players do not need a separate download.
-
-## Optional Mod Integrations
-
-| Category | Supported Mods | Integration |
-|---|---|---|
-| Recipe Viewers | **JEI** / **REI** / **EMI** | Displays crafting and smelting recipes; JEI adds a Decorated Pottery Wheel category and two-way keybind lookups between inventory, JEI, and the Archaeology Journal (`U` / `R` / `C`) |
-| World Tooltips | **Jade** | Shows loot inside scanned suspicious blocks, sealed Unsuspicious Block details, and panning spot type, remaining uses, and timers |
-| Accessory Slots | **Trinkets** (Fabric) / **Curios** (NeoForge) | Adds accessory slots for the Archaeology Journal and Specimen Box, plus a Charm slot for the Eye of Cat |
-| Artifact & Relic Mods | **Artifacts** / **Relics** | Compatible Artifacts remain active inside a carried Specimen Box; open-water Mud Dredging has a 2% chance to drop a Relics item |
-| Pottery Firing (NeoForge Only) | **Mekanism** (`10.7.19+`) / **Create** (`6.0.10`) | Energized Smelters and Encased Fans fire unfired sherds and pots while preserving their patterns (Create supports bulk smelting) |
-| Shared Loot (NeoForge Only) | **Lootr** | Attributes discovered items to each player's own journal and binds Archaeological Shovel extraction to the scanned inventory |
-
-For full integration details, default keybindings, and config file locations, see [Compatibility and Settings](https://github.com/meteoritel/unsuspicious-block/wiki/en-Compatibility-and-Settings) on the Wiki.
 
 ## Documentation & Development
 
