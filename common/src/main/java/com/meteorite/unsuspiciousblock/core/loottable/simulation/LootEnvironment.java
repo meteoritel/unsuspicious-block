@@ -416,6 +416,12 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                 || host.fact(read.entity().get().getParam()) == LootHost.Fact.PRESENT;
     }
 
+    static boolean availableForCapture(Read read, LootHost host) {
+        if ((read.kind() == Axis.BIOME || read.kind() == Axis.DIMENSION) && !host.origin()) return false;
+        return read.entity().isEmpty() || host.fact(read.entity().get().getParam()) == LootHost.Fact.PRESENT
+                || host.scenarioBindable(read.entity().get());
+    }
+
     private static Set<ResourceLocation> subset(Set<ResourceLocation> domain, Set<ResourceLocation> match, boolean in) {
         return domain.stream().filter(id -> match.contains(id) == in).collect(Collectors.toUnmodifiableSet());
     }

@@ -51,11 +51,14 @@ public final class ScenarioWorldConstraints {
     private final Map<String, List<Test>> choices;
     private final List<Test> natural;
     private final Map<String, Test> partitions;
+    private final Map<String, List<Read>> partitionReads;
+    private final Set<String> defaultComplements;
     private final Map<Read, TimeDomain> times;
     private final Map<Axis, Set<ResourceLocation>> domains;
 
     private ScenarioWorldConstraints(Map<String, List<Test>> choices, List<Test> natural,
-                                     Map<String, Test> partitions, Map<Read, TimeDomain> times,
+                                     Map<String, Test> partitions, Map<String, List<Read>> partitionReads,
+                                     Set<String> defaultComplements, Map<Read, TimeDomain> times,
                                      Map<Axis, Set<ResourceLocation>> domains, boolean hasTool,
                                      boolean mayHaveExplosionRadius, boolean mayHaveAttacker) {
         this.hasTool = hasTool;
@@ -64,6 +67,8 @@ public final class ScenarioWorldConstraints {
         this.choices = Map.copyOf(choices);
         this.natural = List.copyOf(natural);
         this.partitions = Map.copyOf(partitions);
+        this.partitionReads = Map.copyOf(partitionReads);
+        this.defaultComplements = Set.copyOf(defaultComplements);
         this.times = Map.copyOf(times);
         this.domains = Map.copyOf(domains);
     }
@@ -72,20 +77,40 @@ public final class ScenarioWorldConstraints {
 
     private record TimeDomain(long period, Set<ResourceLocation> points) {}
 
+    private record AxisKey(Axis kind, Optional<EntityTarget> entity, boolean truncate, BlockPos offset) {
+        static AxisKey of(Read read) {
+            boolean defaultLocation = (read.kind() == Axis.DIMENSION || read.kind() == Axis.BIOME)
+                    && read.offset().equals(BlockPos.ZERO)
+                    && (read.entity().isEmpty() || read.entity().orElseThrow() == EntityTarget.THIS);
+            return defaultLocation
+                    ? new AxisKey(read.kind(), Optional.empty(), false, BlockPos.ZERO)
+                    : new AxisKey(read.kind(), read.entity(), read.truncate(), read.offset());
+        }
+
+        Read representativeRead() {
+            return new Read(entity, kind, truncate, offset);
+        }
+    }
+
     static Captured capture(ScenarioControls controls, @Nullable LootTableContextPrior prior,
                             LootTableSourceSnapshot sources, LootHost host) {
         Map<String, List<Test>> choices = new LinkedHashMap<>();
         Map<Axis, Set<ResourceLocation>> domains = new EnumMap<>(Axis.class);
-        Map<Read, List<Test>> axes = new LinkedHashMap<>();
+        Map<AxisKey, List<Test>> axes = new LinkedHashMap<>();
+        Map<AxisKey, Set<Read>> axisReads = new LinkedHashMap<>();
+        Map<AxisKey, Set<String>> axisOwners = new LinkedHashMap<>();
         Map<Read, Map<String, ScenarioTime>> times = new LinkedHashMap<>();
         for (var option : controls.conditions()) {
             var source = option.condition().source();
             if (option.inverted() || source == null) continue;
             var tests = LootEnvironment.facts(source);
-            if (!tests.isEmpty() && tests.stream().allMatch(test -> LootEnvironment.available(test.read(), host))) {
+            if (!tests.isEmpty() && tests.stream().allMatch(test -> LootEnvironment.availableForCapture(test.read(), host))) {
                 choices.put(option.id(), tests);
                 for (Test test : tests) {
-                    axes.computeIfAbsent(test.read(), ignored -> new ArrayList<>()).add(test);
+                    AxisKey key = AxisKey.of(test.read());
+                    axes.computeIfAbsent(key, ignored -> new ArrayList<>()).add(test);
+                    axisReads.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).add(test.read());
+                    axisOwners.computeIfAbsent(key, ignored -> new LinkedHashSet<>()).addAll(option.owners());
                     domains.computeIfAbsent(test.read().kind(), kind -> test.read().domain(sources));
                 }
             }
@@ -93,18 +118,23 @@ public final class ScenarioWorldConstraints {
             if (time != null) {
                 var role = source instanceof LootWorldCondition world ? world.entity() : Optional.<EntityTarget>empty();
                 var read = new Read(role, Axis.TIME, false, BlockPos.ZERO);
-                if (LootEnvironment.available(read, host)) {
+                if (LootEnvironment.availableForCapture(read, host)) {
                     times.computeIfAbsent(read, ignored -> new LinkedHashMap<>()).put(option.id(), time);
                 }
             }
         }
 
         Map<String, Test> partitions = new LinkedHashMap<>();
+        Map<String, List<Read>> partitionReads = new LinkedHashMap<>();
+        Set<String> defaultComplements = new LinkedHashSet<>();
         List<ExclusiveScenarioGroup> groups = new ArrayList<>();
         Set<Read> grouped = new LinkedHashSet<>();
         for (var entry : axes.entrySet()) {
-            if (addGroup(entry.getKey(), domains.get(entry.getKey().kind()), entry.getValue(), groups, partitions, "")) {
-                grouped.add(entry.getKey());
+            Set<Read> reads = axisReads.get(entry.getKey());
+            if (addGroup(entry.getKey(), reads, domains.get(entry.getKey().kind()), entry.getValue(),
+                    axisOwners.get(entry.getKey()), host, groups, partitions, partitionReads,
+                    defaultComplements, "")) {
+                grouped.addAll(reads);
             }
         }
         // 多轴谓词降级为原子开关时，同一连通读取域仍使用一致的控制方式。
@@ -117,8 +147,12 @@ public final class ScenarioWorldConstraints {
                 }
             }
         } while (grouped.size() != previousSize);
-        groups.removeIf(group -> !grouped.contains(partitions.get(group.defaultOptionId()).read()));
-        partitions.values().removeIf(test -> !grouped.contains(test.read()));
+        groups.removeIf(group -> partitionReads.get(group.defaultOptionId()).stream().anyMatch(read -> !grouped.contains(read)));
+        Set<String> activePartitions = groups.stream().flatMap(group -> group.options().stream())
+                .map(Option::id).collect(Collectors.toSet());
+        partitions.keySet().retainAll(activePartitions);
+        partitionReads.keySet().retainAll(activePartitions);
+        defaultComplements.retainAll(activePartitions);
 
         Map<Read, TimeDomain> timeDomains = new LinkedHashMap<>();
         Set<String> unpartitionedTime = new LinkedHashSet<>();
@@ -141,7 +175,9 @@ public final class ScenarioWorldConstraints {
                 choices.put(id, List.of(test));
                 tests.add(test);
             });
-            if (addGroup(read, domain, tests, groups, partitions, "/" + period)) grouped.add(read);
+            Set<String> owners = ownersFor(conditions.keySet(), controls.conditions());
+            if (addGroup(AxisKey.of(read), Set.of(read), domain, tests, owners, host,
+                    groups, partitions, partitionReads, defaultComplements, "/" + period)) grouped.add(read);
         }
 
         var independent = controls.conditions().stream().filter(option -> {
@@ -153,9 +189,18 @@ public final class ScenarioWorldConstraints {
         Map<Read, Set<ResourceLocation>> natural = new LinkedHashMap<>();
         if (prior != null) LootEnvironment.applyPrior(prior, natural);
         var world = new ScenarioWorldConstraints(choices, natural.entrySet().stream()
-                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), partitions, timeDomains, domains,
+                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), partitions,
+                partitionReads, defaultComplements, timeDomains, domains,
                 host.tool(), host.mayHaveExplosionRadius(), host.mayHaveAttacker());
         return new Captured(new ScenarioControls(independent, controls.mods(), groups), world);
+    }
+
+    private static Set<String> ownersFor(Collection<String> conditionIds, List<ConditionOption> conditions) {
+        Set<String> owners = new LinkedHashSet<>();
+        for (var condition : conditions) {
+            if (conditionIds.contains(condition.id())) owners.addAll(condition.owners());
+        }
+        return Set.copyOf(owners);
     }
 
     private static Set<Long> timePoints(Collection<ScenarioTime> conditions, long period) {
@@ -181,11 +226,14 @@ public final class ScenarioWorldConstraints {
         return points;
     }
 
-    private static boolean addGroup(Read read, Set<ResourceLocation> domain, List<Test> tests,
-                                    List<ExclusiveScenarioGroup> groups, Map<String, Test> partitions, String suffix) {
+    private static boolean addGroup(AxisKey key, Set<Read> reads, Set<ResourceLocation> domain, List<Test> tests,
+                                    Set<String> owners, LootHost host, List<ExclusiveScenarioGroup> groups,
+                                    Map<String, Test> partitions, Map<String, List<Read>> partitionReads,
+                                    Set<String> defaultComplements, String suffix) {
         if (groups.size() == ScenarioControls.MAX_GROUPS || domain.isEmpty()) return false;
         var buckets = LootEnvironment.partitionBySignature(domain, tests);
         if (buckets.size() > ScenarioControls.MAX_GROUP_OPTIONS) return false;
+        Read read = key.representativeRead();
         String id = "axis/" + read.kind().name().toLowerCase(Locale.ROOT) + "/"
                 + read.entity().map(Enum::ordinal).orElse(-1) + "/" + read.truncate()
                 + "/" + read.offset().getX() + "/" + read.offset().getY() + "/" + read.offset().getZ();
@@ -194,15 +242,32 @@ public final class ScenarioWorldConstraints {
         List<Option> options = new ArrayList<>();
         for (var bucket : buckets) {
             var representative = LootEnvironment.representative(read.kind(), bucket);
-            String key = bucket.stream().sorted().map(ResourceLocation::toString).collect(Collectors.joining(","));
-            String optionId = id + "/" + SimulationInputKey.shortSha256(key + suffix);
+            String signature = bucket.stream().sorted().map(ResourceLocation::toString).collect(Collectors.joining(","));
+            String optionId = id + "/" + SimulationInputKey.shortSha256(signature + suffix);
             partitions.put(optionId, new Test(read, bucket));
+            partitionReads.put(optionId, List.copyOf(reads));
             options.add(new Option(optionId, representative));
+            if (tests.stream().noneMatch(test -> bucket.stream().anyMatch(test.matches()::contains))) {
+                defaultComplements.add(optionId);
+            }
             if (bucket.contains(defaultValue)) defaultId = optionId;
         }
         groups.add(new ExclusiveScenarioGroup(id, read.kind(), read.entity(), read.truncate(), read.offset(),
-                options, Objects.requireNonNull(defaultId)));
+                options, Objects.requireNonNull(defaultId), owners,
+                reads.stream().allMatch(value -> value.entity().filter(EntityTarget.THIS::equals).isPresent()
+                        && host.scenarioBindable(EntityTarget.THIS))));
         return true;
+    }
+
+    /** 返回指定签发选项对应的完整维度或群系成员集合。 */
+    public Set<ResourceLocation> partitionMembers(String optionId) {
+        Test partition = partitions.get(optionId);
+        return partition == null ? Set.of() : partition.matches();
+    }
+
+    /** 判断指定分区是否为所有已签发条件均未命中的默认补集。 */
+    public boolean isDefaultComplement(String optionId) {
+        return defaultComplements.contains(optionId);
     }
 
     /** 判断遗留开关能否改变世界读取约束。 */
@@ -217,7 +282,8 @@ public final class ScenarioWorldConstraints {
             var tests = choices.get(id);
             if (tests != null) tests.forEach(test -> reads.add(test.read()));
         }
-        return controls.groups().stream().filter(group -> reads.contains(partitions.get(group.defaultOptionId()).read())).toList();
+        return controls.groups().stream().filter(group -> partitionReads.get(group.defaultOptionId()).stream()
+                .anyMatch(reads::contains)).toList();
     }
 
     @Nullable String probeChoice(ExclusiveScenarioGroup group, LootContext context) {
@@ -298,9 +364,10 @@ public final class ScenarioWorldConstraints {
             natural.forEach(test -> allowed.put(test.read(), test.matches()));
         }
         for (var group : controls.groups()) {
+            if (!group.active(disabledMods, enabled)) continue;
             var selected = group.options().stream().map(Option::id).filter(enabled::contains).findFirst();
             if (selected.isEmpty() && environment == Environment.CONCRETE) selected = Optional.of(group.defaultOptionId());
-            selected.ifPresent(id -> restrict(allowed, partitions.get(id), true));
+            selected.ifPresent(id -> restrictPartition(allowed, id));
         }
         for (var option : controls.conditions()) {
             if (!enabled.contains(option.id()) || !option.active(disabledMods)) continue;
@@ -419,6 +486,13 @@ public final class ScenarioWorldConstraints {
         return read.kind() == Axis.TIME ? times.get(read).points() : domains.get(read.kind());
     }
 
+    private void restrictPartition(Map<Read, Set<ResourceLocation>> allowed, String optionId) {
+        Test partition = partitions.get(optionId);
+        for (Read read : partitionReads.get(optionId)) {
+            restrict(allowed, new Test(read, partition.matches()), true);
+        }
+    }
+
     private void restrict(Map<Read, Set<ResourceLocation>> allowed, Test test, boolean matches) {
         var next = new LinkedHashSet<>(domain(allowed, test.read()));
         if (matches) next.retainAll(test.matches());
@@ -496,6 +570,8 @@ public final class ScenarioWorldConstraints {
         int partitionCount = SimulationInputCodec.count(buf, ScenarioControls.MAX_GROUPS * ScenarioControls.MAX_GROUP_OPTIONS);
         Map<String, Test> partitions = new LinkedHashMap<>();
         for (int i = 0; i < partitionCount; i++) partitions.put(buf.readUtf(), readTest(buf));
+        Map<String, List<Read>> partitionReads = new LinkedHashMap<>();
+        partitions.forEach((id, test) -> partitionReads.put(id, List.of(test.read())));
         int timeCount = SimulationInputCodec.count(buf, EntityTarget.values().length + 1);
         Map<Read, TimeDomain> timeDomains = new LinkedHashMap<>();
         for (int i = 0; i < timeCount; i++) {
@@ -505,7 +581,7 @@ public final class ScenarioWorldConstraints {
         Map<Axis, Set<ResourceLocation>> domains = new EnumMap<>(Axis.class);
         int domainCount = SimulationInputCodec.count(buf, Axis.values().length);
         for (int i = 0; i < domainCount; i++) domains.put(buf.readEnum(Axis.class), readIds(buf));
-        return new ScenarioWorldConstraints(choices, natural, partitions, timeDomains, domains,
+        return new ScenarioWorldConstraints(choices, natural, partitions, partitionReads, Set.of(), timeDomains, domains,
                 hasTool, mayHaveExplosionRadius, mayHaveAttacker);
     }
 

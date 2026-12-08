@@ -76,7 +76,10 @@ public final class PlayerStateProbe {
 
         Set<String> previousEnabled = Set.copyOf(previous.enabledConditions());
         Set<String> desired = new LinkedHashSet<>();
+        boolean opening = host.actor() == LootHost.Actor.PLAYER
+                && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
         for (var group : catalog.controls().groups()) {
+            if (!group.active(previous.disabledMods(), previousEnabled)) continue;
             String selected = catalog.worldConstraints().probeChoice(group, context);
             if (selected == null) {
                 selected = group.options().stream().map(ExclusiveScenarioGroup.Option::id)
@@ -84,8 +87,6 @@ public final class PlayerStateProbe {
             }
             desired.add(selected);
         }
-        boolean opening = host.actor() == LootHost.Actor.PLAYER
-                && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
         Map<EquipmentRequirement, Equipped> equipment = new LinkedHashMap<>();
         for (ConditionOption option : catalog.conditions()) {
             if (option.inverted() || !option.active(previous.disabledMods())) continue;

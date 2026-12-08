@@ -99,8 +99,15 @@ public final class RecommendationSolver {
             Iterator<Requirement> iterator = alternatives.get().iterator();
             while (!budget.exhausted() && iterator.hasNext()) {
                 Requirement requirement = iterator.next();
-                List<String> enabled = requirement.apply(current.enabledConditions(), issued);
-                var groups = catalog.worldConstraints().groupsFor(catalog.controls(), requirement.environment().keySet());
+                List<String> enabled = new ArrayList<>(requirement.apply(current.enabledConditions(), issued));
+                var candidateGroups = catalog.worldConstraints().groupsFor(
+                        catalog.controls(), requirement.environment().keySet());
+                for (var group : candidateGroups) {
+                    if (group.requiresPlayer() && group.sourcesActive(disabled)) {
+                        enabled.remove(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
+                    }
+                }
+                var groups = candidateGroups.stream().filter(group -> group.active(disabled, enabled)).toList();
                 List<ToolOption> tools = new ArrayList<>(catalog.tools());
                 tools.sort(Comparator.comparing(tool -> !tool.id().equals(current.params().toolId())));
                 if (!requirement.equipment()) tools.removeIf(tool -> !tool.id().equals(current.params().toolId()));

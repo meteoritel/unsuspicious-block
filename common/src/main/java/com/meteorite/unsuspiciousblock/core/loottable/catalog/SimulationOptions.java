@@ -61,6 +61,11 @@ public record SimulationOptions(long generation,
         return controls.groups();
     }
 
+    /** 返回当前来源与玩家前提均启用的地点组，供场景选择界面复用。 */
+    public List<ExclusiveScenarioGroup> activeGroups(SimulationInput input) {
+        return groups().stream().filter(group -> group.active(input.disabledMods(), input.enabledConditions())).toList();
+    }
+
     /** 使用当前参数构造表的默认场景。 */
     public SimulationInput defaultInput(ScenarioParams params) {
         return controls.defaultInput(params, naturalEnvironment());
@@ -68,7 +73,7 @@ public record SimulationOptions(long generation,
 
     /** 替换一组的选择，保留其余轴及独立开关，返回可提交的草稿输入。 */
     public Optional<SimulationInput> selectGroup(SimulationInput input, String groupId, String optionId) {
-        for (var group : groups()) {
+        for (var group : activeGroups(input)) {
             if (!group.id().equals(groupId) || group.options().stream().noneMatch(option -> option.id().equals(optionId))) continue;
             var ids = new LinkedHashSet<>(input.enabledConditions());
             group.options().forEach(option -> ids.remove(option.id()));
@@ -83,12 +88,12 @@ public record SimulationOptions(long generation,
     /** 切换环境口径，归还前一具体场景的组内约束或补齐新场景的默认成员。 */
     public SimulationInput withEnvironment(SimulationInput input, Environment environment) {
         var ids = new LinkedHashSet<>(input.enabledConditions());
+        groups().forEach(group -> group.options().forEach(option -> ids.remove(option.id())));
         if (environment == Environment.CONCRETE) {
-            for (var group : groups()) {
+            for (var group : activeGroups(input)) {
                 ids.add(group.selectedOptionId(input).orElse(group.defaultOptionId()));
             }
         } else {
-            groups().forEach(group -> group.options().forEach(option -> ids.remove(option.id())));
             if (environment == Environment.NATURAL) {
                 conditions().stream().filter(ConditionOption::location).map(ConditionOption::id).forEach(ids::remove);
             }
@@ -121,13 +126,6 @@ public record SimulationOptions(long generation,
             enabled = Collections.unmodifiableSet(new LinkedHashSet<>(enabled));
             replacedLocations = List.copyOf(replacedLocations);
         }
-    }
-
-    /** 返回点击后的勾选，无法切换时返回 {@code null}。 */
-    public @Nullable Set<String> cycleCondition(ConditionOption option, Collection<String> enabled,
-                                                Collection<String> disabled, Environment environment) {
-        var change = cycleConditionChange(option, enabled, disabled, environment);
-        return change == null ? null : new LinkedHashSet<>(change.enabled());
     }
 
     /** 按当前世界真值预览下一次点击及地点替换，无法切换时返回 {@code null}。 */
@@ -181,6 +179,13 @@ public record SimulationOptions(long generation,
         return next;
     }
 
+    private void removeInactiveGroupSelections(Set<String> enabled, Collection<String> disabled) {
+        for (var group : groups()) {
+            if (group.active(disabled, enabled)) continue;
+            group.options().stream().map(ExclusiveScenarioGroup.Option::id).forEach(enabled::remove);
+        }
+    }
+
     /**
      * 定向设置签发的正向条件；{@code value} 为空时撤销显式勾选，
      * 目标状态不可达时返回 {@code null}。
@@ -205,6 +210,7 @@ public record SimulationOptions(long generation,
                                                              Collection<String> disabled, Environment environment,
                                                              Set<String> next) {
         Environment scope = conditionEnvironment(target, environment);
+        removeInactiveGroupSelections(next, disabled);
         if (enabled.containsAll(next) || !worldConflict(next, disabled, scope)) {
             return new ConditionChange(next, List.of());
         }
@@ -289,9 +295,12 @@ public record SimulationOptions(long generation,
 
     private SimulationInput withGroups(SimulationInput selection, SimulationInput effective) {
         var ids = new LinkedHashSet<>(selection.enabledConditions());
-        for (var group : groups()) {
-            group.options().stream().map(ExclusiveScenarioGroup.Option::id)
-                    .filter(effective.enabledConditions()::contains).forEach(ids::add);
+        groups().forEach(group -> group.options().forEach(option -> ids.remove(option.id())));
+        if (selection.environment() == Environment.CONCRETE) {
+            for (var group : activeGroups(selection)) {
+                group.options().stream().map(ExclusiveScenarioGroup.Option::id)
+                        .filter(effective.enabledConditions()::contains).forEach(ids::add);
+            }
         }
         return new SimulationInput(List.copyOf(ids), selection.disabledMods(), selection.params(), selection.environment());
     }
@@ -301,7 +310,8 @@ public record SimulationOptions(long generation,
         var environment = preferred.environment() == Environment.NATURAL && !naturalEnvironment()
                 ? Environment.CONCRETE : preferred.environment();
         var conditions = new LinkedHashSet<String>();
-        for (var group : groups()) {
+        var repairBase = new SimulationInput(preferred.enabledConditions(), mods, preferred.params(), environment);
+        for (var group : activeGroups(repairBase)) {
             group.options().stream().map(ExclusiveScenarioGroup.Option::id)
                     .filter(preferred.enabledConditions()::contains).findFirst().ifPresent(conditions::add);
         }

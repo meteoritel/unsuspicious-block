@@ -32,7 +32,9 @@ public record ScenarioControls(List<ConditionOption> conditions, Map<String, Com
     /** 返回该环境口径下的默认输入。 */
     public SimulationInput defaultInput(ScenarioParams params, boolean natural) {
         var environment = natural ? SimulationInput.Environment.NATURAL : SimulationInput.Environment.CONCRETE;
-        var defaults = natural ? List.<String>of() : groups.stream().map(ExclusiveScenarioGroup::defaultOptionId).toList();
+        var defaults = natural ? List.<String>of() : groups.stream()
+                .filter(group -> group.active(List.of(), List.of()))
+                .map(ExclusiveScenarioGroup::defaultOptionId).toList();
         return new SimulationInput(defaults, List.of(), params, environment);
     }
 
@@ -57,6 +59,7 @@ public record ScenarioControls(List<ConditionOption> conditions, Map<String, Com
             var selected = group.options().stream().map(ExclusiveScenarioGroup.Option::id)
                     .filter(requested::remove).toList();
             if (selected.size() > 1) return Optional.empty();
+            if (!group.active(disabled, requested)) continue;
             if (!selected.isEmpty()) groupSelections.add(selected.getFirst());
             else if (environment == SimulationInput.Environment.CONCRETE) groupSelections.add(group.defaultOptionId());
         }

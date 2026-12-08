@@ -662,7 +662,8 @@ public final class CatalogStreamCodec {
             int size = SimulationInputCodec.count(buf, ScenarioControls.MAX_GROUP_OPTIONS);
             List<ExclusiveScenarioGroup.Option> options = new ArrayList<>(size);
             for (int j = 0; j < size; j++) options.add(new ExclusiveScenarioGroup.Option(buf.readUtf(), buf.readResourceLocation()));
-            groups.add(new ExclusiveScenarioGroup(id, axis, entity, truncate, offset, options, defaultId));
+            groups.add(new ExclusiveScenarioGroup(id, axis, entity, truncate, offset, options, defaultId,
+                    Set.of(ConditionOption.TABLE), false));
         }
         count = SimulationInputCodec.count(buf, 4096);
         List<ToolOption> tools = new ArrayList<>();

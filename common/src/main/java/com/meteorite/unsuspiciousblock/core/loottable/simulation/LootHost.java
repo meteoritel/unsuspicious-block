@@ -9,6 +9,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gat
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.projectile.FishingHook;
+import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -120,6 +121,12 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         return actor == Actor.PLAYER && test.parameter() == LootContextParams.THIS_ENTITY
                 && fact(LootContextParams.THIS_ENTITY) == Fact.UNBOUND
                 && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class));
+    }
+
+    /** 当前场景是否能把指定实体角色绑定为玩家。 */
+    boolean scenarioBindable(EntityTarget target) {
+        return actor == Actor.PLAYER && target == EntityTarget.THIS
+                && fact(LootContextParams.THIS_ENTITY) == Fact.UNBOUND;
     }
 
     LootHost bindScenario(SimulationProfile profile) {
