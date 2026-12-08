@@ -17,7 +17,7 @@ flowchart LR
     Hash --> Pub["7. 单个 volatile 原子发布"]
 ```
 
-- **快照（`LootTableSourceSnapshot.capture`）**。从生效注册表读取表、池、条目类别和调用位点。目录、拓扑和概率编译共用这一结构，Codec 编码支持描述、依赖扫描和内容摘要。
+- **快照（`LootTableSourceSnapshot.capture`）**。从生效注册表读取表、池、条目类别和调用位点，并同步捕获各维度自然可生成群系（优先读取已加载 `ServerLevel` 的 `BiomeSource.possibleBiomes()`，再由 `Registries.LEVEL_STEM` 补漏，缺失或失败时回退全群系域）与表级自然生成地预设。目录、拓扑和概率编译共用这一结构，Codec 编码支持描述、依赖扫描和内容摘要。
 - **引用图（`LootTableReferenceGraph.build`）**。直接边保留生效表的原生调用位置和平台声明边。导航用的直接子表只包含存在的目标，排除自引用并按首次出现顺序去重。
 - **环排除**：在收录根的初始可达集内，沿原生表调用计算强连通分量（SCC），将闭环成员移出目录并记录一次性告警。平台注入在根表抽取结束后调用子表，其浏览边仍参与目录可达性。
 - **编译（`LootTableCompiler`）**。生效表结构转为上下文无关的 `CompiledLootTable`。具名调用保留为 `ReferenceSite`，投影结合调用位点的条件、幸运和函数上下文派生签名。原版备选条目按展开结果短路，候选权重随后由池处理。逐成员展开的 tag 为每个成员发出一张票并跳过 tag 条目的函数，整组展开使用一张票并应用条目函数。未知结构保留覆盖原因。 [目录预算与覆盖](journal-catalog-build.md)
@@ -115,8 +115,8 @@ flowchart TD
 
 - **环境候选投影**。`buildScenario` 为签发的环境条件建立真值。调用计划将玩家开启的设定绑定为宿主事实，供参数门槛、世界读取和函数共用。容器使用玩家开启场景，玩家可显式选择无玩家触发。
 - **条件作用域与身份**。`planConditions` 从当前表直接路径、折叠进当前表的路径及其函数条件提取选项。保留子表在父表仅贡献入口门槛，子表内部条件由子表调用签发。适用修改器的条件及影响总权重的候选也参与签发。`ConditionIdentity` 从注册表上下文和规范 JSON 生成稳定 ID。共享条件合并来源归属，任一归属开启时生效。
-- **互斥物理维度**。`ExclusiveScenarioGroup` 按世界角色、读取轴、坐标偏移与取整方式区分物理读取。对已签发谓词真值相同的维度、群系、天气或时段合为一个分区，每个分区显示一个代表值。`CONCRETE` 每组选择一个成员，缺省由签发默认值补齐，可达事实收敛为代表值。自然生成地 `NATURAL` 绑定表的预设维度与群系。汇总口径 `ALL` 从完整可达域应用显式约束。默认使用 `NATURAL`（有预设）或 `CONCRETE`。独立前提在具体场景使用二态开关，可明确设定的其余前提保留「满足 / 不满足 / 不限」三态。
-- **同步与推荐**。`PlayerStateProbe` 读取当前维度、群系、天气与时段，将实际值归到已签发分区并提交具体场景。读取不到组成员时沿用已有成员或默认项。推荐仅搜索能影响目标路径的场景组，再用完整条件树回验。
+- **互斥物理维度**。`ExclusiveScenarioGroup` 按世界角色、读取轴、坐标偏移与取整方式组织物理读取，并将零偏移的容器上下文地点与场景可绑定的 `THIS_ENTITY` 地点（兼容 `floor` 与 `truncate` 取整）归并为同一逻辑维度/群系轴，其余实体角色或非零偏移维持独立分组。每个单选组携带来源归属 `owners` 与玩家前提标记 `requiresPlayer`，当全部归属被排除或显式关闭玩家触发时自动停用。对已签发谓词真值相同的维度、群系、天气或时段合为一个分区（具有不同生成器群系域的已知维度分别签发）；存在活跃维度单选组且所选维度具备有效生成器数据时，`ScenarioWorldConstraints` 对跨维度不可自然生成的群系实施硬约束（无维度组、维度组未激活或维度缺少生成器数据时放行），并在默认输入、切维度与偏好恢复时对齐到首选可达群系分区。自然生成地 `NATURAL` 仅对实际入口 `Kind.ENTRY` 生效，纯表内预览 `Kind.PREVIEW` 与沿第三方父表下钻的子表不套用原版子表自身预设；仅限维度的自然预设在求值与前端分支推导时自动按该维度可达群系收窄 `BIOME` 域，同时保持面向界面的显式自然群系摘要简洁。默认使用 `NATURAL`（有预设）或 `CONCRETE`。独立前提在具体场景使用二态开关，可明确设定的其余前提保留「满足 / 不满足 / 不限」三态。
+- **同步与推荐**。`PlayerStateProbe` 读取当前维度、群系、天气与时段，将实际值归到已签发分区并提交具体场景；当玩家位于当前维度生成器可达集之外的非常规群系时，保留当前维度并平滑回退至该维度的首选可达群系分区且附带提示。读取不到组成员时沿用已有成员或默认项。推荐仅搜索能影响目标路径的活跃场景组，再用完整条件树回验。
 - **分支范围与路径见证**：`ScenarioBranchCatalog.Plan` 同源派生展示分支和完整候选。展示同义去重合并候选集合，原始 `sourceKey` 区分同名注入来源；`CatalogGeneration` 保存本代索引。`BRANCH` 只搜索该引用的集合，`ITEM / CHILD_TABLE` 可选目标的任意候选。空子表入口保留入口条件；纯运行时观测分支没有可规划路径，tag 分支保留目标级候选并说明分支推荐能力。成功返回分支、实际目标、物品签名与 pathId；引用在 generation/hash 所属内容版本内有效。
 - **结构化有界搜索**。`RecommendationSolver` 先检查当前有效输入和活跃路径，再搜索同范围内需要启用来源的路径。沿 `ALL / ANY / NOT` 惰性生成需求，AND 排除真假冲突，OR 保留替代项。工具、附魔和幸运只搜索需求引用的维度，并按完整条件树和 `LuckSpec` 回验候选。
 
@@ -200,7 +200,7 @@ INFO 逐项记录新求值的模拟结果。`Loot cache summary` 在预热和模
 
 `SimulationConstraintCatalog` 按完整输入校验模拟、缓存和辅助请求。各区域的原始观测按实际读值复用。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。 [约束目录](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java)
 
-网络协议 `4.49` 传输四层目录与场景载荷（索引、单表详情、共享条件池调用说明与 `ScenarioMeasurementDelta`），并通过 `ScenarioMeasurementDelta.excludedEntries` 同步表级隔离标记。
+网络协议 `4.51` 传输四层目录与场景载荷（索引、单表详情、共享条件池调用说明与 `ScenarioMeasurementDelta`），并通过 `ScenarioMeasurementDelta.excludedEntries` 同步表级隔离标记。
 
 ```mermaid
 sequenceDiagram
