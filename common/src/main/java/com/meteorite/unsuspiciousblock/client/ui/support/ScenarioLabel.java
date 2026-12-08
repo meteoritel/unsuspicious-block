@@ -24,14 +24,19 @@ import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -84,12 +89,12 @@ public final class ScenarioLabel {
         if (input.environment() == Environment.NATURAL) {
             selected.add(ScenarioControlsView.environmentLabel(Environment.NATURAL));
         }
-        var groups = ScenarioControlsView.groups(options).stream()
+        var groups = ScenarioControlsView.activeGroups(options, input).stream()
                 .sorted(Comparator.comparing(group -> group.axis() != Axis.BIOME)).toList();
         for (var group : groups) {
             var option = selectedOption(group, input);
             if (option != null && !option.id().equals(group.defaultOptionId())) {
-                selected.add(groupOptionLabel(group, option));
+                selected.add(groupOptionLabel(options, group, option, true));
             }
         }
         for (ConditionOption option : options.conditions()) {
@@ -101,7 +106,7 @@ public final class ScenarioLabel {
             for (var group : groups) {
                 var option = selectedOption(group, input);
                 if (option != null) {
-                    selected.add(groupOptionLabel(group, option));
+                    selected.add(groupOptionLabel(options, group, option, true));
                     break;
                 }
             }
@@ -122,11 +127,13 @@ public final class ScenarioLabel {
             Component location = place == null ? name : joined(List.of(name, place));
             spec.iconLine(UiAtlas.TT_LOCATION, location.copy().withStyle(TooltipBuilder.BODY), 0, false);
         }
-        for (var group : ScenarioControlsView.groups(options)) {
+        for (var group : ScenarioControlsView.activeGroups(options, input)) {
             var option = selectedOption(group, input);
             if (option == null) continue;
             spec.line(ScenarioSession.text("groups.selection", groupTitle(group),
-                    groupOptionLabel(group, option).copy().withStyle(TooltipBuilder.POSITIVE)).copy().withStyle(TooltipBuilder.LABEL));
+                    groupOptionLabel(options, group, option).copy().withStyle(TooltipBuilder.POSITIVE))
+                    .copy().withStyle(TooltipBuilder.LABEL));
+            ScenarioControlsView.groupTooltipDetails(options, group, option).forEach(spec::line);
         }
         for (ConditionOption option : options.conditions()) {
             if (option.inverted() || !option.active(input.disabledMods())) continue;
@@ -179,21 +186,35 @@ public final class ScenarioLabel {
     public static Component groupTitle(ExclusiveScenarioGroup group) {
         List<Component> parts = new ArrayList<>();
         parts.add(Component.translatable(groupKey(group.axis())));
-        group.entity().ifPresent(target -> parts.add(
+        group.entity().filter(target -> target != EntityTarget.THIS).ifPresent(target -> parts.add(
                 Component.translatable(CONDITION_PREFIX + "entity_target." + target.getSerializedName())));
-        if (group.offset().getX() != 0 || group.offset().getY() != 0 || group.offset().getZ() != 0) {
+        if (!group.offset().equals(BlockPos.ZERO)) {
             parts.add(LootReadableFormat.offsetDescription(group.offset()));
         }
         return joined(parts);
     }
 
-    /** 用代表地点、天气或时刻给互斥选项命名。 */
-    public static Component groupOptionLabel(ExclusiveScenarioGroup group, Option option) {
+    /** 使用本地化分区成员、天气或时刻命名互斥选项，多成员分区使用紧凑名称。 */
+    public static Component groupOptionLabel(SimulationOptions options, ExclusiveScenarioGroup group, Option option) {
+        return groupOptionLabel(options, group, option, false);
+    }
+
+    private static Component groupOptionLabel(SimulationOptions options, ExclusiveScenarioGroup group, Option option,
+                                              boolean shortComplement) {
         ResourceLocation value = option.representative();
         return switch (group.axis()) {
-            case DIMENSION, BIOME -> Component.translatableWithFallback(
-                    value.toLanguageKey(group.axis().name().toLowerCase(Locale.ROOT)).replace('/', '.'),
-                    LootReadableFormat.humanizePath(value.getPath()));
+            case DIMENSION, BIOME -> {
+                List<Component> members = partitionMemberLabels(options, group, option);
+                if (members.isEmpty()) {
+                    yield locationName(group.axis(), value);
+                }
+                if (members.size() > COMPACT_LIST_PREVIEW_LIMIT
+                        && options.worldConstraints().isDefaultComplement(option.id())) {
+                    String key = group.axis() == Axis.BIOME ? "groups.other_biomes" : "groups.other_dimensions";
+                    yield shortComplement ? ScenarioSession.text(key + "_short") : ScenarioSession.text(key, members.getFirst());
+                }
+                yield formatNameList(members, true);
+            }
             case WEATHER -> switch (value.getPath()) {
                 case "rain" -> Component.translatable(CONDITION_PREFIX + "weather_check_raining");
                 case "thunder" -> Component.translatable(CONDITION_PREFIX + "weather_check_thundering");
@@ -201,6 +222,36 @@ public final class ScenarioLabel {
             };
             case TIME -> clockLabel(Long.parseLong(value.getPath()));
         };
+    }
+
+    static List<Component> partitionMemberLabels(SimulationOptions options, ExclusiveScenarioGroup group, Option option) {
+        return options.worldConstraints().partitionMembers(option.id()).stream()
+                .sorted(partitionMemberOrder(group.axis()))
+                .map(id -> locationName(group.axis(), id))
+                .toList();
+    }
+
+    static Component joinPartitionMemberLabels(List<Component> members) {
+        return formatNameList(members, false);
+    }
+
+    private static Component locationName(Axis axis, ResourceLocation id) {
+        String path = id.toLanguageKey(axis.name().toLowerCase(Locale.ROOT)).replace('/', '.');
+        return Component.translatableWithFallback(path, LootReadableFormat.humanizePath(id.getPath()));
+    }
+
+    private static Comparator<ResourceLocation> partitionMemberOrder(Axis axis) {
+        Comparator<ResourceLocation> order = Comparator.comparing(
+                id -> !ResourceLocation.DEFAULT_NAMESPACE.equals(id.getNamespace()));
+        if (axis == Axis.BIOME) {
+            var level = Minecraft.getInstance().level;
+            if (level != null) {
+                var biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
+                order = order.thenComparing(id -> !biomes.getHolder(ResourceKey.create(Registries.BIOME, id))
+                        .map(biome -> biome.is(BiomeTags.IS_OVERWORLD)).orElse(false));
+            }
+        }
+        return order.thenComparing(Comparator.naturalOrder());
     }
 
     private static String groupKey(Axis axis) {
@@ -508,6 +559,10 @@ public final class ScenarioLabel {
         if (names.isEmpty()) {
             return null;
         }
+        return formatNameList(names, compact);
+    }
+
+    private static Component formatNameList(List<Component> names, boolean compact) {
         Component separator = Component.translatable(LIST_SEPARATOR_KEY);
         if (compact && names.size() > COMPACT_LIST_PREVIEW_LIMIT) {
             MutableComponent preview = Component.empty().append(names.get(0).copy())

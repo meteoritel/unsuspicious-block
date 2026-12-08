@@ -190,7 +190,7 @@ final class ScenarioPageBuilder {
             }
         }
 
-        for (var group : ScenarioControlsView.groups(options)) {
+        for (var group : ScenarioControlsView.activeGroups(options, input)) {
             content.add(new UiNode.Row(4, UiNode.NO_PARENT, ScenarioLabel.groupTitle(group),
                     TEXT_COLORS.title(), resetIcons, List.of(), null, null));
             resetIcons = List.of();
@@ -199,9 +199,9 @@ final class ScenarioPageBuilder {
                 int color = selected ? JournalTextColors.COMPLETED : TEXT_COLORS.body();
                 UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
                 UiAction action = selected ? null : () -> selectGroup.accept(group.id(), option.id());
-                List<Component> tip = ScenarioControlsView.groupTooltip(group, option);
+                List<Component> tip = ScenarioControlsView.groupTooltip(options, group, option);
                 content.add(new UiNode.Row(6, UiNode.NO_PARENT, new UiNode.InlineIcon(icon, tip, null, action),
-                        ScenarioLabel.groupOptionLabel(group, option), color, List.of(), tip, null, action));
+                        ScenarioLabel.groupOptionLabel(options, group, option), color, List.of(), tip, null, action));
             }
         }
 

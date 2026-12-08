@@ -546,7 +546,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
 
         SimulationInput input = choice.input();
-        for (var group : ScenarioControlsView.groups(options)) {
+        for (var group : ScenarioControlsView.activeGroups(options, input)) {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioLabel.groupTitle(group));
             for (var option : ScenarioControlsView.groupChoices(group)) {
                 boolean selected = ScenarioControlsView.selected(group, option, input);
@@ -554,8 +554,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 int color = selected ? JournalTextColors.COMPLETED : TEXT_COLORS.body();
                 UiAction action = selected ? null : () -> session.selectGroup(tableId, group.id(), option.id());
                 curY = addSidebarRow(font, "sb_group_" + option.id(), innerX, curY, innerW, icon,
-                        ScenarioLabel.groupOptionLabel(group, option), color,
-                        UiRichTooltipSpec.of(ScenarioControlsView.groupTooltip(group, option)), action);
+                        ScenarioLabel.groupOptionLabel(options, group, option), color,
+                        UiRichTooltipSpec.of(ScenarioControlsView.groupTooltip(options, group, option)), action);
             }
         }
 

@@ -643,13 +643,26 @@ public final class ScenarioSession {
         else applyDraft(next);
     }
 
-    /** 切换单个模组的概率计算口径并保留历史选择。 */
+    /** 切换单个模组是否参与计算，并移除随之停用的单选组选择。 */
     public void toggleMod(ResourceLocation table, String mod) {
         var current = selection(table);
         if (current == null) return;
+        var options = signedOptions(table);
         Set<String> next = new LinkedHashSet<>(current.disabledMods());
         if (!next.add(mod)) next.remove(mod);
-        applyDraft(draft(table, new SimulationInput(current.conditions(), List.copyOf(next), current.params(), current.environment())));
+        var edited = new SimulationInput(current.conditions(), List.copyOf(next), current.params(), current.environment());
+        applyDraft(draft(table, withoutInactiveGroupSelections(options, edited)));
+    }
+
+    /** 模组开关变更后，清除已停用单选组的显式选项，重新启用时由组默认值接管。 */
+    public static SimulationInput withoutInactiveGroupSelections(SimulationOptions options, SimulationInput input) {
+        var enabled = new LinkedHashSet<>(input.enabledConditions());
+        for (var group : options.groups()) {
+            if (group.active(input.disabledMods(), input.enabledConditions())) continue;
+            group.options().forEach(option -> enabled.remove(option.id()));
+        }
+        return enabled.size() == input.enabledConditions().size() ? input
+                : new SimulationInput(List.copyOf(enabled), input.disabledMods(), input.params(), input.environment());
     }
 
     /** 恢复当前表的默认场景条件与全部模组视角（保留工具、幸运与附魔参数）。 */

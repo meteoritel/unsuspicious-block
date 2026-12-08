@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
@@ -46,6 +47,8 @@ public final class ScenarioControlsView {
     private static final String CONDITION_PREFIX = "screen.unsuspiciousblock.archaeology_journal.condition.";
     private static final String DIMENSION_KEY = CONDITION_PREFIX + "location_check_dimension";
     private static final String BIOMES_KEY = CONDITION_PREFIX + "location_check_biomes";
+    private static final int MAX_TOOLTIP_PARTITION_MEMBERS = 16;
+    private static final int PARTITION_TOOLTIP_PREVIEW_LIMIT = 6;
 
     private ScenarioControlsView() {
     }
@@ -211,14 +214,19 @@ public final class ScenarioControlsView {
                 lines.add(ScenarioSession.text("scope.location_conflict_state")
                         .copy().withStyle(TooltipBuilder.LABEL));
             }
+            if (condition.condition().semantics() instanceof Controlled(var mode) && mode == Controlled.Control.PLAYER_CONTEXT) {
+                var hint = Component.translatable(CONDITION_PREFIX + "mod_requires_player_hint")
+                        .withStyle(TooltipBuilder.HINT);
+                lines.addAll(ClientTooltipBridge.splitLines(hint, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+            }
             if (supportsReset && current.canReset()) lines.add(ScenarioLabel.rightClickResetHint());
             return List.copyOf(lines);
         }
     }
 
-    /** 按物理轴排列单选组，每组内优先展示默认成员。 */
-    public static List<ExclusiveScenarioGroup> groups(SimulationOptions options) {
-        return options.groups().stream().sorted(Comparator.comparing(ExclusiveScenarioGroup::axis)).toList();
+    /** 按当前输入筛选参与展示的单选组，并沿用统一的物理轴顺序。 */
+    public static List<ExclusiveScenarioGroup> activeGroups(SimulationOptions options, SimulationInput input) {
+        return options.activeGroups(input).stream().sorted(Comparator.comparing(ExclusiveScenarioGroup::axis)).toList();
     }
 
     /** 供滚动列表、书页和侧栏共用的单选顺序。 */
@@ -239,9 +247,33 @@ public final class ScenarioControlsView {
         return selectedGroupOptionId(group, input).filter(option.id()::equals).isPresent();
     }
 
-    /** 选项的暗底提示在文字裁剪时保留完整名称。 */
-    public static List<Component> groupTooltip(ExclusiveScenarioGroup group, Option option) {
-        return List.of(ScenarioLabel.groupOptionLabel(group, option).copy().withStyle(TooltipBuilder.BODY));
+    /** 选项的暗底提示保留标题，多成员分区按行宽展开，超长清单显示代表成员和总数。 */
+    public static List<Component> groupTooltip(SimulationOptions options, ExclusiveScenarioGroup group, Option option) {
+        List<Component> lines = new ArrayList<>();
+        var title = ScenarioLabel.groupOptionLabel(options, group, option).copy().withStyle(TooltipBuilder.TITLE);
+        lines.addAll(ClientTooltipBridge.splitLines(title, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        lines.addAll(groupTooltipDetails(options, group, option));
+        return List.copyOf(lines);
+    }
+
+    static List<Component> groupTooltipDetails(SimulationOptions options, ExclusiveScenarioGroup group, Option option) {
+        if (group.axis() != Axis.DIMENSION && group.axis() != Axis.BIOME) return List.of();
+        List<Component> members = ScenarioLabel.partitionMemberLabels(options, group, option);
+        if (members.size() <= 1) return List.of();
+
+        Component details;
+        if (members.size() > MAX_TOOLTIP_PARTITION_MEMBERS) {
+            Component representatives = ScenarioLabel.joinPartitionMemberLabels(
+                    members.subList(0, PARTITION_TOOLTIP_PREVIEW_LIMIT));
+            details = ScenarioSession.text("groups.members_summary", members.size(), representatives);
+        } else {
+            details = ScenarioLabel.joinPartitionMemberLabels(members);
+        }
+        List<Component> lines = new ArrayList<>();
+        lines.add(ScenarioSession.text("groups.members_header").copy().withStyle(TooltipBuilder.HINT));
+        lines.addAll(ClientTooltipBridge.splitLines(details.copy().withStyle(TooltipBuilder.LABEL),
+                TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        return List.copyOf(lines);
     }
 
     /**

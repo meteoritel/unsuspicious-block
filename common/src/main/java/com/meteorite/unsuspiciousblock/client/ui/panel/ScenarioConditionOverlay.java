@@ -286,10 +286,10 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         rowInput = draft().input();
         rowWorld = options.worldSelection(rowInput);
         List<ConditionRow> next = new ArrayList<>();
-        for (var group : ScenarioControlsView.groups(options)) {
+        for (var group : ScenarioControlsView.activeGroups(options, rowInput)) {
             next.add(new Heading(ScenarioLabel.groupTitle(group)));
             for (var option : ScenarioControlsView.groupChoices(group)) {
-                next.add(new GroupChoice(group, option, ScenarioLabel.groupOptionLabel(group, option)));
+                next.add(new GroupChoice(group, option, ScenarioLabel.groupOptionLabel(options, group, option)));
             }
         }
         for (Row row : ScenarioControlsView.activeConditionRows(options, disabledMods)) {
@@ -332,9 +332,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (!disabledMods.add(modId)) {
             disabledMods.remove(modId);
         }
-        error = null;
-        refreshConditionRows();
-        syncEnvironmentButtons();
+        applyEnvironmentEdit(ScenarioSession.withoutInactiveGroupSelections(options, draft().input()));
     }
 
     private void toggle(ConditionRow row) {
@@ -540,7 +538,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (index >= 0 && index < rows.size()) {
             List<Component> lines = switch (rows.get(index)) {
                 case Heading ignored -> List.of();
-                case GroupChoice choice -> List.of(choice.title().copy().withStyle(TooltipBuilder.BODY));
+                case GroupChoice choice -> ScenarioControlsView.groupTooltip(options, choice.group(), choice.option());
                 case Independent(var row) -> row.tooltip(row.state(options, rowInput, rowWorld), true);
             };
             if (!lines.isEmpty()) hit = hit.withTextTooltip(lines, list.bounds());
