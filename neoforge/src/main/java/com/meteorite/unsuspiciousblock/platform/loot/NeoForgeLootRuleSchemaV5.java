@@ -100,7 +100,7 @@ final class NeoForgeLootRuleSchemaV5 {
 
     private Domain standalone(ResourceLocation id, Declaration declaration, Supplier<JsonObject> codec) {
         var row = declaration.json();
-        var scope = LootRuleJson.scope(row.get("tables"), codec);
+        var scope = tableScope(row.get("tables"), codec);
         var requirements = requirements(row);
         String model = row.has("branch_model") ? LootRuleJson.string(row, "branch_model") : "sequential";
         var branches = new ArrayList<RuleBranch>();
@@ -138,7 +138,7 @@ final class NeoForgeLootRuleSchemaV5 {
 
     private List<RuleBranch> bindBranch(ResourceLocation id, String name, JsonObject row, TableScope scope,
             List<ContextRequirement> shared, Supplier<JsonObject> codec) {
-        scope = scope.intersect(LootRuleJson.scope(row.get("tables"), codec));
+        scope = scope.intersect(tableScope(row.get("tables"), codec));
         var requirements = concat(shared, requirements(row));
         var conditions = new ArrayList<>(LootRuleJson.predicates(row, context.ops()));
         if (row.has("location_structures")) {
@@ -271,7 +271,7 @@ final class NeoForgeLootRuleSchemaV5 {
         for (var entry : LootRuleJson.entries(row, "candidates")) {
             var candidate = LootRuleJson.object(entry);
             var name = identifier(candidate, ids);
-            var candidateScope = scope.intersect(LootRuleJson.scope(candidate.get("tables"), codec));
+            var candidateScope = scope.intersect(tableScope(candidate.get("tables"), codec));
             var conditions = LootRuleJson.predicates(candidate, context.ops());
             var items = candidateItems(LootRuleJson.array(LootRuleJson.required(candidate, "items")));
             boolean counts = LootRuleJson.flag(candidate, "counts_for_completion", false);
@@ -313,6 +313,13 @@ final class NeoForgeLootRuleSchemaV5 {
         }
         if (items.isEmpty()) throw new IllegalArgumentException("Empty candidate item group");
         return List.copyOf(items);
+    }
+
+    private static TableScope tableScope(@Nullable JsonElement value, Supplier<JsonObject> codec) {
+        if (value instanceof JsonObject row && row.size() == 1 && LootRuleJson.flag(row, "unrestricted", false)) {
+            return TableScope.Unrestricted.INSTANCE;
+        }
+        return LootRuleJson.scope(value, codec);
     }
 
     private static List<ContextRequirement> requirements(JsonObject row) {

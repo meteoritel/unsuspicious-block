@@ -1194,6 +1194,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.no_assumptions": "No adjustable conditions",
   "screen.unsuspiciousblock.archaeology_journal.simulation.default_setup": "Standard Setup",
   "screen.unsuspiciousblock.archaeology_journal.condition.loot_config": "Current mod configuration: %s",
+  "screen.unsuspiciousblock.archaeology_journal.condition.artifacts_config_chance": "Artifacts drop chance (%s)",
   "screen.unsuspiciousblock.archaeology_journal.condition.world_fact": "World location and progression",
   "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.present": "Loot context provides %s",
   "screen.unsuspiciousblock.archaeology_journal.condition.context_parameter.absent": "Loot context omits %s",

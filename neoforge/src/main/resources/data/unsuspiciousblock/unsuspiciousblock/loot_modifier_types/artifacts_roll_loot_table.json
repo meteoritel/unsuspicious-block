@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "modifier_type": "artifacts:roll_loot_table",
+  "mod_version_range": "[13.0.0,14.0.0)",
+  "contract": {
+    "required_fields": {
+      "$.lootTable": "resource_location"
+    },
+    "optional_fields": {
+      "$.replace": {"type": "boolean", "default": false}
+    }
+  },
+  "cases": [
+    {
+      "when": {"codec_path": "$.replace", "equals": true},
+      "effect": {
+        "kind": "invoke_table",
+        "table_from_codec": "$.lootTable",
+        "merge_mode": "replace_if_nonempty",
+        "call_kind": "modifier_raw"
+      }
+    },
+    {
+      "when": {"codec_path": "$.replace", "equals": false},
+      "effect": {
+        "kind": "invoke_table",
+        "table_from_codec": "$.lootTable",
+        "merge_mode": "append",
+        "call_kind": "modifier_raw"
+      }
+    }
+  ]
+}

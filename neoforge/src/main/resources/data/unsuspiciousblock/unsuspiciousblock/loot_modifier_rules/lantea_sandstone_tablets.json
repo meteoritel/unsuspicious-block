@@ -1,10 +1,12 @@
 {
-  "schema_version": 1,
+  "schema_version": 5,
+  "mode": "standalone",
   "target_modifier": "lantea:sandstone_tablets",
   "target_modifier_type": "lantea:location_shard",
   "priority": 100,
   "requires_origin": true,
   "requires_player": true,
+  "branch_model": "first_matching",
   "branches": [
     {
       "id": "village_chest",
@@ -12,6 +14,7 @@
         "prefix": "chests/"
       },
       "operation": "append",
+      "open_candidates": true,
       "counts_for_completion": false,
       "probability": {
         "mode": "world_fact",
@@ -39,6 +42,7 @@
         "from_codec_id_list": "$.tables"
       },
       "operation": "replace_archaeology",
+      "open_candidates": true,
       "counts_for_completion": false,
       "probability": {
         "mode": "world_fact",

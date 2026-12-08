@@ -1,8 +1,9 @@
 {
-  "schema_version": 2,
+  "schema_version": 5,
+  "mode": "standalone",
   "target_modifier": "relics:relic_loot",
   "target_modifier_type": "relics:relic_loot",
-  "descriptions_only": true,
+  "requires_origin": true,
   "candidates": [
     {
       "id": "chest",
@@ -14,14 +15,18 @@
       "tables": {"prefix": "minecraft:chests/"},
       "items": ["relics:roller_skate"],
       "conditions": [
-        {"condition": "minecraft:location_check", "predicate": {"dimension": "minecraft:overworld"}}
+        {
+          "condition": "unsuspiciousblock:loot_world",
+          "entity": "this",
+          "predicate": {"condition": "minecraft:location_check", "predicate": {"dimension": "minecraft:overworld"}}
+        }
       ]
     }
   ],
   "branches": [
     {
       "id": "matched_template",
-      "operation": "append",
+      "effect": "opaque_append",
       "probability": {"mode": "world_fact"},
       "world_conditions": [
         {"key": "unsuspiciousblock.loot_rule.relics.matched_template"}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "modifier_type": "moonlight:add_item",
+  "contract": {
+    "required_fields": {
+      "$.item": "item_stack_or_id"
+    }
+  },
+  "cases": [
+    {
+      "effect": {
+        "kind": "append_items",
+        "stack_from_codec": "$.item",
+        "split_stacks": true
+      }
+    }
+  ]
+}

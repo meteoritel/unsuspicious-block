@@ -1,11 +1,16 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
+  "mode": "standalone",
   "target_modifier": "relics:greed_loot",
   "target_modifier_type": "relics:greed_loot",
-  "condition_bindings": [
+  "tables": {"unrestricted": true},
+  "requires_origin": true,
+  "player_role": "this_then_attacking",
+  "branches": [
     {
       "id": "greed",
       "effect": "clear",
+      "probability": {"mode": "world_fact"},
       "assumption": "unsuspiciousblock.loot_rule.relics.greed",
       "completes_trigger": false,
       "necessary_equipped_item": {
