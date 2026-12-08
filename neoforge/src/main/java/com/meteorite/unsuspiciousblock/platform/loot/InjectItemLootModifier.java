@@ -1,6 +1,9 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -64,6 +67,10 @@ public class InjectItemLootModifier extends LootModifier {
     @Override
     public @NotNull MapCodec<? extends IGlobalLootModifier> codec() {
         return CODEC;
+    }
+
+    RuleBranch domainBranch() {
+        return NeoForgeLootBuiltins.branch(new RuleEffect.AppendItems(List.of(new ItemStack(item, count))), ExactChance.fromFloat(chance));
     }
 
     LootModifierRule probabilityRule(ResourceLocation id) {
