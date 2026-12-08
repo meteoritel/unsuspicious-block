@@ -57,17 +57,17 @@ public final class ScenarioControlsView {
     public record ConditionState(@Nullable Boolean outcome, boolean threeState, boolean showOutcome,
                                  boolean active, boolean conflict, boolean canReset) {}
 
-    /** 同一场景输入下的单选状态，供行样式和自然生成提示共用。 */
-    public record GroupChoiceState(boolean selected, boolean unusualBiome) {
+    /** 同一场景输入下的单选状态，供行样式、提示和交互共用。 */
+    public record GroupChoiceState(boolean selected, boolean disabled) {
         /** 返回当前选中状态对应的单选图标。 */
         public UiIcon icon() {
             return selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
         }
 
-        /** 选中项使用界面的选中色，未选中的跨维度群系使用提示色。 */
+        /** 选中项使用界面的选中色，硬约束禁用项使用提示色。 */
         public int nameColor(int selectedColor) {
             if (selected) return selectedColor;
-            return unusualBiome ? TEXT_COLORS.hint() : TEXT_COLORS.body();
+            return disabled ? TEXT_COLORS.hint() : TEXT_COLORS.body();
         }
     }
 
@@ -261,11 +261,11 @@ public final class ScenarioControlsView {
         return selectedGroupOptionId(group, input).filter(option.id()::equals).isPresent();
     }
 
-    /** 基于当前输入确定选中状态与自选场景的群系自然可达提示。 */
+    /** 基于当前输入确定选中状态与自选场景的群系硬约束状态。 */
     public static GroupChoiceState groupChoiceState(SimulationOptions options, ExclusiveScenarioGroup group,
                                                     Option option, SimulationInput input) {
-        boolean unusualBiome = group.axis() == Axis.BIOME && !options.isBiomePartitionReachable(input, option.id());
-        return new GroupChoiceState(selected(group, option, input), unusualBiome);
+        boolean disabled = group.axis() == Axis.BIOME && !options.isBiomePartitionReachable(input, option.id());
+        return new GroupChoiceState(selected(group, option, input), disabled);
     }
 
     /** 选项的暗底提示依次展示标题、分区成员与当前场景的自然生成提示。 */
@@ -275,7 +275,7 @@ public final class ScenarioControlsView {
         var title = ScenarioLabel.groupOptionLabel(options, group, option).copy().withStyle(TooltipBuilder.TITLE);
         lines.addAll(ClientTooltipBridge.splitLines(title, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
         lines.addAll(groupTooltipDetails(options, group, option));
-        if (state.unusualBiome()) {
+        if (state.disabled()) {
             var hint = ScenarioSession.text("groups.unusual_dimension_biome_hint").copy().withStyle(TooltipBuilder.HINT);
             lines.addAll(ClientTooltipBridge.splitLines(hint, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
         }
@@ -524,9 +524,18 @@ public final class ScenarioControlsView {
     /** 暗底提示保留自然生成地的完整维度与群系名称。 */
     public static List<Component> environmentTooltip(SimulationOptions options, Environment environment) {
         Component place = environment == Environment.NATURAL ? ScenarioLabel.naturalLocationLabel(options, false) : null;
-        if (place == null) return List.of(environmentLabel(environment).withStyle(TooltipBuilder.TITLE));
-        return ClientTooltipBridge.splitLines(place.copy().withStyle(TooltipBuilder.BODY),
-                TooltipBuilder.DEFAULT_MAX_LINE_WIDTH);
+        List<Component> lines = new ArrayList<>();
+        if (place == null) {
+            lines.add(environmentLabel(environment).withStyle(TooltipBuilder.TITLE));
+        } else {
+            lines.addAll(ClientTooltipBridge.splitLines(place.copy().withStyle(TooltipBuilder.BODY),
+                    TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        }
+        if (environment == Environment.NATURAL) {
+            var hint = ScenarioSession.text("environment.natural_hint").copy().withStyle(TooltipBuilder.HINT);
+            lines.addAll(ClientTooltipBridge.splitLines(hint, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        }
+        return List.copyOf(lines);
     }
 
     /** 按来源分组返回完整行模型（含模组开关行与组内稳定排序的条件行），供场景详情页使用。 */

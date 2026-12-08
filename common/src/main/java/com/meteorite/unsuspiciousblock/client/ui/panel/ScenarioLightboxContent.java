@@ -550,7 +550,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioLabel.groupTitle(group));
             for (var option : ScenarioControlsView.groupChoices(group)) {
                 var state = ScenarioControlsView.groupChoiceState(options, group, option, input);
-                UiAction action = state.selected() ? null : () -> session.selectGroup(tableId, group.id(), option.id());
+                UiAction action = state.selected() || state.disabled()
+                        ? null : () -> session.selectGroup(tableId, group.id(), option.id());
                 curY = addSidebarRow(font, "sb_group_" + option.id(), innerX, curY, innerW, state.icon(),
                         ScenarioLabel.groupOptionLabel(options, group, option), state.nameColor(JournalTextColors.COMPLETED),
                         UiRichTooltipSpec.of(ScenarioControlsView.groupTooltip(options, group, option, state)), action);

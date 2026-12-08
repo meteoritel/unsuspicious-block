@@ -197,7 +197,8 @@ final class ScenarioPageBuilder {
             for (var option : ScenarioControlsView.groupChoices(group)) {
                 var state = ScenarioControlsView.groupChoiceState(options, group, option, input);
                 int color = state.nameColor(JournalTextColors.COMPLETED);
-                UiAction action = state.selected() ? null : () -> selectGroup.accept(group.id(), option.id());
+                UiAction action = state.selected() || state.disabled()
+                        ? null : () -> selectGroup.accept(group.id(), option.id());
                 List<Component> tip = ScenarioControlsView.groupTooltip(options, group, option, state);
                 content.add(new UiNode.Row(6, UiNode.NO_PARENT, new UiNode.InlineIcon(state.icon(), tip, null, action),
                         ScenarioLabel.groupOptionLabel(options, group, option), color, List.of(), tip, null, action));

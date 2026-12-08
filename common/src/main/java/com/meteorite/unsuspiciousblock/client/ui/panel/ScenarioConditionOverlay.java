@@ -347,7 +347,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
                 var group = choice.group();
                 var option = choice.option();
                 var input = draft().input();
-                if (ScenarioControlsView.selected(group, option, input)) return;
+                if (choice.state().selected() || choice.state().disabled()) return;
                 options.selectGroup(input, group.id(), option.id()).ifPresentOrElse(this::applyEnvironmentEdit,
                         () -> error = ScenarioSession.text("scope.location_conflict_state"));
             }
