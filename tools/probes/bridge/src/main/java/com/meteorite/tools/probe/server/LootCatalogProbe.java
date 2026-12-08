@@ -97,6 +97,30 @@ public final class LootCatalogProbe {
                 ArchaeologyJournalServerCatalog.baselineCounts(), "compileFailures", failures, "tables", tables));
     }
 
+    /** 读取服务端本代签发的根调用和自然地点约束，无签发入口时保留空值。 */
+    public static String naturalPresets(ServerPlayer player, List<ResourceLocation> ids, boolean preview) {
+        var tables = new LinkedHashMap<String, Object>();
+        for (var id : ids) {
+            var entries = ArchaeologyJournalServerCatalog.invocations(player, id);
+            var ref = entries == null ? null : preview ? entries.previewRef() : entries.defaultRef();
+            var bound = ref == null ? null : ArchaeologyJournalServerCatalog.simulationContext(player, ref);
+            if (bound == null) {
+                tables.put(id.toString(), null);
+                continue;
+            }
+            var constraints = bound.constraints();
+            var world = constraints.worldConstraints();
+            var address = bound.ref().address();
+            tables.put(id.toString(), Map.of("entry", address.entryId().toString(),
+                    "kind", address.kind().name(), "root", address.rootTable().toString(),
+                    "naturalEnvironment", world.naturalEnvironment(),
+                    "naturalDimensions", world.naturalDimensions().stream().map(ResourceLocation::toString).toList(),
+                    "naturalBiomes", world.naturalBiomes().stream().map(ResourceLocation::toString).toList(),
+                    "environment", constraints.baselineInput().environment().name()));
+        }
+        return JSON.toJson(tables);
+    }
+
     private static Map<String, Object> uiItem(ItemDefinition item) {
         var paths = item.acquisitionPaths();
         var first = paths.isEmpty() ? null : paths.getFirst();

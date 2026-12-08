@@ -67,6 +67,8 @@ Archaion 用例可加 `--native-map tools/probes/loot_injection/archaion-map.jso
 
 `python tools/probes/run.py loot-injection hosts --lootr $lootrJar` 启动双端，在同一个世界核对钓鱼场景回包、真实抽取和 Lootr 开箱记账。
 
+`python tools/probes/run.py loot-injection relics-unified --background --artifact build/probes/artifact.json --neoforge 21.1.268 --language zh_cn --mod <relics/curios/octolib/architectury>` 在单次共享双端会话内串行覆盖真实开箱解锁、原生抽取对照、村庄制图师箱互斥群系单选与伪造输入拒收、跨维度硬约束置灰禁用、关闭模组与取消玩家触发退场、多原版结构箱自然生成地摘要、非常规群系 `/fillbiome` 同步自身回退，以及目录重建期间的 Spark 性能剖析。
+
 ## 性能
 
 额外指定 `--mod $sparkJar --spark-seconds 35`。探针在受控实体开始推进后发起目录重建，等待代次更新和工作队列收敛，保存 TPS、MSPT、实体与服务器 tick 和 spark 文件。spark 配置已启用后台启动采样时，`--spark-cold` 会在初始队列收敛后另存启动采样。用相同的安装、模组、世界、配置和采样时长做产物前后对照。使用本地 spark 产物解析调用栈和采样窗口。

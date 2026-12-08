@@ -79,6 +79,13 @@ Probe.lootUiCatalogSnapshot = function(tableIds) {
     return JSON.parse(String(this.lootCatalogBridge().uiCatalog(this.server(), ids)));
 };
 
+Probe.lootUiNaturalPresets = function(tableIds, preview) {
+    var ids = new (this.type('java.util.ArrayList'))(), self = this;
+    tableIds.forEach(function(id) { ids.add(self.id(id)); });
+    // @java static LootCatalogProbe#naturalPresets(ServerPlayer,List,boolean) -> String
+    return JSON.parse(String(this.lootCatalogBridge().naturalPresets(this.player(), ids, preview)));
+};
+
 Probe.lootUiGiveJournal = function() {
     var player = this.player();
     player.getInventory().setItem(1, this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.get(this.id('unsuspiciousblock:archaeology_journal')).getDefaultInstance());

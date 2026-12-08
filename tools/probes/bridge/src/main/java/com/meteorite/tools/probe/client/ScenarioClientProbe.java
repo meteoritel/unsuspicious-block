@@ -15,9 +15,12 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
+import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestScenarioSimulationPayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.neoforge.client.ClientHooks;
+import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -47,7 +50,7 @@ public final class ScenarioClientProbe {
             click(screen, document, index(rows(document), ScenarioControlsView.environmentLabel(environment).getString(), 0));
         }
         int groupRow = 0;
-        for (var group : ScenarioControlsView.groups(options)) {
+        for (var group : ScenarioControlsView.activeGroups(options, session.selection(id).input())) {
             var visible = rows(document);
             var title = ScenarioLabel.groupTitle(group).getString();
             groupRow = index(visible, title, groupRow) + 1;
@@ -56,7 +59,7 @@ public final class ScenarioClientProbe {
                 var choice = choices.get(i);
                 if (!wanted.contains(choice.id()) || ScenarioControlsView.selected(group, choice, session.selection(id).input())) continue;
                 int target = groupRow + i;
-                if (!visible.get(target).text().getString().equals(ScenarioLabel.groupOptionLabel(group, choice).getString())) {
+                if (!visible.get(target).text().getString().equals(ScenarioLabel.groupOptionLabel(options, group, choice).getString())) {
                     throw new IllegalStateException("Unexpected group option row: " + title);
                 }
                 click(screen, document, target);
@@ -103,11 +106,7 @@ public final class ScenarioClientProbe {
     }
 
     private static void click(ArchaeologyJournalScreen screen, UiDocumentView document, int index) {
-        var row = rows(document).get(index);
-        if (row.visibleRect().height() < row.rect().height()) {
-            document.setOffset(document.offset() + row.rect().y() - document.bounds().y());
-            row = rows(document).get(index);
-        }
+        var row = reveal(document, index);
         var clip = screen.viewport().project(row.visibleRect());
         if (clip.width() <= 0 || clip.height() <= 0) throw new IllegalStateException("Scenario row is outside the viewport");
         double x = clip.x() + clip.width() / 2.0;
@@ -124,7 +123,51 @@ public final class ScenarioClientProbe {
             }
         }
         if (!released) throw new IllegalStateException("Scenario row did not receive click: " + row.text().getString());
-        screen.inspectPointerHit(x, y);
+    }
+
+    private static UiLayoutNode reveal(UiDocumentView document, int index) {
+        var row = rows(document).get(index);
+        if (row.visibleRect().height() < row.rect().height()) {
+            document.setOffset(document.offset() + row.rect().y() - document.bounds().y());
+            row = rows(document).get(index);
+        }
+        return row;
+    }
+
+    /** 滚动活动条件文档并读取唯一行的指针坐标与呈现文本。 */
+    public static String revealRow(Minecraft client, String text, @Nullable String mod) {
+        var screen = (ArchaeologyJournalScreen) client.screen;
+        var document = document(screen.layoutNodes(), ScenarioSession.text("conditions.heading").getString());
+        if (document == null) throw new IllegalStateException("Scenario conditions document is closed");
+        var rows = rows(document);
+        if (mod != null) {
+            int heading = index(rows, ScenarioSession.text("scope.heading").getString(), 0);
+            int owner = heading + 1;
+            while (owner < rows.size() && !matchesRow(rows.get(owner), mod)) owner++;
+            if (owner == rows.size()) throw new IllegalStateException("Missing scenario mod: " + mod);
+            for (int i = owner + 1; i < rows.size(); i++) {
+                if (matchesRow(rows.get(i), text)) return rowPoint(screen, reveal(document, i));
+            }
+            throw new IllegalStateException("Missing scenario mod condition: " + text);
+        }
+        var matches = new ArrayList<Integer>();
+        for (int i = 0; i < rows.size(); i++) {
+            if (matchesRow(rows.get(i), text)) matches.add(i);
+        }
+        if (matches.size() != 1) throw new IllegalStateException("Scenario row count for " + text + ": " + matches.size());
+        return rowPoint(screen, reveal(document, matches.getFirst()));
+    }
+
+    private static boolean matchesRow(UiLayoutNode row, String text) {
+        var name = row.text().getString();
+        return name.equals(text) || name.startsWith(text + " · ");
+    }
+
+    private static String rowPoint(ArchaeologyJournalScreen screen, UiLayoutNode row) {
+        var clip = screen.viewport().project(row.visibleRect());
+        if (clip.width() <= 0 || clip.height() <= 0) throw new IllegalStateException("Scenario row is outside the viewport");
+        return JournalSnapshot.json(Map.of("x", clip.x() + Math.min(9, clip.width() / 2.0),
+                "y", clip.y() + clip.height() / 2.0, "enabled", row.enabled(), "text", row.text().getString()));
     }
 
     /** 返回已完成场景的卡片证据与实际网格渲染文案。 */
@@ -207,6 +250,16 @@ public final class ScenarioClientProbe {
         return values;
     }
 
+    /** 向当前独立探针服务器提交已签发选项的受控非法组合，保留原始条件数组。 */
+    public static void submitConditions(ResourceLocation id, String ticket, List<String> conditions) {
+        var session = JournalClientConnection.scenario();
+        var input = CatalogClientProbe.resolvedInput(session, id);
+        var params = input.params();
+        var selection = new ScenarioSelection(session.visibleInvocation(), conditions, input.disabledMods(),
+                params.luck(), params.toolId(), params.toolEnchantments(), input.environment());
+        PacketDistributor.sendToServer(new RequestScenarioSimulationPayload(Long.parseLong(ticket), selection));
+    }
+
     /** 返回作用域控件、场景结果和说明，场景尚未到达时返回 JSON null。 */
     public static String snapshot(ResourceLocation id) {
         var session = JournalClientConnection.scenario();
@@ -240,6 +293,8 @@ public final class ScenarioClientProbe {
         values.put("disabledMods", choice.disabledMods());
         values.put("controllableMods", mods);
         values.put("conditions", choice.conditions());
+        values.put("input", snapshot.inputKey());
+        values.put("assistPending", snapshot.assistPending());
         values.put("conditionLabels", conditions);
         values.put("notes", snapshot.notes().stream().map(note -> note.getString()).toList());
         values.put("measurementStatus", measurement == null ? null : measurement.evaluationStatus().toString());
@@ -247,6 +302,36 @@ public final class ScenarioClientProbe {
         values.put("items", items);
         values.put("notices", notices);
         values.put("causes", causes);
+        var ref = session.visibleInvocation();
+        if (ref != null) {
+            var address = ref.address();
+            values.put("address", Map.of("kind", address.kind().name(), "mode", address.mode().name(),
+                    "root", address.rootTable().toString(), "table", address.tableId().toString(),
+                    "entry", address.entryId().toString(), "path", path(address)));
+        }
+        if (descriptor != null && descriptor.options() != null) {
+            var options = descriptor.options();
+            var world = options.worldConstraints();
+            var summary = ScenarioLabel.naturalLocationLabel(options, true);
+            values.put("naturalEnvironment", options.naturalEnvironment());
+            values.put("naturalDimensions", world.naturalDimensions().stream().map(ResourceLocation::toString).toList());
+            values.put("naturalBiomes", world.naturalBiomes().stream().map(ResourceLocation::toString).toList());
+            values.put("naturalLocation", summary == null ? null : summary.getString());
+            var input = CatalogClientProbe.resolvedInput(session, id);
+            if (input != null) {
+                values.put("canonicalConditions", input.enabledConditions());
+                values.put("activeGroups", ScenarioControlsView.activeGroups(options, input).stream().map(group -> Map.of(
+                        "axis", group.axis().name(), "id", group.id(), "title", ScenarioLabel.groupTitle(group).getString(),
+                        "owners", group.owners(), "requiresPlayer", group.requiresPlayer(),
+                        "options", ScenarioControlsView.groupChoices(group).stream().map(option -> {
+                            var state = ScenarioControlsView.groupChoiceState(options, group, option, input);
+                            return Map.of("id", option.id(), "label", ScenarioLabel.groupOptionLabel(options, group, option).getString(),
+                                    "representative", option.representative().toString(), "members",
+                                    world.partitionMembers(option.id()).stream().map(ResourceLocation::toString).sorted().toList(),
+                                    "selected", state.selected(), "disabled", state.disabled());
+                        }).toList())).toList());
+            }
+        }
         return JournalSnapshot.json(values);
     }
 }

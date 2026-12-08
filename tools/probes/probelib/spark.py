@@ -5,6 +5,7 @@ import re
 import subprocess
 
 from .autojs import ProbeError
+from .runtime import write_json
 from .verdicts import wait_for
 
 
@@ -68,3 +69,13 @@ def summarize(runtime, profile: Path, output: Path, thread='Server thread'):
     if f'{thread} samples=' not in output.read_text(encoding='utf-8'):
         raise ProbeError(f'Spark 样本缺少目标线程 {thread}: {output}')
     return output
+
+
+def save_profile_evidence(runtime, before):
+    profile = stop_profile(runtime, before)
+    metrics = read_tps(runtime)
+    summary = runtime.directory / 'spark-summary.txt'
+    evidence = {'profile': str(profile), 'summary': str(summary), 'tpsMspt': metrics}
+    write_json(runtime.directory / 'spark-metrics.json', evidence)
+    summarize(runtime, profile, summary)
+    return evidence

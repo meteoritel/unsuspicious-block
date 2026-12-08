@@ -36,6 +36,8 @@ class LaunchNeeds:
     loot_debug: bool = False
     loot_fixture: bool = False
     wiki_desert: bool = False
+    normal_world: bool = False
+    tracked_tables: tuple[str, ...] = ()
 
     @property
     def script_sides(self):
@@ -44,7 +46,8 @@ class LaunchNeeds:
     def describe(self):
         return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
                     recipeCards=self.recipe_cards, ownWorld=self.own_world, language=self.language,
-                    lootDebug=self.loot_debug, lootFixture=self.loot_fixture, wikiDesert=self.wiki_desert)
+                    lootDebug=self.loot_debug, lootFixture=self.loot_fixture, wikiDesert=self.wiki_desert,
+                    normalWorld=self.normal_world, trackedTables=self.tracked_tables)
 
 
 def write_json(path: Path, value):
@@ -274,9 +277,10 @@ class Runtime:
             ])
             generator = f'generator-settings={json.dumps(desert, separators=(",", ":"))}\n'
         (server / 'eula.txt').write_text('eula=true\n', encoding='utf-8')
+        level_type = 'normal' if self.needs.normal_world else 'flat'
         (server / 'server.properties').write_text(
             f'server-ip=127.0.0.1\nserver-port={self.config["gamePort"]}\nonline-mode=false\n'
-            f'level-type=minecraft:flat\nlevel-seed=1\nspawn-protection=0\nview-distance={view_distance}\n'
+            f'level-type=minecraft:{level_type}\nlevel-seed=1\nspawn-protection=0\nview-distance={view_distance}\n'
             'simulation-distance=3\n'
             'max-players=1\nallow-flight=true\ngamemode=survival\ndifficulty=peaceful\n'
             f'function-permission-level=2\n{generator}', encoding='utf-8')
@@ -297,6 +301,12 @@ class Runtime:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(resources / relative, target)
                 self.manifest['fixtures'][relative] = digest(target)
+        if self.needs.tracked_tables:
+            tracking = server / 'world/serverconfig/unsuspiciousblock-loot-tracking.json'
+            settings = json.loads(tracking.read_text(encoding='utf-8')) if tracking.exists() else {'schema_version': 1}
+            rules = settings.get('additional_tracking_rules', [])
+            settings['additional_tracking_rules'] = list(dict.fromkeys([*rules, *self.needs.tracked_tables]))
+            write_json(tracking, settings)
         if 'client' in self.needs.sides:
             presentation = 'renderClouds:"false"\nshowAutosaveIndicator:false\nbobView:false\nattackIndicator:0\n'
             (self.directory / 'client/options.txt').write_text(
@@ -400,6 +410,26 @@ class Runtime:
         sources.extend((scripts / name).read_text(encoding='utf-8') for name in names)
         self.controls[side].install('\n'.join(sources))
 
+    def require_live_processes(self):
+        for side, process in self.processes.items():
+            reports = list((self.directory / side / 'crash-reports').glob('crash-*.txt'))
+            if reports or process.poll() is not None:
+                log = self.outputs[side].name
+                raise ProbeError(f'{side} 游戏异常中止：退出码 {process.returncode}，日志 {log}，崩溃报告 {reports}')
+
+    def capture_shutdown_stack(self, entry):
+        path = self.directory / 'server-shutdown-jstack.txt'
+        entry['shutdownJstack'] = str(path)
+        try:
+            java = Path(shutil.which(entry['argv'][0])).resolve()
+            jstack = java.with_name('jstack' + java.suffix)
+            with path.open('wb') as output:
+                result = subprocess.run([str(jstack), '-l', str(entry['pid'])],
+                                        stdout=output, stderr=subprocess.STDOUT, timeout=12)
+            entry['shutdownJstackExitCode'] = result.returncode
+        except (OSError, subprocess.TimeoutExpired) as error:
+            entry['shutdownJstackError'] = str(error)
+
     def stop(self, side: str):
         process = self.processes.get(side)
         if process is None:
@@ -419,10 +449,17 @@ class Runtime:
                         self.controls[side].evaluate('(Probe.type("net.minecraft.client.Minecraft").getInstance().stop(), true)')
                     except ProbeError:
                         pass  # stop 可先关闭 MCP；退出状态由自有进程确认。
-                try:
-                    process.wait(timeout=40)
-                except subprocess.TimeoutExpired:
-                    forced = True
+                deadline = time.monotonic() + 40
+                if side == 'server':
+                    try:
+                        process.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        self.capture_shutdown_stack(entry)
+                if process.poll() is None:
+                    try:
+                        process.wait(timeout=max(0, deadline - time.monotonic()))
+                    except subprocess.TimeoutExpired:
+                        forced = True
         finally:
             try:
                 entry['terminatedProcessTree'] = close_process(process)
@@ -435,7 +472,8 @@ class Runtime:
                 entry['exitCode'] = process.returncode
                 write_json(self.directory / 'manifest.json', self.manifest)
         if forced:
-            raise ProbeError(f'{side} 未正常退出，已终止自有 PID {process.pid}')
+            stack = f'，线程栈 {entry["shutdownJstack"]}' if 'shutdownJstack' in entry else ''
+            raise ProbeError(f'{side} 未正常退出，已终止自有 PID {process.pid}{stack}')
         if process.returncode:
             raise ProbeError(f'{side} 退出码 {process.returncode}')
 

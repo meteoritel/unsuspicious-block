@@ -1,11 +1,14 @@
 """从 debug 战利品表采集实际掉落、服务端目录、客户端界面与进度。"""
 import json
+from collections import Counter
+from itertools import batched
 from random import Random
 import re
 
 from .autojs import ProbeError
 from .cases import catalog_generation
 from .scenes import ARENA_POSITION, build_scene, move_player, require_blocks, stage_loot_ui_arena
+from .spark import save_profile_evidence, start_profile
 from .verdicts import wait_for
 
 
@@ -15,8 +18,17 @@ UI_GLM_SAMPLED = 'usb_probe:archaeology/debug/ui_glm_sampled'
 UI_GLM_WORLD = 'usb_probe:archaeology/debug/ui_glm_world'
 UI_TOOL_MATRIX = 'usb_probe:archaeology/debug/ui_tool_matrix'
 CYCLE_A = 'usb_probe:archaeology/debug/matrix_cycle_a'
+NATURAL_PARENT = 'usb_probe:archaeology/natural_parent'
+DESERT_PYRAMID = 'minecraft:chests/desert_pyramid'
+IGLOO_CHEST = 'minecraft:chests/igloo_chest'
+NATURAL_CHESTS = {
+    3: DESERT_PYRAMID, 4: NATURAL_PARENT, 5: 'minecraft:chests/nether_bridge',
+    7: 'minecraft:chests/end_city_treasure', 8: 'minecraft:chests/simple_dungeon',
+    9: 'minecraft:chests/ruined_portal', 10: IGLOO_CHEST,
+}
 ALL_TABLES = (UI_MATRIX, UI_GLM_MATRIX, UI_GLM_SAMPLED, UI_GLM_WORLD, UI_TOOL_MATRIX)
 SAMPLE_COUNT = 512
+SAMPLE_BATCH = 32
 SAMPLE_SEED = 20261205
 SCENARIO_IN_FLIGHT = ('pending', 'querying', 'retrieving')
 
@@ -201,6 +213,80 @@ def _settle(case, table_id=UI_MATRIX):
                     lambda snap: snap and snap['status'] not in SCENARIO_IN_FLIGHT, timeout=45)
 
 
+def _natural_presets(case, table_ids, *, preview=False):
+    return case.server.evaluate(f'Probe.lootUiNaturalPresets({json.dumps(table_ids)},{json.dumps(preview)})')
+
+
+def _natural_warnings(path, offset=0):
+    with path.open('rb') as log:
+        log.seek(offset)
+        return [
+            line for line in log.read().decode('utf-8', errors='replace').splitlines()
+            if re.search(r'(?:\[|/)(?:WARN|ERROR)\]', line) and any(marker in line.casefold() for marker in
+                                       ('natural environment preset', 'conflicting declarations'))
+        ]
+
+
+def _sample_draws(case, table, options, seeds, batches):
+    for batch in batched(seeds, SAMPLE_BATCH):
+        batches.append(case.server.evaluate(
+            f'Probe.lootUiSampleBatch({json.dumps(table)},{json.dumps(options)},{json.dumps(batch)})'
+        ))
+    items = {}
+    names = Counter()
+    for batch in batches:
+        names.update(batch['byCustomName'])
+        for item, statistics in batch['byItem'].items():
+            total = items.setdefault(item, dict(draws=0, drops=0, count=0, quantities=Counter(), variants=Counter()))
+            for field in ('draws', 'drops', 'count'):
+                total[field] += statistics[field]
+            for field in ('quantities', 'variants'):
+                total[field].update(statistics[field])
+    return batches[0] | dict(draws=sum(batch['draws'] for batch in batches), byItem=items, byCustomName=names)
+
+
+def _invocation(case, table, *, kind, root):
+    def ready(snap):
+        return (snap and 'naturalEnvironment' in snap and snap['status'] not in SCENARIO_IN_FLIGHT
+                and snap['address']['kind'] == kind and snap['address']['root'] == root
+                and snap['address']['table'] == table)
+    return wait_for(lambda: _snapshot(case, table), ready, timeout=45)
+
+
+def _inspect_natural_contexts(case, observations):
+    case.action('client', 'Probe.closeScreen()')
+    require_blocks(case, *(((x, 100, 1), 'minecraft:chest') for x in NATURAL_CHESTS))
+    opened = observations['opened'] = {}
+    for x, table in NATURAL_CHESTS.items():
+        def open_table():
+            build_scene(case, 'clear UsbProbe')
+            stacks, taken = _open_and_take_chest(case, (x, 100, 1), (x + .5, 100, -1.5))
+            row = opened[table] = {'stacks': stacks, 'takenSlots': taken}
+            for side, control in (('server', case.server), ('client', case.client)):
+                row[side] = wait_for(lambda: control.evaluate(f'Probe.journal({json.dumps(table)})'),
+                                     lambda state: state['unlocked'], timeout=20)
+        _observe_section(case, f'natural-open-{table.rsplit("/", 1)[-1]}', open_table)
+    targets = [table for table in NATURAL_CHESTS.values() if table != NATURAL_PARENT]
+    observations['startupPresets'] = _natural_presets(case, targets)
+    observations['startupWarnings'] = _natural_warnings(case.runtime.console.log)
+    observations['preview'] = _natural_presets(case, [DESERT_PYRAMID], preview=True)[DESERT_PYRAMID]
+    move_player(case, ARENA_POSITION, (0, -25))
+    _open_journal_screen(case)
+    _select_table_via_ui(case, DESERT_PYRAMID)
+    case.click('journal/tab/scenario')
+    observations['entry'] = _invocation(case, DESERT_PYRAMID, kind='ENTRY', root=DESERT_PYRAMID)
+    case.screenshot('16-natural-entry')
+
+    _select_table_via_ui(case, NATURAL_PARENT)
+    child = _hover_key_across_pages(case, f'table:{DESERT_PYRAMID}')
+    if child is None:
+        raise AssertionError('父表考古网格缺少沙漠神殿子表')
+    case.click(child[0]['key'])
+    case.click('journal/tab/scenario')
+    observations['nested'] = _invocation(case, DESERT_PYRAMID, kind='ENTRY', root=NATURAL_PARENT)
+    case.screenshot('15-natural-nested')
+
+
 def _capture_item(case, item, filename, observations):
     match = _hover_key_across_pages(case, item)
     if match is None:
@@ -229,9 +315,11 @@ def _detail(case, item, filename, observations):
 
 
 def _observe_section(case, name, action):
+    case.runtime.require_live_processes()
     try:
         action()
     except (ProbeError, AssertionError, StopIteration) as error:
+        case.runtime.require_live_processes()
         case.record.setdefault('sectionErrors', {})[name] = str(error)
         if case.client.evaluate('Probe.ready()')['screen'] is not None:
             case.screenshot(f'{name}-interrupted')
@@ -286,7 +374,8 @@ def _inspect_scenario(case, observations):
     case.screenshot('08-scenario-parameters')
     layout = case.stable_layout()
     luck_name = _label(case, 'params.luck')
-    apply_label = _label(case, 'params.apply_calculate')
+    apply_labels = {_label(case, 'params.apply_calculate'), _label(case, 'params.apply')}
+    apply_label = _active_control(layout, apply_labels)['name']
     inputs = [n for n in layout['nodes'] if n['kind'] == 'TEXT_INPUT' and n['visible']]
     luck_in_layout = any(node['name'] == luck_name for node in inputs)
     observations['luckNodeInLayout'] = luck_in_layout
@@ -298,7 +387,7 @@ def _inspect_scenario(case, observations):
         observations['luckInputValue'] = case.action(
             'client', f'Probe.lootUiEditNumber({json.dumps(luck_name)}, "2", {json.dumps(apply_label)})'
         )
-    case.click({'name': apply_label})
+    case.click({'name': _active_control(case.stable_layout(), apply_labels)['name']})
     observations['scenarioLuck2'] = wait_for(
         lambda: _snapshot(case),
         lambda snap: snap and snap['luck'] == 2 and snap['status'] not in SCENARIO_IN_FLIGHT,
@@ -310,33 +399,28 @@ def _inspect_scenario(case, observations):
     case.action('client', 'Probe.key(256,0)')
 
 
+def _active_control(layout, names):
+    return next(node for node in layout['nodes'] if node['visible'] and node['enabled']
+                and node['kind'] == 'CONTROL' and node['name'] in names)
+
+
 def _inspect_glm(case, observations):
     case.action('client', 'Probe.closeScreen()')
     _open_journal_screen(case)
     _select_table_via_ui(case, UI_GLM_MATRIX)
-    case.click('invocation:select')
-    case.click('invocation:entry:1')
     full = observations['glmBefore'] = _settle(case, UI_GLM_MATRIX)
     case.screenshot('11-glm-before')
-    layout = case.stable_layout()
-    mod_btn_names = {
-        _label(case, 'modifiers.baseline_button'),
-        _label(case, 'modifiers.conditional_baseline_button'),
-        _label(case, 'modifiers.affected_button'),
-    }
-    mod_btn = next(
-        n for n in layout['nodes']
-        if n['visible'] and n['enabled'] and n['kind'] == 'CONTROL' and n['name'] in mod_btn_names
-    )
-    case.click({'kind': 'CONTROL', 'name': mod_btn['name']})
-    case.stable_layout()
-    for mod_name in full['controllableMods'].values():
-        case.click({'kind': 'CONTROL', 'name': mod_name})
-    case.click({'name': _label(case, 'params.apply_calculate')})
+    case.click({'kind': 'CONTROL', 'name': _label(case, 'default_setup')})
+    observations['glmToggles'] = [
+        case.click({'kind': 'CONTROL', 'name': mod_name}) for mod_name in full['controllableMods'].values()
+    ]
+    apply_labels = {_label(case, 'params.apply_calculate'), _label(case, 'params.apply')}
+    apply = _active_control(case.stable_layout(), apply_labels)
+    case.click({'kind': 'CONTROL', 'name': apply['name']})
     observations['glmAfter'] = wait_for(
         lambda: _snapshot(case, UI_GLM_MATRIX),
-        lambda snap: snap and len(snap['disabledMods']) == len(full['controllableMods'])
-        and snap['status'] not in SCENARIO_IN_FLIGHT,
+        lambda snap: snap and set(snap['disabledMods']) == set(full['controllableMods'])
+        and snap['status'] == 'cached',
         timeout=45,
     )
     case.click('journal/tab/archaeology')
@@ -355,10 +439,11 @@ def loot_parsing_ui(case):
     rng = Random(SAMPLE_SEED)
     seeds = [rng.randrange(1, 2**48) for _ in range(SAMPLE_COUNT)]
     native = observations['nativeDraws'] = {}
+    all_batches = observations['nativeDrawBatches'] = {}
+
     def draw(label, table, options):
-        native[label] = case.server.evaluate(
-            f'Probe.lootUiSampleBatch({json.dumps(table)},{json.dumps(options)},{json.dumps(seeds)})'
-        )
+        batches = all_batches[label] = []
+        native[label] = _sample_draws(case, table, options, seeds, batches)
 
     for luck in (0, 2):
         draw(f'plainsLuck{luck}', UI_MATRIX, {'luck': luck})
@@ -416,6 +501,9 @@ def loot_parsing_ui(case):
     _observe_section(case, 'scenario', lambda: _inspect_scenario(case, observations))
     _observe_section(case, 'glm', lambda: _inspect_glm(case, observations))
 
+    nature = observations['naturalContexts'] = {}
+    _observe_section(case, 'natural-contexts', lambda: _inspect_natural_contexts(case, nature))
+
     def inspect_reload():
         case.action('client', 'Probe.closeScreen()')
         root = case.runtime.directory / 'server/world/datapacks/usb_probe/data'
@@ -430,7 +518,15 @@ def loot_parsing_ui(case):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps({'schema_version': 1, 'item': item, 'components': components}), encoding='utf-8')
         observations['reloadDeclarations'] = declarations
+        target = root / 'unsuspiciousblock/unsuspiciousblock/loot_table_context_priors/igloo.json'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        override = {'schema_version': 1, 'tables': {'ids': [IGLOO_CHEST]}, 'default_context': None}
+        target.write_text(json.dumps(override), encoding='utf-8')
+        nature['override'] = {'path': str(target), 'resource': override}
+        nature['iglooBeforeReload'] = _natural_presets(case, [IGLOO_CHEST])[IGLOO_CHEST]
         generation = _catalog(case, (UI_MATRIX,))['generation']
+        spark = start_profile(case.runtime)
+        log_offset = case.runtime.console.log.stat().st_size
         case.action('server', 'Probe.command("reload")')
         wait_for(lambda: catalog_generation(case.server), lambda value: value > generation, timeout=90)
         for side in ('server', 'client'):
@@ -440,7 +536,11 @@ def loot_parsing_ui(case):
         observations['reloadedCatalog'] = wait_for(
             lambda: _catalog(case, (UI_MATRIX,)), lambda snap: not snap['busy'], timeout=90,
         )
+        nature['iglooAfterReload'] = _natural_presets(case, [IGLOO_CHEST])[IGLOO_CHEST]
+        nature['reloadWarnings'] = _natural_warnings(case.runtime.console.log, log_offset)
         observations['reloadedJournal'] = case.server.evaluate(f'Probe.journal({json.dumps(UI_MATRIX)})')
+        observations['spark'] = save_profile_evidence(case.runtime, spark)
+        move_player(case, ARENA_POSITION, (0, -25))
         _open_journal_screen(case)
         _select_table_via_ui(case, UI_MATRIX)
         issues = []
@@ -450,3 +550,12 @@ def loot_parsing_ui(case):
         _capture_item(case, 'minecraft:potion', '14-reloaded-potion', observations)
 
     _observe_section(case, 'reload', inspect_reload)
+    if errors := case.record.get('sectionErrors'):
+        raise AssertionError(f'有未采集完整的区段：{errors}')
+    case.equal('已声明的原版自然预设可用', all(preset and preset['naturalEnvironment']
+             for table, preset in nature['startupPresets'].items() if not table.endswith('/ruined_portal')), True)
+    case.equal('自然预设告警', nature['startupWarnings'] + nature['reloadWarnings'], [])
+    case.equal('自然预设仅绑定自身入口',
+               [nature[key]['naturalEnvironment'] for key in ('entry', 'preview', 'nested')], [True, False, False])
+    case.equal('显式 null 取消自然预设',
+               [nature[key]['naturalEnvironment'] for key in ('iglooBeforeReload', 'iglooAfterReload')], [True, False])

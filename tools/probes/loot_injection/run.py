@@ -449,6 +449,9 @@ def parse(argv):
 
 
 def main(argv):
+    if argv[:1] == ['relics-unified']:
+        from loot_injection import relics_unified
+        return relics_unified.main(argv[1:])
     if argv[:1] == ['observation']:
         from loot_injection import observation
         return observation.main(argv[1:])

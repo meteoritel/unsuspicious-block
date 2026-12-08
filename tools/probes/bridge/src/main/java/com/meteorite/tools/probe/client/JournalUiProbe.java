@@ -89,6 +89,7 @@ public final class JournalUiProbe {
         result.put("maxRowWidth", layout.rows().stream().mapToInt(RowSnapshot::width).max().orElse(0));
         result.put("totalHeight", layout.contentHeight());
         result.put("maxContentHeight", layout.maxContentHeight());
+        result.put("textLines", spec.lines().stream().map(line -> line.getString()).toList());
         result.put("renderedRows", layout.rows().stream().map(JournalUiProbe::row).toList());
         return JournalSnapshot.json(result);
     }

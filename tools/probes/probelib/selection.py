@@ -29,6 +29,8 @@ CATALOG_FIXTURES = (
 LOOT_UI_FIXTURES = (
     *ARENA_FIXTURES,
     'data/usb_probe/function/arena/loot_ui_matrix.mcfunction',
+    'data/usb_probe/loot_table/archaeology/natural_parent.json',
+    'data/usb_probe/unsuspiciousblock/loot_invocation_entries/natural_parent.json',
     'data/usb_probe/tags/item/debug_matrix_gems.json',
     'data/usb_probe/loot_table/debug/matrix_child.json',
     'data/usb_probe/loot_table/debug/glm_bonus.json',
@@ -160,7 +162,7 @@ CASES = {
     'loot-parsing-ui': ProbeSpec(
         loot_ui_cases.loot_parsing_ui, 'gui', '采集复合 Debug 表的原生掉落、笔记与重载前后状态', (),
         LaunchNeeds(WITH_CLIENT, LOOT_UI_FIXTURES, language='zh_cn', loot_debug=True, loot_fixture=True,
-                    own_world=True),
+                    own_world=True, normal_world=True, tracked_tables=tuple(loot_ui_cases.NATURAL_CHESTS.values())),
         evidence=('observations',)),
 }
 
