@@ -79,43 +79,22 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
             if (work.remaining-- <= 0) return;
             if (input.disabledMods().contains(rule.id().getNamespace())) continue;
             recordGroup.accept(rule.conditions());
-            if (rule.domain() != null) {
-                for (var indexed : rules.matchingBranches(rule, table)) {
-                    if (work.remaining-- <= 0) return;
-                    var branch = indexed.branch();
-                    if (host != null && branch.requirements().stream().anyMatch(value -> host.test(value).chance() == 0)) continue;
-                    var conditions = combine(rule.conditions(), branch.conditions());
-                    recordGroup.accept(conditions);
-                    switch (branch.effect()) {
-                        case RuleEffect.InvokeTable call -> pending.add(TableCall.draw(call.table(), call.kind(), call.freshContext(), table));
-                        case RuleEffect.WeightedSelect selection -> selection.choices().forEach(choice ->
-                                recordGroup.accept(combine(conditions, choice.conditions())));
-                        case RuleEffect.NoOp ignored -> {}
-                        case RuleEffect.AppendItems ignored -> {}
-                        case RuleEffect.ReplaceAll ignored -> {}
-                        case RuleEffect.RemoveItem ignored -> {}
-                        case RuleEffect.OpaqueEffect ignored -> {}
-                    }
+            for (var indexed : rules.matchingBranches(rule, table)) {
+                if (work.remaining-- <= 0) return;
+                var branch = indexed.branch();
+                if (host != null && branch.requirements().stream().anyMatch(value -> host.test(value).chance() == 0)) continue;
+                var conditions = combine(rule.conditions(), branch.conditions());
+                recordGroup.accept(conditions);
+                switch (branch.effect()) {
+                    case RuleEffect.InvokeTable call -> pending.add(TableCall.draw(call.table(), call.kind(), call.freshContext(), table));
+                    case RuleEffect.WeightedSelect selection -> selection.choices().forEach(choice ->
+                            recordGroup.accept(combine(conditions, choice.conditions())));
+                    case RuleEffect.NoOp ignored -> {}
+                    case RuleEffect.AppendItems ignored -> {}
+                    case RuleEffect.ReplaceAll ignored -> {}
+                    case RuleEffect.RemoveItem ignored -> {}
+                    case RuleEffect.OpaqueEffect ignored -> {}
                 }
-                continue;
-            }
-            for (var terminal : rule.partition().terminals()) {
-                if (terminal.unchanged() && !terminal.incomplete()
-                        && terminal.tables().stream().allMatch(test -> test.passes(table))
-                        && (host == null || terminal.parameters().stream().allMatch(test -> host.test(test).chance() > 0))) {
-                    recordGroup.accept(combine(rule.conditions(), terminal.conditions()));
-                }
-            }
-            for (var path : rules.matchingPaths(rule, table)) {
-                if (host != null && path.parameters().stream().anyMatch(test -> host.test(test).chance() == 0)) continue;
-                var combined = combine(rule.conditions(), path.conditions());
-                recordGroup.accept(combined);
-                for (var draw : path.weightedDraws()) {
-                    for (var choice : draw.choices()) {
-                        if (!choice.conditions().isEmpty()) recordGroup.accept(combine(combined, choice.conditions()));
-                    }
-                }
-                path.draws().forEach(draw -> pending.add(TableCall.draw(draw.table(), draw.kind(), draw.freshContext(), table)));
             }
         }
     }

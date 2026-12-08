@@ -5,7 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Ro
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -13,7 +13,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -78,9 +77,8 @@ final class LootProgramSampler {
                 continue;
             }
             if (!modifier.disjoint()) throw new Unavailable("overlapping_modifier_paths");
-            double draw = modifier.provenance() != null && modifier.unchangedMass() > 0
-                    ? random.nextDouble() - modifier.unchangedMass() : -1;
-            if (modifier.provenance() != null && modifier.unchangedMass() > 0 && draw < 0) continue;
+            double draw = modifier.noOpMass() > 0 ? random.nextDouble() - modifier.noOpMass() : -1;
+            if (modifier.noOpMass() > 0 && draw < 0) continue;
             for (var path : modifier.paths()) {
                 charge();
                 if (!selected(path, items)) continue;
@@ -120,7 +118,7 @@ final class LootProgramSampler {
         }
         Route<LootCallSite> route = incoming.open() && incoming.inlineSource() == null
                 ? Route.begin(path.inlineSource()) : incoming;
-        if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
+        if (path.operation() == Operation.REPLACE_IF_NONEMPTY) {
             List<Drop> added = new ArrayList<>();
             var child = path.draws().getFirst();
             call(child, drop -> append(added, drop, child.split() && !child.full()), route, invocation);
@@ -134,14 +132,6 @@ final class LootProgramSampler {
         for (ItemStack item : path.items()) {
             if (path.itemChance() == 1 || random.nextDouble() < path.itemChance()) {
                 append(items, new Drop(item.copy(), route), false);
-            }
-        }
-        if (!path.indexedDraws().isEmpty()) {
-            var indices = new HashMap<Integer, Integer>();
-            for (var draw : path.indexedDraws()) {
-                charge();
-                int index = indices.computeIfAbsent(draw.randomIndex(), ignored -> random.nextInt(draw.choices().size()));
-                items.add(new Drop(draw.choices().get(index).copy(), route));
             }
         }
         for (var selection : path.weightedDraws()) {

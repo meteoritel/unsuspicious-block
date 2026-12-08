@@ -4,7 +4,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import net.minecraft.advancements.critereon.ItemPredicate;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.nbt.Tag;
@@ -23,6 +22,16 @@ import java.util.function.UnaryOperator;
 
 /** 已绑定场景的概率规则。抽取时只操作隔离的物品副本。 */
 record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
+    enum Operation {
+        APPEND, REPLACE, REPLACE_IF_NONEMPTY, REMOVE_ITEM, UNKNOWN_APPEND, UNKNOWN_REPLACE, UNKNOWN;
+
+        boolean opaque() {
+            return switch (this) {
+                case UNKNOWN_APPEND, UNKNOWN_REPLACE, UNKNOWN -> true;
+                default -> false;
+            };
+        }
+    }
     LootProgram(Table root, List<Modifier> modifiers) {
         this(root, modifiers, true);
     }
@@ -288,14 +297,11 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
     }
 
-    record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double unchangedMass,
-                    boolean sequential, @Nullable RuleProvenance provenance) {
-        Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double unchangedMass) {
-            this(id, paths, disjoint, outer, unchangedMass, false, null);
-        }
+    record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double noOpMass,
+                    boolean sequential, RuleProvenance provenance) {
 
         Modifier withPaths(List<Effect> retained) {
-            return new Modifier(id, retained, disjoint, outer, unchangedMass, sequential, provenance);
+            return new Modifier(id, retained, disjoint, outer, noOpMass, sequential, provenance);
         }
 
         Modifier step(Effect effect) {
@@ -303,7 +309,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
 
         String diagnostic() {
-            return provenance == null ? id.toString() : id + " [" + provenance.tier().name() + "]";
+            return id + " [" + provenance.tier().name() + "]";
         }
 
         boolean readsList() {
@@ -313,11 +319,9 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
     record Effect(Gate gate, Operation operation, List<ItemStack> items, List<Call> draws,
                   double itemChance, List<RuleBranch.InputTest> tests, @Nullable Item removedItem,
-                  @Nullable String inlineSource, List<Item> possibleItems, List<IndexedDraw> indexedDraws,
-                  List<WeightedDraw> weightedDraws, Set<UnknownReason> causes,
+                  @Nullable String inlineSource, List<Item> possibleItems, List<WeightedDraw> weightedDraws, Set<UnknownReason> causes,
                   @Nullable RuleEffect.OpaqueMutationKind opaqueMutation) {}
 
-    record IndexedDraw(int randomIndex, List<ItemStack> choices) {}
     record WeightedDraw(List<WeightedChoice> choices, double weight, boolean fixed, long rankCount) {}
     record WeightedChoice(double weight, List<ItemStack> items) {}
 }

@@ -11,7 +11,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldConditi
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.InvokeTable;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
@@ -114,76 +114,8 @@ final class LootProgramCompiler {
             if (input.disabledMods().contains(rule.id().getNamespace())) continue;
             Gate outer = all(rule.conditions());
             if (outer.chance() == 0) continue;
-            if (rule.domain() != null) {
-                var modifier = compileDomain(id, query, input, rule, outer, depth);
-                if (modifier != null) modifiers.add(modifier);
-                continue;
-            }
-            boolean independentOuter = outer.known() || outer.conditionRange();
-            var applicable = rules.matchingPaths(rule, query);
-            var selected = new ArrayList<LootModifierRule.Path>();
-            List<LootProgram.Effect> paths = new ArrayList<>(applicable.size());
-            for (int index = 0; index < applicable.size(); index++) {
-                var path = applicable.get(index);
-                var operation = path.operation();
-                boolean independent = operation == Operation.APPEND_INDEPENDENT_ITEMS;
-                Gate gate = all(path.conditions());
-                if (!independentOuter) gate = outer.and(gate);
-                for (var test : path.parameters()) gate = gate.and(host.test(test));
-                var causes = new LinkedHashSet<UnknownReason>();
-                boolean requiresEquipment = false;
-                for (var note : path.notes().conditions()) {
-                    if (!(note.semantics() instanceof Controlled)) continue;
-                    boolean equipment = EquipmentRequirement.from(note) != null;
-                    requiresEquipment |= equipment;
-                    Boolean outcome = note.source() == null ? null : environment.outcome(note.source());
-                    if (outcome == null) outcome = profile.conditionOutcome(note.identity());
-                    if (Boolean.FALSE.equals(outcome)) {
-                        gate = Gate.NEVER;
-                        break;
-                    }
-                    if (outcome == null) {
-                        var reason = equipment ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT;
-                        causes.add(reason);
-                        gate = gate.and(new Gate(1, reason));
-                    }
-                }
-                if (!independent) {
-                    var trigger = switch (path.trigger()) {
-                        case INDEPENDENT -> Gate.probability(path.chance());
-                        case UPPER_BOUND -> new Gate(path.chance(), UnknownReason.BOUNDED_TRIGGER);
-                        case WORLD_FACT -> new Gate(path.chance(),
-                                requiresEquipment ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT);
-                    };
-                    if (trigger.reason() != null) {
-                        causes.add(trigger.reason());
-                        if (requiresEquipment) causes.add(UnknownReason.PLAYER_STATE);
-                    }
-                    gate = gate.and(trigger);
-                }
-                if (gate.chance() == 0 || path.chance() == 0) continue;
-                List<LootProgram.Call> draws = new ArrayList<>(path.draws().size());
-                for (int draw = 0; draw < path.draws().size(); draw++) {
-                    var site = LootRuleSet.call(id, rule.id(), index, path, draw);
-                    draws.add(compileCall(site, path.draws().get(draw).freshContext(), input, depth + 1));
-                }
-                selected.add(path);
-                var outputs = outputStacks(path.items(), path.identityItems());
-                paths.add(new LootProgram.Effect(gate, operation, outputs, List.copyOf(draws),
-                        independent ? path.chance() : 1, path.tests().stream()
-                                .map(test -> new RuleBranch.InputTest(test.item(), test.present())).toList(), path.removedItem(),
-                        CatalogTopology.injectionSource(rule.id().getNamespace()),
-                        path.possibleItems().stream().map(BuiltInRegistries.ITEM::get).toList(),
-                        path.indexedDraws().stream().map(selection -> new LootProgram.IndexedDraw(selection.randomIndex(),
-                                outputStacks(List.of(), selection.choices()))).toList(),
-                        weightedDraws(path), Set.copyOf(causes), null));
-            }
-            if (!paths.isEmpty()) {
-                boolean disjoint = disjoint(rule.partition(), selected);
-                double unchanged = independentOuter ? unchangedMass(rule.partition(), query, selected, paths, disjoint) : 0;
-                modifiers.add(new LootProgram.Modifier(rule.id(), List.copyOf(paths), disjoint,
-                        independentOuter ? outer : Gate.ALWAYS, unchanged));
-            }
+            var modifier = compileDomain(id, query, input, rule, outer, depth);
+            if (modifier != null) modifiers.add(modifier);
         }
         return List.copyOf(modifiers);
     }
@@ -223,24 +155,24 @@ final class LootProgramCompiler {
             var effect = switch (branch.effect()) {
                 case RuleEffect.NoOp ignored -> throw new IllegalStateException("No-op branches do not reach compilation");
                 case RuleEffect.AppendItems(var items) -> new LootProgram.Effect(gate, Operation.APPEND, items,
-                        List.of(), 1, tests, null, source, List.of(), List.of(), List.of(), causes, null);
+                        List.of(), 1, tests, null, source, List.of(), List.of(), causes, null);
                 case RuleEffect.ReplaceAll(var items) -> new LootProgram.Effect(gate, Operation.REPLACE, items,
-                        List.of(), 1, tests, null, source, List.of(), List.of(), List.of(), causes, null);
+                        List.of(), 1, tests, null, source, List.of(), List.of(), causes, null);
                 case RuleEffect.RemoveItem(var item) -> new LootProgram.Effect(gate, Operation.REMOVE_ITEM, List.of(),
-                        List.of(), 1, tests, item, source, List.of(), List.of(), List.of(), causes, null);
+                        List.of(), 1, tests, item, source, List.of(), List.of(), causes, null);
                 case RuleEffect.WeightedSelect(var choices, var merge) -> new LootProgram.Effect(gate, operation(merge),
-                        List.of(), List.of(), 1, tests, null, source, List.of(), List.of(), weightedSelection(choices), causes, null);
+                        List.of(), List.of(), 1, tests, null, source, List.of(), weightedSelection(choices), causes, null);
                 case InvokeTable call -> new LootProgram.Effect(gate, operation(call.mergeMode()), List.of(),
                         List.of(compileCall(LootRuleSet.call(id, rule.id(), indexed.index(), call),
                                 call.freshContext(), input, depth + 1)),
-                        1, tests, null, source, List.of(), List.of(), List.of(), causes, null);
+                        1, tests, null, source, List.of(), List.of(), causes, null);
                 case RuleEffect.OpaqueEffect(var mutation, var candidates) -> new LootProgram.Effect(gate,
                         switch (mutation) {
                             case APPEND_ONLY -> Operation.UNKNOWN_APPEND;
                             case REPLACE_OR_CLEAR -> Operation.UNKNOWN_REPLACE;
                             case ARBITRARY -> Operation.UNKNOWN;
                         }, List.of(), List.of(), 1, tests, null, source,
-                        candidates.stream().map(BuiltInRegistries.ITEM::get).toList(), List.of(), List.of(), causes, mutation);
+                        candidates.stream().map(BuiltInRegistries.ITEM::get).toList(), List.of(), causes, mutation);
             };
             effects.add(effect);
         }
@@ -268,7 +200,7 @@ final class LootProgramCompiler {
         return switch (merge) {
             case APPEND -> Operation.APPEND;
             case REPLACE_ALWAYS -> Operation.REPLACE;
-            case REPLACE_IF_NONEMPTY -> Operation.REPLACE_NONEMPTY_RAW_TABLE;
+            case REPLACE_IF_NONEMPTY -> Operation.REPLACE_IF_NONEMPTY;
         };
     }
 
@@ -316,84 +248,6 @@ final class LootProgramCompiler {
             this.tool = previousTool;
             this.nativeFunctions = previousFunctions;
         }
-    }
-
-    private double unchangedMass(LootModifierRule.Partition partition, ResourceLocation table,
-                                 List<LootModifierRule.Path> selected, List<LootProgram.Effect> effects, boolean disjoint) {
-        Map<LootModifierRule.Path, List<LootModifierRule.RandomSpan>> ranks = new IdentityHashMap<>();
-        for (var arm : partition.arms()) ranks.put(arm.path(), arm.random());
-        var effectsRanks = new ArrayList<List<LootModifierRule.RandomSpan>>(selected.size());
-        for (var path : selected) {
-            var spans = ranks.get(path);
-            if (spans == null || spans.isEmpty()) return 0;
-            effectsRanks.add(spans);
-        }
-        var noOps = new ArrayList<LootModifierRule.Terminal>();
-        double unchanged = 0;
-        for (var terminal : partition.terminals()) {
-            if (!terminal.unchanged() || terminal.incomplete() || !terminal.tests().isEmpty()
-                    || terminal.tables().stream().anyMatch(test -> !test.passes(table))) continue;
-            Gate gate = all(terminal.conditions());
-            for (var test : terminal.parameters()) gate = gate.and(host.test(test));
-            if (!gate.known() || gate.chance() != 1) continue;
-
-            boolean independent = effectsRanks.stream().allMatch(spans -> randomDisjoint(terminal.random(), spans));
-            if (!independent || noOps.stream().anyMatch(other -> !randomDisjoint(terminal.random(), other.random())))
-                continue;
-            noOps.add(terminal);
-            double mass = 1;
-            for (var span : terminal.random()) mass *= (double) (span.end() - span.start()) / span.size();
-            unchanged += mass;
-        }
-        // 具名表的空结果与宿主输入都可能影响终点，完整覆盖时用编译后的质量交叉核对。
-        if (partition.covered() && disjoint && effects.stream().allMatch(effect -> effect.gate().known() && effect.tests().isEmpty())) {
-            double changes = effects.stream().mapToDouble(effect -> effect.gate().chance()).sum();
-            return LootProbabilityMath.nearlyEqual(unchanged + changes, 1) ? Math.max(0, 1 - changes) : 0;
-        }
-        return LootProbabilityMath.clamp(unchanged);
-    }
-
-    private static boolean randomDisjoint(List<LootModifierRule.RandomSpan> first, List<LootModifierRule.RandomSpan> second) {
-        return first.stream().anyMatch(span -> second.stream().anyMatch(span::disjoint));
-    }
-
-    private List<LootProgram.WeightedDraw> weightedDraws(LootModifierRule.Path path) {
-        List<LootProgram.WeightedDraw> draws = new ArrayList<>();
-        for (var draw : path.weightedDraws()) {
-            var choices = new ArrayList<LootProgram.WeightedChoice>();
-            double weight = 0;
-            boolean fixed = true;
-            for (var choice : draw.choices()) {
-                Gate gate = all(choice.conditions());
-                if (gate.chance() == 0) continue;
-                fixed &= gate.equals(Gate.ALWAYS);
-                var outputs = outputStacks(choice.items(), choice.identityItems());
-                choices.add(new LootProgram.WeightedChoice(choice.weight(), outputs));
-                weight += choice.weight();
-            }
-            if (!choices.isEmpty())
-                draws.add(new LootProgram.WeightedDraw(List.copyOf(choices), weight, fixed, draw.rankCount()));
-        }
-        return List.copyOf(draws);
-    }
-
-    private static List<ItemStack> outputStacks(List<ItemStack> stacks, List<ResourceLocation> defaults) {
-        if (defaults.isEmpty()) return stacks;
-        var result = new ArrayList<>(stacks);
-        // 平台只记录已验证使用基础 Item 实现的默认栈。
-        defaults.forEach(id -> result.add(new ItemStack(BuiltInRegistries.ITEM.get(id))));
-        return List.copyOf(result);
-    }
-
-    private boolean disjoint(LootModifierRule.Partition partition, List<LootModifierRule.Path> paths) {
-        for (int index = 0; index < paths.size(); index++) {
-            var left = paths.get(index);
-            for (int other = index + 1; other < paths.size(); other++) {
-                var right = paths.get(other);
-                if (!rules.disjoint(partition, left, right)) return false;
-            }
-        }
-        return true;
     }
 
     private LootProgram.Table namedTable(ResourceLocation id, int depth) {

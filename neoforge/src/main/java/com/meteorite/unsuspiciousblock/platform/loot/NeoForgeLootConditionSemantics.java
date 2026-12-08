@@ -94,11 +94,6 @@ public final class NeoForgeLootConditionSemantics {
         return bound.result();
     }
 
-    /** 无 Codec 上下文的旧入口借用当前服务端注册表。 */
-    public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition) {
-        return resolveCondition(condition, context.ops());
-    }
-
     boolean publishedInputsChanged(boolean checkConfig) {
         return checkConfig && observedConfigs.values().stream().anyMatch(Resolved::changed)
                 || observedTokens.values().stream().anyMatch(Resolved::changed);

@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
@@ -9,7 +8,6 @@ import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
@@ -68,11 +66,6 @@ public class AddItemLootModifier extends LootModifier {
 
     RuleBranch domainBranch() {
         return NeoForgeLootBuiltins.branch(new RuleEffect.ReplaceAll(List.of(new ItemStack(item))), ExactChance.fromFloat(chance));
-    }
-
-    LootModifierRule probabilityRule(ResourceLocation id) {
-        return new LootModifierRule(id, List.of(this.conditions), LootModifierRule.Operation.REPLACE,
-                this.chance, List.of(new ItemStack(this.item)), null);
     }
 
 }

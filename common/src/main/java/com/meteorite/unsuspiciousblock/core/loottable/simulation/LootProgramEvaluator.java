@@ -18,7 +18,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePol
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.Bounds.IntervalProof;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Origin;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootListProjection.Query;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Cause;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Stage;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservationInputs.ReadKey;
@@ -394,7 +394,7 @@ final class LootProgramEvaluator {
             }
             return reason == null ? UnknownReason.UNSUPPORTED_EXECUTION : reason;
         }
-        if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
+        if (path.operation() == Operation.REPLACE_IF_NONEMPTY) {
             var output = outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use));
             var raw = output.get(RAW);
             if (raw.hasRange() && raw.proof() == IntervalProof.NONE) return raw.reason();
@@ -430,14 +430,14 @@ final class LootProgramEvaluator {
             }
             return after;
         }
-        if (paths.size() == 1 && modifier.unchangedMass() == 0) {
+        if (paths.size() == 1 && modifier.noOpMass() == 0) {
             var path = paths.getFirst();
             Gate gate = selectedGate(before, path);
             if (gate.chance() == 0) return before;
             return apply(before, path, gate, outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use)));
         }
-        Vector proved = before.scale(modifier.unchangedMass());
-        double residualMass = 1 - modifier.unchangedMass();
+        Vector proved = before.scale(modifier.noOpMass());
+        double residualMass = 1 - modifier.noOpMass();
         var unresolved = new ArrayList<LootProgram.Effect>();
         for (var path : paths) {
             Gate gate = gate(path.gate());
@@ -503,10 +503,9 @@ final class LootProgramEvaluator {
                     ? old.unionConservative(extra.gate(upper)) : old.replaceItems(extra, upper, false);
         }
         return switch (rule.operation()) {
-            case REPLACE, REPLACE_CANDIDATES, UNKNOWN_REPLACE, UNKNOWN -> old.replaceItems(extra, gate, false);
-            case REPLACE_NONEMPTY_RAW_TABLE -> old.replaceItems(extra, gate, true);
-            case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_RAW_TABLE, APPEND_FRESH_RAW_TABLE,
-                 APPEND_SPLIT_TABLE, APPEND_CANDIDATES, UNKNOWN_APPEND ->
+            case REPLACE, UNKNOWN_REPLACE, UNKNOWN -> old.replaceItems(extra, gate, false);
+            case REPLACE_IF_NONEMPTY -> old.replaceItems(extra, gate, true);
+            case APPEND, UNKNOWN_APPEND ->
                     gate.known() ? old.union(extra.scale(gate.chance()))
                             : gate.conditionRange() ? old.union(extra.gate(gate)) : old.unionConservative(extra.gate(gate));
             case REMOVE_ITEM -> {
@@ -545,28 +544,7 @@ final class LootProgramEvaluator {
         Vector extra = Vector.ZERO;
         for (ItemStack item : rule.items()) {
             Vector observed = stack(item, use).scale(rule.itemChance());
-            if (rule.operation() == Operation.APPEND_CANDIDATES || rule.operation() == Operation.REPLACE_CANDIDATES) {
-                extra = extra.unionConservative(observed.map(bound -> bound.upper() == 0 ? Bounds.ZERO
-                        : new Bounds(0, bound.upper(), rule.gate().reason() == UnknownReason.BOUNDED_TRIGGER
-                        ? UnknownReason.BOUNDED_TRIGGER : UnknownReason.WORLD_FACT)));
-            } else extra = extra.union(observed);
-        }
-        var indexed = new LinkedHashMap<Integer, List<LootProgram.IndexedDraw>>();
-        for (var draw : rule.indexedDraws()) {
-            indexed.computeIfAbsent(draw.randomIndex(), ignored -> new ArrayList<>()).add(draw);
-        }
-        for (var draws : indexed.values()) {
-            int size = draws.getFirst().choices().size();
-            Sum choices = new Sum();
-            for (int index = 0; index < size; index++) {
-                Vector branch = Vector.ZERO;
-                for (var draw : draws) {
-                    charge(1);
-                    branch = branch.union(stack(draw.choices().get(index), use));
-                }
-                choices.add(branch, 1);
-            }
-            extra = extra.union(choices.finish().map(bound -> bound.divide(size)));
+            extra = extra.union(observed);
         }
         for (var draw : rule.weightedDraws()) {
             Sum choices = new Sum();
@@ -586,7 +564,7 @@ final class LootProgramEvaluator {
         for (var call : rule.draws()) {
             extra = extra.union(call(call, use));
         }
-        if (rule.operation().openOutputs()) {
+        if (rule.operation().opaque()) {
             Gate trigger = gate(rule.gate());
             UnknownReason reason = trigger.known() ? UnknownReason.UNSUPPORTED_EXECUTION : trigger.reason();
             var opaque = opaqueOutput(use, reason);

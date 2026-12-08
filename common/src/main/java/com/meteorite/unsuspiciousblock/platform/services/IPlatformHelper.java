@@ -75,16 +75,6 @@ public interface IPlatformHelper {
         return null;
     }
 
-    /** 返回已核实的纯配置条件概率。缺失值交由通用条件解释。 */
-    default @Nullable Double lootConfigurationChance(LootItemCondition condition) {
-        return null;
-    }
-
-    /** 识别平台自己的表 ID 条件。 */
-    default @Nullable ResourceLocation lootSimulationTableCondition(LootItemCondition condition) {
-        return null;
-    }
-
     /** 返回新建战利品上下文的初始查询 ID。 */
     default @Nullable ResourceLocation initialLootQueryId() {
         return null;

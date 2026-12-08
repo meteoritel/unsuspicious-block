@@ -1,7 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
 
@@ -49,10 +49,9 @@ final class LootSampleBudget {
                             : table(child.table());
                     extra = plus(extra, child.split() && !child.full() ? split(drawn) : drawn);
                 }
-                long produced = bounded(path.items().size() + path.indexedDraws().size() + extra.stacks());
+                long produced = bounded(path.items().size() + extra.stacks());
                 long effectWork = extra.work() + produced;
                 count = Math.max(count, Math.max(extra.count(), maxCount(path.items())));
-                for (var draw : path.indexedDraws()) count = Math.max(count, maxCount(draw.choices()));
                 for (var draw : path.weightedDraws()) {
                     if (!draw.fixed()) throw new LootProgramSampler.Unavailable("unbound_weighted_draw");
                     int largest = 0;
@@ -64,7 +63,7 @@ final class LootSampleBudget {
                     effectWork = bounded(effectWork + largest + draw.choices().size());
                 }
                 if (path.removedItem() != null || path.operation() == Operation.REPLACE
-                        || path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
+                        || path.operation() == Operation.REPLACE_IF_NONEMPTY) {
                     effectWork += stacks;
                 }
                 long kept = path.operation() == Operation.REPLACE ? 0 : stacks;

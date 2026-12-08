@@ -1,10 +1,7 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -40,18 +37,6 @@ public final class NeoForgeLootProbabilityRules {
     public static void clear(MinecraftServer server) {
         var snapshot = current;
         if (snapshot != null && snapshot.server() == server) current = null;
-    }
-
-    /** 旧条件调用方仅消费精确概率。 */
-    public static @Nullable Double configurationChance(LootItemCondition condition) {
-        var semantics = conditions();
-        var result = semantics == null ? null : semantics.resolveCondition(condition);
-        return result != null && result.trigger() instanceof ExactChance(var probability) ? probability : null;
-    }
-
-    /** 为只需要单个查询表 ID 的公共调用方复用内置绑定。 */
-    public static @Nullable ResourceLocation tableCondition(LootItemCondition condition) {
-        return NeoForgeLootConditionSemantics.tableId(condition);
     }
 
     private record Capture(MinecraftServer server, NeoForgeLootPipeline pipeline) {}

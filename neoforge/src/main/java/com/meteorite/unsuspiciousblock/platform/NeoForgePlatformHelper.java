@@ -40,11 +40,6 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     }
 
     @Override
-    public @Nullable ResourceLocation lootSimulationTableCondition(LootItemCondition condition) {
-        return NeoForgeLootProbabilityRules.tableCondition(condition);
-    }
-
-    @Override
     public ResourceLocation initialLootQueryId() {
         return LootTableIdCondition.UNKNOWN_LOOT_TABLE;
     }
@@ -60,11 +55,6 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     @Override
     public @Nullable LootConditionSemanticResult resolveLootConfig(ConfigBinding binding) {
         return NeoForgeLootConditionSemantics.resolveConfig(binding);
-    }
-
-    @Override
-    public @Nullable Double lootConfigurationChance(LootItemCondition condition) {
-        return NeoForgeLootProbabilityRules.configurationChance(condition);
     }
 
     @Override

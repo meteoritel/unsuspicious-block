@@ -253,31 +253,7 @@ public final class MeasurementInputs {
     private void modifier(Writer out, LootModifierRule rule, ResourceLocation table) {
         id(out, rule.id());
         conditions(out, rule.conditions());
-        var domain = rule.domain();
-        bool(out, domain != null);
-        if (domain != null) {
-            domain(out, rule, table, domain);
-            return;
-        }
-        var paths = rules.matchingPaths(rule, table);
-        // 解释器的开放路径缺少已发布的稳定来源和状态快照。
-        if (paths.stream().anyMatch(path -> path.operation().openOutputs())) throw new UncapturedInput();
-        list(out, paths, (writer, path) -> path(writer, path, table));
-        var partition = rule.partition();
-        bool(out, partition.covered());
-        list(out, partition.terminals().stream().filter(terminal ->
-                terminal.tables().stream().allMatch(test -> test.passes(table))).toList(), (writer, terminal) -> {
-            if (terminal.incomplete()) throw new UncapturedInput();
-            tests(writer, terminal.tests(), terminal.parameters());
-            conditions(writer, terminal.conditions());
-            spans(writer, terminal.random());
-            bool(writer, terminal.unchanged());
-        });
-        list(out, paths, (writer, path) -> {
-            var arm = partition.arms().stream().filter(value -> value.path() == path).findFirst();
-            bool(writer, arm.isPresent());
-            arm.ifPresent(value -> spans(writer, value.random()));
-        });
+        domain(out, rule, table, rule.domain());
     }
 
     private void domain(Writer out, LootModifierRule rule, ResourceLocation table, LootModifierRule.Domain domain) {
@@ -433,33 +409,6 @@ public final class MeasurementInputs {
         out.text(equipment.role().name());
     }
 
-    private void path(Writer out, LootModifierRule.Path path, ResourceLocation query) {
-        out.text(path.operation().name());
-        out.text(path.trigger().name());
-        number(out, path.chance());
-        tests(out, path.tests(), path.parameters());
-        conditions(out, path.conditions());
-        notes(out, path.notes().conditions());
-        list(out, path.items(), this::stack);
-        optional(out, path.removedItem(), (writer, item) -> id(writer, BuiltInRegistries.ITEM.getKey(item)));
-        outputItems(out, path.identityItems());
-        outputItems(out, path.possibleItems());
-        list(out, path.draws(), (writer, draw) -> draw(writer, draw.table(), draw.kind(), draw.freshContext(), query));
-        list(out, path.indexedDraws(), (writer, draw) -> {
-            writer.integer(draw.randomIndex());
-            outputItems(writer, draw.choices());
-        });
-        list(out, path.weightedDraws(), (writer, draw) -> {
-            writer.text(Long.toString(draw.rankCount()));
-            list(writer, draw.choices(), (target, choice) -> {
-                number(target, choice.weight());
-                list(target, choice.items(), this::stack);
-                outputItems(target, choice.identityItems());
-                conditions(target, choice.conditions());
-            });
-        });
-    }
-
     private void notes(Writer out, List<LootConditionInfo> notes) {
         list(out, notes, (writer, note) -> {
             if (!note.identity().semantic()) throw new UncapturedInput();
@@ -511,28 +460,6 @@ public final class MeasurementInputs {
         } else {
             out.text("");
         }
-    }
-
-    private static void tests(Writer out, List<LootModifierRule.InputTest> items,
-                              List<LootModifierRule.ParameterTest> parameters) {
-        list(out, items, (writer, test) -> {
-            optional(writer, test.item(), (target, item) -> id(target, BuiltInRegistries.ITEM.getKey(item)));
-            bool(writer, test.present());
-        });
-        list(out, parameters, (writer, test) -> {
-            id(writer, test.parameter().getName());
-            optional(writer, test.type(), (target, type) -> target.text(type.getName()));
-            bool(writer, test.matches());
-        });
-    }
-
-    private static void spans(Writer out, List<LootModifierRule.RandomSpan> spans) {
-        list(out, spans, (writer, span) -> {
-            writer.integer(span.draw());
-            writer.text(Long.toString(span.size()));
-            writer.text(Long.toString(span.start()));
-            writer.text(Long.toString(span.end()));
-        });
     }
 
     private void smelting(Writer out) {

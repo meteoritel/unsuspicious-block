@@ -105,10 +105,9 @@ final class LootListProjection {
             }
             for (var path : modifier.paths()) {
                 openItems |= path.opaqueMutation() == RuleEffect.OpaqueMutationKind.APPEND_ONLY
-                        || path.operation() == LootModifierRule.Operation.UNKNOWN_APPEND;
+                        || path.operation() == LootProgram.Operation.UNKNOWN_APPEND;
                 if (path.inlineSource() != null) affectedGroups.add(path.inlineSource());
                 affectedItems.addAll(path.possibleItems());
-                path.indexedDraws().forEach(draw -> draw.choices().forEach(stack -> affectedItems.add(stack.getItem())));
                 for (var draw : path.weightedDraws()) {
                     for (var choice : draw.choices()) {
                         choice.items().forEach(stack -> affectedItems.add(stack.getItem()));
@@ -207,13 +206,10 @@ final class LootListProjection {
     private static boolean touches(LootProgram.Modifier modifier, Set<Item> observed) {
         if (observed.isEmpty()) return false;
         for (var path : modifier.paths()) {
-            if (path.opaqueMutation() != null || path.operation().openOutputs()) return true;
+            if (path.opaqueMutation() != null || path.operation().opaque()) return true;
             if (!Collections.disjoint(observed, path.possibleItems())) return true;
             for (var stack : path.items()) {
                 if (observed.contains(stack.getItem())) return true;
-            }
-            for (var draw : path.indexedDraws()) {
-                if (draw.choices().stream().anyMatch(stack -> observed.contains(stack.getItem()))) return true;
             }
             for (var draw : path.weightedDraws()) {
                 for (var choice : draw.choices()) {
@@ -230,7 +226,7 @@ final class LootListProjection {
             if (!path.draws().isEmpty() || modifier.sequential() && !path.tests().isEmpty()) return true;
             if (path.opaqueMutation() != null && path.opaqueMutation() != RuleEffect.OpaqueMutationKind.APPEND_ONLY) return true;
             switch (path.operation()) {
-                case APPEND, APPEND_INDEPENDENT_ITEMS, APPEND_CANDIDATES, UNKNOWN_APPEND -> {}
+                case APPEND, UNKNOWN_APPEND -> {}
                 default -> { return true; }
             }
             unsupported |= !path.gate().known() || path.operation().opaque();
@@ -321,7 +317,7 @@ final class LootListProjection {
                         if (gate.chance() == 0) continue;
                         if (effect.opaqueMutation() != null) {
                             var survival = survives(effect, query);
-                            double mass = Math.min(gate.chance(), Math.min(selected.upper(), 1 - step.unchangedMass()));
+                            double mass = Math.min(gate.chance(), Math.min(selected.upper(), 1 - step.noOpMass()));
                             double loss = survival.equals(query) ? 0
                                     : Math.max(0, selection.mass(before, query).upper() - selection.mass(before, survival).lower());
                             double gain = query.acceptsOpaqueOutput(origins.apply(effect))
@@ -341,7 +337,7 @@ final class LootListProjection {
                         var extra = extras.get(arm);
                         var added = extra.apply(query);
                         var replacement = switch (effect.operation()) {
-                            case REPLACE_NONEMPTY_RAW_TABLE -> extra.apply(Query.RAW);
+                            case REPLACE_IF_NONEMPTY -> extra.apply(Query.RAW);
                             case UNKNOWN -> Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION);
                             default -> Bounds.ONE;
                         };
@@ -385,7 +381,7 @@ final class LootListProjection {
             return effect.opaqueMutation() == RuleEffect.OpaqueMutationKind.APPEND_ONLY ? query : query.persistent();
         }
         return switch (effect.operation()) {
-            case REPLACE, REPLACE_CANDIDATES, REPLACE_NONEMPTY_RAW_TABLE, UNKNOWN_REPLACE, UNKNOWN -> query.persistent();
+            case REPLACE, REPLACE_IF_NONEMPTY, UNKNOWN_REPLACE, UNKNOWN -> query.persistent();
             case REMOVE_ITEM -> query.without(Objects.requireNonNull(effect.removedItem()));
             default -> effect.removedItem() == null ? query : query.without(effect.removedItem());
         };
@@ -419,10 +415,10 @@ final class LootListProjection {
     }
 
     private static boolean overwrites(LootProgram.Modifier step) {
-        if (step.paths().size() != 1 || step.unchangedMass() != 0 || step.readsList()
+        if (step.paths().size() != 1 || step.noOpMass() != 0 || step.readsList()
                 || !step.outer().equals(LootProgram.Gate.ALWAYS)) return false;
         var path = step.paths().getFirst();
-        return path.operation() == LootModifierRule.Operation.REPLACE && path.gate().equals(LootProgram.Gate.ALWAYS);
+        return path.operation() == LootProgram.Operation.REPLACE && path.gate().equals(LootProgram.Gate.ALWAYS);
     }
 
     /** 用容斥把列表路径上的合取归约为同一加权池已支持的并集观测。 */

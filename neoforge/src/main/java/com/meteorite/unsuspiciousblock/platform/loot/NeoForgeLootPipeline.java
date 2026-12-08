@@ -363,7 +363,8 @@ public final class NeoForgeLootPipeline {
     }
 
     private static Diagnostic diagnostic(Slot slot, @Nullable ResourceLocation type, String stage, String reason) {
-        return new Diagnostic(stage, reason, "ruleId=" + slot.id() + ", modifier_type=" + type, List.of());
+        return new Diagnostic(stage, reason, "ruleId=" + slot.id() + ", modifier_type=" + type,
+                TableScope.Unrestricted.INSTANCE);
     }
 
     private static Domain builtIn(String id, RuleBranch branch) {

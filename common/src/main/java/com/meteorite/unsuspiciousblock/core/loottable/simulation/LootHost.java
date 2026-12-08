@@ -7,8 +7,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.SimulationContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
@@ -117,12 +115,6 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         return fact(LootContextParams.ATTACKING_ENTITY) != Fact.ABSENT;
     }
 
-    boolean controlsPlayer(LootModifierRule.ParameterTest test) {
-        return actor == Actor.PLAYER && test.parameter() == LootContextParams.THIS_ENTITY
-                && fact(LootContextParams.THIS_ENTITY) == Fact.UNBOUND
-                && (test.type() == null || test.type().isAssignableFrom(ServerPlayer.class));
-    }
-
     /** 当前场景是否能把指定实体角色绑定为玩家。 */
     boolean scenarioBindable(EntityTarget target) {
         return actor == Actor.PLAYER && target == EntityTarget.THIS
@@ -170,29 +162,4 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         };
     }
 
-    Gate test(LootModifierRule.ParameterTest test) {
-        if (!mightProvide(test.parameter())) return test.matches() ? Gate.NEVER : Gate.ALWAYS;
-        if (test.type() == null && provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;
-        if (test.type() != null && test.parameter() == LootContextParams.THIS_ENTITY) {
-            Class<?> type = switch (actor) {
-                case PLAYER -> ServerPlayer.class;
-                case FISHING_HOOK -> FishingHook.class;
-                case OTHER, UNRESOLVED -> null;
-            };
-            if (type != null && test.type().isAssignableFrom(type)) {
-                if (provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;
-            } else if (type != null && !test.type().isInterface() && !type.isAssignableFrom(test.type())) {
-                return test.matches() ? Gate.NEVER : Gate.ALWAYS;
-            }
-        }
-        return new Gate(1, UnknownReason.WORLD_FACT);
-    }
-
-    private boolean mightProvide(LootContextParam<?> parameter) {
-        return fact(parameter) != Fact.ABSENT;
-    }
-
-    private boolean provides(LootContextParam<?> parameter) {
-        return fact(parameter) == Fact.PRESENT;
-    }
 }

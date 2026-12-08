@@ -97,16 +97,15 @@ public final class LootRuleCapture {
 
     /** 返回可追溯的规则捕获诊断，保留解析层级及规范 Codec 摘要。 */
     public List<RuleDiagnostic> diagnostics() {
-        return provider.rules().stream().filter(rule -> rule.domain() != null || !rule.diagnostics().isEmpty())
+        return provider.rules().stream().filter(rule -> !rule.diagnostics().isEmpty())
                 .map(rule -> {
                     var domain = rule.domain();
-                    return new RuleDiagnostic(rule.id(), domain == null ? null : domain.provenance(),
-                            domain == null ? null : domain.codecDigest(), rule.diagnostics());
+                    return new RuleDiagnostic(rule.id(), domain.provenance(), domain.codecDigest(), rule.diagnostics());
                 }).toList();
     }
 
     /** 某个发布规则对应的捕获证据与诊断。 */
-    public record RuleDiagnostic(ResourceLocation id, @Nullable RuleProvenance provenance,
+    public record RuleDiagnostic(ResourceLocation id, RuleProvenance provenance,
                                  @Nullable String codecDigest, List<LootModifierRule.Diagnostic> problems) {
         public RuleDiagnostic { problems = List.copyOf(problems); }
     }

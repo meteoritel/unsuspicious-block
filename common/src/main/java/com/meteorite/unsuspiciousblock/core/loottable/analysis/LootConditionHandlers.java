@@ -12,7 +12,6 @@ import net.minecraft.resources.ResourceKey;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 
 import com.google.gson.JsonElement;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonObject;
@@ -331,32 +330,23 @@ public final class LootConditionHandlers {
 
     /**
      * 统一读取平台条件与数据包描述。调用方可按资源代次冻结返回的值。
-     * 旧平台配置与查询表入口补齐尚未发布统一语义的条件。
+     * 未识别的条件继续交由通用 handler 以未知语义展示。
      */
     public static @Nullable LootConditionSemanticResult resolveSemantic(LootItemCondition condition,
             DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {
         var platform = Services.PLATFORM.resolveLootCondition(condition, ops);
         if (platform != null) return platform;
-        var declared = descriptions.resolve(condition, ops);
-        if (declared != null) return declared;
-        var configured = Services.PLATFORM.lootConfigurationChance(condition);
-        var table = Services.PLATFORM.lootSimulationTableCondition(condition);
-        if (configured == null && table == null) return null;
-        var scope = table == null ? TableScope.Unrestricted.INSTANCE : new TableScope.ExactTables(Set.of(table));
-        return new LootConditionSemanticResult(configured == null ? null : new TriggerSpec.ExactChance(configured),
-                scope, null, null, true);
+        return descriptions.resolve(condition, ops);
     }
 
     private static LootConditionInfo analyze(LootItemCondition condition) {
         ResourceLocation conditionId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         Analysis analysis = ANALYSIS.get();
         var semantic = analysis == null ? null : analysis.resolver().apply(condition);
-        Double configured = analysis == null ? Services.PLATFORM.lootConfigurationChance(condition) : null;
-        if (semantic != null && semantic.trigger() instanceof TriggerSpec.ExactChance(var probability)) {
-            configured = probability;
-        }
+        Double configured = semantic != null && semantic.trigger() instanceof TriggerSpec.ExactChance(var probability)
+                ? probability : null;
         if (configured != null) {
-            var described = semantic == null ? null : semantic.description();
+            var described = semantic.description();
             var info = described == null ? new LootConditionInfo(conditionId, Component.translatable(
                     I18N_PREFIX + "loot_config", ProbabilityFormat.roundedPercent(configured)), configured.floatValue()) : described;
             if (configured > 0.0 && configured < 1.0) {
