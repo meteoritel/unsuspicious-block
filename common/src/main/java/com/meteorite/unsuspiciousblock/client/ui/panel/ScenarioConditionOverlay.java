@@ -29,6 +29,7 @@ import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.GroupChoiceState;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.Row;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
@@ -103,7 +104,8 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private final Map<String, ModSummary> modSummaries;
     private sealed interface ConditionRow permits Heading, GroupChoice, Independent {}
     private record Heading(Component title) implements ConditionRow {}
-    private record GroupChoice(ExclusiveScenarioGroup group, Option option, Component title) implements ConditionRow {}
+    private record GroupChoice(ExclusiveScenarioGroup group, Option option, Component title,
+                               GroupChoiceState state) implements ConditionRow {}
     private record Independent(Row row) implements ConditionRow {}
 
     private List<ConditionRow> rows = List.of();
@@ -253,11 +255,11 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         UiIcon icon;
         int color;
         int badgeReserve = 0;
-        if (option instanceof GroupChoice(var group, var choice, var label)) {
-            boolean chosen = ScenarioControlsView.selected(group, choice, rowInput);
-            title = label;
-            icon = chosen ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
-            color = chosen ? TEXT_COLORS.positive() : TEXT_COLORS.body();
+        if (option instanceof GroupChoice choice) {
+            var state = choice.state();
+            title = choice.title();
+            icon = state.icon();
+            color = state.nameColor(TEXT_COLORS.positive());
         } else {
             Row condition = ((Independent) option).row();
             var state = condition.state(options, rowInput, rowWorld);
@@ -289,7 +291,8 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         for (var group : ScenarioControlsView.activeGroups(options, rowInput)) {
             next.add(new Heading(ScenarioLabel.groupTitle(group)));
             for (var option : ScenarioControlsView.groupChoices(group)) {
-                next.add(new GroupChoice(group, option, ScenarioLabel.groupOptionLabel(options, group, option)));
+                next.add(new GroupChoice(group, option, ScenarioLabel.groupOptionLabel(options, group, option),
+                        ScenarioControlsView.groupChoiceState(options, group, option, rowInput)));
             }
         }
         for (Row row : ScenarioControlsView.activeConditionRows(options, disabledMods)) {
@@ -538,7 +541,8 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         if (index >= 0 && index < rows.size()) {
             List<Component> lines = switch (rows.get(index)) {
                 case Heading ignored -> List.of();
-                case GroupChoice choice -> ScenarioControlsView.groupTooltip(options, choice.group(), choice.option());
+                case GroupChoice choice ->
+                        ScenarioControlsView.groupTooltip(options, choice.group(), choice.option(), choice.state());
                 case Independent(var row) -> row.tooltip(row.state(options, rowInput, rowWorld), true);
             };
             if (!lines.isEmpty()) hit = hit.withTextTooltip(lines, list.bounds());

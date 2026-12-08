@@ -57,6 +57,20 @@ public final class ScenarioControlsView {
     public record ConditionState(@Nullable Boolean outcome, boolean threeState, boolean showOutcome,
                                  boolean active, boolean conflict, boolean canReset) {}
 
+    /** 同一场景输入下的单选状态，供行样式和自然生成提示共用。 */
+    public record GroupChoiceState(boolean selected, boolean unusualBiome) {
+        /** 返回当前选中状态对应的单选图标。 */
+        public UiIcon icon() {
+            return selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
+        }
+
+        /** 选中项使用界面的选中色，未选中的跨维度群系使用提示色。 */
+        public int nameColor(int selectedColor) {
+            if (selected) return selectedColor;
+            return unusualBiome ? TEXT_COLORS.hint() : TEXT_COLORS.body();
+        }
+    }
+
     /**
      * 按来源模组聚合后的影响摘要，供顶栏与场景页「模组联动」共享消费。
      *
@@ -247,12 +261,24 @@ public final class ScenarioControlsView {
         return selectedGroupOptionId(group, input).filter(option.id()::equals).isPresent();
     }
 
-    /** 选项的暗底提示保留标题，多成员分区按行宽展开，超长清单显示代表成员和总数。 */
-    public static List<Component> groupTooltip(SimulationOptions options, ExclusiveScenarioGroup group, Option option) {
+    /** 基于当前输入确定选中状态与自选场景的群系自然可达提示。 */
+    public static GroupChoiceState groupChoiceState(SimulationOptions options, ExclusiveScenarioGroup group,
+                                                    Option option, SimulationInput input) {
+        boolean unusualBiome = group.axis() == Axis.BIOME && !options.isBiomePartitionReachable(input, option.id());
+        return new GroupChoiceState(selected(group, option, input), unusualBiome);
+    }
+
+    /** 选项的暗底提示依次展示标题、分区成员与当前场景的自然生成提示。 */
+    public static List<Component> groupTooltip(SimulationOptions options, ExclusiveScenarioGroup group, Option option,
+                                               GroupChoiceState state) {
         List<Component> lines = new ArrayList<>();
         var title = ScenarioLabel.groupOptionLabel(options, group, option).copy().withStyle(TooltipBuilder.TITLE);
         lines.addAll(ClientTooltipBridge.splitLines(title, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
         lines.addAll(groupTooltipDetails(options, group, option));
+        if (state.unusualBiome()) {
+            var hint = ScenarioSession.text("groups.unusual_dimension_biome_hint").copy().withStyle(TooltipBuilder.HINT);
+            lines.addAll(ClientTooltipBridge.splitLines(hint, TooltipBuilder.DEFAULT_MAX_LINE_WIDTH));
+        }
         return List.copyOf(lines);
     }
 

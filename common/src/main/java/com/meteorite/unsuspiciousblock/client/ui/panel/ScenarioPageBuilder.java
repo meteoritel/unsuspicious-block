@@ -195,12 +195,11 @@ final class ScenarioPageBuilder {
                     TEXT_COLORS.title(), resetIcons, List.of(), null, null));
             resetIcons = List.of();
             for (var option : ScenarioControlsView.groupChoices(group)) {
-                boolean selected = ScenarioControlsView.selected(group, option, input);
-                int color = selected ? JournalTextColors.COMPLETED : TEXT_COLORS.body();
-                UiIcon icon = selected ? UiAtlas.RADIO_SELECTED : UiAtlas.RADIO_UNSELECTED;
-                UiAction action = selected ? null : () -> selectGroup.accept(group.id(), option.id());
-                List<Component> tip = ScenarioControlsView.groupTooltip(options, group, option);
-                content.add(new UiNode.Row(6, UiNode.NO_PARENT, new UiNode.InlineIcon(icon, tip, null, action),
+                var state = ScenarioControlsView.groupChoiceState(options, group, option, input);
+                int color = state.nameColor(JournalTextColors.COMPLETED);
+                UiAction action = state.selected() ? null : () -> selectGroup.accept(group.id(), option.id());
+                List<Component> tip = ScenarioControlsView.groupTooltip(options, group, option, state);
+                content.add(new UiNode.Row(6, UiNode.NO_PARENT, new UiNode.InlineIcon(state.icon(), tip, null, action),
                         ScenarioLabel.groupOptionLabel(options, group, option), color, List.of(), tip, null, action));
             }
         }

@@ -1269,6 +1269,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.other_dimensions_short": "Other Dimensions",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.members_header": "Includes",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.members_summary": "%s total (including %s, etc.)",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.groups.unusual_dimension_biome_hint": "These biomes do not naturally generate in this dimension",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.clear_weather": "Clear",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.clock_day": "Day %s · %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.selection": "%s: %s",

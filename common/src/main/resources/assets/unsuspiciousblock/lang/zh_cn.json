@@ -1269,6 +1269,7 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.other_dimensions_short": "其他维度",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.members_header": "包含地点",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.members_summary": "共 %s 项（含 %s 等）",
+  "screen.unsuspiciousblock.archaeology_journal.simulation.groups.unusual_dimension_biome_hint": "当前维度通常不会自然生成这些群系",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.clear_weather": "晴天",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.clock_day": "第 %s 天 · %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.groups.selection": "%s：%s",
