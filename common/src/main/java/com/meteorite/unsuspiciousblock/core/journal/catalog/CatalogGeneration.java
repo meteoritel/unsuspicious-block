@@ -271,7 +271,7 @@ public final class CatalogGeneration {
                 .filter(entrance -> children.contains(entrance.id())).toList();
         var childProbabilities = childProbabilities(entrances, children);
         var planning = planningTable(expansion, childProbabilities, full);
-        var prior = sources.contextPrior(root);
+        var prior = sources.invocationContextPrior(address);
         var constraint = ArchaeologyJournalServerCatalog.buildConstraintCatalog(resources.analysis(), session,
                 planning, entrances, children, resources.level(), defaultTool, context.host(), prior, full);
         String branchScope = Integer.toUnsignedString(invocationBindings.size(), Character.MAX_RADIX) + ".";

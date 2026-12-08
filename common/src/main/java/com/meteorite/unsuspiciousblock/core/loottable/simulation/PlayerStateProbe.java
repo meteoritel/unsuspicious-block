@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -32,6 +33,7 @@ import java.util.Set;
 public final class PlayerStateProbe {
     private static final Set<String> READABLE_SCENARIO_TYPES = Set.of(
             "weather_check", "time_check", "entity_properties", "entity_scores");
+    private static final String BIOME_FALLBACK_NOTE = "probe_biome_fallback";
 
     private PlayerStateProbe() {
     }
@@ -75,18 +77,11 @@ public final class PlayerStateProbe {
                 player.serverLevel(), player.position(), held, entity, luck);
 
         Set<String> previousEnabled = Set.copyOf(previous.enabledConditions());
-        Set<String> desired = new LinkedHashSet<>();
+        var world = catalog.worldConstraints();
+        var groups = world.probeGroups(catalog.controls(), previous, context);
+        Set<String> desired = new LinkedHashSet<>(groups.selected());
         boolean opening = host.actor() == LootHost.Actor.PLAYER
                 && !previousEnabled.contains(ConditionOption.negativeId(LootHost.PLAYER_CONTEXT.key()));
-        for (var group : catalog.controls().groups()) {
-            if (!group.active(previous.disabledMods(), previousEnabled)) continue;
-            String selected = catalog.worldConstraints().probeChoice(group, context);
-            if (selected == null) {
-                selected = group.options().stream().map(ExclusiveScenarioGroup.Option::id)
-                        .filter(previousEnabled::contains).findFirst().orElse(group.defaultOptionId());
-            }
-            desired.add(selected);
-        }
         Map<EquipmentRequirement, Equipped> equipment = new LinkedHashMap<>();
         for (ConditionOption option : catalog.conditions()) {
             if (option.inverted() || !option.active(previous.disabledMods())) continue;
@@ -134,8 +129,11 @@ public final class PlayerStateProbe {
             }
         }
         var params = new ScenarioParams(luck, tool, levels);
-        var resolved = catalog.resolve(List.copyOf(desired), previous.disabledMods(), params,
-                SimulationInput.Environment.CONCRETE);
+        var draft = new SimulationInput(List.copyOf(desired), previous.disabledMods(), params, Environment.CONCRETE);
+        var alignment = world.alignBiomePartitions(catalog.controls(), draft, groups.biomes());
+        if (alignment.usedFallback()) notes.add(note(BIOME_FALLBACK_NOTE));
+        var aligned = alignment.input();
+        var resolved = catalog.resolve(aligned.enabledConditions(), aligned.disabledMods(), params, aligned.environment());
         if (resolved.isEmpty()) notes.add(note("assist_invalid"));
         return new Result(resolved.orElse(previous), List.copyOf(notes));
     }

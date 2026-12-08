@@ -26,6 +26,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.flag.FeatureFlags;
@@ -119,7 +120,7 @@ public final class MeasurementInputs {
             writer.text(entry.getValue().name());
         });
         profile(out, plan.input().params().applyTo(plan.scenario().profile(), level.registryAccess()));
-        optional(out, tables.contextPrior(address.rootTable()), (writer, prior) -> {
+        optional(out, tables.invocationContextPrior(address), (writer, prior) -> {
             optional(writer, prior.entity().orElse(null), (target, entity) -> target.text(entity.name()));
             id(writer, prior.dimension());
             ids(writer, prior.biomes());
@@ -201,6 +202,12 @@ public final class MeasurementInputs {
         bool(out, selection.hasTool());
         bool(out, selection.mayHaveAttacker());
         bool(out, selection.mayHaveExplosionRadius());
+        var biomes = selection.biomeDomains().entrySet().stream()
+                .sorted(Comparator.comparingInt(entry -> entry.getKey().map(EntityTarget::ordinal).orElse(-1))).toList();
+        list(out, biomes, (writer, entry) -> {
+            optional(writer, entry.getKey().orElse(null), (target, entity) -> target.text(entity.name()));
+            ids(writer, entry.getValue());
+        });
         var domains = selection.executionDomains().entrySet().stream()
                 .sorted(Map.Entry.comparingByKey(WORLD_READ_ORDER)).toList();
         list(out, domains, (writer, domain) -> {

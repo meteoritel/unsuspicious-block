@@ -69,64 +69,39 @@ public record SimulationOptions(long generation,
 
     /** 在自选场景中按当前生效的维度选项查询已签发群系分区的自然可达性。其他口径视为可达。 */
     public boolean isBiomePartitionReachable(SimulationInput input, String biomeOptionId) {
-        if (input.environment() != Environment.CONCRETE) return true;
-        for (var group : groups()) {
-            if (group.axis() != Axis.DIMENSION || !group.active(input.disabledMods(), input.enabledConditions())) continue;
-            String dimensionOptionId = group.selectedOptionId(input).orElseThrow();
-            if (!worldConstraints.isBiomePartitionReachable(dimensionOptionId, biomeOptionId)) return false;
-        }
-        return true;
+        return worldConstraints.isBiomePartitionReachable(controls, input, biomeOptionId);
     }
 
     /** 使用当前参数构造表的默认场景。 */
     public SimulationInput defaultInput(ScenarioParams params) {
-        return controls.defaultInput(params, naturalEnvironment());
+        return controls.defaultInput(params, naturalEnvironment(), worldConstraints);
     }
 
     /** 替换单选组的选择，自选场景切换维度时优先联动到该维度可达的群系分区。 */
     public Optional<SimulationInput> selectGroup(SimulationInput input, String groupId, String optionId) {
-        var activeGroups = activeGroups(input);
-        for (var group : activeGroups) {
+        for (var group : activeGroups(input)) {
             if (!group.id().equals(groupId) || group.options().stream().noneMatch(option -> option.id().equals(optionId))) continue;
             var ids = new LinkedHashSet<>(input.enabledConditions());
             group.options().forEach(option -> ids.remove(option.id()));
             ids.add(optionId);
-            if (input.environment() == Environment.CONCRETE && group.axis() == Axis.DIMENSION
-                    && !group.selectedOptionId(input).orElseThrow().equals(optionId)) {
-                coupleBiomePartitions(input, activeGroups, optionId, ids);
-            }
             var edited = new SimulationInput(List.copyOf(ids), input.disabledMods(), input.params(), Environment.CONCRETE);
-            return resolve(edited.enabledConditions(), edited.disabledMods(), edited.params(), edited.environment())
-                    .map(effective -> withGroups(edited, effective));
+            var draft = group.axis() == Axis.BIOME ? edited : worldConstraints.alignBiomePartitions(controls, edited);
+            return resolve(draft.enabledConditions(), draft.disabledMods(), draft.params(), draft.environment())
+                    .map(effective -> withGroups(draft, effective));
         }
         return Optional.empty();
-    }
-
-    private void coupleBiomePartitions(SimulationInput input, List<ExclusiveScenarioGroup> groups,
-                                       String dimensionOptionId, Set<String> ids) {
-        for (var group : groups) {
-            if (group.axis() != Axis.BIOME) continue;
-            String current = group.selectedOptionId(input).orElseThrow();
-            if (worldConstraints.isBiomePartitionReachable(dimensionOptionId, current)) continue;
-            worldConstraints.preferredReachableBiomePartition(dimensionOptionId, group).ifPresent(replacement -> {
-                ids.remove(current);
-                ids.add(replacement);
-            });
-        }
     }
 
     /** 切换环境口径，归还前一具体场景的组内约束或补齐新场景的默认成员。 */
     public SimulationInput withEnvironment(SimulationInput input, Environment environment) {
         var ids = new LinkedHashSet<>(input.enabledConditions());
-        groups().forEach(group -> group.options().forEach(option -> ids.remove(option.id())));
         if (environment == Environment.CONCRETE) {
-            for (var group : activeGroups(input)) {
-                ids.add(group.selectedOptionId(input).orElse(group.defaultOptionId()));
-            }
-        } else {
-            if (environment == Environment.NATURAL) {
-                conditions().stream().filter(ConditionOption::location).map(ConditionOption::id).forEach(ids::remove);
-            }
+            return worldConstraints.alignBiomePartitions(controls,
+                    new SimulationInput(input.enabledConditions(), input.disabledMods(), input.params(), environment));
+        }
+        groups().forEach(group -> group.options().forEach(option -> ids.remove(option.id())));
+        if (environment == Environment.NATURAL) {
+            conditions().stream().filter(ConditionOption::location).map(ConditionOption::id).forEach(ids::remove);
         }
         return new SimulationInput(List.copyOf(ids), input.disabledMods(), input.params(), environment);
     }
@@ -300,8 +275,7 @@ public record SimulationOptions(long generation,
         if (tools.stream().noneMatch(tool -> tool.id().equals(params.toolId()))
                 || params.toolEnchantments().entrySet().stream()
                 .anyMatch(entry -> entry.getValue() > enchantments.getOrDefault(entry.getKey(), -1))) return Optional.empty();
-        return controls.resolve(enabled, disabledMods, params, environment)
-                .filter(input -> !worldConflict(input.enabledConditions(), input.disabledMods(), environment));
+        return controls.resolve(enabled, disabledMods, params, environment, worldConstraints);
     }
 
     /** 恢复的原始选择保留停用条件，执行输入只包含当代生效的选项。 */
@@ -336,18 +310,30 @@ public record SimulationOptions(long generation,
     }
 
     private SimulationInput repair(SimulationInput preferred) {
-        var mods = preferred.disabledMods().stream().filter(controls.mods()::containsKey).toList();
+        var mods = preferred.disabledMods().stream().filter(controls.mods()::containsKey).distinct().toList();
         var environment = preferred.environment() == Environment.NATURAL && !naturalEnvironment()
                 ? Environment.CONCRETE : preferred.environment();
         var conditions = new LinkedHashSet<String>();
-        var repairBase = new SimulationInput(preferred.enabledConditions(), mods, preferred.params(), environment);
+        var previous = Set.copyOf(preferred.enabledConditions());
+        var locationChoices = new ArrayList<ConditionOption>();
+        for (var option : conditions()) {
+            if (!previous.contains(option.id())) continue;
+            if (worldConstraints.constrains(option)) locationChoices.add(option);
+            else if (!conditions.contains(ConditionOption.oppositeId(option.id()))) conditions.add(option.id());
+        }
+        var repairBase = new SimulationInput(List.copyOf(conditions), mods, preferred.params(), environment);
         for (var group : activeGroups(repairBase)) {
             group.options().stream().map(ExclusiveScenarioGroup.Option::id)
-                    .filter(preferred.enabledConditions()::contains).findFirst().ifPresent(conditions::add);
+                    .filter(previous::contains).findFirst().ifPresent(conditions::add);
         }
-        for (ConditionOption option : conditions()) {
-            if (!preferred.enabledConditions().contains(option.id())
-                    || conditions.contains(ConditionOption.oppositeId(option.id()))) continue;
+        if (environment == Environment.CONCRETE) {
+            var aligned = worldConstraints.alignBiomePartitions(controls,
+                    new SimulationInput(List.copyOf(conditions), mods, preferred.params(), environment));
+            conditions.clear();
+            conditions.addAll(aligned.enabledConditions());
+        }
+        for (var option : locationChoices) {
+            if (conditions.contains(ConditionOption.oppositeId(option.id()))) continue;
             conditions.add(option.id());
             if (worldConflict(conditions, mods, environment)) conditions.remove(option.id());
         }

@@ -6,12 +6,15 @@ import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootTableContextPrior;
 import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
+import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -23,6 +26,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.chunk.ChunkGenerator;
+import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.level.storage.loot.entries.AlternativesEntry;
@@ -52,6 +57,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.jetbrains.annotations.Nullable;
 
@@ -97,31 +103,42 @@ public final class LootTableSourceSnapshot {
         Set<ResourceLocation> orderedIds = registries.getKeys(Registries.LOOT_TABLE)
                 .stream().sorted().collect(Collectors.toCollection(LinkedHashSet::new));
         Set<ResourceLocation> registeredIds = Collections.unmodifiableSet(orderedIds);
+        var stems = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM);
+        Set<ResourceLocation> dimensions = new LinkedHashSet<>(stems.keySet());
+        server.levelKeys().forEach(key -> dimensions.add(key.location()));
+        Set<ResourceLocation> biomes = Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet());
+        var dimensionBiomes = captureDimensionBiomes(server, stems, biomes);
         return new LootTableSourceSnapshot(registeredIds, registries,
-                LootTableContextPrior.load(server, registeredIds),
-                server.levelKeys().stream().map(ResourceKey::location).collect(Collectors.toUnmodifiableSet()),
-                Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet()),
-                captureDimensionBiomes(server),
+                LootTableContextPrior.load(server, registeredIds, dimensions, dimension -> dimensionBiomes.getOrDefault(dimension, biomes)),
+                Set.copyOf(dimensions), biomes, dimensionBiomes,
                 BuiltInRegistries.ITEM.getTags().map(Pair::getSecond)
                         .collect(Collectors.toUnmodifiableMap(HolderSet.Named::key, tag -> tag.contents)));
     }
 
-    private static Map<ResourceLocation, Set<ResourceLocation>> captureDimensionBiomes(MinecraftServer server) {
+    private static Map<ResourceLocation, Set<ResourceLocation>> captureDimensionBiomes(
+            MinecraftServer server, Registry<LevelStem> stems, Set<ResourceLocation> biomes) {
         Map<ResourceLocation, Set<ResourceLocation>> result = new HashMap<>();
         for (ServerLevel level : server.getAllLevels()) {
-            Set<ResourceLocation> possible;
-            try {
-                possible = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes().stream()
-                        .flatMap(biome -> biome.unwrapKey().stream())
-                        .map(ResourceKey::location)
-                        .collect(Collectors.toUnmodifiableSet());
-            } catch (RuntimeException ignored) {
-                // 第三方群系源不可读取时，该维度沿用全群系域。
-                continue;
-            }
-            if (!possible.isEmpty()) result.put(level.dimension().location(), possible);
+            var dimension = level.dimension().location();
+            result.put(dimension, captureBiomes(dimension, () -> level.getChunkSource().getGenerator(), biomes));
         }
+        for (var entry : stems.entrySet()) {
+            result.computeIfAbsent(entry.getKey().location(), dimension -> captureBiomes(dimension, entry.getValue()::generator, biomes));
+        }
+        result.values().removeIf(Set::isEmpty);
         return Map.copyOf(result);
+    }
+
+    private static Set<ResourceLocation> captureBiomes(ResourceLocation dimension, Supplier<ChunkGenerator> generator,
+                                                        Set<ResourceLocation> biomes) {
+        try {
+            return generator.get().getBiomeSource().possibleBiomes().stream()
+                    .flatMap(biome -> biome.unwrapKey().stream()).map(ResourceKey::location)
+                    .filter(biomes::contains).collect(Collectors.toUnmodifiableSet());
+        } catch (RuntimeException failure) {
+            Constants.LOG.debug("{}Using the full biome domain for dimension {}", Constants.LOG_TAG, dimension, failure);
+            return Set.of();
+        }
     }
 
     /** 空目录使用的生效规则快照。 */
@@ -145,9 +162,19 @@ public final class LootTableSourceSnapshot {
         return dimensionBiomes.getOrDefault(dimension, biomes);
     }
 
-    /** 返回本表自己签发的自然环境，具名调用继续沿用调用方环境。 */
+    /** 判断该维度是否提供了有效的生成器群系域。 */
+    public boolean hasBiomeGeneratorData(ResourceLocation dimension) {
+        return dimensionBiomes.containsKey(dimension);
+    }
+
+    /** 返回表声明的自然预设，缺少声明时返回空。 */
     public @Nullable LootTableContextPrior contextPrior(ResourceLocation table) {
         return contextPriors.get(table);
+    }
+
+    /** 游戏入口及其下钻调用共用根表自然预设，纯表内预览无自然预设。 */
+    public @Nullable LootTableContextPrior invocationContextPrior(LootInvocationAddress address) {
+        return address.kind() == Kind.ENTRY ? contextPrior(address.rootTable()) : null;
     }
 
     /** 解析与求值共用的生效表。缺失引用按原版返回空表。 */

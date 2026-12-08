@@ -138,13 +138,14 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
             }
         }
 
-        var bound = invocation.worldSelection().executionDomains();
+        var selection = invocation.worldSelection();
+        var bound = selection.executionDomains();
         Map<Read, Set<ResourceLocation>> domains = new LinkedHashMap<>(bound);
         boolean concrete = input.environment() == Environment.CONCRETE;
         domains.keySet().removeIf(read -> !available(read, host));
         for (var test : allTests) {
             var read = test.read();
-            if (available(read, host)) domains.computeIfAbsent(read, key -> key.domain(sources));
+            if (available(read, host)) domains.computeIfAbsent(read, key -> selection.executionDomain(key, sources));
         }
         for (var entry : fixed.entrySet()) {
             var constraints = facts(entry.getKey());
@@ -321,22 +322,20 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         return Set.copyOf(sensitive);
     }
 
-    static void applyPrior(LootTableContextPrior prior, Map<Read, Set<ResourceLocation>> target) {
+    static void applyPrior(LootTableContextPrior prior, Set<ResourceLocation> biomes, Map<Read, Set<ResourceLocation>> target) {
         // 自然生成位置对箱子上下文和开启玩家在同一维度且零偏移原点一致，避免 API 读键差异把同一位置拆成自由域。
         List<Optional<EntityTarget>> entities = prior.entity().equals(Optional.of(EntityTarget.ATTACKER))
                 ? List.of(prior.entity())
                 : List.of(Optional.empty(), Optional.of(EntityTarget.THIS));
         Set<ResourceLocation> dimSet = Set.of(prior.dimension());
-        Set<ResourceLocation> biomeSet = prior.biomes().isEmpty() ? Set.of() : Set.copyOf(prior.biomes());
         for (var entity : entities) {
             target.put(new Read(entity, Axis.DIMENSION, false, BlockPos.ZERO), dimSet);
-            if (!biomeSet.isEmpty()) {
-                if (prior.entity().equals(Optional.of(EntityTarget.ATTACKER))) {
-                    target.put(new Read(entity, Axis.BIOME, prior.truncate(), BlockPos.ZERO), biomeSet);
-                } else {
-                    target.put(new Read(entity, Axis.BIOME, false, BlockPos.ZERO), biomeSet);
-                    target.put(new Read(entity, Axis.BIOME, true, BlockPos.ZERO), biomeSet);
-                }
+            if (biomes.isEmpty()) continue;
+            if (entity.filter(EntityTarget.ATTACKER::equals).isPresent() && !prior.biomes().isEmpty()) {
+                target.put(new Read(entity, Axis.BIOME, prior.truncate(), BlockPos.ZERO), biomes);
+            } else {
+                target.put(new Read(entity, Axis.BIOME, false, BlockPos.ZERO), biomes);
+                target.put(new Read(entity, Axis.BIOME, true, BlockPos.ZERO), biomes);
             }
         }
     }

@@ -122,7 +122,7 @@ public record SimulationConstraintCatalog(
      * 服务端共享基准与客户端首开使用相同的签发默认场景。
      */
     public SimulationInput baselineInput() {
-        return controls.defaultInput(baselineParams(), contextPrior != null);
+        return controls.defaultInput(baselineParams(), contextPrior != null, worldConstraints);
     }
 
     /**
@@ -205,8 +205,7 @@ public record SimulationConstraintCatalog(
                 return Optional.empty();
             }
         }
-        return controls.resolve(enabledConditions, disabledMods, params, environment)
-                .filter(input -> !worldConstraints.conflicts(controls, input.enabledConditions(), input.disabledMods(), environment));
+        return controls.resolve(enabledConditions, disabledMods, params, environment, worldConstraints);
     }
 
     /** 返回本表签发的条件。 */

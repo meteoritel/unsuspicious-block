@@ -29,7 +29,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -48,6 +47,10 @@ public final class ScenarioWorldConstraints {
     private static final int SEARCH_BUDGET = 256;
     private static final int MAX_TIME_POINTS = 512;
     private static final int MAX_PARTITIONS = ScenarioControls.MAX_GROUPS * ScenarioControls.MAX_GROUP_OPTIONS;
+    private static final int MIN_READ_BYTES = 3 + 3 * Integer.BYTES;
+    private static final int MAX_NATURAL_READS = 6;
+    private static final int MAX_PARTITION_READS = 4;
+    private static final int MAX_DICTIONARY_READS = ScenarioControls.MAX_GROUPS * MAX_PARTITION_READS + MAX_NATURAL_READS;
     private static final Comparator<Read> READ_ORDER = Comparator.comparing(Read::kind)
             .thenComparingInt(read -> read.entity().map(EntityTarget::ordinal).orElse(-1))
             .thenComparing(Read::truncate)
@@ -60,16 +63,17 @@ public final class ScenarioWorldConstraints {
     private final boolean mayHaveAttacker;
     private final Map<String, List<Test>> choices;
     private final List<Test> natural;
+    private final boolean explicitNaturalBiomes;
     private final Map<String, Test> partitions;
     private final Map<String, List<Read>> partitionReads;
     private final Set<String> defaultComplements;
-    private final Map<String, Set<String>> biomeReachability;
+    private final Map<String, Set<ResourceLocation>> biomeReachability;
     private final Map<Read, TimeDomain> times;
     private final Map<Axis, Set<ResourceLocation>> domains;
 
-    private ScenarioWorldConstraints(Map<String, List<Test>> choices, List<Test> natural,
+    private ScenarioWorldConstraints(Map<String, List<Test>> choices, List<Test> natural, boolean explicitNaturalBiomes,
                                      Map<String, Test> partitions, Map<String, List<Read>> partitionReads,
-                                     Set<String> defaultComplements, Map<String, Set<String>> biomeReachability,
+                                     Set<String> defaultComplements, Map<String, Set<ResourceLocation>> biomeReachability,
                                      Map<Read, TimeDomain> times,
                                      Map<Axis, Set<ResourceLocation>> domains, boolean hasTool,
                                      boolean mayHaveExplosionRadius, boolean mayHaveAttacker) {
@@ -78,6 +82,7 @@ public final class ScenarioWorldConstraints {
         this.mayHaveAttacker = mayHaveAttacker;
         this.choices = Map.copyOf(choices);
         this.natural = List.copyOf(natural);
+        this.explicitNaturalBiomes = explicitNaturalBiomes;
         this.partitions = Map.copyOf(partitions);
         this.partitionReads = Map.copyOf(partitionReads);
         this.defaultComplements = Set.copyOf(defaultComplements);
@@ -145,7 +150,7 @@ public final class ScenarioWorldConstraints {
         for (var entry : axes.entrySet()) {
             Set<Read> reads = axisReads.get(entry.getKey());
             if (addGroup(entry.getKey(), reads, domains.get(entry.getKey().kind()), entry.getValue(),
-                    axisOwners.get(entry.getKey()), host, groups, partitions, partitionReads,
+                    axisOwners.get(entry.getKey()), host, sources, groups, partitions, partitionReads,
                     defaultComplements, "")) {
                 grouped.addAll(reads);
             }
@@ -189,7 +194,7 @@ public final class ScenarioWorldConstraints {
                 tests.add(test);
             });
             Set<String> owners = ownersFor(conditions.keySet(), controls.conditions());
-            if (addGroup(AxisKey.of(read), Set.of(read), domain, tests, owners, host,
+            if (addGroup(AxisKey.of(read), Set.of(read), domain, tests, owners, host, sources,
                     groups, partitions, partitionReads, defaultComplements, "/" + period)) grouped.add(read);
         }
 
@@ -200,37 +205,30 @@ public final class ScenarioWorldConstraints {
                     && (tests == null || tests.stream().anyMatch(test -> !grouped.contains(test.read())));
         }).toList();
         Map<Read, Set<ResourceLocation>> natural = new LinkedHashMap<>();
-        if (prior != null) LootEnvironment.applyPrior(prior, natural);
+        boolean explicitNaturalBiomes = prior != null && !prior.biomes().isEmpty();
+        if (prior != null) {
+            var possible = sources.naturallyReachableBiomes(prior.dimension());
+            Set<ResourceLocation> biomes = explicitNaturalBiomes ? Set.copyOf(prior.biomes())
+                    : possible.equals(sources.environmentDomain(true)) ? Set.of() : possible;
+            LootEnvironment.applyPrior(prior, biomes, natural);
+        }
         var world = new ScenarioWorldConstraints(choices, natural.entrySet().stream()
-                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), partitions,
+                .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), explicitNaturalBiomes, partitions,
                 partitionReads, defaultComplements, captureBiomeReachability(sources, partitions), timeDomains, domains,
                 host.tool(), host.mayHaveExplosionRadius(), host.mayHaveAttacker());
         return new Captured(new ScenarioControls(independent, controls.mods(), groups), world);
     }
 
-    private static Map<String, Set<String>> captureBiomeReachability(LootTableSourceSnapshot sources,
-                                                                      Map<String, Test> partitions) {
-        var biomes = partitions.entrySet().stream()
-                .filter(entry -> entry.getValue().read().kind() == Axis.BIOME).toList();
-        if (biomes.isEmpty()) return Map.of();
-
-        Map<String, Set<String>> reachability = new HashMap<>();
+    private static Map<String, Set<ResourceLocation>> captureBiomeReachability(LootTableSourceSnapshot sources,
+                                                                                Map<String, Test> partitions) {
+        Map<String, Set<ResourceLocation>> reachability = new HashMap<>();
         for (var dimension : partitions.entrySet()) {
             Test partition = dimension.getValue();
             if (partition.read().kind() != Axis.DIMENSION) continue;
-            Set<ResourceLocation> possible = new HashSet<>();
-            for (var member : partition.matches()) possible.addAll(sources.naturallyReachableBiomes(member));
-
-            Set<String> reachable = new HashSet<>();
-            for (var biome : biomes) {
-                Test candidate = biome.getValue();
-                // 偏移与取整不改变所在维度，容器上下文和开启实体共用同一世界主体。
-                var biomeEntity = candidate.read().entity().filter(entity -> entity != EntityTarget.THIS);
-                if (!partition.read().entity().equals(biomeEntity) || !Collections.disjoint(possible, candidate.matches())) {
-                    reachable.add(biome.getKey());
-                }
-            }
-            if (reachable.size() < biomes.size()) reachability.put(dimension.getKey(), Set.copyOf(reachable));
+            if (!partition.matches().stream().allMatch(sources::hasBiomeGeneratorData)) continue;
+            // 同分区的已知维度共享群系域，选任一代表维度都能执行相同的群系选择。
+            var possible = sources.naturallyReachableBiomes(partition.matches().iterator().next());
+            if (!possible.equals(sources.environmentDomain(true))) reachability.put(dimension.getKey(), possible);
         }
         return reachability;
     }
@@ -267,11 +265,13 @@ public final class ScenarioWorldConstraints {
     }
 
     private static boolean addGroup(AxisKey key, Set<Read> reads, Set<ResourceLocation> domain, List<Test> tests,
-                                    Set<String> owners, LootHost host, List<ExclusiveScenarioGroup> groups,
+                                    Set<String> owners, LootHost host, LootTableSourceSnapshot sources,
+                                    List<ExclusiveScenarioGroup> groups,
                                     Map<String, Test> partitions, Map<String, List<Read>> partitionReads,
                                     Set<String> defaultComplements, String suffix) {
         if (groups.size() == ScenarioControls.MAX_GROUPS || domain.isEmpty()) return false;
         var buckets = LootEnvironment.partitionBySignature(domain, tests);
+        if (key.kind() == Axis.DIMENSION) buckets = splitDimensionBuckets(buckets, sources);
         if (buckets.size() > ScenarioControls.MAX_GROUP_OPTIONS) return false;
         Read read = key.representativeRead();
         String id = "axis/" + read.kind().name().toLowerCase(Locale.ROOT) + "/"
@@ -299,6 +299,23 @@ public final class ScenarioWorldConstraints {
         return true;
     }
 
+    private static List<Set<ResourceLocation>> splitDimensionBuckets(List<Set<ResourceLocation>> buckets,
+                                                                      LootTableSourceSnapshot sources) {
+        List<Set<ResourceLocation>> result = new ArrayList<>();
+        for (var bucket : buckets) {
+            if (bucket.size() == 1 || !bucket.stream().allMatch(sources::hasBiomeGeneratorData)) {
+                result.add(bucket);
+                continue;
+            }
+            // 条件真值相同的维度只有在群系选择也等价时才能共用一个执行代表。
+            Map<Set<ResourceLocation>, Set<ResourceLocation>> byBiomes = new LinkedHashMap<>();
+            bucket.stream().sorted().forEach(id -> byBiomes
+                    .computeIfAbsent(sources.naturallyReachableBiomes(id), ignored -> new LinkedHashSet<>()).add(id));
+            byBiomes.values().stream().map(Set::copyOf).forEach(result::add);
+        }
+        return result;
+    }
+
     /** 返回指定签发选项对应的完整维度或群系成员集合。 */
     public Set<ResourceLocation> partitionMembers(String optionId) {
         Test partition = partitions.get(optionId);
@@ -312,16 +329,34 @@ public final class ScenarioWorldConstraints {
 
     /** 判断两个已签发的维度与群系选项是否自然可达。缺少该维度的限制时视为可达。 */
     public boolean isBiomePartitionReachable(String dimensionOptionId, String biomeOptionId) {
-        var reachable = biomeReachability.get(dimensionOptionId);
-        return reachable == null || reachable.contains(biomeOptionId);
+        Test dimension = partitions.get(dimensionOptionId);
+        Test biome = partitions.get(biomeOptionId);
+        return !worldEntity(dimension.read()).equals(worldEntity(biome.read()))
+                || biomeReachable(biomeOptionId, biomeReachability.get(dimensionOptionId));
     }
 
     /** 为指定维度选项优先采用该群系组的默认分区，其次采用按签发顺序首个可达分区。无可达项时返回空。 */
     public Optional<String> preferredReachableBiomePartition(String dimensionOptionId, ExclusiveScenarioGroup biomeGroup) {
-        String defaultId = biomeGroup.defaultOptionId();
-        if (isBiomePartitionReachable(dimensionOptionId, defaultId)) return Optional.of(defaultId);
-        return biomeGroup.options().stream().map(Option::id)
-                .filter(id -> isBiomePartitionReachable(dimensionOptionId, id)).findFirst();
+        var dimension = partitions.get(dimensionOptionId);
+        var biome = partitions.get(biomeGroup.defaultOptionId());
+        var reachable = worldEntity(dimension.read()).equals(worldEntity(biome.read()))
+                ? biomeReachability.get(dimensionOptionId) : null;
+        return preferredBiomePartition(biomeGroup, reachable);
+    }
+
+    private boolean biomeReachable(String optionId, @Nullable Set<ResourceLocation> reachable) {
+        return reachable == null || !Collections.disjoint(reachable, partitions.get(optionId).matches());
+    }
+
+    private Optional<String> preferredBiomePartition(ExclusiveScenarioGroup group, @Nullable Set<ResourceLocation> reachable) {
+        String defaultId = group.defaultOptionId();
+        if (biomeReachable(defaultId, reachable)) return Optional.of(defaultId);
+        return group.options().stream().map(Option::id).filter(id -> biomeReachable(id, reachable)).findFirst();
+    }
+
+    private static Optional<EntityTarget> worldEntity(Read read) {
+        // 坐标偏移与取整影响群系采样点，世界仍由同一实体角色决定。
+        return read.entity().filter(entity -> entity != EntityTarget.THIS);
     }
 
     /** 判断遗留开关能否改变世界读取约束。 */
@@ -329,26 +364,57 @@ public final class ScenarioWorldConstraints {
         return choices.containsKey(option.inverted() ? ConditionOption.oppositeId(option.id()) : option.id());
     }
 
-    // 仅搜索能改变当前推荐条件真值的读取轴。
+    // 地点真值也受同一世界的维度约束，推荐搜索须能同时调整关联分区。
     List<ExclusiveScenarioGroup> groupsFor(ScenarioControls controls, Set<String> conditions) {
         var reads = new LinkedHashSet<Read>();
         for (String id : conditions) {
             var tests = choices.get(id);
             if (tests != null) tests.forEach(test -> reads.add(test.read()));
         }
-        return controls.groups().stream().filter(group -> partitionReads.get(group.defaultOptionId()).stream()
-                .anyMatch(reads::contains)).toList();
+        var coupledWorlds = controls.groups().stream().filter(group -> group.axis() == Axis.DIMENSION)
+                .filter(group -> group.options().stream().map(Option::id).anyMatch(biomeReachability::containsKey))
+                .map(group -> partitions.get(group.defaultOptionId()).read()).map(ScenarioWorldConstraints::worldEntity)
+                .collect(Collectors.toSet());
+        var locationWorlds = reads.stream().filter(read -> read.kind() == Axis.DIMENSION || read.kind() == Axis.BIOME)
+                .map(ScenarioWorldConstraints::worldEntity).filter(coupledWorlds::contains).collect(Collectors.toSet());
+        return controls.groups().stream().filter(group -> {
+            Read read = partitions.get(group.defaultOptionId()).read();
+            return (read.kind() == Axis.DIMENSION || read.kind() == Axis.BIOME) && locationWorlds.contains(worldEntity(read))
+                    || partitionReads.get(group.defaultOptionId()).stream().anyMatch(reads::contains);
+        }).toList();
     }
 
-    @Nullable String probeChoice(ExclusiveScenarioGroup group, LootContext context) {
-        Read read = partitions.get(group.defaultOptionId()).read();
+    record ProbedGroups(List<String> selected, Map<Read, ResourceLocation> biomes) {}
+
+    ProbedGroups probeGroups(ScenarioControls controls, SimulationInput previous, LootContext context) {
+        List<String> selected = new ArrayList<>();
+        Map<Read, ResourceLocation> biomes = new LinkedHashMap<>();
+        Set<Read> feet = new LinkedHashSet<>();
+        for (var group : controls.groups()) {
+            if (!group.active(previous.disabledMods(), previous.enabledConditions())) continue;
+            Read read = partitions.get(group.defaultOptionId()).read();
+            var value = probeValue(read, context);
+            if (read.kind() == Axis.BIOME && value != null) biomes.put(read, value);
+            if (read.kind() == Axis.DIMENSION) {
+                feet.add(new Read(read.entity(), Axis.BIOME, false, BlockPos.ZERO));
+            }
+            var choice = value == null ? Optional.<String>empty() : group.options().stream().map(Option::id)
+                    .filter(id -> partitions.get(id).matches().contains(value)).findFirst();
+            selected.add(choice.orElseGet(() -> group.selectedOptionId(previous).orElse(group.defaultOptionId())));
+        }
+        // 即使群系轴降级为独立开关，也能识别脚下超出生成器范围的群系。
+        for (Read read : feet) biomes.computeIfAbsent(read, key -> probeValue(key, context));
+        return new ProbedGroups(selected, biomes);
+    }
+
+    private @Nullable ResourceLocation probeValue(Read read, LootContext context) {
         ServerLevel level = context.getLevel();
         if (read.entity().isPresent()) {
             var entity = context.getParamOrNull(read.entity().get().getParam());
             if (entity == null || !(entity.level() instanceof ServerLevel actual)) return null;
             level = actual;
         }
-        ResourceLocation value = switch (read.kind()) {
+        return switch (read.kind()) {
             case DIMENSION -> level.dimension().location();
             case WEATHER -> level.isThundering() ? LootEnvironment.THUNDER
                     : level.isRaining() ? LootEnvironment.RAIN : LootEnvironment.NO_RAIN;
@@ -371,9 +437,6 @@ public final class ScenarioWorldConstraints {
                 yield level.getBiome(pos).unwrapKey().map(ResourceKey::location).orElse(null);
             }
         };
-        if (value == null) return null;
-        return group.options().stream().map(Option::id).filter(id -> partitions.get(id).matches().contains(value))
-                .findFirst().orElse(null);
     }
 
     /** 返回此表是否签发了自然生成环境。 */
@@ -381,7 +444,7 @@ public final class ScenarioWorldConstraints {
         return !natural.isEmpty();
     }
 
-    /** 返回自然生成预设绑定的维度 ID 列表（去重且保序）。 */
+    /** 返回自然生成预设绑定的维度 ID 列表，按 ID 排序并去重。 */
     public List<ResourceLocation> naturalDimensions() {
         Set<ResourceLocation> dimensions = new LinkedHashSet<>();
         for (var test : natural) {
@@ -389,18 +452,136 @@ public final class ScenarioWorldConstraints {
                 dimensions.addAll(test.matches());
             }
         }
-        return List.copyOf(dimensions);
+        return dimensions.stream().sorted().toList();
     }
 
-    /** 返回自然生成预设绑定的生物群系 ID 列表（去重且保序）。 */
+    /** 返回自然预设显式声明并展开的群系 ID，按 ID 排序并去重。 */
     public List<ResourceLocation> naturalBiomes() {
+        if (!explicitNaturalBiomes) return List.of();
         Set<ResourceLocation> biomes = new LinkedHashSet<>();
         for (var test : natural) {
             if (test.read().kind() == Axis.BIOME) {
                 biomes.addAll(test.matches());
             }
         }
-        return List.copyOf(biomes);
+        return biomes.stream().sorted().toList();
+    }
+
+    /** 按自选场景中生效的维度选项查询群系分区可达性。 */
+    public boolean isBiomePartitionReachable(ScenarioControls controls, SimulationInput input, String biomeOptionId) {
+        if (input.environment() != Environment.CONCRETE) return true;
+        var groups = selectGroups(controls, input.enabledConditions(), input.disabledMods(), input.environment());
+        String dimension = groups.dimensions().get(worldEntity(partitions.get(biomeOptionId).read()));
+        return dimension == null || isBiomePartitionReachable(dimension, biomeOptionId);
+    }
+
+    private record GroupChoices(Map<ExclusiveScenarioGroup, String> options,
+                                Map<Optional<EntityTarget>, String> dimensions) {}
+
+    private GroupChoices selectGroups(ScenarioControls controls, Collection<String> enabled,
+                                      Collection<String> disabled, Environment environment) {
+        boolean concrete = environment == Environment.CONCRETE;
+        Map<ExclusiveScenarioGroup, String> options = new LinkedHashMap<>();
+        Map<Optional<EntityTarget>, String> dimensions = new HashMap<>();
+        var active = controls.groups().stream().filter(group -> group.active(disabled, enabled)).toList();
+        for (var group : active) {
+            var selected = group.options().stream().map(Option::id).filter(enabled::contains).findFirst();
+            selected.ifPresent(id -> options.put(group, id));
+            if (environment != Environment.NATURAL && group.axis() == Axis.DIMENSION && (concrete || selected.isPresent())) {
+                String id = selected.orElse(group.defaultOptionId());
+                dimensions.put(worldEntity(partitions.get(id).read()), id);
+            }
+        }
+        if (concrete) {
+            for (var group : active) {
+                options.computeIfAbsent(group, key -> defaultGroupOption(key, dimensions));
+            }
+        }
+        return new GroupChoices(options, dimensions);
+    }
+
+    private String defaultGroupOption(ExclusiveScenarioGroup group, Map<Optional<EntityTarget>, String> dimensions) {
+        if (group.axis() != Axis.BIOME) return group.defaultOptionId();
+        String dimension = dimensions.get(worldEntity(partitions.get(group.defaultOptionId()).read()));
+        return dimension == null ? group.defaultOptionId() : preferredReachableBiomePartition(dimension, group).orElseThrow();
+    }
+
+    private Map<Optional<EntityTarget>, Set<ResourceLocation>> biomeDomains(GroupChoices groups) {
+        Map<Optional<EntityTarget>, Set<ResourceLocation>> result = new HashMap<>();
+        groups.dimensions().forEach((entity, id) -> {
+            var reachable = biomeReachability.get(id);
+            if (reachable != null) result.put(entity, reachable);
+        });
+        return Map.copyOf(result);
+    }
+
+    List<String> completeGroupSelections(ScenarioControls controls, Collection<String> enabled,
+                                         Collection<String> disabled, Environment environment) {
+        return List.copyOf(selectGroups(controls, enabled, disabled, environment).options().values());
+    }
+
+    /** 补齐自选场景的活跃组，按当前维度修复群系分区及独立群系选择。 */
+    public SimulationInput alignBiomePartitions(ScenarioControls controls, SimulationInput input) {
+        return alignBiomePartitions(controls, input, Map.of()).input();
+    }
+
+    record BiomeAlignment(SimulationInput input, boolean usedFallback) {}
+
+    BiomeAlignment alignBiomePartitions(ScenarioControls controls, SimulationInput input,
+                                        Map<Read, ResourceLocation> observedBiomes) {
+        if (input.environment() != Environment.CONCRETE) return new BiomeAlignment(input, false);
+        var groups = selectGroups(controls, input.enabledConditions(), input.disabledMods(), input.environment());
+        var biomeDomains = biomeDomains(groups);
+        var ids = new LinkedHashSet<>(input.enabledConditions());
+        controls.groups().forEach(group -> group.options().forEach(option -> ids.remove(option.id())));
+        boolean fallback = observedBiomes.entrySet().stream().anyMatch(entry -> {
+            var reachable = biomeDomains.get(worldEntity(entry.getKey()));
+            return reachable != null && !reachable.contains(entry.getValue());
+        });
+        for (var entry : groups.options().entrySet()) {
+            var group = entry.getKey();
+            String id = entry.getValue();
+            if (group.axis() == Axis.BIOME) {
+                var reachable = biomeDomains.get(worldEntity(partitions.get(id).read()));
+                var observed = observedBiomes.get(partitions.get(id).read());
+                if (reachable != null && (!biomeReachable(id, reachable) || observed != null && !reachable.contains(observed))) {
+                    id = preferredBiomePartition(group, reachable).orElseThrow();
+                    fallback = true;
+                }
+            }
+            ids.add(id);
+        }
+        fallback |= retainCompatibleBiomeChoices(controls, ids, input.disabledMods(), biomeDomains.keySet());
+        return new BiomeAlignment(new SimulationInput(List.copyOf(ids), input.disabledMods(), input.params(), input.environment()),
+                fallback);
+    }
+
+    private boolean retainCompatibleBiomeChoices(ScenarioControls controls, Set<String> ids, List<String> disabled,
+                                                 Set<Optional<EntityTarget>> restrictedWorlds) {
+        if (restrictedWorlds.isEmpty()) return false;
+        var affected = new ArrayList<String>();
+        for (var option : controls.conditions()) {
+            if (!ids.contains(option.id()) || !option.active(disabled)) continue;
+            var tests = choices.get(option.inverted() ? ConditionOption.oppositeId(option.id()) : option.id());
+            if (tests != null && tests.stream().anyMatch(test -> test.read().kind() == Axis.BIOME
+                    && restrictedWorlds.contains(worldEntity(test.read())))) {
+                affected.add(option.id());
+            }
+        }
+        if (affected.isEmpty() || !conflicts(controls, ids, disabled, Environment.CONCRETE)) return false;
+        affected.forEach(ids::remove);
+        if (conflicts(controls, ids, disabled, Environment.CONCRETE)) {
+            ids.addAll(affected);
+            return false;
+        }
+        boolean removed = false;
+        for (String option : affected) {
+            ids.add(option);
+            if (!conflicts(controls, ids, disabled, Environment.CONCRETE)) continue;
+            ids.remove(option);
+            removed = true;
+        }
+        return removed;
     }
 
     /** 仅在所有与已选事实相符的世界读取均被排除时报告冲突。 */
@@ -417,12 +598,17 @@ public final class ScenarioWorldConstraints {
         if (environment == Environment.NATURAL) {
             natural.forEach(test -> allowed.put(test.read(), test.matches()));
         }
-        for (var group : controls.groups()) {
-            if (!group.active(disabledMods, enabled)) continue;
-            var selected = group.options().stream().map(Option::id).filter(enabled::contains).findFirst();
-            if (selected.isEmpty() && environment == Environment.CONCRETE) selected = Optional.of(group.defaultOptionId());
-            selected.ifPresent(id -> restrictPartition(allowed, id));
+        var groups = selectGroups(controls, enabled, disabledMods, environment);
+        var biomeDomains = biomeDomains(groups);
+        for (var tests : choices.values()) {
+            for (var test : tests) {
+                var read = test.read();
+                if (read.kind() != Axis.BIOME) continue;
+                var reachable = biomeDomains.get(worldEntity(read));
+                if (reachable != null) allowed.put(read, reachable);
+            }
         }
+        groups.options().values().forEach(id -> restrictPartition(allowed, id));
         for (var option : controls.conditions()) {
             if (!enabled.contains(option.id()) || !option.active(disabledMods)) continue;
             var tests = choices.get(option.inverted() ? ConditionOption.oppositeId(option.id()) : option.id());
@@ -444,24 +630,39 @@ public final class ScenarioWorldConstraints {
                 witness.forEach((read, domain) -> allowed.put(read, Set.of(LootEnvironment.representative(read.kind(), domain))));
             }
         }
-        return new Selection(allowed, List.copyOf(excluded), environment);
+        return new Selection(allowed, List.copyOf(excluded), biomeDomains, environment);
     }
 
     /** 同一个有效场景的有限域约束，可复用于多条展示分支。 */
     public final class Selection {
         private final Map<Read, Set<ResourceLocation>> allowed;
         private final List<List<Test>> excluded;
+        private final Map<Optional<EntityTarget>, Set<ResourceLocation>> biomeDomains;
         private final Environment environment;
         private final Map<String, Optional<Boolean>> outcomes = new HashMap<>();
 
-        private Selection(Map<Read, Set<ResourceLocation>> allowed, List<List<Test>> excluded, Environment environment) {
+        private Selection(Map<Read, Set<ResourceLocation>> allowed, List<List<Test>> excluded,
+                          Map<Optional<EntityTarget>, Set<ResourceLocation>> biomeDomains, Environment environment) {
             this.allowed = allowed;
             this.excluded = excluded;
+            this.biomeDomains = biomeDomains;
             this.environment = environment;
         }
 
         Map<Read, Set<ResourceLocation>> executionDomains() {
             return allowed;
+        }
+
+        Map<Optional<EntityTarget>, Set<ResourceLocation>> biomeDomains() {
+            return biomeDomains;
+        }
+
+        Set<ResourceLocation> executionDomain(Read read, LootTableSourceSnapshot sources) {
+            if (read.kind() == Axis.BIOME) {
+                var reachable = biomeDomains.get(worldEntity(read));
+                if (reachable != null) return reachable;
+            }
+            return read.domain(sources);
         }
 
         Environment environment() {
@@ -588,15 +789,16 @@ public final class ScenarioWorldConstraints {
         buf.writeBoolean(constraints.hasTool);
         buf.writeBoolean(constraints.mayHaveExplosionRadius);
         buf.writeBoolean(constraints.mayHaveAttacker);
+        buf.writeBoolean(constraints.explicitNaturalBiomes);
         buf.writeVarInt(constraints.choices.size());
         constraints.choices.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             buf.writeUtf(entry.getKey());
             writeTests(buf, entry.getValue());
         });
-        writeTests(buf, constraints.natural);
         List<Map.Entry<String, Test>> partitions = constraints.partitions.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey()).toList();
         Set<Read> uniqueReads = new LinkedHashSet<>();
+        constraints.natural.forEach(test -> uniqueReads.add(test.read()));
         for (var entry : partitions) {
             uniqueReads.add(entry.getValue().read());
             uniqueReads.addAll(constraints.partitionReads.get(entry.getKey()));
@@ -605,9 +807,11 @@ public final class ScenarioWorldConstraints {
         Map<Read, Integer> readIndexes = new HashMap<>();
         for (int i = 0; i < readDictionary.size(); i++) readIndexes.put(readDictionary.get(i), i);
 
-        List<List<ResourceLocation>> matchesDictionary = partitions.stream()
-                .map(entry -> entry.getValue().matches().stream().sorted().toList())
-                .distinct().sorted(ScenarioWorldConstraints::compareIds).toList();
+        Set<Set<ResourceLocation>> uniqueMatches = new LinkedHashSet<>(constraints.biomeReachability.values());
+        constraints.natural.forEach(test -> uniqueMatches.add(test.matches()));
+        partitions.forEach(entry -> uniqueMatches.add(entry.getValue().matches()));
+        List<List<ResourceLocation>> matchesDictionary = uniqueMatches.stream()
+                .map(matches -> matches.stream().sorted().toList()).sorted(ScenarioWorldConstraints::compareIds).toList();
         Map<Set<ResourceLocation>, Integer> matchesIndexes = new HashMap<>();
         for (int i = 0; i < matchesDictionary.size(); i++) {
             matchesIndexes.put(Set.copyOf(matchesDictionary.get(i)), i);
@@ -621,6 +825,11 @@ public final class ScenarioWorldConstraints {
             buf.writeVarInt(matches.size());
             matches.forEach(buf::writeResourceLocation);
         }
+        buf.writeVarInt(constraints.natural.size());
+        for (var test : constraints.natural) {
+            buf.writeVarInt(readIndexes.get(test.read()));
+            buf.writeVarInt(matchesIndexes.get(test.matches()));
+        }
         for (var entry : partitions) {
             String optionId = entry.getKey();
             buf.writeUtf(optionId);
@@ -631,7 +840,13 @@ public final class ScenarioWorldConstraints {
             buf.writeVarInt(matchesIndexes.get(entry.getValue().matches()));
             buf.writeBoolean(constraints.defaultComplements.contains(optionId));
         }
-        writeBiomeReachability(buf, constraints.partitions, constraints.biomeReachability);
+        buf.writeVarInt(constraints.biomeReachability.size());
+        for (int i = 0; i < partitions.size(); i++) {
+            var possible = constraints.biomeReachability.get(partitions.get(i).getKey());
+            if (possible == null) continue;
+            buf.writeVarInt(i);
+            buf.writeVarInt(matchesIndexes.get(possible));
+        }
         buf.writeVarInt(constraints.times.size());
         constraints.times.entrySet().stream().sorted(Map.Entry.comparingByKey(READ_ORDER)).forEach(entry -> {
             writeTest(buf, new Test(entry.getKey(), entry.getValue().points()));
@@ -650,42 +865,68 @@ public final class ScenarioWorldConstraints {
         boolean hasTool = buf.readBoolean();
         boolean mayHaveExplosionRadius = buf.readBoolean();
         boolean mayHaveAttacker = buf.readBoolean();
+        boolean explicitNaturalBiomes = buf.readBoolean();
         int count = SimulationInputCodec.count(buf, SimulationScenarioPlanner.MAX_CONDITIONS);
         Map<String, List<Test>> choices = new LinkedHashMap<>();
-        for (int i = 0; i < count; i++) choices.put(buf.readUtf(), readTests(buf));
-        var natural = readTests(buf);
+        for (int i = 0; i < count; i++) {
+            if (choices.putIfAbsent(buf.readUtf(), readTests(buf)) != null) {
+                throw new IllegalArgumentException("Duplicate world choice");
+            }
+        }
         int partitionCount = SimulationInputCodec.count(buf, MAX_PARTITIONS);
-        int readCount = SimulationInputCodec.count(buf, buf.readableBytes());
+        int maxReads = Math.min(partitionCount * MAX_PARTITION_READS + MAX_NATURAL_READS, MAX_DICTIONARY_READS);
+        int readCount = SimulationInputCodec.count(buf, Math.min(maxReads, buf.readableBytes() / MIN_READ_BYTES));
         List<Read> readDictionary = new ArrayList<>(readCount);
-        for (int i = 0; i < readCount; i++) readDictionary.add(readRead(buf));
-        int matchesCount = SimulationInputCodec.count(buf, partitionCount);
+        Set<Read> uniqueReads = new LinkedHashSet<>();
+        for (int i = 0; i < readCount; i++) {
+            var read = readRead(buf);
+            if (!uniqueReads.add(read)) throw new IllegalArgumentException("Duplicate world read dictionary entry");
+            readDictionary.add(read);
+        }
+        int matchesCount = SimulationInputCodec.count(buf, partitionCount * 2 + MAX_NATURAL_READS);
         List<Set<ResourceLocation>> matchesDictionary = new ArrayList<>(matchesCount);
         for (int i = 0; i < matchesCount; i++) matchesDictionary.add(readIds(buf));
+        int naturalCount = SimulationInputCodec.count(buf, MAX_NATURAL_READS);
+        List<Test> natural = new ArrayList<>(naturalCount);
+        Set<Read> naturalReads = new LinkedHashSet<>();
+        for (int i = 0; i < naturalCount; i++) {
+            Read read = readDictionary.get(readIndex(buf, readDictionary.size()));
+            var matches = matchesDictionary.get(readIndex(buf, matchesDictionary.size()));
+            if ((read.kind() != Axis.DIMENSION && read.kind() != Axis.BIOME) || !naturalReads.add(read)
+                    || matches.isEmpty() || !read.offset().equals(BlockPos.ZERO)
+                    || read.kind() == Axis.DIMENSION && (read.truncate() || matches.size() != 1)) {
+                throw new IllegalArgumentException("Invalid natural environment read");
+            }
+            natural.add(new Test(read, matches));
+        }
+        if (explicitNaturalBiomes && natural.stream().noneMatch(test -> test.read().kind() == Axis.BIOME)) {
+            throw new IllegalArgumentException("Missing explicit natural biome domain");
+        }
         Map<String, Test> partitions = new LinkedHashMap<>();
         Map<String, List<Read>> partitionReads = new LinkedHashMap<>();
         Set<String> defaultComplements = new LinkedHashSet<>();
         for (int i = 0; i < partitionCount; i++) {
             String optionId = buf.readUtf();
             Read read = readDictionary.get(readIndex(buf, readDictionary.size()));
-            int associatedReadCount = SimulationInputCodec.count(buf, readDictionary.size());
+            int associatedReadCount = SimulationInputCodec.count(buf, Math.min(MAX_PARTITION_READS, readDictionary.size()));
             if (associatedReadCount == 0) throw new IllegalArgumentException("Partition has no associated reads");
             List<Read> associatedReads = new ArrayList<>(associatedReadCount);
             Set<Read> uniqueAssociatedReads = new LinkedHashSet<>();
             for (int j = 0; j < associatedReadCount; j++) {
                 Read associatedRead = readDictionary.get(readIndex(buf, readDictionary.size()));
-                if (!uniqueAssociatedReads.add(associatedRead)) {
-                    throw new IllegalArgumentException("Partition contains duplicate associated reads");
+                if (!AxisKey.of(read).equals(AxisKey.of(associatedRead)) || !uniqueAssociatedReads.add(associatedRead)) {
+                    throw new IllegalArgumentException("Invalid partition read association");
                 }
                 associatedReads.add(associatedRead);
             }
             Set<ResourceLocation> matches = matchesDictionary.get(readIndex(buf, matchesDictionary.size()));
-            if (partitions.put(optionId, new Test(read, matches)) != null) {
-                throw new IllegalArgumentException("Duplicate partition option ID");
+            if (matches.isEmpty() || partitions.putIfAbsent(optionId, new Test(read, matches)) != null) {
+                throw new IllegalArgumentException("Invalid world partition");
             }
             partitionReads.put(optionId, List.copyOf(associatedReads));
             if (buf.readBoolean()) defaultComplements.add(optionId);
         }
-        var biomeReachability = readBiomeReachability(buf, partitions);
+        var biomeReachability = readBiomeReachability(buf, partitions, matchesDictionary);
         int timeCount = SimulationInputCodec.count(buf, EntityTarget.values().length + 1);
         Map<Read, TimeDomain> timeDomains = new LinkedHashMap<>();
         for (int i = 0; i < timeCount; i++) {
@@ -695,50 +936,25 @@ public final class ScenarioWorldConstraints {
         Map<Axis, Set<ResourceLocation>> domains = new EnumMap<>(Axis.class);
         int domainCount = SimulationInputCodec.count(buf, Axis.values().length);
         for (int i = 0; i < domainCount; i++) domains.put(buf.readEnum(Axis.class), readIds(buf));
-        return new ScenarioWorldConstraints(choices, natural, partitions, partitionReads, defaultComplements,
+        return new ScenarioWorldConstraints(choices, natural, explicitNaturalBiomes, partitions, partitionReads, defaultComplements,
                 biomeReachability, timeDomains, domains,
                 hasTool, mayHaveExplosionRadius, mayHaveAttacker);
     }
 
-    // 分别从已传输分区派生维度与群系字典，线路只写限制行的索引。
-    private static List<String> partitionIds(Map<String, Test> partitions, Axis axis) {
-        return partitions.entrySet().stream().filter(entry -> entry.getValue().read().kind() == axis)
-                .map(Map.Entry::getKey).sorted().toList();
-    }
-
-    private static void writeBiomeReachability(RegistryFriendlyByteBuf buf, Map<String, Test> partitions,
-                                               Map<String, Set<String>> reachability) {
-        buf.writeVarInt(reachability.size());
-        if (reachability.isEmpty()) return;
-        var dimensions = partitionIds(partitions, Axis.DIMENSION);
-        var biomes = partitionIds(partitions, Axis.BIOME);
-        for (int i = 0; i < dimensions.size(); i++) {
-            var reachable = reachability.get(dimensions.get(i));
-            if (reachable == null) continue;
-            buf.writeVarInt(i);
-            buf.writeVarInt(reachable.size());
-            for (int j = 0; j < biomes.size(); j++) {
-                if (reachable.contains(biomes.get(j))) buf.writeVarInt(j);
-            }
-        }
-    }
-
-    private static Map<String, Set<String>> readBiomeReachability(RegistryFriendlyByteBuf buf, Map<String, Test> partitions) {
-        var dimensions = partitionIds(partitions, Axis.DIMENSION);
-        var biomes = partitionIds(partitions, Axis.BIOME);
-        int count = SimulationInputCodec.count(buf, biomes.isEmpty() ? 0 : dimensions.size());
-        Map<String, Set<String>> result = new HashMap<>();
+    // 分区索引沿用线路顺序，群系域与分区成员共用 matches 字典。
+    private static Map<String, Set<ResourceLocation>> readBiomeReachability(RegistryFriendlyByteBuf buf,
+            Map<String, Test> partitions, List<Set<ResourceLocation>> matchesDictionary) {
+        var partitionIds = List.copyOf(partitions.keySet());
+        int maxRows = 0;
+        for (var partition : partitions.values()) if (partition.read().kind() == Axis.DIMENSION) maxRows++;
+        int count = SimulationInputCodec.count(buf, maxRows);
+        Map<String, Set<ResourceLocation>> result = new HashMap<>();
         for (int i = 0; i < count; i++) {
-            String dimension = dimensions.get(readIndex(buf, dimensions.size()));
-            int size = SimulationInputCodec.count(buf, biomes.size());
-            Set<String> reachable = new HashSet<>();
-            for (int j = 0; j < size; j++) {
-                if (!reachable.add(biomes.get(readIndex(buf, biomes.size())))) {
-                    throw new IllegalArgumentException("Duplicate reachable biome partition");
-                }
-            }
-            if (result.put(dimension, Set.copyOf(reachable)) != null) {
-                throw new IllegalArgumentException("Duplicate dimension reachability row");
+            String dimension = partitionIds.get(readIndex(buf, partitionIds.size()));
+            var reachable = matchesDictionary.get(readIndex(buf, matchesDictionary.size()));
+            if (partitions.get(dimension).read().kind() != Axis.DIMENSION || reachable.isEmpty()
+                    || result.putIfAbsent(dimension, reachable) != null) {
+                throw new IllegalArgumentException("Invalid dimension biome domain");
             }
         }
         return result;
@@ -805,7 +1021,9 @@ public final class ScenarioWorldConstraints {
     private static Set<ResourceLocation> readIds(RegistryFriendlyByteBuf buf) {
         int size = SimulationInputCodec.count(buf, buf.readableBytes());
         Set<ResourceLocation> ids = new LinkedHashSet<>();
-        for (int i = 0; i < size; i++) ids.add(buf.readResourceLocation());
+        for (int i = 0; i < size; i++) {
+            if (!ids.add(buf.readResourceLocation())) throw new IllegalArgumentException("Duplicate world domain ID");
+        }
         return Set.copyOf(ids);
     }
 }
