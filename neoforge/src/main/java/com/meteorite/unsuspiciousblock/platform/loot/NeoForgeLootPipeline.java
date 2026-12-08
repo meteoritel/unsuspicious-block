@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
@@ -21,17 +23,22 @@ import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAc
 import com.mojang.serialization.JsonOps;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
+import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCondition;
+import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -77,6 +84,41 @@ public final class NeoForgeLootPipeline {
     /** 调试命令可在任意线程读取已解析槽位。读取快照本身不会解析槽位或调用 Codec。 */
     public List<SlotSnapshot> snapshots() {
         return diagnosticSource.inspected;
+    }
+
+    /** 查询指定表或修改器的有序槽位，编码只在显式命令调用时执行。 */
+    public List<LootModifierDiagnostics.Slot> inspect(ResourceLocation target) {
+        boolean modifierTarget = generation.slots().stream().anyMatch(slot -> slot.id().equals(target));
+        var source = diagnosticSource;
+        if (modifierTarget) source.activateForDiagnostics(target);
+        else source.ensureScope(Set.of(target));
+        return source.inspect(target, modifierTarget);
+    }
+
+    /** 提供当前资源代的稳定修改器到 Codec 类型映射，不触发规则求解或修改器执行。 */
+    public Map<ResourceLocation, ResourceLocation> modifierTypes() {
+        var result = new LinkedHashMap<ResourceLocation, ResourceLocation>();
+        for (var slot : generation.slots()) {
+            var type = slot.codec().type().id();
+            if (type != null) result.put(slot.id(), type);
+        }
+        return Map.copyOf(result);
+    }
+
+    /** 对已加载的修改器或类型按需编码，第三方 apply 不会被调用。 */
+    public @Nullable LootModifierDiagnostics.DraftSource draft(ResourceLocation identifier) {
+        var source = diagnosticSource;
+        boolean modifierTarget = generation.slots().stream().anyMatch(slot -> slot.id().equals(identifier));
+        var matches = generation.slots().stream().filter(slot -> modifierTarget
+                ? slot.id().equals(identifier) : identifier.equals(slot.codec().type().id())).toList();
+        if (matches.isEmpty()) return null;
+        var selected = matches.getFirst();
+        source.activateForDiagnostics(selected.id());
+        var encoding = selected.codec().encode();
+        if (encoding.canonical() == null) return null;
+        var profiles = LootModifierRuntimeProfiler.profiles(identifier);
+        return new LootModifierDiagnostics.DraftSource(selected.id(), selected.codec().type().id(),
+                encoding.canonical(), !modifierTarget, profiles);
     }
 
     /** 以零起始调度序位定位规则，Codec 字段在对应输入已解析时可用。 */
@@ -227,6 +269,73 @@ public final class NeoForgeLootPipeline {
             published = List.copyOf(rules);
             inspected = List.copyOf(snapshots);
         }
+
+        private void activateForDiagnostics(ResourceLocation identifier) {
+            boolean changed = false;
+            for (var slot : slots) {
+                if (!identifier.equals(slot.slot.id()) || slot.resolved != null) continue;
+                activate(slot);
+                changed = true;
+            }
+            if (changed) publish();
+        }
+
+        private List<LootModifierDiagnostics.Slot> inspect(ResourceLocation target, boolean modifierTarget) {
+            var result = new ArrayList<LootModifierDiagnostics.Slot>();
+            for (var phase : slots) {
+                var rule = phase.resolved;
+                boolean matches = modifierTarget ? phase.slot.id().equals(target)
+                        : rule == null ? phase.phase.potentialScope().includes(target)
+                        : rule.rule().domain().scope().includes(target);
+                if (!matches) continue;
+                var encoding = phase.slot.codec().encode();
+                var diagnostics = new ArrayList<String>();
+                if (rule != null) rule.rule().diagnostics().stream().map(Diagnostic::message).forEach(diagnostics::add);
+                if (encoding.failure() != null) diagnostics.add("codec_encoding: " + encoding.failure());
+                var provenance = rule == null ? null : rule.rule().domain().provenance();
+                var conditions = phase.phase.conditions().stream().map(NeoForgeLootPipeline::conditionSummary).toList();
+                result.add(new LootModifierDiagnostics.Slot(phase.slot.index(), phase.slot.id(),
+                        phase.slot.codec().type().id(), provenance, phase.phase.scope(), conditions,
+                        outerChanceUpperBound(phase.phase.conditions(), this.conditions),
+                        rule == null ? null : rule.snapshot().codecDigest(),
+                        rule != null && rule.rule().domain().cacheable(), rule != null,
+                        encoding.canonical(), diagnostics));
+            }
+            return List.copyOf(result);
+        }
+    }
+
+    private static String conditionSummary(LootItemCondition condition) {
+        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        return (id == null ? "unknown" : id.toString()) + " " + condition;
+    }
+
+    private double outerChanceUpperBound(List<LootItemCondition> conditions,
+                                         NeoForgeLootConditionSemantics semantics) {
+        double bound = 1;
+        for (var condition : conditions) bound = Math.min(bound, chanceBound(condition, semantics));
+        return bound;
+    }
+
+    private double chanceBound(LootItemCondition condition, NeoForgeLootConditionSemantics semantics) {
+        return switch (condition) {
+            case LootItemRandomChanceCondition(var value) when value instanceof ConstantValue(float chance) -> chance;
+            case AllOfCondition all -> {
+                double bound = 1;
+                for (var term : all.terms) bound = Math.min(bound, chanceBound(term, semantics));
+                yield bound;
+            }
+            case AnyOfCondition any -> {
+                double bound = 0;
+                for (var term : any.terms) bound += chanceBound(term, semantics);
+                yield Math.min(1, bound);
+            }
+            case InvertedLootItemCondition ignored -> 1;
+            default -> {
+                var resolved = semantics.resolve(condition, generation.context().ops()).result();
+                yield resolved == null || resolved.trigger() == null ? 1 : resolved.trigger().maximum();
+            }
+        };
     }
 
     private NeoForgeLootOuterConditions captureOuter(Slot slot, NeoForgeLootConditionSemantics conditions) {

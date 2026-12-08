@@ -54,8 +54,6 @@ public final class LootProbe {
         modifiers.register("structure_piece", () -> ResilienceFixtures.Piece.CODEC);
         modifiers.register("deep_paths", () -> DeepPaths.CODEC);
         modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);
-        modifiers.register("weighted_choices", () -> WeightedChoices.CODEC);
-        modifiers.register("jvm_branches", () -> JvmBranches.CODEC);
         modifiers.register("fallback_draws", () -> FallbackDraws.CODEC);
         modifiers.register(bus);
         NeoForge.EVENT_BUS.addListener(this::loaded);
@@ -64,11 +62,6 @@ public final class LootProbe {
     /** 更新本轮已经装载的实例，保留原集合及资源代身份。 */
     public static void selectFixtureTables(IGlobalLootModifier modifier, List<ResourceLocation> ids) {
         ((DeepPaths) modifier).selectTables(ids);
-    }
-
-    /** 原地更新奖励权重，保留修改器及其集合。 */
-    public static void setFixtureWeight(IGlobalLootModifier modifier, double weight) {
-        ((WeightedChoices) modifier).setEmeraldWeight(weight);
     }
 
     private void loaded(LootTableLoadEvent event) {

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "modifier_type": "usb_loot_probe:changed",
+  "contract": {
+    "required_fields": {
+      "$.source": "resource_location"
+    }
+  },
+  "cases": [
+    {
+      "effect": {
+        "kind": "invoke_table",
+        "table_from_codec": "$.source",
+        "call_kind": "modifier_raw",
+        "merge_mode": "append"
+      }
+    }
+  ]
+}

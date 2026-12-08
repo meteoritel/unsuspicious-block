@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.platform.services;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
@@ -77,6 +78,18 @@ public interface IPlatformHelper {
 
     /** 返回新建战利品上下文的初始查询 ID。 */
     default @Nullable ResourceLocation initialLootQueryId() {
+        return null;
+    }
+
+    /** 查询当前资源代的有序 GLM 链及匹配表域，不触发修改器执行。 */
+    default List<LootModifierDiagnostics.Slot> inspectLootModifiers(MinecraftServer server,
+                                                                      ResourceLocation target) {
+        return List.of();
+    }
+
+    /** 对明确请求的活跃修改器或 Codec 类型进行只读编码，供待审校草案使用。 */
+    default @Nullable LootModifierDiagnostics.DraftSource lootModifierDraft(MinecraftServer server,
+                                                                             ResourceLocation identifier) {
         return null;
     }
 }

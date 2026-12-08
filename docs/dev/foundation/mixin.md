@@ -8,7 +8,7 @@ Mixin 仅用于补充原版事件缺口、向原版类附加持久化/瞬态状�
 |---|---|
 | [common 公共配置](../../../common/src/main/resources/unsuspiciousblock.mixins.json) | 双端共用的状态附加、战利品追踪、模板写入标记及精准到原版机关的轻步过滤 |
 | [Fabric 配置](../../../fabric/src/main/resources/unsuspiciousblock.fabric.mixins.json) | 补齐 Fabric 原生事件缺失的平台接入及耕地变化过滤 |
-| [NeoForge 配置](../../../neoforge/src/main/resources/unsuspiciousblock.neoforge.mixins.json) | 补齐 NeoForge 扩展液体跳跃的主动推进接入及生效 Global Loot Modifier 读取、子表追踪 |
+| [NeoForge 配置](../../../neoforge/src/main/resources/unsuspiciousblock.neoforge.mixins.json) | 补齐 NeoForge 扩展液体跳跃的主动推进接入、活跃 Global Loot Modifier 与外层条件访问，以及 GLM 调度与完整子表追踪 |
 | [Create 兼容配置](../../../neoforge/src/main/resources/unsuspiciousblock.create.mixins.json) | 为 NeoForge 的 Create 批量熔炼接入制陶动态产物 |
 | [Lootr 共用配置](../../../common/src/main/resources/unsuspiciousblock.lootr.mixins.json) · [NeoForge 接线](../../../neoforge/src/main/resources/unsuspiciousblock.lootr-neoforge.mixins.json) | 共用注入清单供 Fabric 接线和 NeoForge 构建使用。NeoForge 启动时按 Lootr 版本选择整套适配。 |
 | [common 客户端配置](../../../common/src/main/resources/unsuspiciousblock.client.mixins.json) | `client.mixin` 包下的跨平台客户端注入 |
@@ -25,7 +25,7 @@ Create 配置通过 NeoForge 的 `requiredMods` 启用，由配置插件按模�
 | 机制域 | Mixin 职责 | 业务所有者与详细文档 |
 |---|---|---|
 | 玩家与容器状态 | 附加持久化或瞬态字段，桥接 NBT 读写与宿主回调 | [考古笔记系统](../subsystems/journal.md)、[猫族关系系统](../subsystems/cat-favor.md)、[方块与物品](../subsystems/blocks-items.md) |
-| 战利品追踪 | 捕获刷拭、容器打开、钓鱼收杆与嵌套表调用边界 | [战利品追踪核心数据流](../internals/journal-tracking.md) |
+| 战利品追踪 | 捕获刷拭、容器打开、钓鱼收杆、原生嵌套表及 NeoForge `CommonHooks` GLM 调度与 `LootTable` 完整调用边界 | [战利品追踪核心数据流](../internals/journal-tracking.md) |
 | 条件与函数模拟 | 将条件求值与函数执行捕获转交当前线程的模拟作用域 | [战利品表机制细节](../internals/loottable-mechanics.md)、[战利品表函数与展示规则](../internals/loottable-functions-and-display.md) |
 | 模板与骨块来源 | 在结构模板成功写入骨块时记录自然来源 | [方块与物品机制细节](../internals/blocks-items-details.md) |
 | 轻步机关 | 压力板实体筛选及绊线实体判断只对持有轻步的玩家附加过滤；NeoForge 耕地采用可取消事件 | [猫族关系系统](../subsystems/cat-favor.md) |

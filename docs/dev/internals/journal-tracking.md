@@ -17,7 +17,9 @@
 | `pos` | 触发坐标（鱼漂、容器或方块位置） |
 | `sourceBlockId` | 源方块 ID（刷拭等场景使用） |
 
-当父表调用原生嵌套表或 NeoForge 修饰器执行生效规则已识别的具名原始抽取时，`LootCapture.captureChildItems` 沿活动上下文派生物理子表栈。调用穿过折叠表继续捕获保留后代。会话按开始时的目录成员记录发现，子表计数按根表的最终物品核对。 [原生入口](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/interaction/NestedLootTableMixin.java) · [NeoForge 追踪适配](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootTracking.java)
+原生嵌套表由 `NestedLootTableMixin` 捕获；NeoForge 端由 `CommonHooksLootModifierTrackingMixin`（包裹 `CommonHooks#modifyLoot` 调度前后与逐条 `IGlobalLootModifier#apply`）和 `LootTableModifierTrackingMixin`（包裹 `LootTable#getRandomItemsRaw` 与 `getRandomItems` 完整入口）协同 `NestedLootTableMixin` 形成三锚点边界，统一转交 `NeoForgeLootTracking` 关联真实调用栈。运行期采集与目录静态规则解耦：当前根表存在活跃追踪会话（或启用诊断画像）时即进入统一采集链路，递归深度、子调用数、修改器步数与栈引用数受 `LootStackLedger` 确定性预算约束，超限时截断细粒度归因并回退根表实物交付。
+
+单次抽取由 `LootStackLedger` 沿 `ItemStack` 对象身份与有序份额维护物品来源（区分原生表、GLM 变更、子表 `MODIFIER_RAW` / `MODIFIER_FULL` 调用以及 `CommonHooks` 调度外围的 `OUT_OF_BAND` 变更），并在抽取结束时按最终留存物品结算根表与保留子表的解锁及计数。`LootRuntimeObservation` 提供默认关闭的只读观察回调，仅在开发调试模式或管理员显式开启画像会话时向 `LootModifierRuntimeProfiler` 发出 `Step`、`DispatchDelta`、`Discovery` 与 `Truncated` 不可变事件，与真实掉落执行隔离。 [原生入口](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/interaction/NestedLootTableMixin.java) · [栈账本](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/journal/tracking/LootStackLedger.java) · [只读观察](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/journal/tracking/LootRuntimeObservation.java) · [NeoForge 追踪适配](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootTracking.java)
 
 ## 2. 捕获入口与宿主服务
 

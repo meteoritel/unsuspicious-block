@@ -1,7 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 5,
   "target_modifier": "usb_loot_probe:disabled",
-  "target_modifier_type": "usb_loot_probe:direct",
+  "mode": "overlay",
   "candidates": [
     {
       "id": "inactive_item",

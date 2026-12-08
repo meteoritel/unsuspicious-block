@@ -1,18 +1,19 @@
 {
-  "schema_version": 1,
+  "schema_version": 5,
   "target_modifier": "usb_loot_probe:projected_append",
   "target_modifier_type": "usb_loot_probe:unknown_append",
+  "mode": "standalone",
+  "tables": {
+    "ids": [
+      "usb_loot_probe:archaeology/projected_sampling"
+    ]
+  },
   "branches": [
     {
       "id": "closed",
-      "tables": {
-        "ids": [
-          "usb_loot_probe:archaeology/projected_sampling"
-        ]
-      },
-      "operation": "append",
-      "items": {
-        "from_codec_item_list": "$.item"
+      "effect": {
+        "kind": "append",
+        "stack_from_codec": "$.item"
       },
       "probability": {
         "mode": "world_fact"

@@ -110,8 +110,6 @@ def update_configuration(runtime, control, changes, baseline):
     for change in changes:
         if 'fixtureTables' in change:
             control.evaluate(expression('lootInjectionSelectFixtureTables', change['modifier'], change['fixtureTables']))
-        elif 'fixtureWeight' in change:
-            control.evaluate(expression('lootInjectionSetFixtureWeight', change['modifier'], change['fixtureWeight']))
         else:
             path = (root / change['file']).resolve(strict=True)
             if not path.is_relative_to(root):
@@ -562,9 +560,6 @@ def main(argv):
                 result['scenarios'][table] = wait_for(
                     lambda: control.evaluate(expression('lootInjectionScenario', table, luck, False)),
                     lambda row: row is not None)
-        if 'audit' in expected:
-            rows = control.evaluate(expression('lootModifierAudit', {key: rule['type'] for key, rule in expected['audit'].items()}))
-            result['audit'] = {row['id']: row for row in rows}
         draw_tables = expected.get('draws', tables if args.record_draws else {})
         if draw_tables:
             result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in draw_tables}

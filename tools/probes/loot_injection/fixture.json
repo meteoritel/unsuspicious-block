@@ -4,7 +4,8 @@
       "rules": [
         {
           "id": "usb_loot_probe:plain",
-          "operation": "APPEND_RAW_TABLE",
+          "tier": "CODEC_TYPE",
+          "operation": "INVOKE_TABLE",
           "child": "usb_loot_probe:extra/apple"
         }
       ],
@@ -23,8 +24,9 @@
       "rules": [
         {
           "id": "usb_loot_probe:other",
-          "operation": "APPEND_RAW_TABLE",
-          "child": "usb_loot_probe:extra/gold"
+          "tier": "OPAQUE_FALLBACK",
+          "operation": "OPAQUE_ARBITRARY",
+          "child": null
         }
       ],
       "items": {
@@ -42,8 +44,9 @@
       "rules": [
         {
           "id": "usb_loot_probe:transformed",
-          "operation": "UNKNOWN",
-          "child": null
+          "tier": "CODEC_TYPE",
+          "operation": "INVOKE_TABLE",
+          "child": "usb_loot_probe:extra/apple"
         }
       ]
     },
@@ -66,22 +69,13 @@
       "items": {"minecraft:gold_ingot": [1, 1]}
     },
     "usb_loot_probe:archaeology/direct": {
-      "rules": [{"id": "usb_loot_probe:direct", "operation": "APPEND_RAW_TABLE", "child": "usb_loot_probe:extra/apple"}],
+      "rules": [{"id": "usb_loot_probe:direct", "tier": "OPAQUE_FALLBACK", "operation": "OPAQUE_ARBITRARY",
+        "child": null, "diagnosticStages": ["codec_type_template"]}],
       "items": {"minecraft:stone": [1, 1], "minecraft:apple": [1, 1]}
     },
     "usb_loot_probe:archaeology/disabled": {
       "rules": [],
       "itemIds": ["minecraft:stone"]
-    }
-  },
-  "audit": {
-    "usb_loot_probe:plain": {
-      "type": "com.meteorite.tools.lootprobe.RenamedDraw",
-      "liveDefinition": true
-    },
-    "usb_loot_probe:transformed": {
-      "type": "com.meteorite.tools.lootprobe.ChangedDraw",
-      "liveDefinition": true
     }
   },
   "draws": {

@@ -1,13 +1,8 @@
 {
-  "schema_version": 2,
+  "schema_version": 5,
   "target_modifier": "usb_loot_probe:declaration_scope",
-  "target_modifier_type": "usb_loot_probe:declaration_scope",
+  "mode": "overlay",
   "candidates": [
-    {
-      "id": "invalid_table",
-      "tables": {"ids": ["usb_loot_probe:archaeology/missing"]},
-      "items": ["minecraft:diamond"]
-    },
     {
       "id": "overworld_rewards",
       "tables": {"prefix": "usb_loot_probe:archaeology/declaration_"},

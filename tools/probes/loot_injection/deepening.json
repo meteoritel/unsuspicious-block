@@ -62,36 +62,7 @@
       }
     },
     "usb_loot_probe:archaeology/repeat_draw": {
-      "rules": [
-        {
-          "id": "usb_loot_probe:deep_paths",
-          "operation": "APPEND_RAW_TABLE",
-          "paths": [
-            {
-              "draws": [
-                {
-                  "table": "usb_loot_probe:extra/gold_or_empty",
-                  "kind": "MODIFIER_RAW"
-                },
-                {
-                  "table": "usb_loot_probe:extra/gold_or_empty",
-                  "kind": "MODIFIER_RAW"
-                }
-              ]
-            }
-          ]
-        }
-      ],
-      "calls": [
-        {
-          "target": "usb_loot_probe:extra/gold_or_empty",
-          "kind": "MODIFIER_RAW"
-        },
-        {
-          "target": "usb_loot_probe:extra/gold_or_empty",
-          "kind": "MODIFIER_RAW"
-        }
-      ],
+      "rules": [{"id": "usb_loot_probe:deep_paths", "tier": "OPAQUE_FALLBACK", "operation": "OPAQUE_ARBITRARY"}],
       "items": {
         "minecraft:stone": [
           1,
@@ -107,7 +78,8 @@
       "rules": [
         {
           "id": "usb_loot_probe:declaration_scope",
-          "operation": "UNKNOWN_APPEND"
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "OPAQUE_APPEND_ONLY"
         }
       ],
       "items": {
@@ -121,7 +93,8 @@
       "rules": [
         {
           "id": "usb_loot_probe:declaration_scope",
-          "operation": "UNKNOWN"
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "OPAQUE_APPEND_ONLY"
         }
       ]
     },
@@ -138,7 +111,8 @@
       "rules": [
         {
           "id": "usb_loot_probe:declaration_scope",
-          "operation": "UNKNOWN"
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "OPAQUE_APPEND_ONLY"
         }
       ]
     }
@@ -195,26 +169,7 @@
             }
           },
           "usb_loot_probe:archaeology/repeat_draw": {
-            "rules": [
-              {
-                "id": "usb_loot_probe:deep_paths",
-                "operation": "APPEND_RAW_TABLE",
-                "paths": [
-                  {
-                    "draws": [
-                      {
-                        "table": "usb_loot_probe:extra/gold_or_empty",
-                        "kind": "MODIFIER_RAW"
-                      },
-                      {
-                        "table": "usb_loot_probe:extra/gold_or_empty",
-                        "kind": "MODIFIER_RAW"
-                      }
-                    ]
-                  }
-                ]
-              }
-            ],
+              "rules": [{"id": "usb_loot_probe:deep_paths", "tier": "OPAQUE_FALLBACK", "operation": "OPAQUE_ARBITRARY"}],
             "calls": [
               {
                 "target": "usb_loot_probe:extra/gold_or_empty",

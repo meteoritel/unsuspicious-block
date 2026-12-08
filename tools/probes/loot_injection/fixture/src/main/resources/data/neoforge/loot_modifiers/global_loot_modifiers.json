@@ -21,8 +21,6 @@
     "usb_loot_probe:seeded_miss",
     "usb_loot_probe:after_random",
     "usb_loot_probe:deep_paths",
-    "usb_loot_probe:declaration_scope",
-    "usb_loot_probe:weighted_stream",
-    "usb_loot_probe:weighted_loop"
+    "usb_loot_probe:declaration_scope"
   ]
 }

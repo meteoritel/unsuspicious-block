@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.bootstrap.UnsuspiciousBlockCommon;
 import com.meteorite.unsuspiciousblock.core.bootstrap.ModServerLifecycle;
 import com.meteorite.unsuspiciousblock.core.bootstrap.ModContent;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.flag.FeatureFlags;
@@ -419,6 +420,7 @@ public class UnsuspiciousBlockNeoForge {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         ModServerLifecycle.started(event.getServer());
+        LootModifierRuntimeProfiler.serverStarted();
     }
 
     @SubscribeEvent
@@ -426,7 +428,11 @@ public class UnsuspiciousBlockNeoForge {
         try {
             ModServerLifecycle.stopped(event.getServer());
         } finally {
-            NeoForgeLootProbabilityRules.clear(event.getServer());
+            try {
+                LootModifierRuntimeProfiler.serverStopped();
+            } finally {
+                NeoForgeLootProbabilityRules.clear(event.getServer());
+            }
         }
     }
 

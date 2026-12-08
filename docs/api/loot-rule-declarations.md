@@ -1,81 +1,126 @@
 # 战利品规则数据包
 
-考古笔记在资源重载时读取声明。声明为目录补充条件说明、候选物品及概率证据，实际掉落仍由生效战利品表和 Loader 执行。
+考古笔记在资源重载时读取数据声明。声明为目录补充条件说明、条件概率/表域语义、修改器模型、候选物品与自然生成地预设，实际掉落仍由生效战利品表和 Loader 执行。
 
-同一目标以数据包加载顺序决定覆盖。修改器声明在同包内还可用 `priority` 决定覆盖，默认值为 0。最高优先级冲突时该目标使用常规分析。修改后执行 `/reload`。
+同一目标按数据包加载顺序决定覆盖。NeoForge 的类型模板与修改器声明在同包内还支持 `priority` 比较（默认 `0`）；最高优先级存在冲突时跳过该目标声明并记录告警。修改后执行 `/reload`。
 
 ## 自定义条件说明
 
-Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/<path>.json`。目标是已注册的 `LootItemCondition` 类型。Java 描述器和已支持的平台条件优先。
+Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/<path>.json`，目标为已注册的 `LootItemCondition` 类型。Java 描述器与平台 SPI 条件提供方优先于数据包声明。当前支持 `schema_version` 为 `1` 和 `2`。
+
+```json
+{
+  "schema_version": 2,
+  "condition_type": "example:configured_table_chance",
+  "category": "world_fact",
+  "label_key": "example.condition.configured_table_chance",
+  "field_bindings": [
+    {"arg_index": 0, "codec_path": "$.table", "format": "literal"}
+  ],
+  "table_id_from_codec": "$.table",
+  "config_binding": {
+    "mod_id": "example",
+    "config_type": "SERVER",
+    "path": "loot.extra_chance",
+    "default": 0.25
+  }
+}
+```
+
+- **基础展示字段（v1 / v2）**：
+  - `category` 接受 `world_fact` 和 `custom`，前者将数值缺口归为世界事实。
+  - `label_key` 指向资源包翻译键；`field_bindings` 可省略，按从 `0` 连续编号的 `arg_index` 从条件 Codec 输出读取字符串、数字或布尔字面量（支持 `$.field.child` 与显式数组展开 `$.entries[].id`）。绑定失败时回退通用条件说明并在高级提示显示条件 ID。
+- **领域语义扩展（v2）**：
+  - `chance_from_codec`：填写 Codec 路径字符串（或 `{"codec_path": "..."}`），读取 0 到 1 的数值概率生成精确触发（与 `config_binding` 互斥）。
+  - `table_id_from_codec` / `table_prefix_from_codec`：从条件 Codec 输出收窄适用表域（精确表 ID 或表路径前缀）。
+  - `config_binding`：通过 NeoForge 官方 `ModConfigs` / `ModConfigSpec` 只读读取配置值，字段包含 `mod_id`、`config_type`（`COMMON`、`SERVER`、`CLIENT`、`STARTUP`）、`path`（点分字符串或路径段数组）、可选 `invert`（布尔，取补概率）与可选 `default`（数值或布尔），并自动生成 `DynamicStateToken` 参与缓存指纹与配置热刷新。
+
+## NeoForge 修改器类型模板
+
+将类型级模板放在 `data/<namespace>/unsuspiciousblock/loot_modifier_types/<path>.json`（`schema_version: 1`）。模板按已注册的 GLM Codec 类型 `modifier_type` 匹配，可复用于同类型的全部实例。支持顶层或 `contract` 内声明 `mod_version_range`（Maven 区间语法，作用于 `modifier_type` 所属模组，两者不可重复书写）。
 
 ```json
 {
   "schema_version": 1,
-  "condition_type": "example:moon_phase",
-  "category": "world_fact",
-  "label_key": "example.condition.moon_phase",
-  "field_bindings": [
-    {"arg_index": 0, "codec_path": "$.phase", "format": "literal"}
+  "modifier_type": "artifacts:roll_loot_table",
+  "mod_version_range": "[13.0.0,14.0.0)",
+  "contract": {
+    "required_fields": {
+      "$.lootTable": "resource_location"
+    },
+    "optional_fields": {
+      "$.replace": {"type": "boolean", "default": false}
+    }
+  },
+  "cases": [
+    {
+      "when": {"codec_path": "$.replace", "equals": true},
+      "effect": {
+        "kind": "invoke_table",
+        "table_from_codec": "$.lootTable",
+        "merge_mode": "replace_if_nonempty",
+        "call_kind": "modifier_raw"
+      }
+    },
+    {
+      "when": {"codec_path": "$.replace", "equals": false},
+      "effect": {
+        "kind": "invoke_table",
+        "table_from_codec": "$.lootTable",
+        "merge_mode": "append",
+        "call_kind": "modifier_raw"
+      }
+    }
   ]
 }
 ```
 
-- `category` 接受 `world_fact` 和 `custom`。前者将数值缺口归为世界事实。两者都沿用未知求值，单凭文案不会签发场景选项。
-- `field_bindings` 可省略。参数从零连续编号。当前接受字符串、数字和布尔字面量。翻译键由资源包提供。
-- 字段路径从生效条件的 Codec 输出读取，支持 `$.field.child` 和显式数组展开 `$.entries[].id`。条件参数需要一个值。绑定失败时玩家看到通用条件说明，高级提示可查看条件 ID。
+- **`contract`**：校验当前实例的 Codec JSON 契约。`required_fields` 映射 `codec_path -> field_type`，支持 `resource_location`、`boolean`、`number`、`string`、`item_stack_or_id`、`id_list`、`item_list`、`object`、`array`；`optional_fields` 映射 `codec_path -> {"type": ..., "default": ...}`，缺省时按路径前缀顺序写入默认值并校验类型（不含数组通配 `[]`）。
+- **`cases`**：按顺序匹配首个命中的分支。可选 `when` 接受单个谓词对象或谓词数组（全匹配），每条谓词包含 `codec_path` 与唯一比较算子（`exists`、`equals`、`in`、`gt`、`gte`、`lt`、`lte`）；`effect` 通过 `kind` 指定领域效果。
+- 内置示例：[Artifacts 子表模板](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_types/artifacts_roll_loot_table.json) · [Moonlight 追加物品模板](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_types/moonlight_add_item.json)。
 
-## NeoForge 修改器声明
+## NeoForge 修改器实例声明
 
-将声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`。填写实际启用的 `target_modifier` 及其 Codec 类型 `target_modifier_type`。版本 1 支持有序的 `branches`，版本 2 加入 `candidates`，版本 3 加入 `condition_bindings`，版本 4 支持量化说明及装备必要条件。各字段可独立填写。目标和类型可跨保持相同契约的模组版本生效。可选的 `mod_version` 将声明限制在单个版本。 [Lantea 示例](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json)
+将实例声明放在 `data/<namespace>/unsuspiciousblock/loot_modifier_rules/<path>.json`（当前唯一版本 `schema_version: 5`）。填写实际启用的 `target_modifier`，可选声明 `target_modifier_type`、`priority`、`mod_version`（精确版本）或 `mod_version_range`（Maven 区间）。
+
+解析器在各层均执行**严格字段白名单校验**，未允许字段会在加载期携带文件、修改器与区段位置报错，避免配置被静默忽略。每份声明通过 `mode` 选择 `standalone` 或 `overlay` 两种互不混用的形态。
+
+### 独立声明 (`mode: "standalone"`)
+
+当内置直读、SPI 与类型模板均未绑定目标修改器时，由 `standalone` 完整定义该修改器的领域语义。
 
 | 字段 | 语义 |
 |---|---|
-| `requires_origin`、`requires_player` | 声明执行分支的上下文要求。玩家要求为真实服务端玩家。 |
-| `branches[].tables` | 选择 `prefix`、`ids` 或 `from_codec_id_list`。前缀匹配表路径，名单使用完整资源 ID。仅提供说明时省略此字段即沿用分析范围。 |
-| `branches[].operation` | `append` 保留前序掉落，`replace` 以候选替换，`clear` 返回空列表。`replace_archaeology` 在 `archaeology/` 表替换，在其他适用表追加。 |
-| `branches[].items` | `from_codec_item_list` 绑定封闭候选名单。`ids` 声明开放候选，分析继续保留名单外产物的可能。两种名单都使用注册物品 ID。清空和纯说明分支省略此字段。 |
-| `branches[].location_structures` | `from_codec_id_list` 绑定结构 ID 或 `#namespace:tag`。 `when_absent` 可为缺省字段提供显式列表。匹配使用结构部件。 |
-| `branches[].probability` | `mode` 使用 `world_fact`。 `upper_bound_from_codec` 表示已知的 `LootContext.nextFloat()` 触发率上界。 `seed_threshold_from_codec` 表示地点种子门槛，零值排除该分支。 |
-| `branches[].world_conditions` | `key` 指向玩家可读文案。`threshold_from_codec` 可绑定格式化门槛。设置 `assumption: true` 将该事实签发为场景三态选项，默认未指定。设为成立时仍执行声明的概率门槛，设为不成立时排除该分支。缺省 `assumption` 时该行提供说明。 |
-| `branches[].counts_for_completion` | 默认 `true`。设为 `false` 后，掉落仍可显示、搜索、解锁并记日志。该签名具备其他常规路径时仍计入完成度。 |
+| `tables` | 顶层默认表选择器，支持 `{"unrestricted": true}`、`{"prefix": "..."}`、`{"ids": [...]}` 或 `{"from_codec_id_list": "$.path"}`，省略时默认不限表域。 |
+| `branch_model` | 分支组合模型：`sequential`（默认，顺序执行）、`first_matching`（按声明顺序路由首个命中分支，排斥前序表域与条件，类似 `if / else if` 且不因前序内部概率或假设未命中而回落）或 `exclusive`（互斥单选，不可与 `candidates` 混用）。 |
+| `no_op_mass` | 仅在 `branch_model: "exclusive"` 时允许，声明互斥分布中的无动作概率质量。 |
+| 上下文需求 | 使用 `context_requirements` 对象或顶层扁平字段（二选一）：`requires_origin`、`requires_player`、`player_role`（`this_entity`、`attacking_entity`、`this_then_attacking`）、`requires_block_state`、`requires_tool`。 |
+| `branches` | 至少包含一项，按 JSON 顺序绑定；每项具备文件内唯一的 `id`。 |
+| `branches[].tables` / `conditions` / `location_structures` | 分支级表域、原版/自定义条件数组与结构限定（`ids` 或 `from_codec_id_list` + 可选 `when_absent`，支持 `#namespace:tag`）。`first_matching` 中被前序完全覆盖的不可达分支会在编译期裁剪。 |
+| `branches[].probability` | 省略且无未完结假设时默认确定触发（`1.0`）。`mode` 支持：`exact`（必填 `chance`）、`upper_bound`（必填 `upper_bound` 或 `upper_bound_from_codec`）与 `world_fact`（可选 `upper_bound` / `upper_bound_from_codec`，及 `seed_threshold_from_codec`——仅在 Codec 值为 `0` 时短路禁用该分支，非零值维持世界事实语义）。 |
+| `branches[].effect` / `operation` | 二选一（`effect` 可为字符串或带 `kind` 的对象）。支持 `no_op`、`clear`、`append` / `append_items`、`replace_all`、`replace_archaeology`（自动拆分为 `archaeology/` 替换与非考古表追加并过滤空交集）、`remove_item`、`weighted_select`（`choices` 列表含 `weight`、`item`/`items` 与可选 `conditions`）、`invoke_table`（`table`/`table_from_codec`、`call_kind` [`modifier_raw` / `modifier_split_raw` / `modifier_fresh_raw` / `modifier_full`]、`merge_mode`、可选 `fresh_context`）、`opaque_append` 与 `opaque_replace`。物品源支持 `items`、`stack_from_codec`、`items_from_codec`、`from_codec_item_list`，可选 `open_candidates` 与 `split_stacks`。 |
+| `branches[].world_conditions` / `assumption` / `necessary_equipped_item` / `completes_trigger` | 声明玩家可读说明与场景假设。`world_conditions[]` 允许 `key`、`assumption`（布尔）与 `threshold_from_codec`；`assumption` 绑定单个场景前提，可选配 `completes_trigger` 与 `necessary_equipped_item`（`provider: "curios"`、`item`、`player` 角色）。 |
+| `branches[].counts_for_completion` | 默认 `true`；设为 `false` 后物品仍可展示、搜索、解锁与记日志，但该路径自身不计入收集完成度。 |
+| `candidates` | 可选的开放候选补充组（仅 `sequential` / `first_matching` 允许），字段见下文「开放候选」。 |
 
-分支按 JSON 顺序判定表范围和地点条件。前序分支取得执行资格后占用对应范围。封闭候选须覆盖该路径的全部新增产物，替换和清空须符合实际列表操作。
-
-完整的通用证据优先。全未知和部分未知路径都按表、上下文参数和地点拆分，声明补充交集内仍缺失的证据，余集保留通用结果。分支绑定失败时诊断包含分支 ID 和字段原因。已取得的前序范围继续约束后续分支，能证明独立的后续分支仍可绑定。表范围无法绑定时，通用结果覆盖剩余分支。
-
-### 量化分支
-
-版本 4 的 `probability.mode` 支持 `exact` 和 `weighted_pool`。两者指定 `chance` 或 `chance_from_codec`，取值为 0 到 1。表范围使用显式 ID 或路径前缀。通用分析先确定已证的效果、随机质量和产物。匹配到未知路径的声明在候选获取路径和场景的模组联动说明中显示数据包、声明文件、分支、目标规则和声明数值。实际概率沿修改器顺序求值，依据最终列表的可证结果发布精确值、区间、参考值或未知。声明概率为零时仍可查看联动说明。
-
-- `exact` 支持 `append`、`replace` 和 `clear`。追加与替换用 `items.ids` 提供封闭产物，清空使用空列表。
-- `weighted_pool` 使用 `append` 和有序的 `probability.entries`。每项填写一个 `item` 或 `tag`、有限正 `weight`，以及可选的 `conditions`。标签成员按 ID 排序展开，每个成员继承该项的权重。重复项各自保留权重。权重描述声明中的一次加权单选，适用条件随候选展示。
+内置 v5 示例：[Lantea 石板声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json) · [Relics Greed 声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json) · [Relics 遗物声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_relic_loot.json)。
 
 ```json
 {
-  "schema_version": 4,
+  "schema_version": 5,
+  "mode": "standalone",
   "target_modifier": "example:treasure",
   "target_modifier_type": "example:treasure",
   "branches": [
     {
       "id": "chest_treasures",
-      "tables": {
-        "ids": [
-          "minecraft:chests/ancient_city"
-        ]
-      },
-      "operation": "append",
-      "probability": {
-        "mode": "weighted_pool",
-        "chance": 0.2,
-        "entries": [
-          {
-            "item": "minecraft:amethyst_shard",
-            "weight": 2
-          },
-          {
-            "item": "minecraft:echo_shard",
-            "weight": 1
-          }
+      "tables": {"ids": ["minecraft:chests/ancient_city"]},
+      "probability": {"mode": "exact", "chance": 0.2},
+      "effect": {
+        "kind": "weighted_select",
+        "choices": [
+          {"item": "minecraft:amethyst_shard", "weight": 2},
+          {"item": "minecraft:echo_shard", "weight": 1}
         ]
       }
     }
@@ -83,49 +128,23 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 }
 ```
 
-### 装备必要条件
+### 叠加声明 (`mode: "overlay"`)
 
-版本 4 的内联 `condition_bindings` 可为场景假设附上 `necessary_equipped_item` 对象。对象填写 `provider: "curios"`、注册物品 `item` 及 `player`。玩家角色使用 `this_entity`、`attacking_entity` 或 `this_then_attacking`。绑定需要捕获路径证实作用角色。主动读取当前状态时，完整功能槽查询确认缺少物品才把假设赋为假。装备存在或查询无法完成时保留手动值。
+`overlay` 叠加在已有基础领域规则（内置、SPI、类型模板或 Tier 4 回退）之上，不重写修改器的核心效果，并在规则来源 `RuleProvenance` 中追加叠加文件路径以保留完整审计链。
 
-### 整合包示例
+顶层白名单仅允许：`schema_version`、`mode`、`priority`、`target_modifier`、`target_modifier_type`、`mod_version` / `mod_version_range`、`condition_bindings`、`candidates`、`assumption`、`necessary_equipped_item`、`completes_trigger` 与 `world_conditions`。
 
-将以下资源放在 `data/example/unsuspiciousblock/loot_modifier_rules/clear.json`。填写实际 GLM ID、Codec 类型、版本、适用表和资源包翻译键，再执行 `/reload`。示例中的触发取决于玩家状态，因此使用 `world_fact`。
+- **`condition_bindings`（替换未解析外层条件）**：每项允许字段为可选 `id`、必填 `condition_type`、可选 `matches`（与目标条件的规范化 Codec JSON 做结构比对）、可选 `match_index`（当存在多个相同的未解析条件时按 0 起始序位消歧），以及 `predicate` / `predicate_from_codec` 二选一。谓词支持原版条件与 `unsuspiciousblock:loot_world`（通过 `predicate`、`entity` 与 `truncate_origin` 区分实体世界与掉落上下文世界）。 [条件定义](../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/LootWorldCondition.java) · [叠加示例](../../tools/probes/loot_injection/glm-fallback/data/usb_loot_probe/unsuspiciousblock/loot_modifier_rules/bindings.json)
+- **叠加注释与假设**：顶层 `assumption` / `necessary_equipped_item` / `completes_trigger` / `world_conditions` 附加到基础规则的全部适用分支上。
 
-```json
-{
-  "schema_version": 1,
-  "target_modifier": "example:clear_chest",
-  "target_modifier_type": "example:clear_chest",
-  "mod_version": "1.2.0",
-  "branches": [
-    {
-      "id": "clear_chest",
-      "tables": {"ids": ["minecraft:chests/buried_treasure"]},
-      "operation": "clear",
-      "probability": {"mode": "world_fact"},
-      "world_conditions": [{"key": "example.loot.clear_chest"}]
-    }
-  ]
-}
-```
+### 开放候选 (`candidates`)
 
-使用 `descriptions_only: true` 可沿用通用分析的范围和数值，并为具备世界依赖且操作匹配的路径补充条件文案。纯说明分支的 `world_conditions` 使用普通文案。
-
-### 补充未知条件
-
-版本 3 的 `condition_bindings` 为每项指定唯一的 `id`。填写 `condition_type` 时，按条件注册 ID 与可选的 `matches` 完整 Codec 对象，匹配唯一一个尚未解析的外层条件。用 `predicate` 提供谓词，或用 `predicate_from_codec` 从生效修改器的 Codec 输出读取一个谓词。
-
-内联条件填写 `effect: "append"` 或 `effect: "clear"`，匹配尚未确定触发条件的对应列表效果。可用 `tables` 指定显式 ID 或路径前缀，省略时沿用匹配路径范围。填写 `predicate` 或 `assumption` 之一。后者使用语言键签发可选的场景前提，默认未指定。已证明的随机门槛继续参与计算。默认 `completes_trigger: true` 表示该绑定补全触发条件，相交的多个残余分支会报告冲突。设为 `false` 则保留其他未确定的条件，场景中明确排除该前提仍可排除对应路径。 [天气示例](../../tools/probes/loot_injection/glm-fallback/data/usb_loot_probe/unsuspiciousblock/loot_modifier_rules/bindings.json) · [Greed 场景前提](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json)
-
-谓词支持位置、时段、天气、实体属性、方块状态和 `unsuspiciousblock:loot_world`。后者用 `predicate` 包裹地点相关条件，可通过 `entity` 指定实体角色所在的世界，并用 `truncate_origin` 选择向零取整的原点。 [条件定义](../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/LootWorldCondition.java)
-
-### 补充开放候选
-
-候选记录补充产物名单仍开放的路径，包括列表操作已确定且仅识别到部分可能物品的路径。候选沿用活跃规则的作用范围和概率证据。重叠记录可汇入同一目录条目，各自的获取条件可查。已证明无效果或拥有封闭产物名单的路径沿用已知结果。 [内置 Relics 声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_relic_loot.json)
+`standalone` 与 `overlay` 均可通过 `candidates` 为产物名单开放的路径补充已知候选物品；候选沿用活跃规则的作用范围与概率证据。
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 5,
+  "mode": "overlay",
   "target_modifier": "example:chest_rewards",
   "target_modifier_type": "example:weighted_rewards",
   "candidates": [
@@ -143,11 +162,19 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 | 字段 | 语义 |
 |---|---|
-| `id` | 同一资源内唯一。绑定失败时日志列出资源和记录 ID，其余有效记录继续绑定。 |
-| `tables` | 使用完整战利品表 ID 列表 `ids`，或带命名空间的路径前缀 `prefix`，如 `minecraft:chests/`。 |
-| `items` | 物品 ID 或以 `#` 开头的物品标签。使用与该表范围对应的候选名单。 |
-| `conditions` | 可选的原版 `minecraft:location_check` 列表。记录的条件随获取路径显示。 |
-| `counts_for_completion` | 默认 `false`。已知候选仍可显示、搜索和追踪。为经确认的常规产物显式启用时，该路径计入完成度。 |
+| `id` | 同一声明内唯一；绑定失败时日志输出文件、修改器与候选组定位，其余有效组继续绑定。 |
+| `tables` | 表选择器，支持 `unrestricted`、`prefix`、`ids` 或 `from_codec_id_list`。 |
+| `items` | 非空数组，成员为物品 ID 或 `#namespace:tag` 物品标签。 |
+| `conditions` | 可选条件列表，随对应候选获取路径展示与参与场景过滤。 |
+| `counts_for_completion` | 默认 `false`；设为 `true` 时该候选路径计入完成度。 |
+| 注释与假设字段 | 可选 `assumption`、`necessary_equipped_item`、`completes_trigger`、`world_conditions`。 |
+
+## NeoForge 公开 Java SPI 与诊断草案
+
+当第三方修改器或条件依赖未出现在 Codec JSON 中的公开 Java API 或动态配置状态时，可通过公开 SPI 接入：
+
+- 实现 [`LootModifierSemanticsProvider`](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootModifierSemanticsProvider.java)（绑定 GLM Codec 类型）或 [`LootConditionSemanticsProvider`](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootConditionSemanticsProvider.java)（绑定 `LootItemConditionType`），经 [`LootSemanticsRegistry`](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootSemanticsRegistry.java) 显式注册或通过 `META-INF/services/` 暴露；显式注册优先于服务发现，并按资源代快照固化。动态依赖通过 `DynamicStateToken` 纳入缓存指纹与增量核验。内置示例见 [Artifacts 条件 SPI](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/compat/artifacts/ArtifactsLootConditionSemantics.java)。
+- **运行期画像与离线草案导出**：管理员可通过 `/usb journal catalog glm profile <start|stop|clear|status>` 采集真实掉落中的 GLM 行为摘要，用 `/usb journal catalog glm inspect <table_or_modifier>` 检查五层解析槽位与诊断原因，并用 `/usb journal catalog glm export-draft <modifier_or_type>` 导出待审校的类型模板或 v5 实例草案至 `config/unsuspiciousblock/glm_drafts/`。草案携带 `_review_required: true` 标记且绝不被模组自动加载，经人工校验删去审校字段并迁入数据包目录后通过 `/reload` 生效。
 
 ## 物品变体声明
 

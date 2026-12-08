@@ -101,32 +101,6 @@ Probe.lootInjectionDrops = function () {
     return drops.sort();
 };
 
-Probe.lootModifierAudit = function (types) {
-    var launcher = Probe.type('cpw.mods.modlauncher.Launcher').INSTANCE;
-    var key = Probe.type('cpw.mods.modlauncher.api.IEnvironment$Keys').AUDITTRAIL.get();
-    var audit = launcher.environment().getProperty(key).get();
-    // @java static LootModifierProbe#active() -> Map
-    var active = Probe.lootModifierBridge().active();
-    var result = [];
-    active.forEach(function (id, modifier) {
-        var name = types[String(id)];
-        if (name === undefined) return;
-        var layer = launcher.findLayerManager().get()
-            .getLayer(Probe.type('cpw.mods.modlauncher.api.IModuleLayerManager$Layer').GAME).get();
-        var loader = layer.findLoader(layer.modules().iterator().next().getName());
-        var type = loader.getLoadedClass(name);
-        if (!type.isInstance(modifier)) throw new Error('活跃实例类型有误 ' + id);
-        var module = type.getModule();
-        var reference = module.getLayer().configuration().findModule(module.getName());
-        var activities = [];
-        audit.getActivityFor(type.getName()).forEach(function (activity) { activities.push(String(activity.getActivityString())); });
-        result.push({id: String(id), type: String(type.getName()), module: String(module.getName()),
-            liveDefinition: type.isInstance(modifier), source: String(type.getProtectionDomain().getCodeSource().getLocation()),
-            moduleSource: String(reference.get().reference().location().get()), activities: activities});
-    });
-    return result;
-};
-
 function activeLootModifier(modifierId) {
     // @java static LootModifierProbe#active() -> Map
     return Probe.lootModifierBridge().active().get(Probe.id(modifierId));
@@ -136,11 +110,6 @@ Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
     var ids = new (Probe.type('java.util.ArrayList'))();
     tableIds.forEach(function (id) { ids.add(Probe.id(id)); });
     Probe.type('com.meteorite.tools.lootprobe.LootProbe').selectFixtureTables(activeLootModifier(modifierId), ids);
-    return true;
-};
-
-Probe.lootInjectionSetFixtureWeight = function (modifierId, weight) {
-    Probe.type('com.meteorite.tools.lootprobe.LootProbe').setFixtureWeight(activeLootModifier(modifierId), weight);
     return true;
 };
 

@@ -1,6 +1,9 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
 
@@ -16,6 +19,7 @@ public final class NeoForgeLootProbabilityRules {
     public static LootRuleCapture capture(MinecraftServer server) {
         var pipeline = NeoForgeLootPipeline.capture(server);
         current = new Capture(server, pipeline);
+        LootModifierRuntimeProfiler.resourceGenerationChanged(pipeline.modifierTypes());
         return pipeline.lootRules();
     }
 
@@ -30,6 +34,22 @@ public final class NeoForgeLootProbabilityRules {
     public static List<NeoForgeLootPipeline.SlotSnapshot> snapshots() {
         var snapshot = current;
         return snapshot == null ? List.of() : snapshot.pipeline().snapshots();
+    }
+
+    /** 仅允许当前服务端读取本资源代的有序 GLM 诊断槽位。 */
+    @SuppressWarnings("resource") // 只核对调用服务端归属，资源生命周期由事件总线管理。
+    public static List<LootModifierDiagnostics.Slot> inspect(MinecraftServer server, ResourceLocation target) {
+        var snapshot = current;
+        return snapshot == null || snapshot.server() != server ? List.of()
+                : snapshot.pipeline().inspect(target);
+    }
+
+    /** 按需读取指定 GLM 或 Codec 类型的安全编码草案来源。 */
+    @SuppressWarnings("resource") // 只核对调用服务端归属，资源生命周期由事件总线管理。
+    public static @Nullable LootModifierDiagnostics.DraftSource draft(MinecraftServer server,
+                                                                        ResourceLocation identifier) {
+        var snapshot = current;
+        return snapshot == null || snapshot.server() != server ? null : snapshot.pipeline().draft(identifier);
     }
 
     /** 只清除正在关闭的服务端所拥有的捕获。 */

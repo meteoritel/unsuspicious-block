@@ -17,18 +17,23 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.T
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool.Builder;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -135,8 +140,7 @@ public final class LootCatalogProbe {
         result.put("bonusRollsGate", gate == null || gate.bonusRollsGate().isEmpty() ? null : gate.bonusRollsGate().getAsDouble());
         result.put("pathCount", paths.size());
         result.put("conditions", first == null ? List.of() : first.allConditions().stream().map(condition ->
-                Map.of("type", String.valueOf(condition.conditionType()), "kind", condition.kind().toString(),
-                        "fidelity", condition.metadata().getOrDefault("analysis_fidelity", "full"))).toList());
+                Map.of("type", String.valueOf(condition.conditionType()), "kind", condition.kind().toString())).toList());
         return result;
     }
 
@@ -424,23 +428,69 @@ public final class LootCatalogProbe {
     }
 
     private static Rule inspectRule(LootModifierRule rule, ResourceLocation table) {
-        var paths = rule.paths().stream()
-                .filter(path -> path.chance() != 0 && path.tables().stream().allMatch(test -> test.passes(table)))
-                .map(LootCatalogProbe::inspectPath)
+        var domain = rule.domain();
+        var paths = domain.branches().branches().stream()
+                .filter(branch -> branch.trigger().maximum() > 0 && branch.scope().includes(table))
+                .map(LootCatalogProbe::inspectBranch)
                 .toList();
-        var first = paths.getFirst();
-        return new Rule(rule.id().toString(), first.operation(), first.child(), paths);
+        String operation = paths.isEmpty() ? "NO_OP" : paths.getFirst().operation();
+        String child = paths.size() == 1 ? paths.getFirst().child() : null;
+        var provenance = domain.provenance();
+        return new Rule(rule.id().toString(), provenance.tier().name(), provenance.sourceId(),
+                provenance.semanticVersion(), domain.cacheable(),
+                rule.diagnostics().stream().map(diagnostic -> diagnostic.stage()).toList(), operation, child,
+                rule.conditions().stream().map(LootCatalogProbe::conditionSummary).toList(), paths);
     }
 
-    private static RulePath inspectPath(LootModifierRule.Path path) {
-        var tests = path.tests().stream().map(test -> new InputTest(itemId(test.item()), test.present())).toList();
-        var parameters = path.parameters().stream().map(test -> new ParameterTest(
-                test.parameter().getName().toString(), test.matches(),
-                test.type() == null ? null : test.type().getName())).toList();
-        var draws = path.draws().stream().map(draw -> new Draw(draw.table().toString(), draw.kind().name())).toList();
-        String child = draws.size() == 1 ? draws.getFirst().table() : null;
-        return new RulePath(tests, parameters, path.operation().name(), path.chance(), child, draws,
-                itemId(path.removedItem()));
+    private static RulePath inspectBranch(RuleBranch branch) {
+        var tests = branch.inputTests().stream().map(test -> new InputTest(itemId(test.item()), test.present())).toList();
+        var requirements = branch.requirements().stream().map(LootCatalogProbe::requirementSummary).toList();
+        var effect = branch.effect();
+        String operation = effectName(effect);
+        var draws = effect instanceof RuleEffect.InvokeTable invoke
+                ? List.of(new Draw(invoke.table().toString(), invoke.kind().name())) : List.<Draw>of();
+        String child = effect instanceof RuleEffect.InvokeTable invoke ? invoke.table().toString() : null;
+        String removedItem = effect instanceof RuleEffect.RemoveItem remove ? itemId(remove.item()) : null;
+        return new RulePath(tests, requirements, operation, branch.trigger().maximum(), child, draws,
+                removedItem, scopeSummary(branch.scope()), branch.conditions().stream()
+                .map(LootCatalogProbe::conditionSummary).toList());
+    }
+
+    private static String effectName(RuleEffect effect) {
+        return switch (effect) {
+            case RuleEffect.NoOp ignored -> "NO_OP";
+            case RuleEffect.AppendItems ignored -> "APPEND_ITEMS";
+            case RuleEffect.ReplaceAll ignored -> "REPLACE_ALL";
+            case RuleEffect.RemoveItem ignored -> "REMOVE_ITEM";
+            case RuleEffect.WeightedSelect ignored -> "WEIGHTED_SELECT";
+            case RuleEffect.InvokeTable ignored -> "INVOKE_TABLE";
+            case RuleEffect.OpaqueEffect opaque -> "OPAQUE_" + opaque.mutation().name();
+        };
+    }
+
+    private static String requirementSummary(ContextRequirement requirement) {
+        return switch (requirement) {
+            case ContextRequirement.RequiresOrigin ignored -> "requires_origin";
+            case ContextRequirement.RequiresPlayer(var role) -> "player_role=" + role.name();
+            case ContextRequirement.RequiresBlockState ignored -> "requires_block_state";
+            case ContextRequirement.RequiresTool ignored -> "requires_tool";
+            case ContextRequirement.RequiresEquipment(var equipment) -> equipment.toString();
+        };
+    }
+
+    private static String conditionSummary(LootItemCondition condition) {
+        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        return (id == null ? "unknown" : id.toString()) + " " + condition;
+    }
+
+    private static String scopeSummary(TableScope scope) {
+        return switch (scope) {
+            case TableScope.Unrestricted ignored -> "*";
+            case TableScope.ExactTables exact -> exact.ids().stream().map(ResourceLocation::toString).sorted().toList().toString();
+            case TableScope.PrefixTables prefixes -> prefixes.prefixes().stream().map(Object::toString).sorted().toList().toString();
+            case TableScope.Union union -> union.exact().ids().stream().map(ResourceLocation::toString).sorted().toList()
+                    + " + " + union.prefixes().prefixes().stream().map(Object::toString).sorted().toList();
+        };
     }
 
     private static @Nullable String itemId(@Nullable Item item) {
@@ -455,14 +505,15 @@ public final class LootCatalogProbe {
         }
     }
 
-    private record Rule(String id, String operation, @Nullable String child, List<RulePath> paths) {}
+    private record Rule(String id, String tier, String sourceId, String semanticVersion, boolean cacheable,
+                        List<String> diagnosticStages,
+                        String operation, @Nullable String child, List<String> outerConditions, List<RulePath> paths) {}
 
-    private record RulePath(List<InputTest> tests, List<ParameterTest> parameters, String operation, double chance,
-                            @Nullable String child, List<Draw> draws, @Nullable String removedItem) {}
+    private record RulePath(List<InputTest> tests, List<String> requirements, String operation, double chance,
+                            @Nullable String child, List<Draw> draws, @Nullable String removedItem,
+                            String scope, List<String> conditions) {}
 
     private record InputTest(@Nullable String item, boolean present) {}
-
-    private record ParameterTest(String id, boolean present, @Nullable String type) {}
 
     private record Draw(String table, String kind) {}
 
