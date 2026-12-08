@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": [
+      "minecraft:chests/bastion_bridge",
+      "minecraft:chests/bastion_hoglin_stable",
+      "minecraft:chests/bastion_other",
+      "minecraft:chests/bastion_treasure"
+    ]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:the_nether",
+    "biomes": [
+      "minecraft:crimson_forest",
+      "minecraft:nether_wastes",
+      "minecraft:soul_sand_valley",
+      "minecraft:warped_forest"
+    ],
+    "origin_rounding": "truncate"
+  }
+}

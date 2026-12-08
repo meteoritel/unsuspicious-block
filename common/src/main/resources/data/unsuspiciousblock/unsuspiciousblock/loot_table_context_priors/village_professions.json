@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": [
+      "minecraft:chests/village/village_armorer",
+      "minecraft:chests/village/village_butcher",
+      "minecraft:chests/village/village_cartographer",
+      "minecraft:chests/village/village_fisher",
+      "minecraft:chests/village/village_fletcher",
+      "minecraft:chests/village/village_mason",
+      "minecraft:chests/village/village_shepherd",
+      "minecraft:chests/village/village_tannery",
+      "minecraft:chests/village/village_temple",
+      "minecraft:chests/village/village_toolsmith",
+      "minecraft:chests/village/village_weaponsmith"
+    ]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": [
+      "minecraft:desert",
+      "minecraft:meadow",
+      "minecraft:plains",
+      "minecraft:savanna",
+      "minecraft:snowy_plains",
+      "minecraft:snowy_taiga",
+      "minecraft:taiga"
+    ],
+    "origin_rounding": "truncate"
+  }
+}

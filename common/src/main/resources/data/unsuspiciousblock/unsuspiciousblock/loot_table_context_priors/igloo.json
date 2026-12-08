@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": ["minecraft:chests/igloo_chest"]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": [
+      "minecraft:snowy_plains",
+      "minecraft:snowy_slopes",
+      "minecraft:snowy_taiga"
+    ],
+    "origin_rounding": "truncate"
+  }
+}

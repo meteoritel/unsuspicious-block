@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": ["minecraft:chests/village/village_plains_house"]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": ["minecraft:meadow", "minecraft:plains"],
+    "origin_rounding": "truncate"
+  }
+}

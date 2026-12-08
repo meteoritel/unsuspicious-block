@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": ["minecraft:chests/village/village_savanna_house"]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": ["minecraft:savanna"],
+    "origin_rounding": "truncate"
+  }
+}

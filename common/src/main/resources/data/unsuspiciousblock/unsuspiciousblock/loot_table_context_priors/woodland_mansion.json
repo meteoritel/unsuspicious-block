@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": ["minecraft:chests/woodland_mansion"]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": ["minecraft:dark_forest"],
+    "origin_rounding": "truncate"
+  }
+}

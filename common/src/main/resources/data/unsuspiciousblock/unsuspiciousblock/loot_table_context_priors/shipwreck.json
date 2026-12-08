@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": [
+      "minecraft:chests/shipwreck_map",
+      "minecraft:chests/shipwreck_supply",
+      "minecraft:chests/shipwreck_treasure"
+    ]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": [
+      "minecraft:beach",
+      "minecraft:cold_ocean",
+      "minecraft:deep_cold_ocean",
+      "minecraft:deep_frozen_ocean",
+      "minecraft:deep_lukewarm_ocean",
+      "minecraft:deep_ocean",
+      "minecraft:frozen_ocean",
+      "minecraft:lukewarm_ocean",
+      "minecraft:ocean",
+      "minecraft:snowy_beach",
+      "minecraft:warm_ocean"
+    ],
+    "origin_rounding": "truncate"
+  }
+}

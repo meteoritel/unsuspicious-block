@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": [
+      "minecraft:chests/jungle_temple",
+      "minecraft:chests/jungle_temple_dispenser"
+    ]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "biomes": ["minecraft:bamboo_jungle", "minecraft:jungle"],
+    "origin_rounding": "truncate"
+  }
+}
