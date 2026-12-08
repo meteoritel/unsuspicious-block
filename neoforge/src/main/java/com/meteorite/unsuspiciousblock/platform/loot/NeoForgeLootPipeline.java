@@ -36,7 +36,6 @@ import java.util.Objects;
 import java.util.Set;
 
 /** 以 NeoForge 当前调度顺序向目录发布五层解析得到的领域规则。 */
-@SuppressWarnings("unused") // 由平台捕获入口、配置桥和诊断命令接入。
 public final class NeoForgeLootPipeline {
     private static final String SEMANTIC_VERSION = "1";
     private final Generation generation;
@@ -54,7 +53,9 @@ public final class NeoForgeLootPipeline {
                 slots.add(new Slot(slots.size(), id, modifier, new NeoForgeLootCodec(modifier, ops))));
         generation = new Generation(context, spi, List.copyOf(slots),
                 new NeoForgeLootTypeTemplates(server.getResourceManager()), new NeoForgeLootRuleSchemaV5(context));
-        diagnosticSource = new ActiveRules(conditions);
+        long revision = NeoForgeLootConditionSemantics.configRevision();
+        var phases = generation.slots().stream().map(slot -> new PhaseSlot(slot, captureOuter(slot, conditions))).toList();
+        diagnosticSource = new ActiveRules(conditions, phases, revision);
         capture = new LootRuleCapture(diagnosticSource);
     }
 
@@ -89,15 +90,19 @@ public final class NeoForgeLootPipeline {
 
     private final class ActiveRules implements LootRuleCapture.Provider {
         private final NeoForgeLootConditionSemantics conditions;
-        private final long configRevision = NeoForgeLootConditionSemantics.configRevision();
         private final List<PhaseSlot> slots;
+        private final Set<PhaseSlot> configurationSlots = new LinkedHashSet<>();
+        private final Set<PhaseSlot> dynamicSlots = new LinkedHashSet<>();
         private final Set<ResourceLocation> tracked = new LinkedHashSet<>();
+        private long checkedConfigRevision;
         private volatile List<LootModifierRule> published = List.of();
         private volatile List<SlotSnapshot> inspected = List.of();
 
-        private ActiveRules(NeoForgeLootConditionSemantics conditions) {
+        private ActiveRules(NeoForgeLootConditionSemantics conditions, List<PhaseSlot> slots, long revision) {
             this.conditions = conditions;
-            slots = generation.slots().stream().map(slot -> new PhaseSlot(slot, captureOuter(slot, conditions))).toList();
+            this.slots = slots;
+            checkedConfigRevision = revision;
+            slots.forEach(this::watch);
         }
 
         @Override
@@ -111,14 +116,9 @@ public final class NeoForgeLootPipeline {
             boolean changed = false;
             for (var slot : slots) {
                 if (slot.resolved != null) continue;
-                if (tables.stream().anyMatch(slot.phase.potentialScope()::includes)
-                        && slot.phase.dependencies().stream().anyMatch(NeoForgeLootConditionSemantics.Resolved::changed)) {
-                    slot.phase = captureOuter(slot.slot, conditions.freshSnapshot());
-                }
-                if (shouldActivate(slot.phase, tables)) {
-                    slot.resolved = resolveSlot(slot, conditions);
-                    changed = true;
-                }
+                if (!shouldActivate(slot.phase, tables)) continue;
+                activate(slot);
+                changed = true;
             }
             if (changed) publish();
             return new LootRuleCapture.Activation(published, changed);
@@ -134,31 +134,80 @@ public final class NeoForgeLootPipeline {
 
         @Override
         public boolean inputsChanged(Set<ResourceLocation> activeTables) {
-            if (configRevision != NeoForgeLootConditionSemantics.configRevision()) return true;
-            for (var slot : slots) {
-                if (activeTables.stream().noneMatch(slot.phase.potentialScope()::includes)) continue;
-                if (slot.resolved == null ? slot.phase.dependencies().stream().anyMatch(NeoForgeLootConditionSemantics.Resolved::changed)
-                        : slot.resolved.changed()) return true;
-            }
-            return false;
+            boolean checkConfig = checkedConfigRevision != NeoForgeLootConditionSemantics.configRevision();
+            return conditions.publishedInputsChanged(checkConfig)
+                    || watchedSlots(checkConfig).stream().anyMatch(slot -> needsRefresh(slot, activeTables, checkConfig));
         }
 
         @Override
         public LootRuleCapture refresh(LootRuleCapture previous, Set<ResourceLocation> activeTables) {
-            if (!inputsChanged(activeTables)) return previous;
-            var next = new ActiveRules(conditions.freshSnapshot());
-            for (var previousSlot : slots) {
-                if (previousSlot.resolved == null) continue;
-                var nextSlot = next.slots.get(previousSlot.slot.index());
-                if (previousSlot.phase.scope().equals(nextSlot.phase.scope()) && !previousSlot.resolved.changed()) {
-                    nextSlot.resolved = previousSlot.resolved;
-                }
+            long revision = NeoForgeLootConditionSemantics.configRevision();
+            boolean checkConfig = checkedConfigRevision != revision;
+            var changed = new LinkedHashSet<Slot>();
+            watchedSlots(checkConfig).stream().filter(slot -> needsRefresh(slot, activeTables, checkConfig))
+                    .map(slot -> slot.slot).forEach(changed::add);
+            boolean configChanged = conditions.publishedInputsChanged(checkConfig)
+                    || checkConfig && slots.stream().filter(slot -> slot.resolved == null)
+                    .filter(slot -> activeTables.stream().anyMatch(slot.phase.potentialScope()::includes))
+                    .anyMatch(slot -> slot.phase.dependencies().stream()
+                            .anyMatch(dependency -> dependency.changed(true)));
+            if (configChanged) {
+                slots.stream().filter(slot -> slot.resolved == null)
+                        .filter(slot -> activeTables.stream().anyMatch(slot.phase.potentialScope()::includes))
+                        .filter(slot -> slot.phase.dependencies().stream().anyMatch(dependency -> dependency.changed(true)))
+                        .map(slot -> slot.slot).forEach(changed::add);
             }
-            var tables = new LinkedHashSet<>(tracked);
-            tables.addAll(activeTables);
-            if (!next.ensureScope(tables).changed()) next.publish();
+            if (changed.isEmpty() && !configChanged) {
+                checkedConfigRevision = revision;
+                return previous;
+            }
+            var fresh = conditions.freshSnapshot();
+            var nextSlots = slots.stream().map(PhaseSlot::copy).toList();
+            var next = new ActiveRules(fresh, List.copyOf(nextSlots), revision);
+            next.tracked.addAll(tracked);
+            next.tracked.addAll(activeTables);
+            for (var slot : changed) {
+                var replacement = nextSlots.get(slot.index());
+                boolean wasResolved = replacement.resolved != null;
+                replacement.phase = captureOuter(replacement.slot, fresh);
+                replacement.resolved = null;
+                next.watch(replacement);
+                if (wasResolved || shouldActivate(replacement.phase, next.tracked)) next.activate(replacement);
+            }
+            next.publish();
             diagnosticSource = next;
             return new LootRuleCapture(next);
+        }
+
+        private Set<PhaseSlot> watchedSlots(boolean checkConfig) {
+            if (!checkConfig || configurationSlots.isEmpty()) return dynamicSlots;
+            var all = new LinkedHashSet<>(configurationSlots);
+            all.addAll(dynamicSlots);
+            return all;
+        }
+
+        private boolean needsRefresh(PhaseSlot slot, Set<ResourceLocation> activeTables, boolean checkConfig) {
+            if (activeTables.stream().noneMatch(slot.phase.potentialScope()::includes)) return false;
+            if (slot.resolved != null) return slot.resolved.changed(checkConfig);
+            return slot.phase.dependencies().stream().anyMatch(dependency -> dependency.changed(checkConfig));
+        }
+
+        private void activate(PhaseSlot slot) {
+            slot.resolved = resolveSlot(slot, conditions);
+            watch(slot);
+        }
+
+        private void watch(PhaseSlot slot) {
+            configurationSlots.remove(slot);
+            dynamicSlots.remove(slot);
+            if (slot.phase.potentialScope().isEmpty()) return;
+            var dependencies = slot.resolved == null ? slot.phase.dependencies() : slot.resolved.dependencies();
+            for (var dependency : dependencies) {
+                if (dependency.currentState() == null) continue;
+                if (dependency.config() == null) dynamicSlots.add(slot);
+                else configurationSlots.add(slot);
+            }
+            if (slot.resolved != null && !slot.resolved.tokens().isEmpty()) dynamicSlots.add(slot);
         }
 
         @Override
@@ -331,14 +380,20 @@ public final class NeoForgeLootPipeline {
             this.slot = slot;
             this.phase = phase;
         }
+
+        private PhaseSlot copy() {
+            var copy = new PhaseSlot(slot, phase);
+            copy.resolved = resolved;
+            return copy;
+        }
     }
 
     private record ResolvedSlot(LootModifierRule rule, SlotSnapshot snapshot,
                                 List<NeoForgeLootConditionSemantics.Resolved> dependencies,
                                 @Nullable LootModifierSemanticsProvider provider, List<DynamicStateToken> tokens) {
-        boolean changed() {
-            if (dependencies.stream().anyMatch(NeoForgeLootConditionSemantics.Resolved::changed)) return true;
-            if (provider == null) return false;
+        boolean changed(boolean checkConfig) {
+            if (dependencies.stream().anyMatch(dependency -> dependency.changed(checkConfig))) return true;
+            if (provider == null || tokens.isEmpty()) return false;
             try {
                 return tokens.stream().anyMatch(token -> !Objects.equals(token, provider.currentState(token)));
             } catch (RuntimeException | LinkageError | AssertionError failure) {

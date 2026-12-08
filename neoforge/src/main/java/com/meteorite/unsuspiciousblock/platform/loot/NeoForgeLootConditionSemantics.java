@@ -29,7 +29,9 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
@@ -45,6 +47,9 @@ public final class NeoForgeLootConditionSemantics {
     private final LootConditionDescriptions descriptions;
     private final Map<ResourceLocation, JsonObject> configDeclarations;
     private final Map<LootItemCondition, Resolved> resolved = Collections.synchronizedMap(new IdentityHashMap<>());
+    private final Map<ConfigBinding, Optional<LootConditionSemanticResult>> configValues = new ConcurrentHashMap<>();
+    private final Map<ConfigBinding, Resolved> observedConfigs = new ConcurrentHashMap<>();
+    private final Map<DynamicStateToken, Resolved> observedTokens = new ConcurrentHashMap<>();
 
     private NeoForgeLootConditionSemantics(AnalysisContext context, LootSemanticsRegistry.Snapshot spi,
                                           LootConditionDescriptions descriptions, Map<ResourceLocation, JsonObject> configDeclarations) {
@@ -69,7 +74,6 @@ public final class NeoForgeLootConditionSemantics {
     }
 
     /** 供 NeoForge 配置事件标记重读边界，实际读取由服务端解析时完成。 */
-    @SuppressWarnings("unused") // 平台配置事件的失效入口。
     public static void invalidateConfigSnapshot() {
         CONFIG_REVISION.incrementAndGet();
     }
@@ -80,7 +84,24 @@ public final class NeoForgeLootConditionSemantics {
 
     /** 未建模的条件交给公共条件层。传入本次绑定使用的注册表操作。 */
     public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        return resolve(condition, ops).result();
+        var bound = resolve(condition, ops);
+        if (bound.currentState() != null) {
+            if (bound.config() != null) observedConfigs.putIfAbsent(bound.config(), bound);
+            else if (bound.result() != null && bound.result().stateToken() != null) {
+                observedTokens.putIfAbsent(bound.result().stateToken(), bound);
+            }
+        }
+        return bound.result();
+    }
+
+    /** 无 Codec 上下文的旧入口借用当前服务端注册表。 */
+    public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition) {
+        return resolveCondition(condition, context.ops());
+    }
+
+    boolean publishedInputsChanged(boolean checkConfig) {
+        return checkConfig && observedConfigs.values().stream().anyMatch(Resolved::changed)
+                || observedTokens.values().stream().anyMatch(Resolved::changed);
     }
 
     /** 查询标准配置的已生效概率与快照令牌，缺失或失配交给条件层按未知处理。 */
@@ -98,30 +119,27 @@ public final class NeoForgeLootConditionSemantics {
     }
 
     Resolved resolve(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        if (ops != context.ops()) return bind(condition, ops);
-        long revision = configRevision();
-        return resolved.compute(condition, (key, previous) -> previous != null && previous.revision() == revision
-                ? previous : bind(key, ops, revision));
+        if (ops != context.ops()) {
+            var existing = resolved.get(condition);
+            return existing == null ? bind(condition, ops) : existing;
+        }
+        return resolved.computeIfAbsent(condition, key -> bind(key, ops));
     }
 
     private Resolved bind(LootItemCondition condition, DynamicOps<JsonElement> ops) {
-        return bind(condition, ops, configRevision());
-    }
-
-    private Resolved bind(LootItemCondition condition, DynamicOps<JsonElement> ops, long revision) {
         List<String> diagnostics = new ArrayList<>();
-        if (condition instanceof LootTableIdCondition table) {
-            var json = LootTableIdCondition.CODEC.codec().encodeStart(JsonOps.INSTANCE, table).getOrThrow();
-            var scope = new TableScope.ExactTables(Set.of(LootRuleJson.id(json.getAsJsonObject().get(TABLE_ID))));
-            return new Resolved(new LootConditionSemanticResult(null, scope, null, null, true), List.of(), null, revision);
+        var table = tableId(condition);
+        if (table != null) {
+            var scope = new TableScope.ExactTables(Set.of(table));
+            return new Resolved(new LootConditionSemanticResult(null, scope, null, null, true), List.of(), null, null);
         }
         ResourceLocation id;
         try {
             id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         } catch (RuntimeException | LinkageError | AssertionError failure) {
-            return new Resolved(null, List.of("Condition type lookup failed: " + failure), null, revision);
+            return new Resolved(null, List.of("Condition type lookup failed: " + failure), null, null);
         }
-        if (id == null) return new Resolved(null, List.of("Unregistered condition type"), null, revision);
+        if (id == null) return new Resolved(null, List.of("Unregistered condition type"), null, null);
         var entries = spi.conditions().getOrDefault(id, List.of());
         if (entries.size() > 1) diagnostics.add("Conflicting condition SPI providers for " + id);
         if (entries.size() == 1) {
@@ -135,7 +153,7 @@ public final class NeoForgeLootConditionSemantics {
                 var result = provider.resolve(condition, analysis);
                 if (result != null) {
                     var token = result.stateToken();
-                    return new Resolved(result, List.of(), token == null ? null : () -> provider.currentState(token), revision);
+                    return new Resolved(result, List.of(), token == null ? null : () -> provider.currentState(token), null);
                 }
                 diagnostics.add("Condition SPI declined " + id);
             } catch (RuntimeException | LinkageError | AssertionError failure) {
@@ -143,7 +161,7 @@ public final class NeoForgeLootConditionSemantics {
             }
         }
         var config = configDeclarations.get(id);
-        if (config != null && descriptions.contains(id)) return bindConfig(condition, ops, id, config, diagnostics, revision);
+        if (config != null && descriptions.contains(id)) return bindConfig(condition, ops, id, config, diagnostics);
         LootConditionSemanticResult result;
         try {
             result = descriptions.resolve(condition, ops);
@@ -151,30 +169,37 @@ public final class NeoForgeLootConditionSemantics {
             diagnostics.add("Condition declaration for " + id + ": " + failure);
             result = null;
         }
-        return new Resolved(result, diagnostics, null, revision);
+        return new Resolved(result, diagnostics, null, null);
+    }
+
+    static @Nullable ResourceLocation tableId(LootItemCondition condition) {
+        if (!(condition instanceof LootTableIdCondition table)) return null;
+        var json = LootTableIdCondition.CODEC.codec().encodeStart(JsonOps.INSTANCE, table).getOrThrow();
+        return LootRuleJson.id(json.getAsJsonObject().get(TABLE_ID));
     }
 
     private Resolved bindConfig(LootItemCondition condition, DynamicOps<JsonElement> ops, ResourceLocation id,
-                                JsonObject declaration, List<String> diagnostics, long revision) {
+                                JsonObject declaration, List<String> diagnostics) {
         TableScope scope = TableScope.Unrestricted.INSTANCE;
         try {
             scope = declaredScope(condition, ops, declaration);
             if (declaration.has("chance_from_codec")) throw new IllegalArgumentException("Use only one condition probability source");
             var binding = configBinding(LootRuleJson.object(declaration.get(CONFIG_BINDING)));
-            var config = NeoForgeLootConfig.resolve(binding);
+            var config = configValues.computeIfAbsent(binding, key -> Optional.ofNullable(resolveConfig(key)))
+                    .orElse(null);
             if (config == null) {
                 diagnostics.add("Unresolved config_binding for " + id + ": " + binding.path());
                 return new Resolved(new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope,
                         descriptions.describe(condition, ops), null, false), diagnostics,
-                        () -> state(binding), revision, true);
+                        () -> state(binding), binding);
             }
             return new Resolved(new LootConditionSemanticResult(config.trigger(), scope,
                     descriptions.describe(condition, ops), config.stateToken(), config.cacheable()),
-                    diagnostics, () -> state(binding), revision);
+                    diagnostics, () -> state(binding), binding);
         } catch (RuntimeException | LinkageError | AssertionError failure) {
             diagnostics.add("Invalid config_binding for " + id + ": " + failure);
             return new Resolved(new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope,
-                    descriptions.describe(condition, ops), null, false), diagnostics, null, revision);
+                    descriptions.describe(condition, ops), null, false), diagnostics, null, null);
         }
     }
 
@@ -219,20 +244,19 @@ public final class NeoForgeLootConditionSemantics {
     }
 
     record Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,
-                    @Nullable Supplier<DynamicStateToken> currentState, long revision, boolean watchMissing) {
+                    @Nullable Supplier<DynamicStateToken> currentState, @Nullable ConfigBinding config) {
         Resolved {
             diagnostics = List.copyOf(diagnostics);
         }
 
-        Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,
-                 @Nullable Supplier<DynamicStateToken> currentState, long revision) {
-            this(result, diagnostics, currentState, revision, false);
+        boolean changed(boolean checkConfig) {
+            return (config == null || checkConfig) && changed();
         }
 
         boolean changed() {
             if (currentState == null) return false;
             try {
-                var captured = watchMissing ? null : Objects.requireNonNull(result).stateToken();
+                var captured = Objects.requireNonNull(result).stateToken();
                 return !Objects.equals(captured, currentState.get());
             } catch (RuntimeException | LinkageError | AssertionError failure) {
                 Constants.LOG.debug("{}Cannot refresh loot condition state: {}", Constants.LOG_TAG, failure.toString());

@@ -28,7 +28,7 @@ public final class ArtifactsLootConditionSemantics implements LootConditionSeman
     private static final String CONDITION_CLASS = "artifacts.loot.ConfigValueChance";
     private static final String LABEL = "screen.unsuspiciousblock.archaeology_journal.condition.artifacts_config_chance";
     private static final ResourceLocation TYPE = ResourceLocation.fromNamespaceAndPath(MOD_ID, "config_value_chance");
-    private static final Target TARGET = new Target(TYPE, TYPE.toString(), "1", "[13.2.1]");
+    private static final Target TARGET = new Target(TYPE, TYPE.toString(), "1", "[13.0.0,14.0.0)");
     private static final Map<String, ConfigField> FIELDS = Map.of(
             "archaeology", new ConfigField("general", "archaeologyChance"),
             "entity_equipment", new ConfigField("general", "entityEquipmentChance"),

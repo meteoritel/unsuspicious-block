@@ -385,19 +385,9 @@ public final class LootRuleSet {
                 LootConditionHandlers.resolveSemantic(key, ops, descriptions))).orElse(null);
     }
 
-    /** 已发布的配置或条件状态发生变化时，资源分析重新捕获该代规则。 */
-    public boolean configurationChanged() {
-        Map<LootItemCondition, Optional<LootConditionSemanticResult>> snapshot;
-        synchronized (resolvedConditions) {
-            snapshot = new IdentityHashMap<>(resolvedConditions);
-        }
-        return snapshot.entrySet().stream().filter(entry -> entry.getValue().isPresent()).anyMatch(entry -> {
-            var previous = entry.getValue().orElseThrow();
-            var current = LootConditionHandlers.resolveSemantic(entry.getKey(), ops, descriptions);
-            return current == null || !Objects.equals(previous.trigger(), current.trigger())
-                    || !previous.scope().equals(current.scope()) || !Objects.equals(previous.stateToken(), current.stateToken())
-                    || previous.cacheable() != current.cacheable();
-        });
+    /** 由平台捕获器核对新管线槽位和外部状态令牌。 */
+    public LootRuleCapture refreshConfiguration(Set<ResourceLocation> activeTables) {
+        return capture.refresh(activeTables);
     }
 
     /** 生效修改器在当前表可能产生未枚举的运行时产物。 */

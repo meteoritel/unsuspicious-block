@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.bootstrap.UnsuspiciousBlockCommon;
 
 import com.meteorite.unsuspiciousblock.core.bootstrap.ModServerLifecycle;
 import com.meteorite.unsuspiciousblock.core.bootstrap.ModContent;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.flag.FeatureFlags;
@@ -24,6 +25,8 @@ import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.platform.loot.AddItemLootModifier;
 import com.meteorite.unsuspiciousblock.platform.loot.FishingLootModifier;
 import com.meteorite.unsuspiciousblock.platform.loot.InjectItemLootModifier;
+import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootConditionSemantics;
+import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootProbabilityRules;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.ModLootConditions;
 import com.meteorite.unsuspiciousblock.platform.NeoForgeSpiritCatConfig;
@@ -66,7 +69,9 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.BasicItemListing;
@@ -267,6 +272,7 @@ public class UnsuspiciousBlockNeoForge {
         LOOT_CONDITIONS.register(modEventBus);
 
         modEventBus.addListener(this::syncCommonItemRefs);
+        modEventBus.addListener(UnsuspiciousBlockNeoForge::registerLootConfigListeners);
         modEventBus.addListener(this::registerPayloads);
         modEventBus.addListener(this::registerEntityAttributes);
 
@@ -275,6 +281,21 @@ public class UnsuspiciousBlockNeoForge {
         // 注册 NeoForge 端背包存在触发适配器（tick 驱动 diff，下线清理状态）
 
         Constants.LOG.info(Constants.LOG_TAG + "NeoForge entrypoint initialized");
+    }
+
+    private static void registerLootConfigListeners(FMLCommonSetupEvent event) {
+        // 配置事件由配置所属容器派发。共用设置队列在各模组完成并行设置后安装监听。
+        event.enqueueWork(() -> ModList.get().forEachModContainer((id, container) -> {
+            var bus = container.getEventBus();
+            if (bus == null) return;
+            bus.addListener(EventPriority.LOWEST, ModConfigEvent.Loading.class, UnsuspiciousBlockNeoForge::onLootConfigChanged);
+            bus.addListener(EventPriority.LOWEST, ModConfigEvent.Reloading.class, UnsuspiciousBlockNeoForge::onLootConfigChanged);
+        }));
+    }
+
+    private static void onLootConfigChanged(ModConfigEvent event) {
+        NeoForgeLootConditionSemantics.invalidateConfigSnapshot();
+        ArchaeologyJournalServerCatalog.requestConfigurationRefresh();
     }
 
     private void syncCommonItemRefs(FMLCommonSetupEvent event) {
@@ -402,7 +423,11 @@ public class UnsuspiciousBlockNeoForge {
 
     @SubscribeEvent
     public void onServerStopped(ServerStoppedEvent event) {
-        ModServerLifecycle.stopped(event.getServer());
+        try {
+            ModServerLifecycle.stopped(event.getServer());
+        } finally {
+            NeoForgeLootProbabilityRules.clear(event.getServer());
+        }
     }
 
     // 服务端每 tick 末尾：驱动概率模拟主线程分片消费

@@ -89,6 +89,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -97,8 +98,8 @@ import java.util.stream.Stream;
  * 主线程一次发布目录、配置与签名策略，模拟结果按目录代次校验后提交。
  */
 public final class ArchaeologyJournalServerCatalog {
-    // 分析语义影响概率缓存身份，改动测量口径时更新此版本。
-    private static final int CONFIGURATION_POLL_TICKS = 100;
+    private static final int DYNAMIC_STATE_CHECK_TICKS = 20;
+    private static final int SMELTING_CHECK_TICKS = 100;
     // 逐条下发的上限；超出部分只保留总数，提示行不随表数量无限膨胀。
     private static final int UNTRACKED_NOTICE_LIMIT = 64;
 
@@ -106,7 +107,7 @@ public final class ArchaeologyJournalServerCatalog {
     private static long generationCounter;
     private static boolean loadAttempted;
     private static boolean rebuildFailed;
-    private static boolean configurationRefreshRequested;
+    private static final AtomicBoolean CONFIGURATION_REFRESH_REQUESTED = new AtomicBoolean();
     private static ResourceAnalysis resourceAnalysis;
 
     private ArchaeologyJournalServerCatalog() {
@@ -122,17 +123,28 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     /**
-     * 检查 Loader 的运行配置是否需要发布新代。
+     * 配置事件可在后台线程派发，目录读取和发布留给服务端线程。
      */
+    public static void requestConfigurationRefresh() {
+        CONFIGURATION_REFRESH_REQUESTED.set(true);
+    }
+
+    /** 标准配置在收到事件后刷新。外部动态输入由捕获器在有界检查点核对。 */
     public static void refreshLootConfiguration(MinecraftServer server) {
-        if (resourceAnalysis == null || resourceAnalysis.registries() != server.reloadableRegistries()
-                || !configurationRefreshRequested && server.getTickCount() % CONFIGURATION_POLL_TICKS != 0) return;
-        configurationRefreshRequested = false;
-        Set<ResourceLocation> activeTables = activeAnalysisTables();
-        LootRuleCapture captures = resourceAnalysis.captures().refresh(activeTables);
-        if (captures != resourceAnalysis.captures() || resourceAnalysis.rules().configurationChanged()) {
-            rebuild(server, ServerLootTableConfigManager.snapshot(), false, captures);
-        } else if (applied != null && applied.preview().smeltingChanged()) {
+        var resources = resourceAnalysis;
+        if (resources == null || resources.registries() != server.reloadableRegistries()) return;
+        boolean requested = CONFIGURATION_REFRESH_REQUESTED.getAndSet(false);
+        int tick = server.getTickCount();
+        if (requested || tick % DYNAMIC_STATE_CHECK_TICKS == 0) {
+            var captures = resources.rules().refreshConfiguration(activeAnalysisTables());
+            if (captures != resources.captures()) {
+                if (!rebuild(server, ServerLootTableConfigManager.snapshot(), false, captures)) {
+                    requestConfigurationRefresh();
+                }
+                return;
+            }
+        }
+        if ((requested || tick % SMELTING_CHECK_TICKS == 0) && applied != null && applied.preview().smeltingChanged()) {
             rebuild(server, ServerLootTableConfigManager.snapshot(), false);
         }
     }
@@ -211,9 +223,9 @@ public final class ArchaeologyJournalServerCatalog {
 
     private static boolean capturedInputsChanged() {
         var resources = Objects.requireNonNull(resourceAnalysis);
-        if (resources.captures().inputsChanged(activeAnalysisTables()) || resources.rules().configurationChanged()
+        if (CONFIGURATION_REFRESH_REQUESTED.get() || resources.captures().inputsChanged(activeAnalysisTables())
                 || applied.preview().smeltingChanged()) {
-            configurationRefreshRequested = true;
+            requestConfigurationRefresh();
             return true;
         }
         return false;
@@ -1076,7 +1088,7 @@ public final class ArchaeologyJournalServerCatalog {
         resourceAnalysis = null;
         loadAttempted = false;
         rebuildFailed = false;
-        configurationRefreshRequested = false;
+        CONFIGURATION_REFRESH_REQUESTED.set(false);
     }
 
 }
