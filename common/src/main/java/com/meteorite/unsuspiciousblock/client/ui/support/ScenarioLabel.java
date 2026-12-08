@@ -211,7 +211,8 @@ public final class ScenarioLabel {
                 if (members.size() > COMPACT_LIST_PREVIEW_LIMIT
                         && options.worldConstraints().isDefaultComplement(option.id())) {
                     String key = group.axis() == Axis.BIOME ? "groups.other_biomes" : "groups.other_dimensions";
-                    yield shortComplement ? ScenarioSession.text(key + "_short") : ScenarioSession.text(key, members.getFirst());
+                    yield shortComplement ? ScenarioSession.text(key + "_short")
+                            : ScenarioSession.text(key, locationName(group.axis(), value));
                 }
                 yield formatNameList(members, true);
             }
