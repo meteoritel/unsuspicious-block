@@ -52,7 +52,7 @@ public final class NeoForgeLootPipeline {
         active.unsuspiciousblock$rules().forEach((id, modifier) ->
                 slots.add(new Slot(slots.size(), id, modifier, new NeoForgeLootCodec(modifier, ops))));
         generation = new Generation(context, spi, List.copyOf(slots),
-                new NeoForgeLootTypeTemplates(server.getResourceManager()), new NeoForgeLootRuleSchemaV5(context));
+                new NeoForgeLootTypeTemplates(server.getResourceManager()), new LootRuleDeclarations(context));
         long revision = NeoForgeLootConditionSemantics.configRevision();
         var phases = generation.slots().stream().map(slot -> new PhaseSlot(slot, captureOuter(slot, conditions))).toList();
         diagnosticSource = new ActiveRules(conditions, phases, revision);
@@ -264,15 +264,17 @@ public final class NeoForgeLootPipeline {
                     }
                 }
                 try {
-                    var declaration = generation.declarations().bind(slot.id(), codecType, slot.codec()::copyJson,
-                            outer, domain, conditions);
+                    LootRuleDeclarations.Binding declaration = domain == null
+                            ? generation.declarations().bindStandalone(slot.id(), codecType, slot.codec()::copyJson, outer)
+                            : generation.declarations().bindOverlay(slot.id(), codecType, slot.codec()::copyJson,
+                                    outer, domain, conditions);
                     if (declaration != null) {
                         overlay = domain != null;
                         domain = declaration.domain();
                         outer = declaration.conditions();
                     }
                 } catch (RuntimeException | LinkageError | AssertionError failure) {
-                    diagnostics.add(diagnostic(slot, codecType, "schema_v5", failure.toString()));
+                    diagnostics.add(diagnostic(slot, codecType, "loot_modifier_rules", failure.toString()));
                 }
                 if (domain == null) {
                     var owner = codecType == null ? slot.id().getNamespace() : codecType.getNamespace();
@@ -408,7 +410,7 @@ public final class NeoForgeLootPipeline {
     private record Slot(int index, ResourceLocation id, IGlobalLootModifier modifier, NeoForgeLootCodec codec) {}
 
     private record Generation(AnalysisContext context, LootSemanticsRegistry.Snapshot spi,
-                              List<Slot> slots, NeoForgeLootTypeTemplates templates, NeoForgeLootRuleSchemaV5 declarations) {}
+                              List<Slot> slots, NeoForgeLootTypeTemplates templates, LootRuleDeclarations declarations) {}
 
     private record SpiRule(@Nullable Domain domain, @Nullable LootModifierSemanticsProvider provider) {
         private static final SpiRule EMPTY = new SpiRule(null, null);

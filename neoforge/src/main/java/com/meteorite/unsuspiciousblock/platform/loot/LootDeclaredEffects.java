@@ -8,17 +8,22 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationP
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.MergeMode;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.OpaqueMutationKind;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 final class LootDeclaredEffects {
     private static final List<String> ITEM_SOURCES = List.of("stack_from_codec", "items_from_codec", "from_codec_item_list", "items");
+    private static final TableScope ARCHAEOLOGY_TABLES = new TableScope.PrefixTables(Set.of(TableScope.Prefix.parse("archaeology/")));
     private final DynamicOps<JsonElement> ops;
     private final Supplier<JsonObject> codec;
 
@@ -26,6 +31,36 @@ final class LootDeclaredEffects {
         this.ops = ops;
         this.codec = codec;
     }
+
+    /** 绑定效果并按表域拆分复合效果（如 {@code replace_archaeology}），自动过滤空表域项。 */
+    List<ScopedEffect> bindScoped(String kind, JsonObject payload, TableScope branchScope,
+                                  Set<ResourceLocation> registeredTables) {
+        if (branchScope.isEmpty()) {
+            return List.of();
+        }
+        if (!kind.equals("replace_archaeology")) {
+            return List.of(new ScopedEffect(branchScope, bind(kind, payload)));
+        }
+
+        List<ScopedEffect> splitEffects = new ArrayList<>(2);
+        TableScope archaeologyScope = branchScope.intersect(ARCHAEOLOGY_TABLES);
+        if (!archaeologyScope.isEmpty()) {
+            splitEffects.add(new ScopedEffect(archaeologyScope, bind("replace_all", payload)));
+        }
+
+        // 在当前资源代注册表上求考古前缀的补集，普通宿主表保留追加语义。
+        Set<ResourceLocation> nonArchaeologyTables = registeredTables.stream()
+                .filter(branchScope::includes)
+                .filter(tableId -> !ARCHAEOLOGY_TABLES.includes(tableId))
+                .collect(Collectors.toSet());
+        if (!nonArchaeologyTables.isEmpty()) {
+            splitEffects.add(new ScopedEffect(new TableScope.ExactTables(nonArchaeologyTables), bind("append", payload)));
+        }
+        return List.copyOf(splitEffects);
+    }
+
+    /** 绑定后的效果与其有效非空表域。 */
+    record ScopedEffect(TableScope scope, RuleEffect effect) {}
 
     RuleEffect bind(String kind, JsonObject row) {
         return switch (kind) {
