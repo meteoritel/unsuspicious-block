@@ -13,8 +13,7 @@ import java.util.List;
  * 战利品追踪上下文——描述当前追踪的根表与子表链路。
  * <p>
  * 由追踪入口（钓鱼 / 开箱 / 考古刷拭等）在调用 {@code LootTable.getRandomItems} 前写入
- * {@link LootTrackingContextHolder}，供 {@link com.meteorite.unsuspiciousblock.core.mixin.interaction.NestedLootTableMixin}
- * 识别追踪上下文并自动捕获嵌套子表物品。
+ * {@link LootTrackingContextHolder}，供原生与平台战利品入口识别嵌套抽取。
  * <p>
  * 字段说明：
  * <ul>

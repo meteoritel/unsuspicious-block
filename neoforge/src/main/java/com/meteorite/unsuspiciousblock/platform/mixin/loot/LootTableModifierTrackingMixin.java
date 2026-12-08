@@ -6,6 +6,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootTracking;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -15,11 +16,17 @@ import org.spongepowered.asm.mixin.injection.At;
 
 import java.util.function.Consumer;
 
-/** 接入 NeoForge 的修饰器执行边界及其直接原始抽取。 */
+/** 接入完整抽取、调度外围与 raw 边界，并把已知拆栈关系交给同一账本。 */
 @Mixin(LootTable.class)
 public abstract class LootTableModifierTrackingMixin {
     @Shadow(remap = false)
     public abstract ResourceLocation getLootTableId();
+
+    @WrapMethod(method = "getRandomItems(Lnet/minecraft/world/level/storage/loot/LootContext;)Lit/unimi/dsi/fastutil/objects/ObjectArrayList;")
+    private ObjectArrayList<ItemStack> unsuspiciousblock$trackFullRoll(
+            LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
+        return NeoForgeLootTracking.drawFull(getLootTableId(), context, original);
+    }
 
     @WrapOperation(
             method = "getRandomItems(Lnet/minecraft/world/level/storage/loot/LootContext;)Lit/unimi/dsi/fastutil/objects/ObjectArrayList;",
@@ -29,12 +36,24 @@ public abstract class LootTableModifierTrackingMixin {
     private ObjectArrayList<ItemStack> unsuspiciousblock$trackModifierHost(
             ResourceLocation tableId, ObjectArrayList<ItemStack> loot, LootContext context,
             Operation<ObjectArrayList<ItemStack>> original) {
-        return NeoForgeLootTracking.applyModifiers(tableId, () -> original.call(tableId, loot, context));
+        return NeoForgeLootTracking.dispatch(tableId, loot, context, original);
     }
 
     @WrapMethod(method = "getRandomItemsRaw(Lnet/minecraft/world/level/storage/loot/LootContext;Ljava/util/function/Consumer;)V")
     private void unsuspiciousblock$trackModifierChild(LootContext context, Consumer<ItemStack> output,
                                                     Operation<Void> original) {
-        NeoForgeLootTracking.drawRaw(getLootTableId(), output, consumer -> original.call(context, consumer));
+        NeoForgeLootTracking.drawRaw(getLootTableId(), context, output, original);
+    }
+
+    @WrapMethod(method = "createStackSplitter")
+    private static Consumer<ItemStack> unsuspiciousblock$trackStackSplitter(
+            ServerLevel level, Consumer<ItemStack> output, Operation<Consumer<ItemStack>> original) {
+        return NeoForgeLootTracking.stackSplitter(level, output, original);
+    }
+
+    @WrapOperation(method = "shuffleAndSplitItems", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/item/ItemStack;split(I)Lnet/minecraft/world/item/ItemStack;"))
+    private ItemStack unsuspiciousblock$trackContainerSplit(ItemStack stack, int count, Operation<ItemStack> original) {
+        return NeoForgeLootTracking.splitForContainer(stack, count, original);
     }
 }

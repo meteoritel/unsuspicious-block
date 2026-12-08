@@ -1,10 +1,13 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
-import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation.ChildCall;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.event.LootTrackingEvents;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
@@ -28,7 +31,7 @@ import java.util.UUID;
 /**
  * 考古战利品运行时追踪器——服务端核心业务逻辑入口。
  * 负责：战利品解锁、日志条目创建与更新、签名解析与转换。
- * 战利品发现事件由 {@link com.meteorite.unsuspiciousblock.core.journal.tracking.event.LootTrackingEvents} 发布，
+ * 战利品发现事件由 {@link LootTrackingEvents} 发布，
  * 容器追踪生命周期由 {@link ContainerTrackingService} 承载，
  * 菜单快照机制由 {@link MenuTrackingSnapshotService} 承载。
  */
@@ -214,6 +217,23 @@ public final class ArchaeologyLootRuntimeTracker {
             }
         }
         return List.copyOf(tables);
+    }
+
+    /** 只有拥有目录资格的子表接受独立计数，其余份额已包含在根表实物清单。 */
+    static List<ResourceLocation> runtimeSettlementPath(List<ResourceLocation> path) {
+        return ArchaeologyJournalServerCatalog.runtimeSettlementPath(path);
+    }
+
+    /** 真实发现向诊断报告，根表的运行期项沿用 UNKNOWN_RUNTIME 展示口径。 */
+    static void recordRuntimeDiscovery(ResourceLocation root, ChildCall call) {
+        if (ArchaeologyJournalServerCatalog.representsRuntimeCall(
+                call.hostTableId(), call.tableId(), call.nativeCall(), call.fullCall())) return;
+        boolean independent = ArchaeologyJournalServerCatalog.catalogCategory(call.tableId()) != null;
+        Constants.LOG.debug(Constants.LOG_TAG + "Runtime loot discovery: root={}, call={}, independentlyTracked={}",
+                root, call, independent);
+        if (LootRuntimeObservation.enabled()) {
+            LootRuntimeObservation.publish(new LootRuntimeObservation.Discovery(root, call, independent));
+        }
     }
 
     /** 记录最终实物的身份，即使该变体尚未被目录求值发现。 */

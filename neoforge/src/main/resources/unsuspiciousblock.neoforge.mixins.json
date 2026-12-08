@@ -8,6 +8,7 @@
     "loot.LootModifierManagerAccess",
     "loot.ActiveLootModifierAccess",
     "loot.LootModifierConditionsAccess",
+    "loot.CommonHooksLootModifierTrackingMixin",
     "loot.LootTableModifierTrackingMixin"
   ],
   "injectors": {

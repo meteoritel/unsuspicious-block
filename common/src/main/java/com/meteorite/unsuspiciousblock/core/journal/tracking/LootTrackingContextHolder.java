@@ -53,7 +53,7 @@ public final class LootTrackingContextHolder {
     }
 
     /** 独立的未追踪抽取不继承外层来源；关闭后恢复外层捕获。 */
-    static Scope suspend() {
+    public static Scope suspend() {
         Deque<Frame> stack = STACK.get();
         if (stack == null || stack.isEmpty()) return Scope.INACTIVE;
         int previousDepth = stack.size();

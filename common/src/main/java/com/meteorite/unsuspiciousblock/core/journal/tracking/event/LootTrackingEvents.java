@@ -8,6 +8,7 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.LootSession;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
@@ -30,13 +31,22 @@ public final class LootTrackingEvents {
         LegacyLootSubscriptions.register(priority, listener);
     }
 
-    // 完成并提交聚合会话
+    /** 纯计数入口按最终清单归属根表。 */
     public static void submit(LootSession session, Map<String, Integer> finalItemCounts,
                               LootSettlementTarget settlementTarget) {
         Objects.requireNonNull(session, "session");
         Objects.requireNonNull(finalItemCounts, "finalItemCounts");
         Objects.requireNonNull(settlementTarget, "settlementTarget");
-        LootSession.Commit commit = session.complete(finalItemCounts);
+        if (!session.ledger().failed()) submit(session.complete(finalItemCounts), settlementTarget);
+    }
+
+    /** 生成成功后才读取实物身份，逐表发现与待定日志共用同一份提交。 */
+    public static void submit(LootSession session, Iterable<ItemStack> delivered,
+                              LootSettlementTarget settlementTarget) {
+        if (!session.ledger().failed()) submit(session.complete(delivered), settlementTarget);
+    }
+
+    private static void submit(LootSession.Commit commit, LootSettlementTarget settlementTarget) {
         ServerPlayer player = commit.rootContext().player();
         ArchaeologyJournalState state = resolveTrackingState(player, commit.rootContext().rootTableId());
         if (commit.finalItemCounts().isEmpty() && settlementTarget instanceof LootSettlementTarget.Deferred(var pending))

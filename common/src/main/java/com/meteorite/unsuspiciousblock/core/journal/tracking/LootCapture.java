@@ -3,9 +3,10 @@ package com.meteorite.unsuspiciousblock.core.journal.tracking;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation.ChildCall;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.event.LootTrackingEvents;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.PendingTarget;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -14,10 +15,10 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 /** 拥有根生成的会话与作用域；未跟踪时仍执行生成，异常时不提交半成品。 */
 public final class LootCapture {
@@ -61,37 +62,48 @@ public final class LootCapture {
         LootSession parentSession = LootTrackingContextHolder.currentSession();
         if (parent != null && parentSession != null && parent.player() == source.player()
                 && parent.lootSource().equals(source.type()) && !parent.currentTableId().equals(source.table())) {
-            return new CaptureHandle(new ActiveCapture(parentSession, parent.descend(source.table()), false));
+            var child = parentSession.child(parent, source.table());
+            return new CaptureHandle(child == null ? null : new ActiveCapture(parentSession, child, false));
         }
         return beginIndependent(source);
     }
 
-    /** 在根会话中记录一次具名子表生成，并沿折叠表继续传递调用上下文。 */
+    /** 公共原生入口在调用 raw 前压入子表，上游平台可据此跳过同一入口。 */
     public static void captureChildItems(ResourceLocation tableId, Consumer<ItemStack> output,
                                          Consumer<Consumer<ItemStack>> roll) {
         LootTrackingContext parent = LootTrackingContextHolder.current();
-        LootSession session = LootTrackingContextHolder.currentSession();
-        if (parent == null || session == null
-                || ArchaeologyJournalServerCatalog.blocksTraversal(parent.player().server, parent.tableStack(), tableId)) {
+        var session = LootTrackingContextHolder.currentSession();
+        if (parent == null || session == null) {
             roll.accept(output);
             return;
         }
-
-        var child = parent.descend(tableId);
-        try (var ignored = LootTrackingContextHolder.open(session, child)) {
-            if (!ArchaeologyJournalServerCatalog.tracked(tableId)) {
+        var child = session.child(parent, tableId);
+        if (child == null) {
+            try (var ignored = LootTrackingContextHolder.suspend()) {
                 roll.accept(output);
-                return;
             }
-            Map<String, Integer> counts = new LinkedHashMap<>();
+            return;
+        }
+        captureChildItems(session, child,
+                new ChildCall(parent.currentTableId(), null, tableId, false, true, null, false), output, roll);
+    }
+
+    /** 用调用方拥有的子表作用域向 Consumer 传递栈身份，包含随后发生的拆栈。 */
+    public static void captureChildItems(LootSession session, LootTrackingContext child, ChildCall call,
+                                         Consumer<ItemStack> output, Consumer<Consumer<ItemStack>> roll) {
+        var ledger = session.ledger();
+        long since = ledger.revision();
+        var source = LootStackLedger.Source.nativeLoot(child.tableStack());
+        boolean succeeded = false;
+        try (var ignored = LootTrackingContextHolder.open(session, child)) {
             roll.accept(stack -> {
-                if (!stack.isEmpty()) {
-                    var signature = ArchaeologyLootRuntimeTracker.identify(stack);
-                    counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
-                }
+                ledger.capture(stack, source, since);
                 output.accept(stack);
             });
-            session.capture(child, counts);
+            ledger.recordCall(call);
+            succeeded = true;
+        } finally {
+            if (!succeeded) ledger.fail();
         }
     }
 
@@ -123,11 +135,13 @@ public final class LootCapture {
     /** 每个根入口独占一个句柄；嵌套表继续使用栈顶会话。 */
     public static final class CaptureHandle implements AutoCloseable {
         private final @Nullable ActiveCapture active;
+        private final long since;
         private boolean completed;
         private boolean closed;
 
         private CaptureHandle(@Nullable ActiveCapture active) {
             this.active = active;
+            this.since = active == null ? 0 : active.session().ledger().revision();
         }
 
         public @Nullable LootTrackingContext context() { return active == null ? null : active.context(); }
@@ -138,33 +152,39 @@ public final class LootCapture {
                     : LootTrackingContextHolder.open(active.session(), active.context())) {
                 return generator.get();
             } catch (RuntimeException | Error failure) {
+                if (active != null) active.session().ledger().fail();
                 close();
                 throw failure;
             }
         }
 
+        /** 对象入口保留实际栈引用，避免同组件重建时被签名提前合并。 */
         public void complete(Iterable<ItemStack> stacks, LootSettlementTarget target) {
             requireOpen();
-            Map<String, Integer> counts = new LinkedHashMap<>();
-            if (active != null
-                    && (active.root() || ArchaeologyJournalServerCatalog.tracked(active.context().currentTableId()))) {
-                for (ItemStack stack : stacks) {
-                    if (stack.isEmpty()) continue;
-                    LootResultSignature signature = ArchaeologyLootRuntimeTracker.identify(stack);
-                    counts.merge(signature.toStoredKey(), stack.getCount(), Integer::sum);
-                }
+            completed = true;
+            if (active == null) return;
+            if (active.root()) {
+                LootTrackingEvents.submit(active.session(), stacks, target);
+            } else {
+                var ledger = active.session().ledger();
+                var source = LootStackLedger.Source.nativeLoot(active.context().tableStack());
+                for (ItemStack stack : stacks) ledger.capture(stack, source, since);
             }
-            complete(counts, target);
         }
 
         public void complete(ItemStack stack, LootSettlementTarget target) { complete(List.of(stack), target); }
 
+        /** 已具备真实容器的入口从最终槽位结算，其他计数提交只归属根表。 */
         public void complete(Map<String, Integer> counts, LootSettlementTarget target) {
             requireOpen();
+            if (active != null && active.root()
+                    && target instanceof LootSettlementTarget.Deferred(PendingTarget.Container(var container))) {
+                complete(() -> IntStream.range(0, container.getContainerSize()).mapToObj(container::getItem).iterator(),
+                        target);
+                return;
+            }
             completed = true;
-            if (active == null) return;
-            if (active.root()) LootTrackingEvents.submit(active.session(), counts, target);
-            else active.session().capture(active.context(), counts);
+            if (active != null && active.root()) LootTrackingEvents.submit(active.session(), counts, target);
         }
 
 

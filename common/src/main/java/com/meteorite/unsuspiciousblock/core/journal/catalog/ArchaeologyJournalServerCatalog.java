@@ -727,29 +727,47 @@ public final class ArchaeologyJournalServerCatalog {
         return generation != null && generation.matchesResources(server) && generation.staticTable(tableId) != null;
     }
 
-    /**
-     * 仅当资源代次匹配、子表未在路径中出现，且最近的目录祖先收录或折叠该子表时放行。
-     */
-    public static boolean blocksTraversal(MinecraftServer server, List<ResourceLocation> path, ResourceLocation child) {
+    /** 只核对真实抽取所用的当代资源，调用路径在结算前独立采集。 */
+    public static boolean matchesTrackingGeneration(MinecraftServer server, long id) {
         CatalogGeneration generation = currentGeneration();
-        if (generation == null || !generation.matchesResources(server) || path.contains(child)) return true;
-        for (ResourceLocation ancestor : path.reversed()) {
-            if (!generation.isTracked(ancestor)) continue;
-            var view = generation.topology().view(ancestor);
-            return !view.children().contains(child) && !view.folded().contains(child);
-        }
-        return true;
+        return generation != null && generation.generation() == id && generation.matchesResources(server);
     }
 
-    /**
-     * 检查生效资源是否声明了从当前宿主到目标表的修饰器调用。
-     * 实际抽取仍需通过目录的追踪路径检查。
-     */
-    public static boolean hasModifierCall(MinecraftServer server, ResourceLocation source, ResourceLocation target) {
+    /** 结算时将真实路径投影到已收录的表，折叠表沿用最近的目录宿主。 */
+    public static List<ResourceLocation> runtimeSettlementPath(List<ResourceLocation> path) {
         CatalogGeneration generation = currentGeneration();
-        return generation != null && generation.matchesResources(server)
-                && generation.session().referenceGraph().directEdges(source).stream()
-                .anyMatch(call -> call.kind() != Kind.NATIVE_RAW && call.target().equals(target));
+        if (generation == null || path.size() <= 1) return List.of();
+        List<ResourceLocation> tables = new ArrayList<>();
+        var topology = generation.topology();
+        var independent = generation.structure().rootCategories();
+        @Nullable ResourceLocation host = path.getFirst();
+        for (ResourceLocation child : path.subList(1, path.size())) {
+            var view = host == null ? null : topology.view(host);
+            boolean retained = independent.containsKey(child) || view != null && view.children().contains(child);
+            if (retained && generation.isTracked(child)) {
+                tables.add(child);
+                host = child;
+            } else if (view != null && !view.folded().contains(child)) {
+                host = null;
+            }
+        }
+        return tables;
+    }
+
+    /** 真实原生或 GLM 边与已发布引用图比对，仅用于诊断动态发现。 */
+    public static boolean representsRuntimeCall(ResourceLocation source, ResourceLocation target,
+                                                boolean nativeCall, boolean fullCall) {
+        CatalogGeneration generation = currentGeneration();
+        if (generation == null || fullCall) return false;
+        boolean declared = generation.session().referenceGraph().directEdges(source).stream()
+                .anyMatch(call -> (call.kind() == Kind.NATIVE_RAW) == nativeCall && call.target().equals(target));
+        if (!declared) return false;
+        var view = generation.topology().view(source);
+        return view.children().contains(target) || view.folded().contains(target)
+                || generation.topology().hosts(source).stream().anyMatch(host -> {
+                    var projected = generation.topology().view(host);
+                    return projected.children().contains(target) || projected.folded().contains(target);
+                });
     }
 
     /**

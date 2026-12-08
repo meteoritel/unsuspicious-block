@@ -1,112 +1,102 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
-import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
-
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
-/**
- * 单次根战利品生成的聚合会话。
- * <p>
- * 嵌套表只向会话追加发现结果，根入口在实际生成结束后提供权威最终物品并一次性提交。
- */
+/** 一次真实抽取共用一个存活账本，根入口完成交付后才产生玩家进度。 */
 public final class LootSession {
     private final LootTrackingContext rootContext;
-    private final Set<ResourceLocation> tracked;
-    private final LinkedHashMap<ResourceLocation, LinkedHashMap<String, Integer>> discoveredLoot =
-            new LinkedHashMap<>();
-    private final LinkedHashSet<ResourceLocation> discoveredTables = new LinkedHashSet<>();
+    private final LootStackLedger ledger;
     private boolean completed;
 
     public LootSession(LootTrackingContext rootContext) {
         this.rootContext = Objects.requireNonNull(rootContext, "rootContext");
-        this.tracked = ArchaeologyJournalServerCatalog.staticTables().keySet();
-        this.discoveredTables.add(rootContext.rootTableId());
+        this.ledger = new LootStackLedger(rootContext.player().server, rootContext.rootTableId());
     }
 
-    // 记录一次当前表路径的物品；同一表在多个嵌套路径出现时合并计数
-    public void capture(LootTrackingContext context, Map<String, Integer> itemCounts) {
-        if (this.completed || context == null
-                || !context.rootTableId().equals(this.rootContext.rootTableId())) {
-            return;
+    /** 以实物的当前组件识别签名，用同一栈的存活份额累计目录子表。 */
+    public Commit complete(Iterable<ItemStack> delivered) {
+        claimCompletion();
+        Map<String, Integer> finalCounts = new LinkedHashMap<>();
+        List<ItemStack> stacks = new ArrayList<>();
+        Map<ItemStack, String> signatures = new IdentityHashMap<>();
+        for (ItemStack stack : delivered) {
+            if (stack.isEmpty()) continue;
+            String key = ArchaeologyLootRuntimeTracker.identify(stack).toStoredKey();
+            if (ledger.canCollect(stacks.size())) {
+                stacks.add(stack);
+                signatures.put(stack, key);
+            }
+            finalCounts.merge(key, stack.getCount(), Integer::sum);
         }
-        Map<String, Integer> normalized = LootCounts.normalize(itemCounts);
-        if (normalized.isEmpty()) {
-            return;
+
+        Map<String, Integer> normalized = LootCounts.normalize(finalCounts);
+        Map<ResourceLocation, Map<String, Integer>> discoveries = new LinkedHashMap<>();
+        if (!normalized.isEmpty()) discoveries.put(rootContext.rootTableId(), normalized);
+        if (!normalized.isEmpty() && ledger.matchesResources() && ledger.active()) {
+            recordSurvivors(stacks, discoveries, signatures);
         }
-        for (ResourceLocation tableId : context.tableStack()) {
-            if (!this.tracked.contains(tableId)) continue;
-            this.discoveredTables.add(tableId);
-            LinkedHashMap<String, Integer> tableLoot = this.discoveredLoot.computeIfAbsent(
-                    tableId, ignored -> new LinkedHashMap<>());
-            LootCounts.mergeInto(tableLoot, normalized);
-        }
+        ledger.publishDiscoveries();
+        return new Commit(rootContext, List.copyOf(discoveries.keySet()), discoveries, normalized);
     }
 
-    // 用根入口观察到的最终结果完成会话；根表计数以最终结果为准，避免与子表捕获重复
+    /** 仅有计数的入口没有物品身份，直接以根表清单提交。 */
     public Commit complete(Map<String, Integer> finalItemCounts) {
-        if (this.completed) {
-            throw new IllegalStateException("LootSession has already been submitted");
-        }
-        this.completed = true;
+        claimCompletion();
+        Map<String, Integer> counts = LootCounts.normalize(finalItemCounts);
+        if (counts.isEmpty()) return new Commit(rootContext, List.of(), Map.of(), counts);
+        ResourceLocation root = rootContext.rootTableId();
+        return new Commit(rootContext, List.of(root), Map.of(root, counts), counts);
+    }
 
-        Map<String, Integer> normalizedFinal = LootCounts.normalize(finalItemCounts);
-        if (normalizedFinal.isEmpty()) {
-            this.discoveredLoot.remove(this.rootContext.rootTableId());
-        } else {
-            this.discoveredLoot.put(this.rootContext.rootTableId(), new LinkedHashMap<>(normalizedFinal));
-        }
-
-        LinkedHashMap<ResourceLocation, Map<String, Integer>> immutableDiscoveries = new LinkedHashMap<>();
-        for (Map.Entry<ResourceLocation, LinkedHashMap<String, Integer>> entry : this.discoveredLoot.entrySet()) {
-            Map<String, Integer> normalized = entry.getKey().equals(this.rootContext.rootTableId())
-                    ? normalizedFinal
-                    : reconcileWithFinal(entry.getValue(), normalizedFinal);
-            if (!normalized.isEmpty()) {
-                immutableDiscoveries.put(entry.getKey(), Map.copyOf(normalized));
+    private void recordSurvivors(List<ItemStack> delivered, Map<ResourceLocation, Map<String, Integer>> discoveries,
+                                 Map<ItemStack, String> signatures) {
+        var survivors = ledger.delivered(delivered);
+        Map<List<ResourceLocation>, List<ResourceLocation>> paths = new HashMap<>();
+        for (ItemStack stack : delivered) {
+            var survivor = survivors.get(stack);
+            if (survivor == null) continue;
+            // 同一个引用即使异常地出现在多处槽位，也只消费一次已知份额。
+            survivors.remove(stack);
+            String key = signatures.get(stack);
+            for (var share : survivor.shares()) {
+                var tables = paths.computeIfAbsent(share.source().path(), ArchaeologyLootRuntimeTracker::runtimeSettlementPath);
+                if (tables.isEmpty()) continue;
+                for (ResourceLocation table : tables) {
+                    discoveries.computeIfAbsent(table, ignored -> new LinkedHashMap<>())
+                            .merge(key, share.count(), Integer::sum);
+                }
             }
         }
-        List<ResourceLocation> committedTables = this.discoveredTables.stream()
-                .filter(immutableDiscoveries::containsKey)
-                .toList();
-        return new Commit(this.rootContext, committedTables,
-                Map.copyOf(immutableDiscoveries), normalizedFinal);
     }
 
-    public LootTrackingContext rootContext() {
-        return this.rootContext;
+    /** 只在资源匹配和预算允许时建立具名子表作用域。 */
+    public @Nullable LootTrackingContext child(LootTrackingContext parent, @Nullable ResourceLocation table) {
+        return ledger.matchesResources() && ledger.beginChild(parent.tableStack(), table)
+                ? parent.descend(table) : null;
     }
 
-    // 返回本次会话实际发现的表，供最终结果按根表和嵌套表依次解析签名
-    public List<ResourceLocation> discoveredTableIds() {
-        return List.copyOf(this.discoveredTables);
+    public LootTrackingContext rootContext() { return rootContext; }
+
+    /** 平台锚点与公共原生入口共用同一组栈身份。 */
+    public LootStackLedger ledger() { return ledger; }
+
+    private void claimCompletion() {
+        if (completed) throw new IllegalStateException("LootSession has already been submitted");
+        completed = true;
     }
 
-    // 子表候选以根入口最终结果为上限，过滤掉被 loot filter 移除或替换的物品
-    private static Map<String, Integer> reconcileWithFinal(Map<String, Integer> captured,
-                                                           Map<String, Integer> finalItemCounts) {
-        Map<String, Integer> normalizedCaptured = LootCounts.normalize(captured);
-        LinkedHashMap<String, Integer> reconciled = new LinkedHashMap<>();
-        for (Map.Entry<String, Integer> entry : normalizedCaptured.entrySet()) {
-            int finalCount = finalItemCounts.getOrDefault(entry.getKey(), 0);
-            int retained = Math.min(entry.getValue(), finalCount);
-            if (retained > 0) {
-                reconciled.put(entry.getKey(), retained);
-            }
-        }
-        return reconciled;
-    }
-
-    /**
-     * 不可变的会话提交快照。
-     */
+    /** 提交只包含最终可交付的逐表计数，沿用待定日志的公开形态。 */
     public record Commit(LootTrackingContext rootContext,
                          List<ResourceLocation> tableStack,
                          Map<ResourceLocation, Map<String, Integer>> discoveredLoot,
@@ -114,7 +104,7 @@ public final class LootSession {
         public Commit {
             Objects.requireNonNull(rootContext, "rootContext");
             tableStack = List.copyOf(tableStack);
-            LinkedHashMap<ResourceLocation, Map<String, Integer>> immutableDiscoveries = new LinkedHashMap<>();
+            Map<ResourceLocation, Map<String, Integer>> immutableDiscoveries = new LinkedHashMap<>();
             discoveredLoot.forEach((tableId, itemCounts) ->
                     immutableDiscoveries.put(tableId, Map.copyOf(itemCounts)));
             discoveredLoot = Map.copyOf(immutableDiscoveries);
