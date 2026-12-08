@@ -25,6 +25,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -44,6 +45,13 @@ public final class ScenarioWorldConstraints {
             StreamCodec.of(ScenarioWorldConstraints::write, ScenarioWorldConstraints::read);
     private static final int SEARCH_BUDGET = 256;
     private static final int MAX_TIME_POINTS = 512;
+    private static final int MAX_PARTITIONS = ScenarioControls.MAX_GROUPS * ScenarioControls.MAX_GROUP_OPTIONS;
+    private static final Comparator<Read> READ_ORDER = Comparator.comparing(Read::kind)
+            .thenComparingInt(read -> read.entity().map(EntityTarget::ordinal).orElse(-1))
+            .thenComparing(Read::truncate)
+            .thenComparingInt(read -> read.offset().getX())
+            .thenComparingInt(read -> read.offset().getY())
+            .thenComparingInt(read -> read.offset().getZ());
 
     private final boolean hasTool;
     private final boolean mayHaveExplosionRadius;
@@ -540,15 +548,47 @@ public final class ScenarioWorldConstraints {
             writeTests(buf, entry.getValue());
         });
         writeTests(buf, constraints.natural);
-        buf.writeVarInt(constraints.partitions.size());
-        constraints.partitions.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
-            buf.writeUtf(entry.getKey());
-            writeTest(buf, entry.getValue());
-        });
+        List<Map.Entry<String, Test>> partitions = constraints.partitions.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey()).toList();
+        Set<Read> uniqueReads = new LinkedHashSet<>();
+        for (var entry : partitions) {
+            uniqueReads.add(entry.getValue().read());
+            uniqueReads.addAll(constraints.partitionReads.get(entry.getKey()));
+        }
+        List<Read> readDictionary = uniqueReads.stream().sorted(READ_ORDER).toList();
+        Map<Read, Integer> readIndexes = new HashMap<>();
+        for (int i = 0; i < readDictionary.size(); i++) readIndexes.put(readDictionary.get(i), i);
+
+        List<List<ResourceLocation>> matchesDictionary = partitions.stream()
+                .map(entry -> entry.getValue().matches().stream().sorted().toList())
+                .distinct().sorted(ScenarioWorldConstraints::compareIds).toList();
+        Map<Set<ResourceLocation>, Integer> matchesIndexes = new HashMap<>();
+        for (int i = 0; i < matchesDictionary.size(); i++) {
+            matchesIndexes.put(Set.copyOf(matchesDictionary.get(i)), i);
+        }
+
+        buf.writeVarInt(partitions.size());
+        buf.writeVarInt(readDictionary.size());
+        readDictionary.forEach(read -> writeRead(buf, read));
+        buf.writeVarInt(matchesDictionary.size());
+        for (List<ResourceLocation> matches : matchesDictionary) {
+            buf.writeVarInt(matches.size());
+            matches.forEach(buf::writeResourceLocation);
+        }
+        for (var entry : partitions) {
+            String optionId = entry.getKey();
+            buf.writeUtf(optionId);
+            buf.writeVarInt(readIndexes.get(entry.getValue().read()));
+            List<Read> associatedReads = constraints.partitionReads.get(optionId).stream().sorted(READ_ORDER).toList();
+            buf.writeVarInt(associatedReads.size());
+            associatedReads.forEach(read -> buf.writeVarInt(readIndexes.get(read)));
+            buf.writeVarInt(matchesIndexes.get(entry.getValue().matches()));
+            buf.writeBoolean(constraints.defaultComplements.contains(optionId));
+        }
         buf.writeVarInt(constraints.times.size());
-        constraints.times.forEach((read, time) -> {
-            writeTest(buf, new Test(read, time.points()));
-            buf.writeVarLong(time.period());
+        constraints.times.entrySet().stream().sorted(Map.Entry.comparingByKey(READ_ORDER)).forEach(entry -> {
+            writeTest(buf, new Test(entry.getKey(), entry.getValue().points()));
+            buf.writeVarLong(entry.getValue().period());
         });
         buf.writeVarInt(constraints.domains.size());
         for (Axis kind : Axis.values()) {
@@ -567,11 +607,37 @@ public final class ScenarioWorldConstraints {
         Map<String, List<Test>> choices = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) choices.put(buf.readUtf(), readTests(buf));
         var natural = readTests(buf);
-        int partitionCount = SimulationInputCodec.count(buf, ScenarioControls.MAX_GROUPS * ScenarioControls.MAX_GROUP_OPTIONS);
+        int partitionCount = SimulationInputCodec.count(buf, MAX_PARTITIONS);
+        int readCount = SimulationInputCodec.count(buf, buf.readableBytes());
+        List<Read> readDictionary = new ArrayList<>(readCount);
+        for (int i = 0; i < readCount; i++) readDictionary.add(readRead(buf));
+        int matchesCount = SimulationInputCodec.count(buf, partitionCount);
+        List<Set<ResourceLocation>> matchesDictionary = new ArrayList<>(matchesCount);
+        for (int i = 0; i < matchesCount; i++) matchesDictionary.add(readIds(buf));
         Map<String, Test> partitions = new LinkedHashMap<>();
-        for (int i = 0; i < partitionCount; i++) partitions.put(buf.readUtf(), readTest(buf));
         Map<String, List<Read>> partitionReads = new LinkedHashMap<>();
-        partitions.forEach((id, test) -> partitionReads.put(id, List.of(test.read())));
+        Set<String> defaultComplements = new LinkedHashSet<>();
+        for (int i = 0; i < partitionCount; i++) {
+            String optionId = buf.readUtf();
+            Read read = readDictionary.get(readIndex(buf, readDictionary.size()));
+            int associatedReadCount = SimulationInputCodec.count(buf, readDictionary.size());
+            if (associatedReadCount == 0) throw new IllegalArgumentException("Partition has no associated reads");
+            List<Read> associatedReads = new ArrayList<>(associatedReadCount);
+            Set<Read> uniqueAssociatedReads = new LinkedHashSet<>();
+            for (int j = 0; j < associatedReadCount; j++) {
+                Read associatedRead = readDictionary.get(readIndex(buf, readDictionary.size()));
+                if (!uniqueAssociatedReads.add(associatedRead)) {
+                    throw new IllegalArgumentException("Partition contains duplicate associated reads");
+                }
+                associatedReads.add(associatedRead);
+            }
+            Set<ResourceLocation> matches = matchesDictionary.get(readIndex(buf, matchesDictionary.size()));
+            if (partitions.put(optionId, new Test(read, matches)) != null) {
+                throw new IllegalArgumentException("Duplicate partition option ID");
+            }
+            partitionReads.put(optionId, List.copyOf(associatedReads));
+            if (buf.readBoolean()) defaultComplements.add(optionId);
+        }
         int timeCount = SimulationInputCodec.count(buf, EntityTarget.values().length + 1);
         Map<Read, TimeDomain> timeDomains = new LinkedHashMap<>();
         for (int i = 0; i < timeCount; i++) {
@@ -581,8 +647,24 @@ public final class ScenarioWorldConstraints {
         Map<Axis, Set<ResourceLocation>> domains = new EnumMap<>(Axis.class);
         int domainCount = SimulationInputCodec.count(buf, Axis.values().length);
         for (int i = 0; i < domainCount; i++) domains.put(buf.readEnum(Axis.class), readIds(buf));
-        return new ScenarioWorldConstraints(choices, natural, partitions, partitionReads, Set.of(), timeDomains, domains,
+        return new ScenarioWorldConstraints(choices, natural, partitions, partitionReads, defaultComplements,
+                timeDomains, domains,
                 hasTool, mayHaveExplosionRadius, mayHaveAttacker);
+    }
+
+    private static int compareIds(List<ResourceLocation> left, List<ResourceLocation> right) {
+        int commonSize = Math.min(left.size(), right.size());
+        for (int i = 0; i < commonSize; i++) {
+            int comparison = left.get(i).compareTo(right.get(i));
+            if (comparison != 0) return comparison;
+        }
+        return Integer.compare(left.size(), right.size());
+    }
+
+    private static int readIndex(RegistryFriendlyByteBuf buf, int size) {
+        int index = buf.readVarInt();
+        if (index < 0 || index >= size) throw new IllegalArgumentException("Invalid dictionary index");
+        return index;
     }
 
     private static void writeTests(RegistryFriendlyByteBuf buf, List<Test> tests) {

@@ -21,7 +21,7 @@ import org.jetbrains.annotations.Nullable;
 /** 小调用说明的单包快路径，使用与分片路径相同的压缩正文。 */
 public record SyncLootInvocationPayload(long requestId, long generation, byte[] wire) implements CustomPacketPayload {
     public static final Type<SyncLootInvocationPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_loot_invocation_v4"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_loot_invocation_v5"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SyncLootInvocationPayload> STREAM_CODEC =
             StreamCodec.of((buffer, payload) -> {
                 buffer.writeVarLong(payload.requestId());

@@ -608,6 +608,9 @@ public final class CatalogStreamCodec {
             buf.writeInt(group.offset().getY());
             buf.writeInt(group.offset().getZ());
             buf.writeUtf(group.defaultOptionId());
+            buf.writeVarInt(group.owners().size());
+            group.owners().stream().sorted().forEach(buf::writeUtf);
+            buf.writeBoolean(group.requiresPlayer());
             buf.writeVarInt(group.options().size());
             for (var option : group.options()) {
                 buf.writeUtf(option.id());
@@ -659,11 +662,15 @@ public final class CatalogStreamCodec {
             boolean truncate = buf.readBoolean();
             var offset = new BlockPos(buf.readInt(), buf.readInt(), buf.readInt());
             String defaultId = buf.readUtf();
+            int ownerCount = SimulationInputCodec.count(buf, ScenarioControls.MAX_MODS + 1);
+            Set<String> owners = new LinkedHashSet<>();
+            for (int owner = 0; owner < ownerCount; owner++) owners.add(buf.readUtf());
+            boolean requiresPlayer = buf.readBoolean();
             int size = SimulationInputCodec.count(buf, ScenarioControls.MAX_GROUP_OPTIONS);
             List<ExclusiveScenarioGroup.Option> options = new ArrayList<>(size);
             for (int j = 0; j < size; j++) options.add(new ExclusiveScenarioGroup.Option(buf.readUtf(), buf.readResourceLocation()));
             groups.add(new ExclusiveScenarioGroup(id, axis, entity, truncate, offset, options, defaultId,
-                    Set.of(ConditionOption.TABLE), false));
+                    owners, requiresPlayer));
         }
         count = SimulationInputCodec.count(buf, 4096);
         List<ToolOption> tools = new ArrayList<>();
