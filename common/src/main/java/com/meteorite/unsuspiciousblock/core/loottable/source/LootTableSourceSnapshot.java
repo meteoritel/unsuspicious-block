@@ -20,6 +20,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.storage.loot.LootPool;
@@ -65,6 +66,7 @@ public final class LootTableSourceSnapshot {
     private final Map<ResourceLocation, LootTableContextPrior> contextPriors;
     private final Set<ResourceLocation> dimensions;
     private final Set<ResourceLocation> biomes;
+    private final Map<ResourceLocation, Set<ResourceLocation>> dimensionBiomes;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
     private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
     private final Map<TagKey<Item>, List<Holder<Item>>> catalogTags = new HashMap<>();
@@ -77,6 +79,7 @@ public final class LootTableSourceSnapshot {
                                     ReloadableServerRegistries.Holder registries,
                                     Map<ResourceLocation, LootTableContextPrior> contextPriors,
                                     Set<ResourceLocation> dimensions, Set<ResourceLocation> biomes,
+                                    Map<ResourceLocation, Set<ResourceLocation>> dimensionBiomes,
                                     Map<TagKey<Item>, List<Holder<Item>>> itemTags) {
         this.ids = ids;
         this.registries = registries;
@@ -85,6 +88,7 @@ public final class LootTableSourceSnapshot {
         this.itemTags = itemTags;
         this.dimensions = dimensions;
         this.biomes = biomes;
+        this.dimensionBiomes = dimensionBiomes;
     }
 
     /** 使用已注册的生效表，包括由 Loader 或扩展模组生成的表。 */
@@ -97,14 +101,33 @@ public final class LootTableSourceSnapshot {
                 LootTableContextPrior.load(server, registeredIds),
                 server.levelKeys().stream().map(ResourceKey::location).collect(Collectors.toUnmodifiableSet()),
                 Set.copyOf(server.registryAccess().registryOrThrow(Registries.BIOME).keySet()),
+                captureDimensionBiomes(server),
                 BuiltInRegistries.ITEM.getTags().map(Pair::getSecond)
                         .collect(Collectors.toUnmodifiableMap(HolderSet.Named::key, tag -> tag.contents)));
+    }
+
+    private static Map<ResourceLocation, Set<ResourceLocation>> captureDimensionBiomes(MinecraftServer server) {
+        Map<ResourceLocation, Set<ResourceLocation>> result = new HashMap<>();
+        for (ServerLevel level : server.getAllLevels()) {
+            Set<ResourceLocation> possible;
+            try {
+                possible = level.getChunkSource().getGenerator().getBiomeSource().possibleBiomes().stream()
+                        .flatMap(biome -> biome.unwrapKey().stream())
+                        .map(ResourceKey::location)
+                        .collect(Collectors.toUnmodifiableSet());
+            } catch (RuntimeException ignored) {
+                // 第三方群系源不可读取时，该维度沿用全群系域。
+                continue;
+            }
+            if (!possible.isEmpty()) result.put(level.dimension().location(), possible);
+        }
+        return Map.copyOf(result);
     }
 
     /** 空目录使用的生效规则快照。 */
     public static LootTableSourceSnapshot empty() {
         return new LootTableSourceSnapshot(Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY),
-                Map.of(), Set.of(), Set.of(), Map.of());
+                Map.of(), Set.of(), Set.of(), Map.of(), Map.of());
     }
 
     /** 返回可供静态分析的表 ID，包含合法空表。 */
@@ -115,6 +138,11 @@ public final class LootTableSourceSnapshot {
     /** 当前代次世界 ID 与群系 ID 的冻结域。 */
     public Set<ResourceLocation> environmentDomain(boolean biome) {
         return biome ? biomes : dimensions;
+    }
+
+    /** 返回该维度自然可生成的只读群系域。未加载或缺少生成器数据时采用完整群系域。 */
+    public Set<ResourceLocation> naturallyReachableBiomes(ResourceLocation dimension) {
+        return dimensionBiomes.getOrDefault(dimension, biomes);
     }
 
     /** 返回本表自己签发的自然环境，具名调用继续沿用调用方环境。 */

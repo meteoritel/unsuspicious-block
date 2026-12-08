@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
@@ -66,23 +67,52 @@ public record SimulationOptions(long generation,
         return groups().stream().filter(group -> group.active(input.disabledMods(), input.enabledConditions())).toList();
     }
 
+    /** 在自选场景中按当前生效的维度选项查询已签发群系分区的自然可达性。其他口径视为可达。 */
+    public boolean isBiomePartitionReachable(SimulationInput input, String biomeOptionId) {
+        if (input.environment() != Environment.CONCRETE) return true;
+        for (var group : groups()) {
+            if (group.axis() != Axis.DIMENSION || !group.active(input.disabledMods(), input.enabledConditions())) continue;
+            String dimensionOptionId = group.selectedOptionId(input).orElseThrow();
+            if (!worldConstraints.isBiomePartitionReachable(dimensionOptionId, biomeOptionId)) return false;
+        }
+        return true;
+    }
+
     /** 使用当前参数构造表的默认场景。 */
     public SimulationInput defaultInput(ScenarioParams params) {
         return controls.defaultInput(params, naturalEnvironment());
     }
 
-    /** 替换一组的选择，保留其余轴及独立开关，返回可提交的草稿输入。 */
+    /** 替换单选组的选择，自选场景切换维度时优先联动到该维度可达的群系分区。 */
     public Optional<SimulationInput> selectGroup(SimulationInput input, String groupId, String optionId) {
-        for (var group : activeGroups(input)) {
+        var activeGroups = activeGroups(input);
+        for (var group : activeGroups) {
             if (!group.id().equals(groupId) || group.options().stream().noneMatch(option -> option.id().equals(optionId))) continue;
             var ids = new LinkedHashSet<>(input.enabledConditions());
             group.options().forEach(option -> ids.remove(option.id()));
             ids.add(optionId);
+            if (input.environment() == Environment.CONCRETE && group.axis() == Axis.DIMENSION
+                    && !group.selectedOptionId(input).orElseThrow().equals(optionId)) {
+                coupleBiomePartitions(input, activeGroups, optionId, ids);
+            }
             var edited = new SimulationInput(List.copyOf(ids), input.disabledMods(), input.params(), Environment.CONCRETE);
             return resolve(edited.enabledConditions(), edited.disabledMods(), edited.params(), edited.environment())
                     .map(effective -> withGroups(edited, effective));
         }
         return Optional.empty();
+    }
+
+    private void coupleBiomePartitions(SimulationInput input, List<ExclusiveScenarioGroup> groups,
+                                       String dimensionOptionId, Set<String> ids) {
+        for (var group : groups) {
+            if (group.axis() != Axis.BIOME) continue;
+            String current = group.selectedOptionId(input).orElseThrow();
+            if (worldConstraints.isBiomePartitionReachable(dimensionOptionId, current)) continue;
+            worldConstraints.preferredReachableBiomePartition(dimensionOptionId, group).ifPresent(replacement -> {
+                ids.remove(current);
+                ids.add(replacement);
+            });
+        }
     }
 
     /** 切换环境口径，归还前一具体场景的组内约束或补齐新场景的默认成员。 */

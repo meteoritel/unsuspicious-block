@@ -25,9 +25,11 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -61,12 +63,14 @@ public final class ScenarioWorldConstraints {
     private final Map<String, Test> partitions;
     private final Map<String, List<Read>> partitionReads;
     private final Set<String> defaultComplements;
+    private final Map<String, Set<String>> biomeReachability;
     private final Map<Read, TimeDomain> times;
     private final Map<Axis, Set<ResourceLocation>> domains;
 
     private ScenarioWorldConstraints(Map<String, List<Test>> choices, List<Test> natural,
                                      Map<String, Test> partitions, Map<String, List<Read>> partitionReads,
-                                     Set<String> defaultComplements, Map<Read, TimeDomain> times,
+                                     Set<String> defaultComplements, Map<String, Set<String>> biomeReachability,
+                                     Map<Read, TimeDomain> times,
                                      Map<Axis, Set<ResourceLocation>> domains, boolean hasTool,
                                      boolean mayHaveExplosionRadius, boolean mayHaveAttacker) {
         this.hasTool = hasTool;
@@ -77,6 +81,7 @@ public final class ScenarioWorldConstraints {
         this.partitions = Map.copyOf(partitions);
         this.partitionReads = Map.copyOf(partitionReads);
         this.defaultComplements = Set.copyOf(defaultComplements);
+        this.biomeReachability = Map.copyOf(biomeReachability);
         this.times = Map.copyOf(times);
         this.domains = Map.copyOf(domains);
     }
@@ -198,9 +203,36 @@ public final class ScenarioWorldConstraints {
         if (prior != null) LootEnvironment.applyPrior(prior, natural);
         var world = new ScenarioWorldConstraints(choices, natural.entrySet().stream()
                 .map(entry -> new Test(entry.getKey(), entry.getValue())).toList(), partitions,
-                partitionReads, defaultComplements, timeDomains, domains,
+                partitionReads, defaultComplements, captureBiomeReachability(sources, partitions), timeDomains, domains,
                 host.tool(), host.mayHaveExplosionRadius(), host.mayHaveAttacker());
         return new Captured(new ScenarioControls(independent, controls.mods(), groups), world);
+    }
+
+    private static Map<String, Set<String>> captureBiomeReachability(LootTableSourceSnapshot sources,
+                                                                      Map<String, Test> partitions) {
+        var biomes = partitions.entrySet().stream()
+                .filter(entry -> entry.getValue().read().kind() == Axis.BIOME).toList();
+        if (biomes.isEmpty()) return Map.of();
+
+        Map<String, Set<String>> reachability = new HashMap<>();
+        for (var dimension : partitions.entrySet()) {
+            Test partition = dimension.getValue();
+            if (partition.read().kind() != Axis.DIMENSION) continue;
+            Set<ResourceLocation> possible = new HashSet<>();
+            for (var member : partition.matches()) possible.addAll(sources.naturallyReachableBiomes(member));
+
+            Set<String> reachable = new HashSet<>();
+            for (var biome : biomes) {
+                Test candidate = biome.getValue();
+                // 偏移与取整不改变所在维度，容器上下文和开启实体共用同一世界主体。
+                var biomeEntity = candidate.read().entity().filter(entity -> entity != EntityTarget.THIS);
+                if (!partition.read().entity().equals(biomeEntity) || !Collections.disjoint(possible, candidate.matches())) {
+                    reachable.add(biome.getKey());
+                }
+            }
+            if (reachable.size() < biomes.size()) reachability.put(dimension.getKey(), Set.copyOf(reachable));
+        }
+        return reachability;
     }
 
     private static Set<String> ownersFor(Collection<String> conditionIds, List<ConditionOption> conditions) {
@@ -276,6 +308,20 @@ public final class ScenarioWorldConstraints {
     /** 判断指定分区是否为所有已签发条件均未命中的默认补集。 */
     public boolean isDefaultComplement(String optionId) {
         return defaultComplements.contains(optionId);
+    }
+
+    /** 判断两个已签发的维度与群系选项是否自然可达。缺少该维度的限制时视为可达。 */
+    public boolean isBiomePartitionReachable(String dimensionOptionId, String biomeOptionId) {
+        var reachable = biomeReachability.get(dimensionOptionId);
+        return reachable == null || reachable.contains(biomeOptionId);
+    }
+
+    /** 为指定维度选项优先采用该群系组的默认分区，其次采用按签发顺序首个可达分区。无可达项时返回空。 */
+    public Optional<String> preferredReachableBiomePartition(String dimensionOptionId, ExclusiveScenarioGroup biomeGroup) {
+        String defaultId = biomeGroup.defaultOptionId();
+        if (isBiomePartitionReachable(dimensionOptionId, defaultId)) return Optional.of(defaultId);
+        return biomeGroup.options().stream().map(Option::id)
+                .filter(id -> isBiomePartitionReachable(dimensionOptionId, id)).findFirst();
     }
 
     /** 判断遗留开关能否改变世界读取约束。 */
@@ -585,6 +631,7 @@ public final class ScenarioWorldConstraints {
             buf.writeVarInt(matchesIndexes.get(entry.getValue().matches()));
             buf.writeBoolean(constraints.defaultComplements.contains(optionId));
         }
+        writeBiomeReachability(buf, constraints.partitions, constraints.biomeReachability);
         buf.writeVarInt(constraints.times.size());
         constraints.times.entrySet().stream().sorted(Map.Entry.comparingByKey(READ_ORDER)).forEach(entry -> {
             writeTest(buf, new Test(entry.getKey(), entry.getValue().points()));
@@ -638,6 +685,7 @@ public final class ScenarioWorldConstraints {
             partitionReads.put(optionId, List.copyOf(associatedReads));
             if (buf.readBoolean()) defaultComplements.add(optionId);
         }
+        var biomeReachability = readBiomeReachability(buf, partitions);
         int timeCount = SimulationInputCodec.count(buf, EntityTarget.values().length + 1);
         Map<Read, TimeDomain> timeDomains = new LinkedHashMap<>();
         for (int i = 0; i < timeCount; i++) {
@@ -648,8 +696,52 @@ public final class ScenarioWorldConstraints {
         int domainCount = SimulationInputCodec.count(buf, Axis.values().length);
         for (int i = 0; i < domainCount; i++) domains.put(buf.readEnum(Axis.class), readIds(buf));
         return new ScenarioWorldConstraints(choices, natural, partitions, partitionReads, defaultComplements,
-                timeDomains, domains,
+                biomeReachability, timeDomains, domains,
                 hasTool, mayHaveExplosionRadius, mayHaveAttacker);
+    }
+
+    // 分别从已传输分区派生维度与群系字典，线路只写限制行的索引。
+    private static List<String> partitionIds(Map<String, Test> partitions, Axis axis) {
+        return partitions.entrySet().stream().filter(entry -> entry.getValue().read().kind() == axis)
+                .map(Map.Entry::getKey).sorted().toList();
+    }
+
+    private static void writeBiomeReachability(RegistryFriendlyByteBuf buf, Map<String, Test> partitions,
+                                               Map<String, Set<String>> reachability) {
+        buf.writeVarInt(reachability.size());
+        if (reachability.isEmpty()) return;
+        var dimensions = partitionIds(partitions, Axis.DIMENSION);
+        var biomes = partitionIds(partitions, Axis.BIOME);
+        for (int i = 0; i < dimensions.size(); i++) {
+            var reachable = reachability.get(dimensions.get(i));
+            if (reachable == null) continue;
+            buf.writeVarInt(i);
+            buf.writeVarInt(reachable.size());
+            for (int j = 0; j < biomes.size(); j++) {
+                if (reachable.contains(biomes.get(j))) buf.writeVarInt(j);
+            }
+        }
+    }
+
+    private static Map<String, Set<String>> readBiomeReachability(RegistryFriendlyByteBuf buf, Map<String, Test> partitions) {
+        var dimensions = partitionIds(partitions, Axis.DIMENSION);
+        var biomes = partitionIds(partitions, Axis.BIOME);
+        int count = SimulationInputCodec.count(buf, biomes.isEmpty() ? 0 : dimensions.size());
+        Map<String, Set<String>> result = new HashMap<>();
+        for (int i = 0; i < count; i++) {
+            String dimension = dimensions.get(readIndex(buf, dimensions.size()));
+            int size = SimulationInputCodec.count(buf, biomes.size());
+            Set<String> reachable = new HashSet<>();
+            for (int j = 0; j < size; j++) {
+                if (!reachable.add(biomes.get(readIndex(buf, biomes.size())))) {
+                    throw new IllegalArgumentException("Duplicate reachable biome partition");
+                }
+            }
+            if (result.put(dimension, Set.copyOf(reachable)) != null) {
+                throw new IllegalArgumentException("Duplicate dimension reachability row");
+            }
+        }
+        return result;
     }
 
     private static int compareIds(List<ResourceLocation> left, List<ResourceLocation> right) {
