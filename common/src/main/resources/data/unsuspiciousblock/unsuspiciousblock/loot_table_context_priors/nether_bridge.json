@@ -5,6 +5,7 @@
   },
   "default_context": {
     "world": "this_entity",
-    "dimension": "minecraft:the_nether"
+    "dimension": "minecraft:the_nether",
+    "structures": ["minecraft:fortress"]
   }
 }

@@ -6,7 +6,6 @@
   "default_context": {
     "world": "this_entity",
     "dimension": "minecraft:overworld",
-    "biomes": ["minecraft:dark_forest"],
-    "origin_rounding": "truncate"
+    "structures": ["minecraft:mansion"]
   }
 }

@@ -6,11 +6,6 @@
   "default_context": {
     "world": "this_entity",
     "dimension": "minecraft:overworld",
-    "biomes": [
-      "minecraft:snowy_plains",
-      "minecraft:snowy_slopes",
-      "minecraft:snowy_taiga"
-    ],
-    "origin_rounding": "truncate"
+    "structures": ["minecraft:igloo"]
   }
 }

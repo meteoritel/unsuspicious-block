@@ -9,7 +9,6 @@
   "default_context": {
     "world": "this_entity",
     "dimension": "minecraft:overworld",
-    "biomes": ["minecraft:bamboo_jungle", "minecraft:jungle"],
-    "origin_rounding": "truncate"
+    "structures": ["minecraft:jungle_pyramid"]
   }
 }

@@ -18,15 +18,12 @@
   "default_context": {
     "world": "this_entity",
     "dimension": "minecraft:overworld",
-    "biomes": [
-      "minecraft:desert",
-      "minecraft:meadow",
-      "minecraft:plains",
-      "minecraft:savanna",
-      "minecraft:snowy_plains",
-      "minecraft:snowy_taiga",
-      "minecraft:taiga"
-    ],
-    "origin_rounding": "truncate"
+    "structures": [
+      "minecraft:village_desert",
+      "minecraft:village_plains",
+      "minecraft:village_savanna",
+      "minecraft:village_snowy",
+      "minecraft:village_taiga"
+    ]
   }
 }

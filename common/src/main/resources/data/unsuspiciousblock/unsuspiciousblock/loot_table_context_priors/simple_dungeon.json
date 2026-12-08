@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": ["minecraft:chests/simple_dungeon"]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld"
+  }
+}

@@ -2,12 +2,6 @@
   "schema_version": 1,
   "tables": {
     "ids": [
-      "minecraft:chests/abandoned_mineshaft",
-      "minecraft:chests/pillager_outpost",
-      "minecraft:chests/simple_dungeon",
-      "minecraft:chests/stronghold_corridor",
-      "minecraft:chests/stronghold_crossing",
-      "minecraft:chests/stronghold_library",
       "minecraft:chests/trial_chambers/corridor",
       "minecraft:chests/trial_chambers/entrance",
       "minecraft:chests/trial_chambers/intersection",
@@ -19,6 +13,7 @@
   },
   "default_context": {
     "world": "this_entity",
-    "dimension": "minecraft:overworld"
+    "dimension": "minecraft:overworld",
+    "structures": ["minecraft:trial_chambers"]
   }
 }

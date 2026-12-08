@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "tables": {
+    "ids": [
+      "minecraft:chests/stronghold_corridor",
+      "minecraft:chests/stronghold_crossing",
+      "minecraft:chests/stronghold_library"
+    ]
+  },
+  "default_context": {
+    "world": "this_entity",
+    "dimension": "minecraft:overworld",
+    "structures": ["minecraft:stronghold"]
+  }
+}

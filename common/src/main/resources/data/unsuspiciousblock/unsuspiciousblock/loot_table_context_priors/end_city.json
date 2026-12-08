@@ -6,7 +6,6 @@
   "default_context": {
     "world": "this_entity",
     "dimension": "minecraft:the_end",
-    "biomes": ["minecraft:end_highlands", "minecraft:end_midlands"],
-    "origin_rounding": "truncate"
+    "structures": ["minecraft:end_city"]
   }
 }

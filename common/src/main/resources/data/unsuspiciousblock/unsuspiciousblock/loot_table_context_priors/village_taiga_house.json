@@ -6,7 +6,6 @@
   "default_context": {
     "world": "this_entity",
     "dimension": "minecraft:overworld",
-    "biomes": ["minecraft:snowy_taiga", "minecraft:taiga"],
-    "origin_rounding": "truncate"
+    "structures": ["minecraft:village_taiga"]
   }
 }

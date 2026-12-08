@@ -6,7 +6,6 @@
   "default_context": {
     "world": "this_entity",
     "dimension": "minecraft:overworld",
-    "biomes": ["minecraft:desert"],
-    "origin_rounding": "truncate"
+    "structures": ["minecraft:desert_pyramid"]
   }
 }
