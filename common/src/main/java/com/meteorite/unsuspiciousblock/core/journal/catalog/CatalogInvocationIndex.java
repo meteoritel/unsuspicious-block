@@ -8,7 +8,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCata
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Mode;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
@@ -75,7 +74,7 @@ final class CatalogInvocationIndex {
         var bootstrap = bootstrap(table);
         List<LootInvocationRef> refs = new ArrayList<>();
         var pending = new ArrayDeque<ReversePath>();
-        pending.addLast(new ReversePath(table, List.of(), Set.of(table)));
+        pending.addLast(new ReversePath(table, List.of(), Set.of(table), false));
         while (!pending.isEmpty()) {
             ReversePath path = pending.removeFirst();
             for (var entry : directEntries.getOrDefault(path.table(), List.of())) {
@@ -87,17 +86,12 @@ final class CatalogInvocationIndex {
                 var rawPaths = children(parent, false).getOrDefault(path.table(), List.of());
                 for (var relative : fullPaths) {
                     if (!canExtend(path.suffix().size(), relative)) continue;
+                    if (path.requiresModifiers() && !relative.getLast().kind().runsModifiers()) continue;
                     List<LootCallSite> suffix = new ArrayList<>(relative);
                     suffix.addAll(path.suffix());
-                    if (!rawPaths.contains(relative)) {
-                        for (var entry : directEntries.getOrDefault(parent, List.of())) {
-                            refs.add(sign(new LootInvocationAddress(Kind.ENTRY, entry.id(), parent, suffix)));
-                        }
-                        continue;
-                    }
                     var visited = new HashSet<>(path.visited());
                     visited.add(parent);
-                    pending.addLast(new ReversePath(parent, suffix, visited));
+                    pending.addLast(new ReversePath(parent, suffix, visited, !rawPaths.contains(relative)));
                 }
             }
         }
@@ -111,7 +105,7 @@ final class CatalogInvocationIndex {
 
     List<ChildGroup> children(LootInvocationAddress parent, Predicate<ResourceLocation> visible) {
         List<ChildGroup> result = new ArrayList<>();
-        children(parent.tableId(), parent.mode() == Mode.FULL).forEach((table, paths) -> {
+        children(parent.tableId(), parent.mode().runsModifiers()).forEach((table, paths) -> {
             if (!visible.test(table)) return;
             var refs = paths.stream().filter(path -> canExtend(parent.path().size(), path)).map(parent::descend)
                     .filter(address -> readable(address, visible)).map(this::sign).toList();
@@ -136,18 +130,19 @@ final class CatalogInvocationIndex {
         visited.add(root);
         ResourceLocation displayHost = root;
         int segmentStart = 0;
+        boolean full = address.kind() == Kind.ENTRY;
         var path = address.path();
         for (int index = 0; index < path.size(); index++) {
             ResourceLocation target = path.get(index).target();
             if (!visited.add(target)) return false;
             if (!members.contains(target)) continue;
             if (!visible.test(target)) return false;
-            boolean full = segmentStart == 0 && address.kind() == Kind.ENTRY;
             if (!children(displayHost, full).getOrDefault(target, List.of()).contains(path.subList(segmentStart, index + 1))) {
                 return false;
             }
             segmentStart = index + 1;
             displayHost = target;
+            full = path.get(index).kind().runsModifiers();
         }
         return segmentStart == path.size();
     }
@@ -172,7 +167,7 @@ final class CatalogInvocationIndex {
             if (view.children().contains(target) && members.contains(target)) {
                 result.computeIfAbsent(target, ignored -> new ArrayList<>()).add(path);
             } else if (view.folded().contains(target)) {
-                for (var call : calls(target, false)) {
+                for (var call : calls(target, path.getLast().kind().runsModifiers())) {
                     if (path.stream().anyMatch(site -> site.target().equals(call.target()))) continue;
                     var extended = new ArrayList<>(path);
                     extended.add(call);
@@ -198,6 +193,7 @@ final class CatalogInvocationIndex {
         return calls;
     }
 
-    private record ReversePath(ResourceLocation table, List<LootCallSite> suffix, Set<ResourceLocation> visited) {}
+    private record ReversePath(ResourceLocation table, List<LootCallSite> suffix, Set<ResourceLocation> visited,
+                               boolean requiresModifiers) {}
     private record CallTable(ResourceLocation table, boolean full) {}
 }

@@ -3,6 +3,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootSmelting;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest.Writer;
@@ -35,6 +37,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.loot.functions.ExplorationMapFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.predicates.CompositeLootItemCondition;
+import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import org.jetbrains.annotations.Nullable;
@@ -68,7 +72,9 @@ public final class MeasurementInputs {
     private final RegistryOps<JsonElement> runtimeOps;
     private final RegistryOps<JsonElement> lootOps;
     private final Set<ResourceLocation> visitedTables = new HashSet<>();
+    private final Set<ResourceLocation> fullQueries = new HashSet<>();
     private final Set<ResourceLocation> predicates = new HashSet<>();
+    private Set<String> disabledMods;
     private final Set<ResourceLocation> functions = new HashSet<>();
     private final Set<ResourceLocation> scannedTags = new HashSet<>();
     private final Set<ResourceLocation> items = new TreeSet<>();
@@ -99,6 +105,7 @@ public final class MeasurementInputs {
         out.integer(LootProbabilitySimulationJob.MEASUREMENT_ALGORITHM_VERSION);
         var plan = request.plan();
         var address = plan.address();
+        disabledMods = Set.copyOf(plan.input().disabledMods());
         address(out, address);
         out.text(plan.input().key());
         list(out, plan.input().enabledConditions(), Writer::text);
@@ -141,17 +148,18 @@ public final class MeasurementInputs {
         });
         table(out, address.rootTable());
         table(out, address.tableId());
+        var initial = Services.PLATFORM.initialLootQueryId();
+        var inherited = initial;
         for (var call : address.path()) {
             table(out, call.source());
             table(out, call.target());
             if (call.kind() != LootCallSite.Kind.NATIVE_RAW) {
-                var parentRules = rules.forTable(call.source());
-                list(out, parentRules, (writer, rule) -> modifier(writer, rule, call.source()));
+                var query = LootInvocationPlan.modifierQuery(call.source(), inherited, initial);
+                modifiers(out, query, rules.forTable(query));
+                inherited = rules.freshContext(call, query) == null ? query : initial;
             }
         }
-        var modifiers = plan.modifiers().stream()
-                .filter(rule -> !plan.input().disabledMods().contains(rule.id().getNamespace())).toList();
-        list(out, modifiers, (writer, rule) -> modifier(writer, rule, address.tableId()));
+        modifiers(out, plan.modifierTable(), plan.applicableModifiers(rules));
         world(out, plan);
         if (readsSmelting) smelting(out);
         list(out, List.copyOf(items), (writer, itemId) -> {
@@ -237,11 +245,24 @@ public final class MeasurementInputs {
         });
     }
 
+    private void modifiers(Writer out, ResourceLocation table, List<LootModifierRule> applicable) {
+        var enabled = applicable.stream().filter(rule -> !disabledMods.contains(rule.id().getNamespace())).toList();
+        list(out, enabled, (writer, rule) -> modifier(writer, rule, table));
+    }
+
     private void modifier(Writer out, LootModifierRule rule, ResourceLocation table) {
         id(out, rule.id());
         conditions(out, rule.conditions());
+        var domain = rule.domain();
+        bool(out, domain != null);
+        if (domain != null) {
+            domain(out, rule, table, domain);
+            return;
+        }
         var paths = rules.matchingPaths(rule, table);
-        list(out, paths, this::path);
+        // 解释器的开放路径缺少已发布的稳定来源和状态快照。
+        if (paths.stream().anyMatch(path -> path.operation().openOutputs())) throw new UncapturedInput();
+        list(out, paths, (writer, path) -> path(writer, path, table));
         var partition = rule.partition();
         bool(out, partition.covered());
         list(out, partition.terminals().stream().filter(terminal ->
@@ -259,36 +280,171 @@ public final class MeasurementInputs {
         });
     }
 
-    private void path(Writer out, LootModifierRule.Path path) {
-        if (path.operation().openOutputs()) throw new UncapturedInput();
+    private void domain(Writer out, LootModifierRule rule, ResourceLocation table, LootModifierRule.Domain domain) {
+        if (!domain.cacheable()) throw new UncapturedInput();
+        var provenance = domain.provenance();
+        out.text(provenance.tier().name());
+        out.text(provenance.sourceId());
+        out.text(provenance.semanticVersion());
+        scope(out, domain.scope());
+        optional(out, domain.codecDigest(), Writer::text);
+        list(out, domain.stateTokens(), MeasurementInputs::stateToken);
+        switch (domain.branches()) {
+            case BranchModel.Exclusive exclusive -> {
+                out.text("exclusive");
+                number(out, exclusive.noOpMass());
+            }
+            case BranchModel.Sequential ignored -> out.text("sequential");
+        }
+        list(out, rules.matchingBranches(rule, table), (writer, indexed) -> {
+            var branch = indexed.branch();
+            writer.integer(indexed.index());
+            scope(writer, branch.scope());
+            list(writer, branch.inputTests(), (target, input) -> {
+                optional(target, input.item(), (hash, item) -> id(hash, BuiltInRegistries.ITEM.getKey(item)));
+                bool(target, input.present());
+            });
+            list(writer, branch.requirements(), MeasurementInputs::requirement);
+            conditions(writer, branch.conditions());
+            trigger(writer, branch.trigger());
+            bool(writer, branch.notes().countsForCompletion());
+            notes(writer, branch.notes().conditions());
+            effect(writer, branch.effect(), table);
+        });
+    }
+
+    private void effect(Writer out, RuleEffect effect, ResourceLocation query) {
+        switch (effect) {
+            case RuleEffect.NoOp ignored -> out.text("no_op");
+            case RuleEffect.AppendItems(var stacks) -> {
+                out.text("append_items");
+                list(out, stacks, this::stack);
+            }
+            case RuleEffect.ReplaceAll(var stacks) -> {
+                out.text("replace_all");
+                list(out, stacks, this::stack);
+            }
+            case RuleEffect.RemoveItem(var item) -> {
+                out.text("remove_item");
+                id(out, BuiltInRegistries.ITEM.getKey(item));
+            }
+            case RuleEffect.WeightedSelect(var choices, var mode) -> {
+                out.text("weighted_select");
+                out.text(mode.name());
+                list(out, choices, (writer, choice) -> {
+                    number(writer, choice.weight());
+                    list(writer, choice.items(), this::stack);
+                    conditions(writer, choice.conditions());
+                });
+            }
+            case RuleEffect.InvokeTable(var table, var merge, var kind, var fresh) -> {
+                out.text("invoke_table");
+                out.text(merge.name());
+                draw(out, table, kind, fresh, query);
+            }
+            case RuleEffect.OpaqueEffect(var mutation, var candidates) -> {
+                out.text("opaque_effect");
+                out.text(mutation.name());
+                outputItems(out, candidates);
+            }
+        }
+    }
+
+    private void draw(Writer out, ResourceLocation target, LootCallSite.Kind kind,
+                      @Nullable LootInvocationPlan.FreshContext fresh, ResourceLocation query) {
+        out.text(kind.name());
+        optional(out, fresh, (writer, context) -> writer.text(context.name()));
+        table(out, target);
+        if (!kind.runsModifiers()) return;
+        var nestedQuery = fresh == null ? query : target;
+        id(out, nestedQuery);
+        boolean first = fullQueries.add(nestedQuery);
+        bool(out, first);
+        if (first) modifiers(out, nestedQuery, rules.forTable(nestedQuery));
+    }
+
+    private static void scope(Writer out, TableScope scope) {
+        switch (scope) {
+            case TableScope.Unrestricted ignored -> out.text("unrestricted");
+            case TableScope.ExactTables(var ids) -> {
+                out.text("exact_tables");
+                ids(out, ids);
+            }
+            case TableScope.PrefixTables(var prefixes) -> {
+                out.text("prefix_tables");
+                var ordered = prefixes.stream().sorted(Comparator
+                        .comparing(TableScope.Prefix::namespace, Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(TableScope.Prefix::path)).toList();
+                list(out, ordered, (writer, prefix) -> {
+                    optional(writer, prefix.namespace(), Writer::text);
+                    writer.text(prefix.path());
+                });
+            }
+            case TableScope.Union(var exact, var prefixes) -> {
+                out.text("union");
+                scope(out, exact);
+                scope(out, prefixes);
+            }
+        }
+    }
+
+    private static void trigger(Writer out, TriggerSpec trigger) {
+        switch (trigger) {
+            case TriggerSpec.ExactChance(var chance) -> {
+                out.text("exact");
+                number(out, chance);
+            }
+            case TriggerSpec.BoundedChance(var upper) -> {
+                out.text("bounded");
+                number(out, upper);
+            }
+            case TriggerSpec.WorldFact(var upper) -> {
+                out.text("world_fact");
+                optional(out, upper, MeasurementInputs::number);
+            }
+        }
+    }
+
+    private static void stateToken(Writer out, DynamicStateToken token) {
+        out.text(token.namespace());
+        out.text(token.key());
+        out.text(token.digest());
+    }
+
+    private static void requirement(Writer out, ContextRequirement requirement) {
+        switch (requirement) {
+            case ContextRequirement.RequiresOrigin ignored -> out.text("origin");
+            case ContextRequirement.RequiresPlayer(var role) -> {
+                out.text("player");
+                out.text(role.name());
+            }
+            case ContextRequirement.RequiresBlockState ignored -> out.text("block_state");
+            case ContextRequirement.RequiresTool ignored -> out.text("tool");
+            case ContextRequirement.RequiresEquipment(var equipment) -> {
+                out.text("equipment");
+                equipment(out, equipment);
+            }
+        }
+    }
+
+    private static void equipment(Writer out, EquipmentRequirement equipment) {
+        out.text(equipment.provider());
+        id(out, equipment.item());
+        out.text(equipment.role().name());
+    }
+
+    private void path(Writer out, LootModifierRule.Path path, ResourceLocation query) {
         out.text(path.operation().name());
         out.text(path.trigger().name());
         number(out, path.chance());
         tests(out, path.tests(), path.parameters());
         conditions(out, path.conditions());
-        list(out, path.notes().conditions(), (writer, note) -> {
-            if (!note.identity().semantic()) throw new UncapturedInput();
-            writer.text(note.identity().key());
-            bool(writer, note.semantics() instanceof ConditionSemantics.Controlled);
-            if (note.semantics() instanceof ConditionSemantics.Controlled(var mode)) {
-                writer.text(mode.name());
-                optional(writer, EquipmentRequirement.from(note), (target, equipment) -> {
-                    target.text(equipment.provider());
-                    id(target, equipment.item());
-                    target.text(equipment.role().name());
-                });
-            }
-            optional(writer, note.source(), this::condition);
-        });
+        notes(out, path.notes().conditions());
         list(out, path.items(), this::stack);
         optional(out, path.removedItem(), (writer, item) -> id(writer, BuiltInRegistries.ITEM.getKey(item)));
         outputItems(out, path.identityItems());
         outputItems(out, path.possibleItems());
-        list(out, path.draws(), (writer, draw) -> {
-            writer.text(draw.kind().name());
-            optional(writer, draw.freshContext(), (target, context) -> target.text(context.name()));
-            table(writer, draw.table());
-        });
+        list(out, path.draws(), (writer, draw) -> draw(writer, draw.table(), draw.kind(), draw.freshContext(), query));
         list(out, path.indexedDraws(), (writer, draw) -> {
             writer.integer(draw.randomIndex());
             outputItems(writer, draw.choices());
@@ -304,12 +460,57 @@ public final class MeasurementInputs {
         });
     }
 
+    private void notes(Writer out, List<LootConditionInfo> notes) {
+        list(out, notes, (writer, note) -> {
+            if (!note.identity().semantic()) throw new UncapturedInput();
+            writer.text(note.identity().key());
+            bool(writer, note.semantics() instanceof ConditionSemantics.Controlled);
+            if (note.semantics() instanceof ConditionSemantics.Controlled(var mode)) {
+                writer.text(mode.name());
+                optional(writer, EquipmentRequirement.from(note), MeasurementInputs::equipment);
+            }
+            optional(writer, note.source(), this::condition);
+        });
+    }
+
     private void conditions(Writer out, List<LootItemCondition> conditions) {
         list(out, conditions, this::condition);
     }
 
     private void condition(Writer out, LootItemCondition condition) {
-        inspect(out, encode(LootItemCondition.DIRECT_CODEC, lootOps, condition));
+        var encoded = LootCodecCanonicalizer.json(encode(LootItemCondition.DIRECT_CODEC, lootOps, condition));
+        json(out, encoded);
+        conditionInputs(out, condition, encoded.getAsJsonObject());
+    }
+
+    private void conditionInputs(Writer out, LootItemCondition condition, JsonObject encoded) {
+        var semantic = rules.resolvedCondition(condition);
+        bool(out, semantic != null);
+        if (semantic != null) {
+            conditionSemantic(out, semantic);
+            return;
+        }
+        switch (condition) {
+            case CompositeLootItemCondition composite -> conditions(out, composite.terms);
+            case InvertedLootItemCondition(var term) -> condition(out, term);
+            default -> discover(out, encoded);
+        }
+    }
+
+    private static void conditionSemantic(Writer out, LootConditionSemanticResult semantic) {
+        if (!semantic.cacheable()) throw new UncapturedInput();
+        scope(out, semantic.scope());
+        optional(out, semantic.trigger(), MeasurementInputs::trigger);
+        optional(out, semantic.stateToken(), MeasurementInputs::stateToken);
+        var description = semantic.description();
+        if (description != null && description.semantics() instanceof ConditionSemantics.Controlled(var control)) {
+            if (!description.identity().semantic()) throw new UncapturedInput();
+            out.text(control.name());
+            out.text(description.identity().key());
+            optional(out, EquipmentRequirement.from(description), MeasurementInputs::equipment);
+        } else {
+            out.text("");
+        }
     }
 
     private static void tests(Writer out, List<LootModifierRule.InputTest> items,
@@ -469,6 +670,11 @@ public final class MeasurementInputs {
     private void condition(Writer out, ResourceLocation id, JsonObject object) {
         if (external(id)) {
             var decoded = LootItemCondition.DIRECT_CODEC.parse(lootOps, object).result().orElseThrow(UncapturedInput::new);
+            var semantic = rules.resolvedCondition(decoded);
+            if (semantic != null) {
+                conditionSemantic(out, semantic);
+                return;
+            }
             if (decoded instanceof LootWorldCondition) {
                 readsWorld = true;
                 return;
@@ -483,11 +689,7 @@ public final class MeasurementInputs {
                 });
                 return;
             }
-            var config = Services.PLATFORM.lootConfigurationChance(decoded);
-            var query = Services.PLATFORM.lootSimulationTableCondition(decoded);
-            if (config == null && query == null) throw new UncapturedInput();
-            optional(out, config, MeasurementInputs::number);
-            optional(out, query, MeasurementInputs::id);
+            throw new UncapturedInput();
         } else if (id.getPath().equals("reference")) {
             var reference = requiredResource(object, "name");
             if (!predicates.add(reference)) return;

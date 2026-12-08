@@ -17,7 +17,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCata
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.ChildReading;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.Discovery;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.ItemReading;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Mode;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature.SignatureType;
 import net.minecraft.resources.ResourceLocation;
@@ -117,7 +116,7 @@ public final class CatalogDisplayDerivation {
                                           @Nullable ScenarioMeasurementDelta delta, Collection<String> disabledMods) {
         var table = detail.definition();
         if (descriptor == null) return table;
-        boolean full = descriptor.ref().address().mode() == Mode.FULL;
+        boolean full = descriptor.ref().address().mode().runsModifiers();
         TableDefinition scoped = table;
         if (!full) {
             var items = new ArrayList<ItemDefinition>();

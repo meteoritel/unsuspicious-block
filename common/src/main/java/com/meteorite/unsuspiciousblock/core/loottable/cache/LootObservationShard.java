@@ -37,7 +37,7 @@ final class LootObservationShard {
                     .thenComparingLong(entry -> entry.getValue().writtenAt)
                     .thenComparing(entry -> entry.getKey().queryDigest())
                     .thenComparing(entry -> entry.getKey().dependencyDigest());
-    static final ShardFormat<LootObservationShard> FORMAT = new ShardFormat<>("l1", 1, BUCKETS, MAX_SHARD_BYTES,
+    static final ShardFormat<LootObservationShard> FORMAT = new ShardFormat<>("l1", 2, BUCKETS, MAX_SHARD_BYTES,
             MAX_AREA_BYTES, new LootObservationShard(Map.of()), LootObservationShard::decode, LootObservationShard::encode);
 
     private final Map<ObservationDigestKey, Entry> entries;

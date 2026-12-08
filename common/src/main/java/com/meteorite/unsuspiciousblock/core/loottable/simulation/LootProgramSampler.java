@@ -60,52 +60,70 @@ final class LootProgramSampler {
     Roll roll() {
         this.children.clear();
         this.calls.clear();
+        var items = execute(this.program, Route.ROOT, List.of());
+        return new Roll(List.copyOf(items), Set.copyOf(this.children), Set.copyOf(this.calls));
+    }
+
+    private List<Drop> execute(LootProgram program, Route<LootCallSite> route, List<LootCallSite> invocation) {
         List<Drop> items = new ArrayList<>();
-        table(this.program.root(), drop -> append(items, drop, this.program.splitRoot()), Route.ROOT, List.of());
-        for (var modifier : this.program.modifiers()) {
+        table(program.root(), drop -> append(items, drop, program.splitRoot()), route, invocation);
+        for (var modifier : program.modifiers()) {
             charge();
             if (fails(modifier.outer())) continue;
+            if (modifier.sequential()) {
+                for (var path : modifier.paths()) {
+                    charge();
+                    if (selected(path, items) && !fails(path.gate())) apply(path, items, route, invocation);
+                }
+                continue;
+            }
             if (!modifier.disjoint()) throw new Unavailable("overlapping_modifier_paths");
-            double draw = -1;
+            double draw = modifier.provenance() != null && modifier.unchangedMass() > 0
+                    ? random.nextDouble() - modifier.unchangedMass() : -1;
+            if (modifier.provenance() != null && modifier.unchangedMass() > 0 && draw < 0) continue;
             for (var path : modifier.paths()) {
                 charge();
-                boolean selected = true;
-                for (var test : path.tests()) {
-                    charge(items.size());
-                    if (items.stream().anyMatch(drop -> test.item() == null || test.item() == drop.item()) != test.present()) {
-                        selected = false;
-                        break;
-                    }
-                }
-                if (!selected) continue;
+                if (!selected(path, items)) continue;
                 requireKnown(path.gate());
                 if (path.gate().chance() == 0) continue;
                 if (path.gate().chance() == 1) {
-                    apply(path, items);
+                    apply(path, items, route, invocation);
                     break;
                 }
                 if (draw < 0) draw = random.nextDouble();
                 if (draw < path.gate().chance()) {
-                    apply(path, items);
+                    apply(path, items, route, invocation);
                     break;
                 }
                 draw -= path.gate().chance();
             }
         }
-        return new Roll(List.copyOf(items), Set.copyOf(this.children), Set.copyOf(this.calls));
+        return items;
     }
 
-    private void apply(LootProgram.Effect path, List<Drop> items) {
-        if (path.operation().opaque() || !path.possibleItems().isEmpty())
+    private boolean selected(LootProgram.Effect path, List<Drop> items) {
+        for (var test : path.tests()) {
+            charge(items.size());
+            if (items.stream().anyMatch(drop -> test.item() == null || test.item() == drop.item()) != test.present()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void apply(LootProgram.Effect path, List<Drop> items, Route<LootCallSite> incoming, List<LootCallSite> invocation) {
+        if (path.opaqueMutation() != null || path.operation().opaque() || !path.possibleItems().isEmpty())
             throw new Unavailable("opaque_modifier_effect");
         if (path.removedItem() != null) {
             charge(items.size());
             items.removeIf(drop -> drop.item() == path.removedItem());
         }
-        Route<LootCallSite> route = Route.begin(path.inlineSource());
+        Route<LootCallSite> route = incoming.open() && incoming.inlineSource() == null
+                ? Route.begin(path.inlineSource()) : incoming;
         if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
             List<Drop> added = new ArrayList<>();
-            call(path.draws().getFirst(), added::add, route, List.of());
+            var child = path.draws().getFirst();
+            call(child, drop -> append(added, drop, child.split() && !child.full()), route, invocation);
             if (!added.isEmpty()) {
                 items.clear();
                 items.addAll(added);
@@ -141,7 +159,9 @@ final class LootProgramSampler {
             }
             for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), route), false);
         }
-        for (var child : path.draws()) call(child, drop -> append(items, drop, child.split()), route, List.of());
+        for (var child : path.draws()) {
+            call(child, drop -> append(items, drop, child.split() && !child.full()), route, invocation);
+        }
     }
 
     private void table(LootProgram.Table table, Consumer<Drop> output, Route<LootCallSite> route, List<LootCallSite> path) {
@@ -181,14 +201,19 @@ final class LootProgramSampler {
             path = List.copyOf(invoked);
         }
         var invocation = path;
-        table(call.table(), drop -> {
+        Consumer<Drop> observed = drop -> {
             ItemStack stack = drop.stack();
-            if (site != null && !stack.isEmpty() && (!call.split() || this.enabled.test(stack))) {
+            if (site != null && !stack.isEmpty() && (!call.split() || call.full() || this.enabled.test(stack))) {
                 this.calls.add(invocation);
                 if (incoming.open() && route.child() != null) this.children.add(route.child().target());
             }
             output.accept(drop);
-        }, route, invocation);
+        };
+        if (call.full()) {
+            execute(new LootProgram(call.table(), call.modifiers(), true), route, invocation).forEach(observed);
+        } else {
+            table(call.table(), observed, route, invocation);
+        }
     }
 
     private boolean expand(LootProgram.Entry entry, List<LootProgram.Ticket> output) {

@@ -61,7 +61,10 @@ final class LootObservationInputs {
         captureTable(program.root());
         for (var modifier : program.modifiers()) {
             for (var effect : modifier.paths()) {
-                for (var call : effect.draws()) captureTable(call.table());
+                for (var call : effect.draws()) {
+                    if (call.full()) capture(new LootProgram(call.table(), call.modifiers(), true));
+                    else captureTable(call.table());
+                }
             }
         }
     }

@@ -6,7 +6,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCata
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Mode;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.CalculationState;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
@@ -53,7 +52,7 @@ public record ScenarioTableSnapshot(TableDetailData detail, Descriptor descripto
     }
 
     private boolean fullScope() {
-        return descriptor.ref().address().mode() == Mode.FULL;
+        return descriptor.ref().address().mode().runsModifiers();
     }
 
     /** 供按钮、图标和提示读取的显示状态。 */

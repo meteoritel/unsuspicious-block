@@ -1,6 +1,10 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Set;
@@ -18,7 +22,17 @@ public final class LootRuleCapture {
         Activation ensureScope(Set<ResourceLocation> tables);
 
         /** 仅检查影响指定活跃表集合的已编译修改器是否存在输入变动。 */
-        boolean inputsChanged(Set<ResourceLocation> activeTables);
+        default boolean inputsChanged(Set<ResourceLocation> activeTables) {
+            return false;
+        }
+
+        /**
+         * 读取已发布令牌对应的当前状态。返回空值表示依赖消失。
+         * 默认保留快照，只有提供动态依赖的捕获器需要实现核对。
+         */
+        default @Nullable DynamicStateToken currentState(DynamicStateToken captured) {
+            return captured;
+        }
 
         /** 仅重编命中指定活跃表集合且输入变动的修改器，无变动时返回原句柄。 */
         LootRuleCapture refresh(LootRuleCapture previous, Set<ResourceLocation> activeTables);
@@ -67,7 +81,34 @@ public final class LootRuleCapture {
 
     /** 在服务端线程检查影响指定活跃表集合的已编译修改器输入。 */
     public boolean inputsChanged(Set<ResourceLocation> activeTables) {
-        return provider.inputsChanged(activeTables);
+        return provider.inputsChanged(activeTables) || provider.rules().stream()
+                .map(LootModifierRule::domain)
+                .filter(domain -> domain != null && activeTables.stream().anyMatch(domain.scope()::includes))
+                .flatMap(domain -> domain.stateTokens().stream())
+                .distinct().anyMatch(token -> !token.equals(provider.currentState(token)));
+    }
+
+    /** 从已捕获的 Codec JSON 生成与对象字段顺序无关的摘要。 */
+    @SuppressWarnings("unused") // 平台规则捕获器的摘要入口。
+    public static String codecDigest(JsonElement encoded) {
+        var canonical = LootCodecCanonicalizer.json(encoded);
+        return LootCacheDigest.of(writer -> writer.text(canonical.toString())).toString();
+    }
+
+    /** 返回可追溯的规则捕获诊断，保留解析层级及规范 Codec 摘要。 */
+    public List<RuleDiagnostic> diagnostics() {
+        return provider.rules().stream().filter(rule -> rule.domain() != null || !rule.diagnostics().isEmpty())
+                .map(rule -> {
+                    var domain = rule.domain();
+                    return new RuleDiagnostic(rule.id(), domain == null ? null : domain.provenance(),
+                            domain == null ? null : domain.codecDigest(), rule.diagnostics());
+                }).toList();
+    }
+
+    /** 某个发布规则对应的捕获证据与诊断。 */
+    public record RuleDiagnostic(ResourceLocation id, @Nullable RuleProvenance provenance,
+                                 @Nullable String codecDigest, List<LootModifierRule.Diagnostic> problems) {
+        public RuleDiagnostic { problems = List.copyOf(problems); }
     }
 
     /** 返回当前资源代的捕获统计。 */

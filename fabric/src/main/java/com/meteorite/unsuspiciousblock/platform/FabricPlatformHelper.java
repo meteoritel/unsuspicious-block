@@ -4,12 +4,15 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableIds;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.TableTest;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.LootInjection;
 import net.minecraft.world.item.Item;
 import java.util.Set;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -41,10 +44,14 @@ public class FabricPlatformHelper implements IPlatformHelper {
     }
 
     private static LootModifierRule archaeologyReplacement(ResourceLocation table, Item item, float chance) {
-        var path = LootModifierRule.Path.randomFloat(List.of(), List.of(), Operation.REPLACE, chance,
-                List.of(new ItemStack(item)), null, List.of(), List.of(new TableTest(new TableIds(Set.of(table)), true)));
-        return new LootModifierRule(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "replace/" + table.getPath()),
-                List.of(), List.of(path), "built_in");
+        var id = ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "replace/" + table.getPath());
+        var scope = new TableScope.ExactTables(Set.of(table));
+        var provenance = new RuleProvenance(RuleProvenance.Tier.BUILTIN, id.toString(), "1");
+        var branch = new RuleBranch(TableScope.Unrestricted.INSTANCE, List.of(), List.of(), List.of(),
+                TriggerSpec.ExactChance.fromFloat(chance), new RuleEffect.ReplaceAll(List.of(new ItemStack(item))),
+                RuleBranch.BranchNotes.DEFAULT);
+        return new LootModifierRule(id, List.of(), new LootModifierRule.Domain(provenance, scope,
+                new BranchModel.Sequential(List.of(branch))));
     }
 
     @Override

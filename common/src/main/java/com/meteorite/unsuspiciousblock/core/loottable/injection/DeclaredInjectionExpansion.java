@@ -24,6 +24,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.mojang.serialization.DynamicOps;
@@ -33,6 +34,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCondition;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -171,13 +173,19 @@ public final class DeclaredInjectionExpansion {
                 if (!keepPath(pathSources, route, budget, references, 2)) continue;
                 contributions.add(expandDeclaration(rule, source, ops, rules));
             }
-            List<InjectionEdge> outgoing = bySource.getOrDefault(id, List.of());
+            var pending = new ArrayDeque<ChildCall>();
+            for (var edge : bySource.getOrDefault(id, List.of())) {
+                pending.addLast(new ChildCall(edge, null, Set.of(id)));
+            }
             List<ChildEntrance> allEntrances = new ArrayList<>(entrances.get(id));
             Set<EntranceSource> entranceSources = new HashSet<>();
             ProjectionCoverage coverage = raw.projectionCoverage();
-            for (InjectionEdge edge : outgoing) {
+            boolean possibleUnlisted = raw.possibleUnlisted();
+            while (!pending.isEmpty()) {
+                var call = pending.removeFirst();
+                var edge = call.edge();
                 ResourceLocation target = edge.target();
-                if (target.equals(id)) continue;
+                if (call.ancestors().contains(target)) continue;
                 if (!budget.spend(Stage.VISIT, 1)) break;
                 TableDefinition child = tables.get(target);
                 if (child != null) {
@@ -188,8 +196,30 @@ public final class DeclaredInjectionExpansion {
                     coverage = coverage.merge(new ProjectionCoverage(Set.of(Gap.MISSING_REFERENCE)));
                 }
                 if (child != null) {
-                    var contribution = expandChild(child, edge, topology.retains(target),
-                            entrances.get(target), allEntrances, entranceSources, pathSources, budget, rules);
+                    var retained = call.retained() != null ? call.retained() : topology.retains(target) ? target : null;
+                    var items = child.items();
+                    if (edge.call().kind().runsModifiers()) {
+                        possibleUnlisted |= child.possibleUnlisted();
+                        var injected = new ArrayList<>(items);
+                        for (var declaration : declarations.getOrDefault(target, List.of())) {
+                            if (!budget.spend(Stage.VISIT, 1)) break;
+                            injected.addAll(expandDeclaration(declaration, CatalogTopology.injectionSource(declaration.source()),
+                                    ops, rules).items());
+                        }
+                        items = injected;
+                        if (call.ancestors().size() < LootInvocationAddress.MAX_PATH) {
+                            var ancestors = new HashSet<>(call.ancestors());
+                            ancestors.add(target);
+                            var visited = Set.copyOf(ancestors);
+                            for (var nested : bySource.getOrDefault(target, List.of()).reversed()) {
+                                var inherited = rules.mergeConditions(edge.conditions(), nested.conditions());
+                                pending.addFirst(new ChildCall(new InjectionEdge(nested.call(), edge.modifier(), edge.mode(), inherited),
+                                        retained, visited));
+                            }
+                        }
+                    }
+                    var contribution = expandChild(items, edge, retained, entrances.get(target), allEntrances,
+                            entranceSources, pathSources, budget, rules);
                     if (contribution != null) contributions.add(contribution);
                 }
             }
@@ -206,7 +236,7 @@ public final class DeclaredInjectionExpansion {
             Map<String, Probability> sourceGroups = CatalogProjection.sourceGroups(items);
             TableDefinition planned = new TableDefinition(id, raw.displayName(), raw.type(), items,
                     raw.evaluationStatus(), childTables, children, coverage.merge(budget.coverage()),
-                    raw.possibleUnlisted(), sourceGroups, raw.modifierNotices());
+                    possibleUnlisted, sourceGroups, raw.modifierNotices());
             result.put(id, new ExpandedTable(raw, planned, contributions, allEntrances, entrances.get(id)));
         }
         return Collections.unmodifiableMap(result);
@@ -226,21 +256,22 @@ public final class DeclaredInjectionExpansion {
         return new PendingContribution(rule.source(), rule.mode(), List.of(item));
     }
 
-    private static @Nullable PendingContribution expandChild(TableDefinition target, InjectionEdge edge,
-            boolean retained, List<ChildEntrance> childEntrances, List<ChildEntrance> retainedEntrances,
+    private record ChildCall(InjectionEdge edge, @Nullable ResourceLocation retained, Set<ResourceLocation> ancestors) {}
+
+    private static @Nullable PendingContribution expandChild(List<ItemDefinition> targetItems, InjectionEdge edge,
+            @Nullable ResourceLocation retained, List<ChildEntrance> childEntrances, List<ChildEntrance> retainedEntrances,
             Set<EntranceSource> entranceSources, Set<PathSource> pathSources, ProjectionBudget.Table budget,
             NormalizedRulePool.Builder rules) {
-        ResourceLocation child = target.id();
         List<LootConditionInfo> conditions = edge.conditions();
         String source = CatalogTopology.injectionSource(edge.owner());
         boolean keptEntrance = false;
-        if (retained) {
-            var route = new EntranceSource(child, edge.owner());
+        if (retained != null && retained.equals(edge.target())) {
+            var route = new EntranceSource(retained, edge.owner());
             keptEntrance = keepPath(entranceSources, route, budget, conditions.size(), 1);
             if (keptEntrance) {
-                retainedEntrances.add(new ChildEntrance(child, rules.conditions(conditions), LuckGate.NONE, false, source));
+                retainedEntrances.add(new ChildEntrance(retained, rules.conditions(conditions), LuckGate.NONE, false, source));
             }
-        } else {
+        } else if (retained == null) {
             for (ChildEntrance entry : childEntrances) {
                 if (!budget.spend(Stage.VISIT, 1)) break;
                 var route = new EntranceSource(entry.id(), edge.owner());
@@ -252,7 +283,7 @@ public final class DeclaredInjectionExpansion {
             }
         }
         List<ItemDefinition> items = new ArrayList<>();
-        for (ItemDefinition item : target.items()) {
+        for (ItemDefinition item : targetItems) {
             if (!budget.spend(Stage.VISIT, 1)) break;
             if (item.acquisitionPaths().isEmpty()) {
                 if (!budget.spend(Stage.OUTPUT, 1)) break;
@@ -262,7 +293,7 @@ public final class DeclaredInjectionExpansion {
             List<LootAcquisitionPath> paths = new ArrayList<>();
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
                 if (!budget.spend(Stage.VISIT, 1)) break;
-                ResourceLocation childSource = retained ? child : path.sourceChildTable();
+                ResourceLocation childSource = retained != null ? retained : path.sourceChildTable();
                 String inlineSource = childSource != null ? null : source != null ? source : path.inlineSource();
                 var route = new PathSource(item.signature(), childSource, inlineSource, edge.owner(),
                         path.countsForCompletion());

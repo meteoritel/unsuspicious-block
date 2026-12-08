@@ -24,7 +24,7 @@ final class LootMeasurementShard {
     private static final String ENTRIES = "entries";
     private static final Comparator<Entry> COLDEST = Comparator.comparing((Entry entry) -> entry.baseline)
             .thenComparingLong(entry -> entry.accessedAt);
-    static final ShardFormat<LootMeasurementShard> FORMAT = new ShardFormat<>("l2", 1, BUCKETS, SHARD_BYTES,
+    static final ShardFormat<LootMeasurementShard> FORMAT = new ShardFormat<>("l2", 2, BUCKETS, SHARD_BYTES,
             AREA_BYTES, new LootMeasurementShard(Map.of()), LootMeasurementShard::decode, LootMeasurementShard::encode);
     private final Map<MeasurementFingerprint, Entry> entries;
 

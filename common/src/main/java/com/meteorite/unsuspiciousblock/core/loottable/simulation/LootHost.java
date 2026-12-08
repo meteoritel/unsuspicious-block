@@ -137,6 +137,39 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         return new LootHost(parameters, boundFacts, actor, bound);
     }
 
+    Gate test(ContextRequirement requirement) {
+        return switch (requirement) {
+            case ContextRequirement.RequiresOrigin ignored -> presence(originFact(), UnknownReason.WORLD_FACT);
+            case ContextRequirement.RequiresBlockState ignored -> presence(fact(LootContextParams.BLOCK_STATE), UnknownReason.WORLD_FACT);
+            case ContextRequirement.RequiresTool ignored -> presence(toolFact(), UnknownReason.WORLD_FACT);
+            case ContextRequirement.RequiresPlayer(var role) -> player(role);
+            case ContextRequirement.RequiresEquipment(var equipment) ->
+                    player(ContextRequirement.PlayerRole.valueOf(equipment.role().name()));
+        };
+    }
+
+    private Gate player(ContextRequirement.PlayerRole role) {
+        var actorPlayer = switch (actor) {
+            case PLAYER -> presence(fact(LootContextParams.THIS_ENTITY), UnknownReason.PLAYER_STATE);
+            case FISHING_HOOK, OTHER -> Gate.NEVER;
+            case UNRESOLVED -> fact(LootContextParams.THIS_ENTITY) == Fact.ABSENT ? Gate.NEVER
+                    : new Gate(1, UnknownReason.PLAYER_STATE);
+        };
+        if (role == ContextRequirement.PlayerRole.THIS_ENTITY || role == ContextRequirement.PlayerRole.THIS_THEN_ATTACKING
+                && actorPlayer.equals(Gate.ALWAYS)) return actorPlayer;
+        var attacker = fact(LootContextParams.ATTACKING_ENTITY) == Fact.ABSENT ? Gate.NEVER
+                : new Gate(1, UnknownReason.PLAYER_STATE);
+        return role == ContextRequirement.PlayerRole.ATTACKING_ENTITY || attacker.chance() > 0 ? attacker : actorPlayer;
+    }
+
+    private static Gate presence(Fact fact, UnknownReason reason) {
+        return switch (fact) {
+            case PRESENT -> Gate.ALWAYS;
+            case ABSENT -> Gate.NEVER;
+            case UNBOUND -> new Gate(1, reason);
+        };
+    }
+
     Gate test(LootModifierRule.ParameterTest test) {
         if (!mightProvide(test.parameter())) return test.matches() ? Gate.NEVER : Gate.ALWAYS;
         if (test.type() == null && provides(test.parameter())) return test.matches() ? Gate.ALWAYS : Gate.NEVER;

@@ -129,6 +129,9 @@ public final class LootInvocationOverlay implements JournalOverlays.Surface, UiI
         if (address.kind() == LootInvocationAddress.Kind.PREVIEW) {
             return text("invocation.mode.preview_child");
         }
+        if (address.mode() == LootInvocationAddress.Mode.MODIFIER_FULL) {
+            return text("invocation.mode.modifier_raw");
+        }
         return text("invocation.mode." + address.mode().name().toLowerCase(Locale.ROOT));
     }
 

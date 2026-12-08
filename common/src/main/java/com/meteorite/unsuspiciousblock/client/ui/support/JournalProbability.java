@@ -292,7 +292,7 @@ public final class JournalProbability {
         return switch (ref.address().mode()) {
             case FULL -> Scope.FINAL;
             case PREVIEW_RAW -> Scope.PREVIEW;
-            case NATIVE_RAW, MODIFIER_RAW, MODIFIER_SPLIT_RAW, MODIFIER_FRESH_RAW -> Scope.WITHIN_CALL;
+            case NATIVE_RAW, MODIFIER_RAW, MODIFIER_SPLIT_RAW, MODIFIER_FRESH_RAW, MODIFIER_FULL -> Scope.WITHIN_CALL;
         };
     }
 

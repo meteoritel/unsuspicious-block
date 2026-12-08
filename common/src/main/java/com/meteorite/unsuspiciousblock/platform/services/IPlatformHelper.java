@@ -1,6 +1,10 @@
 package com.meteorite.unsuspiciousblock.platform.services;
 
+import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
+import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
@@ -53,6 +57,22 @@ public interface IPlatformHelper {
     /** 取得本次重载实际启用的修改器，保留执行次序。 */
     default LootRuleCapture captureLootRules(MinecraftServer server) {
         return new LootRuleCapture(List.of());
+    }
+
+    /** 返回已注册的条件领域语义。缺省值交由 Codec 声明及公共条件处理。 */
+    @SuppressWarnings("unused") // 参数由平台覆盖实现消费。
+    default @Nullable LootConditionSemanticResult resolveLootCondition(LootItemCondition condition,
+                                                                        DynamicOps<JsonElement> ops) {
+        return null;
+    }
+
+    /**
+     * 只读查询标准配置绑定。平台返回已应用反转与显式默认值的结果，并按需附带状态令牌。
+     * 缺省值表示绑定未能解析。
+     */
+    @SuppressWarnings("unused") // 参数由平台覆盖实现消费。
+    default @Nullable LootConditionSemanticResult resolveLootConfig(ConfigBinding binding) {
+        return null;
     }
 
     /** 返回已核实的纯配置条件概率。缺失值交由通用条件解释。 */

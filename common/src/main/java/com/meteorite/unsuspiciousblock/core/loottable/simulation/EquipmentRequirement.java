@@ -1,6 +1,11 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -14,6 +19,15 @@ public record EquipmentRequirement(String provider, ResourceLocation item, Role 
 
     /** 条件实际读取的玩家角色及实体回退顺序。 */
     public enum Role { THIS_ENTITY, ATTACKING_ENTITY, THIS_THEN_ATTACKING }
+
+    /** 为装备前提签发稳定的场景条件，并附上供玩家状态查询的角色。 */
+    public LootConditionInfo condition(ResourceLocation modifier) {
+        var component = Component.translatable(LootConditionHandlers.I18N_PREFIX + "entity_properties_equipment",
+                provider, BuiltInRegistries.ITEM.get(item).getDescription());
+        return attach(new LootConditionInfo(modifier, component, null)
+                .withIdentity(new ConditionIdentity("equipment:" + provider + ":" + item + ":" + role, true))
+                .withSemantics(new ConditionSemantics.Controlled(ConditionSemantics.Controlled.Control.HYPOTHETICAL)));
+    }
 
     /** 将已绑定的必要条件保存在同一场景叶子。 */
     public LootConditionInfo attach(LootConditionInfo condition) {

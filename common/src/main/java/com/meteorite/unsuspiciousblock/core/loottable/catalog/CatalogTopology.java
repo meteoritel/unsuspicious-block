@@ -109,7 +109,7 @@ public final class CatalogTopology {
                         queue.add(new Visit(target, true, false));
                     }
                 } else {
-                    queue.add(new Visit(target, false, external));
+                    queue.add(new Visit(target, edge.kind().runsModifiers(), external));
                 }
             }
         }
@@ -147,6 +147,7 @@ public final class CatalogTopology {
             Set<ResourceLocation> valid, LootTableReferenceGraph graph) {
         Set<ResourceLocation> children = new LinkedHashSet<>();
         Set<ResourceLocation> folded = new LinkedHashSet<>();
+        Set<Visit> expanded = new HashSet<>();
         ArrayDeque<LootCallSite> edges = new ArrayDeque<>(graph.directEdges(host));
         while (!edges.isEmpty()) {
             LootCallSite edge = edges.removeFirst();
@@ -155,11 +156,12 @@ public final class CatalogTopology {
             }
             if (retained.contains(edge.target())) {
                 children.add(edge.target());
-            } else if (folded.add(edge.target())) {
+            } else {
+                folded.add(edge.target());
+                boolean full = edge.kind().runsModifiers();
+                if (!expanded.add(new Visit(edge.target(), full, false))) continue;
                 for (LootCallSite nested : graph.directEdges(edge.target())) {
-                    if (nested.kind() == LootCallSite.Kind.NATIVE_RAW) {
-                        edges.add(nested);
-                    }
+                    if (admitted(nested, valid, full)) edges.add(nested);
                 }
             }
         }

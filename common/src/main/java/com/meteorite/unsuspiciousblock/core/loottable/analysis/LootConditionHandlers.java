@@ -12,6 +12,8 @@ import net.minecraft.resources.ResourceKey;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
@@ -75,6 +77,8 @@ import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.function.Function;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -263,7 +267,8 @@ public final class LootConditionHandlers {
         return level;
     }
 
-    private record Analysis(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {}
+    private record Analysis(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions,
+                            Function<LootItemCondition, @Nullable LootConditionSemanticResult> resolver) {}
     private static final ThreadLocal<String> CONDITION_POSITION = new ThreadLocal<>();
 
     private static final ThreadLocal<Analysis> ANALYSIS = new ThreadLocal<>();
@@ -282,9 +287,16 @@ public final class LootConditionHandlers {
     /** 绑定声明位置，让无法编码的条件也能在重建时复用其出处。 */
     public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
                                                      LootConditionDescriptions descriptions, @Nullable String position) {
+        return analyzeAll(conditions, ops, descriptions, position, condition -> resolveSemantic(condition, ops, descriptions));
+    }
+
+    /** 使用调用方冻结的条件解析结果，供目录与求值共享同一配置快照。 */
+    public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
+            LootConditionDescriptions descriptions, @Nullable String position,
+            Function<LootItemCondition, @Nullable LootConditionSemanticResult> resolver) {
         Analysis previous = ANALYSIS.get();
         String previousPosition = CONDITION_POSITION.get();
-        ANALYSIS.set(new Analysis(ops, descriptions));
+        ANALYSIS.set(new Analysis(ops, descriptions, resolver));
         CONDITION_POSITION.set(position);
         try {
             return analyzeAll(conditions);
@@ -317,18 +329,45 @@ public final class LootConditionHandlers {
         return results;
     }
 
+    /**
+     * 统一读取平台条件与数据包描述。调用方可按资源代次冻结返回的值。
+     * 旧平台配置与查询表入口补齐尚未发布统一语义的条件。
+     */
+    public static @Nullable LootConditionSemanticResult resolveSemantic(LootItemCondition condition,
+            DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {
+        var platform = Services.PLATFORM.resolveLootCondition(condition, ops);
+        if (platform != null) return platform;
+        var declared = descriptions.resolve(condition, ops);
+        if (declared != null) return declared;
+        var configured = Services.PLATFORM.lootConfigurationChance(condition);
+        var table = Services.PLATFORM.lootSimulationTableCondition(condition);
+        if (configured == null && table == null) return null;
+        var scope = table == null ? TableScope.Unrestricted.INSTANCE : new TableScope.ExactTables(Set.of(table));
+        return new LootConditionSemanticResult(configured == null ? null : new TriggerSpec.ExactChance(configured),
+                scope, null, null, true);
+    }
+
     private static LootConditionInfo analyze(LootItemCondition condition) {
         ResourceLocation conditionId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        Double configured = Services.PLATFORM.lootConfigurationChance(condition);
+        Analysis analysis = ANALYSIS.get();
+        var semantic = analysis == null ? null : analysis.resolver().apply(condition);
+        Double configured = analysis == null ? Services.PLATFORM.lootConfigurationChance(condition) : null;
+        if (semantic != null && semantic.trigger() instanceof TriggerSpec.ExactChance(var probability)) {
+            configured = probability;
+        }
         if (configured != null) {
-            var info = new LootConditionInfo(conditionId, Component.translatable(
-                    I18N_PREFIX + "loot_config", ProbabilityFormat.roundedPercent(configured)), configured.floatValue());
+            var described = semantic == null ? null : semantic.description();
+            var info = described == null ? new LootConditionInfo(conditionId, Component.translatable(
+                    I18N_PREFIX + "loot_config", ProbabilityFormat.roundedPercent(configured)), configured.floatValue()) : described;
             if (configured > 0.0 && configured < 1.0) {
                 String value = Double.toString(configured);
                 info = info.withMetadata(DeclaredChance.MIN_KEY, value)
                         .withMetadata(DeclaredChance.MAX_KEY, value);
             }
             return withSimulationMetadata(info, condition).withSemantics(new ConditionSemantics.Chance(configured.floatValue()));
+        }
+        if (semantic != null && semantic.description() != null) {
+            return withSimulationMetadata(semantic.description(), condition);
         }
         LootConditionHandler handler = get(conditionId);
         if (handler != null) {
@@ -341,7 +380,6 @@ public final class LootConditionHandlers {
             }
             return withSimulationMetadata(info != null ? info : unreadable(fallbackInfo(conditionId)), condition);
         }
-        Analysis analysis = ANALYSIS.get();
         LootConditionInfo description = analysis == null ? null : analysis.descriptions().describe(condition, analysis.ops());
         return withSimulationMetadata(description != null ? description : unreadable(fallbackInfo(conditionId)), condition);
     }
@@ -850,11 +888,9 @@ public final class LootConditionHandlers {
     }
 
     private static Component describeItemTitle(ItemPredicate predicate) {
-        Optional<HolderSet<Item>> items = predicate.items();
-        if (items.isEmpty()) {
-            return Component.translatable(I18N_PREFIX + "match_tool");
-        }
-        return Component.translatable(I18N_PREFIX + "match_tool_items", describeItemNames(items.get()));
+        return predicate.items()
+                .map(items -> Component.translatable(I18N_PREFIX + "match_tool_items", describeItemNames(items)))
+                .orElseGet(() -> Component.translatable(I18N_PREFIX + "match_tool"));
     }
 
     private static Component describeItemNames(HolderSet<Item> items) {
@@ -888,27 +924,27 @@ public final class LootConditionHandlers {
                         Objects.requireNonNull(BuiltInRegistries.ITEM_SUB_PREDICATE_TYPE.getKey(entry.getKey()))))
                 .toList();
         for (var entry : subPredicates) {
-            var subPredicate = entry.getValue();
-            if (subPredicate instanceof ItemEnchantmentsPredicate.Enchantments enchantments) {
-                addEnchantmentPredicate(ownerId, children, enchantmentFacts, unbound, EnchantmentComponent.APPLIED,
+            switch (entry.getValue()) {
+                case ItemEnchantmentsPredicate.Enchantments enchantments ->
+                        addEnchantmentPredicate(ownerId, children, enchantmentFacts, unbound, EnchantmentComponent.APPLIED,
                         ItemEnchantmentsPredicate.Enchantments.CODEC.encodeStart(ops, enchantments).result().orElse(null), ops);
-            } else if (subPredicate instanceof ItemEnchantmentsPredicate.StoredEnchantments stored) {
-                addEnchantmentPredicate(ownerId, children, enchantmentFacts, unbound, EnchantmentComponent.STORED,
+                case ItemEnchantmentsPredicate.StoredEnchantments stored ->
+                        addEnchantmentPredicate(ownerId, children, enchantmentFacts, unbound, EnchantmentComponent.STORED,
                         ItemEnchantmentsPredicate.StoredEnchantments.CODEC.encodeStart(ops, stored).result().orElse(null), ops);
-            } else if (subPredicate instanceof ItemDamagePredicate(var durability, var damage)) {
-                hasDurability = true;
-                String durabilityText = LootReadableFormat.intBounds(durability);
-                if (durabilityText != null) {
-                    children.add(new LootConditionInfo(ownerId,
-                            Component.translatable(I18N_PREFIX + "match_tool_durability", durabilityText), null));
+                case ItemDamagePredicate(var durability, var damage) -> {
+                    hasDurability = true;
+                    String durabilityText = LootReadableFormat.intBounds(durability);
+                    if (durabilityText != null) {
+                        children.add(new LootConditionInfo(ownerId,
+                                Component.translatable(I18N_PREFIX + "match_tool_durability", durabilityText), null));
+                    }
+                    String damageText = LootReadableFormat.intBounds(damage);
+                    if (damageText != null) {
+                        children.add(new LootConditionInfo(ownerId,
+                                Component.translatable(I18N_PREFIX + "match_tool_damage", damageText), null));
+                    }
                 }
-                String damageText = LootReadableFormat.intBounds(damage);
-                if (damageText != null) {
-                    children.add(new LootConditionInfo(ownerId,
-                            Component.translatable(I18N_PREFIX + "match_tool_damage", damageText), null));
-                }
-            } else {
-                unbound.add("item_sub_predicate:" + BuiltInRegistries.ITEM_SUB_PREDICATE_TYPE.getKey(entry.getKey()));
+                default -> unbound.add("item_sub_predicate:" + BuiltInRegistries.ITEM_SUB_PREDICATE_TYPE.getKey(entry.getKey()));
             }
         }
         boolean partialDescription = !unbound.isEmpty();
@@ -1345,28 +1381,26 @@ public final class LootConditionHandlers {
 
         Optional<EntitySubPredicate> subPredicate = entityPred.subPredicate();
         if (subPredicate.isPresent()) {
-            EntitySubPredicate sub = subPredicate.get();
-            if (sub instanceof FishingHookPredicate(Optional<Boolean> inOpenWater)) {
-                String key = inOpenWater.map(openWater -> openWater
+            switch (subPredicate.get()) {
+                case FishingHookPredicate(var inOpenWater) -> {
+                    String key = inOpenWater.map(openWater -> openWater
                                 ? "entity_properties_fishing_open_water"
                                 : "entity_properties_fishing_not_open_water")
-                        .orElse("entity_properties_fishing");
-                children.add(new LootConditionInfo(ownerId, Component.translatable(I18N_PREFIX + key), null));
-            } else if (sub instanceof SlimePredicate(MinMaxBounds.Ints size)) {
-                String sizeText = LootReadableFormat.intBounds(size);
-                if (sizeText != null) {
-                    children.add(new LootConditionInfo(ownerId,
-                            Component.translatable(I18N_PREFIX + "entity_properties_slime_size", sizeText), null));
+                            .orElse("entity_properties_fishing");
+                    children.add(new LootConditionInfo(ownerId, Component.translatable(I18N_PREFIX + key), null));
                 }
-            } else if (sub instanceof RaiderPredicate(boolean hasRaid, boolean isCaptain)) {
-                if (isCaptain) {
-                    children.add(simpleChild(ownerId, "entity_properties_raider_captain"));
+                case SlimePredicate(var size) -> {
+                    String sizeText = LootReadableFormat.intBounds(size);
+                    if (sizeText != null) {
+                        children.add(new LootConditionInfo(ownerId,
+                                Component.translatable(I18N_PREFIX + "entity_properties_slime_size", sizeText), null));
+                    }
                 }
-                if (hasRaid) {
-                    children.add(simpleChild(ownerId, "entity_properties_raider_in_raid"));
+                case RaiderPredicate(var hasRaid, var isCaptain) -> {
+                    if (isCaptain) children.add(simpleChild(ownerId, "entity_properties_raider_captain"));
+                    if (hasRaid) children.add(simpleChild(ownerId, "entity_properties_raider_in_raid"));
                 }
-            } else {
-                hasPartial = true;
+                default -> hasPartial = true;
             }
         }
         if (entityPred.vehicle().isPresent()) {

@@ -9,19 +9,59 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /** 平台已验证的修改器语义，未知实现也占据实际执行顺序中的位置。 */
 public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
                                String analysis, List<Candidate> candidates, Partition partition,
-                               List<Diagnostic> diagnostics, List<DeclaredPath> declarations) {
+                               List<Diagnostic> diagnostics, List<DeclaredPath> declarations,
+                               @Nullable Domain domain) {
     public LootModifierRule {
         conditions = List.copyOf(conditions);
         paths = List.copyOf(paths);
         candidates = List.copyOf(candidates);
         diagnostics = List.copyOf(diagnostics);
         declarations = List.copyOf(declarations);
+    }
+
+    /** 捕获可直接供概率、图和缓存消费的领域语义及其外部依赖。 */
+    public record Domain(RuleProvenance provenance, TableScope scope, BranchModel branches,
+                         @Nullable String codecDigest, List<DynamicStateToken> stateTokens, boolean cacheable) {
+        public Domain {
+            Objects.requireNonNull(provenance);
+            Objects.requireNonNull(scope);
+            Objects.requireNonNull(branches);
+            if (codecDigest != null && codecDigest.isBlank()) throw new IllegalArgumentException("Empty Codec digest");
+            stateTokens = stateTokens.stream().distinct().sorted(Comparator.comparing(DynamicStateToken::namespace)
+                    .thenComparing(DynamicStateToken::key).thenComparing(DynamicStateToken::digest)).toList();
+        }
+
+        /** 构造完全由捕获语义决定且没有外部动态依赖的规则。 */
+        public Domain(RuleProvenance provenance, TableScope scope, BranchModel branches) {
+            this(provenance, scope, branches, null, List.of(), true);
+        }
+    }
+
+    /** 新规则从领域契约进入，外层条件在整个分支模型执行前共同求值。 */
+    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Domain domain) {
+        this(id, conditions, domain, List.of());
+    }
+
+    /** 规则诊断与已选择的领域语义一同发布。 */
+    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Domain domain,
+                            List<Diagnostic> diagnostics) {
+        this(id, conditions, List.of(), "", List.of(), Partition.UNPROVED, diagnostics, List.of(),
+                Objects.requireNonNull(domain));
+    }
+
+    /** 供平台字节码解释器及其声明合并保留现有调用契约。 */
+    public LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, List<Path> paths,
+                            String analysis, List<Candidate> candidates, Partition partition,
+                            List<Diagnostic> diagnostics, List<DeclaredPath> declarations) {
+        this(id, conditions, paths, analysis, candidates, partition, diagnostics, declarations, null);
     }
 
     /** 构造具有控制流证据和分析诊断的规则。 */

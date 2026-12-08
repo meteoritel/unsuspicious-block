@@ -178,13 +178,21 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
     }
 
-    record Call(@Nullable LootCallSite site, Table table) {
+    record Call(@Nullable LootCallSite site, Table table, List<Modifier> modifiers) {
+        Call(@Nullable LootCallSite site, Table table) {
+            this(site, table, List.of());
+        }
+
+        boolean full() {
+            return site != null && site.kind().runsModifiers();
+        }
+
         @Nullable ResourceLocation id() {
             return site == null ? null : site.target();
         }
 
         boolean split() {
-            return site != null && site.kind() == LootCallSite.Kind.MODIFIER_SPLIT_RAW;
+            return full() || site != null && site.kind() == LootCallSite.Kind.MODIFIER_SPLIT_RAW;
         }
     }
 
@@ -280,16 +288,34 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
     }
 
-    record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double unchangedMass) {
+    record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double unchangedMass,
+                    boolean sequential, @Nullable RuleProvenance provenance) {
+        Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double unchangedMass) {
+            this(id, paths, disjoint, outer, unchangedMass, false, null);
+        }
+
+        Modifier withPaths(List<Effect> retained) {
+            return new Modifier(id, retained, disjoint, outer, unchangedMass, sequential, provenance);
+        }
+
+        Modifier step(Effect effect) {
+            return new Modifier(id, List.of(effect), true, Gate.ALWAYS, 0, false, provenance);
+        }
+
+        String diagnostic() {
+            return provenance == null ? id.toString() : id + " [" + provenance.tier().name() + "]";
+        }
+
         boolean readsList() {
             return paths.size() > 1 || !paths.getFirst().tests().isEmpty();
         }
     }
 
     record Effect(Gate gate, Operation operation, List<ItemStack> items, List<Call> draws,
-                  double itemChance, List<LootModifierRule.InputTest> tests, @Nullable Item removedItem,
+                  double itemChance, List<RuleBranch.InputTest> tests, @Nullable Item removedItem,
                   @Nullable String inlineSource, List<Item> possibleItems, List<IndexedDraw> indexedDraws,
-                  List<WeightedDraw> weightedDraws, Set<UnknownReason> causes) {}
+                  List<WeightedDraw> weightedDraws, Set<UnknownReason> causes,
+                  @Nullable RuleEffect.OpaqueMutationKind opaqueMutation) {}
 
     record IndexedDraw(int randomIndex, List<ItemStack> choices) {}
     record WeightedDraw(List<WeightedChoice> choices, double weight, boolean fixed, long rankCount) {}

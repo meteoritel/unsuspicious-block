@@ -323,21 +323,27 @@ final class LootProgramEvaluator {
 
     private Vector evaluateChain(LootProgram program) {
         projectionCauses = Map.of();
-        return withFacts(program, () -> evaluateBoundChain(program));
+        prepareModifiers(program.modifiers());
+        return evaluateChain(program, new TableUse(List.of(), program.splitRoot(), Route.ROOT, null));
     }
 
-    private Vector evaluateBoundChain(LootProgram program) {
-        collectSignatureItems = program.modifiers().stream().flatMap(step -> step.paths().stream())
-                .anyMatch(path -> path.removedItem() != null);
-        for (var step : program.modifiers()) {
+    private Vector evaluateChain(LootProgram program, TableUse use) {
+        return withFacts(program, () -> evaluateBoundChain(program, use));
+    }
+
+    private void prepareModifiers(List<LootProgram.Modifier> modifiers) {
+        for (var step : modifiers) {
             for (var path : step.paths()) {
-                for (var test : path.tests()) {
-                    observeQuery(Query.NONE.with(test));
-                }
+                collectSignatureItems |= path.removedItem() != null;
+                for (var test : path.tests()) observeQuery(Query.NONE.with(test));
+                for (var draw : path.draws()) prepareModifiers(draw.modifiers());
             }
         }
+    }
+
+    private Vector evaluateBoundChain(LootProgram program, TableUse use) {
         requestedObservations = Set.copyOf(additionalObservations);
-        Vector result = evaluateRoot(program);
+        Vector result = table(program.root(), use);
         var retained = new ArrayList<LootProgram.Modifier>();
         for (var modifier : program.modifiers()) {
             Gate outer = gate(modifier.outer());
@@ -348,13 +354,13 @@ final class LootProgramEvaluator {
             for (var path : modifier.paths()) {
                 Gate trigger = outer.and(gate(path.gate()));
                 if (trigger.chance() == 0) continue;
-                UnknownReason reason = modifierGap(path, trigger, outputs);
+                UnknownReason reason = modifier.provenance() == null ? modifierGap(path, trigger, outputs, use) : null;
                 if (reason == null) {
                     paths.add(path);
                     continue;
                 }
                 if (selectedGate(result, path).chance() == 0) continue;
-                var output = outputs.computeIfAbsent(path, this::generatedSafely);
+                var output = outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use));
                 var isolated = output.isolate(reason);
                 excluded = excluded.union(isolated);
                 recordModifierGap(modifier.id(), path, isolated);
@@ -363,23 +369,23 @@ final class LootProgramEvaluator {
                 result = result.union(excluded);
                 continue;
             }
-            var step = new LootProgram.Modifier(modifier.id(), List.copyOf(paths), modifier.disjoint(),
-                    modifier.outer(), modifier.unchangedMass());
+            var step = modifier.withPaths(List.copyOf(paths));
             retained.add(step);
-            var changed = modify(result, step, outputs);
+            var changed = modify(result, step, outputs, use);
             if (outer.equals(Gate.ALWAYS)) result = changed;
             else if (outer.known()) result = result.scale(1 - outer.chance()).plus(changed.scale(outer.chance()));
-            else result = result.combine(changed, (before, after) -> before.mix(after, outer));
+            else if (outer.conditionRange()) result = result.combine(changed, (before, after) -> before.mix(after, outer));
+            else result = result.combine(changed, (before, after) -> before.envelope(after, outer.reason()));
             result = result.union(excluded);
         }
         if (!retained.isEmpty()) {
-            result = projectListReads(new LootProgram(program.root(), retained, program.splitRoot()), result);
+            result = projectListReads(new LootProgram(program.root(), retained, program.splitRoot()), result, use);
         }
         return result;
     }
 
     private @Nullable UnknownReason modifierGap(LootProgram.Effect path, Gate trigger,
-                                                Map<LootProgram.Effect, Vector> outputs) {
+                                                Map<LootProgram.Effect, Vector> outputs, TableUse use) {
         if (!trigger.known() && !trigger.conditionRange()) return trigger.reason();
         if (path.operation().opaque() || path.weightedDraws().stream().anyMatch(draw -> !draw.fixed())) {
             UnknownReason reason = null;
@@ -389,7 +395,7 @@ final class LootProgramEvaluator {
             return reason == null ? UnknownReason.UNSUPPORTED_EXECUTION : reason;
         }
         if (path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
-            var output = outputs.computeIfAbsent(path, this::generatedSafely);
+            var output = outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use));
             var raw = output.get(RAW);
             if (raw.hasRange() && raw.proof() == IntervalProof.NONE) return raw.reason();
             if (raw.lower() < 1 && output.gaps().targets().containsKey(RAW)) return output.gaps().targets().get(RAW);
@@ -413,13 +419,22 @@ final class LootProgramEvaluator {
         projectionCauses = mergeCauses(projectionCauses, targets);
     }
 
-    private Vector modify(Vector before, LootProgram.Modifier modifier, Map<LootProgram.Effect, Vector> outputs) {
+    private Vector modify(Vector before, LootProgram.Modifier modifier, Map<LootProgram.Effect, Vector> outputs, TableUse use) {
         var paths = modifier.paths();
+        if (modifier.sequential()) {
+            var after = before;
+            for (var effect : paths) {
+                var selected = selectedGate(after, effect);
+                if (selected.chance() == 0) continue;
+                after = apply(after, effect, selected, outputs.computeIfAbsent(effect, path -> generatedSafely(path, use)));
+            }
+            return after;
+        }
         if (paths.size() == 1 && modifier.unchangedMass() == 0) {
             var path = paths.getFirst();
             Gate gate = selectedGate(before, path);
             if (gate.chance() == 0) return before;
-            return apply(before, path, gate, outputs.computeIfAbsent(path, this::generatedSafely));
+            return apply(before, path, gate, outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use)));
         }
         Vector proved = before.scale(modifier.unchangedMass());
         double residualMass = 1 - modifier.unchangedMass();
@@ -432,7 +447,7 @@ final class LootProgramEvaluator {
                 continue;
             }
             double mass = gate.chance();
-            var extra = outputs.computeIfAbsent(path, this::generatedSafely);
+            var extra = outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use));
             proved = proved.plus(apply(before, path, Gate.ALWAYS, extra).scale(mass));
             residualMass -= mass;
         }
@@ -445,7 +460,7 @@ final class LootProgramEvaluator {
             if (selected.chance() == 0) continue;
             UnknownReason reason = selected.known() ? UnknownReason.UNSUPPORTED_EXECUTION : selected.reason();
             double conditionalUpper = Math.min(1, selected.chance() / residualMass);
-            var extra = outputs.computeIfAbsent(path, this::generatedSafely);
+            var extra = outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use));
             Vector changed = apply(before, path, new Gate(conditionalUpper, reason), extra);
             residual = residual.withChanges(before, changed);
         }
@@ -466,16 +481,27 @@ final class LootProgramEvaluator {
         return gate.and(new Gate(upper, UnknownReason.UNSUPPORTED_EXECUTION));
     }
 
-    private Vector generatedSafely(LootProgram.Effect rule) {
+    private Vector generatedSafely(LootProgram.Effect rule, TableUse parent) {
+        var use = new TableUse(List.of(), false, modifierRoute(parent, rule), List.of(), parent.path());
         try {
-            return generated(rule);
+            return generated(rule, use);
         } catch (BudgetExceeded exceeded) {
-            var use = new TableUse(List.of(), false, Route.begin(rule.inlineSource()), null);
             return opaqueOutput(use, UnknownReason.BUDGET_EXHAUSTED).isolate(UnknownReason.BUDGET_EXHAUSTED);
         }
     }
 
+    private static Route<LootCallSite> modifierRoute(TableUse parent, LootProgram.Effect effect) {
+        var route = parent.route();
+        return route.open() && route.inlineSource() == null ? Route.begin(effect.inlineSource()) : route;
+    }
+
     private Vector apply(Vector old, LootProgram.Effect rule, Gate gate, Vector extra) {
+        if (rule.opaqueMutation() != null) {
+            var reason = gate.reason() == null ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason();
+            var upper = new Gate(gate.chance(), reason);
+            return rule.opaqueMutation() == RuleEffect.OpaqueMutationKind.APPEND_ONLY
+                    ? old.unionConservative(extra.gate(upper)) : old.replaceItems(extra, upper, false);
+        }
         return switch (rule.operation()) {
             case REPLACE, REPLACE_CANDIDATES, UNKNOWN_REPLACE, UNKNOWN -> old.replaceItems(extra, gate, false);
             case REPLACE_NONEMPTY_RAW_TABLE -> old.replaceItems(extra, gate, true);
@@ -515,9 +541,8 @@ final class LootProgramEvaluator {
         return event.query() == null ? null : event.query().identity();
     }
 
-    private Vector generated(LootProgram.Effect rule) {
+    private Vector generated(LootProgram.Effect rule, TableUse use) {
         Vector extra = Vector.ZERO;
-        var use = new TableUse(List.of(), false, Route.begin(rule.inlineSource()), null);
         for (ItemStack item : rule.items()) {
             Vector observed = stack(item, use).scale(rule.itemChance());
             if (rule.operation() == Operation.APPEND_CANDIDATES || rule.operation() == Operation.REPLACE_CANDIDATES) {
@@ -556,7 +581,7 @@ final class LootProgramEvaluator {
                     : extra.unionConservative(possible.possibleInWorld());
         }
         for (Item item : rule.possibleItems()) {
-            extra = extra.unionConservative(unknownSignatures(item, rule.inlineSource()));
+            extra = extra.unionConservative(unknownSignatures(item, use.route()));
         }
         for (var call : rule.draws()) {
             extra = extra.union(call(call, use));
@@ -564,25 +589,33 @@ final class LootProgramEvaluator {
         if (rule.operation().openOutputs()) {
             Gate trigger = gate(rule.gate());
             UnknownReason reason = trigger.known() ? UnknownReason.UNSUPPORTED_EXECUTION : trigger.reason();
-            extra = extra.union(opaqueOutput(use, reason));
+            var opaque = opaqueOutput(use, reason);
+            if (rule.opaqueMutation() != null) {
+                opaque = new Vector(opaque.events(), Bounds.unknown(reason), Bounds.ZERO);
+            }
+            extra = extra.union(opaque);
         }
         return extra;
     }
 
-    private Vector unknownSignatures(Item item, @Nullable String source) {
+    private Vector unknownSignatures(Item item, Route<LootCallSite> route) {
         Set<LootResultSignature> signatures = new LinkedHashSet<>(known.apply(item));
         signatures.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(item)));
         Vector output = Vector.ZERO;
         for (var signature : signatures) {
             charge(1);
-            output = output.union(observeOutput(item, signature.toStoredKey(), null, source));
+            output = output.union(observeOutput(item, signature.toStoredKey(), route.child(), route.inlineSource()));
         }
         return output.map(bound -> bound.upper() == 0 ? Bounds.ZERO : Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION));
     }
 
-    private Vector projectListReads(LootProgram program, Vector fallback) {
+    private Vector projectListReads(LootProgram program, Vector fallback, TableUse use) {
         Set<Query> goals = new LinkedHashSet<>(childQueries.values());
         goals.addAll(callQueries.values());
+        if (!use.path().isEmpty() || program.modifiers().stream().anyMatch(modifier -> modifier.provenance() != null)) {
+            goals.add(Query.RAW);
+            goals.add(Query.NONEMPTY);
+        }
         groups.forEach(source -> goals.add(Query.group(source)));
         for (Event event : fallback.events().keySet()) {
             if (event.item() != null) goals.add(Query.signature(event.item()));
@@ -593,10 +626,13 @@ final class LootProgramEvaluator {
             var projection = new LootListProjection(program.modifiers(), goals);
             for (Query query : projection.observations()) observeQuery(query);
             requestedObservations = Set.copyOf(additionalObservations);
-            Vector root = evaluateRoot(program);
+            Vector root = table(program.root(), use);
             var additions = new IdentityHashMap<LootProgram.Effect, Vector>();
             var exact = projection.evaluate(query -> hits(root, query), effect -> query ->
-                    hits(additions.computeIfAbsent(effect, this::generatedSafely), query), this::gate);
+                    hits(additions.computeIfAbsent(effect, path -> generatedSafely(path, use)), query), this::gate, effect -> {
+                        var route = modifierRoute(use, effect);
+                        return new Origin(route.child(), route.inlineSource());
+                    });
             projectionCauses = mergeCauses(projectionCauses, exact.causes());
             Map<Event, Bounds> values = new LinkedHashMap<>(fallback.events());
             exact.probabilities().forEach((query, bounds) -> {
@@ -623,7 +659,7 @@ final class LootProgramEvaluator {
         }
         if (query.group() != null)
             groupObservations.computeIfAbsent(query.group(), ignored -> new LinkedHashSet<>()).add(event);
-        if (query.raw()) rawObservations.add(event);
+        if (query.raw() || query.nonEmpty()) rawObservations.add(event);
         if (query.entrance() != null) entranceObservations.computeIfAbsent(query.entrance().target(),
                 ignored -> new LinkedHashSet<>()).add(event);
     }
@@ -631,10 +667,6 @@ final class LootProgramEvaluator {
     private static Bounds hits(Vector result, Query query) {
         if (query.equals(Query.NONE)) return Bounds.ZERO;
         return result.get(Event.forQuery(query));
-    }
-
-    private Vector evaluateRoot(LootProgram program) {
-        return table(program.root(), new TableUse(List.of(), program.splitRoot(), Route.ROOT, null));
     }
 
     private Vector withFacts(LootProgram program, Supplier<Vector> calculate) {
@@ -1245,31 +1277,52 @@ final class LootProgramEvaluator {
     }
 
     private Vector call(LootProgram.Call call, TableUse use) {
-        return table(call.table(), childUse(call, use));
+        var child = childUse(call, use);
+        if (!call.full()) return table(call.table(), child);
+        var output = evaluateChain(new LootProgram(call.table(), call.modifiers(), true), child);
+        var observed = entranceEvents(call, use, child.route(), child.path());
+        if (observed.isEmpty()) return output;
+        var nonempty = output.get(NONEMPTY);
+        var events = new LinkedHashMap<>(output.events());
+        for (var event : observed) events.merge(event, nonempty, Bounds::conservativeUnion);
+        var gaps = output.gaps();
+        var missing = gaps.targets().get(NONEMPTY);
+        if (missing != null) {
+            var targets = new LinkedHashMap<Event, UnknownReason>();
+            for (var event : observed) targets.put(event, missing);
+            gaps = gaps.merge(new Gaps(targets, gaps.excluded()));
+        }
+        return new Vector(events, output.items(), output.children(), gaps);
     }
 
     private TableUse childUse(LootProgram.Call call, TableUse use) {
         LootCallSite site = call.site();
         var route = this.catalogView.follow(use.route(), site);
-        boolean entry = use.route().open() && route.child() != null;
         var path = site == null ? use.path() : join(use.path(), List.of(site));
         var probes = use.probes();
-        if (site != null) {
-            var observed = new LinkedHashSet<Event>();
-            for (var event : entranceObservations.getOrDefault(call.id(), Set.of())) {
-                if (Objects.requireNonNull(event.query().entrance()).matches(path, entry ? route.child() : null)) {
-                    observed.add(event);
-                }
-            }
-            if (entry) {
-                observed.add(new Event(null, call.id(), false));
-                observed.add(Event.projection(Query.entrance(call.id(), site)));
-            }
+        if (site != null && !call.full()) {
+            var observed = entranceEvents(call, use, route, path);
             if (!observed.isEmpty()) {
                 probes = join(List.of(new EntranceProbe(use.functions().size(), call.split(), List.copyOf(observed))), probes);
             }
         }
         return new TableUse(use.functions(), use.split() || call.split(), route, probes, path);
+    }
+
+    private Set<Event> entranceEvents(LootProgram.Call call, TableUse parent, Route<LootCallSite> route,
+                                      List<LootCallSite> path) {
+        boolean entry = parent.route().open() && route.child() != null;
+        var observed = new LinkedHashSet<Event>();
+        for (var event : entranceObservations.getOrDefault(call.id(), Set.of())) {
+            if (Objects.requireNonNull(event.query().entrance()).matches(path, entry ? route.child() : null)) {
+                observed.add(event);
+            }
+        }
+        if (entry) {
+            observed.add(new Event(null, call.id(), false));
+            observed.add(Event.projection(Query.entrance(call.id(), call.site())));
+        }
+        return observed;
     }
 
     private Vector stack(ItemStack stack, TableUse use) {
@@ -1830,6 +1883,7 @@ final class LootProgramEvaluator {
         }
 
         static Event forQuery(Query query) {
+            if (query.equals(Query.NONEMPTY)) return NONEMPTY;
             if (query.synthetic() || query.identity() != null || query.origin() != null || query.group() != null)
                 return projection(query);
             if (query.entrance() != null) return query.entrance().site() == null && query.entrance().paths().isEmpty()

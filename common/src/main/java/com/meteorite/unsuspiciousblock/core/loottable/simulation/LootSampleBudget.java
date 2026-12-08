@@ -20,33 +20,46 @@ final class LootSampleBudget {
     }
 
     int batchSize(LootProgram program, int requested) {
+        Shape total = program(program);
+        return (int) Math.min(requested, this.limit / bounded(total.work() + total.stacks()));
+    }
+
+    private Shape program(LootProgram program) {
         Shape raw = table(program.root());
         Shape root = program.splitRoot() ? split(raw) : raw;
         long work = root.work();
         long stacks = root.stacks();
+        int count = root.count();
         for (var modifier : program.modifiers()) {
             LootProgramSampler.requireKnown(modifier.outer());
             if (modifier.outer().chance() == 0) continue;
-            if (!modifier.disjoint()) throw new LootProgramSampler.Unavailable("overlapping_modifier_paths");
+            if (!modifier.disjoint() && !modifier.sequential()) throw new LootProgramSampler.Unavailable("overlapping_modifier_paths");
             work = bounded(work + 1);
             long appliedWork = 0;
             long resultStacks = stacks;
             for (var path : modifier.paths()) {
                 LootProgramSampler.requireKnown(path.gate());
                 if (path.gate().chance() == 0) continue;
-                if (path.operation().opaque() || !path.possibleItems().isEmpty())
+                if (path.opaqueMutation() != null || path.operation().opaque() || !path.possibleItems().isEmpty())
                     throw new LootProgramSampler.Unavailable("opaque_modifier_effect");
                 work = bounded(work + 1 + cappedProduct(path.tests().size(), stacks));
                 Shape extra = EMPTY;
                 for (var child : path.draws()) {
-                    Shape drawn = table(child.table());
-                    extra = plus(extra, child.split() ? split(drawn) : drawn);
+                    Shape drawn = child.full() ? program(new LootProgram(child.table(), child.modifiers(), true))
+                            : table(child.table());
+                    extra = plus(extra, child.split() && !child.full() ? split(drawn) : drawn);
                 }
                 long produced = bounded(path.items().size() + path.indexedDraws().size() + extra.stacks());
                 long effectWork = extra.work() + produced;
+                count = Math.max(count, Math.max(extra.count(), maxCount(path.items())));
+                for (var draw : path.indexedDraws()) count = Math.max(count, maxCount(draw.choices()));
                 for (var draw : path.weightedDraws()) {
                     if (!draw.fixed()) throw new LootProgramSampler.Unavailable("unbound_weighted_draw");
-                    int largest = draw.choices().stream().mapToInt(choice -> choice.items().size()).max().orElse(0);
+                    int largest = 0;
+                    for (var choice : draw.choices()) {
+                        largest = Math.max(largest, choice.items().size());
+                        count = Math.max(count, maxCount(choice.items()));
+                    }
                     produced = bounded(produced + largest);
                     effectWork = bounded(effectWork + largest + draw.choices().size());
                 }
@@ -54,14 +67,19 @@ final class LootSampleBudget {
                         || path.operation() == Operation.REPLACE_NONEMPTY_RAW_TABLE) {
                     effectWork += stacks;
                 }
-                appliedWork = Math.max(appliedWork, bounded(effectWork));
                 long kept = path.operation() == Operation.REPLACE ? 0 : stacks;
                 resultStacks = Math.max(resultStacks, bounded(kept + produced));
+                if (modifier.sequential()) {
+                    work = bounded(work + effectWork);
+                    stacks = resultStacks;
+                } else {
+                    appliedWork = Math.max(appliedWork, bounded(effectWork));
+                }
             }
             work = bounded(work + appliedWork);
             stacks = resultStacks;
         }
-        return (int) Math.min(requested, this.limit / bounded(work + stacks));
+        return new Shape(work, stacks, count);
     }
 
     private Shape table(LootProgram.Table table) {

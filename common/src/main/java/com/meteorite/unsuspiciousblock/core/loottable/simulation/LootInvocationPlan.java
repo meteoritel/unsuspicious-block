@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -43,22 +44,37 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
         LootCallSite randomRoot = null;
         FreshContext fresh = null;
         for (LootCallSite call : address.path()) {
-            switch (call.kind()) {
-                case NATIVE_RAW -> {}
-                case MODIFIER_RAW, MODIFIER_SPLIT_RAW -> {
-                    query = call.source();
-                    source = QuerySource.FULL_EXIT;
-                }
-                case MODIFIER_FRESH_RAW -> {
-                    fresh = rules.freshContext(call);
-                    host = freshHost(host, fresh);
-                    query = initialQuery;
-                    source = QuerySource.INITIAL;
-                    randomRoot = call;
-                }
+            if (call.kind() == LootCallSite.Kind.NATIVE_RAW) continue;
+            var modifierTable = modifierQuery(call.source(), query, initialQuery);
+            var capture = rules.freshContext(call, modifierTable);
+            if (capture != null) {
+                fresh = capture;
+                host = freshHost(host, fresh);
+                query = initialQuery;
+                source = QuerySource.INITIAL;
+                randomRoot = call;
+            } else {
+                query = modifierTable;
+                source = QuerySource.FULL_EXIT;
             }
         }
         return new Context(host, query, new Scope(source, randomRoot, fresh));
+    }
+
+    /** 返回修改器查询表，完整子调用继承上下文中已写入的 ID。 */
+    public ResourceLocation modifierTable() {
+        return modifierQuery(address.tableId(), queryId, Services.PLATFORM.initialLootQueryId());
+    }
+
+    List<LootModifierRule> applicableModifiers(LootRuleSet rules) {
+        if (!address.mode().runsModifiers()) return List.of();
+        var query = modifierTable();
+        return query.equals(address.tableId()) ? modifiers : rules.forTable(query);
+    }
+
+    static ResourceLocation modifierQuery(ResourceLocation table, @Nullable ResourceLocation inherited,
+                                          @Nullable ResourceLocation initial) {
+        return inherited == null || inherited.equals(initial) ? table : inherited;
     }
 
     static LootHost freshHost(LootHost parent, FreshContext fresh) {

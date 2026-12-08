@@ -74,10 +74,11 @@ public final class LootObservationCodec {
             Codec.BOOL.optionalFieldOf("raw", false).forGetter(Query::raw),
             ITEMS.optionalFieldOf("excluded", Set.of()).forGetter(Query::excluded),
             Codec.STRING.optionalFieldOf("group").forGetter(query -> Optional.ofNullable(query.group())),
-            ITEM.optionalFieldOf("identity").forGetter(query -> Optional.ofNullable(query.identity()))
-    ).apply(instance, (signature, origin, entrance, items, raw, excluded, group, identity) ->
+            ITEM.optionalFieldOf("identity").forGetter(query -> Optional.ofNullable(query.identity())),
+            Codec.BOOL.fieldOf("nonempty").forGetter(Query::nonEmpty)
+    ).apply(instance, (signature, origin, entrance, items, raw, excluded, group, identity, nonempty) ->
             new Query(signature.orElse(null), origin.orElse(null), entrance.orElse(null), items, raw, excluded,
-                    group.orElse(null), identity.orElse(null))));
+                    group.orElse(null), identity.orElse(null), nonempty)));
 
     private static final Codec<Event> EVENT = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.optionalFieldOf("item").forGetter(event -> Optional.ofNullable(event.item())),

@@ -9,11 +9,11 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.InvokeTable;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
@@ -63,6 +63,7 @@ final class LootProgramCompiler {
     private final Map<TableCall, LootProgram.Table> tables = new LinkedHashMap<>();
     private LootNativeFunctions nativeFunctions;
     private final Set<ResourceLocation> visiting = new HashSet<>();
+    private final Set<ResourceLocation> fullCalls = new HashSet<>();
     private int nodes;
     private @Nullable ResourceLocation queriedTable;
     private @Nullable LootCallSite freshScope;
@@ -94,33 +95,38 @@ final class LootProgramCompiler {
         var mode = plan.address().mode();
         this.freshScope = plan.scope().randomRoot();
         this.unboundFreshLuck = plan.scope().freshContext() == FreshContext.UNBOUND;
-        boolean split = mode == LootInvocationAddress.Mode.FULL || mode == LootInvocationAddress.Mode.MODIFIER_SPLIT_RAW;
-        return compile(plan.address().tableId(), plan.input(), plan.queryId(),
-                plan.scope().querySource() == LootInvocationPlan.QuerySource.UNBOUND, split, plan.modifiers());
-    }
-
-    private LootProgram compile(ResourceLocation id, SimulationInput input, @Nullable ResourceLocation queryId,
-                                boolean unboundQuery, boolean split, List<LootModifierRule> selectedRules) {
-        ResourceLocation initialQuery = Services.PLATFORM.initialLootQueryId();
-        this.queriedTable = queryId;
-        this.unboundQuery = unboundQuery;
+        var id = plan.address().tableId();
+        this.queriedTable = plan.queryId();
+        this.unboundQuery = plan.scope().querySource() == LootInvocationPlan.QuerySource.UNBOUND;
         LootProgram.Table root = namedTable(id, 0);
         this.unboundQuery = false;
+        this.fullCalls.add(id);
+        var query = plan.modifierTable();
+        this.queriedTable = query;
+        var modifiers = modifiers(id, query, plan.input(), plan.applicableModifiers(rules), 0);
+        return new LootProgram(root, modifiers, mode.splitsRawOutput());
+    }
+
+    private List<LootProgram.Modifier> modifiers(ResourceLocation id, ResourceLocation query, SimulationInput input,
+                                                 List<LootModifierRule> selectedRules, int depth) {
         List<LootProgram.Modifier> modifiers = new ArrayList<>();
         for (var rule : selectedRules) {
             if (input.disabledMods().contains(rule.id().getNamespace())) continue;
-            this.queriedTable = id;
             Gate outer = all(rule.conditions());
             if (outer.chance() == 0) continue;
+            if (rule.domain() != null) {
+                var modifier = compileDomain(id, query, input, rule, outer, depth);
+                if (modifier != null) modifiers.add(modifier);
+                continue;
+            }
             boolean independentOuter = outer.known() || outer.conditionRange();
-            var applicable = rules.matchingPaths(rule, id);
+            var applicable = rules.matchingPaths(rule, query);
             var selected = new ArrayList<LootModifierRule.Path>();
             List<LootProgram.Effect> paths = new ArrayList<>(applicable.size());
             for (int index = 0; index < applicable.size(); index++) {
                 var path = applicable.get(index);
                 var operation = path.operation();
                 boolean independent = operation == Operation.APPEND_INDEPENDENT_ITEMS;
-                this.queriedTable = id;
                 Gate gate = all(path.conditions());
                 if (!independentOuter) gate = outer.and(gate);
                 for (var test : path.parameters()) gate = gate.and(host.test(test));
@@ -159,51 +165,151 @@ final class LootProgramCompiler {
                 List<LootProgram.Call> draws = new ArrayList<>(path.draws().size());
                 for (int draw = 0; draw < path.draws().size(); draw++) {
                     var site = LootRuleSet.call(id, rule.id(), index, path, draw);
-                    this.queriedTable = id;
-                    var table = site.kind() == LootCallSite.Kind.MODIFIER_FRESH_RAW
-                            ? freshTable(site, path.draws().get(draw).freshContext(), initialQuery)
-                            : namedTable(site.target(), 0);
-                    draws.add(new LootProgram.Call(site, table));
+                    draws.add(compileCall(site, path.draws().get(draw).freshContext(), input, depth + 1));
                 }
-                this.queriedTable = id;
                 selected.add(path);
                 var outputs = outputStacks(path.items(), path.identityItems());
                 paths.add(new LootProgram.Effect(gate, operation, outputs, List.copyOf(draws),
-                        independent ? path.chance() : 1, path.tests(), path.removedItem(),
+                        independent ? path.chance() : 1, path.tests().stream()
+                                .map(test -> new RuleBranch.InputTest(test.item(), test.present())).toList(), path.removedItem(),
                         CatalogTopology.injectionSource(rule.id().getNamespace()),
                         path.possibleItems().stream().map(BuiltInRegistries.ITEM::get).toList(),
                         path.indexedDraws().stream().map(selection -> new LootProgram.IndexedDraw(selection.randomIndex(),
                                 outputStacks(List.of(), selection.choices()))).toList(),
-                        weightedDraws(path), Set.copyOf(causes)));
+                        weightedDraws(path), Set.copyOf(causes), null));
             }
             if (!paths.isEmpty()) {
                 boolean disjoint = disjoint(rule.partition(), selected);
-                double unchanged = independentOuter ? unchangedMass(rule.partition(), id, selected, paths, disjoint) : 0;
+                double unchanged = independentOuter ? unchangedMass(rule.partition(), query, selected, paths, disjoint) : 0;
                 modifiers.add(new LootProgram.Modifier(rule.id(), List.copyOf(paths), disjoint,
                         independentOuter ? outer : Gate.ALWAYS, unchanged));
             }
         }
-        return new LootProgram(root, List.copyOf(modifiers), split);
+        return List.copyOf(modifiers);
     }
 
-    private LootProgram.Table freshTable(LootCallSite site, @Nullable FreshContext capture,
-                                         @Nullable ResourceLocation initialQuery) {
+    private @Nullable LootProgram.Modifier compileDomain(ResourceLocation id, ResourceLocation query, SimulationInput input,
+                                                         LootModifierRule rule, Gate outer, int depth) {
+        var domain = Objects.requireNonNull(rule.domain());
+        var model = domain.branches();
+        double noOpMass = model instanceof BranchModel.Exclusive exclusive ? exclusive.noOpMass() : 0;
+        var effects = new ArrayList<LootProgram.Effect>();
+        for (var indexed : rules.matchingBranches(rule, query)) {
+            checkBudget(depth);
+            var branch = indexed.branch();
+            Gate gate = all(branch.conditions()).and(trigger(branch.trigger()));
+            for (var requirement : branch.requirements()) {
+                gate = gate.and(host.test(requirement));
+                if (requirement instanceof ContextRequirement.RequiresEquipment(var equipment)) {
+                    var fact = equipment.condition(rule.id());
+                    Boolean outcome = profile.conditionOutcome(fact.identity());
+                    if (outcome == null) gate = gate.and(Gate.fact(fact.identity(), UnknownReason.PLAYER_STATE));
+                    else if (!outcome) gate = Gate.NEVER;
+                }
+            }
+            for (var note : branch.notes().conditions()) {
+                if (!(note.semantics() instanceof Controlled)) continue;
+                Boolean outcome = note.source() == null ? null : environment.outcome(note.source());
+                if (outcome == null) outcome = profile.conditionOutcome(note.identity());
+                if (outcome == null) {
+                    var reason = EquipmentRequirement.from(note) == null ? UnknownReason.WORLD_FACT : UnknownReason.PLAYER_STATE;
+                    gate = gate.and(Gate.fact(note.identity(), reason));
+                } else if (!outcome) gate = Gate.NEVER;
+            }
+            if (gate.chance() == 0) continue;
+            var source = CatalogTopology.injectionSource(rule.id().getNamespace());
+            var tests = branch.inputTests();
+            var causes = gate.reason() == null ? Set.<UnknownReason>of() : Set.of(gate.reason());
+            var effect = switch (branch.effect()) {
+                case RuleEffect.NoOp ignored -> throw new IllegalStateException("No-op branches do not reach compilation");
+                case RuleEffect.AppendItems(var items) -> new LootProgram.Effect(gate, Operation.APPEND, items,
+                        List.of(), 1, tests, null, source, List.of(), List.of(), List.of(), causes, null);
+                case RuleEffect.ReplaceAll(var items) -> new LootProgram.Effect(gate, Operation.REPLACE, items,
+                        List.of(), 1, tests, null, source, List.of(), List.of(), List.of(), causes, null);
+                case RuleEffect.RemoveItem(var item) -> new LootProgram.Effect(gate, Operation.REMOVE_ITEM, List.of(),
+                        List.of(), 1, tests, item, source, List.of(), List.of(), List.of(), causes, null);
+                case RuleEffect.WeightedSelect(var choices, var merge) -> new LootProgram.Effect(gate, operation(merge),
+                        List.of(), List.of(), 1, tests, null, source, List.of(), List.of(), weightedSelection(choices), causes, null);
+                case InvokeTable call -> new LootProgram.Effect(gate, operation(call.mergeMode()), List.of(),
+                        List.of(compileCall(LootRuleSet.call(id, rule.id(), indexed.index(), call),
+                                call.freshContext(), input, depth + 1)),
+                        1, tests, null, source, List.of(), List.of(), List.of(), causes, null);
+                case RuleEffect.OpaqueEffect(var mutation, var candidates) -> new LootProgram.Effect(gate,
+                        switch (mutation) {
+                            case APPEND_ONLY -> Operation.UNKNOWN_APPEND;
+                            case REPLACE_OR_CLEAR -> Operation.UNKNOWN_REPLACE;
+                            case ARBITRARY -> Operation.UNKNOWN;
+                        }, List.of(), List.of(), 1, tests, null, source,
+                        candidates.stream().map(BuiltInRegistries.ITEM::get).toList(), List.of(), List.of(), causes, mutation);
+            };
+            effects.add(effect);
+        }
+        if (effects.isEmpty()) return null;
+        boolean sequential = model instanceof BranchModel.Sequential;
+        return new LootProgram.Modifier(rule.id(), List.copyOf(effects), !sequential, outer, noOpMass,
+                sequential, domain.provenance());
+    }
+
+    private List<LootProgram.WeightedDraw> weightedSelection(List<RuleEffect.Choice> choices) {
+        var eligible = new ArrayList<LootProgram.WeightedChoice>();
+        double total = 0;
+        boolean fixed = true;
+        for (var choice : choices) {
+            var gate = all(choice.conditions());
+            if (gate.chance() == 0) continue;
+            fixed &= gate.equals(Gate.ALWAYS);
+            eligible.add(new LootProgram.WeightedChoice(choice.weight(), choice.items()));
+            total += choice.weight();
+        }
+        return eligible.isEmpty() ? List.of() : List.of(new LootProgram.WeightedDraw(List.copyOf(eligible), total, fixed, 0));
+    }
+
+    private static Operation operation(RuleEffect.MergeMode merge) {
+        return switch (merge) {
+            case APPEND -> Operation.APPEND;
+            case REPLACE_ALWAYS -> Operation.REPLACE;
+            case REPLACE_IF_NONEMPTY -> Operation.REPLACE_NONEMPTY_RAW_TABLE;
+        };
+    }
+
+    private static Gate trigger(TriggerSpec trigger) {
+        return switch (trigger) {
+            case TriggerSpec.ExactChance(var chance) -> Gate.probability(chance);
+            case TriggerSpec.BoundedChance(var upper) -> new Gate(upper, UnknownReason.BOUNDED_TRIGGER);
+            case TriggerSpec.WorldFact fact -> new Gate(fact.maximum(), UnknownReason.WORLD_FACT);
+        };
+    }
+
+    private LootProgram.Call compileCall(LootCallSite site, @Nullable FreshContext capture, SimulationInput input, int depth) {
+        checkBudget(depth);
+        boolean full = site.kind().runsModifiers();
+        if (full && !fullCalls.add(site.target())) return new LootProgram.Call(site, LootProgram.Table.EMPTY);
+        if (capture == null && site.kind() == LootCallSite.Kind.MODIFIER_FRESH_RAW) capture = FreshContext.UNBOUND;
+
         LootHost previousHost = this.host;
         ItemStack previousTool = this.tool;
         LootNativeFunctions previousFunctions = this.nativeFunctions;
         LootCallSite previousScope = this.freshScope;
         boolean previousUnboundLuck = this.unboundFreshLuck;
+        var previousQuery = this.queriedTable;
         try {
-            var fresh = capture == null ? FreshContext.UNBOUND : capture;
-            this.queriedTable = initialQuery;
-            this.freshScope = site;
-            this.unboundFreshLuck = fresh == FreshContext.UNBOUND;
-            this.host = LootInvocationPlan.freshHost(previousHost, fresh);
-            this.tool = this.host.tool() ? profile.tool() : ItemStack.EMPTY;
-            this.nativeFunctions = new LootNativeFunctions(this.level, this.profile, this.sources, this.host);
-            return namedTable(site.target(), 0);
+            if (capture != null) {
+                this.queriedTable = Services.PLATFORM.initialLootQueryId();
+                this.freshScope = site;
+                this.unboundFreshLuck = capture == FreshContext.UNBOUND;
+                this.host = LootInvocationPlan.freshHost(previousHost, capture);
+                this.tool = this.host.tool() ? profile.tool() : ItemStack.EMPTY;
+                this.nativeFunctions = new LootNativeFunctions(this.level, this.profile, this.sources, this.host);
+            }
+            var table = namedTable(site.target(), depth);
+            if (!full) return new LootProgram.Call(site, table);
+            var query = LootInvocationPlan.modifierQuery(site.target(), this.queriedTable, Services.PLATFORM.initialLootQueryId());
+            this.queriedTable = query;
+            var modifiers = modifiers(site.target(), query, input, rules.forTable(query), depth);
+            return new LootProgram.Call(site, table, modifiers);
         } finally {
-            this.queriedTable = site.source();
+            if (full) fullCalls.remove(site.target());
+            this.queriedTable = previousQuery;
             this.freshScope = previousScope;
             this.unboundFreshLuck = previousUnboundLuck;
             this.host = previousHost;
@@ -227,7 +333,6 @@ final class LootProgramCompiler {
         for (var terminal : partition.terminals()) {
             if (!terminal.unchanged() || terminal.incomplete() || !terminal.tests().isEmpty()
                     || terminal.tables().stream().anyMatch(test -> !test.passes(table))) continue;
-            this.queriedTable = table;
             Gate gate = all(terminal.conditions());
             for (var test : terminal.parameters()) gate = gate.and(host.test(test));
             if (!gate.known() || gate.chance() != 1) continue;
@@ -477,8 +582,8 @@ final class LootProgramCompiler {
             if (host.fact(entity) == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);
         }
         if (readsOrigin && host.originFact() == Fact.UNBOUND) return conditionFact(condition, UnknownReason.WORLD_FACT);
-        if (condition instanceof LocationCheck(var location, var offset)
-                && location.map(LootEnvironment::unrestrictedLocation).orElse(true)) return Gate.ALWAYS;
+        if (condition instanceof LocationCheck check
+                && check.predicate().map(LootEnvironment::unrestrictedLocation).orElse(true)) return Gate.ALWAYS;
         if (condition.getClass() == LootItemKilledByPlayerCondition.class) {
             return switch (host.fact(LootContextParams.LAST_DAMAGE_PLAYER)) {
                 case PRESENT -> Gate.ALWAYS;
@@ -488,12 +593,15 @@ final class LootProgramCompiler {
         }
         Boolean location = environment.outcome(condition);
         if (location != null) return location ? Gate.ALWAYS : Gate.NEVER;
-        ResourceLocation expected = Services.PLATFORM.lootSimulationTableCondition(condition);
-        if (expected != null) return unboundQuery
-                ? scopedFact(new ConditionIdentity("query_id:" + expected, true), UnknownReason.WORLD_FACT)
-                : expected.equals(this.queriedTable) ? Gate.ALWAYS : Gate.NEVER;
-        Double config = this.rules.configurationChance(condition);
-        if (config != null) return Gate.probability(config);
+        var semantic = rules.resolvedCondition(condition);
+        if (semantic != null) {
+            Gate scope = Gate.ALWAYS;
+            if (!(semantic.scope() instanceof TableScope.Unrestricted)) {
+                scope = unboundQuery ? conditionFact(condition, UnknownReason.WORLD_FACT)
+                        : queriedTable != null && semantic.scope().includes(queriedTable) ? Gate.ALWAYS : Gate.NEVER;
+            }
+            return semantic.trigger() == null ? scope : scope.and(trigger(semantic.trigger()));
+        }
         Class<?> type = condition.getClass();
         if (type == AllOfCondition.class) return all(((CompositeLootItemCondition) condition).terms);
         if (type == AnyOfCondition.class) {

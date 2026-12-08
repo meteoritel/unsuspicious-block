@@ -47,6 +47,7 @@ public record LootInvocationAddress(Kind kind, ResourceLocation entryId, Resourc
             case MODIFIER_RAW -> Mode.MODIFIER_RAW;
             case MODIFIER_SPLIT_RAW -> Mode.MODIFIER_SPLIT_RAW;
             case MODIFIER_FRESH_RAW -> Mode.MODIFIER_FRESH_RAW;
+            case MODIFIER_FULL -> Mode.MODIFIER_FULL;
         };
     }
 
@@ -61,5 +62,17 @@ public record LootInvocationAddress(Kind kind, ResourceLocation entryId, Resourc
     public enum Kind { ENTRY, PREVIEW }
 
     /** 当前表体使用的上下文与输出阶段。 */
-    public enum Mode { FULL, NATIVE_RAW, MODIFIER_RAW, MODIFIER_SPLIT_RAW, MODIFIER_FRESH_RAW, PREVIEW_RAW }
+    public enum Mode {
+        FULL, NATIVE_RAW, MODIFIER_RAW, MODIFIER_SPLIT_RAW, MODIFIER_FRESH_RAW, PREVIEW_RAW, MODIFIER_FULL;
+
+        /** 完整抽取在功能旗标筛选及分栈后运行目标表的修改器链。 */
+        public boolean runsModifiers() {
+            return this == FULL || this == MODIFIER_FULL;
+        }
+
+        /** 当前入口在原始表体与调用方之间执行原版分栈。 */
+        public boolean splitsRawOutput() {
+            return runsModifiers() || this == MODIFIER_SPLIT_RAW;
+        }
+    }
 }

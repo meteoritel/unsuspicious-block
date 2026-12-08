@@ -9,6 +9,12 @@ public record LootCallSite(ResourceLocation source, ResourceLocation target, Str
         NATIVE_RAW,
         MODIFIER_RAW,
         MODIFIER_SPLIT_RAW,
-        MODIFIER_FRESH_RAW
+        MODIFIER_FRESH_RAW,
+        MODIFIER_FULL;
+
+        /** 下一层继续执行自身的修改器链。 */
+        public boolean runsModifiers() {
+            return this == MODIFIER_FULL;
+        }
     }
 }

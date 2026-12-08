@@ -29,7 +29,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.T
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Mode;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
@@ -263,7 +262,7 @@ public final class CatalogGeneration {
         }
         var rules = resources.analysis().rules();
         var context = LootInvocationPlan.bind(address, rootHost, rules, Services.PLATFORM.initialLootQueryId());
-        boolean full = address.mode() == Mode.FULL;
+        boolean full = address.mode().runsModifiers();
         var expansion = expansions.get(tableId);
         Set<ResourceLocation> children = new LinkedHashSet<>();
         callGroups(address).forEach(group -> children.add(group.tableId()));
@@ -317,7 +316,7 @@ public final class CatalogGeneration {
          * 在调用边界合成规划视图，静态候选与规则继续共享。
          */
         public TableDefinition planningTable() {
-            return CatalogGeneration.planningTable(staticProjection, children, ref.address().mode() == Mode.FULL);
+            return CatalogGeneration.planningTable(staticProjection, children, ref.address().mode().runsModifiers());
         }
 
         /**

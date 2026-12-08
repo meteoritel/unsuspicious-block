@@ -78,6 +78,7 @@ public final class LootTableReferenceGraph {
      * 从给定根集合出发的可达集合（含根自身），保持广度优先发现顺序。
      * 根或目标不在图中时跳过——这与今天"引用图里没有该节点就不再展开"的行为一致。
      */
+    @SuppressWarnings("unused") // 保留无排除集的公共遍历入口。
     public Set<ResourceLocation> reachableFrom(Set<ResourceLocation> roots) {
         return reachableFrom(roots, Set.of());
     }
@@ -103,11 +104,13 @@ public final class LootTableReferenceGraph {
     /**
      * 以该表为根采集目录参数，沿有静态产物的调用遍历，遇到缺失产物时停止。
      */
+    @SuppressWarnings("unused") // 保留以完整入口收集目录依赖的公共方法。
     public Set<ResourceLocation> catalogDependencies(ResourceLocation rootId, Set<ResourceLocation> compiled) {
         return catalogDependencies(rootId, compiled, true);
     }
 
-    /** 按执行规则收集所有可能读取的表，平台修改器只在根表运行。 */
+    /** 按各调用入口的执行方式收集所有可能读取的表。 */
+    @SuppressWarnings("unused") // 程序依赖查询可供调用图消费者使用。
     public Set<ResourceLocation> programDependencies(ResourceLocation rootId) {
         return dependencies(rootId, nodes(), true);
     }
@@ -119,14 +122,17 @@ public final class LootTableReferenceGraph {
 
     private Set<ResourceLocation> dependencies(ResourceLocation root, Set<ResourceLocation> admitted, boolean full) {
         LinkedHashSet<ResourceLocation> result = new LinkedHashSet<>();
-        ArrayDeque<ResourceLocation> pending = new ArrayDeque<>();
-        pending.push(root);
+        record Call(ResourceLocation id, boolean full) {}
+        Set<Call> visited = new LinkedHashSet<>();
+        ArrayDeque<Call> pending = new ArrayDeque<>();
+        pending.push(new Call(root, full));
         while (!pending.isEmpty()) {
-            ResourceLocation current = pending.pop();
-            if (!admitted.contains(current) || !result.add(current)) continue;
-            for (LootCallSite edge : directEdges(current).reversed()) {
-                if (full && current.equals(root) || edge.kind() == LootCallSite.Kind.NATIVE_RAW) {
-                    pending.push(edge.target());
+            var call = pending.pop();
+            if (!admitted.contains(call.id()) || !visited.add(call)) continue;
+            result.add(call.id());
+            for (LootCallSite edge : directEdges(call.id()).reversed()) {
+                if (call.full() || edge.kind() == LootCallSite.Kind.NATIVE_RAW) {
+                    pending.push(new Call(edge.target(), edge.kind().runsModifiers()));
                 }
             }
         }
@@ -135,7 +141,7 @@ public final class LootTableReferenceGraph {
 
     /**
      * 用迭代 Tarjan 查找 scope 内的原生调用循环分量，避免深引用链消耗 Java 调用栈。
-     * 平台注入在根表抽取完成后调用子表，子表内部的原生引用不会再次运行平台修改器。
+     * 原生引用沿 raw 入口执行，因此这里仅考察原生引用环。
      * <p>
      * 分量即强连通分量（SCC）：非平凡分量（成员数 &gt; 1）与带自环的单点分量都算循环。
      * 供调用方记录分组诊断，并将分量成员加入排除集。
