@@ -1,4 +1,18 @@
 {
   "type": "usb_loot_probe:scope_recovery",
-  "conditions": []
+  "conditions": [
+    {
+      "condition": "minecraft:any_of",
+      "terms": [
+        {"condition": "neoforge:loot_table_id", "loot_table_id": "usb_loot_probe:archaeology/scope_effect"},
+        {
+          "condition": "minecraft:all_of",
+          "terms": [
+            {"condition": "neoforge:loot_table_id", "loot_table_id": "usb_loot_probe:archaeology/scope_block"},
+            {"condition": "minecraft:match_tool", "predicate": {"items": "minecraft:stick"}}
+          ]
+        }
+      ]
+    }
+  ]
 }

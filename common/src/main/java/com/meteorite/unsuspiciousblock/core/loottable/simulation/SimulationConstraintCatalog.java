@@ -84,15 +84,17 @@ public record SimulationConstraintCatalog(
         ToolOption defaultOption = defaultTool(baseProfile);
         tools.add(defaultOption);
         for (Map.Entry<ResourceLocation, String> entry : subtreeTools.entrySet()) {
+            String predicate = entry.getValue();
+            Component predicateText = predicate == null ? null : Component.literal(predicate);
             if (entry.getKey().equals(defaultToolId)) {
                 ToolOption updated = new ToolOption(entry.getKey(), defaultOption.displayName(),
-                        Component.literal(entry.getValue()));
+                        predicateText);
                 tools.set(0, updated);
                 continue;
             }
             ToolOption option = new ToolOption(entry.getKey(),
                     new ItemStack(BuiltInRegistries.ITEM.get(entry.getKey())).getHoverName().copy(),
-                    Component.literal(entry.getValue()));
+                    predicateText);
             tools.add(option);
         }
         var captured = ScenarioWorldConstraints.capture(plan.controls(), contextPrior, sources, host);

@@ -86,7 +86,7 @@ final class LootRuleV5Parser {
             "probability", "counts_for_completion",
             "effect", "operation",
             "items", "item", "item_from_codec", "stack_from_codec", "items_from_codec",
-            "from_codec_item_list", "open_candidates", "split_stacks",
+            "from_codec_item_list", "open_candidates", "split_stacks", LootDeclaredEffects.OUTPUT_NAMESPACES,
             "choices", "table", "table_from_codec", "call_kind", "merge_mode", "fresh_context"
     );
 
@@ -513,6 +513,9 @@ final class LootRuleV5Parser {
         }
 
         if (hasEffect && branchJson.get("effect") instanceof JsonObject effectObject) {
+            if (branchJson.has(LootDeclaredEffects.OUTPUT_NAMESPACES)) {
+                throw context.fail("output_namespaces must be inside the effect object");
+            }
             String kind = requiredString(effectObject, "kind", context);
             return new EffectDeclaration(kind, effectObject.deepCopy());
         }

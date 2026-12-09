@@ -759,7 +759,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             Group group = entry.group();
             List<ScenarioBranch> branches = entry.branches();
             ScenarioBranch first = branches.getFirst();
-            BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(first, input, world);
+            BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(first, input, world, JournalClientConnection.scenario().conditionRegistries());
             BranchKind kind = disabled.contains(first.sourceKey())
                     ? BranchKind.EXCLUDED : BranchKind.from(status, group.uncertain());
             String source = sourceOf(first);
@@ -1030,7 +1030,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                     false, innerX, curY, innerW, 0, 0, false, false, lines);
         }
         for (IndexedCondition extra : ScenarioBranchCondition.sortByTruth(group.extras(), input, world)) {
-            curY = appendCardCondition(font, conditionId + (group.conditions().size() + extra.index()),
+            curY = appendCardCondition(font, conditionId + "extra/" + extra.index(),
                     extra.condition(), controls, true, innerX, curY, innerW, 0, 0, false, false, lines);
         }
         curY = appendCardLuck(font, evaluated.ordinal(), group.luck(), input.params(), innerX, curY, innerW, lines);
@@ -1138,7 +1138,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         if (!source.isEmpty() && !"observed".equals(source)) {
             tooltip.add(ScenarioSession.text("injection.known", source).copy().withStyle(TooltipBuilder.ACCENT));
         }
-        tooltip.add(uncertainty.hint());
         registerHotspot("card_status_" + evaluated.ordinal(), rect, UiRichTooltipSpec.of(tooltip), null);
         return new StatusBadge(rect, icon, lines);
     }

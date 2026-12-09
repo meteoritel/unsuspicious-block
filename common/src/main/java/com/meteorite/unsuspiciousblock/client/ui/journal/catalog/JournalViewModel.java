@@ -810,7 +810,6 @@ public class JournalViewModel {
                                              @Nullable ScenarioMeasurementDelta measurement) {
         ResourceLocation table = summary.id();
         Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
-        boolean excludedEntries = JournalProbability.hasExcludedEntries(measurement);
         List<ItemGridPanel.GridItem> gridItems = new ArrayList<>();
         Set<ResourceLocation> luckAffectedChildren = new HashSet<>();
         if (definition == null) {
@@ -825,7 +824,7 @@ public class JournalViewModel {
                     }
                 }
                 if (CatalogQueryIndex.hasDirectSource(item)) {
-                    gridItems.add(buildDirectGridItem(item, progress, identities.get(item.id()), excludedEntries));
+                    gridItems.add(buildDirectGridItem(item, progress, identities.get(item.id())));
                 }
             }
         }
@@ -928,8 +927,7 @@ public class JournalViewModel {
     }
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
-            @Nullable ProgressView progress, @Nullable Probability identityProbability,
-            boolean excludedEntries) {
+            @Nullable ProgressView progress, @Nullable Probability identityProbability) {
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || unlocked && currentSearch.matchesItem(item.id(), item.displayName().getString());
@@ -937,9 +935,7 @@ public class JournalViewModel {
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
                 item.probability(), identityProbability, unlocked, count, item.signature(), highlighted,
                 item.acquisitionPaths(), item.injected(),
-                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(),
-                excludedEntries && item.probability() instanceof Probability.Unknown(var reason)
-                        && reason != UnknownReason.NOT_SIMULATED);
+                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints());
     }
 
     private ItemGridPanel.GridItem buildPendingGridItem(ItemSummary item, @Nullable ProgressView progress) {
@@ -950,7 +946,7 @@ public class JournalViewModel {
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.itemId(), name, null, Probability.unknown(UnknownReason.NOT_SIMULATED), null,
                 unlocked, count, item.signature(), highlighted, List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
-                List.of(), List.of(), false);
+                List.of(), List.of());
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

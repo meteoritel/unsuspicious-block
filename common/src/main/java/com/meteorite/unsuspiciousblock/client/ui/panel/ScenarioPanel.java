@@ -15,7 +15,6 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
@@ -52,7 +51,6 @@ public final class ScenarioPanel implements UiInputContainer {
     /** 场景选择器文本带之外的固定占用：左右内边距、下拉图标与图标间隔。 */
     private static final int SCENE_LABEL_RESERVED = 2 + UiAtlas.ICON_SIZE + 3 + 2;
     private static final int ACTION_WIDTH = 64;
-    private static final int ACTION_LABEL_PADDING = 10;
 
     private final UiControlGroup controls = new UiControlGroup();
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
@@ -138,15 +136,12 @@ public final class ScenarioPanel implements UiInputContainer {
         var result = presentation.measurement();
         Status status = presentation.status();
         boolean ready = status == Status.CACHED;
-        boolean excluded = ready && JournalProbability.hasExcludedEntries(result);
-        Component excludedLabel = JournalProbability.excludedEntriesLabel();
-        int actionWidth = excluded ? Math.max(ACTION_WIDTH, font.width(excludedLabel) + ACTION_LABEL_PADDING) : ACTION_WIDTH;
         var modifiers = presentation.modifierNotices();
 
-        UiControl scene = place("scene", UiControlRole.SECONDARY, x, y + 6, width - actionWidth - 2);
+        UiControl scene = place("scene", UiControlRole.SECONDARY, x, y + 6, width - ACTION_WIDTH - 2);
         scene.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
         Component summary = fitSceneSummary(font, ScenarioLabel.selectionSummary(options, choice.input()),
-                width - actionWidth - 2);
+                width - ACTION_WIDTH - 2);
         sceneTooltip = ScenarioLabel.selectionTooltipSpec(options, choice.input());
         scene.configure(font, summary, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(),
                 UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
@@ -173,27 +168,10 @@ public final class ScenarioPanel implements UiInputContainer {
                             .copy().withStyle(TooltipBuilder.HINT)));
         }
 
-        UiControlRole actionRole = excluded || showModifierAction ? UiControlRole.SECONDARY : UiControlRole.PRIMARY;
-        UiControl calculate = place("calculate", actionRole, x + width - actionWidth, y + 6, actionWidth);
-        if (excluded) {
-            List<Component> tooltip = new ArrayList<>();
-            tooltip.add(JournalProbability.excludedEntriesHint());
-            if (showModifierAction) {
-                boolean hasBaseline = ScenarioControlsView.hasBaselineProbability(result);
-                Set<ResourceLocation> excludedRules = ScenarioControlsView.collectBaselineExcludedRules(result);
-                boolean conditionalOnly = hasBaseline && allConditionalAssumptions(modifiers, excludedRules);
-                tooltip.addAll(buildModifierTooltipSpec(modifiers, options.controls().mods(),
-                        choice.disabledMods(), hasBaseline, conditionalOnly, excludedRules, advanced).lines());
-            }
-            tooltip.addAll(projectionHints);
-            actionTooltip = UiRichTooltipSpec.of(tooltip);
-            calculate.configure(font, excludedLabel, null, actionTooltip.lines(),
-                    showModifierAction ? openModifiers : null);
-            calculate.setAccessibleName(excludedLabel);
-            calculate.setEnabled(true);
-            calculate.setFocusable(showModifierAction);
-        } else if (showModifierAction) {
-            calculate.setFocusable(true);
+        UiControlRole actionRole = showModifierAction ? UiControlRole.SECONDARY : UiControlRole.PRIMARY;
+        UiControl calculate = place("calculate", actionRole, x + width - ACTION_WIDTH, y + 6, ACTION_WIDTH);
+        calculate.setFocusable(true);
+        if (showModifierAction) {
             boolean hasBaseline = ScenarioControlsView.hasBaselineProbability(result);
             Set<ResourceLocation> excludedRules = ScenarioControlsView.collectBaselineExcludedRules(result);
             boolean conditionalOnly = hasBaseline && allConditionalAssumptions(modifiers, excludedRules);
@@ -216,7 +194,6 @@ public final class ScenarioPanel implements UiInputContainer {
             calculate.setAccessibleName(scope);
             calculate.setEnabled(true);
         } else {
-            calculate.setFocusable(true);
             String labelKey = canCalculate ? "calculate" : "results.status." + status.key();
             String coverage = result == null ? "" : result.coverage(projectionCoverage.candidatesComplete());
             List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(presentation.calculation(), canCalculate));

@@ -340,7 +340,7 @@ final class CatalogRuleCodec {
         return metadata;
     }
 
-    private enum SemanticKind {UNKNOWN, CONTROLLED, CHANCE, ENCHANTED, TOOL, UNIFORM, SURVIVES_EXPLOSION, ATTACKER_CHANCE}
+    private enum SemanticKind {UNKNOWN, CONTROLLED, CHANCE, ENCHANTED, TOOL, UNIFORM, SURVIVES_EXPLOSION, ATTACKER_CHANCE, TOOL_ABILITY}
 
     private static void writeSemantics(RegistryFriendlyByteBuf buf, Symbols symbols, ConditionSemantics semantics) {
         switch (semantics) {
@@ -371,6 +371,10 @@ final class CatalogRuleCodec {
                 symbols.writeId(buf, chance.enchantment());
                 buf.writeVarInt(chance.probabilities().size());
                 chance.probabilities().forEach(buf::writeFloat);
+            }
+            case ConditionSemantics.ToolAbility ability -> {
+                buf.writeEnum(SemanticKind.TOOL_ABILITY);
+                symbols.write(buf, ability.name());
             }
             case ConditionSemantics.ToolPredicate tool -> {
                 buf.writeEnum(SemanticKind.TOOL);
@@ -411,6 +415,7 @@ final class CatalogRuleCodec {
                 for (int i = 0; i < count; i++) probabilities.add(buf.readFloat());
                 yield new ConditionSemantics.EnchantedChance(id, probabilities);
             }
+            case TOOL_ABILITY -> new ConditionSemantics.ToolAbility(symbols.read(buf));
             case TOOL -> {
                 Set<ResourceLocation> items = readSemanticIds(buf, symbols);
                 boolean any = buf.readBoolean();

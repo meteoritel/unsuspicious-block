@@ -53,7 +53,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     }
 
     record Gate(double lower, double chance, UnknownReason reason, boolean conditionRange,
-                @Nullable FactExpression fact) {
+                @Nullable FactExpression fact, boolean estimated) {
         static final Gate NEVER = probability(0);
         static final Gate ALWAYS = probability(1);
         static final Gate OPAQUE = new Gate(1, UnknownReason.UNSUPPORTED_EXECUTION);
@@ -63,11 +63,11 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
 
         Gate(double lower, double chance, UnknownReason reason, boolean conditionRange) {
-            this(lower, chance, reason, conditionRange, null);
+            this(lower, chance, reason, conditionRange, null, false);
         }
 
         static Gate fact(ConditionIdentity name, UnknownReason reason) {
-            return new Gate(0, 1, reason, false, new FactValue(name, reason));
+            return new Gate(0, 1, reason, false, new FactValue(name, reason), false);
         }
 
         Gate resolve(Map<ConditionIdentity, Boolean> known) {
@@ -82,7 +82,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
 
         private Gate constrain(Gate fallback, FactExpression expression) {
-            return new Gate(fallback.lower, fallback.chance, fallback.reason, fallback.conditionRange, expression);
+            return new Gate(fallback.lower, fallback.chance, fallback.reason, fallback.conditionRange, expression, fallback.estimated);
         }
 
         static Gate probability(double chance) {
@@ -93,32 +93,49 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
             return lower == upper ? probability(lower) : new Gate(lower, upper, UnknownReason.BOUNDED_TRIGGER, true);
         }
 
+        static Gate estimate(double chance) {
+            return probability(chance).withEstimate(true);
+        }
+
+        Gate withEstimate(boolean dependency) {
+            return dependency && !estimated
+                    ? new Gate(lower, chance, reason, conditionRange, fact, true) : this;
+        }
+
+        boolean impossible() {
+            return equals(NEVER);
+        }
+
         boolean known() { return reason == null; }
         private boolean independent() { return known() || conditionRange; }
 
         Gate and(Gate other) {
-            if (chance == 0 || other.chance == 0) return NEVER;
-            if (known() && other.known()) return probability(chance * other.chance);
-            if (independent() && other.independent()) return randomCondition(lower * other.lower, chance * other.chance);
-            var unknown = new Gate(Math.min(chance, other.chance), UnknownReason.limitingCause(reason, other.reason));
+            if (impossible() || other.impossible()) return NEVER;
+            if (known() && other.known()) return probability(chance * other.chance).withEstimate(estimated || other.estimated);
+            if (independent() && other.independent()) return randomCondition(lower * other.lower, chance * other.chance)
+                    .withEstimate(estimated || other.estimated);
+            var unknown = new Gate(Math.min(chance, other.chance), UnknownReason.limitingCause(reason, other.reason))
+                    .withEstimate(estimated || other.estimated);
             return fact == null && other.fact == null ? unknown : constrain(unknown, new FactBinary(this, other, true));
         }
 
         Gate or(Gate other) {
             if (equals(ALWAYS) || other.equals(ALWAYS)) return ALWAYS;
-            if (known() && other.known()) return probability(LootProbabilityMath.union(chance, other.chance));
+            if (known() && other.known()) return probability(LootProbabilityMath.union(chance, other.chance))
+                    .withEstimate(estimated || other.estimated);
             if (independent() && other.independent()) {
                 return randomCondition(LootProbabilityMath.union(lower, other.lower),
-                        LootProbabilityMath.union(chance, other.chance));
+                        LootProbabilityMath.union(chance, other.chance)).withEstimate(estimated || other.estimated);
             }
-            var unknown = new Gate(1, UnknownReason.limitingCause(reason, other.reason));
+            var unknown = new Gate(1, UnknownReason.limitingCause(reason, other.reason))
+                    .withEstimate(estimated || other.estimated);
             return fact == null && other.fact == null ? unknown : constrain(unknown, new FactBinary(this, other, false));
         }
 
         Gate not() {
-            if (known()) return probability(1 - chance);
-            if (conditionRange) return randomCondition(1 - chance, 1 - lower);
-            var unknown = new Gate(1, reason);
+            if (known()) return probability(1 - chance).withEstimate(estimated);
+            if (conditionRange) return randomCondition(1 - chance, 1 - lower).withEstimate(estimated);
+            var unknown = new Gate(1, reason).withEstimate(estimated);
             return fact == null ? unknown : constrain(unknown, new FactNot(this));
         }
     }
@@ -169,7 +186,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
     private static String gateKey(Gate gate) {
         return gate.fact() == null
-                ? gate.lower() + ":" + gate.chance() + ":" + gate.reason() : gate.fact().key();
+                ? gate.lower() + ":" + gate.chance() + ":" + gate.reason() + ":" + gate.estimated() : gate.fact().key();
     }
 
     record Pool(Gate gate, Map<Integer, Double> rolls, List<Entry> entries, List<Function> functions, boolean opaque) {
@@ -278,7 +295,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
     record Outcome(double chance, UnaryOperator<ItemStack> transform, CountEffect count, boolean approximate) {
         Outcome(double chance, UnaryOperator<ItemStack> transform) {
-            this(chance, transform, new CountEffect(true, 0));
+            this(chance, transform, new CountEffect(CountOperation.ADD, 0));
         }
 
         Outcome(double chance, UnaryOperator<ItemStack> transform, CountEffect count) {
@@ -290,10 +307,25 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
     }
 
-    record CountEffect(boolean add, int value) {
+    enum CountOperation { ADD, SET, MULTIPLY, CLAMP }
+
+    record CountEffect(CountOperation operation, int value, int minimum) {
+        CountEffect(CountOperation operation, int value) {
+            this(operation, value, 0);
+        }
+
+        boolean dependsOnInput() {
+            return operation != CountOperation.SET;
+        }
+
         int upperBound(int incoming) {
-            return Math.clamp((add ? (long) incoming : 0) + (add ? Math.max(value, 0) : value),
-                    0, Integer.MAX_VALUE);
+            long upper = switch (operation) {
+                case ADD -> (long) incoming + value;
+                case SET -> value;
+                case MULTIPLY -> (long) incoming * value;
+                case CLAMP -> Math.clamp(incoming, minimum, Math.max(minimum, value));
+            };
+            return Math.clamp(upper, 0, Integer.MAX_VALUE);
         }
     }
 
@@ -316,6 +348,11 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
             return id + " [" + provenance.tier().name() + "]";
         }
 
+        UnknownReason opaqueReason() {
+            return provenance.tier() == RuleProvenance.Tier.OPAQUE_FALLBACK
+                    ? UnknownReason.UNMODELED_MODIFIER : UnknownReason.UNSUPPORTED_EXECUTION;
+        }
+
         boolean readsList() {
             return paths.size() > 1 || !paths.getFirst().tests().isEmpty();
         }
@@ -324,8 +361,8 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     record Effect(Gate gate, Operation operation, List<ItemStack> items, List<Call> draws,
                   double itemChance, List<RuleBranch.InputTest> tests, @Nullable Item removedItem,
                   @Nullable String inlineSource, List<Item> possibleItems, List<WeightedDraw> weightedDraws, Set<UnknownReason> causes,
-                  @Nullable RuleEffect.OpaqueMutationKind opaqueMutation) {}
+                  @Nullable RuleEffect.OpaqueEffect opaqueEffect) {}
 
-    record WeightedDraw(List<WeightedChoice> choices, double weight, boolean fixed, long rankCount) {}
-    record WeightedChoice(double weight, List<ItemStack> items) {}
+    record WeightedDraw(List<WeightedChoice> choices) {}
+    record WeightedChoice(Gate gate, double weight, List<ItemStack> items) {}
 }

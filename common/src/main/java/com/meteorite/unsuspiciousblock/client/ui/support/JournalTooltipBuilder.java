@@ -80,12 +80,6 @@ public final class JournalTooltipBuilder {
 
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
         spec.line(title.copy().withStyle(TooltipBuilder.BODY));
-        if (data.unknownInExcludedTable() && data.probability() instanceof Probability.Unknown unknown) {
-            spec.statStrip(List.of(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(unknown), true)), 0);
-            JournalProbability.appendUnknownItem(spec, data.signature(), unknown);
-            return spec.build();
-        }
-
         List<Component> details = new ArrayList<>();
         JournalItemDetailAppender.append(details, data.stack());
         for (Component detail : details) {
@@ -211,7 +205,7 @@ public final class JournalTooltipBuilder {
         spec.statStrip(stats, 0);
         JournalProbability.appendValue(spec, CHILD, probability);
         JournalProbability.appendDetails(spec, probability);
-        JournalProbability.appendCauses(spec, JournalProbability.causes(tableId.toString()));
+        JournalProbability.appendCauses(spec, probability, tableId.toString());
 
         List<DisplayCondition> visibleConditions = AcquisitionPathSimplifier.describeConditions(conditions);
         List<PathHint> additional = visibleConditions.isEmpty() ? adjustmentHints
@@ -273,7 +267,7 @@ public final class JournalTooltipBuilder {
             if (probability != null) {
                 JournalProbability.appendValue(spec, JournalProbability.outputScope(), probability);
                 JournalProbability.appendDetails(spec, probability);
-                if (advancedId != null) JournalProbability.appendCauses(spec, JournalProbability.causes(advancedId));
+                if (advancedId != null) JournalProbability.appendCauses(spec, probability, advancedId);
             }
             spec.divider();
         }

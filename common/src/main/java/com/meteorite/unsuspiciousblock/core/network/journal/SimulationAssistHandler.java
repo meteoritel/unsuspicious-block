@@ -83,7 +83,7 @@ public final class SimulationAssistHandler {
                                         case BRANCH -> true;
                                         case PLAYER_STATE -> false;
                                     }).toList();
-                            var solved = RecommendationSolver.solve(candidates, catalog, previous.get());
+                            var solved = RecommendationSolver.solve(candidates, catalog, previous.get(), player.registryAccess());
                             outcome = solved.outcome();
                             if (solved.recommendation() != null) {
                                 result = solved.recommendation().input();

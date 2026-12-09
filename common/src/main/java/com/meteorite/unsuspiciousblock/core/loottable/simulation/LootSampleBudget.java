@@ -20,6 +20,7 @@ final class LootSampleBudget {
     }
 
     int batchSize(LootProgram program, int requested) {
+        if (requested <= 0 || this.limit <= 0) return 0;
         Shape total = program(program);
         return (int) Math.min(requested, this.limit / bounded(total.work() + total.stacks()));
     }
@@ -40,7 +41,7 @@ final class LootSampleBudget {
             for (var path : modifier.paths()) {
                 LootProgramSampler.requireKnown(path.gate());
                 if (path.gate().chance() == 0) continue;
-                if (path.opaqueMutation() != null || path.operation().opaque() || !path.possibleItems().isEmpty())
+                if (path.operation().opaque() || !path.possibleItems().isEmpty())
                     throw new LootProgramSampler.Unavailable("opaque_modifier_effect");
                 work = bounded(work + 1 + cappedProduct(path.tests().size(), stacks));
                 Shape extra = EMPTY;
@@ -53,14 +54,14 @@ final class LootSampleBudget {
                 long effectWork = extra.work() + produced;
                 count = Math.max(count, Math.max(extra.count(), maxCount(path.items())));
                 for (var draw : path.weightedDraws()) {
-                    if (!draw.fixed()) throw new LootProgramSampler.Unavailable("unbound_weighted_draw");
                     int largest = 0;
                     for (var choice : draw.choices()) {
+                        LootProgramSampler.requireKnown(choice.gate());
                         largest = Math.max(largest, choice.items().size());
                         count = Math.max(count, maxCount(choice.items()));
                     }
                     produced = bounded(produced + largest);
-                    effectWork = bounded(effectWork + largest + draw.choices().size());
+                    effectWork = bounded(effectWork + largest + 3L * draw.choices().size());
                 }
                 if (path.removedItem() != null || path.operation() == Operation.REPLACE
                         || path.operation() == Operation.REPLACE_IF_NONEMPTY) {
@@ -114,7 +115,13 @@ final class LootSampleBudget {
         for (var ticket : entry.tickets()) {
             expansion.work = bounded(expansion.work + 3);
             Shape own = new Shape(ticket.items().size(), ticket.items().size(), maxCount(ticket.items()));
-            Shape output = ticket.child() == null ? own : plus(own, table(ticket.child().table()));
+            if (ticket.opaqueOutput() != null) throw new LootProgramSampler.Unavailable("opaque_entry_output");
+            var call = ticket.child();
+            Shape output = own;
+            if (call != null) {
+                Shape called = call.full() ? program(new LootProgram(call.table(), call.modifiers(), true)) : table(call.table());
+                output = plus(own, called);
+            }
             Shape candidate = functions(output, ticket.functions());
             Shape previous = expansion.selected;
             expansion.selected = new Shape(Math.max(previous.work(), candidate.work()),
@@ -140,8 +147,18 @@ final class LootSampleBudget {
             if (function.uncertainty() != null) throw new LootProgramSampler.Unavailable("opaque_function");
             int next = function.gate().chance() == 1 && function.stackOutcomes() == null ? 0 : count;
             for (var outcome : function.outcomes()) next = Math.max(next, outcome.count().upperBound(count));
-            if (function.input() instanceof CompoundTag tag && LootNativeFunctions.SMELTING.equals(tag.getString("kind"))) {
-                next = Math.clamp((long) count * tag.getInt(LootNativeFunctions.SMELTING_YIELD), 0, Integer.MAX_VALUE);
+            if (function.input() instanceof CompoundTag tag) {
+                switch (tag.getString("kind")) {
+                    case LootNativeFunctions.SMELTING -> next = Math.clamp(
+                            (long) count * tag.getInt(LootNativeFunctions.SMELTING_YIELD), 0, Integer.MAX_VALUE);
+                    case LootNativeFunctions.EXPLOSION_COUNT -> {
+                        if (count >= LootNumberDistribution.MAX_VALUES && tag.getDouble("chance") > 0
+                                && tag.getDouble("chance") < 1) {
+                            throw new LootProgramSampler.Unavailable("count_distribution_limit");
+                        }
+                    }
+                    default -> {}
+                }
             }
             count = next;
             perStack = bounded(perStack + 3L * function.maximumOutcomes() + 1);

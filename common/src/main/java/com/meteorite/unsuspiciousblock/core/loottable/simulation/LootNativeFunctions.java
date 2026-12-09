@@ -8,6 +8,7 @@ import com.mojang.serialization.DynamicOps;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ExplorationMapAssumption;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.CountOperation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.StackEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramCompiler.UnsupportedRule;
@@ -26,6 +27,7 @@ import net.minecraft.world.level.storage.loot.functions.CopyBlockState;
 import net.minecraft.world.level.storage.loot.functions.CopyComponentsFunction;
 import net.minecraft.world.level.storage.loot.functions.CopyNameFunction;
 import net.minecraft.world.level.storage.loot.functions.ApplyBonusCount;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.functions.ApplyExplosionDecay;
 import net.minecraft.world.level.storage.loot.functions.EnchantedCountIncreaseFunction;
 import net.minecraft.world.level.storage.loot.functions.FillPlayerHead;
@@ -105,6 +107,8 @@ import org.jetbrains.annotations.Nullable;
 
 /** 在主线程冻结原生函数的变换、读取值与可能受影响的组件。 */
 final class LootNativeFunctions {
+    static final String COUNT_MULTIPLIER = "count_multiplier";
+    static final String EXPLOSION_COUNT = "explosion_count";
     static final String COUNT_LIMIT = "count_limit";
     private static final int MAX_COUNT_OUTCOMES = 4096;
     private static final int MAX_DAMAGE_OUTCOMES = 4096;
@@ -158,7 +162,7 @@ final class LootNativeFunctions {
             boolean add = count.add;
             Map<Integer, Double> values;
             try {
-                values = LootNumberDistribution.integers(count.value);
+                values = LootNumberDistribution.integers(count.value, host.values().enchantmentLevel());
             } catch (UnsupportedRule exception) {
                 return LootProgram.Function.uncertain(gate, Items.AIR);
             }
@@ -170,7 +174,7 @@ final class LootNativeFunctions {
                     new LootProgram.Outcome(entry.getValue(), stack -> {
                         stack.setCount((add ? stack.getCount() : 0) + entry.getKey());
                         return stack;
-                    }, new LootProgram.CountEffect(add, entry.getKey()))).toList()).withInput(input);
+                    }, new LootProgram.CountEffect(add ? CountOperation.ADD : CountOperation.SET, entry.getKey()))).toList()).withInput(input);
         }
         if (type == LimitCount.class) return limitCount(gate, (LimitCount) function);
         if (type == SetItemFunction.class) {
@@ -189,11 +193,11 @@ final class LootNativeFunctions {
                     .withInput(encode(SetContainerLootTable.CODEC.codec(), setter))
                     .withEffect(StackEffect.replace(DataComponents.CONTAINER_LOOT));
         }
-        if (type == ApplyExplosionDecay.class || type == ApplyBonusCount.class || type == EnchantedCountIncreaseFunction.class) {
-            if (function.getReferencedContextParams().stream().allMatch(param -> host.fact(param) == LootHost.Fact.ABSENT)) {
-                return new LootProgram.Function(gate, UNCHANGED);
-            }
-            return LootProgram.Function.uncertain(gate, Items.AIR);
+        if (type == ApplyBonusCount.class) return applyBonus(gate, (ApplyBonusCount) function);
+        if (type == ApplyExplosionDecay.class) return explosionDecay(gate);
+        if (type == EnchantedCountIncreaseFunction.class) {
+            return host.fact(LootContextParams.ATTACKING_ENTITY) == Fact.ABSENT
+                    ? new LootProgram.Function(gate, UNCHANGED) : LootProgram.Function.uncertain(gate, Items.AIR);
         }
         if (type == SetOminousBottleAmplifierFunction.class) {
             var setter = (SetOminousBottleAmplifierFunction) function;
@@ -331,6 +335,93 @@ final class LootNativeFunctions {
                 .withUncertainty(UnknownReason.WORLD_FACT).withInput(input);
     }
 
+    private LootProgram.Function applyBonus(Gate gate, ApplyBonusCount function) {
+        if (host.toolFact() == Fact.ABSENT) return new LootProgram.Function(gate, UNCHANGED);
+        if (host.toolFact() == Fact.UNBOUND) return LootProgram.Function.uncertain(gate, Items.AIR);
+        if (!(encode(ApplyBonusCount.CODEC.codec(), function) instanceof CompoundTag fields)) {
+            return LootProgram.Function.uncertain(gate, Items.AIR);
+        }
+        var enchantment = Enchantment.CODEC.parse(observationOps, fields.get("enchantment")).getOrThrow();
+        int enchantmentLevel = EnchantmentHelper.getItemEnchantmentLevel(enchantment, profile.tool());
+        var parameters = fields.getCompound("parameters");
+        var formula = ResourceLocation.parse(fields.getString("formula"));
+        Map<Integer, Double> values = new LinkedHashMap<>();
+        boolean multiply = false;
+        try {
+            switch (formula.getPath()) {
+                case "ore_drops" -> {
+                    if (enchantmentLevel >= MAX_COUNT_OUTCOMES) {
+                        return LootProgram.Function.uncertain(gate, Items.AIR);
+                    }
+                    if (enchantmentLevel == 0) return new LootProgram.Function(gate, UNCHANGED);
+                    multiply = true;
+                    double mass = 1.0 / (enchantmentLevel + 2);
+                    values.put(1, 2 * mass);
+                    for (int factor = 2; factor <= enchantmentLevel + 1; factor++) {
+                        values.put(factor, mass);
+                    }
+                }
+                case "uniform_bonus_count" -> {
+                    int limit = parameters.getInt("bonusMultiplier") * enchantmentLevel + 1;
+                    if (limit <= 0 || limit > MAX_COUNT_OUTCOMES) {
+                        return LootProgram.Function.uncertain(gate, Items.AIR);
+                    }
+                    for (int bonus = 0; bonus < limit; bonus++) {
+                        values.put(bonus, 1.0 / limit);
+                    }
+                }
+                case "binomial_with_bonus_count" -> {
+                    int trials = Math.max(0, enchantmentLevel + parameters.getInt("extra"));
+                    double chance = LootProbabilityMath.floatChance(parameters.getFloat("probability"));
+                    values = LootNumberDistribution.binomial(trials, chance, formula.toString());
+                }
+                default -> {
+                    return LootProgram.Function.uncertain(gate, Items.AIR);
+                }
+            }
+        } catch (UnsupportedRule exceeded) {
+            return LootProgram.Function.uncertain(gate, Items.AIR);
+        }
+
+        var input = new CompoundTag();
+        input.putString("kind", multiply ? COUNT_MULTIPLIER : "count");
+        input.put("distribution", distributionInput(values));
+        var outcomes = new ArrayList<LootProgram.Outcome>();
+        for (var value : values.entrySet()) {
+            int amount = value.getKey();
+            UnaryOperator<ItemStack> transform;
+            if (multiply) {
+                transform = stack -> {
+                    stack.setCount(stack.getCount() * amount);
+                    return stack;
+                };
+            } else {
+                transform = stack -> {
+                    stack.grow(amount);
+                    return stack;
+                };
+            }
+            outcomes.add(new LootProgram.Outcome(value.getValue(), transform, new LootProgram.CountEffect(multiply ? CountOperation.MULTIPLY : CountOperation.ADD, amount)));
+        }
+        return new LootProgram.Function(gate, List.copyOf(outcomes)).withInput(input);
+    }
+
+    private LootProgram.Function explosionDecay(Gate gate) {
+        if (host.fact(LootContextParams.EXPLOSION_RADIUS) == Fact.ABSENT) {
+            return new LootProgram.Function(gate, UNCHANGED);
+        }
+        Float radius = host.values().explosionRadius();
+        if (radius == null) return LootProgram.Function.uncertain(gate, Items.AIR);
+        double chance = LootProbabilityMath.floatChance(Math.nextUp(1.0F / radius));
+        var input = new CompoundTag();
+        input.putString("kind", EXPLOSION_COUNT);
+        input.putDouble("chance", chance);
+        return LootProgram.Function.dynamic(gate, LootNumberDistribution.MAX_VALUES, stack ->
+                LootNumberDistribution.binomial(stack.getCount(), chance, EXPLOSION_COUNT).entrySet().stream()
+                        .map(value -> countLimit(value.getValue(), value.getKey(), value.getKey())).toList())
+                .withInput(input);
+    }
+
     private LootProgram.Function limitCount(Gate gate, LimitCount limit) {
         var encoded = encode(LimitCount.CODEC.codec(), limit);
         if (!(encoded instanceof CompoundTag fields)) return LootProgram.Function.uncertain(gate, Items.AIR);
@@ -359,14 +450,15 @@ final class LootNativeFunctions {
 
     private Map<Integer, Double> countBound(CompoundTag range, String key, int fallback) {
         return range.contains(key) ? LootNumberDistribution.integers(
-                NumberProviders.CODEC.parse(observationOps, range.get(key)).getOrThrow()) : Map.of(fallback, 1.0);
+                NumberProviders.CODEC.parse(observationOps, range.get(key)).getOrThrow(), host.values().enchantmentLevel()) : Map.of(fallback, 1.0);
     }
 
     private static LootProgram.Outcome countLimit(double chance, int lower, int upper) {
+        var operation = lower == upper ? CountOperation.SET : CountOperation.CLAMP;
         return new LootProgram.Outcome(chance, stack -> {
             stack.setCount(Mth.clamp(stack.getCount(), lower, upper));
             return stack;
-        }, new LootProgram.CountEffect(true, Math.max(0, lower)));
+        }, new LootProgram.CountEffect(operation, upper, lower));
     }
 
     private LootProgram.Function smelt(Gate gate) {

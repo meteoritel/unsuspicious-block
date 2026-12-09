@@ -271,8 +271,6 @@ public final class LootConditionHandlers {
     private static final ThreadLocal<String> CONDITION_POSITION = new ThreadLocal<>();
 
     private static final ThreadLocal<Analysis> ANALYSIS = new ThreadLocal<>();
-    private static final ThreadLocal<Set<ResourceLocation>> ACTIVE_REFERENCES = ThreadLocal.withInitial(LinkedHashSet::new);
-    private static final int MAX_REFERENCE_DEPTH = 4;
     private static final int MAX_ENTITY_PREDICATE_DEPTH = 2;
 
     /**
@@ -1682,29 +1680,15 @@ public final class LootConditionHandlers {
                     ? key.location() : null;
             LootFunctionPreviewContext previewContext = LootFunctionDescriptions.previewContext();
             if (refId != null && previewContext != null) {
-                Set<ResourceLocation> active = ACTIVE_REFERENCES.get();
-                if (active.size() < MAX_REFERENCE_DEPTH && active.add(refId)) {
-                    try {
-                        LootItemCondition target = previewContext.predicate(refId);
-                        if (target != null) {
-                            List<LootConditionInfo> expanded = analyzeAll(List.of(target));
-                            if (!expanded.isEmpty()) {
-                                LootConditionInfo resolved = expanded.getFirst();
-                                // 保留 reference 条件类型与原始身份，只借用展开后的可读描述与子行，避免破坏场景求解器语义
-                                LootConditionInfo display = LootConditionInfo.withDisplayOf(keyOf(condition), resolved);
-                                String fidelity = resolved.metadata().get(FIDELITY_METADATA_KEY);
-                                if (FIDELITY_UNREADABLE.equals(fidelity)) {
-                                    return unreadable(display);
-                                }
-                                return FIDELITY_PARTIAL.equals(fidelity) ? partial(display) : display;
-                            }
-                        }
-                    } finally {
-                        active.remove(refId);
-                        if (active.isEmpty()) {
-                            ACTIVE_REFERENCES.remove();
-                        }
-                    }
+                var resolved = previewContext.predicates().expand(refId, target -> {
+                    var lines = analyzeAll(List.of(target));
+                    return lines.isEmpty() ? null : lines.getFirst();
+                }, null);
+                if (resolved != null) {
+                    var display = LootConditionInfo.withDisplayOf(keyOf(condition), resolved);
+                    String fidelity = resolved.metadata().get(FIDELITY_METADATA_KEY);
+                    if (FIDELITY_UNREADABLE.equals(fidelity)) return unreadable(display);
+                    return FIDELITY_PARTIAL.equals(fidelity) ? partial(display) : display;
                 }
             }
             String display = refId != null ? LootReadableFormat.humanizePath(refId.getPath()) : "?";

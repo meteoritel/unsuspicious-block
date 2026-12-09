@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import net.minecraft.advancements.critereon.LocationPredicate;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
@@ -15,6 +16,7 @@ import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunct
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
+import net.minecraft.world.level.storage.loot.predicates.ConditionReference;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LocationCheck;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
@@ -104,6 +106,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         var table = invocation.address().tableId();
         var input = invocation.input();
         var host = invocation.host();
+        var predicates = sources.predicateReferences();
         Set<Test> allTests = new LinkedHashSet<>();
         Map<LootItemCondition, Boolean> fixed = new LinkedHashMap<>();
         List<GuardGroup> groups = new ArrayList<>();
@@ -111,7 +114,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
             if (conditions.isEmpty()) return;
             Set<Test> groupTests = new LinkedHashSet<>();
             for (var condition : conditions) {
-                collect(condition, profile, sources, groupTests, fixed);
+                collect(condition, profile, sources, predicates, groupTests, fixed);
             }
             if (!groupTests.isEmpty()) {
                 allTests.addAll(groupTests);
@@ -143,7 +146,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                 if (conditions.isEmpty()) return;
                 Set<Test> groupTests = new LinkedHashSet<>();
                 for (var condition : conditions) {
-                    collect(condition, profile, sources, groupTests, fixed);
+                    collect(condition, profile, sources, predicates, groupTests, fixed);
                 }
                 if (!groupTests.isEmpty()) {
                     allTests.addAll(groupTests);
@@ -193,23 +196,24 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         regions = worldResult.regions();
         complete &= worldResult.complete();
 
-        var biomeResult = splitRegions(regions, region -> activeBiomeTests(region, groups, domains.keySet()));
+        var biomeResult = splitRegions(regions, region -> activeBiomeTests(region, groups, domains.keySet(), predicates));
         regions = biomeResult.regions();
         complete &= biomeResult.complete();
 
         var surviving = regions.stream()
                 .filter(region -> fixed.entrySet().stream().noneMatch(entry ->
-                        Boolean.valueOf(!entry.getValue()).equals(region.evaluate(entry.getKey()))))
+                        Boolean.valueOf(!entry.getValue()).equals(region.evaluate(entry.getKey(), predicates))))
                 .toList();
         return new Plan(surviving, sensitiveTables, complete);
     }
 
     private record SplitOutcome(List<LootEnvironment> regions, boolean complete) {}
 
-    private static List<Test> activeBiomeTests(LootEnvironment region, List<GuardGroup> groups, Set<Read> activeReads) {
+    private static List<Test> activeBiomeTests(LootEnvironment region, List<GuardGroup> groups, Set<Read> activeReads,
+                                              LootPredicateReferences predicates) {
         Set<Test> active = new LinkedHashSet<>();
         for (var group : groups) {
-            if (isFalsified(region, group.guards())) continue;
+            if (isFalsified(region, group.guards(), predicates)) continue;
             for (var test : group.tests()) {
                 if (test.read().kind() == Axis.BIOME && activeReads.contains(test.read())) {
                     active.add(test);
@@ -219,9 +223,10 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         return List.copyOf(active);
     }
 
-    private static boolean isFalsified(LootEnvironment region, List<LootItemCondition> guards) {
+    private static boolean isFalsified(LootEnvironment region, List<LootItemCondition> guards,
+                                       LootPredicateReferences predicates) {
         for (var guard : guards) {
-            if (Boolean.FALSE.equals(region.evaluate(guard))) return true;
+            if (Boolean.FALSE.equals(region.evaluate(guard, predicates))) return true;
         }
         return false;
     }
@@ -399,14 +404,14 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
         return unknown ? null : Boolean.TRUE;
     }
 
-    private @Nullable Boolean evaluate(LootItemCondition condition) {
+    private @Nullable Boolean evaluate(LootItemCondition condition, LootPredicateReferences predicates) {
         Boolean direct = outcome(condition);
         if (direct != null) return direct;
         return switch (condition) {
             case AllOfCondition all -> {
                 boolean unknown = false;
                 for (var term : all.terms) {
-                    Boolean result = evaluate(term);
+                    Boolean result = evaluate(term, predicates);
                     if (Boolean.FALSE.equals(result)) yield Boolean.FALSE;
                     if (result == null) unknown = true;
                 }
@@ -415,16 +420,17 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
             case AnyOfCondition any -> {
                 boolean unknown = false;
                 for (var term : any.terms) {
-                    Boolean result = evaluate(term);
+                    Boolean result = evaluate(term, predicates);
                     if (Boolean.TRUE.equals(result)) yield Boolean.TRUE;
                     if (result == null) unknown = true;
                 }
                 yield unknown ? null : Boolean.FALSE;
             }
             case InvertedLootItemCondition inverted -> {
-                Boolean inner = evaluate(inverted.term());
+                Boolean inner = evaluate(inverted.term(), predicates);
                 yield inner == null ? null : !inner;
             }
+            case ConditionReference(var key) -> predicates.expand(key.location(), target -> evaluate(target, predicates), null);
             default -> null;
         };
     }
@@ -446,7 +452,8 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
     }
 
     private static void collect(LootItemCondition condition, SimulationProfile profile, LootTableSourceSnapshot sources,
-                                Set<Test> tests, Map<LootItemCondition, Boolean> fixed) {
+                                LootPredicateReferences predicates, Set<Test> tests,
+                                Map<LootItemCondition, Boolean> fixed) {
         var facts = facts(condition);
         if (!facts.isEmpty()) {
             tests.addAll(facts);
@@ -454,9 +461,11 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
             if (outcome != null) fixed.put(condition, outcome);
         }
         switch (condition) {
-            case AllOfCondition all -> all.terms.forEach(term -> collect(term, profile, sources, tests, fixed));
-            case AnyOfCondition any -> any.terms.forEach(term -> collect(term, profile, sources, tests, fixed));
-            case InvertedLootItemCondition inverted -> collect(inverted.term(), profile, sources, tests, fixed);
+            case AllOfCondition all -> all.terms.forEach(term -> collect(term, profile, sources, predicates, tests, fixed));
+            case AnyOfCondition any -> any.terms.forEach(term -> collect(term, profile, sources, predicates, tests, fixed));
+            case InvertedLootItemCondition inverted -> collect(inverted.term(), profile, sources, predicates, tests, fixed);
+            case ConditionReference(var key) -> predicates.visit(key.location(),
+                    target -> collect(target, profile, sources, predicates, tests, fixed));
             default -> {}
         }
     }

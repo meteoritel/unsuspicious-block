@@ -404,6 +404,7 @@ public final class LootCatalogProbe {
             bounds.put(key, new double[]{probability.lowerBound(), probability.upperBound()});
             evidence.put(key, switch (probability) {
                 case Probability.Sampled sampled -> Map.of("kind", "Sampled", "hits", sampled.hits(), "draws", sampled.draws());
+                case Probability.Estimated estimated -> Map.of("kind", "Estimated", "lower", estimated.lower(), "upper", estimated.upper());
                 case Probability.Exact ignored -> Map.of("kind", "Exact");
                 case Probability.Interval interval -> Map.of("kind", "Interval", "reason", interval.reason().toString());
                 case Probability.Baseline baseline -> Map.of("kind", "Baseline", "lower", baseline.lower(), "upper", baseline.upper(),

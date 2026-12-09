@@ -182,6 +182,13 @@ public final class LootTableSourceSnapshot {
         return this.registries.getLootTable(ResourceKey.create(Registries.LOOT_TABLE, id));
     }
 
+    /** 绑定本代注册表的谓词引用路径，每次遍历拥有独立的活动路径。 */
+    public LootPredicateReferences predicateReferences() {
+        return new LootPredicateReferences(id -> registries.get().lookup(Registries.PREDICATE)
+                .flatMap(registry -> registry.get(ResourceKey.create(Registries.PREDICATE, id)))
+                .map(Holder::value).orElse(null));
+    }
+
     /** 返回生效对象可编码的展示语义，同一资源代次只编码一次。 */
     public JsonElement effectiveJson(ResourceLocation tableId) {
         return source(tableId).json();

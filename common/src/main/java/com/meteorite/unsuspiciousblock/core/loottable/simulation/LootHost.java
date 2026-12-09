@@ -15,10 +15,16 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 
 import java.util.HashMap;
 import java.util.Map;
+import org.jetbrains.annotations.Nullable;
 
 /** 当前物理调用的参数存在性及实体角色，供场景条件和函数读取同一份上下文。 */
 public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, Fact> facts,
-                       Actor actor, boolean bound) {
+                       Actor actor, boolean bound, Values values) {
+    private static final Values NO_VALUES = new Values(null, null, null);
+
+    /** 当前调用确实绑定的专用附魔和爆炸参数。 */
+    public record Values(@Nullable Boolean enchantmentActive, @Nullable Integer enchantmentLevel,
+                         @Nullable Float explosionRadius) {}
     static final ConditionIdentity PLAYER_CONTEXT = new ConditionIdentity("host:player", true);
 
     /** 参数存在性，用于区分已知缺省与尚未绑定的事实。 */
@@ -34,13 +40,13 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
     /** 刷扫或容器抽取使用 CHEST 参数。无玩家开启容器时，该实体参数可缺省。 */
     public static LootHost chest(boolean brushing) {
         return new LootHost(LootContextParamSets.CHEST, Map.of(
-                LootContextParams.THIS_ENTITY, brushing ? Fact.PRESENT : Fact.UNBOUND), Actor.PLAYER, true);
+                LootContextParams.THIS_ENTITY, brushing ? Fact.PRESENT : Fact.UNBOUND), Actor.PLAYER, true, NO_VALUES);
     }
 
     /** 游戏钓鱼入口传递鱼竿、原点及鱼钩。 */
     public static LootHost fishing() {
         return new LootHost(LootContextParamSets.FISHING, Map.of(
-                LootContextParams.THIS_ENTITY, Fact.PRESENT), Actor.FISHING_HOOK, true);
+                LootContextParams.THIS_ENTITY, Fact.PRESENT), Actor.FISHING_HOOK, true, NO_VALUES);
     }
 
     /** 淘洗使用 BLOCK 参数集，实际始终传递玩家且省略爆炸半径。 */
@@ -48,22 +54,27 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         return new LootHost(LootContextParamSets.BLOCK, Map.of(
                 LootContextParams.THIS_ENTITY, Fact.PRESENT,
                 LootContextParams.EXPLOSION_RADIUS, Fact.ABSENT,
-                LootContextParams.BLOCK_ENTITY, Fact.ABSENT), Actor.PLAYER, true);
+                LootContextParams.BLOCK_ENTITY, Fact.ABSENT), Actor.PLAYER, true, NO_VALUES);
     }
 
     /** 预览只读取表体，外部抽取参数保持未绑定。 */
     public static LootHost preview(LootContextParamSet declared) {
-        return new LootHost(declared, Map.of(), Actor.UNRESOLVED, false);
+        return new LootHost(declared, Map.of(), Actor.UNRESOLVED, false, NO_VALUES);
     }
 
     /** 新建钓鱼上下文传递父级的实体，且调用本身要求鱼竿和原点已存在。 */
     LootHost freshFishing() {
         return new LootHost(LootContextParamSets.FISHING,
-                Map.of(LootContextParams.THIS_ENTITY, fact(LootContextParams.THIS_ENTITY)), actor, true);
+                Map.of(LootContextParams.THIS_ENTITY, fact(LootContextParams.THIS_ENTITY)), actor, true, NO_VALUES);
     }
 
     /** 根据游戏调用处的绑定读取参数事实。 */
     public Fact fact(LootContextParam<?> parameter) {
+        if (parameter == LootContextParams.ENCHANTMENT_ACTIVE && values.enchantmentActive() != null
+                || parameter == LootContextParams.ENCHANTMENT_LEVEL && values.enchantmentLevel() != null
+                || parameter == LootContextParams.EXPLOSION_RADIUS && values.explosionRadius() != null) {
+            return Fact.PRESENT;
+        }
         Fact captured = facts.get(parameter);
         if (captured != null) return captured;
         if (!bound) return Fact.UNBOUND;
@@ -100,15 +111,13 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         if (declared.equals("panning") || table.getPath().startsWith("gameplay/panning/")) return panning();
         if (parameters == LootContextParamSets.CHEST || declared.equals("chest")) return chest(false);
         if (parameters.getRequired().contains(LootContextParams.ORIGIN)) {
-            return new LootHost(parameters, Map.of(), Actor.UNRESOLVED, true);
+            return new LootHost(parameters, Map.of(), Actor.UNRESOLVED, true, NO_VALUES);
         }
         return preview(parameters);
     }
 
     boolean mayHaveExplosionRadius() {
-        // 淘洗的 LootParams 使用 BLOCK 参数集，抽取入口始终省略爆炸半径。
-        return !(actor == Actor.PLAYER && parameters == LootContextParamSets.BLOCK)
-                && fact(LootContextParams.EXPLOSION_RADIUS) != Fact.ABSENT;
+        return fact(LootContextParams.EXPLOSION_RADIUS) != Fact.ABSENT;
     }
 
     boolean mayHaveAttacker() {
@@ -126,7 +135,7 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         var boundFacts = new HashMap<>(facts);
         boolean player = !Boolean.FALSE.equals(profile.conditionOutcome(PLAYER_CONTEXT));
         boundFacts.put(LootContextParams.THIS_ENTITY, player ? Fact.PRESENT : Fact.ABSENT);
-        return new LootHost(parameters, boundFacts, actor, bound);
+        return new LootHost(parameters, boundFacts, actor, bound, values);
     }
 
     Gate test(ContextRequirement requirement) {

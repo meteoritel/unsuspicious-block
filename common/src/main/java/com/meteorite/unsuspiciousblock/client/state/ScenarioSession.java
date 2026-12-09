@@ -258,6 +258,12 @@ public final class ScenarioSession {
     private final LongSupplier clock;
     private final Runnable refreshCatalog;
     private final Supplier<RegistryAccess> registries;
+
+    /** 提供场景条件构造完整工具栈所需的同步注册表。 */
+    public @Nullable RegistryAccess conditionRegistries() {
+        return registries.get();
+    }
+
     private final long identity = ++sequence;
     private boolean active = true;
     private final Map<ResourceLocation, Long> selectionRevisions = new HashMap<>();
@@ -1514,7 +1520,7 @@ public final class ScenarioSession {
                     .filter(value -> value.reference().equals(witness.branchReference())).findFirst().orElseThrow();
             var candidate = options.resolve(List.copyOf(restored), response.disabledMods(), params, response.environment());
             if (candidate.isPresent() && ScenarioConditionEvaluator.evaluateBranch(
-                    branch, candidate.get(), options.worldSelection(candidate.get())).truth() == ConditionTree.Truth.TRUE) {
+                    branch, candidate.get(), options.worldSelection(candidate.get()), conditionRegistries()).truth() == ConditionTree.Truth.TRUE) {
                 conditions = restored;
             }
         }

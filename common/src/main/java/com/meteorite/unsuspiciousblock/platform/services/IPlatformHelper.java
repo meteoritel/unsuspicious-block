@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDi
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import java.nio.file.Path;
@@ -45,6 +46,12 @@ public interface IPlatformHelper {
         return false;
     }
 
+    /** 按平台原生能力判断工具栈。 */
+    @SuppressWarnings("unused")
+    default boolean canPerformLootAbility(ItemStack stack, String ability) {
+        return false;
+    }
+
     /** 原料的物品列表是否完整描述匹配条件。 */
     default boolean ingredientMatchesByItem(Ingredient ingredient) {
         return true;
@@ -73,6 +80,12 @@ public interface IPlatformHelper {
      */
     @SuppressWarnings("unused") // 参数由平台覆盖实现消费。
     default @Nullable LootConditionSemanticResult resolveLootConfig(ConfigBinding binding) {
+        return null;
+    }
+
+    /** 只返回扩展提供方显式准入的条件试验。 */
+    @SuppressWarnings("unused")
+    default @Nullable ConditionSampling lootConditionSampling(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         return null;
     }
 

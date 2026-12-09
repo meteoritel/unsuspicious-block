@@ -17,6 +17,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePol
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
@@ -74,6 +75,7 @@ public final class MeasurementInputs {
     private final Set<ResourceLocation> visitedTables = new HashSet<>();
     private final Set<ResourceLocation> fullQueries = new HashSet<>();
     private final Set<ResourceLocation> predicates = new HashSet<>();
+    private final LootPredicateReferences predicateReferences;
     private Set<String> disabledMods;
     private final Set<ResourceLocation> functions = new HashSet<>();
     private final Set<ResourceLocation> scannedTags = new HashSet<>();
@@ -84,6 +86,7 @@ public final class MeasurementInputs {
     private MeasurementInputs(ServerLevel level, SimulationRequest request) {
         this.level = level;
         this.tables = request.rules().tables();
+        this.predicateReferences = tables.predicateReferences();
         this.rules = request.rules().modifiers();
         this.identity = request.rules().identity();
         this.runtimeOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
@@ -126,6 +129,10 @@ public final class MeasurementInputs {
             id(writer, entry.getKey().getName());
             writer.text(entry.getValue().name());
         });
+        optional(out, host.values().enchantmentActive(), MeasurementInputs::bool);
+        optional(out, host.values().enchantmentLevel(), Writer::integer);
+        optional(out, host.values().explosionRadius(), (writer, radius) ->
+                writer.integer(Float.floatToRawIntBits(radius)));
         profile(out, plan.input().params().applyTo(plan.scenario().profile(), level.registryAccess()));
         optional(out, tables.invocationContextPrior(address), (writer, prior) -> {
             optional(writer, prior.entity().orElse(null), (target, entity) -> target.text(entity.name()));
@@ -318,9 +325,21 @@ public final class MeasurementInputs {
                 out.text(merge.name());
                 draw(out, table, kind, fresh, query);
             }
-            case RuleEffect.OpaqueEffect(var mutation, var candidates) -> {
+            case RuleEffect.OpaqueEffect(var mutation, var scope, var candidates) -> {
                 out.text("opaque_effect");
                 out.text(mutation.name());
+                switch (scope) {
+                    case ItemScope.Unrestricted ignored -> out.text("unrestricted");
+                    case ItemScope.Namespaces(var namespaces) -> {
+                        out.text("namespaces");
+                        out.integer(namespaces.size());
+                        namespaces.stream().sorted().forEach(out::text);
+                    }
+                    case ItemScope.Items(var scopedItems) -> {
+                        out.text("items");
+                        outputItems(out, scopedItems.stream().sorted().toList());
+                    }
+                }
                 outputItems(out, candidates);
             }
         }
@@ -439,6 +458,7 @@ public final class MeasurementInputs {
             conditionSemantic(out, semantic);
             return;
         }
+        if (rules.conditionSampling(condition) != null) throw new UncapturedInput();
         switch (condition) {
             case CompositeLootItemCondition composite -> conditions(out, composite.terms);
             case InvertedLootItemCondition(var term) -> condition(out, term);
@@ -621,9 +641,9 @@ public final class MeasurementInputs {
             var reference = requiredResource(object, "name");
             if (!predicates.add(reference)) return;
             checkNamedInputs();
-            var value = level.getServer().reloadableRegistries().get().lookupOrThrow(Registries.PREDICATE)
-                    .get(ResourceKey.create(Registries.PREDICATE, reference)).orElseThrow(UncapturedInput::new).value();
-            condition(out, value);
+            if (!predicateReferences.visit(reference, target -> condition(out, target))) {
+                throw new UncapturedInput();
+            }
         } else if (WORLD_CONDITIONS.contains(id.getPath())) {
             readsWorld = true;
         }

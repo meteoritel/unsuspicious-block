@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDi
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Diagnostic;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Domain;
@@ -392,7 +393,8 @@ public final class NeoForgeLootPipeline {
                     domain = new Domain(new RuleProvenance(Tier.OPAQUE_FALLBACK, owner,
                             SEMANTIC_VERSION + "/" + version + "/" + ruleVersion), TableScope.Unrestricted.INSTANCE,
                             new BranchModel.Sequential(List.of(NeoForgeLootBuiltins.branch(
-                                    new RuleEffect.OpaqueEffect(RuleEffect.OpaqueMutationKind.ARBITRARY, List.of()), new ExactChance(1)))));
+                                    new RuleEffect.OpaqueEffect(RuleEffect.OpaqueMutationKind.ARBITRARY,
+                                            new ItemScope.Unrestricted(), List.of()), new ExactChance(1)))));
                     diagnostics.add(diagnostic(slot, codecType, "opaque_fallback", "No matching modifier semantics"));
                 }
             }

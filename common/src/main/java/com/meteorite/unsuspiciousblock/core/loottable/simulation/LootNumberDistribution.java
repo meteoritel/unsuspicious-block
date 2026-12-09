@@ -5,6 +5,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.storage.loot.providers.number.BinomialDistributionGenerator;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
+import net.minecraft.world.level.storage.loot.providers.number.EnchantmentLevelProvider;
+import org.jetbrains.annotations.Nullable;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
 import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 
@@ -15,25 +17,39 @@ import java.util.function.DoubleToIntFunction;
 
 /** 有限 NumberProvider 的概率质量及其原版取整结果。 */
 final class LootNumberDistribution {
-    private static final int MAX_VALUES = 256;
+    static final int MAX_VALUES = 256;
 
     private LootNumberDistribution() {}
 
     static Map<Integer, Double> integers(NumberProvider provider) {
+        return integers(provider, null);
+    }
+
+    static Map<Integer, Double> integers(NumberProvider provider, @Nullable Integer enchantmentLevel) {
         if (provider instanceof ConstantValue(var value)) return Map.of(Mth.floor(value), 1.0);
-        if (provider instanceof UniformGenerator(ConstantValue(var min), ConstantValue(var max))) {
-            int first = Mth.floor(min);
-            int last = Math.max(first, Mth.floor(max));
+        if (provider instanceof EnchantmentLevelProvider(var amount) && enchantmentLevel != null) {
+            return Map.of(Mth.floor(amount.calculate(enchantmentLevel)), 1.0);
+        }
+        if (provider instanceof UniformGenerator(var min, var max)) {
+            int first = constantInteger(min, enchantmentLevel);
+            int last = Math.max(first, constantInteger(max, enchantmentLevel));
             long size = (long) last - first + 1;
             if (size > MAX_VALUES) throw unsupported(provider);
             Map<Integer, Double> result = new LinkedHashMap<>();
             for (int i = 0; i < size; i++) result.put(first + i, 1.0 / size);
             return result;
         }
-        if (provider instanceof BinomialDistributionGenerator(ConstantValue(var n), ConstantValue(var p))) {
-            return binomial(Math.max(0, Mth.floor(n)), LootProbabilityMath.floatChance(p), provider);
+        if (provider instanceof BinomialDistributionGenerator(var trials, ConstantValue(var chance))) {
+            int count = Math.max(0, constantInteger(trials, enchantmentLevel));
+            return binomial(count, LootProbabilityMath.floatChance(chance), provider.getClass().getName());
         }
         throw unsupported(provider);
+    }
+
+    static int constantInteger(NumberProvider provider, @Nullable Integer enchantmentLevel) {
+        var values = integers(provider, enchantmentLevel);
+        if (values.size() != 1) throw unsupported(provider);
+        return values.keySet().iterator().next();
     }
 
     static LootProgram.Gate uniformChance(UniformChance fact) {
@@ -67,10 +83,11 @@ final class LootNumberDistribution {
         return result;
     }
 
-    static Map<Integer, Double> rolls(NumberProvider base, NumberProvider bonus, float luck) {
+    static Map<Integer, Double> rolls(NumberProvider base, NumberProvider bonus, float luck,
+                                      @Nullable Integer enchantmentLevel) {
         Map<Integer, Double> extra = bonusRolls(bonus, luck);
         Map<Integer, Double> result = new LinkedHashMap<>();
-        for (var count : integers(base).entrySet()) {
+        for (var count : integers(base, enchantmentLevel).entrySet()) {
             for (var adjustment : extra.entrySet()) {
                 int rolls = LootLuck.rolls(count.getKey(), adjustment.getKey());
                 result.merge(rolls, count.getValue() * adjustment.getValue(), Double::sum);
@@ -80,19 +97,26 @@ final class LootNumberDistribution {
         return Map.copyOf(result);
     }
 
-    private static Map<Integer, Double> binomial(int trials, double chance, NumberProvider provider) {
-        if (trials >= MAX_VALUES) throw unsupported(provider);
+    static Map<Integer, Double> binomial(int trials, double chance, String source) {
+        if (trials == 0 || chance == 0) return Map.of(0, 1.0);
+        if (chance == 1) return Map.of(trials, 1.0);
+        if (trials >= MAX_VALUES) throw new LootProgramCompiler.UnsupportedRule(source);
         double[] mass = new double[trials + 1];
-        mass[0] = 1;
-        for (int i = 1; i <= trials; i++) {
-            for (int hits = i; hits > 0; hits--) {
-                mass[hits] = mass[hits] * (1 - chance) + mass[hits - 1] * chance;
-            }
-            mass[0] *= 1 - chance;
+        // 从众数向两端递推，避免从极小的尾部概率开始时下溢。
+        int mode = (int) Math.floor((trials + 1) * chance);
+        mass[mode] = 1;
+        double total = 1;
+        for (int hits = mode - 1; hits >= 0; hits--) {
+            mass[hits] = mass[hits + 1] * ((hits + 1) * (1 - chance)) / ((trials - hits) * chance);
+            total += mass[hits];
+        }
+        for (int hits = mode + 1; hits <= trials; hits++) {
+            mass[hits] = mass[hits - 1] * ((trials - hits + 1) * chance) / (hits * (1 - chance));
+            total += mass[hits];
         }
         Map<Integer, Double> result = new LinkedHashMap<>();
         for (int hits = 0; hits <= trials; hits++) {
-            if (mass[hits] > 0) result.put(hits, mass[hits]);
+            if (mass[hits] > 0) result.put(hits, mass[hits] / total);
         }
         return result;
     }

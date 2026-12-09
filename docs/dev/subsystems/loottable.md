@@ -138,7 +138,7 @@ classDiagram
 
 ### 4.2 结果证据与输入状态
 
-`Probability.Evidence` 表示精确值、保守区间、已知规则基准、抽样命中与完成次数，以及带原因的未知结果。L1/L2 分片缓存与单表测量增量回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
+`Probability.Evidence` 表示精确值、保守区间、已知规则基准、条件估算、回放抽样的命中与完成次数，以及带原因的未知结果。L1/L2 分片缓存与单表测量增量回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
 
 目录按调用提供默认场景和已签发选项。场景栏摘要使用当前选择，网格卡片与 Tooltip 读取同一输入的证据。测量包含隔离条目时，`ScenarioMeasurementDelta.excludedEntries` 驱动表级提示，受影响的目标保留未知证据。[场景签发](../internals/loottable-mechanics.md#32-条件组合模型与按需规划-simulationscenarioplanner) · [呈现规则](../internals/loottable-functions-and-display.md)
 

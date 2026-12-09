@@ -6,6 +6,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
@@ -46,6 +47,7 @@ import java.util.Set;
 
 /** 将单张表编译为带权重、条件及函数链的物品路径与具名引用。 */
 public final class LootTableCompiler {
+    private static final ResourceLocation PREDICATE_REFERENCE = ResourceLocation.withDefaultNamespace("reference");
 
     private static final String CONDITION_KEY = "screen.unsuspiciousblock.archaeology_journal.condition.";
     private static final LootConditionInfo ALWAYS = conjunction(List.of());
@@ -104,7 +106,7 @@ public final class LootTableCompiler {
     private CompiledLootTable compileTable(ResourceLocation tableId) {
         JsonElement element = this.sources.effectiveJson(tableId);
         MetadataScan metadata = new MetadataScan();
-        collectMetadata(element, metadata);
+        collectMetadata(element, metadata, sources.predicateReferences());
         CompileState state = new CompileState(tableId);
         state.referencedEnchantments.addAll(metadata.enchantments);
         walkTable(this.sources.shape(tableId), state, "");
@@ -147,15 +149,22 @@ public final class LootTableCompiler {
         private boolean hasMatchTool;
     }
 
-    private static void collectMetadata(JsonElement element, MetadataScan metadata) {
+    private void collectMetadata(JsonElement element, MetadataScan metadata, LootPredicateReferences predicates) {
         if (element == null || element.isJsonNull()) return;
         if (element.isJsonArray()) {
-            element.getAsJsonArray().forEach(child -> collectMetadata(child, metadata));
+            element.getAsJsonArray().forEach(child -> collectMetadata(child, metadata, predicates));
             return;
         }
         if (!element.isJsonObject()) return;
         JsonObject object = element.getAsJsonObject();
         ResourceLocation condition = typeId(object.get("condition"));
+        if (PREDICATE_REFERENCE.equals(condition)) {
+            var id = typeId(object.get("name"));
+            if (id != null) {
+                predicates.visit(id, target -> LootItemCondition.DIRECT_CODEC.encodeStart(lootOps, target).result()
+                        .ifPresent(encoded -> collectMetadata(encoded, metadata, predicates)));
+            }
+        }
         if (condition != null && LootConditionHandlers.descriptor(condition) == null) {
             metadata.unknownConditions.add(condition);
         }
@@ -168,7 +177,7 @@ public final class LootTableCompiler {
                 collectPredicateItems(predicate, predicate.toString(), metadata.tools);
             }
         }
-        object.entrySet().forEach(entry -> collectMetadata(entry.getValue(), metadata));
+        object.entrySet().forEach(entry -> collectMetadata(entry.getValue(), metadata, predicates));
     }
 
     private static ResourceLocation typeId(JsonElement value) {

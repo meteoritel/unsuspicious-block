@@ -1,8 +1,10 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
@@ -124,6 +126,14 @@ public sealed interface ConditionSemantics {
         }
     }
 
+    /** 平台工具能力使用同一个注册名绑定实际工具栈。 */
+    record ToolAbility(String name) implements ConditionSemantics {
+        /** 读取工具栈当前组件下的能力。 */
+        public boolean matches(ItemStack stack) {
+            return Services.PLATFORM.canPerformLootAbility(stack, name);
+        }
+    }
+
     /** 工具谓词保存已知约束，以及仍需原版物品谓词才能解释的原因。 */
     record ToolPredicate(Set<ResourceLocation> items, boolean anyItem, int minCount, int maxCount,
                          List<EnchantmentPredicate> components, Set<String> unboundConstraints)
@@ -189,7 +199,8 @@ public sealed interface ConditionSemantics {
 
     /** 当前输入与宿主事实下，指定极性是否存在触发机会。 */
     static ConditionTree.Truth evaluate(ConditionSemantics semantics, ScenarioParams params, boolean negated,
-                                        boolean hasTool, boolean mayHaveExplosionRadius, boolean mayHaveAttacker) {
+                                        boolean hasTool, boolean mayHaveExplosionRadius, boolean mayHaveAttacker,
+                                        @Nullable HolderLookup.Provider registries) {
         return switch (semantics) {
             case Chance(float probability) -> chance(probability, negated);
             case UniformChance uniform -> chance(negated ? uniform.min() : uniform.lastThreshold(), negated);
@@ -201,6 +212,11 @@ public sealed interface ConditionSemantics {
                 int level = hasTool ? params.effectiveToolEnchantments().getOrDefault(fact.enchantment(), 0) : 0;
                 Float threshold = fact.threshold(level);
                 yield threshold == null ? ConditionTree.Truth.UNKNOWN : chance(threshold, negated);
+            }
+            case ToolAbility ability -> {
+                if (!hasTool) yield ConditionTree.Truth.of(negated);
+                if (registries == null && !params.toolEnchantments().isEmpty()) yield ConditionTree.Truth.UNKNOWN;
+                yield ConditionTree.Truth.of(ability.matches(params.createToolStack(registries)) != negated);
             }
             case ToolPredicate predicate -> {
                 if (!hasTool) yield ConditionTree.Truth.of(negated);
@@ -215,7 +231,7 @@ public sealed interface ConditionSemantics {
 
     /** 评估没有表宿主信息的独立工具场景。 */
     static ConditionTree.Truth evaluate(ConditionSemantics semantics, ScenarioParams params, boolean negated) {
-        return evaluate(semantics, params, negated, true, true, true);
+        return evaluate(semantics, params, negated, true, true, true, null);
     }
 
     private static ConditionTree.Truth chance(float probability, boolean negated) {

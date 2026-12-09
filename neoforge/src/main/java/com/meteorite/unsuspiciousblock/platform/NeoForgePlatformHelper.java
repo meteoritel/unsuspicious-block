@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.platform;
 
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
@@ -17,6 +18,7 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.common.ItemAbilities;
+import net.neoforged.neoforge.common.ItemAbility;
 import net.neoforged.neoforge.common.loot.LootTableIdCondition;
 import org.jetbrains.annotations.Nullable;
 
@@ -59,9 +61,20 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
 
     /** 与全局修改器共用本代声明和 SPI，目录中的普通战利品条件也可登记动态依赖。 */
     @Override
+    public boolean canPerformLootAbility(ItemStack stack, String ability) {
+        return stack.canPerformAction(ItemAbility.get(ability));
+    }
+
+    @Override
     public @Nullable LootConditionSemanticResult resolveLootCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         var semantics = NeoForgeLootProbabilityRules.conditions();
         return semantics == null ? null : semantics.resolveCondition(condition, ops);
+    }
+
+    @Override
+    public @Nullable ConditionSampling lootConditionSampling(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+        var semantics = NeoForgeLootProbabilityRules.conditions();
+        return semantics == null ? null : semantics.sampling(condition, ops);
     }
 
     /** 公共声明通过平台读取生效的标准配置。 */

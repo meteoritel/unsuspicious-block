@@ -32,6 +32,7 @@ public final class LootMeasurementCodec {
     private static final int SAMPLED = 3;
     private static final int UNKNOWN = 4;
     private static final int EXCLUDED = 5;
+    private static final int ESTIMATED = 6;
 
     private LootMeasurementCodec() {}
 
@@ -137,6 +138,7 @@ public final class LootMeasurementCodec {
                 writeList(out, excluded, FriendlyByteBuf::writeResourceLocation);
                 out.writeNullable(range, LootMeasurementCodec::writeInterval);
             }
+            case Probability.Estimated(var lower, var upper) -> out.writeByte(ESTIMATED).writeDouble(lower).writeDouble(upper);
             case Probability.Sampled(var hits, var draws) -> {
                 out.writeByte(SAMPLED);
                 out.writeVarInt(hits);
@@ -158,6 +160,7 @@ public final class LootMeasurementCodec {
             case BASELINE -> new Probability.Baseline(in.readDouble(), in.readDouble(), in.readEnum(UnknownReason.class),
                     in.readNullable(buf -> buf.readEnum(UnknownReason.class)),
                     readList(in, FriendlyByteBuf::readResourceLocation), in.readNullable(LootMeasurementCodec::readInterval));
+            case ESTIMATED -> new Probability.Estimated(in.readDouble(), in.readDouble());
             case SAMPLED -> new Probability.Sampled(in.readVarInt(), in.readVarInt());
             case UNKNOWN -> new Probability.Unknown(in.readEnum(UnknownReason.class));
             case EXCLUDED -> new Probability.Excluded();

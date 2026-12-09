@@ -10,6 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
+import net.minecraft.core.HolderLookup;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
@@ -45,23 +46,23 @@ public final class ScenarioConditionEvaluator {
 
     /** 优先使用签发的世界读取约束，再解释其余场景前提与工具参数。 */
     public static ConditionTree.Truth evaluate(LootConditionInfo condition, SimulationInput input,
-                                               Selection world) {
+                                               Selection world, @Nullable HolderLookup.Provider registries) {
         Set<String> enabled = Set.copyOf(input.enabledConditions());
         return ConditionTree.fold(condition, false, (leaf, negated) -> {
             if (leaf.semantics() instanceof ConditionSemantics.Controlled) {
                 return scenarioTruth(leaf, enabled, negated, world);
             }
             return ConditionSemantics.evaluate(leaf.semantics(), input.params(), negated,
-                    world.hasTool(), world.mayHaveExplosionRadius(), world.mayHaveAttacker());
+                    world.hasTool(), world.mayHaveExplosionRadius(), world.mayHaveAttacker(), registries);
         });
     }
 
     /** 按合取解释一条路径的条件列表。 */
     public static ConditionTree.Truth evaluate(List<LootConditionInfo> conditions, SimulationInput input,
-                                               Selection world) {
+                                               Selection world, @Nullable HolderLookup.Provider registries) {
         ConditionTree.Truth result = ConditionTree.Truth.TRUE;
         for (LootConditionInfo condition : conditions) {
-            ConditionTree.Truth next = evaluate(condition, input, world);
+            ConditionTree.Truth next = evaluate(condition, input, world, registries);
             if (next == ConditionTree.Truth.FALSE) return next;
             if (next == ConditionTree.Truth.UNKNOWN) result = next;
         }
@@ -100,11 +101,12 @@ public final class ScenarioConditionEvaluator {
     /**
      * 综合评估分支在当前已勾选条件、工具、附魔与幸运参数下的实时状态。
      */
-    public static BranchStatus evaluateBranch(ScenarioBranch branch, SimulationInput input, Selection world) {
+    public static BranchStatus evaluateBranch(ScenarioBranch branch, SimulationInput input, Selection world,
+                                             @Nullable HolderLookup.Provider registries) {
         List<LootConditionInfo> conditions = new ArrayList<>(branch.conditions());
         conditions.addAll(branch.requirements());
         ConditionTree.Truth truth = isLuckSatisfied(branch.luck(), input.params().luck())
-                ? evaluate(conditions, input, world) : ConditionTree.Truth.FALSE;
+                ? evaluate(conditions, input, world, registries) : ConditionTree.Truth.FALSE;
         boolean random = hasRandomCondition(conditions);
         return new BranchStatus(truth, random, truth == ConditionTree.Truth.UNKNOWN);
     }

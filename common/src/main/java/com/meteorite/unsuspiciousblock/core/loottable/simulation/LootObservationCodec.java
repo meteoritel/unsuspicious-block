@@ -91,8 +91,9 @@ public final class LootObservationCodec {
             Codec.DOUBLE.fieldOf("lower").forGetter(Bounds::lower),
             Codec.DOUBLE.fieldOf("upper").forGetter(Bounds::upper),
             REASON.optionalFieldOf("reason").forGetter(bounds -> Optional.ofNullable(bounds.reason())),
-            PROOF.optionalFieldOf("proof", Bounds.IntervalProof.NONE).forGetter(Bounds::proof)
-    ).apply(instance, (lower, upper, reason, proof) -> new Bounds(lower, upper, reason.orElse(null), proof)))
+            PROOF.optionalFieldOf("proof", Bounds.IntervalProof.NONE).forGetter(Bounds::proof),
+            Codec.BOOL.optionalFieldOf("estimated", false).forGetter(Bounds::estimated)
+    ).apply(instance, (lower, upper, reason, proof, estimated) -> new Bounds(lower, upper, reason.orElse(null), proof, estimated)))
             // 加权求和会越过概率端点数个 ULP，保留原始精度以复用后续递推。
             .validate(bounds -> Double.isFinite(bounds.lower()) && Double.isFinite(bounds.upper())
                     && bounds.lower() >= -LootProbabilityMath.EPSILON

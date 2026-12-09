@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresenta
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
@@ -308,6 +309,7 @@ public final class AcquisitionPathSimplifier {
         Map<String, DisplayCondition> dedup = new LinkedHashMap<>();
         for (ConditionPresentation node : flattened) {
             DisplayCondition built = toDisplayCondition(node);
+            if (built == null) continue;
             dedup.putIfAbsent(built.key(), built);
         }
         return List.copyOf(dedup.values());
@@ -362,6 +364,7 @@ public final class AcquisitionPathSimplifier {
                 case ConditionSemantics.AttackerChance ignored -> ConditionKind.ENCHANT;
                 case ConditionSemantics.EnchantedChance ignored -> ConditionKind.ENCHANT;
                 case ConditionSemantics.ToolPredicate ignored -> ConditionKind.TOOL;
+                case ConditionSemantics.ToolAbility ignored -> ConditionKind.TOOL;
                 case ConditionSemantics.Unknown ignored -> ConditionKind.SPECIAL;
                 case ConditionSemantics.Controlled controlled ->
                         controlled.mode() == ConditionSemantics.Controlled.Control.PLAYER_CONTEXT
@@ -395,6 +398,7 @@ public final class AcquisitionPathSimplifier {
                     case ConditionSemantics.EnchantedChance ignored -> TooltipBuilder.CONDITION_PROBABILISTIC;
                     case ConditionSemantics.Controlled ignored -> TooltipBuilder.CONDITION_RUNTIME;
                     case ConditionSemantics.ToolPredicate ignored -> TooltipBuilder.CONDITION_RUNTIME;
+                    case ConditionSemantics.ToolAbility ignored -> TooltipBuilder.CONDITION_RUNTIME;
                     case ConditionSemantics.Unknown ignored -> TooltipBuilder.CONDITION_UNREADABLE;
                 };
             }
@@ -409,13 +413,14 @@ public final class AcquisitionPathSimplifier {
 
     private static WorkingPath buildWorkingPath(LootAcquisitionPath path, boolean skipPromotedSetCount) {
         List<ConditionPresentation> combined = new ArrayList<>();
-        combined.addAll(ProbabilityFormat.flattenGenericWrappers(path.inheritedConditions()));
-        combined.addAll(ProbabilityFormat.flattenGenericWrappers(path.entryConditions()));
+        combined.addAll(ProbabilityFormat.flattenGenericWrappers(readableConditions(path.inheritedConditions())));
+        combined.addAll(ProbabilityFormat.flattenGenericWrappers(readableConditions(path.entryConditions())));
 
         Map<String, DisplayCondition> dedup = new LinkedHashMap<>();
         Set<ResourceLocation> advancedIds = new LinkedHashSet<>();
         for (ConditionPresentation raw : combined) {
             DisplayCondition built = toDisplayCondition(raw);
+            if (built == null) continue;
             dedup.putIfAbsent(built.key(), built);
             collectAdvancedIds(built, advancedIds);
         }
@@ -428,15 +433,19 @@ public final class AcquisitionPathSimplifier {
                 fnSig, Set.copyOf(advancedIds), List.of(path));
     }
 
-    private static DisplayCondition toDisplayCondition(ConditionPresentation info) {
+    private static @Nullable DisplayCondition toDisplayCondition(ConditionPresentation info) {
+        if (!readableCondition(info)) return null;
         ConditionKind kind = classifyCondition(info);
         ChatFormatting color = conditionColor(info);
         boolean italic = info.metadata().containsKey(LootConditionHandlers.FIDELITY_METADATA_KEY);
         List<DisplayCondition> children = new ArrayList<>();
         for (ConditionPresentation child : ProbabilityFormat.flattenGenericWrappers(info.displayChildren())) {
-            children.add(toDisplayCondition(child));
+            var visible = toDisplayCondition(child);
+            if (visible != null) children.add(visible);
         }
 
+        if (children.isEmpty() && info instanceof LootConditionInfo condition
+                && condition.kind() != ConditionTree.Kind.LEAF && !info.displayChildren().isEmpty()) return null;
         Component fullText = formatConciseText(info);
         List<Component> listItems = extractMergeableItems(info, kind);
         ResourceLocation advancedId = shouldShowAdvancedConditionId(info) ? info.conditionType() : null;
@@ -815,6 +824,25 @@ public final class AcquisitionPathSimplifier {
         Set<String> set = new LinkedHashSet<>();
         for (Component c : components) set.add(c.getString());
         return set;
+    }
+
+    /** 只展示完整可读的节点，避免将部分 OR 或 NOT 显示为可成立的子表达式。 */
+    public static boolean readableCondition(ConditionPresentation condition) {
+        if (isFidelityUnreadable(condition)) return false;
+        return condition.displayChildren().stream().allMatch(AcquisitionPathSimplifier::readableCondition);
+    }
+
+    /** 有不可读子项的 AND 可以独立展示其余已知必要条件。 */
+    public static List<LootConditionInfo> readableConditions(List<LootConditionInfo> conditions) {
+        var visible = new ArrayList<LootConditionInfo>();
+        for (var condition : conditions) {
+            if (readableCondition(condition)) {
+                visible.add(condition);
+            } else if (condition.kind() == ConditionTree.Kind.ALL) {
+                visible.addAll(readableConditions(condition.logicChildren()));
+            }
+        }
+        return List.copyOf(visible);
     }
 
     private static boolean isFidelityUnreadable(ConditionPresentation info) {

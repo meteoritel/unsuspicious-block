@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
 
 /** 以规范内容摘要跨连接复用静态目录，磁盘操作与解码统一交给单个后台线程。 */
 public final class CatalogContentCache {
-    private static final int FORMAT_VERSION = 1;
+    private static final int FORMAT_VERSION = 2;
     private static final int MAGIC = 0x55424343; // UBCC
     private static final int HEADER_BYTES = 3 * Integer.BYTES + Byte.BYTES;
     private static final int CAPACITY = 64 * 1024 * 1024;

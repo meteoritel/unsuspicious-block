@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -65,6 +64,9 @@ public final class JournalProbability {
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
             case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
             case Probability.Baseline baseline -> text("probability_baseline_card", baselineNumeric(baseline));
+            case Probability.Estimated(var lower, var upper) -> upper == 0 ? text("probability_miss")
+                    : text("probability_approximate", lower == upper ? percent(upper, RoundingMode.HALF_UP)
+                    : range(lower, upper));
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
@@ -93,6 +95,8 @@ public final class JournalProbability {
             case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
             case Probability.Baseline baseline -> baseline.referenceReason() == null
                     ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_RUNTIME;
+            case Probability.Estimated estimated -> estimated.upper() == 0
+                    ? JournalTextColors.PROB_UNKNOWN : JournalTextColors.PROB_PROBABILISTIC;
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? JournalTextColors.PROB_UNKNOWN
                     : JournalTextColors.PROB_PROBABILISTIC;
@@ -100,21 +104,6 @@ public final class JournalProbability {
             case Probability.Excluded ignored -> JournalTextColors.PROB_UNKNOWN;
             case Probability.NeedsCondition ignored -> JournalTextColors.PROB_UNKNOWN;
         };
-    }
-
-    /** 当前输入已经计算完成，但有未知条目未参与其余掉落的概率计算。 */
-    public static boolean hasExcludedEntries(@Nullable ScenarioMeasurementDelta result) {
-        return result != null && result.excludedEntries();
-    }
-
-    /** 紧凑的表级状态标签。 */
-    public static Component excludedEntriesLabel() {
-        return text("simulation.results.excluded_entries");
-    }
-
-    /** 表级状态只补充一行排除说明。 */
-    public static Component excludedEntriesHint() {
-        return text("simulation.results.excluded_entries_hint").copy().withStyle(TooltipBuilder.LABEL);
     }
 
     /** 暗底 Tooltip 中按概率类型着色的数值文本（以颜色与样式区分精确、估算、区间、参考基线与状态）。 */
@@ -125,6 +114,8 @@ public final class JournalProbability {
             case Probability.Baseline baseline -> text("probability_baseline_value", baselineNumeric(baseline)).copy()
                     .withStyle(TooltipBuilder.ACCENT)
                     .withStyle(style -> style.withItalic(baseline.referenceReason() != null));
+            case Probability.Estimated estimated -> card(estimated).copy().withStyle(
+                    estimated.upper() == 0 ? TooltipBuilder.LABEL : TooltipBuilder.ACCENT);
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
                     : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
@@ -172,6 +163,7 @@ public final class JournalProbability {
             case Probability.Interval ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Baseline ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Sampled ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
+            case Probability.Estimated ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Unknown ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
             case Probability.Excluded ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
             case Probability.NeedsCondition ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
@@ -185,8 +177,10 @@ public final class JournalProbability {
             case Probability.Exact ignored -> {
             }
             case Probability.Interval interval -> {
-                out.add(new Detail(intervalDescription(interval.reason()), TooltipBuilder.CONDITION_PROBABILISTIC));
-                if (advanced) out.add(new Detail(advancedReason(interval.reason()), TooltipBuilder.HINT));
+                if (readableReason(interval.reason())) {
+                    out.add(new Detail(intervalDescription(interval.reason()), TooltipBuilder.CONDITION_PROBABILISTIC));
+                    if (advanced) out.add(new Detail(advancedReason(interval.reason()), TooltipBuilder.HINT));
+                }
             }
             case Probability.Baseline baseline -> {
                 var actualRange = baseline.actualRange();
@@ -194,7 +188,7 @@ public final class JournalProbability {
                     out.add(new Detail(text("probability_actual_range", range(actualRange.lower(), actualRange.upper())),
                             TooltipBuilder.CONDITION_PROBABILISTIC));
                 }
-                if (baseline.referenceReason() != null) {
+                if (baseline.referenceReason() != null && readableReason(baseline.referenceReason())) {
                     out.add(new Detail(intervalDescription(baseline.referenceReason()),
                             TooltipBuilder.CONDITION_PROBABILISTIC));
                 }
@@ -212,9 +206,9 @@ public final class JournalProbability {
                 out.add(new Detail(text("probability_samples_detail", sampled.hits(), sampled.draws()),
                         TooltipBuilder.HINT));
             }
-            case Probability.Unknown unknown -> {
-                out.add(new Detail(playerReason(unknown.reason()), TooltipBuilder.HINT));
-                if (advanced) out.add(new Detail(advancedReason(unknown.reason()), TooltipBuilder.HINT));
+            case Probability.Estimated ignored -> {
+            }
+            case Probability.Unknown ignored -> {
             }
             case Probability.Excluded ignored ->
                     out.add(new Detail(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT));
@@ -242,29 +236,17 @@ public final class JournalProbability {
             }
             spec.line(Component.translatable(KEY + "probability_identity", tooltipValue(identityProbability)).withStyle(TooltipBuilder.LABEL));
             appendDetails(spec, identityProbability, emitted);
-            appendCauses(spec, causes("identity:" + signature.itemId()));
+            appendCauses(spec, identityProbability, "identity:" + signature.itemId());
         }
         if (signatureProbability != null) {
             if (identityProbability == null) appendValue(spec, outputScope(), signatureProbability);
             else spec.line(Component.translatable(KEY + "probability_signature", tooltipValue(signatureProbability)).withStyle(TooltipBuilder.LABEL));
             appendDetails(spec, signatureProbability, emitted);
-            appendCauses(spec, causes(signature.toStoredKey()));
+            appendCauses(spec, signatureProbability, signature.toStoredKey());
         }
     }
 
-    /** 未知卡片只显示一条原因，细节绑定到当前物品签名。 */
-    public static void appendUnknownItem(UiRichTooltipSpec.Builder spec, LootResultSignature signature,
-                                         Probability.Unknown unknown) {
-        spec.line(playerReason(unknown.reason()).copy().withStyle(TooltipBuilder.LABEL));
-        if (Minecraft.getInstance().options.advancedItemTooltips) {
-            var details = causes(signature.toStoredKey());
-            if (details.isEmpty()) spec.line(advancedReason(unknown.reason()).copy().withStyle(TooltipBuilder.HINT));
-            else appendCauses(spec, details);
-        }
-    }
-
-    /** 用测量目标身份读取与结果一起发布的原因。 */
-    public static List<ObservationCause> causes(String target) {
+    private static List<ObservationCause> causes(String target) {
         var session = JournalClientConnection.scenario();
         var ref = session.visibleInvocation();
         var snapshot = ref == null ? null : session.snapshot(ref.address().tableId());
@@ -272,10 +254,12 @@ public final class JournalProbability {
                 ? List.of() : snapshot.measurement().causes().getOrDefault(target, List.of());
     }
 
-    /** 在高级提示中显示受影响的阶段、原因及运算位置。 */
-    public static void appendCauses(UiRichTooltipSpec.Builder spec, List<ObservationCause> causes) {
-        if (!Minecraft.getInstance().options.advancedItemTooltips) return;
-        for (ObservationCause cause : causes) {
+    /** 在高级提示中显示有可读依据的概率运算位置。 */
+    public static void appendCauses(UiRichTooltipSpec.Builder spec, Probability probability, String target) {
+        if (!Minecraft.getInstance().options.advancedItemTooltips
+                || probability instanceof Probability.Unknown || probability instanceof Probability.Estimated) return;
+        for (ObservationCause cause : causes(target)) {
+            if (!readableReason(cause.reason())) continue;
             var stage = text("probability_stage." + cause.stage().toLowerCase(Locale.ROOT));
             var operation = Component.literal(cause.operation());
             for (var site : cause.path()) {
@@ -283,6 +267,13 @@ public final class JournalProbability {
             }
             spec.line(text("probability_operation", stage, advancedReason(cause.reason()), operation).copy().withStyle(TooltipBuilder.HINT));
         }
+    }
+
+    private static boolean readableReason(UnknownReason reason) {
+        return switch (reason) {
+            case UNPARSED, UNSUPPORTED_EXECUTION, UNMODELED_MODIFIER -> false;
+            default -> true;
+        };
     }
 
     /** 当前页面的物品和来源概率口径。 */
@@ -326,7 +317,7 @@ public final class JournalProbability {
             case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";
             case UNCOVERED -> "unknown_reason.uncovered";
             case NO_REACHABLE_ENVIRONMENT -> "unknown_reason.no_reachable_environment";
-            case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED ->
+            case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED, UNMODELED_MODIFIER ->
                     "unknown_reason.unavailable";
         });
     }
@@ -338,7 +329,7 @@ public final class JournalProbability {
             case UNPARSED -> "unknown_reason.unparsed";
             case NOT_SIMULATED -> "unknown_reason.not_simulated";
             case SIMULATION_FAILED -> "unknown_reason.simulation_failed";
-            case UNSUPPORTED_EXECUTION -> "unknown_reason.unsupported_execution";
+            case UNSUPPORTED_EXECUTION, UNMODELED_MODIFIER -> "unknown_reason.unsupported_execution";
             case BUDGET_EXHAUSTED -> "unknown_reason.budget_exhausted";
             case WORLD_FACT -> "unknown_reason.world_fact";
             case ENVIRONMENT_RANGE -> "probability_environment_range";

@@ -841,7 +841,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         boolean anyUnknown = false;
         for (ConditionPresentation source : cond.sources()) {
             if (source instanceof LootConditionInfo info) {
-                ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(info, eval.input(), eval.world());
+                ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(info, eval.input(), eval.world(), JournalClientConnection.scenario().conditionRegistries());
                 if (truth == ConditionTree.Truth.TRUE) {
                     anyTrue = true;
                 } else if (truth == ConditionTree.Truth.UNKNOWN) {
@@ -876,12 +876,12 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
     private static ConditionTree.Truth evaluateRawPath(LootAcquisitionPath raw, SimulationInput input, Selection world) {
         boolean anyUnknown = false;
         for (LootConditionInfo cond : raw.inheritedConditions()) {
-            ConditionTree.Truth t = ScenarioConditionEvaluator.evaluate(cond, input, world);
+            ConditionTree.Truth t = ScenarioConditionEvaluator.evaluate(cond, input, world, JournalClientConnection.scenario().conditionRegistries());
             if (t == ConditionTree.Truth.FALSE) return ConditionTree.Truth.FALSE;
             if (t == ConditionTree.Truth.UNKNOWN) anyUnknown = true;
         }
         for (LootConditionInfo cond : raw.entryConditions()) {
-            ConditionTree.Truth t = ScenarioConditionEvaluator.evaluate(cond, input, world);
+            ConditionTree.Truth t = ScenarioConditionEvaluator.evaluate(cond, input, world, JournalClientConnection.scenario().conditionRegistries());
             if (t == ConditionTree.Truth.FALSE) return ConditionTree.Truth.FALSE;
             if (t == ConditionTree.Truth.UNKNOWN) anyUnknown = true;
         }

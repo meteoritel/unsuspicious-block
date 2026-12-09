@@ -13,8 +13,18 @@ public record LootConditionSemanticResult(@Nullable TriggerSpec trigger, TableSc
                                           @Nullable DynamicStateToken stateToken, boolean cacheable) {
     public LootConditionSemanticResult {
         Objects.requireNonNull(scope);
-        if (trigger == null && scope instanceof TableScope.Unrestricted) {
-            throw new IllegalArgumentException("A condition result requires a trigger or table restriction");
+        if (trigger == null && scope instanceof TableScope.Unrestricted && toolAbility(description) == null) {
+            throw new IllegalArgumentException("A condition result requires a trigger, table restriction or tool ability");
         }
+    }
+
+    /** 读取同时用于条件展示与场景绑定的工具能力。 */
+    public @Nullable ConditionSemantics.ToolAbility toolAbility() {
+        return toolAbility(description);
+    }
+
+    private static @Nullable ConditionSemantics.ToolAbility toolAbility(@Nullable LootConditionInfo description) {
+        return description != null && description.semantics() instanceof ConditionSemantics.ToolAbility ability
+                ? ability : null;
     }
 }

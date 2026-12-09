@@ -11,6 +11,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManag
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.CompiledLootTable;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
@@ -449,6 +451,8 @@ public final class ArchaeologyJournalServerCatalog {
         return catalogGeneration;
     }
 
+    private static final int MAX_TOOL_ABILITY_OPTIONS = 32;
+
     static SimulationConstraintCatalog buildConstraintCatalog(ResourceAnalysis resources, LootTableAnalysisSession session,
                                                               TableDefinition table, List<ChildEntrance> entrances, Set<ResourceLocation> retainedChildren,
                                                               ServerLevel level, ResourceLocation defaultToolId,
@@ -493,17 +497,26 @@ public final class ArchaeologyJournalServerCatalog {
             }
         }
         Set<ResourceLocation> semanticEnchantments = new LinkedHashSet<>();
+        Set<ConditionSemantics.ToolAbility> toolAbilities = new LinkedHashSet<>();
+        if (full) toolAbilities.addAll(resources.rules().toolAbilities(tableId, host));
         Stream.concat(table.items().stream().flatMap(item -> item.acquisitionPaths().stream())
-                                .flatMap(path -> path.allConditions().stream()),
+                                .flatMap(path -> Stream.concat(path.allConditions().stream(),
+                                        path.functions().stream().flatMap(ArchaeologyJournalServerCatalog::functionConditions))),
                         table.childTableProbabilities().stream().flatMap(child -> child.conditions().stream()))
                 .forEach(condition -> ConditionTree.walkLogic(condition, leaf -> {
                     if (leaf.semantics() instanceof ConditionSemantics.EnchantedChance chance)
                         semanticEnchantments.add(chance.enchantment());
+                    if (leaf.semantics() instanceof ConditionSemantics.ToolAbility ability)
+                        toolAbilities.add(ability);
                     if (leaf.semantics() instanceof ConditionSemantics.ToolPredicate tool)
                         tool.enchantments().forEach(requirement -> semanticEnchantments.addAll(requirement.ids()));
                 }));
         semanticEnchantments.forEach(id -> enchantments.get(ResourceKey.create(Registries.ENCHANTMENT, id))
                 .ifPresent(holder -> enchantmentLevels.putIfAbsent(id, holder.value().definition().maxLevel())));
+        if (!toolAbilities.isEmpty() && host.toolFact() == LootHost.Fact.PRESENT) {
+            toolSelectionAllowed = true;
+            addToolAbilityOptions(level, toolAbilities, tools, baseProfile.tool());
+        }
         if (host.toolFact() == LootHost.Fact.ABSENT) {
             tools.clear();
             toolSelectionAllowed = false;
@@ -512,6 +525,40 @@ public final class ArchaeologyJournalServerCatalog {
         return SimulationConstraintCatalog.build(host, plan, baseProfile, tools, toolSelectionAllowed,
                 enchantmentLevels, prior, resources.sources(), entrances, collectChildEntryLuckGates(entrances),
                 Set.copyOf(entrances.stream().filter(ChildEntrance::luckAffected).map(ChildEntrance::id).toList()));
+    }
+
+    private static Stream<LootConditionInfo> functionConditions(LootFunctionInfo function) {
+        return Stream.concat(function.conditions().stream(),
+                function.children().stream().flatMap(ArchaeologyJournalServerCatalog::functionConditions));
+    }
+
+    private static void addToolAbilityOptions(ServerLevel level, Set<ConditionSemantics.ToolAbility> abilities,
+                                              Map<ResourceLocation, String> tools, ItemStack defaultTool) {
+        var seen = new LinkedHashSet<Set<ConditionSemantics.ToolAbility>>();
+        seen.add(toolAbilities(defaultTool, abilities));
+        for (ResourceLocation id : tools.keySet()) {
+            seen.add(toolAbilities(new ItemStack(BuiltInRegistries.ITEM.get(id)), abilities));
+        }
+        int added = 0;
+        var itemIds = BuiltInRegistries.ITEM.keySet().stream().sorted().toList();
+        for (var id : itemIds) {
+            var stack = new ItemStack(BuiltInRegistries.ITEM.get(id));
+            if (stack.isEmpty() || !stack.isItemEnabled(level.enabledFeatures())) continue;
+            var supported = toolAbilities(stack, abilities);
+            if (seen.add(supported)) {
+                tools.put(id, null);
+                if (++added == MAX_TOOL_ABILITY_OPTIONS) break;
+            }
+        }
+    }
+
+    private static Set<ConditionSemantics.ToolAbility> toolAbilities(ItemStack stack,
+                                                                      Set<ConditionSemantics.ToolAbility> abilities) {
+        var supported = new LinkedHashSet<ConditionSemantics.ToolAbility>();
+        for (var ability : abilities) {
+            if (ability.matches(stack)) supported.add(ability);
+        }
+        return Set.copyOf(supported);
     }
 
     /**

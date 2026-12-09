@@ -4,11 +4,16 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.ToolAbility;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.common.loot.CanItemPerformAbility;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
@@ -94,6 +99,22 @@ public final class NeoForgeLootConditionSemantics {
         return bound.result();
     }
 
+    /** 匹配当前代次唯一且版本相容的试验提供方。 */
+    public @Nullable ConditionSampling sampling(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        if (id == null) return null;
+        var entries = spi.conditions().getOrDefault(id, List.of());
+        if (entries.size() != 1) return null;
+        var entry = entries.getFirst();
+        try {
+            ModVersionRange.require(id.getNamespace(), entry.target().modVersionRange(), null);
+            return entry.provider().sampling(condition, new AnalysisContext(context.server(), ops));
+        } catch (RuntimeException | LinkageError | AssertionError failure) {
+            Constants.LOG.debug("{}Cannot bind loot condition trial for {}", Constants.LOG_TAG, id, failure);
+            return null;
+        }
+    }
+
     boolean publishedInputsChanged(boolean checkConfig) {
         return checkConfig && observedConfigs.values().stream().anyMatch(Resolved::changed)
                 || observedTokens.values().stream().anyMatch(Resolved::changed);
@@ -135,6 +156,15 @@ public final class NeoForgeLootConditionSemantics {
             return new Resolved(null, List.of("Condition type lookup failed: " + failure), null, null);
         }
         if (id == null) return new Resolved(null, List.of("Unregistered condition type"), null, null);
+        if (condition instanceof CanItemPerformAbility ability) {
+            var encoded = CanItemPerformAbility.CODEC.codec().encodeStart(ops, ability).getOrThrow();
+            String name = ops.getStringValue(ops.getMap(encoded).getOrThrow().get("ability")).getOrThrow();
+            var description = new LootConditionInfo(id,
+                    Component.translatable("condition.unsuspiciousblock.tool_ability", name), null)
+                    .withSemantics(new ToolAbility(name));
+            return new Resolved(new LootConditionSemanticResult(null, TableScope.Unrestricted.INSTANCE,
+                    description, null, false), List.of(), null, null);
+        }
         var entries = spi.conditions().getOrDefault(id, List.of());
         if (entries.size() > 1) diagnostics.add("Conflicting condition SPI providers for " + id);
         if (entries.size() == 1) {

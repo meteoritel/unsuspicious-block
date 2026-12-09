@@ -1,4 +1,5 @@
 {
+  "condition.unsuspiciousblock.tool_ability": "工具能力：%s",
   "screen.unsuspiciousblock.loot_table_management.full_table_id": "完整表 ID",
   "unsuspiciousblock.config.loot_tracking.load_without_draft": "舍弃草稿并载入服务端值",
   "screen.unsuspiciousblock.loot_table_management.names_recovered": "已恢复未保存的表名草稿。核对后可重新保存。",
@@ -1032,7 +1033,6 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.open_hint": "点击前往场景页",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_chance": "声明概率 %s · 数据包 %s · 文件 %s · 分支 %s · 规则 %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_weight": "%s · 条目权重 %s",
-  "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.analysis_detail": "规则 %s 的分析详情\n%s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.source_unknown": "外部规则",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.add": "%s：追加掉落",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.remove": "%s：移除掉落",

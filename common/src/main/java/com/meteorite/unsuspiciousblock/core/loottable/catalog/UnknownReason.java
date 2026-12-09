@@ -29,7 +29,9 @@ public enum UnknownReason {
     /** 同一场景的可达地点有不同的概率边界。 */
     ENVIRONMENT_RANGE,
     /** 已建模的装备路径仍取决于玩家状态或技能触发率。 */
-    PLAYER_STATE;
+    PLAYER_STATE,
+    /** 可达的未建模修改器可能改变当前目标。 */
+    UNMODELED_MODIFIER;
 
     private boolean isRandomCause() {
         return this == ENCHANTMENT_LEVELS || this == BOUNDED_TRIGGER;
@@ -39,6 +41,7 @@ public enum UnknownReason {
     public static @Nullable UnknownReason limitingCause(@Nullable UnknownReason first, @Nullable UnknownReason second) {
         if (first == null) return second;
         if (second == null) return first;
+        if (second == UNMODELED_MODIFIER) return second;
         return first.isRandomCause() ? second : first;
     }
 }

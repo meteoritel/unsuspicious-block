@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.platform.loot.spi;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
@@ -18,6 +19,12 @@ public interface LootConditionSemanticsProvider {
 
     /** 只读取公开数据。返回空值时由数据包和公共条件层继续处理。 */
     @Nullable LootConditionSemanticResult resolve(LootItemCondition condition, LootSemanticsRegistry.AnalysisContext context);
+
+    /** 静态解析缺失时，可为已确认独立、有界的条件绑定试验契约。 */
+    @SuppressWarnings("unused")
+    default @Nullable ConditionSampling sampling(LootItemCondition condition, LootSemanticsRegistry.AnalysisContext context) {
+        return null;
+    }
 
     /** 核对显式动态依赖。返回空值表示依赖已消失，新令牌使用相同的 namespace 和 key。 */
     default @Nullable DynamicStateToken currentState(DynamicStateToken captured) {

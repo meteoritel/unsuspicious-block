@@ -9,7 +9,7 @@ import java.util.Objects;
 /** 一次完整抽取至少产出一次的概率，以及目录中的条件提示。 */
 public sealed interface Probability {
     /** 可随已完成输入缓存的求值证据。 */
-    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Unknown {}
+    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Estimated, Unknown {}
 
     /** 当前输入下由生效规则确定的数值。 */
     record Exact(double fraction) implements Evidence {
@@ -61,6 +61,15 @@ public sealed interface Probability {
         }
     }
 
+    /** 将观测所得的条件触发率代入规则后得到的最终概率。 */
+    record Estimated(double lower, double upper) implements Evidence {
+        public Estimated {
+            requireFraction(lower);
+            requireFraction(upper);
+            if (lower > upper) throw new IllegalArgumentException("Invalid estimated probability range");
+        }
+    }
+
     /** 无可用数值，原因随结果传输。 */
     record Unknown(UnknownReason reason) implements Evidence {
         public Unknown {
@@ -98,6 +107,7 @@ public sealed interface Probability {
         return switch (this) {
             case Exact exact -> exact.fraction();
             case Sampled sampled -> sampled.fraction();
+            case Estimated estimated -> estimated.lower();
             case Interval interval -> interval.lower();
             case Unknown ignored -> -1;
             case Baseline ignored -> -1;
@@ -108,12 +118,17 @@ public sealed interface Probability {
 
     /** 给出数值证据的上界。 */
     default double upperBound() {
-        return this instanceof Interval interval ? interval.upper() : lowerBound();
+        return switch (this) {
+            case Interval interval -> interval.upper();
+            case Estimated estimated -> estimated.upper();
+            default -> lowerBound();
+        };
     }
 
     /** 当前结果是否来自抽样且未命中。 */
     default boolean isZeroHit() {
-        return this instanceof Sampled sampled && sampled.hits() == 0;
+        return this instanceof Sampled sampled && sampled.hits() == 0
+                || this instanceof Estimated estimated && estimated.upper() == 0;
     }
 
     private static void requireFraction(double value) {

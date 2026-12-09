@@ -1,12 +1,15 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch.InputTest;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.nbt.CompoundTag;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -80,48 +83,126 @@ final class LootListProjection {
         return this.observations;
     }
 
-    /** 排除不会改变目标或后续列表观测的不透明追加。 */
-    static Sampling sampling(LootProgram program) {
-        List<LootProgram.Modifier> retained = new ArrayList<>();
-        Set<Item> affectedItems = new LinkedHashSet<>();
-        Set<String> affectedGroups = new LinkedHashSet<>();
-        boolean openItems = false;
-        var observedItems = new LinkedHashSet<Item>();
-        boolean observesAny = false;
+    /** 最终列表只依赖能产生或删除目标及前置列表测试读取的物品。 */
+    static LootProgram replayOutput(LootProgram program, Query target) {
+        Item targetItem = target.targetItem();
+        var observed = new LinkedHashSet<Item>();
+        if (targetItem != null) observed.add(targetItem);
+        boolean observesAny = target.raw() || target.nonEmpty();
+        var replayItems = new LinkedHashSet<>(observed);
+        boolean replayReadsAny = observesAny;
+        var retained = new ArrayList<LootProgram.Modifier>();
         for (var modifier : program.modifiers().reversed()) {
-            if (requiresSampling(modifier) || observesAny || touches(modifier, observedItems)) {
-                retained.add(modifier);
-                if (overwrites(modifier)) {
-                    observedItems.clear();
-                    observesAny = false;
-                }
-                for (var path : modifier.paths()) {
-                    for (var test : path.tests()) {
-                        if (test.item() == null) observesAny = true;
-                        else observedItems.add(test.item());
-                    }
-                }
-                continue;
+            if (!observesAny && !touches(modifier, observed) && !touchesGroup(modifier, target.group())) continue;
+            retained.add(modifier);
+            replayItems.addAll(observed);
+            replayReadsAny |= observesAny;
+            if (target.group() != null && modifier.paths().stream().anyMatch(effect -> effect.removedItem() != null)) {
+                observesAny = true;
             }
-            for (var path : modifier.paths()) {
-                openItems |= path.opaqueMutation() == RuleEffect.OpaqueMutationKind.APPEND_ONLY
-                        || path.operation() == LootProgram.Operation.UNKNOWN_APPEND;
-                if (path.inlineSource() != null) affectedGroups.add(path.inlineSource());
-                affectedItems.addAll(path.possibleItems());
-                for (var draw : path.weightedDraws()) {
-                    for (var choice : draw.choices()) {
-                        choice.items().forEach(stack -> affectedItems.add(stack.getItem()));
-                    }
-                }
-                for (ItemStack item : path.items()) {
-                    if (!item.isEmpty()) affectedItems.add(item.getItem());
+            if (overwrites(modifier)) {
+                observed.clear();
+                observesAny = false;
+            }
+            for (var effect : modifier.paths()) {
+                for (var test : effect.tests()) {
+                    if (test.item() == null) observesAny = true;
+                    else observed.add(test.item());
                 }
             }
         }
-        if (retained.size() == program.modifiers().size())
-            return new Sampling(program, true, false, Set.of(), Set.of());
-        return new Sampling(new LootProgram(program.root(), List.copyOf(retained.reversed()), program.splitRoot()), false, openItems,
-                Set.copyOf(affectedItems), Set.copyOf(affectedGroups));
+        var root = observesAny ? program.root() : outputTable(program.root(), observed, false);
+        var modifiers = observesAny || replayReadsAny || target.group() != null ? List.copyOf(retained.reversed())
+                : retained.reversed().stream().map(modifier -> replayModifier(modifier, replayItems)).toList();
+        return new LootProgram(root, modifiers, program.splitRoot());
+    }
+
+    private static LootProgram.Modifier replayModifier(LootProgram.Modifier modifier, Set<Item> observed) {
+        var paths = new ArrayList<LootProgram.Effect>();
+        for (var effect : modifier.paths()) {
+            if (effect.operation() == LootProgram.Operation.REPLACE_IF_NONEMPTY || effect.draws().isEmpty()) {
+                paths.add(effect);
+                continue;
+            }
+            var calls = new ArrayList<LootProgram.Call>();
+            for (var call : effect.draws()) {
+                if (call.full()) {
+                    calls.add(call);
+                } else {
+                    var table = outputTable(call.table(), observed, false);
+                    if (!table.pools().isEmpty()) calls.add(new LootProgram.Call(call.site(), table, call.modifiers()));
+                }
+            }
+            paths.add(new LootProgram.Effect(effect.gate(), effect.operation(), effect.items(), List.copyOf(calls),
+                    effect.itemChance(), effect.tests(), effect.removedItem(), effect.inlineSource(), effect.possibleItems(),
+                    effect.weightedDraws(), effect.causes(), effect.opaqueEffect()));
+        }
+        return modifier.withPaths(List.copyOf(paths));
+    }
+
+    private static boolean touchesGroup(LootProgram.Modifier modifier, @Nullable String source) {
+        if (source == null) return false;
+        return modifier.paths().stream().anyMatch(effect -> source.equals(effect.inlineSource())
+                || effect.removedItem() != null || effect.operation() != LootProgram.Operation.APPEND
+                && effect.operation() != LootProgram.Operation.UNKNOWN_APPEND);
+    }
+
+    private static LootProgram.Table outputTable(LootProgram.Table table, Set<Item> observed,
+                                                 boolean changingIdentity) {
+        if (observed.isEmpty()) return LootProgram.Table.EMPTY;
+        var pools = new ArrayList<LootProgram.Pool>();
+        boolean tableChangesIdentity = changingIdentity || changesIdentity(table.functions());
+        for (var pool : table.pools()) {
+            boolean poolChangesIdentity = tableChangesIdentity || changesIdentity(pool.functions());
+            if (pool.opaque() || pool.entries().stream()
+                    .anyMatch(entry -> produces(entry, observed, poolChangesIdentity))) {
+                var entries = pool.entries().stream()
+                        .map(entry -> replayEntry(entry, observed, poolChangesIdentity)).toList();
+                pools.add(new LootProgram.Pool(pool.gate(), pool.rolls(), entries, pool.functions(), pool.opaque()));
+            }
+        }
+        return new LootProgram.Table(List.copyOf(pools), table.functions(), table.address());
+    }
+
+    private static LootProgram.Entry replayEntry(LootProgram.Entry entry, Set<Item> observed, boolean changesIdentity) {
+        var children = entry.children().stream().map(child -> replayEntry(child, observed, changesIdentity)).toList();
+        var tickets = entry.tickets().stream().map(ticket -> {
+            boolean changes = changesIdentity || changesIdentity(ticket.functions());
+            var call = ticket.child();
+            if (call != null && !call.full()) {
+                call = new LootProgram.Call(call.site(), outputTable(call.table(), observed, changes), call.modifiers());
+            }
+            var items = changes ? ticket.items() : ticket.items().stream()
+                    .filter(stack -> observed.contains(stack.getItem())).toList();
+            var functions = items.isEmpty() && (call == null || call.table().pools().isEmpty() && !call.full())
+                    ? List.<LootProgram.Function>of() : ticket.functions();
+            return new LootProgram.Ticket(ticket.weight(), items, call, functions, ticket.opaqueOutput());
+        }).toList();
+        return new LootProgram.Entry(entry.gate(), entry.mode(), children, tickets);
+    }
+
+    private static boolean produces(LootProgram.Entry entry, Set<Item> observed, boolean changesIdentity) {
+        if (entry.gate().equals(LootProgram.Gate.NEVER)) return false;
+        if (entry.mode() == LootExpansion.OPAQUE) return true;
+        for (var ticket : entry.tickets()) {
+            boolean changes = changesIdentity || changesIdentity(ticket.functions());
+            if (ticket.opaqueOutput() != null || ticket.items().stream()
+                    .anyMatch(stack -> changes || observed.contains(stack.getItem()))) return true;
+            var child = ticket.child();
+            if (child != null && (child.full() || child.table().pools().stream().anyMatch(pool ->
+                    pool.opaque() || pool.entries().stream().anyMatch(nested -> produces(nested, observed,
+                            changes || changesIdentity(child.table().functions()) || changesIdentity(pool.functions())))))) {
+                return true;
+            }
+        }
+        return entry.children().stream().anyMatch(child -> produces(child, observed, changesIdentity));
+    }
+
+    private static boolean changesIdentity(List<LootProgram.Function> functions) {
+        return functions.stream().anyMatch(function -> function.effect().transfer() != null
+                || function.group() != null && changesIdentity(function.group().steps())
+                || function.uncertainty() != null && function.uncertainReplacement() != Items.AIR
+                || function.input() instanceof CompoundTag input && LootNativeFunctions.SMELTING.equals(input.getString("kind")));
     }
 
     /** 入口历史在调用的位置结束，之后的列表规则不参与该观测。 */
@@ -144,7 +225,7 @@ final class LootListProjection {
             boolean invokesTarget = modifier.paths().stream().flatMap(effect -> effect.draws().stream())
                     .anyMatch(draw -> paths.stream().anyMatch(path -> path.getFirst().equals(draw.site())));
             boolean changesList = observesAny || !observedItems.isEmpty()
-                    && (requiresSampling(modifier) || touches(modifier, observedItems));
+                    && touches(modifier, observedItems);
             if (!invokesTarget && !changesList) continue;
             retained.add(modifier);
             if (overwrites(modifier)) {
@@ -206,8 +287,15 @@ final class LootListProjection {
     private static boolean touches(LootProgram.Modifier modifier, Set<Item> observed) {
         if (observed.isEmpty()) return false;
         for (var path : modifier.paths()) {
-            if (path.opaqueMutation() != null || path.operation().opaque()) return true;
-            if (!Collections.disjoint(observed, path.possibleItems())) return true;
+            var opaque = path.opaqueEffect();
+            if (opaque != null && (!opaque.preservesInput() || observed.stream()
+                    .map(BuiltInRegistries.ITEM::getKey).anyMatch(opaque.outputScope()::includes))) {
+                return true;
+            }
+            if (!path.draws().isEmpty() || path.removedItem() != null && observed.contains(path.removedItem())
+                    || path.operation() == LootProgram.Operation.REPLACE
+                    || path.operation() == LootProgram.Operation.REPLACE_IF_NONEMPTY
+                    || !Collections.disjoint(observed, path.possibleItems())) return true;
             for (var stack : path.items()) {
                 if (observed.contains(stack.getItem())) return true;
             }
@@ -218,35 +306,6 @@ final class LootListProjection {
             }
         }
         return false;
-    }
-
-    private static boolean requiresSampling(LootProgram.Modifier modifier) {
-        boolean unsupported = !modifier.outer().known();
-        for (var path : modifier.paths()) {
-            if (!path.draws().isEmpty() || modifier.sequential() && !path.tests().isEmpty()) return true;
-            if (path.opaqueMutation() != null && path.opaqueMutation() != RuleEffect.OpaqueMutationKind.APPEND_ONLY) return true;
-            switch (path.operation()) {
-                case APPEND, UNKNOWN_APPEND -> {}
-                default -> { return true; }
-            }
-            unsupported |= !path.gate().known() || path.operation().opaque();
-        }
-        return !unsupported;
-    }
-
-    record Sampling(LootProgram program, boolean complete, boolean openItems, Set<Item> affectedItems,
-                    Set<String> affectedGroups) {
-        boolean item(Probability.Evidence evidence, Item item) {
-            return needsSample(evidence) && !openItems && !affectedItems.contains(item);
-        }
-
-        boolean group(Probability.Evidence evidence, String source) {
-            return needsSample(evidence) && !affectedGroups.contains(source);
-        }
-
-        private static boolean needsSample(Probability.Evidence evidence) {
-            return evidence instanceof Probability.Unknown;
-        }
     }
 
     record Evaluation(Map<Query, Bounds> probabilities, Map<Query, Set<LootObservation.Cause>> causes) {}
@@ -271,7 +330,7 @@ final class LootListProjection {
             var choices = selections.get(index);
             var outer = resolveGate.apply(step.outer());
             var sequence = sequences.get(index);
-            var sequential = sequence == null || outer.chance() == 0 ? null
+            var sequential = sequence == null || outer.impossible() ? null
                     : sequence.evaluate(before::get, additions, resolveGate, origins, causes);
             var extras = sequence == null ? step.paths().stream().map(additions).toList() : List.<Function<Query, Bounds>>of();
             var next = new HashMap<Query, Bounds>();
@@ -307,33 +366,33 @@ final class LootListProjection {
                     double low = previous.lower();
                     double high = previous.upper();
                     UnknownReason reason = previous.reason();
+                    var proof = previous.proof();
+                    boolean estimated = previous.estimated();
                     reasons.addAll(causes.getOrDefault(query, Set.of()));
                     for (int arm = 0; arm < choices.size(); arm++) {
                         var effect = step.paths().get(arm);
                         var selection = choices.get(arm);
-                        var selected = selection.mass(before, null);
-                        if (selected.upper() == 0) continue;
+                        var selected = selection.mass(before);
+                        if (selected.impossible()) continue;
                         var gate = resolveGate.apply(effect.gate()).and(outer);
-                        if (gate.chance() == 0) continue;
-                        if (effect.opaqueMutation() != null) {
+                        if (gate.impossible()) continue;
+                        if (effect.opaqueEffect() instanceof RuleEffect.OpaqueEffect opaque) {
                             var survival = survives(effect, query);
                             double mass = Math.min(gate.chance(), Math.min(selected.upper(), 1 - step.noOpMass()));
-                            double loss = survival.equals(query) ? 0
-                                    : Math.max(0, selection.mass(before, query).upper() - selection.mass(before, survival).lower());
-                            double gain = query.acceptsOpaqueOutput(origins.apply(effect))
-                                    ? Math.max(0, selected.upper() - selection.mass(before, query).lower()) : 0;
+                            double loss = selection.difference(before, query, survival).upper();
+                            double gain = query.acceptsOpaqueOutput(opaque.outputScope(), origins.apply(effect))
+                                    ? selection.difference(before, null, query).upper() : 0;
                             low -= Math.min(mass, loss);
                             high += Math.min(mass, gain);
                             if (mass > 0 && (loss > 0 || gain > 0)) {
-                                var cause = gate.reason() == null ? UnknownReason.UNSUPPORTED_EXECUTION : gate.reason();
+                                var cause = UnknownReason.limitingCause(gate.reason(), step.opaqueReason());
                                 reason = UnknownReason.limitingCause(reason, cause);
+                                proof = Bounds.IntervalProof.NONE;
                                 addCause(reasons, step, query, cause);
                             }
                             continue;
                         }
                         var surviving = survives(effect, query);
-                        var retained = selection.mass(before, surviving);
-                        var present = selection.mass(before, query);
                         var extra = extras.get(arm);
                         var added = extra.apply(query);
                         var replacement = switch (effect.operation()) {
@@ -341,9 +400,10 @@ final class LootListProjection {
                             case UNKNOWN -> Bounds.unknown(UnknownReason.UNSUPPORTED_EXECUTION);
                             default -> Bounds.ONE;
                         };
-                        var loss = surviving.equals(query) ? Bounds.ZERO : product(difference(present, retained), replacement);
-                        var gain = product(difference(selected, retained), added);
-                        if (loss.upper() == 0 && gain.upper() == 0) continue;
+                        var loss = selection.difference(before, query, surviving).product(replacement);
+                        var gain = selection.difference(before, null, surviving).product(added);
+                        if (loss.impossible() && gain.impossible()) continue;
+                        estimated |= loss.estimated() || gain.estimated() || gate.estimated();
                         reason = UnknownReason.limitingCause(reason, loss.cause(gain));
                         reason = UnknownReason.limitingCause(reason, gate.reason());
                         reasons.addAll(causes.getOrDefault(surviving, Set.of()));
@@ -352,26 +412,40 @@ final class LootListProjection {
                         addCause(reasons, step, query, gate.reason());
                         effect.causes().forEach(cause -> addCause(reasons, step, query, cause));
                         boolean disjointTransfer = step.disjoint() && (gate.known() || gate.conditionRange());
-                        if (disjointTransfer && choices.size() == 1 && selected.lower() == 1 && surviving.equals(query)) {
-                            // 原列表命中与缺失互为补事件，追加时共用同一个前序概率端点。
-                            var afterAppend = previous.union(added.multiply(gate));
+                        if (disjointTransfer && choices.size() == 1 && surviving.equals(query)) {
+                            var afterAppend = selection.append(before, query, added.multiply(gate));
                             low = afterAppend.lower();
                             high = afterAppend.upper();
+                            proof = afterAppend.proof();
+                            estimated = afterAppend.estimated();
+                        } else if (disjointTransfer && choices.size() == 1 && effect.tests().isEmpty()
+                                && (effect.operation() == LootProgram.Operation.REPLACE
+                                || effect.operation() == LootProgram.Operation.REMOVE_ITEM)) {
+                            var survivingBounds = before.getOrDefault(surviving, Bounds.ZERO);
+                            var after = survivingBounds.union(added);
+                            var mixed = previous.mix(after, gate);
+                            low = mixed.lower();
+                            high = mixed.upper();
+                            proof = mixed.proof();
+                            estimated = mixed.estimated();
                         } else if (disjointTransfer) {
+                            proof = Bounds.IntervalProof.NONE;
                             double minimum = gain.lower() - loss.upper();
                             double maximum = gain.upper() - loss.lower();
                             low += Math.min(gate.lower() * minimum, gate.chance() * minimum);
                             high += Math.max(gate.lower() * maximum, gate.chance() * maximum);
                         } else if (gate.known()) {
+                            proof = Bounds.IntervalProof.NONE;
                             low -= gate.chance() * loss.upper();
                             high += gate.chance() * gain.upper();
                         } else {
+                            proof = Bounds.IntervalProof.NONE;
                             // 重叠分支与未绑定门控各自贡献损失及新增事件的上界。
                             low -= Math.min(loss.upper(), gate.chance());
                             high += Math.min(gain.upper(), gate.chance());
                         }
                     }
-                    result = bounds(low, high, reason);
+                    result = bounds(low, high, reason, proof).withEstimate(estimated);
                 }
                 next.put(query, result);
                 if (result.reason() != null && !reasons.isEmpty()) nextCauses.put(query, Set.copyOf(reasons));
@@ -383,8 +457,8 @@ final class LootListProjection {
     }
 
     private static Query survives(LootProgram.Effect effect, Query query) {
-        if (effect.opaqueMutation() != null) {
-            return effect.opaqueMutation() == RuleEffect.OpaqueMutationKind.APPEND_ONLY ? query : query.persistent();
+        if (effect.opaqueEffect() != null) {
+            return effect.opaqueEffect().preservesInput() ? query : query.persistent();
         }
         return switch (effect.operation()) {
             case REPLACE, REPLACE_IF_NONEMPTY, UNKNOWN_REPLACE, UNKNOWN -> query.persistent();
@@ -406,18 +480,14 @@ final class LootListProjection {
         }
     }
 
-    private static Bounds difference(Bounds whole, Bounds subset) {
-        return bounds(whole.lower() - subset.upper(), whole.upper() - subset.lower(), whole.cause(subset));
-    }
-
-    private static Bounds product(Bounds first, Bounds second) {
-        return bounds(first.lower() * second.lower(), first.upper() * second.upper(), first.cause(second));
-    }
-
     private static Bounds bounds(double lower, double upper, @Nullable UnknownReason reason) {
+        return bounds(lower, upper, reason, Bounds.IntervalProof.NONE);
+    }
+
+    private static Bounds bounds(double lower, double upper, @Nullable UnknownReason reason, Bounds.IntervalProof proof) {
         double low = LootProbabilityMath.clamp(lower);
         double high = Math.max(low, LootProbabilityMath.clamp(upper));
-        return new Bounds(low, high, reason);
+        return new Bounds(low, high, reason, proof);
     }
 
     private static boolean overwrites(LootProgram.Modifier step) {
@@ -452,24 +522,67 @@ final class LootListProjection {
             }
         }
 
-        Bounds mass(Map<Query, Bounds> probabilities, @Nullable Query observed) {
-            if (Query.NONE.equals(observed)) return Bounds.ZERO;
+        Bounds mass(Map<Query, Bounds> probabilities) {
+            return measure(probabilities, expression(null));
+        }
+
+        Bounds difference(Map<Query, Bounds> probabilities, @Nullable Query whole, Query subset) {
+            if (Objects.equals(whole, subset)) return Bounds.ZERO;
+            Map<Query, Double> difference = expression(whole);
+            expression(subset).forEach((query, coefficient) -> difference.merge(query, -coefficient, Double::sum));
+            return measure(probabilities, difference);
+        }
+
+        Bounds append(Map<Query, Bounds> probabilities, Query observed, Bounds added) {
+            Map<Query, Double> missing = expression(null);
+            expression(observed).forEach((query, coefficient) -> missing.merge(query, -coefficient, Double::sum));
+            Bounds lower = appendAt(probabilities, observed, missing, added.lower());
+            Bounds upper = appendAt(probabilities, observed, missing, added.upper());
+            var proof = lower.mergeProof(upper);
+            if (added.hasRange() && proof == Bounds.IntervalProof.NONE
+                    && !lower.hasRange() && !upper.hasRange()) proof = added.proof();
+            return new Bounds(lower.lower(), upper.upper(),
+                    UnknownReason.limitingCause(lower.cause(upper), added.reason()), proof,
+                    lower.estimated() || upper.estimated() || added.estimated() && !measure(probabilities, missing).impossible());
+        }
+
+        private static Bounds appendAt(Map<Query, Bounds> probabilities, Query observed,
+                                       Map<Query, Double> missing, double chance) {
+            Map<Query, Double> updated = new LinkedHashMap<>();
+            updated.put(observed, 1.0);
+            missing.forEach((query, coefficient) -> updated.merge(query, coefficient * chance, Double::sum));
+            return measure(probabilities, updated);
+        }
+
+        private Map<Query, Double> expression(@Nullable Query observed) {
+            Map<Query, Double> expression = new LinkedHashMap<>();
+            if (Query.NONE.equals(observed)) return expression;
+            for (var term : terms.entrySet()) {
+                Query forbidden = term.getKey();
+                double sign = term.getValue();
+                Query union = observed == null ? null : observed.withTests(forbidden);
+                expression.merge(union, sign, Double::sum);
+                if (!forbidden.equals(Query.NONE)) expression.merge(forbidden, -sign, Double::sum);
+            }
+            return expression;
+        }
+
+        private static Bounds measure(Map<Query, Bounds> probabilities, Map<Query, Double> expression) {
             double low = 0;
             double high = 0;
             UnknownReason reason = null;
-            for (var term : terms.entrySet()) {
-                Query forbidden = term.getKey();
-                Bounds probability = observed == null ? Bounds.ONE : probabilities.get(observed);
-                if (!forbidden.equals(Query.NONE)) {
-                    Bounds whole = observed == null ? Bounds.ONE : probabilities.get(observed.withTests(forbidden));
-                    probability = difference(whole, probabilities.get(forbidden));
-                }
-                int sign = term.getValue();
-                low += sign * (sign > 0 ? probability.lower() : probability.upper());
-                high += sign * (sign > 0 ? probability.upper() : probability.lower());
+            var coverage = Bounds.ZERO;
+            for (var term : expression.entrySet()) {
+                double coefficient = term.getValue();
+                if (coefficient == 0) continue;
+                Query query = term.getKey();
+                Bounds probability = query == null ? Bounds.ONE : probabilities.getOrDefault(query, Bounds.ZERO);
+                low += coefficient * (coefficient > 0 ? probability.lower() : probability.upper());
+                high += coefficient * (coefficient > 0 ? probability.upper() : probability.lower());
                 reason = UnknownReason.limitingCause(reason, probability.reason());
+                coverage = coverage.plus(probability.scale(Math.abs(coefficient)));
             }
-            return bounds(low, high, reason);
+            return bounds(low, high, reason, coverage.proof()).withEstimate(coverage.estimated());
         }
     }
 
@@ -529,7 +642,7 @@ final class LootListProjection {
 
         Query with(InputTest test) {
             if (test.item() == null) return RAW;
-            if (items.contains(test.item()) || raw && !excluded.contains(test.item())) return this;
+            if (includesItemTest(test.item())) return this;
             var union = new LinkedHashSet<>(items);
             union.add(test.item());
             return new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group, identity, nonEmpty);
@@ -538,10 +651,22 @@ final class LootListProjection {
         Query withTests(Query testUnion) {
             if (testUnion.raw()) return entrance == null ? RAW
                     : new Query(null, null, entrance, Set.of(), true, Set.of(), null);
-            if (testUnion.items().isEmpty() || raw && Collections.disjoint(testUnion.items(), excluded)) return this;
             var union = new LinkedHashSet<>(items);
-            union.addAll(testUnion.items());
+            for (var item : testUnion.items()) {
+                if (!includesItemTest(item)) union.add(item);
+            }
             return items.equals(union) ? this : new Query(signature, origin, entrance, Set.copyOf(union), raw, excluded, group, identity, nonEmpty);
+        }
+
+        private boolean includesItemTest(Item item) {
+            return items.contains(item) || !excluded.contains(item)
+                    && (raw || nonEmpty || identity == item && origin == null);
+        }
+
+        @Nullable Item targetItem() {
+            if (signature == null) return identity;
+            var itemId = Objects.requireNonNull(LootResultSignature.fromStoredKey(signature)).itemId();
+            return BuiltInRegistries.ITEM.get(itemId);
         }
 
         Query without(Item item) {
@@ -562,10 +687,21 @@ final class LootListProjection {
             return new Query(signature, origin, entrance, retained, raw, Set.copyOf(rejected), group, identity, nonEmpty);
         }
 
-        boolean acceptsOpaqueOutput(Origin produced) {
-            if (raw || nonEmpty || !items.isEmpty()) return true;
-            if (group != null) return group.equals(produced.inlineSource());
-            return (signature != null || identity != null) && (origin == null || origin.equals(produced));
+        boolean acceptsOpaqueOutput(ItemScope scope, Origin produced) {
+            for (var item : items) {
+                if (scope.includes(BuiltInRegistries.ITEM.getKey(item))) {
+                    return true;
+                }
+            }
+            if (raw || nonEmpty || group != null && group.equals(produced.inlineSource())) {
+                return !(scope instanceof ItemScope.Items(var outputs))
+                        || outputs.stream().anyMatch(id -> !excluded.contains(BuiltInRegistries.ITEM.get(id)));
+            }
+            if (origin != null && !origin.equals(produced)) {
+                return false;
+            }
+            var target = targetItem();
+            return target != null && !excluded.contains(target) && scope.includes(BuiltInRegistries.ITEM.getKey(target));
         }
 
         Query persistent() {

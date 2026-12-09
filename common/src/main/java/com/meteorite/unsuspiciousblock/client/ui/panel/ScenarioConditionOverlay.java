@@ -27,7 +27,6 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.GroupChoiceState;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
@@ -38,7 +37,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
@@ -111,7 +109,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private List<ConditionRow> rows = List.of();
     private SimulationInput rowInput;
     private Selection rowWorld;
-    private @Nullable ScenarioMeasurementDelta draftResult;
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private final UiListView<ConditionRow> list;
     private final UiChildren<UiControl> actions = new UiChildren<>();
@@ -414,9 +411,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     }
 
     private List<Component> buildStatusPillTooltip() {
-        if (JournalProbability.hasExcludedEntries(draftResult)) {
-            return List.of(JournalProbability.excludedEntriesHint());
-        }
         Status status = calculation.status();
         ChatFormatting titleStyle = switch (status) {
             case CACHED -> TooltipBuilder.POSITIVE;
@@ -595,9 +589,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         calculation = session.draftCalculation(draft);
         boolean cached = calculation.status() == Status.CACHED;
         rowInput = draft.input();
-        draftResult = cached ? options.resolve(rowInput.enabledConditions(), rowInput.disabledMods(),
-                        rowInput.params(), rowInput.environment())
-                .map(input -> session.result(table, input.key())).orElse(null) : null;
         if (wasCached != cached) {
             Component applyLabel = ScenarioSession.text(cached ? "params.apply" : "params.apply_calculate");
             primaryButton.configure(font, applyLabel, null, List.of(), this::submitPrimary);
@@ -691,8 +682,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     }
 
     private Component statusLabel() {
-        return JournalProbability.hasExcludedEntries(draftResult) ? JournalProbability.excludedEntriesLabel()
-                : ScenarioSession.text("results.status." + calculation.status().key());
+        return ScenarioSession.text("results.status." + calculation.status().key());
     }
 
     private void updateStatusPillBounds(Font font) {

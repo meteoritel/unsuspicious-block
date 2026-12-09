@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -8,7 +9,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
-import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.IdentityHashMap;
@@ -18,11 +18,16 @@ import java.util.Map;
 /** 本代目录的只读预览上下文；配方、物品修饰器与战利品条件引用均取服务器当前加载结果。 */
 public final class LootFunctionPreviewContext {
     private final ServerLevel level;
+    private final LootPredicateReferences predicates;
     private final Map<Item, List<ItemStack>> smelting = new IdentityHashMap<>();
 
     /** 同一代次的描述与原料预览使用同一服务器资源视图。 */
     public LootFunctionPreviewContext(ServerLevel level) {
         this.level = level;
+        var registries = level.getServer().reloadableRegistries().get();
+        this.predicates = new LootPredicateReferences(id -> registries.lookup(Registries.PREDICATE)
+                .flatMap(registry -> registry.get(ResourceKey.create(Registries.PREDICATE, id)))
+                .map(Holder::value).orElse(null));
     }
 
     /** 只读本代条目，供函数引用复用其静态语义。 */
@@ -33,12 +38,9 @@ public final class LootFunctionPreviewContext {
                 .map(Holder::value).orElse(null);
     }
 
-    /** 按注册名读取当前服务器加载的战利品条件（predicate），供 {@code minecraft:reference} 条件静态展开。 */
-    @Nullable
-    public LootItemCondition predicate(ResourceLocation id) {
-        return level.getServer().reloadableRegistries().get().lookup(Registries.PREDICATE)
-                .flatMap(registry -> registry.get(ResourceKey.create(Registries.PREDICATE, id)))
-                .map(Holder::value).orElse(null);
+    /** 描述过程中使用的具名谓词路径。 */
+    public LootPredicateReferences predicates() {
+        return predicates;
     }
 
     /** 多个可能产物并存时，目录保留组件身份待定。 */

@@ -39,7 +39,7 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 | `deepening.json` | `--fixture --rebuild-tables` | Schema v5 声明范围、重复具名子表调用、生效集合更新和资源代刷新 |
 | `collection-weights.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/collection-weights` | Schema v5 自包含声明、候选开放范围、表域交集和完成度资格 |
 | `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知修改器隔离、默认天气下的条件替换及真实掉落、未知来源组的首格与下钻 |
-| `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 世界条件后的表范围与可空参数、未知列表变换、固定种子真实掉落 |
+| `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 表范围、缺失工具关闭原生门控、可达的未知列表变换、固定种子真实掉落 |
 | `glm-fallback.json` | `--fixture --datapack tools/probes/loot_injection/glm-fallback --include-table usb_loot_probe:chests/glm_fallback` | 同一张表的通用解析、数据包条件、抽样和未知。对照真实开箱、批量开奖及笔记首屏 |
 | `relics-frequency.json` | Relics、Curios、OctoLib、Architectury | 远古城市开箱与角色缺席对照。比较实际掉落频率、给定场景下的概率及客户端卡片 |
 | `projected-sampling.json` | `--fixture --datapack tools/probes/loot_injection/projected-sampling --include-table usb_loot_probe:extra/apple` | 预算耗尽后补算独立物品和子表入口，保留可能受追加影响的候选证据 |

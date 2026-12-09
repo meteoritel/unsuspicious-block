@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.MergeMode;
@@ -15,6 +16,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -22,6 +24,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 final class LootDeclaredEffects {
+    static final String OUTPUT_NAMESPACES = "output_namespaces";
     private static final List<String> ITEM_SOURCES = List.of("stack_from_codec", "items_from_codec", "from_codec_item_list", "items");
     private static final TableScope ARCHAEOLOGY_TABLES = new TableScope.PrefixTables(Set.of(TableScope.Prefix.parse("archaeology/")));
     private final DynamicOps<JsonElement> ops;
@@ -63,6 +66,9 @@ final class LootDeclaredEffects {
     record ScopedEffect(TableScope scope, RuleEffect effect) {}
 
     RuleEffect bind(String kind, JsonObject row) {
+        if (row.has(OUTPUT_NAMESPACES) && !kind.equals("opaque_append") && !kind.equals("opaque_replace")) {
+            throw new IllegalArgumentException("output_namespaces requires opaque_append or opaque_replace");
+        }
         return switch (kind) {
             case "no_op" -> new RuleEffect.NoOp();
             case "clear" -> new RuleEffect.ReplaceAll(List.of());
@@ -85,6 +91,7 @@ final class LootDeclaredEffects {
         if (LootRuleJson.flag(row, "open_candidates", false)) {
             if (stacks.isEmpty()) return new RuleEffect.NoOp();
             return new RuleEffect.OpaqueEffect(replace ? OpaqueMutationKind.REPLACE_OR_CLEAR : OpaqueMutationKind.APPEND_ONLY,
+                    new ItemScope.Unrestricted(),
                     stacks.stream().map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())).toList());
         }
         return replace ? new RuleEffect.ReplaceAll(stacks) : new RuleEffect.AppendItems(stacks);
@@ -92,7 +99,18 @@ final class LootDeclaredEffects {
 
     private RuleEffect opaque(JsonObject row, OpaqueMutationKind mutation) {
         var items = stacks(row).stream().map(stack -> BuiltInRegistries.ITEM.getKey(stack.getItem())).toList();
-        return new RuleEffect.OpaqueEffect(mutation, items);
+        return new RuleEffect.OpaqueEffect(mutation, outputScope(row), items);
+    }
+
+    private static ItemScope outputScope(JsonObject row) {
+        if (!row.has(OUTPUT_NAMESPACES)) {
+            return new ItemScope.Unrestricted();
+        }
+        var namespaces = new LinkedHashSet<String>();
+        for (var entry : LootRuleJson.array(row.get(OUTPUT_NAMESPACES))) {
+            namespaces.add(LootRuleJson.string(entry));
+        }
+        return new ItemScope.Namespaces(namespaces);
     }
 
     private RuleEffect weighted(JsonObject row) {

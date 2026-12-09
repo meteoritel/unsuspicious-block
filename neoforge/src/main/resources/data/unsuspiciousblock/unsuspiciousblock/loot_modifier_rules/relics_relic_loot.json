@@ -27,6 +27,7 @@
     {
       "id": "matched_template",
       "effect": "opaque_append",
+      "output_namespaces": ["relics"],
       "probability": {"mode": "world_fact"},
       "world_conditions": [
         {"key": "unsuspiciousblock.loot_rule.relics.matched_template"}

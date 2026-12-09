@@ -45,6 +45,8 @@ public final class LootRuleSet {
     private final DynamicOps<JsonElement> ops;
     private final LootConditionDescriptions descriptions;
     private final LootTableSourceSnapshot sources;
+    private final Map<LootItemCondition, Optional<ConditionSampling>> conditionSampling =
+            Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, Optional<LootConditionSemanticResult>> resolvedConditions =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, ConditionSemantics> conditionSemantics =
@@ -131,6 +133,16 @@ public final class LootRuleSet {
             }
         }
         return sources;
+    }
+
+    /** 汇集当前规则闭包需要签发的原生工具能力。 */
+    public Set<ConditionSemantics.ToolAbility> toolAbilities(ResourceLocation table, LootHost host) {
+        var abilities = new LinkedHashSet<ConditionSemantics.ToolAbility>();
+        scenarioConditions(table, host).values().forEach(conditions -> conditions.forEach(condition ->
+                ConditionTree.walkLogic(condition, leaf -> {
+                    if (leaf.semantics() instanceof ConditionSemantics.ToolAbility ability) abilities.add(ability);
+                })));
+        return Set.copyOf(abilities);
     }
 
     /**
@@ -241,6 +253,11 @@ public final class LootRuleSet {
             }
             default -> TableScope.Unrestricted.INSTANCE;
         };
+    }
+
+    @Nullable ConditionSampling conditionSampling(LootItemCondition condition) {
+        return conditionSampling.computeIfAbsent(condition, key ->
+                Optional.ofNullable(Services.PLATFORM.lootConditionSampling(key, ops))).orElse(null);
     }
 
     ConditionSemantics conditionSemantics(LootItemCondition condition) {
@@ -513,7 +530,7 @@ public final class LootRuleSet {
     private List<LootConditionInfo> describeConditions(List<LootItemCondition> conditions, String position) {
         return LootConditionHandlers.analyzeAll(conditions.stream().filter(condition -> {
             var result = resolvedCondition(condition);
-            return result == null || result.trigger() != null;
+            return result == null || result.trigger() != null || result.toolAbility() != null;
         }).toList(), ops, descriptions, position, this::resolvedCondition);
     }
 

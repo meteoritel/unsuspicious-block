@@ -1,4 +1,5 @@
 {
+  "condition.unsuspiciousblock.tool_ability": "Tool ability: %s",
   "screen.unsuspiciousblock.loot_table_management.full_table_id": "Full table ID",
   "unsuspiciousblock.config.loot_tracking.load_without_draft": "Discard Draft and Load Server Values",
   "screen.unsuspiciousblock.loot_table_management.names_recovered": "Unsaved names restored. Review and save to retry.",
@@ -1032,7 +1033,6 @@
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.open_hint": "Click to open Scenarios",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_chance": "Declared chance %s in %s · %s · branch %s · rule %s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.declared_weight": "%s · entry weight %s",
-  "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.analysis_detail": "Analysis detail for %s\n%s",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.source_unknown": "External rule",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.add": "%s: adds drops",
   "screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.remove": "%s: removes drops",

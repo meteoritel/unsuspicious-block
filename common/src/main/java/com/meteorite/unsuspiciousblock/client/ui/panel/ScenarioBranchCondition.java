@@ -1,8 +1,10 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
+import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
@@ -42,24 +44,21 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
     record IndexedCondition(int index, LootConditionInfo condition, Truth truth) {
     }
 
-    record Uncertainty(UiIcon sourceIcon, Component label, Component hint) {
+    record Uncertainty(UiIcon sourceIcon, Component label) {
         static Uncertainty forBranch(boolean probabilityUnknown, String source) {
             boolean observed = "observed".equals(source);
             UiAtlas.Icon icon = observed ? UiAtlas.Icon.NOTE_BADGE
                     : source.isEmpty() ? UiAtlas.Icon.BRANCH_ARROW : UiAtlas.Icon.CHILD_BADGE;
             String labelKey = probabilityUnknown ? "branch.probability_unknown" : "branch.condition_pending";
-            String hintKey = !probabilityUnknown ? "branch.condition_pending_hint"
-                    : observed ? "injection.observed_hint" : "branch.probability_unknown_hint";
-            return new Uncertainty(UiAtlas.icon(icon), ScenarioSession.text(labelKey),
-                    ScenarioSession.text(hintKey).copy().withStyle(TooltipBuilder.LABEL));
+            return new Uncertainty(UiAtlas.icon(icon), ScenarioSession.text(labelKey));
         }
     }
 
     static List<IndexedCondition> sortByTruth(List<LootConditionInfo> conditions, SimulationInput input, Selection world) {
         List<IndexedCondition> sorted = new ArrayList<>(conditions.size());
         int index = 0;
-        for (LootConditionInfo condition : conditions) {
-            sorted.add(new IndexedCondition(index++, condition, ScenarioConditionEvaluator.evaluate(condition, input, world)));
+        for (LootConditionInfo condition : AcquisitionPathSimplifier.readableConditions(conditions)) {
+            sorted.add(new IndexedCondition(index++, condition, ScenarioConditionEvaluator.evaluate(condition, input, world, JournalClientConnection.scenario().conditionRegistries())));
         }
         sorted.sort(Comparator.comparingInt(entry -> truthOrder(entry.truth())));
         return sorted;
@@ -84,7 +83,7 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
                 negated = !negated;
             }
             detail = core;
-            truth = ScenarioConditionEvaluator.evaluate(info, input, world);
+            truth = ScenarioConditionEvaluator.evaluate(info, input, world, JournalClientConnection.scenario().conditionRegistries());
             if (core.kind() == ConditionTree.Kind.LEAF && core.semantics() instanceof Controlled
                     && ConditionIdentity.isStable(core)) {
                 atom = core;
@@ -94,7 +93,8 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
     }
 
     static boolean fitsSingleRow(LootConditionInfo condition) {
-        return displayDetail(ScenarioLabel.unwrapNegation(condition)).displayChildren().isEmpty();
+        return AcquisitionPathSimplifier.readableCondition(condition)
+                && displayDetail(ScenarioLabel.unwrapNegation(condition)).displayChildren().isEmpty();
     }
 
     private static ConditionPresentation displayDetail(ConditionPresentation detail) {

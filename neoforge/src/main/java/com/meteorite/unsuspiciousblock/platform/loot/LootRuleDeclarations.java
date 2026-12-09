@@ -11,6 +11,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.EquipmentRequirement;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LoadedLootLocation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Domain;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
@@ -500,7 +501,7 @@ final class LootRuleDeclarations {
             boolean matchedHost = false;
             // 候选组继承宿主开放分支的门控；清空能力仍由宿主分支表达，封闭分支产物由其自身决定。
             for (RuleBranch hostBranch : hostBranches) {
-                if (!(hostBranch.effect() instanceof RuleEffect.OpaqueEffect)) {
+                if (!(hostBranch.effect() instanceof RuleEffect.OpaqueEffect hostEffect)) {
                     continue;
                 }
                 TableScope sharedScope = hostBranch.scope().intersect(groupScope);
@@ -508,6 +509,11 @@ final class LootRuleDeclarations {
                     continue;
                 }
 
+                for (var candidate : itemIds) {
+                    if (!hostEffect.outputScope().includes(candidate)) {
+                        throw groupContext.fail("Candidate outside output scope: " + candidate);
+                    }
+                }
                 matchedHost = true;
                 RuleBranch.BranchNotes mergedNotes = new RuleBranch.BranchNotes(
                         group.countsForCompletion(),
@@ -518,7 +524,8 @@ final class LootRuleDeclarations {
                         hostBranch.requirements(),
                         concat(hostBranch.conditions(), groupConditions),
                         hostBranch.trigger(),
-                        new RuleEffect.OpaqueEffect(OpaqueMutationKind.APPEND_ONLY, itemIds),
+                        new RuleEffect.OpaqueEffect(OpaqueMutationKind.APPEND_ONLY,
+                                new ItemScope.Items(Set.copyOf(itemIds)), itemIds),
                         mergedNotes));
             }
 

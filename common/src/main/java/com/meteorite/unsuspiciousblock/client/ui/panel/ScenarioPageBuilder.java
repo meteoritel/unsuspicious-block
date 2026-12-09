@@ -257,7 +257,7 @@ final class ScenarioPageBuilder {
                 Group group = entry.group();
                 List<ScenarioBranch> branches = entry.branches();
                 BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(
-                        branches.getFirst(), input, world);
+                        branches.getFirst(), input, world, JournalClientConnection.scenario().conditionRegistries());
                 BranchAppearance appearance = disabled.contains(branches.getFirst().sourceKey())
                         ? BranchAppearance.EXCLUDED : BranchAppearance.from(status, group.uncertain());
                 EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, appearance);
@@ -481,12 +481,6 @@ final class ScenarioPageBuilder {
             List<Component> branchTooltip = new ArrayList<>();
             if (!group.source().isEmpty() && !group.source().equals("observed")) {
                 branchTooltip.add(text("injection.known", group.source()).withStyle(TooltipBuilder.ACCENT));
-            }
-            if (uncertainty != null) {
-                branchTooltip.add(uncertainty.hint());
-            } else if (group.uncertain()) {
-                branchTooltip.add(text(group.source().equals("observed")
-                        ? "injection.observed_hint" : "conditions.hypothetical").withStyle(TooltipBuilder.LABEL));
             }
             List<Component> immutableBranchTooltip = List.copyOf(branchTooltip);
 

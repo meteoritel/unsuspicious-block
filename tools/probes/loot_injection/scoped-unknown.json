@@ -2,7 +2,8 @@
   "tables": {
     "usb_loot_probe:archaeology/outside_prefix": {
       "rules": [],
-      "items": {"minecraft:stone": [1, 1]}
+      "items": {"minecraft:stone": [1, 1]},
+      "evidence": {"minecraft:stone": {"kind": "Exact"}}
     },
     "usb_loot_probe:archaeology/scope_block": {
       "rules": [{
@@ -16,8 +17,8 @@
     "usb_loot_probe:archaeology/scope_effect": {
       "rules": [{"id": "usb_loot_probe:scope_recovery", "tier": "OPAQUE_FALLBACK", "operation": "OPAQUE_ARBITRARY"}],
       "itemIds": ["minecraft:stone"],
-      "items": {"minecraft:stone": [1, 1]},
-      "evidence": {"minecraft:stone": {"kind": "Exact"}},
+      "items": {"minecraft:stone": [-1, -1]},
+      "evidence": {"minecraft:stone": {"kind": "Unknown", "reason": "UNMODELED_MODIFIER"}},
       "excludedEntries": true
     }
   },

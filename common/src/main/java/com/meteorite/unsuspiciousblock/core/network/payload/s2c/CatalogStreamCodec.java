@@ -697,6 +697,7 @@ public final class CatalogStreamCodec {
     private static final int PROB_INTERVAL = 4;
     private static final int PROB_BASELINE = 5;
     private static final int PROB_EXCLUDED = 6;
+    private static final int PROB_ESTIMATED = 7;
 
     private static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
         switch (probability) {
@@ -707,6 +708,11 @@ public final class CatalogStreamCodec {
             case Probability.Exact exact -> {
                 buf.writeByte(PROB_EXACT);
                 buf.writeDouble(exact.fraction());
+            }
+            case Probability.Estimated(var lower, var upper) -> {
+                buf.writeByte(PROB_ESTIMATED);
+                buf.writeDouble(lower);
+                buf.writeDouble(upper);
             }
             case Probability.Sampled sampled -> {
                 buf.writeByte(PROB_SAMPLED);
@@ -752,6 +758,7 @@ public final class CatalogStreamCodec {
         return switch (kind) {
             case PROB_UNKNOWN -> Probability.unknown(buf.readEnum(UnknownReason.class));
             case PROB_EXACT -> new Probability.Exact(buf.readDouble());
+            case PROB_ESTIMATED -> new Probability.Estimated(buf.readDouble(), buf.readDouble());
             case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
             case PROB_NEEDS_CONDITION -> Probability.needsCondition(readPathHints(buf));
             case PROB_INTERVAL ->

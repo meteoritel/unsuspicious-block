@@ -10,6 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.L
 import net.minecraft.util.Mth;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog.Candidate;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -53,15 +54,16 @@ public final class RecommendationSolver {
     /**
      * 使用生产预算；候选范围由同代分支索引解析，求解器不扩大范围。
      */
-    public static Result solve(List<Candidate> candidates, SimulationConstraintCatalog catalog, SimulationInput current) {
-        return solve(candidates, catalog, current, MAX_ATTEMPTS, TIME_BUDGET_NANOS, System::nanoTime);
+    public static Result solve(List<Candidate> candidates, SimulationConstraintCatalog catalog, SimulationInput current,
+                               HolderLookup.Provider registries) {
+        return solve(candidates, catalog, current, registries, MAX_ATTEMPTS, TIME_BUDGET_NANOS, System::nanoTime);
     }
 
     /**
      * 可注入预算与时钟以确定性验证搜索终态，时间单位为纳秒。
      */
     public static Result solve(List<Candidate> candidates, SimulationConstraintCatalog catalog, SimulationInput current,
-                               int maxAttempts, long duration, LongSupplier clock) {
+                               HolderLookup.Provider registries, int maxAttempts, long duration, LongSupplier clock) {
         Budget budget = new Budget(maxAttempts, duration, clock);
         Set<String> unknown = new LinkedHashSet<>();
         var issued = new LinkedHashSet<String>();
@@ -77,7 +79,7 @@ public final class RecommendationSolver {
                     : path.luckRequirements().stream().allMatch(spec -> spec.rolls() != null && spec.bonusRolls() != null)
                     && numericPath(path, current.params().luck());
             if (!path.luckImpossible() && knownLuck
-                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), current, currentWorld) == ConditionTree.Truth.TRUE)
+                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), current, currentWorld, registries) == ConditionTree.Truth.TRUE)
                 return found(candidate, current, unknown);
         }
         List<Candidate> ordered = new ArrayList<>(candidates);
@@ -92,7 +94,7 @@ public final class RecommendationSolver {
             var preferred = catalog.resolve(current.enabledConditions(), disabled, new ScenarioParams(luck,
                     current.params().toolId(), current.params().toolEnchantments()), current.environment());
             if (preferred.isPresent()
-                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), preferred.get(), catalog.worldSelection(preferred.get()))
+                    && ScenarioConditionEvaluator.evaluate(path.allConditions(), preferred.get(), catalog.worldSelection(preferred.get()), registries)
                     == ConditionTree.Truth.TRUE)
                 return found(candidate, preferred.get(), unknown);
             Supplier<Stream<Requirement>> alternatives = requirements(path.allConditions(), budget);
@@ -113,7 +115,7 @@ public final class RecommendationSolver {
                 if (!requirement.equipment()) tools.removeIf(tool -> !tool.id().equals(current.params().toolId()));
                 Map<ResourceLocation, List<Integer>> domains = levelDomains(requirement, catalog, current.params());
                 for (ToolOption tool : tools) {
-                    Search search = new Search(path, catalog, enabled, disabled, current.environment(), luck, tool.id(),
+                    Search search = new Search(path, catalog, registries, enabled, disabled, current.environment(), luck, tool.id(),
                             groups, List.copyOf(domains.entrySet()), budget, unknown);
                     SimulationInput found = search.levels(0, new LinkedHashMap<>(current.params().toolEnchantments()));
                     if (found != null) return found(candidate, found, unknown);
@@ -162,7 +164,8 @@ public final class RecommendationSolver {
 
         boolean equipment() {
             return leaves.stream().anyMatch(leaf -> leaf.condition().semantics() instanceof ConditionSemantics.ToolPredicate
-                    || leaf.condition().semantics() instanceof ConditionSemantics.EnchantedChance);
+                    || leaf.condition().semantics() instanceof ConditionSemantics.EnchantedChance
+                    || leaf.condition().semantics() instanceof ConditionSemantics.ToolAbility);
         }
     }
 
@@ -248,7 +251,8 @@ public final class RecommendationSolver {
             domains.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(level);
     }
 
-    private record Search(LootAcquisitionPath path, SimulationConstraintCatalog catalog, List<String> enabled,
+    private record Search(LootAcquisitionPath path, SimulationConstraintCatalog catalog,
+                          HolderLookup.Provider registries, List<String> enabled,
                           List<String> disabled,
                           SimulationInput.Environment environment, float luck, ResourceLocation tool,
                           List<ExclusiveScenarioGroup> groups,
@@ -308,12 +312,12 @@ public final class RecommendationSolver {
             if (input.isEmpty()) return null;
             var valid = input.get();
             var world = catalog.worldSelection(valid);
-            ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(path.allConditions(), valid, world);
+            ConditionTree.Truth truth = ScenarioConditionEvaluator.evaluate(path.allConditions(), valid, world, registries);
             if (truth == ConditionTree.Truth.TRUE) return valid;
             if (truth == ConditionTree.Truth.UNKNOWN) for (LootConditionInfo condition : path.allConditions())
                 ConditionTree.walkLogic(condition, node -> {
                     if (node.kind() == ConditionTree.Kind.LEAF
-                            && ScenarioConditionEvaluator.evaluate(node, valid, world) == ConditionTree.Truth.UNKNOWN)
+                            && ScenarioConditionEvaluator.evaluate(node, valid, world, registries) == ConditionTree.Truth.UNKNOWN)
                         unknown.add(node.identity().key());
                 });
             return null;

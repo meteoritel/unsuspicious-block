@@ -70,10 +70,22 @@ public sealed interface RuleEffect {
     }
 
     /** 仅知道列表变更类别及部分可能产物，候选用于目录和诊断。 */
-    record OpaqueEffect(OpaqueMutationKind mutation, List<ResourceLocation> openCandidates) implements RuleEffect {
+    record OpaqueEffect(OpaqueMutationKind mutation, ItemScope outputScope,
+                        List<ResourceLocation> openCandidates) implements RuleEffect {
         public OpaqueEffect {
             Objects.requireNonNull(mutation);
+            Objects.requireNonNull(outputScope);
             openCandidates = openCandidates.stream().distinct().sorted().toList();
+            for (var candidate : openCandidates) {
+                if (!outputScope.includes(candidate)) {
+                    throw new IllegalArgumentException("Candidate outside output scope: " + candidate);
+                }
+            }
+        }
+
+        /** 追加能保证传入的物品栈继续存在。 */
+        public boolean preservesInput() {
+            return mutation == OpaqueMutationKind.APPEND_ONLY;
         }
     }
 

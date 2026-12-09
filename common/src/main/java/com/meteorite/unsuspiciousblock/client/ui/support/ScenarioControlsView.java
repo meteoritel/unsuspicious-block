@@ -81,18 +81,15 @@ public final class ScenarioControlsView {
      * @param excludedRuleIds 参考基线未计入的规则 ID（供 F3+H 高级提示展示）
      * @param modeledRuleIds  已纳入计算的规则 ID（供 F3+H 高级提示展示）
      * @param declarations    数据包声明来源和数值
-     * @param diagnostics     当前表的规则分析缺口（供 F3+H 高级提示展示）
      */
     public record ModSummary(String modId, Component displayName, Set<ModifierNotice.Impact> impacts,
                              boolean worldDependent, List<ResourceLocation> excludedRuleIds,
-                             List<ResourceLocation> modeledRuleIds, List<Component> declarations,
-                             List<Component> diagnostics) {
+                             List<ResourceLocation> modeledRuleIds, List<Component> declarations) {
         public ModSummary {
             impacts = Set.copyOf(impacts);
             excludedRuleIds = List.copyOf(excludedRuleIds);
             modeledRuleIds = List.copyOf(modeledRuleIds);
             declarations = List.copyOf(declarations);
-            diagnostics = List.copyOf(diagnostics);
         }
 
         /** 是否存在未计入参考基线的动态/特殊规则。 */
@@ -341,7 +338,6 @@ public final class ScenarioControlsView {
     private static void appendRuleDetails(List<Component> lines, ModSummary summary, boolean advanced) {
         summary.declarations().forEach(detail -> lines.add(detail.copy().withStyle(TooltipBuilder.LABEL)));
         if (!advanced) return;
-        summary.diagnostics().forEach(detail -> lines.add(detail.copy().withStyle(TooltipBuilder.HINT)));
 
         if (!summary.excludedRuleIds().isEmpty()) {
             lines.add(ScenarioSession.text("modifiers.excluded_assumptions_header").copy().withStyle(TooltipBuilder.HINT));
@@ -395,10 +391,10 @@ public final class ScenarioControlsView {
                                                              Map<String, Component> controlMods) {
         record Accumulator(Component name, EnumSet<ModifierNotice.Impact> impacts, boolean[] worldDependent,
                            Set<ResourceLocation> excludedIds, Set<ResourceLocation> modeledIds,
-                           Set<Component> declarations, Set<Component> diagnostics) {
+                           Set<Component> declarations) {
             Accumulator(Component name) {
                 this(name, EnumSet.noneOf(ModifierNotice.Impact.class), new boolean[1], new LinkedHashSet<>(),
-                        new LinkedHashSet<>(), new LinkedHashSet<>(), new LinkedHashSet<>());
+                        new LinkedHashSet<>(), new LinkedHashSet<>());
             }
         }
         Map<String, Accumulator> grouped = new LinkedHashMap<>();
@@ -411,15 +407,11 @@ public final class ScenarioControlsView {
                     acc.declarations().add(condition.description());
                 }
             }
-            if (notice.incomplete()) {
-                acc.diagnostics().add(ScenarioSession.text("modifiers.analysis_detail",
-                        notice.id().toString(), notice.diagnostic()));
-            }
             acc.impacts().add(notice.impact());
             acc.worldDependent()[0] |= notice.worldDependent();
             if (excludedBaselineRules.contains(notice.id())) {
                 acc.excludedIds().add(notice.id());
-            } else {
+            } else if (!notice.incomplete()) {
                 acc.modeledIds().add(notice.id());
             }
         }
@@ -436,7 +428,7 @@ public final class ScenarioControlsView {
         grouped.forEach((modId, acc) -> result.put(modId, new ModSummary(
                 modId, acc.name(), acc.impacts(), acc.worldDependent()[0],
                 List.copyOf(acc.excludedIds()), List.copyOf(acc.modeledIds()),
-                List.copyOf(acc.declarations()), List.copyOf(acc.diagnostics()))));
+                List.copyOf(acc.declarations()))));
         return Map.copyOf(result);
     }
 

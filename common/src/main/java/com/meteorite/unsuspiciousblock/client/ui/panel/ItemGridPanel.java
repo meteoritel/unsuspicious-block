@@ -852,11 +852,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private static TooltipData tooltipData(GridItem item, ItemStack stack,
                                            @Nullable String activeSourceGroup) {
         if (!item.unlocked()) return new TooltipData(ItemStack.EMPTY, null, -1, null, null, List.of(), false,
-                false, List.of(), List.of(), null, null, null, false);
+                false, List.of(), List.of(), null, null, null);
         return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.identityProbability(),
                 item.acquisitionPaths(),
                 item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(),
-                item.signature(), activeSourceGroup, item.unknownInExcludedTable());
+                item.signature(), activeSourceGroup);
     }
 
     @Nullable
@@ -1030,7 +1030,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                               List<PathHint> adjustmentHints,
                               @Nullable Component displayName,
                               @Nullable LootResultSignature signature,
-                              @Nullable String activeSourceGroup, boolean unknownInExcludedTable) {
+                              @Nullable String activeSourceGroup) {
     }
 
     /** 物品网格保留签名与物品级测量，名称和进度由已发现签名决定。 */
@@ -1040,11 +1040,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                            List<LootAcquisitionPath> acquisitionPaths,
                            boolean injected,
                            List<DeclaredChance> declaredChances,
-                           List<PathHint> adjustmentHints, boolean unknownInExcludedTable) implements GridContent {
+                           List<PathHint> adjustmentHints) implements GridContent {
 
-        /** 可用的物品概率补充尚无数值的签名；隔离场景保留签名自身的未知态。 */
+        /** 可用的物品概率补充尚无数值的签名。 */
         public boolean showsIdentityProbability() {
-            return !unknownInExcludedTable && identityProbability != null && JournalProbability.hasNumericValue(identityProbability)
+            return identityProbability != null && JournalProbability.hasNumericValue(identityProbability)
                     && !JournalProbability.hasNumericValue(probability);
         }
 

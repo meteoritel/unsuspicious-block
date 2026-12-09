@@ -31,19 +31,21 @@ final class LootProgramSampler {
     private final Random random;
     private final Set<ResourceLocation> children = new HashSet<>();
     private final Set<List<LootCallSite>> calls = new HashSet<>();
-    private int operations = MAX_OPERATIONS;
+    private final ReplayBudget budget;
     private @Nullable String unavailableReason;
 
-    LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView, long seed) {
+    LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView, long seed,
+                       ReplayBudget budget) {
         this.program = program;
         this.enabled = enabled;
         this.catalogView = catalogView;
         this.random = new Random(seed);
+        this.budget = budget;
     }
 
     int batchSize(int requested) {
         try {
-            int size = new LootSampleBudget(MAX_OPERATIONS).batchSize(this.program, requested);
+            int size = new LootSampleBudget(budget.remaining).batchSize(this.program, requested);
             if (size == 0) this.unavailableReason = "operation_budget_exhausted";
             return size;
         } catch (Unavailable unavailable) {
@@ -110,7 +112,7 @@ final class LootProgramSampler {
     }
 
     private void apply(LootProgram.Effect path, List<Drop> items, Route<LootCallSite> incoming, List<LootCallSite> invocation) {
-        if (path.opaqueMutation() != null || path.operation().opaque() || !path.possibleItems().isEmpty())
+        if (path.operation().opaque() || !path.possibleItems().isEmpty())
             throw new Unavailable("opaque_modifier_effect");
         if (path.removedItem() != null) {
             charge(items.size());
@@ -135,18 +137,13 @@ final class LootProgramSampler {
             }
         }
         for (var selection : path.weightedDraws()) {
-            if (!selection.fixed()) throw new Unavailable("unbound_weighted_draw");
-            double rank = selection.rankCount() > 0 ? random.nextLong(selection.rankCount())
-                    : random.nextDouble() * selection.weight();
-            var winner = selection.choices().getLast();
+            var eligible = new ArrayList<LootProgram.WeightedChoice>();
             for (var choice : selection.choices()) {
                 charge();
-                if (rank < choice.weight()) {
-                    winner = choice;
-                    break;
-                }
-                rank -= choice.weight();
+                if (!fails(choice.gate())) eligible.add(choice);
             }
+            if (eligible.isEmpty()) continue;
+            var winner = choose(eligible, LootProgram.WeightedChoice::weight);
             for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), route), false);
         }
         for (var child : path.draws()) {
@@ -266,6 +263,7 @@ final class LootProgramSampler {
 
     static void requireKnown(Gate gate) {
         if (!gate.known()) throw new Unavailable("unbound_gate");
+        if (gate.estimated()) throw new Unavailable("estimated_condition");
     }
 
     private void append(List<Drop> items, Drop drop, boolean split) {
@@ -289,9 +287,9 @@ final class LootProgramSampler {
     }
 
     private void charge(int amount) {
-        this.operations -= amount;
+        this.budget.remaining -= amount;
         if (Thread.currentThread().isInterrupted()) throw new CancellationException();
-        if (this.operations < 0) throw new Unavailable("operation_budget_exhausted");
+        if (this.budget.remaining < 0) throw new Unavailable("operation_budget_exhausted");
     }
 
     record Drop(ItemStack stack, Route<LootCallSite> route) {
@@ -301,6 +299,11 @@ final class LootProgramSampler {
     }
 
     record Roll(List<Drop> items, Set<ResourceLocation> children, Set<List<LootCallSite>> calls) {}
+
+    /** 所有目标切片共用同一任务工作预算。 */
+    static final class ReplayBudget {
+        private int remaining = MAX_OPERATIONS;
+    }
 
     static final class Unavailable extends RuntimeException {
         Unavailable(String reason) {
