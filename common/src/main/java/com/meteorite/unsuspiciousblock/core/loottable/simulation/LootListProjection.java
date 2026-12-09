@@ -351,7 +351,13 @@ final class LootListProjection {
                         addCause(reasons, step, query, gain.reason());
                         addCause(reasons, step, query, gate.reason());
                         effect.causes().forEach(cause -> addCause(reasons, step, query, cause));
-                        if (step.disjoint() && (gate.known() || gate.conditionRange())) {
+                        boolean disjointTransfer = step.disjoint() && (gate.known() || gate.conditionRange());
+                        if (disjointTransfer && choices.size() == 1 && selected.lower() == 1 && surviving.equals(query)) {
+                            // 原列表命中与缺失互为补事件，追加时共用同一个前序概率端点。
+                            var afterAppend = previous.union(added.multiply(gate));
+                            low = afterAppend.lower();
+                            high = afterAppend.upper();
+                        } else if (disjointTransfer) {
                             double minimum = gain.lower() - loss.upper();
                             double maximum = gain.upper() - loss.lower();
                             low += Math.min(gate.lower() * minimum, gate.chance() * minimum);

@@ -300,6 +300,10 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     record Modifier(ResourceLocation id, List<Effect> paths, boolean disjoint, Gate outer, double noOpMass,
                     boolean sequential, RuleProvenance provenance) {
 
+        Modifier {
+            disjoint = disjoint || paths.size() == 1;
+        }
+
         Modifier withPaths(List<Effect> retained) {
             return new Modifier(id, retained, disjoint, outer, noOpMass, sequential, provenance);
         }
