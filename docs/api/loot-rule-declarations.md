@@ -176,6 +176,8 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 - 实现 [`LootModifierSemanticsProvider`](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootModifierSemanticsProvider.java)（绑定 GLM Codec 类型）或 [`LootConditionSemanticsProvider`](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootConditionSemanticsProvider.java)（绑定 `LootItemConditionType`），经 [`LootSemanticsRegistry`](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootSemanticsRegistry.java) 显式注册或通过 `META-INF/services/` 暴露；显式注册优先于服务发现，并按资源代快照固化。动态依赖通过 `DynamicStateToken` 纳入缓存指纹与增量核验。内置示例见 [Artifacts 条件 SPI](../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/compat/artifacts/ArtifactsLootConditionSemantics.java)。
 - **运行期画像与离线草案导出**：管理员可通过 `/usb journal catalog glm profile <start|stop|clear|status>` 采集真实掉落中的 GLM 行为摘要，用 `/usb journal catalog glm inspect <table_or_modifier>` 检查五层解析槽位与诊断原因，并用 `/usb journal catalog glm export-draft <modifier_or_type>` 导出待审校的类型模板或 v5 实例草案至 `config/unsuspiciousblock/glm_drafts/`。草案携带 `_review_required: true` 标记且绝不被模组自动加载，经人工校验删去审校字段并迁入数据包目录后通过 `/reload` 生效。
 
+静态语义无法求值时，`LootConditionSemanticsProvider.sampling` 可签发 `ConditionSampling`。提供方声明条件读取的额外参数、查询 ID 和幸运，并确认条件只使用这些输入与试验随机流，执行有界且无副作用。组合条件的准入覆盖整棵子树与其短路语义。试验依赖的结果使用当前任务内存。
+
 ## 物品变体声明
 
 考古笔记默认把同一物品 ID 的产物合并为一张卡。出现概率按一次抽取的最终列表至少包含一份该物品计算。各路径的数量、生成效果与来源继续显示在获取说明里。

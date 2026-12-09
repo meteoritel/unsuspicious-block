@@ -10,7 +10,6 @@ import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.IndexedCondition;
-import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.Uncertainty;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.Row;
@@ -283,7 +282,7 @@ final class ScenarioPageBuilder {
             appendBucket(content, context,
                     Heading.SECTION_UNCERTAIN,
                     text("branches.uncertain", uncertain.size()),
-                    List.of(text("branches.uncertain_hint").withStyle(TooltipBuilder.LABEL)),
+                    List.of(),
                     uncertain, locate);
             appendBucket(content, context,
                     Heading.SECTION_EXCLUDED,
@@ -467,13 +466,12 @@ final class ScenarioPageBuilder {
                 && solveTarget == null && singleCondition) {
             addCollapsedBranchHeader(nodes, group, context);
         } else {
-            Uncertainty uncertainty = appearance == BranchAppearance.UNCERTAIN
-                    ? Uncertainty.forBranch(group.uncertain(), group.source()) : null;
-            Component badgeText = uncertainty == null ? text(appearance.labelKey) : uncertainty.label();
-            UiIcon headIcon = uncertainty == null ? appearance.icon : uncertainty.sourceIcon();
+            Component badgeText = text(appearance.labelKey);
+            UiIcon headIcon = appearance == BranchAppearance.UNCERTAIN
+                    ? ScenarioBranchCondition.sourceIcon(group.source()) : appearance.icon;
             MutableComponent title = (singleCondition && appearance == BranchAppearance.BLOCKED
                     ? badgeText.copy() : summarizeGroup(group, evaluated.ordinal(), constraints)).withStyle(ChatFormatting.BOLD);
-            if (uncertainty != null || appearance == BranchAppearance.TRIGGERABLE || appearance == BranchAppearance.EXCLUDED) {
+            if (appearance == BranchAppearance.TRIGGERABLE || appearance == BranchAppearance.EXCLUDED) {
                 title.append(Component.literal(" · ").withStyle(style -> style.withColor(TEXT_COLORS.hint())))
                         .append(badgeText.copy().withStyle(style -> style.withBold(false).withColor(appearance.color)));
             }

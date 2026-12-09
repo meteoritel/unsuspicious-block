@@ -14,6 +14,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionPreviewContext;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
@@ -80,6 +81,7 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -121,6 +123,27 @@ public final class ArchaeologyJournalServerCatalog {
     public static void ensureLoaded(MinecraftServer server) {
         if (!loadAttempted) {
             rebuild(server, ServerLootTableConfigManager.snapshot(), false);
+        }
+    }
+
+    /** 空闲于实际抽取之外，每个 tick 最多预热一张新遇见的表。 */
+    public static void tick(MinecraftServer server) {
+        ensureLoaded(server);
+        var resources = resourceAnalysis;
+        var current = applied;
+        if (resources != null && current != null && current.catalog().matchesResources(server)) {
+            resources.warmEncounter(current.preview());
+        }
+    }
+
+    /** 在当前服务端线程登记真实调用，表体分析延迟至 tick。 */
+    public static void recordRuntimeEncounter(MinecraftServer server, ResourceLocation table) {
+        if (!server.isSameThread()) {
+            return;
+        }
+        var resources = resourceAnalysis;
+        if (resources != null && resources.registries() == server.reloadableRegistries()) {
+            resources.recordEncounter(table);
         }
     }
 
@@ -284,6 +307,8 @@ public final class ArchaeologyJournalServerCatalog {
         private final LootTableCompiler compiler;
         private final JournalCategoryLoader.CategorySet categories;
         private final LootConditionDescriptions conditionDescriptions;
+        private final Set<ResourceLocation> encountered = new HashSet<>();
+        private final ArrayDeque<ResourceLocation> pendingEncounters = new ArrayDeque<>();
         private @Nullable Map<ResourceLocation, LootEntryFacts.Entry> entries;
 
         private ResourceAnalysis(ReloadableServerRegistries.Holder registries, ResourceManager resourceManager,
@@ -326,6 +351,20 @@ public final class ArchaeologyJournalServerCatalog {
 
         LootConditionDescriptions conditionDescriptions() {
             return conditionDescriptions;
+        }
+
+        private void recordEncounter(ResourceLocation table) {
+            if (sources.tableIds().contains(table) && encountered.add(table)) {
+                pendingEncounters.addLast(table);
+            }
+        }
+
+        private void warmEncounter(LootFunctionPreviewContext preview) {
+            ResourceLocation table = pendingEncounters.pollFirst();
+            if (table == null) {
+                return;
+            }
+            LootFunctionDescriptions.withPreviewContext(preview, () -> compiler.compile(Set.of(table)));
         }
 
         /**

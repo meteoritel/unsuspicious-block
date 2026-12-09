@@ -7,6 +7,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -28,7 +29,7 @@ import java.util.List;
  * 仅在末尾追加 {@code count} 个目标物品，适用于普通战利品箱（如埋藏的宝藏）等
  * 允许多物品产出的场景。
  */
-public class InjectItemLootModifier extends LootModifier {
+public class InjectItemLootModifier extends LootModifier implements NeoForgeLootRuleSource {
 
     public static final MapCodec<InjectItemLootModifier> CODEC = RecordCodecBuilder.mapCodec(inst ->
             inst.group(
@@ -54,7 +55,8 @@ public class InjectItemLootModifier extends LootModifier {
     }
 
     @Override
-    protected @NotNull ObjectArrayList<ItemStack> doApply(@NotNull ObjectArrayList<ItemStack> generatedLoot, LootContext context) {
+    protected @NotNull ObjectArrayList<ItemStack> doApply(
+            @NotNull ObjectArrayList<ItemStack> generatedLoot, LootContext context) {
         if (context.getRandom().nextFloat() < chance) {
             // 追加目标物品，保留原版战利品
             generatedLoot.add(new ItemStack(item, count));
@@ -67,8 +69,15 @@ public class InjectItemLootModifier extends LootModifier {
         return CODEC;
     }
 
-    RuleBranch domainBranch() {
-        return NeoForgeLootBuiltins.branch(new RuleEffect.AppendItems(List.of(new ItemStack(item, count))), ExactChance.fromFloat(chance));
+    @Override
+    public final Class<? extends IGlobalLootModifier> ruleSourceType() {
+        return InjectItemLootModifier.class;
+    }
+
+    @Override
+    public final RuleBranch ruleBranch(HolderLookup.Provider registries) {
+        return NeoForgeLootRuleSource.singleEffect(
+                new RuleEffect.AppendItems(List.of(new ItemStack(item, count))), ExactChance.fromFloat(chance));
     }
 
 }

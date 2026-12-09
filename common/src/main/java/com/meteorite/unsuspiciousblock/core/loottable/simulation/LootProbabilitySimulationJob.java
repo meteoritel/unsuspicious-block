@@ -57,7 +57,7 @@ import java.util.function.Supplier;
  */
 final class LootProbabilitySimulationJob {
     // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
-    static final int MEASUREMENT_ALGORITHM_VERSION = 3;
+    static final int MEASUREMENT_ALGORITHM_VERSION = 4;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
@@ -202,7 +202,7 @@ final class LootProbabilitySimulationJob {
             }
             var reads = new LootObservationInputs(level.registryAccess(), features, exclusions, candidates);
             var signatureOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
-            this.preparation = new Preparation(tables, rules, profile, host, plan, reads, candidates, exclusions, features,
+            this.preparation = new Preparation(level, tables, rules, profile, host, plan, reads, candidates, exclusions, features,
                     signatureOps);
         }
         var state = this.preparation;
@@ -265,13 +265,13 @@ final class LootProbabilitySimulationJob {
         private int nextRegion;
         private boolean complete;
 
-        private Preparation(LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
+        private Preparation(ServerLevel level, LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
                             LootHost host, LootEnvironment.Plan plan, LootObservationInputs reads,
                             Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
                             FeatureFlagSet features, DynamicOps<JsonElement> signatureOps) {
             this.tables = tables;
             this.rules = rules;
-            this.trials = new LootConditionTrials(rules);
+            this.trials = new LootConditionTrials(level, rules);
             this.profile = profile;
             this.host = host;
             this.plan = plan;

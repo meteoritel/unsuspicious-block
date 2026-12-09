@@ -18,7 +18,6 @@ import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.IndexedCondition;
-import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.Uncertainty;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
@@ -104,7 +103,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private static final int CONTROL_GAP = 3;
     private static final int CARD_TITLE_INSET = 13;
     private static final int MIN_CARD_TITLE_WIDTH = 24;
-    private static final int STATUS_BADGE_PAD = 4;
     private static final float LUCK_STEP = 1.0f;
     private static final float FINE_LUCK_STEP = 0.5f;
     private static final int SEARCH_MAX_LENGTH = 120;
@@ -196,9 +194,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private record TagChip(UiRect rect, String text) {
     }
 
-    private record StatusBadge(UiRect rect, UiIcon icon, List<FormattedCharSequence> lines) {
-    }
-
     private record BranchControls(SimulationOptions options, SimulationInput input, Selection world, boolean editable) {
     }
 
@@ -208,7 +203,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
     private record BranchCard(UiRect rect, int stripeColor, @Nullable UiIcon headIcon,
                               @Nullable List<FormattedCharSequence> headLines, @Nullable MiniButton headAction,
-                              @Nullable StatusBadge headBadge,
                               int headDividerY, int slotDividerY,
                               List<CardLine> lines, List<CandidateSlot> slots) {
     }
@@ -874,8 +868,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         if (uncertain > 0 || activeFilter == FilterBucket.UNCERTAIN) {
             specs.add(new PillSpec(FilterBucket.UNCERTAIN, UiAtlas.icon(UiAtlas.Icon.HELP),
                     lightboxText("filter_uncertain", uncertain),
-                    JournalTextColors.PROB_UNKNOWN, JournalPalette.BORDER_WARM, UiAtlas.STAT_PILL_SUBTLE,
-                    ScenarioSession.text("branches.uncertain_hint")));
+                    JournalTextColors.PROB_UNKNOWN, JournalPalette.BORDER_WARM, UiAtlas.STAT_PILL_SUBTLE, null));
         }
         if (excluded > 0 || activeFilter == FilterBucket.EXCLUDED) {
             specs.add(new PillSpec(FilterBucket.EXCLUDED, UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED),
@@ -990,27 +983,14 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         UiIcon headIcon = null;
         List<FormattedCharSequence> headLines = null;
         MiniButton headAction = layoutCardAction(font, snapshot, options, evaluated, innerX, curY, innerW);
-        StatusBadge headBadge = null;
         int headDividerY = -1;
 
         int constraints = constraintCount(group);
         boolean singleCondition = isSingleCollapsibleBranch(group, constraints);
         if (kind == BranchKind.UNCERTAIN || kind == BranchKind.EXCLUDED || headAction != null || !singleCondition) {
-            int rightReserve = 0;
-            int headHeight = 11;
-            if (kind == BranchKind.UNCERTAIN) {
-                Uncertainty uncertainty = Uncertainty.forBranch(group.uncertain(), group.source());
-                headIcon = uncertainty.sourceIcon();
-                headBadge = layoutStatusBadge(font, evaluated, uncertainty, innerX, curY, innerW);
-                rightReserve = headBadge.rect().width() + CONTROL_GAP;
-                headHeight = headBadge.rect().height();
-            } else {
-                headIcon = kind.icon;
-                if (headAction != null) {
-                    rightReserve = headAction.rect().width() + CONTROL_GAP;
-                    headHeight = CONTROL_HEIGHT;
-                }
-            }
+            int rightReserve = headAction == null ? 0 : headAction.rect().width() + CONTROL_GAP;
+            int headHeight = headAction == null ? font.lineHeight + 1 : CONTROL_HEIGHT;
+            headIcon = kind == BranchKind.UNCERTAIN ? ScenarioBranchCondition.sourceIcon(group.source()) : kind.icon;
             MutableComponent title = singleCondition && kind == BranchKind.BLOCKED
                     ? ScenarioSession.text(kind.labelKey).copy() : summarizeGroup(group, evaluated.ordinal(), constraints);
             if (kind == BranchKind.TRIGGERABLE || kind == BranchKind.EXCLUDED) {
@@ -1118,28 +1098,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
 
         UiRect rect = new UiRect(x, y, width, Math.max(36, slotsBottom - y + CARD_PAD));
-        return new BranchCard(rect, kind.stripeColor, headIcon, headLines, headAction, headBadge,
+        return new BranchCard(rect, kind.stripeColor, headIcon, headLines, headAction,
                 headDividerY, slotDividerY, lines, slots);
-    }
-
-    private StatusBadge layoutStatusBadge(Font font, EvaluatedGroup evaluated, Uncertainty uncertainty,
-                                          int x, int y, int width) {
-        UiIcon icon = UiAtlas.icon(UiAtlas.Icon.HELP);
-        int labelInset = STATUS_BADGE_PAD + icon.width() + CONTROL_GAP;
-        int padding = labelInset + STATUS_BADGE_PAD;
-        int maxWidth = width - CARD_TITLE_INSET - CONTROL_GAP - MIN_CARD_TITLE_WIDTH;
-        int badgeWidth = Math.min(maxWidth, font.width(uncertainty.label()) + padding);
-        List<FormattedCharSequence> lines = font.split(uncertainty.label(), badgeWidth - padding);
-        int badgeHeight = Math.max(13, lines.size() * font.lineHeight + STATUS_BADGE_PAD);
-        UiRect rect = new UiRect(x + width - badgeWidth, y, badgeWidth, badgeHeight);
-
-        List<Component> tooltip = new ArrayList<>();
-        String source = evaluated.group().source();
-        if (!source.isEmpty() && !"observed".equals(source)) {
-            tooltip.add(ScenarioSession.text("injection.known", source).copy().withStyle(TooltipBuilder.ACCENT));
-        }
-        registerHotspot("card_status_" + evaluated.ordinal(), rect, UiRichTooltipSpec.of(tooltip), null);
-        return new StatusBadge(rect, icon, lines);
     }
 
     private @Nullable MiniButton layoutCardAction(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options,
@@ -1411,10 +1371,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             int innerRight = card.rect().right() - CARD_PAD;
             if (card.headLines() != null && card.headIcon() != null) {
                 int hy = card.rect().y() + CARD_PAD;
-                if (card.headBadge() != null) {
-                    int titleHeight = card.headLines().size() * (font.lineHeight + 1);
-                    hy += Math.max(0, (card.headBadge().rect().height() - titleHeight) / 2);
-                }
                 card.headIcon().render(graphics, innerX, hy + (font.lineHeight - 10) / 2);
                 for (FormattedCharSequence line : card.headLines()) {
                     graphics.drawString(font, line, innerX + CARD_TITLE_INSET, hy, TEXT_COLORS.title(), false);
@@ -1423,9 +1379,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             }
             if (card.headAction() != null) {
                 renderMiniButton(graphics, font, card.headAction(), hoveredId, pressedId);
-            }
-            if (card.headBadge() != null) {
-                renderStatusBadge(graphics, font, card.headBadge());
             }
             if (card.headDividerY() >= 0) {
                 graphics.fill(innerX, card.headDividerY(), innerRight, card.headDividerY() + 1,
@@ -1478,19 +1431,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                             () -> UnsuspiciousUiTheme.PARCHMENT);
                 }
             }
-        }
-    }
-
-    private static void renderStatusBadge(GuiGraphics graphics, Font font, StatusBadge badge) {
-        UiRect rect = badge.rect();
-        UiPixelShapes.drawTagChip(graphics, rect, JournalPalette.BADGE_NEUTRAL_BG, JournalPalette.BADGE_NEUTRAL_BORDER);
-        UiIcon icon = badge.icon();
-        icon.render(graphics, rect.x() + STATUS_BADGE_PAD, rect.y() + (rect.height() - icon.height()) / 2);
-        int textX = rect.x() + STATUS_BADGE_PAD + icon.width() + CONTROL_GAP;
-        int textY = rect.y() + (rect.height() - badge.lines().size() * font.lineHeight + 1) / 2;
-        for (FormattedCharSequence line : badge.lines()) {
-            graphics.drawString(font, line, textX, textY, JournalTextColors.PROB_UNKNOWN, false);
-            textY += font.lineHeight;
         }
     }
 

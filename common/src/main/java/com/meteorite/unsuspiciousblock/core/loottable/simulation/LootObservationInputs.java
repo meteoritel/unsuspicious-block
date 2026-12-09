@@ -132,6 +132,7 @@ final class LootObservationInputs {
         var rules = new CompoundTag();
         var pools = new ListTag();
         for (var pool : table.pools()) {
+            if (pool.gate().estimated()) reads.complete = false;
             if (pool.gate().chance() == 0) continue;
             var value = new CompoundTag();
             value.put("gate", gate(pool.gate()));
@@ -157,6 +158,7 @@ final class LootObservationInputs {
     private ListTag entries(List<LootProgram.Entry> entries, Reads reads) {
         var values = new ListTag();
         for (var entry : entries) {
+            if (entry.gate().estimated()) reads.complete = false;
             var value = new CompoundTag();
             value.put("gate", gate(entry.gate()));
             if (entry.gate().chance() == 0) {
@@ -216,6 +218,7 @@ final class LootObservationInputs {
     static ListTag functions(List<LootProgram.Function> functions, Reads reads) {
         var values = new ListTag();
         for (var function : functions) {
+            if (function.gate().estimated()) reads.complete = false;
             if (function.gate().chance() == 0) continue;
             var input = function.input();
             boolean opaque = input == null && function.group() == null && function.stackOutcomes() == null

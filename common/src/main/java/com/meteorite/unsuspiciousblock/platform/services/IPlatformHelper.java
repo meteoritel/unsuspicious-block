@@ -13,6 +13,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.nio.file.Path;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 import net.minecraft.server.MinecraftServer;
@@ -92,6 +93,16 @@ public interface IPlatformHelper {
     /** 返回新建战利品上下文的初始查询 ID。 */
     default @Nullable ResourceLocation initialLootQueryId() {
         return null;
+    }
+
+    /** 将已知查询 ID 绑定到平台的条件试验上下文。 */
+    @SuppressWarnings("unused") // 由带有查询 ID 的平台实现。
+    default void bindLootTrialQuery(LootContext.Builder builder, ResourceLocation queryId) {
+    }
+
+    /** 当前平台的原版钓鱼入口是否将鱼钩所有者绑定为攻击者。 */
+    default boolean fishingBindsOwnerAsAttacker() {
+        return false;
     }
 
     /** 查询当前资源代的有序 GLM 链及匹配表域，不触发修改器执行。 */

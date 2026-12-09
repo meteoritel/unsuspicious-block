@@ -44,14 +44,11 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
     record IndexedCondition(int index, LootConditionInfo condition, Truth truth) {
     }
 
-    record Uncertainty(UiIcon sourceIcon, Component label) {
-        static Uncertainty forBranch(boolean probabilityUnknown, String source) {
-            boolean observed = "observed".equals(source);
-            UiAtlas.Icon icon = observed ? UiAtlas.Icon.NOTE_BADGE
-                    : source.isEmpty() ? UiAtlas.Icon.BRANCH_ARROW : UiAtlas.Icon.CHILD_BADGE;
-            String labelKey = probabilityUnknown ? "branch.probability_unknown" : "branch.condition_pending";
-            return new Uncertainty(UiAtlas.icon(icon), ScenarioSession.text(labelKey));
+    static UiIcon sourceIcon(String source) {
+        if ("observed".equals(source)) {
+            return UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
         }
+        return UiAtlas.icon(source.isEmpty() ? UiAtlas.Icon.BRANCH_ARROW : UiAtlas.Icon.CHILD_BADGE);
     }
 
     static List<IndexedCondition> sortByTruth(List<LootConditionInfo> conditions, SimulationInput input, Selection world) {

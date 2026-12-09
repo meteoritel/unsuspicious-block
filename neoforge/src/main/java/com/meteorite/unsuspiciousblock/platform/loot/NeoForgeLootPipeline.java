@@ -357,7 +357,8 @@ public final class NeoForgeLootPipeline {
         Domain domain;
         boolean overlay = false;
         if (phase.scope().isEmpty()) {
-            domain = builtIn("phase-0", NeoForgeLootBuiltins.branch(new RuleEffect.NoOp(), new ExactChance(1)));
+            domain = builtIn("phase-0", NeoForgeLootRuleSource.singleEffect(
+                    new RuleEffect.NoOp(), new ExactChance(1)));
         } else {
             var builtIn = NeoForgeLootBuiltins.read(generation.context().server(), slot.modifier());
             if (builtIn != null) {
@@ -392,7 +393,7 @@ public final class NeoForgeLootPipeline {
                     String ruleVersion = ModVersionRange.installed(slot.id().getNamespace());
                     domain = new Domain(new RuleProvenance(Tier.OPAQUE_FALLBACK, owner,
                             SEMANTIC_VERSION + "/" + version + "/" + ruleVersion), TableScope.Unrestricted.INSTANCE,
-                            new BranchModel.Sequential(List.of(NeoForgeLootBuiltins.branch(
+                            new BranchModel.Sequential(List.of(NeoForgeLootRuleSource.singleEffect(
                                     new RuleEffect.OpaqueEffect(RuleEffect.OpaqueMutationKind.ARBITRARY,
                                             new ItemScope.Unrestricted(), List.of()), new ExactChance(1)))));
                     diagnostics.add(diagnostic(slot, codecType, "opaque_fallback", "No matching modifier semantics"));

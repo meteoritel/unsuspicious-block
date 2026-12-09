@@ -443,6 +443,15 @@ final class LootProgramCompiler {
     }
 
     private Gate condition(LootItemCondition condition) {
+        var mathematical = conditionByModel(condition);
+        if (trials == null || mathematical.known()) {
+            return mathematical;
+        }
+        return trials.bind(condition, predicates, host, tool, queriedTable, unboundQuery,
+                profile.luck(), unboundFreshLuck, mathematical);
+    }
+
+    private Gate conditionByModel(LootItemCondition condition) {
         if (condition instanceof ConditionReference(var key)) {
             return predicates.expand(key.location(), this::condition, Gate.OPAQUE);
         }
@@ -486,7 +495,9 @@ final class LootProgramCompiler {
             return semantic.trigger() == null ? scope : scope.and(trigger(semantic.trigger()));
         }
         Class<?> type = condition.getClass();
-        if (type == AllOfCondition.class) return all(((CompositeLootItemCondition) condition).terms);
+        if (type == AllOfCondition.class) {
+            return all(((AllOfCondition) condition).terms);
+        }
         if (type == AnyOfCondition.class) {
             Gate result = Gate.NEVER;
             for (LootItemCondition term : ((CompositeLootItemCondition) condition).terms) {
@@ -495,8 +506,9 @@ final class LootProgramCompiler {
             }
             return result;
         }
-        if (type == InvertedLootItemCondition.class)
+        if (type == InvertedLootItemCondition.class) {
             return condition(((InvertedLootItemCondition) condition).term()).not();
+        }
         return switch (rules.conditionSemantics(condition)) {
             case ConditionSemantics.Chance(float threshold) -> floatGate(threshold);
             case ConditionSemantics.UniformChance fact -> LootNumberDistribution.uniformChance(fact);
@@ -531,14 +543,8 @@ final class LootProgramCompiler {
                         ? UnknownReason.PLAYER_STATE : UnknownReason.WORLD_FACT;
                 yield conditionFact(condition, reason);
             }
-            case ConditionSemantics.Unknown ignored -> {
-                if (condition instanceof MatchTool) yield originalToolPredicate(condition);
-                var typeId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-                if (trials == null || typeId == null
-                        || typeId.getNamespace().equals(ResourceLocation.DEFAULT_NAMESPACE)) yield Gate.OPAQUE;
-                yield trials.bind(condition, host, tool, queriedTable, unboundQuery,
-                        profile.luck(), unboundFreshLuck);
-            }
+            case ConditionSemantics.Unknown ignored ->
+                    condition instanceof MatchTool ? originalToolPredicate(condition) : Gate.OPAQUE;
         };
     }
 

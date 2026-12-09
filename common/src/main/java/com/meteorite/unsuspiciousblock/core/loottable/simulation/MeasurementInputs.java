@@ -452,13 +452,13 @@ public final class MeasurementInputs {
     }
 
     private void conditionInputs(Writer out, LootItemCondition condition, JsonObject encoded) {
+        if (rules.conditionSampling(condition) != null) throw new UncapturedInput();
         var semantic = rules.resolvedCondition(condition);
         bool(out, semantic != null);
         if (semantic != null) {
             conditionSemantic(out, semantic);
             return;
         }
-        if (rules.conditionSampling(condition) != null) throw new UncapturedInput();
         switch (condition) {
             case CompositeLootItemCondition composite -> conditions(out, composite.terms);
             case InvertedLootItemCondition(var term) -> condition(out, term);

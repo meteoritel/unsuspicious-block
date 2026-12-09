@@ -10,6 +10,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootTable;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -22,10 +23,13 @@ public abstract class LootTableModifierTrackingMixin {
     @Shadow(remap = false)
     public abstract ResourceLocation getLootTableId();
 
+    @Shadow
+    public abstract LootContextParamSet getParamSet();
+
     @WrapMethod(method = "getRandomItems(Lnet/minecraft/world/level/storage/loot/LootContext;)Lit/unimi/dsi/fastutil/objects/ObjectArrayList;")
     private ObjectArrayList<ItemStack> unsuspiciousblock$trackFullRoll(
             LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
-        return NeoForgeLootTracking.drawFull(getLootTableId(), context, original);
+        return NeoForgeLootTracking.drawFull(getLootTableId(), getParamSet(), context, original);
     }
 
     @WrapOperation(

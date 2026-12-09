@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.SimulationContext;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
@@ -39,14 +40,19 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
 
     /** 刷扫或容器抽取使用 CHEST 参数。无玩家开启容器时，该实体参数可缺省。 */
     public static LootHost chest(boolean brushing) {
-        return new LootHost(LootContextParamSets.CHEST, Map.of(
-                LootContextParams.THIS_ENTITY, brushing ? Fact.PRESENT : Fact.UNBOUND), Actor.PLAYER, true, NO_VALUES);
+        var facts = Map.<LootContextParam<?>, Fact>of(
+                LootContextParams.THIS_ENTITY, brushing ? Fact.PRESENT : Fact.UNBOUND,
+                LootContextParams.ATTACKING_ENTITY, Fact.ABSENT);
+        return new LootHost(LootContextParamSets.CHEST, facts, Actor.PLAYER, true, NO_VALUES);
     }
 
     /** 游戏钓鱼入口传递鱼竿、原点及鱼钩。 */
     public static LootHost fishing() {
-        return new LootHost(LootContextParamSets.FISHING, Map.of(
-                LootContextParams.THIS_ENTITY, Fact.PRESENT), Actor.FISHING_HOOK, true, NO_VALUES);
+        Fact attacker = Services.PLATFORM.fishingBindsOwnerAsAttacker() ? Fact.PRESENT : Fact.ABSENT;
+        var facts = Map.<LootContextParam<?>, Fact>of(
+                LootContextParams.THIS_ENTITY, Fact.PRESENT,
+                LootContextParams.ATTACKING_ENTITY, attacker);
+        return new LootHost(LootContextParamSets.FISHING, facts, Actor.FISHING_HOOK, true, NO_VALUES);
     }
 
     /** 淘洗使用 BLOCK 参数集，实际始终传递玩家且省略爆炸半径。 */
@@ -65,7 +71,8 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
     /** 新建钓鱼上下文传递父级的实体，且调用本身要求鱼竿和原点已存在。 */
     LootHost freshFishing() {
         return new LootHost(LootContextParamSets.FISHING,
-                Map.of(LootContextParams.THIS_ENTITY, fact(LootContextParams.THIS_ENTITY)), actor, true, NO_VALUES);
+                Map.of(LootContextParams.THIS_ENTITY, fact(LootContextParams.THIS_ENTITY),
+                        LootContextParams.ATTACKING_ENTITY, Fact.ABSENT), actor, true, NO_VALUES);
     }
 
     /** 根据游戏调用处的绑定读取参数事实。 */
@@ -158,8 +165,12 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         };
         if (role == ContextRequirement.PlayerRole.THIS_ENTITY || role == ContextRequirement.PlayerRole.THIS_THEN_ATTACKING
                 && actorPlayer.equals(Gate.ALWAYS)) return actorPlayer;
-        var attacker = fact(LootContextParams.ATTACKING_ENTITY) == Fact.ABSENT ? Gate.NEVER
-                : new Gate(1, UnknownReason.PLAYER_STATE);
+        Fact attackerFact = fact(LootContextParams.ATTACKING_ENTITY);
+        Gate attacker = switch (attackerFact) {
+            case ABSENT -> Gate.NEVER;
+            case PRESENT -> actor == Actor.FISHING_HOOK ? Gate.ALWAYS : new Gate(1, UnknownReason.PLAYER_STATE);
+            case UNBOUND -> new Gate(1, UnknownReason.PLAYER_STATE);
+        };
         return role == ContextRequirement.PlayerRole.ATTACKING_ENTITY || attacker.chance() > 0 ? attacker : actorPlayer;
     }
 

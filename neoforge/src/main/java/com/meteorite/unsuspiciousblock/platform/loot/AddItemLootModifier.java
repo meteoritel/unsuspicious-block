@@ -7,6 +7,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -29,7 +30,7 @@ import java.util.List;
  * 仅保留首个并丢弃其余。因此本修改器采用"替换"语义——触发时清空原版结果并放入目标物品，
  * 确保注入物品可被实际获得。
  */
-public class AddItemLootModifier extends LootModifier {
+public class AddItemLootModifier extends LootModifier implements NeoForgeLootRuleSource {
 
     public static final MapCodec<AddItemLootModifier> CODEC = RecordCodecBuilder.mapCodec(inst ->
             inst.group(
@@ -50,7 +51,8 @@ public class AddItemLootModifier extends LootModifier {
     }
 
     @Override
-    protected @NotNull ObjectArrayList<ItemStack> doApply(@NotNull ObjectArrayList<ItemStack> generatedLoot, LootContext context) {
+    protected @NotNull ObjectArrayList<ItemStack> doApply(
+            @NotNull ObjectArrayList<ItemStack> generatedLoot, LootContext context) {
         if (context.getRandom().nextFloat() < chance) {
             // 考古表只允许 1 个物品：清空原版结果后放入目标物品，避免被 BrushableBlockEntity 丢弃
             generatedLoot.clear();
@@ -64,8 +66,15 @@ public class AddItemLootModifier extends LootModifier {
         return CODEC;
     }
 
-    RuleBranch domainBranch() {
-        return NeoForgeLootBuiltins.branch(new RuleEffect.ReplaceAll(List.of(new ItemStack(item))), ExactChance.fromFloat(chance));
+    @Override
+    public final Class<? extends IGlobalLootModifier> ruleSourceType() {
+        return AddItemLootModifier.class;
+    }
+
+    @Override
+    public final RuleBranch ruleBranch(HolderLookup.Provider registries) {
+        return NeoForgeLootRuleSource.singleEffect(
+                new RuleEffect.ReplaceAll(List.of(new ItemStack(item))), ExactChance.fromFloat(chance));
     }
 
 }

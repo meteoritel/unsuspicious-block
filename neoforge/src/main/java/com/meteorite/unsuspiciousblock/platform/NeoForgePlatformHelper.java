@@ -14,6 +14,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
+import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
@@ -57,6 +58,16 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     @Override
     public ResourceLocation initialLootQueryId() {
         return LootTableIdCondition.UNKNOWN_LOOT_TABLE;
+    }
+
+    @Override
+    public void bindLootTrialQuery(LootContext.Builder builder, ResourceLocation queryId) {
+        builder.withQueriedLootTableId(queryId);
+    }
+
+    @Override
+    public boolean fishingBindsOwnerAsAttacker() {
+        return true;
     }
 
     /** 与全局修改器共用本代声明和 SPI，目录中的普通战利品条件也可登记动态依赖。 */

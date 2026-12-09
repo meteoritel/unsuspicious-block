@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation.ChildCall;
@@ -16,9 +17,13 @@ import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAc
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,12 +35,42 @@ import java.util.function.Consumer;
 /** 用真实 NeoForge 调用栈关联逐条修改器、子表 raw 入口和完整调度。 */
 public final class NeoForgeLootTracking {
     private static final ThreadLocal<Roll> CURRENT = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> DISCOVER_TABLES = new ThreadLocal<>();
 
     private NeoForgeLootTracking() {}
 
     /** 在 raw 之前建立完整抽取帧，避免将它自身的 raw 误判为 GLM 子表调用。 */
-    public static ObjectArrayList<ItemStack> drawFull(@Nullable ResourceLocation table, LootContext context,
-                                                       Operation<ObjectArrayList<ItemStack>> original) {
+    public static ObjectArrayList<ItemStack> drawFull(@Nullable ResourceLocation table, LootContextParamSet parameters,
+                                                      LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
+        boolean newDiscoveryScope = DISCOVER_TABLES.get() == null && supportedHost(parameters, context);
+        if (!newDiscoveryScope) {
+            return trackFull(table, context, original);
+        }
+        DISCOVER_TABLES.set(true);
+        try {
+            return trackFull(table, context, original);
+        } finally {
+            DISCOVER_TABLES.remove();
+        }
+    }
+
+    private static boolean supportedHost(LootContextParamSet parameters, LootContext context) {
+        if (context.hasParam(LootContextParams.DAMAGE_SOURCE)) {
+            return false;
+        }
+        var tracking = LootTrackingContextHolder.current();
+        if (tracking != null) {
+            return LootCapture.supportsTableDiscovery(tracking.lootSource());
+        }
+        if (context.getParamOrNull(LootContextParams.THIS_ENTITY) instanceof FishingHook) {
+            return true;
+        }
+        return (parameters == LootContextParamSets.CHEST || parameters == LootContextParamSets.ARCHAEOLOGY)
+                && context.hasParam(LootContextParams.ORIGIN) && !context.hasParam(LootContextParams.TOOL);
+    }
+
+    private static ObjectArrayList<ItemStack> trackFull(@Nullable ResourceLocation table, LootContext context,
+                                                        Operation<ObjectArrayList<ItemStack>> original) {
         Roll parent = CURRENT.get();
         if (parent != null && parent.suspended) return original.call(context);
         LootTrackingContext tracking = LootTrackingContextHolder.current();
@@ -174,6 +209,15 @@ public final class NeoForgeLootTracking {
     /** 公共 NestedLootTable 已切换父表上下文时，平台 raw 直接透传。 */
     public static void drawRaw(@Nullable ResourceLocation table, LootContext context, Consumer<ItemStack> output,
                                Operation<Void> original) {
+        trackRaw(table, context, output, original);
+        if (table != null && !BuiltInLootTables.EMPTY.location().equals(table) && DISCOVER_TABLES.get() != null
+                && !context.hasParam(LootContextParams.DAMAGE_SOURCE)) {
+            ArchaeologyJournalServerCatalog.recordRuntimeEncounter(context.getLevel().getServer(), table);
+        }
+    }
+
+    private static void trackRaw(@Nullable ResourceLocation table, LootContext context, Consumer<ItemStack> output,
+                                 Operation<Void> original) {
         Roll roll = CURRENT.get();
         if (roll == null || roll.suspended || roll.dispatch == null
                 || roll.tracking != LootTrackingContextHolder.current()) {

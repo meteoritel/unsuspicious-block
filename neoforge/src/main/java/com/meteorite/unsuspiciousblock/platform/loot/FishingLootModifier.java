@@ -1,9 +1,18 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.MergeMode;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
@@ -16,6 +25,8 @@ import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.common.loot.LootModifier;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.List;
+
 /**
  * NeoForge 钓鱼注入器，只负责执行泥地打捞父表。
  * <p>
@@ -24,7 +35,7 @@ import org.jetbrains.annotations.NotNull;
  * 这样门槛与 Fabric 端、与父表页子表入口的说明同源。判定时机与原先作为 GLM 条件时一致
  * （每次施放一次、在抽取子表之前），随机数消耗次序也不变。
  */
-public class FishingLootModifier extends LootModifier {
+public class FishingLootModifier extends LootModifier implements NeoForgeLootRuleSource {
     public static final MapCodec<FishingLootModifier> CODEC = RecordCodecBuilder.mapCodec(instance ->
             instance.group(IGlobalLootModifier.LOOT_CONDITIONS_CODEC.fieldOf("conditions")
                             .forGetter(modifier -> modifier.conditions))
@@ -67,5 +78,23 @@ public class FishingLootModifier extends LootModifier {
     @Override
     public @NotNull MapCodec<? extends IGlobalLootModifier> codec() {
         return CODEC;
+    }
+
+    @Override
+    public final Class<? extends IGlobalLootModifier> ruleSourceType() {
+        return FishingLootModifier.class;
+    }
+
+    @Override
+    public final RuleBranch ruleBranch(HolderLookup.Provider registries) {
+        return new RuleBranch(
+                TableScope.Unrestricted.INSTANCE,
+                List.of(),
+                List.of(new ContextRequirement.RequiresOrigin(), new ContextRequirement.RequiresTool()),
+                List.of(RuntimeLootLinks.MUD_DREDGING_GATE.condition(registries)),
+                new ExactChance(1),
+                new RuleEffect.InvokeTable(RuntimeLootLinks.MUD_DREDGING_TABLE, MergeMode.APPEND,
+                        LootCallSite.Kind.MODIFIER_FRESH_RAW, FreshContext.COPY_FISHING_INPUTS),
+                RuleBranch.BranchNotes.DEFAULT);
     }
 }

@@ -21,7 +21,12 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
-/** 将 Artifacts 自有配置的生效值绑定到笔记条件，避免对未知配置布局推断概率。 */
+/**
+ * 将 Artifacts 自有配置绑定到笔记条件的过渡适配。
+ *
+ * @deprecated 反射配置适配已进入待废弃流程，后续第三方条件接入路线确定后移除。
+ */
+@Deprecated
 public final class ArtifactsLootConditionSemantics implements LootConditionSemanticsProvider {
     private static final String MOD_ID = "artifacts";
     private static final String API_CLASS = "artifacts.Artifacts";

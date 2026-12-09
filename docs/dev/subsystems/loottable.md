@@ -174,13 +174,13 @@ classDiagram
 | Fabric | 表加载事件与刷扫替换 | 生效表与已声明的替换操作 |
 | NeoForge | Global Loot Modifier | 生效表与实际顺序的已建模修改器 |
 
-真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录进度按表 ID 共享，场景页使用当前签发调用的宿主、路径与作用域。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
+真实掉落通过 Loader 执行。具名引用从已注册的生效表条目读取，数据包覆盖和加载事件的改动随表本身参与解析。NeoForge GLM 规则按活跃实例的遍历顺序捕获，内置子表追加经过功能旗标筛选和分栈。NeoForge `AddTableLootModifier` 通过公开 `table()` 入口建模，目标表进入同一生效表快照，因此其中的原版条件、谓词引用与函数沿原版解析路径处理。其他 `IGlobalLootModifier` 的公开契约仅保证 `apply` 与 `codec()`，其 Codec 字段不足以表达通用列表操作；类型模板或实例声明需显式将已知目标表映射为调用，未建模操作保留为不透明效果。原生引用和 GLM 调用记录各自的源表、目标、位置及抽取方式。目录进度按表 ID 共享，场景页使用当前签发调用的宿主、路径与作用域。 [调用位点](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/graph/LootCallSite.java)
 
 NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部 GLM，并按追踪闭包懒激活执行五层解析管线：
 
-1. **Phase 0（外层条件与表域收窄）**：由 `NeoForgeLootOuterConditions` 与独立条件语义管线 `NeoForgeLootConditionSemantics`（含官方 `ModConfigs`/`ModConfigSpec` 只读配置查询 `NeoForgeLootConfig`）解析基类外层条件，先求 `TableScope` 并裁剪不命中当前追踪闭包的修改器；`NeoForgeLootCodec` 仅在后续层级实际读取字段时惰性编码一次并在当前代次内复用。
-2. **Tier 0（内置直读）**：`NeoForgeLootBuiltins` 直接建模 NeoForge 原生 `AddTableLootModifier` 与本模组内置修改器。
-3. **Tier 1（公开 Java SPI）**：`LootSemanticsRegistry` 按注册类型与 `mod_version_range` 匹配显式注册或 `ServiceLoader` 发现的提供方（如可选的 `ArtifactsLootConditionSemantics`）。
+1. **Phase 0（外层条件与表域收窄）**：由 `NeoForgeLootOuterConditions` 与独立条件语义管线 `NeoForgeLootConditionSemantics`（含官方 `ModConfigs`/`ModConfigSpec` 只读配置查询 `NeoForgeLootConfig`）解析 `LootModifier` 基类外层条件，先求 `TableScope` 并裁剪不命中当前追踪闭包的修改器；`IGlobalLootModifier` 自定义实现未继承该基类时没有可统一读取的外层条件数组；`NeoForgeLootCodec` 仅在后续层级实际读取字段时惰性编码一次并在当前代次内复用。
+2. **Tier 0（内置直读）**：`NeoForgeLootBuiltins` 通过 `table()` 建模 NeoForge 原生 `AddTableLootModifier`。本模组修改器通过 `NeoForgeLootRuleSource` 提供同一 `RuleBranch` 模型。
+3. **Tier 1（公开 Java SPI）**：`LootSemanticsRegistry` 按注册类型与 `mod_version_range` 匹配显式注册或 `ServiceLoader` 发现的提供方。现有 `ArtifactsLootConditionSemantics` 反射适配已标记为待废弃。
 4. **Tier 2（Codec 类型模板）**：`NeoForgeLootTypeTemplates` 加载 `loot_modifier_types` Schema v1 模板，按字段契约与条件分派产出复用领域模型。
 5. **Tier 3（实例声明与叠加层）**：`LootRuleDeclarations`（协同 `LootRuleV5Parser`、`LootRuleDocument`、`LootConditionCombiner` 与 `LootDeclaredEffects`）单次扫描 `loot_modifier_rules` Schema v5，`standalone` 独立定义完整领域语义，`overlay` 叠加补充外层条件绑定、场景假设或开放候选。
 6. **Tier 4（最小爆炸半径回退）**：其余活跃修改器落为保留外层表域的 `OpaqueEffect`，将不确定性收束至命中表域内。

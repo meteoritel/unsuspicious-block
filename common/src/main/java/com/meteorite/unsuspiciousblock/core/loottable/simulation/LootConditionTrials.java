@@ -1,33 +1,52 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Values;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
+import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
+import net.minecraft.world.level.storage.loot.predicates.ConditionReference;
+import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-/** 主线程按实际输入积累条件样本，编译后只保留门控。 */
+/** 主线程分批运行已准入的原生条件，编译后向数学求值器交付经验门控。 */
 final class LootConditionTrials {
     private static final int MAX_DRAWS = 2048;
     private static final int MIN_DRAWS = 16;
     private static final long CONDITION_BUDGET = TimeUnit.MILLISECONDS.toNanos(2);
     private static final long SEED = 0x74C82B26L;
+
+    private final ServerLevel level;
     private final LootRuleSet rules;
     private final Map<LootItemCondition, List<Reading>> readings = new IdentityHashMap<>();
     private long deadline;
 
-    LootConditionTrials(LootRuleSet rules) {
+    LootConditionTrials(ServerLevel level, LootRuleSet rules) {
+        this.level = level;
         this.rules = rules;
     }
 
@@ -35,35 +54,84 @@ final class LootConditionTrials {
         this.deadline = deadline;
     }
 
-    Gate bind(LootItemCondition condition, LootHost host, ItemStack stack, @Nullable ResourceLocation query,
-              boolean unboundQuery, float luck, boolean unboundLuck) {
+    Gate bind(LootItemCondition condition, LootPredicateReferences predicates, LootHost host, ItemStack stack,
+              @Nullable ResourceLocation query,
+              boolean unboundQuery, float luck, boolean unboundLuck, Gate unresolved) {
         var contract = rules.conditionSampling(condition);
-        if (contract == null) return Gate.OPAQUE;
-        if (condition.getReferencedContextParams().stream()
-                .anyMatch(param -> param != LootContextParams.TOOL || !contract.readsTool())) return Gate.OPAQUE;
-        if (contract.readsTool() && host.toolFact() == LootHost.Fact.UNBOUND
-                || contract.readsQuery() && unboundQuery || contract.readsLuck() && unboundLuck) return Gate.OPAQUE;
-        var tool = contract.readsTool() && host.tool() ? stack : null;
-        var inputs = new Inputs(tool, contract.readsQuery() ? query : null, contract.readsLuck() ? luck : 0);
-        var candidates = readings.computeIfAbsent(condition, ignored -> new ArrayList<>());
-        var reading = candidates.stream().filter(candidate -> candidate.inputs.equivalent(inputs)).findFirst().orElse(null);
-        if (reading == null) {
-            reading = new Reading(inputs);
-            candidates.add(reading);
+        if (contract == null || contract.readsQuery() && unboundQuery || contract.readsLuck() && unboundLuck) {
+            return unresolved;
         }
-        if (!reading.done) observe(condition, contract, reading);
-        if (reading.failed || reading.draws < MIN_DRAWS) return Gate.OPAQUE;
+
+        var references = new LinkedHashSet<>(contract.additionalParams());
+        if (!collectParams(condition, predicates, references)) {
+            return unresolved;
+        }
+        var values = host.values();
+        for (var parameter : references) {
+            Fact fact = host.fact(parameter);
+            if (fact == Fact.UNBOUND || fact == Fact.PRESENT && !hasTrialValue(parameter, values)) {
+                return unresolved;
+            }
+        }
+        var selected = new Values(
+                references.contains(LootContextParams.ENCHANTMENT_ACTIVE) ? values.enchantmentActive() : null,
+                references.contains(LootContextParams.ENCHANTMENT_LEVEL) ? values.enchantmentLevel() : null,
+                references.contains(LootContextParams.EXPLOSION_RADIUS) ? values.explosionRadius() : null);
+        ItemStack tool = references.contains(LootContextParams.TOOL) && host.tool() ? stack : null;
+        var inputs = new Inputs(tool, selected, contract.readsQuery() ? query : null, contract.readsLuck() ? luck : 0);
+        var candidates = readings.computeIfAbsent(condition, ignored -> new ArrayList<>());
+        for (Reading candidate : candidates) {
+            if (candidate.inputs.equivalent(inputs)) {
+                return measure(condition, candidate, unresolved);
+            }
+        }
+        var parameterSet = LootContextParamSet.builder();
+        references.forEach(parameterSet::optional);
+        var reading = new Reading(inputs, parameterSet.build());
+        candidates.add(reading);
+        return measure(condition, reading, unresolved);
+    }
+
+    private static boolean hasTrialValue(LootContextParam<?> param, Values values) {
+        return param == LootContextParams.TOOL
+                || param == LootContextParams.ENCHANTMENT_ACTIVE && values.enchantmentActive() != null
+                || param == LootContextParams.ENCHANTMENT_LEVEL && values.enchantmentLevel() != null
+                || param == LootContextParams.EXPLOSION_RADIUS && values.explosionRadius() != null;
+    }
+
+    private static boolean collectParams(LootItemCondition condition, LootPredicateReferences predicates,
+                                         Set<LootContextParam<?>> output) {
+        output.addAll(condition.getReferencedContextParams());
+        return switch (condition) {
+            case AllOfCondition all -> all.terms.stream().allMatch(term -> collectParams(term, predicates, output));
+            case AnyOfCondition any -> any.terms.stream().allMatch(term -> collectParams(term, predicates, output));
+            case InvertedLootItemCondition(var term) -> collectParams(term, predicates, output);
+            case ConditionReference(var id) -> predicates.expand(id.location(),
+                    target -> collectParams(target, predicates, output), false);
+            default -> true;
+        };
+    }
+
+    private Gate measure(LootItemCondition condition, Reading reading, Gate unresolved) {
+        if (!reading.done) {
+            observe(condition, reading);
+        }
+        if (reading.failed || reading.draws < MIN_DRAWS) {
+            return unresolved;
+        }
         return Gate.estimate((double) reading.hits / reading.draws);
     }
 
-    private void observe(LootItemCondition condition, ConditionSampling contract, Reading reading) {
-        var inputs = reading.inputs;
+    private void observe(LootItemCondition condition, Reading reading) {
         while (reading.draws < MAX_DRAWS && reading.nanos < CONDITION_BUDGET) {
-            if (System.nanoTime() >= deadline) throw new Yield();
+            if (System.nanoTime() >= deadline) {
+                throw new Yield();
+            }
             long start = System.nanoTime();
             try {
-                if (contract.trial().test(reading.random, inputs.tool == null ? null : inputs.tool.copy(),
-                        inputs.query, inputs.luck)) reading.hits++;
+                if (condition.test(context(reading))) {
+                    reading.hits++;
+                }
                 reading.draws++;
             } catch (RuntimeException | LinkageError | AssertionError failure) {
                 var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
@@ -77,15 +145,34 @@ final class LootConditionTrials {
         reading.done = true;
     }
 
-    private record Inputs(@Nullable ItemStack tool, @Nullable ResourceLocation query, float luck) {
+    private LootContext context(Reading reading) {
+        var inputs = reading.inputs;
+        var values = inputs.values();
+        ItemStack tool = inputs.tool();
+        var params = new LootParams.Builder(level)
+                .withLuck(inputs.luck())
+                .withOptionalParameter(LootContextParams.TOOL, tool == null ? null : tool.copy())
+                .withOptionalParameter(LootContextParams.ENCHANTMENT_ACTIVE, values.enchantmentActive())
+                .withOptionalParameter(LootContextParams.ENCHANTMENT_LEVEL, values.enchantmentLevel())
+                .withOptionalParameter(LootContextParams.EXPLOSION_RADIUS, values.explosionRadius());
+        var builder = new LootContext.Builder(params.create(reading.parameters))
+                .withOptionalRandomSource(reading.random);
+        if (inputs.query() != null) {
+            Services.PLATFORM.bindLootTrialQuery(builder, inputs.query());
+        }
+        return builder.create(Optional.empty());
+    }
+
+    private record Inputs(@Nullable ItemStack tool, Values values, @Nullable ResourceLocation query, float luck) {
         boolean equivalent(Inputs other) {
-            return Objects.equals(query, other.query) && luck == other.luck
+            return Objects.equals(query, other.query) && luck == other.luck && values.equals(other.values)
                     && (tool == null ? other.tool == null : other.tool != null && ItemStack.matches(tool, other.tool));
         }
     }
 
     private static final class Reading {
         private final Inputs inputs;
+        private final LootContextParamSet parameters;
         private final RandomSource random = RandomSource.create(SEED);
         private int hits;
         private int draws;
@@ -93,8 +180,9 @@ final class LootConditionTrials {
         private boolean failed;
         private boolean done;
 
-        private Reading(Inputs inputs) {
+        private Reading(Inputs inputs, LootContextParamSet parameters) {
             this.inputs = inputs;
+            this.parameters = parameters;
         }
     }
 

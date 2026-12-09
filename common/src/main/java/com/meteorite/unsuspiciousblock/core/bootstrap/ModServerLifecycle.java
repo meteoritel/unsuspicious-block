@@ -25,7 +25,7 @@ public final class ModServerLifecycle {
     private static final Entry WORKER = new Entry("simulation-worker", server -> LootProbabilitySimulationWorker.start(),
             LootProbabilitySimulationWorker::tickIfPresent, server -> LootProbabilitySimulationWorker.stop());
     private static final Entry CATALOG = new Entry("journal-catalog", null,
-            ArchaeologyJournalServerCatalog::ensureLoaded, server -> ArchaeologyJournalServerCatalog.invalidate());
+            ArchaeologyJournalServerCatalog::tick, server -> ArchaeologyJournalServerCatalog.invalidate());
     private static final Entry MERCHANT = new Entry("merchant-cat", null, MerchantCatSpawner::tick, MerchantCatTradeManager::stop);
     private static final Entry SHIMMER = new Entry("shimmer", null, ShimmerSpawnService::tick, ShimmerSpawnService::stop);
     private static final Entry REWIND = new Entry("structure-rewind", null,

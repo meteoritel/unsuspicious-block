@@ -109,8 +109,18 @@ public final class LootCapture {
 
     /** 每份新库存独立提交，即使生成发生在另一份库存的回调中。 */
     public static CaptureHandle beginIndependent(Source source) {
-        recordEncounter(source.player(), source.table());
+        var player = source.player();
+        recordEncounter(player, source.table());
+        if (player != null && supportsTableDiscovery(source.type())) {
+            ArchaeologyJournalServerCatalog.recordRuntimeEncounter(player.server, source.table());
+        }
         return beginTracking(source);
+    }
+
+    /** 运行期预热覆盖具备目录玩法宿主的抽取入口。 */
+    public static boolean supportsTableDiscovery(LootSourceType source) {
+        return source == LootSourceType.LOOT_CONTAINER || source == LootSourceType.ARCHAEOLOGY
+                || source == LootSourceType.FISHING || source == LootSourceType.PANNING;
     }
 
     private static CaptureHandle beginTracking(Source source) {
