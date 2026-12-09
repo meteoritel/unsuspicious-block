@@ -57,7 +57,7 @@ import java.util.function.Supplier;
  */
 final class LootProbabilitySimulationJob {
     // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
-    static final int MEASUREMENT_ALGORITHM_VERSION = 4;
+    static final int MEASUREMENT_ALGORITHM_VERSION = 5;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
@@ -468,7 +468,11 @@ final class LootProbabilitySimulationJob {
                     if (targets.groups.contains(source) && seenGroups.add(source)) {
                         groupHits.merge(source, 1, Integer::sum);
                     }
-                    LootResultSignature signature = match.apply(stack);
+                    var itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                    var signature = drop.route().similarSignature(itemId);
+                    if (signature == null) {
+                        signature = match.apply(stack);
+                    }
                     ResourceLocation identity = signature.itemId();
                     if (targets.identities.contains(identity) && seenIdentities.add(identity)) {
                         identityHits.merge(identity, 1, Integer::sum);

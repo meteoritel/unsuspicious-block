@@ -5,7 +5,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantic
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.EnchantmentComponent;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
@@ -145,7 +144,8 @@ final class LootProgramCompiler {
         for (var indexed : rules.matchingBranches(rule, query)) {
             checkBudget(depth);
             var branch = indexed.branch();
-            Gate gate = all(branch.conditions()).and(trigger(branch.trigger()));
+            Gate conditions = all(branch.conditions());
+            Gate gate = conditions.and(trigger(branch.trigger()));
             for (var requirement : branch.requirements()) {
                 gate = gate.and(host.test(requirement));
                 if (requirement instanceof ContextRequirement.RequiresEquipment(var equipment)) {
@@ -165,29 +165,30 @@ final class LootProgramCompiler {
                 } else if (!outcome) gate = Gate.NEVER;
             }
             if (gate.impossible()) continue;
-            var source = CatalogTopology.injectionSource(rule.id().getNamespace());
+            String owner = rule.id().getNamespace();
+            boolean unreadable = outer.unreadableCondition() || conditions.unreadableCondition();
             var tests = branch.inputTests();
             var causes = gate.reason() == null ? Set.<UnknownReason>of() : Set.of(gate.reason());
             var effect = switch (branch.effect()) {
                 case RuleEffect.NoOp ignored -> throw new IllegalStateException("No-op branches do not reach compilation");
                 case RuleEffect.AppendItems(var items) -> new LootProgram.Effect(gate, Operation.APPEND, items,
-                        List.of(), 1, tests, null, source, List.of(), List.of(), causes, null);
+                        List.of(), 1, tests, null, owner, unreadable, List.of(), List.of(), causes, null);
                 case RuleEffect.ReplaceAll(var items) -> new LootProgram.Effect(gate, Operation.REPLACE, items,
-                        List.of(), 1, tests, null, source, List.of(), List.of(), causes, null);
+                        List.of(), 1, tests, null, owner, unreadable, List.of(), List.of(), causes, null);
                 case RuleEffect.RemoveItem(var item) -> new LootProgram.Effect(gate, Operation.REMOVE_ITEM, List.of(),
-                        List.of(), 1, tests, item, source, List.of(), List.of(), causes, null);
+                        List.of(), 1, tests, item, owner, unreadable, List.of(), List.of(), causes, null);
                 case RuleEffect.WeightedSelect(var choices, var merge) -> new LootProgram.Effect(gate, operation(merge),
-                        List.of(), List.of(), 1, tests, null, source, List.of(), weightedSelection(choices), causes, null);
+                        List.of(), List.of(), 1, tests, null, owner, unreadable, List.of(), weightedSelection(choices), causes, null);
                 case InvokeTable call -> new LootProgram.Effect(gate, operation(call.mergeMode()), List.of(),
                         List.of(compileCall(LootRuleSet.call(id, rule.id(), indexed.index(), call),
                                 call.freshContext(), input, depth + 1)),
-                        1, tests, null, source, List.of(), List.of(), causes, null);
+                        1, tests, null, owner, unreadable, List.of(), List.of(), causes, null);
                 case RuleEffect.OpaqueEffect opaque -> new LootProgram.Effect(gate,
                         switch (opaque.mutation()) {
                             case APPEND_ONLY -> Operation.UNKNOWN_APPEND;
                             case REPLACE_OR_CLEAR -> Operation.UNKNOWN_REPLACE;
                             case ARBITRARY -> Operation.UNKNOWN;
-                        }, List.of(), List.of(), 1, tests, null, source,
+                        }, List.of(), List.of(), 1, tests, null, owner, true,
                         opaque.openCandidates().stream().map(BuiltInRegistries.ITEM::get).toList(), List.of(), causes, opaque);
             };
             effects.add(effect);
@@ -439,7 +440,7 @@ final class LootProgramCompiler {
             if (result.impossible()) return result;
             result = result.and(condition(condition));
         }
-        return result;
+        return result.withUnreadableCondition(rules.hasUnreadableConditions(conditions));
     }
 
     private Gate condition(LootItemCondition condition) {

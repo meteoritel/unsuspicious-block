@@ -17,6 +17,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescrip
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationCompositeConditionAccess;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.advancements.critereon.BlockPredicate;
@@ -267,6 +268,7 @@ public final class LootConditionHandlers {
     }
 
     private record Analysis(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions,
+                            @Nullable LootPredicateReferences predicates,
                             Function<LootItemCondition, @Nullable LootConditionSemanticResult> resolver) {}
     private static final ThreadLocal<String> CONDITION_POSITION = new ThreadLocal<>();
 
@@ -284,16 +286,18 @@ public final class LootConditionHandlers {
     /** 绑定声明位置，让无法编码的条件也能在重建时复用其出处。 */
     public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
                                                      LootConditionDescriptions descriptions, @Nullable String position) {
-        return analyzeAll(conditions, ops, descriptions, position, condition -> resolveSemantic(condition, ops, descriptions));
+        return analyzeAll(conditions, ops, descriptions, position, null,
+                condition -> resolveSemantic(condition, ops, descriptions));
     }
 
     /** 使用调用方冻结的条件解析结果，供目录与求值共享同一配置快照。 */
     public static List<LootConditionInfo> analyzeAll(List<LootItemCondition> conditions, DynamicOps<JsonElement> ops,
             LootConditionDescriptions descriptions, @Nullable String position,
+            @Nullable LootPredicateReferences predicates,
             Function<LootItemCondition, @Nullable LootConditionSemanticResult> resolver) {
         Analysis previous = ANALYSIS.get();
         String previousPosition = CONDITION_POSITION.get();
-        ANALYSIS.set(new Analysis(ops, descriptions, resolver));
+        ANALYSIS.set(new Analysis(ops, descriptions, predicates, resolver));
         CONDITION_POSITION.set(position);
         try {
             return analyzeAll(conditions);
@@ -1679,8 +1683,11 @@ public final class LootConditionHandlers {
             ResourceLocation refId = condition instanceof ConditionReference(ResourceKey<LootItemCondition> key)
                     ? key.location() : null;
             LootFunctionPreviewContext previewContext = LootFunctionDescriptions.previewContext();
-            if (refId != null && previewContext != null) {
-                var resolved = previewContext.predicates().expand(refId, target -> {
+            var analysis = ANALYSIS.get();
+            var predicates = analysis != null && analysis.predicates() != null ? analysis.predicates()
+                    : previewContext == null ? null : previewContext.predicates();
+            if (refId != null && predicates != null) {
+                var resolved = predicates.expand(refId, target -> {
                     var lines = analyzeAll(List.of(target));
                     return lines.isEmpty() ? null : lines.getFirst();
                 }, null);
@@ -1692,7 +1699,7 @@ public final class LootConditionHandlers {
                 }
             }
             String display = refId != null ? LootReadableFormat.humanizePath(refId.getPath()) : "?";
-            return partial(new LootConditionInfo(keyOf(condition),
+            return unreadable(new LootConditionInfo(keyOf(condition),
                     Component.translatable(I18N_PREFIX + "reference", display), null)
                     .withSemantics(new ConditionSemantics.Unknown("condition_reference")));
         }

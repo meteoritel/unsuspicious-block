@@ -49,7 +49,7 @@ public final class LootRuleSet {
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, Optional<LootConditionSemanticResult>> resolvedConditions =
             Collections.synchronizedMap(new IdentityHashMap<>());
-    private final Map<LootItemCondition, ConditionSemantics> conditionSemantics =
+    private final Map<LootItemCondition, LootConditionInfo> analyzedConditions =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private volatile Set<ResourceLocation> coveredTables = Set.of();
     private volatile RuleIndex index;
@@ -261,8 +261,26 @@ public final class LootRuleSet {
     }
 
     ConditionSemantics conditionSemantics(LootItemCondition condition) {
-        return conditionSemantics.computeIfAbsent(condition, key ->
-                LootConditionHandlers.analyzeAll(List.of(key), ops, descriptions, null, this::resolvedCondition).getFirst().semantics());
+        return analyzedCondition(condition).semantics();
+    }
+
+    private LootConditionInfo analyzedCondition(LootItemCondition condition) {
+        return analyzedConditions.computeIfAbsent(condition, key ->
+                LootConditionHandlers.analyzeAll(List.of(key), ops, descriptions, null,
+                        sources.predicateReferences(), this::resolvedCondition).getFirst());
+    }
+
+    boolean hasUnreadableConditions(List<LootItemCondition> conditions) {
+        return conditions.stream().anyMatch(this::hasUnreadableCondition);
+    }
+
+    private boolean hasUnreadableCondition(LootItemCondition condition) {
+        var semantic = resolvedCondition(condition);
+        if (semantic != null && (semantic.trigger() instanceof TriggerSpec.ExactChance
+                || semantic.trigger() == null && semantic.description() == null || semantic.toolAbility() != null)) {
+            return false;
+        }
+        return analyzedCondition(condition).hasUnreadableCondition();
     }
 
     /**
@@ -425,11 +443,12 @@ public final class LootRuleSet {
         boolean exact = branch.trigger() instanceof TriggerSpec.ExactChance;
         float chance = exact ? (float) branch.trigger().maximum() : 1;
         var conditions = describeBranch(table, rule, indexed, null);
+        boolean unreadable = hasUnreadableConditions(rule.conditions()) || hasUnreadableConditions(branch.conditions());
         switch (effect) {
             case RuleEffect.AppendItems(var items) ->
-                    addDomainStacks(items, exclusions, source, mode, chance, conditions, completion, !exact, result);
+                    addDomainStacks(items, exclusions, source, mode, chance, conditions, completion, !exact, unreadable, result);
             case RuleEffect.ReplaceAll(var items) ->
-                    addDomainStacks(items, exclusions, source, mode, chance, conditions, completion, !exact, result);
+                    addDomainStacks(items, exclusions, source, mode, chance, conditions, completion, !exact, unreadable, result);
             case RuleEffect.WeightedSelect selection -> {
                 var choices = selection.choices();
                 for (int index = 0; index < choices.size(); index++) {
@@ -438,13 +457,15 @@ public final class LootRuleSet {
                         continue;
                     var eligibility = new ArrayList<>(conditions);
                     eligibility.addAll(describeConditions(choice.conditions(), branchPosition(rule, indexed) + "/choices/" + index));
-                    addDomainStacks(choice.items(), exclusions, source, mode, 1, eligibility, completion, true, result);
+                    boolean unreadableChoice = unreadable || hasUnreadableConditions(choice.conditions());
+                    addDomainStacks(choice.items(), exclusions, source, mode, 1, eligibility, completion, true,
+                            unreadableChoice, result);
                 }
             }
             case RuleEffect.OpaqueEffect opaque -> {
                 for (var item : opaque.openCandidates()) {
-                    result.add(new DeclaredLootInjection(LootResultSignature.plain(item), source, mode, 1,
-                            conditions, completion, true, null));
+                    result.add(new DeclaredLootInjection(LootResultSignature.similarInjection(item, source), source, mode, 1,
+                            conditions, false, true, null));
                 }
             }
             case RuleEffect.NoOp ignored -> {
@@ -458,11 +479,14 @@ public final class LootRuleSet {
 
     private void addDomainStacks(List<ItemStack> items, LootSignaturePolicy exclusions, String source, String mode,
                                  float chance, List<LootConditionInfo> conditions, boolean completion, boolean unresolved,
-                                 List<DeclaredLootInjection> result) {
+                                 boolean unreadable, List<DeclaredLootInjection> result) {
         for (var stack : items) {
             if (stack.isEmpty()) continue;
-            result.add(new DeclaredLootInjection(LootResultSignature.componentExact(stack, exclusions, ops), source, mode,
-                    chance, conditions, completion, unresolved, LootPathQuantity.exact(stack.getCount())));
+            var signature = unreadable
+                    ? LootResultSignature.similarInjection(BuiltInRegistries.ITEM.getKey(stack.getItem()), source)
+                    : exclusions.identify(stack, ops);
+            result.add(new DeclaredLootInjection(signature, source, mode, chance, conditions,
+                    completion && !unreadable, unresolved, LootPathQuantity.exact(stack.getCount())));
         }
     }
 
@@ -493,7 +517,8 @@ public final class LootRuleSet {
                 }
                 var site = call(table, rule.id(), indexed.index(), effect);
                 String mode = effect.mergeMode() == RuleEffect.MergeMode.APPEND ? "append" : "replace";
-                result.add(new InjectionEdge(site, rule.id(), mode, conditions));
+                boolean unreadable = hasUnreadableConditions(rule.conditions()) || hasUnreadableConditions(indexed.branch().conditions());
+                result.add(new InjectionEdge(site, rule.id(), mode, conditions, unreadable ? rule.id().getNamespace() : null));
             }
         }
         return result.isEmpty() ? List.of() : List.copyOf(result);
@@ -531,7 +556,7 @@ public final class LootRuleSet {
         return LootConditionHandlers.analyzeAll(conditions.stream().filter(condition -> {
             var result = resolvedCondition(condition);
             return result == null || result.trigger() != null || result.toolAbility() != null;
-        }).toList(), ops, descriptions, position, this::resolvedCondition);
+        }).toList(), ops, descriptions, position, sources.predicateReferences(), this::resolvedCondition);
     }
 
     private static LootConditionInfo describeInputTest(ResourceLocation id, @Nullable Item item, boolean present) {

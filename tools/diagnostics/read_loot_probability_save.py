@@ -21,7 +21,7 @@ MANIFEST = "manifest.dat"
 CACHE_PATH = Path("data/unsuspiciousblock/loot_cache")
 MANIFEST_VERSION = 1
 # 与 LootObservationShard、LootMeasurementShard 的账本公式一致。
-LAYERS = {"l1": (1, "evidence", 192), "l2": (1, "measurement", 160)}
+LAYERS = {"l1": (2, "evidence", 192), "l2": (2, "measurement", 160)}
 NBT_NUMBERS = {1: ">b", 2: ">h", 3: ">i", 4: ">q", 5: ">f", 6: ">d"}
 
 
@@ -104,6 +104,10 @@ class Reader:
                 return f"Unknown reason_id={self.varint()}"
             case 5:
                 return "Excluded"
+            case 6:
+                lower = self.number(">d")
+                upper = self.number(">d")
+                return f"Estimated [{lower:g}, {upper:g}]"
             case kind:
                 raise ValueError(f"未知 L2 概率类型: {kind}")
 

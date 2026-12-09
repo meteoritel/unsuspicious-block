@@ -61,7 +61,7 @@ public final class RuntimeLootLinks {
      * 并由 {@code gate} 决定"进不进得去"。
      */
     public record InjectionEdge(LootCallSite call, ResourceLocation modifier,
-                                String mode, List<LootConditionInfo> conditions) {
+                                String mode, List<LootConditionInfo> conditions, @Nullable String unreadableSource) {
         public InjectionEdge {
             conditions = List.copyOf(conditions);
         }

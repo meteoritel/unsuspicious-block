@@ -76,7 +76,7 @@ public final class CatalogQueryIndex extends AbstractMap<ResourceLocation, Table
 
     /** 无路径的候选和有直属路径的物品都属于当前表的网格与搜索。 */
     public static boolean hasDirectSource(ItemDefinition item) {
-        return item.acquisitionPaths().isEmpty()
+        return item.signature().similarInjectionSource() != null || item.acquisitionPaths().isEmpty()
                 || item.acquisitionPaths().stream().anyMatch(path -> path.sourceChildTable() == null);
     }
 

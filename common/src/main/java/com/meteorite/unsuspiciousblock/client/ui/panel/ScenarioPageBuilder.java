@@ -18,7 +18,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
@@ -80,7 +79,7 @@ final class ScenarioPageBuilder {
     }
 
     private record GroupKey(List<String> conditionKeys, List<String> extraKeys, LuckGate luck,
-                            boolean uncertain, String source) {
+                            boolean uncertain, boolean hiddenConditions, String source) {
     }
 
     private record GroupEntry(Group group, List<ScenarioBranch> branches) {
@@ -99,6 +98,7 @@ final class ScenarioPageBuilder {
         BLOCKED("branch.unmet", JournalTextColors.SEVERE, UiAtlas.STATUS_BLOCKED, TooltipBuilder.NEGATIVE),
         EXCLUDED("scope.excluded_card", TEXT_COLORS.hint(), UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), TooltipBuilder.HINT),
         UNCERTAIN("branch.uncertain", JournalTextColors.PROB_UNKNOWN, UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL),
+        NEUTRAL("", TEXT_COLORS.title(), UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL),
         TRIGGERABLE("branch.triggerable", JournalTextColors.PROB_PROBABILISTIC, UiAtlas.CHANCE_DICE, TooltipBuilder.TITLE),
         AVAILABLE("branch.met", JournalTextColors.COMPLETED, UiAtlas.icon(UiAtlas.Icon.ENABLED), TooltipBuilder.POSITIVE);
 
@@ -222,23 +222,27 @@ final class ScenarioPageBuilder {
 
         Map<GroupKey, GroupEntry> groups = new LinkedHashMap<>();
         for (ScenarioBranch branch : snapshot.descriptor().branches()) {
-            List<LootConditionInfo> visibleConditions = visibleBranchConditions(branch.conditions());
-            List<LootConditionInfo> visibleExtras = visibleBranchConditions(branch.requirements());
-            if (!hasScenarioThreshold(branch, visibleConditions, visibleExtras)) {
+            List<LootConditionInfo> visibleConditions = ScenarioBranchCondition.visibleConditions(branch.conditions());
+            List<LootConditionInfo> visibleExtras = ScenarioBranchCondition.visibleConditions(branch.requirements());
+            boolean hidden = ScenarioBranchCondition.hasHiddenConditions(branch);
+            boolean threshold = ScenarioBranchCondition.hasVisibleThreshold(branch, visibleConditions, visibleExtras);
+            boolean showConditions = hidden ? !visibleConditions.isEmpty() || !visibleExtras.isEmpty() : branch.uncertain();
+            if (!threshold && !showConditions) {
                 continue;
             }
             GroupKey key = new GroupKey(
                     visibleConditions.stream().map(ScenarioBranchCondition::displayKey).toList(),
                     visibleExtras.stream().map(ScenarioBranchCondition::displayKey).toList(),
-                    branch.luck(), branch.uncertain(), branch.sourceKey());
+                    branch.luck(), branch.uncertain(), hidden, branch.sourceKey());
             groups.computeIfAbsent(key, ignored -> new GroupEntry(
                     new Group(visibleConditions, visibleExtras, branch.luck(),
-                            branch.uncertain(), branch.injectionSource()),
+                            hidden || branch.uncertain(), branch.injectionSource()),
                     new ArrayList<>())).branches().add(branch);
         }
 
         if (groups.isEmpty()) {
-            if (structure.modifierNotices().isEmpty() && options.controls().mods().isEmpty()) {
+            if (structure.modifierNotices().isEmpty() && options.controls().mods().isEmpty()
+                    && ScenarioBranchCondition.allUnconditional(snapshot.descriptor().branches())) {
                 content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.branches"), resetIcons, List.of()));
                 content.add(new UiNode.Gap(4));
                 content.add(new UiNode.Row(6, UiNode.NO_PARENT,
@@ -251,24 +255,27 @@ final class ScenarioPageBuilder {
             List<EvaluatedGroup> blocked = new ArrayList<>();
             List<EvaluatedGroup> uncertain = new ArrayList<>();
             List<EvaluatedGroup> excluded = new ArrayList<>();
+            BranchContext context = new BranchContext(snapshot, options, input, world, recommendTarget);
             int ordinal = 0;
             for (GroupEntry entry : groups.values()) {
                 Group group = entry.group();
                 List<ScenarioBranch> branches = entry.branches();
                 BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(
                         branches.getFirst(), input, world, JournalClientConnection.scenario().conditionRegistries());
-                BranchAppearance appearance = disabled.contains(branches.getFirst().sourceKey())
-                        ? BranchAppearance.EXCLUDED : BranchAppearance.from(status, group.uncertain());
+                var first = branches.getFirst();
+                BranchAppearance appearance = disabled.contains(first.sourceKey()) ? BranchAppearance.EXCLUDED
+                        : ScenarioBranchCondition.hasHiddenConditions(first) ? BranchAppearance.NEUTRAL
+                        : BranchAppearance.from(status, group.uncertain());
                 EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, status, appearance);
                 switch (appearance) {
                     case BLOCKED -> blocked.add(evaluated);
                     case EXCLUDED -> excluded.add(evaluated);
                     case UNCERTAIN -> uncertain.add(evaluated);
                     case TRIGGERABLE, AVAILABLE -> available.add(evaluated);
+                    case NEUTRAL -> addBranch(content, context, evaluated, locate);
                 }
             }
 
-            BranchContext context = new BranchContext(snapshot, options, input, world, recommendTarget);
             appendBucket(content, context,
                     Heading.SECTION_AVAILABLE,
                     text("branches.available", available.size()),
@@ -408,24 +415,6 @@ final class ScenarioPageBuilder {
                 List.of(), tip, null, action));
     }
 
-    private static List<LootConditionInfo> visibleBranchConditions(List<LootConditionInfo> raw) {
-        return raw.stream()
-                .filter(condition -> !ProbabilityFormat.isTrivialConfigCondition(condition))
-                .toList();
-    }
-
-    private static boolean hasScenarioThreshold(ScenarioBranch branch,
-                                                List<LootConditionInfo> visibleConditions,
-                                                List<LootConditionInfo> visibleExtras) {
-        if (branch.uncertain() || !branch.luck().isTrivial()) {
-            return true;
-        }
-        if (visibleConditions.stream().anyMatch(condition -> !(condition.semantics() instanceof ConditionSemantics.Chance))) {
-            return true;
-        }
-        return visibleExtras.stream().anyMatch(condition -> !(condition.semantics() instanceof ConditionSemantics.Chance));
-    }
-
     private static void appendBucket(List<UiNode> content,
                                      BranchContext context,
                                      Heading headingKind,
@@ -466,8 +455,8 @@ final class ScenarioPageBuilder {
                 && solveTarget == null && singleCondition) {
             addCollapsedBranchHeader(nodes, group, context);
         } else {
-            Component badgeText = text(appearance.labelKey);
-            UiIcon headIcon = appearance == BranchAppearance.UNCERTAIN
+            Component badgeText = appearance == BranchAppearance.NEUTRAL ? Component.empty() : text(appearance.labelKey);
+            UiIcon headIcon = appearance == BranchAppearance.UNCERTAIN || appearance == BranchAppearance.NEUTRAL
                     ? ScenarioBranchCondition.sourceIcon(group.source()) : appearance.icon;
             MutableComponent title = (singleCondition && appearance == BranchAppearance.BLOCKED
                     ? badgeText.copy() : summarizeGroup(group, evaluated.ordinal(), constraints)).withStyle(ChatFormatting.BOLD);
@@ -488,7 +477,7 @@ final class ScenarioPageBuilder {
                                     .withStyle(TooltipBuilder.HINT)),
                             null, () -> context.recommendTarget().accept(solveTarget)));
             nodes.add(new UiNode.Row(4, UiNode.NO_PARENT,
-                    new UiNode.InlineIcon(headIcon, immutableBranchTooltip, status, null),
+                    new UiNode.InlineIcon(headIcon, immutableBranchTooltip, appearance == BranchAppearance.NEUTRAL ? null : status, null),
                     title, TEXT_COLORS.title(), actions, immutableBranchTooltip,
                     Heading.ENTRY, null));
 
@@ -533,12 +522,14 @@ final class ScenarioPageBuilder {
                     icon = new UiIcon.Item(new ItemStack(branch.kind().equals("table") ? Items.BOOK : Items.NAME_TAG));
                     name = target.name();
                 }
-                tooltip = List.of(
-                        name.copy().withStyle(TooltipBuilder.BODY),
-                        text("conditions.target_kind." + branch.kind()).withStyle(TooltipBuilder.LABEL),
-                        text(appearance.labelKey).withStyle(appearance.tooltipStyle),
-                        text("conditions.locate").withStyle(TooltipBuilder.HINT)
-                );
+                var lines = new ArrayList<Component>();
+                lines.add(name.copy().withStyle(TooltipBuilder.BODY));
+                lines.add(text("conditions.target_kind." + branch.kind()).withStyle(TooltipBuilder.LABEL));
+                if (appearance != BranchAppearance.NEUTRAL) {
+                    lines.add(text(appearance.labelKey).withStyle(appearance.tooltipStyle));
+                }
+                lines.add(text("conditions.locate").withStyle(TooltipBuilder.HINT));
+                tooltip = List.copyOf(lines);
                 action = () -> locate.accept(branch.kind(), branch.target());
             }
             icons.add(new UiNode.InlineIcon(icon, tooltip, branch, action));

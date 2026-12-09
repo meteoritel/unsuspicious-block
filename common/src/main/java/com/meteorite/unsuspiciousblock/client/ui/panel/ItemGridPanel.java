@@ -825,7 +825,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     private static boolean recommendable(GridItem item) {
-        return item.unlocked() && (!item.adjustmentHints().isEmpty() || item.probability() instanceof Probability.Excluded);
+        return item.unlocked() && item.signature().similarInjectionSource() == null
+                && (!item.adjustmentHints().isEmpty() || item.probability() instanceof Probability.Excluded);
     }
 
     private static int luckBadgeX(int cellX, int cellWidth, boolean hasRecommendationBadge) {

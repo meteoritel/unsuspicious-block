@@ -180,7 +180,7 @@ NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部
 
 1. **Phase 0（外层条件与表域收窄）**：由 `NeoForgeLootOuterConditions` 与独立条件语义管线 `NeoForgeLootConditionSemantics`（含官方 `ModConfigs`/`ModConfigSpec` 只读配置查询 `NeoForgeLootConfig`）解析 `LootModifier` 基类外层条件，先求 `TableScope` 并裁剪不命中当前追踪闭包的修改器；`IGlobalLootModifier` 自定义实现未继承该基类时没有可统一读取的外层条件数组；`NeoForgeLootCodec` 仅在后续层级实际读取字段时惰性编码一次并在当前代次内复用。
 2. **Tier 0（内置直读）**：`NeoForgeLootBuiltins` 通过 `table()` 建模 NeoForge 原生 `AddTableLootModifier`。本模组修改器通过 `NeoForgeLootRuleSource` 提供同一 `RuleBranch` 模型。
-3. **Tier 1（公开 Java SPI）**：`LootSemanticsRegistry` 按注册类型与 `mod_version_range` 匹配显式注册或 `ServiceLoader` 发现的提供方。现有 `ArtifactsLootConditionSemantics` 反射适配已标记为待废弃。
+3. **Tier 1（公开 Java SPI）**：`LootSemanticsRegistry` 按注册类型与 `mod_version_range` 匹配显式注册或 `ServiceLoader` 发现的提供方。由提供方签发条件语义、动态状态依赖或条件试探合同。
 4. **Tier 2（Codec 类型模板）**：`NeoForgeLootTypeTemplates` 加载 `loot_modifier_types` Schema v1 模板，按字段契约与条件分派产出复用领域模型。
 5. **Tier 3（实例声明与叠加层）**：`LootRuleDeclarations`（协同 `LootRuleV5Parser`、`LootRuleDocument`、`LootConditionCombiner` 与 `LootDeclaredEffects`）单次扫描 `loot_modifier_rules` Schema v5，`standalone` 独立定义完整领域语义，`overlay` 叠加补充外层条件绑定、场景假设或开放候选。
 6. **Tier 4（最小爆炸半径回退）**：其余活跃修改器落为保留外层表域的 `OpaqueEffect`，将不确定性收束至命中表域内。
@@ -209,7 +209,7 @@ NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部
 ## 8. 扩展点
 
 - **调整收录范围或签名归并**。使用内置规则、世界规则覆盖、`signature_excluded_components` 或笔记物品身份标签。相关变化触发概率重算。 [签名策略](../internals/loottable-mechanics.md#21-物品级身份与实例态组件)
-- **新增签名类型**：扩展 `LootResultSignature.SignatureType` 与 `fromStoredKey` 解析，并在 `JournalNbtMigrator` 补充连续迁移步骤。
+- **新增签名类型**。扩展 `LootResultSignature.SignatureType` 与 `fromStoredKey`。目录专用签名随目录代次重建。已有收集记录的签名语义变更由 `JournalNbtMigrator` 在持久化边界迁移。
 - **新增战利品条件 / 场景控制类型**：在 `ModLootConditions` 注册类型，并在 `LootConditionHandlers` 统一登记描述器、能力标识与所需上下文参数；需受代表场景控制的叶子条件须登记 `SCENARIO` 能力并在生效规则的编译中读取场景赋值。
 - **新增函数描述或预览**：在 `LootFunctionHandlers` 注册 `LootFunctionDescription` 与可选 `LootFunctionPreview`，通过 `withSemantics` 提供类型化策略，并在 `en_us.json` / `zh_cn.json` 同步 `function.*` 键（详见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md)）。
 - **新增模拟参数旋钮（四处同步扩展）**：`ScenarioParams` 加字段 → `SimulationInputKey.of` 按固定顺序编码 → `SimulationConstraintCatalog.resolve` 加校验 → `SimulationProfile` 加 `withXxx` 并在 `ScenarioParams.applyTo` 套用。

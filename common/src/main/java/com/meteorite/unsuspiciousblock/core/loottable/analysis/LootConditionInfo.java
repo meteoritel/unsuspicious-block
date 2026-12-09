@@ -41,6 +41,13 @@ public record LootConditionInfo(
                 displayRows, metadata, source, identity, value);
     }
 
+    /** 条件树中存在无法解释的谓词。该标记与场景参数是否齐全无关。 */
+    public boolean hasUnreadableCondition() {
+        return LootConditionHandlers.FIDELITY_UNREADABLE.equals(
+                metadata.get(LootConditionHandlers.FIDELITY_METADATA_KEY))
+                || logicChildren.stream().anyMatch(LootConditionInfo::hasUnreadableCondition);
+    }
+
     /**
      * 构造可信的逻辑树；非法形态由分析入口转为未解析诊断。
      */

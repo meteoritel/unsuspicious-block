@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -118,8 +119,7 @@ final class LootProgramSampler {
             charge(items.size());
             items.removeIf(drop -> drop.item() == path.removedItem());
         }
-        Route<LootCallSite> route = incoming.open() && incoming.inlineSource() == null
-                ? Route.begin(path.inlineSource()) : incoming;
+        var route = path.route(incoming);
         if (path.operation() == Operation.REPLACE_IF_NONEMPTY) {
             List<Drop> added = new ArrayList<>();
             var child = path.draws().getFirst();
@@ -144,7 +144,8 @@ final class LootProgramSampler {
             }
             if (eligible.isEmpty()) continue;
             var winner = choose(eligible, LootProgram.WeightedChoice::weight);
-            for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), route), false);
+            var choiceRoute = route.withUnreadableCondition(winner.gate().unreadableCondition());
+            for (ItemStack stack : winner.items()) append(items, new Drop(stack.copy(), choiceRoute), false);
         }
         for (var child : path.draws()) {
             call(child, drop -> append(items, drop, child.split() && !child.full()), route, invocation);
@@ -157,21 +158,23 @@ final class LootProgramSampler {
             if (fails(pool.gate())) continue;
             if (pool.opaque()) throw new Unavailable("opaque_pool");
             int rolls = choose(new ArrayList<>(pool.rolls().keySet()), value -> pool.rolls().get(value));
+            var poolRoute = route.withUnreadableCondition(pool.gate().unreadableCondition());
             Consumer<Drop> consumer = drop -> output.accept(new Drop(
                     apply(apply(drop.stack(), pool.functions()), table.functions()), drop.route()));
             for (int roll = 0; roll < rolls; roll++) {
                 charge();
-                List<LootProgram.Ticket> candidates = new ArrayList<>();
-                pool.entries().forEach(entry -> expand(entry, candidates));
+                List<Candidate> candidates = new ArrayList<>();
+                pool.entries().forEach(entry -> expand(entry, poolRoute, candidates));
                 if (candidates.isEmpty()) continue;
-                var selected = choose(candidates, LootProgram.Ticket::weight);
+                var candidate = choose(candidates, value -> value.ticket().weight());
+                var selected = candidate.ticket();
                 if (selected.opaqueOutput() != null) throw new Unavailable("opaque_entry_output");
                 for (ItemStack stack : selected.items()) {
-                    consumer.accept(new Drop(apply(LootProgram.copyForFunction(stack), selected.functions()), route));
+                    consumer.accept(new Drop(apply(LootProgram.copyForFunction(stack), selected.functions()), candidate.route()));
                 }
                 if (selected.child() != null) {
                     call(selected.child(), drop -> consumer.accept(new Drop(
-                            apply(drop.stack(), selected.functions()), drop.route())), route, path);
+                            apply(drop.stack(), selected.functions()), drop.route())), candidate.route(), path);
                 }
             }
         }
@@ -203,23 +206,40 @@ final class LootProgramSampler {
         }
     }
 
-    private boolean expand(LootProgram.Entry entry, List<LootProgram.Ticket> output) {
+    private boolean expand(LootProgram.Entry entry, Route<LootCallSite> parent, List<Candidate> output) {
         charge();
         if (fails(entry.gate())) return false;
+        var route = parent.withUnreadableCondition(entry.gate().unreadableCondition());
         return switch (entry.mode()) {
             case OPAQUE -> throw new Unavailable("opaque_entry");
             case LEAF -> {
-                output.addAll(entry.tickets());
+                for (var ticket : entry.tickets()) {
+                    output.add(new Candidate(ticket, route));
+                }
                 yield true;
             }
-            case ALTERNATIVES -> entry.children().stream().anyMatch(child -> expand(child, output));
-            case SEQUENCE -> entry.children().stream().allMatch(child -> expand(child, output));
             case GROUP -> {
-                entry.children().forEach(child -> expand(child, output));
+                entry.children().forEach(child -> expand(child, route, output));
                 yield true;
+            }
+            case ALTERNATIVES, SEQUENCE -> {
+                boolean sequence = entry.mode() == LootExpansion.SEQUENCE;
+                var childRoute = route;
+                boolean covered = sequence;
+                for (var child : entry.children()) {
+                    boolean passed = expand(child, childRoute, output);
+                    if (passed != sequence) {
+                        covered = passed;
+                        break;
+                    }
+                    childRoute = childRoute.withUnreadableCondition(child.unreadableExpansion());
+                }
+                yield covered;
             }
         };
     }
+
+    private record Candidate(LootProgram.Ticket ticket, Route<LootCallSite> route) {}
 
     private ItemStack apply(ItemStack stack, List<LootProgram.Function> functions) {
         for (var function : functions) {

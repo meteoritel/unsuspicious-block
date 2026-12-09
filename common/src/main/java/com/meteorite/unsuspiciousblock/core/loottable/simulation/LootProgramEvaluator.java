@@ -438,17 +438,15 @@ final class LootProgramEvaluator {
     }
 
     private static Route<LootCallSite> modifierRoute(TableUse parent, LootProgram.Effect effect) {
-        var route = parent.route();
-        return route.open() && route.inlineSource() == null ? Route.begin(effect.inlineSource()) : route;
+        return effect.route(parent.route());
     }
 
     private Vector apply(Vector old, LootProgram.Effect rule, Gate gate, Vector extra,
                          LootProgram.Modifier modifier, TableUse use) {
         if (rule.opaqueEffect() instanceof RuleEffect.OpaqueEffect opaque) {
             var route = modifierRoute(use, rule);
-            var origin = new Origin(route.child(), route.inlineSource());
             var reason = UnknownReason.limitingCause(gate.reason(), modifier.opaqueReason());
-            return opaqueChange(old, extra, opaque, gate, origin, reason);
+            return opaqueChange(old, extra, opaque, gate, route, reason);
         }
         return switch (rule.operation()) {
             case REPLACE, UNKNOWN_REPLACE, UNKNOWN -> old.replaceItems(extra, gate, false);
@@ -464,22 +462,22 @@ final class LootProgramEvaluator {
     }
 
     private Vector opaqueChange(Vector before, Vector candidates, RuleEffect.OpaqueEffect effect, Gate gate,
-                                Origin origin, UnknownReason reason) {
+                                Route<LootCallSite> route, UnknownReason reason) {
         var targets = new LinkedHashSet<>(before.events().keySet());
         targets.addAll(candidates.events().keySet());
         targets.addAll(requestedObservations);
         targets.add(RAW);
         targets.add(NONEMPTY);
         targets.add(UNRESOLVED_VARIANT);
-        if (origin.inlineSource() != null && groups.contains(origin.inlineSource())) {
-            targets.add(Event.forQuery(Query.group(origin.inlineSource())));
+        if (route.inlineSource() != null && groups.contains(route.inlineSource())) {
+            targets.add(Event.forQuery(Query.group(route.inlineSource())));
         }
 
         Map<Event, Bounds> values = new LinkedHashMap<>();
         for (Event event : targets) {
             var previous = before.get(event);
             var query = outputQuery(event);
-            boolean canAdd = query.acceptsOpaqueOutput(effect.outputScope(), origin);
+            boolean canAdd = query.acceptsOpaqueOutput(effect.outputScope(), route);
             boolean canRemove = !effect.preservesInput() && !event.persistent();
             double low = canRemove ? Math.max(0, previous.lower() - gate.chance()) : previous.lower();
             double high = canAdd ? Math.min(1, previous.upper() + gate.chance()) : previous.upper();
@@ -549,7 +547,8 @@ final class LootProgramEvaluator {
             var gate = gate(choice.gate());
             if (gate.impossible()) continue;
             Vector output = Vector.ZERO;
-            for (var item : choice.items()) output = output.union(stack(item, use));
+            var choiceUse = use.withUnreadableCondition(choice.gate().unreadableCondition());
+            for (var item : choice.items()) output = output.union(stack(item, choiceUse));
             if (gate.equals(Gate.ALWAYS)) {
                 fixedWeight += choice.weight();
                 guaranteed.add(output, choice.weight());
@@ -589,8 +588,9 @@ final class LootProgramEvaluator {
     private record EligibleOutput(Gate gate, double weight, Vector output) {}
 
     private Vector unknownSignatures(Item item, Route<LootCallSite> route) {
-        Set<LootResultSignature> signatures = new LinkedHashSet<>(known.apply(item));
-        signatures.add(LootResultSignature.plain(BuiltInRegistries.ITEM.getKey(item)));
+        var itemId = BuiltInRegistries.ITEM.getKey(item);
+        var similar = route.similarSignature(itemId);
+        var signatures = similar == null ? Set.of(LootResultSignature.plain(itemId)) : Set.of(similar);
         Vector output = Vector.ZERO;
         for (var signature : signatures) {
             charge(1);
@@ -617,10 +617,8 @@ final class LootProgramEvaluator {
             Vector root = table(program.root(), use);
             var additions = new IdentityHashMap<LootProgram.Effect, Vector>();
             var exact = projection.evaluate(query -> hits(root, query), effect -> query ->
-                    hits(additions.computeIfAbsent(effect, path -> generatedSafely(path, use)), query), this::gate, effect -> {
-                        var route = modifierRoute(use, effect);
-                        return new Origin(route.child(), route.inlineSource());
-                    });
+                    hits(additions.computeIfAbsent(effect, path -> generatedSafely(path, use)), query),
+                    this::gate, effect -> modifierRoute(use, effect));
             projectionCauses = mergeCauses(projectionCauses, exact.causes());
             Map<Event, Bounds> values = new LinkedHashMap<>(fallback.events());
             exact.probabilities().forEach((query, bounds) -> {
@@ -937,6 +935,10 @@ final class LootProgramEvaluator {
             value.putString("inline", route.inlineSource());
             value.putBoolean("group", groups.contains(route.inlineSource()));
         }
+        if (route.injectionOwner() != null) {
+            value.putString("injection_owner", route.injectionOwner());
+            value.putBoolean("unreadable_condition", route.unreadableCondition());
+        }
         return value;
     }
 
@@ -976,15 +978,16 @@ final class LootProgramEvaluator {
     private Vector evaluatePool(LootProgram.Pool pool, TableUse use) {
         var gate = gate(pool.gate());
         if (gate.impossible()) return Vector.ZERO;
+        var poolUse = use.withUnreadableCondition(pool.gate().unreadableCondition());
         Vector perRoll;
         try {
             charge(1);
-            perRoll = pool(pool, use);
+            perRoll = pool(pool, poolUse);
         } catch (WeightWorkLimit exceeded) {
             weightLimits++;
             var reason = UnknownReason.BUDGET_EXHAUSTED;
             Vector affected = Vector.ZERO;
-            for (var entry : pool.entries()) affected = affected.union(potentialOutputs(entry, use, reason));
+            for (var entry : pool.entries()) affected = affected.union(potentialOutputs(entry, poolUse, reason));
             return affected.isolate(reason);
         } catch (BudgetExceeded exceeded) {
             return Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
@@ -1019,7 +1022,7 @@ final class LootProgramEvaluator {
         Gate gate = gate(entry.gate());
         if (index != null) {
             gate = Gate.probability((mask & 1 << index) == 0 ? gate.lower() : gate.chance())
-                    .withEstimate(gate.estimated());
+                    .withEstimate(gate.estimated()).withUnreadableCondition(gate.unreadableCondition());
         }
         return new LootProgram.Entry(gate, entry.mode(),
                 entry.children().stream().map(child -> bindRanges(child, bounded, mask)).toList(), entry.tickets());
@@ -1175,12 +1178,13 @@ final class LootProgramEvaluator {
         Gate gate = gate(entry.gate());
         if (gate.impossible()) return new Expansion(List.of(Branch.FAILED), null);
         UnknownReason reason = gate.reason();
+        var entryUse = use.withUnreadableCondition(entry.gate().unreadableCondition());
         List<Branch> inner;
         Vector excluded = Vector.ZERO;
         switch (entry.mode()) {
             case OPAQUE -> {
                 var unavailable = UnknownReason.limitingCause(reason, UnknownReason.UNSUPPORTED_EXECUTION);
-                var output = potentialOutputs(entry, use, unavailable);
+                var output = potentialOutputs(entry, entryUse, unavailable);
                 return new Expansion(List.of(new Branch(new State(0, true), Bounds.ONE, output), Branch.FAILED), unavailable);
             }
             case LEAF -> {
@@ -1188,7 +1192,7 @@ final class LootProgramEvaluator {
                 Sum hits = new Sum();
                 for (var ticket : entry.tickets()) {
                     charge(1);
-                    TableUse applied = use.withFunctions(join(ticket.functions(), use.functions()));
+                    TableUse applied = entryUse.withFunctions(join(ticket.functions(), use.functions()));
                     Vector vector = Vector.ZERO;
                     if (ticket.opaqueOutput() != null) {
                         vector = opaqueOutput(applied, ticket.opaqueOutput());
@@ -1220,7 +1224,7 @@ final class LootProgramEvaluator {
                 inner = List.of(new Branch(new State(weight, true), Bounds.ONE, hits.finish()));
             }
             default -> {
-                var composite = composite(entry, use, weightWork);
+                var composite = composite(entry, entryUse, weightWork);
                 inner = composite.branches();
                 reason = UnknownReason.limitingCause(reason, composite.reason());
                 excluded = composite.excluded();
@@ -1240,6 +1244,7 @@ final class LootProgramEvaluator {
         List<Branch> branches = List.of(mode == LootExpansion.ALTERNATIVES ? Branch.FAILED : Branch.PASSED);
         UnknownReason reason = null;
         Vector excluded = Vector.ZERO;
+        var prefixUse = use;
         for (var child : entry.children()) {
             Map<State, Mass> next = new LinkedHashMap<>();
             Expansion childBranches = null;
@@ -1253,7 +1258,7 @@ final class LootProgramEvaluator {
                     continue;
                 }
                 if (childBranches == null) {
-                    childBranches = expand(child, use, weightWork);
+                    childBranches = expand(child, prefixUse, weightWork);
                     excluded = excluded.union(childBranches.excluded());
                     reason = UnknownReason.limitingCause(reason, childBranches.reason());
                 }
@@ -1265,6 +1270,9 @@ final class LootProgramEvaluator {
             }
             branches = next.entrySet().stream().map(value -> new Branch(value.getKey(), value.getValue().chance,
                     value.getValue().hits.finish())).toList();
+            if (mode != LootExpansion.GROUP) {
+                prefixUse = prefixUse.withUnreadableCondition(child.unreadableExpansion());
+            }
         }
         if (mode == LootExpansion.GROUP)
             branches = branches.stream().map(branch -> new Branch(new State(branch.state().weight(), true),
@@ -1581,6 +1589,7 @@ final class LootProgramEvaluator {
 
     private Vector potentialOutputs(LootProgram.Entry entry, TableUse use, UnknownReason reason) {
         if (gate(entry.gate()).impossible()) return Vector.ZERO;
+        use = use.withUnreadableCondition(entry.gate().unreadableCondition());
         Vector result = opaqueOutput(use, reason);
         if (work <= 0) return result;
         charge(1);
@@ -1594,7 +1603,8 @@ final class LootProgramEvaluator {
                 for (var pool : child.table().pools()) {
                     if (gate(pool.gate()).impossible()) continue;
                     for (var candidate : pool.entries()) {
-                        result = result.union(potentialOutputs(candidate, applied, reason));
+                        var poolUse = applied.withUnreadableCondition(pool.gate().unreadableCondition());
+                        result = result.union(potentialOutputs(candidate, poolUse, reason));
                     }
                 }
                 result = result.union(opaqueOutput(applied, reason));
@@ -1605,7 +1615,9 @@ final class LootProgramEvaluator {
     }
 
     private Vector affectedItem(Item item, TableUse use) {
-        var keys = known.apply(item);
+        var similar = use.route().similarSignature(BuiltInRegistries.ITEM.getKey(item));
+        var keys = similar == null ? known.apply(item).stream()
+                .filter(candidate -> candidate.similarInjectionSource() == null).toList() : List.of(similar);
         Vector output = Vector.ZERO;
         for (var signature : keys) {
             var key = signature.toStoredKey();
@@ -1650,7 +1662,10 @@ final class LootProgramEvaluator {
         var source = use.route().child();
         var group = use.route().inlineSource();
         if (stack.isEmpty()) return observe(Map.of(RAW, Bounds.ONE), stack.getItem(), null, source, null, true);
-        LootResultSignature signature = provenSignature(stack, unknown);
+        LootResultSignature signature = use.route().similarSignature(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        if (signature == null) {
+            signature = provenSignature(stack, unknown);
+        }
         if (signature != null) {
             discovered.accept(signature);
             if (observing != null) observing.signatures.add(signature);
@@ -1920,6 +1935,11 @@ final class LootProgramEvaluator {
 
         TableUse withFunctions(List<LootProgram.Function> applied) {
             return new TableUse(applied, split, route, probes, path);
+        }
+
+        TableUse withUnreadableCondition(boolean unreadable) {
+            var selected = route.withUnreadableCondition(unreadable);
+            return selected == route ? this : new TableUse(functions, split, selected, probes, path);
         }
     }
 

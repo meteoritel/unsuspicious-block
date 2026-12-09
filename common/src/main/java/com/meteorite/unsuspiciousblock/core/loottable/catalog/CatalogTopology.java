@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.catalog;
 
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootTableReferenceGraph;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
@@ -52,12 +53,39 @@ public final class CatalogTopology {
     }
 
     /** 父表视角下的路径归属，子表身份由调用方按观测粒度提供。 */
-    public record Route<T>(boolean open, @Nullable T child, @Nullable String inlineSource) {
+    public record Route<T>(boolean open, @Nullable T child, @Nullable String inlineSource,
+                           @Nullable String injectionOwner, boolean unreadableCondition) {
         public static final Route<LootCallSite> ROOT = begin(null);
 
         /** 从原生根表或已有来源的修改器开始观察。 */
         public static <T> Route<T> begin(@Nullable String source) {
-            return new Route<>(true, null, source);
+            return new Route<>(true, null, source, null, false);
+        }
+
+        /** 记录当前输出的注入出处。首个黑箱门槛留下的来源随其产物向下传递。 */
+        public Route<T> enterInjection(String owner, boolean unreadable) {
+            String source = open && inlineSource == null ? injectionSource(owner) : inlineSource;
+            String outputOwner = unreadableCondition ? injectionOwner : owner;
+            return new Route<>(open, child, source, outputOwner, unreadableCondition || unreadable);
+        }
+
+        /** 将表内条件限制应用于当前注入路径。 */
+        public Route<T> withUnreadableCondition(boolean unreadable) {
+            if (!unreadable || unreadableCondition || injectionOwner == null) {
+                return this;
+            }
+            return new Route<>(open, child, inlineSource, injectionOwner, true);
+        }
+
+        /** 黑箱产物在组件编码和抽样计数前收敛为来源限定的注册名。 */
+        public @Nullable LootResultSignature similarSignature(ResourceLocation itemId) {
+            String owner = similarInjectionSource();
+            return owner == null ? null : LootResultSignature.similarInjection(itemId, owner);
+        }
+
+        /** 黑箱输出归属独立于目录中的折叠和保留子表。 */
+        public @Nullable String similarInjectionSource() {
+            return unreadableCondition ? injectionOwner : null;
         }
     }
 
@@ -69,9 +97,13 @@ public final class CatalogTopology {
 
     private static <T> Route<T> advance(Route<T> route, T child, boolean retained, boolean admitted,
                                         @Nullable String source) {
-        if (retained) return new Route<>(false, child, null);
-        if (!admitted) return new Route<>(false, null, null);
-        return route.inlineSource() == null && source != null ? Route.begin(source) : route;
+        if (retained || !admitted) {
+            return new Route<>(false, retained ? child : null, null, route.injectionOwner(), route.unreadableCondition());
+        }
+        if (route.inlineSource() == null && source != null) {
+            return new Route<>(true, null, source, route.injectionOwner(), route.unreadableCondition());
+        }
+        return route;
     }
 
     /** 沿有效收录路径归并独立用途，然后为每个保留表收缩目录边。 */

@@ -114,6 +114,9 @@ public final class LootSignaturePolicy {
 
     /** 将已保存的收集签名投影到本代目录口径。 */
     public LootResultSignature project(LootResultSignature signature, DynamicOps<JsonElement> ops) {
+        if (signature.type() == LootResultSignature.SignatureType.SIMILAR_INJECTION) {
+            return signature;
+        }
         var itemId = signature.itemId();
         if (components(itemId).isEmpty() || signature.isEnchantedVariant()) return LootResultSignature.plain(itemId);
         if (signature.type() != LootResultSignature.SignatureType.COMPONENT_EXACT) return signature;

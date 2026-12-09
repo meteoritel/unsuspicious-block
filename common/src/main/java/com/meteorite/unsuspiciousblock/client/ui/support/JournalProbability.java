@@ -64,8 +64,8 @@ public final class JournalProbability {
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
             case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
             case Probability.Baseline baseline -> text("probability_baseline_card", baselineNumeric(baseline));
-            case Probability.Estimated(var lower, var upper) -> upper == 0 ? text("probability_miss")
-                    : text("probability_approximate", lower == upper ? percent(upper, RoundingMode.HALF_UP)
+            case Probability.Estimated(var lower, var upper) ->
+                    text("probability_approximate", lower == upper ? percent(upper, RoundingMode.HALF_UP)
                     : range(lower, upper));
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
@@ -95,8 +95,7 @@ public final class JournalProbability {
             case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
             case Probability.Baseline baseline -> baseline.referenceReason() == null
                     ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_RUNTIME;
-            case Probability.Estimated estimated -> estimated.upper() == 0
-                    ? JournalTextColors.PROB_UNKNOWN : JournalTextColors.PROB_PROBABILISTIC;
+            case Probability.Estimated ignored -> JournalTextColors.PROB_PROBABILISTIC;
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? JournalTextColors.PROB_UNKNOWN
                     : JournalTextColors.PROB_PROBABILISTIC;
@@ -114,8 +113,7 @@ public final class JournalProbability {
             case Probability.Baseline baseline -> text("probability_baseline_value", baselineNumeric(baseline)).copy()
                     .withStyle(TooltipBuilder.ACCENT)
                     .withStyle(style -> style.withItalic(baseline.referenceReason() != null));
-            case Probability.Estimated estimated -> card(estimated).copy().withStyle(
-                    estimated.upper() == 0 ? TooltipBuilder.LABEL : TooltipBuilder.ACCENT);
+            case Probability.Estimated estimated -> card(estimated).copy().withStyle(TooltipBuilder.ACCENT);
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
                     : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);

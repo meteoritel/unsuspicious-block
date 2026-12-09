@@ -394,6 +394,7 @@ final class LootObservationInputs {
         value.putDouble("upper", gate.chance());
         value.putBoolean("condition", gate.conditionRange());
         value.putBoolean("estimated", gate.estimated());
+        if (gate.unreadableCondition()) value.putBoolean("unreadable_condition", true);
         if (gate.reason() != null) value.putString("reason", gate.reason().name());
         if (gate.fact() != null) value.put("fact", fact(gate.fact()));
         return value;

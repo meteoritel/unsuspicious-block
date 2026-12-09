@@ -32,7 +32,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
@@ -126,6 +125,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         BLOCKED("branch.unmet", UiAtlas.STATUS_BLOCKED, TooltipBuilder.NEGATIVE, STRIPE_BLOCKED),
         EXCLUDED("scope.excluded_card", UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), TooltipBuilder.HINT, STRIPE_EXCLUDED),
         UNCERTAIN("branch.uncertain", UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL, STRIPE_UNCERTAIN),
+        NEUTRAL("", UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL, STRIPE_EXCLUDED),
         TRIGGERABLE("branch.triggerable", UiAtlas.CHANCE_DICE, TooltipBuilder.TITLE, STRIPE_TRIGGERABLE),
         AVAILABLE("branch.met", UiAtlas.icon(UiAtlas.Icon.ENABLED), TooltipBuilder.POSITIVE, STRIPE_AVAILABLE);
 
@@ -152,8 +152,20 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 case AVAILABLE, TRIGGERABLE -> FilterBucket.AVAILABLE;
                 case BLOCKED -> FilterBucket.BLOCKED;
                 case UNCERTAIN -> FilterBucket.UNCERTAIN;
+                case NEUTRAL -> FilterBucket.ALL;
                 case EXCLUDED -> FilterBucket.EXCLUDED;
             };
+        }
+
+        List<Component> targetTooltip(Component name, String targetType) {
+            var lines = new ArrayList<Component>();
+            lines.add(name.copy().withStyle(TooltipBuilder.BODY));
+            lines.add(ScenarioSession.text("conditions.target_kind." + targetType).copy().withStyle(TooltipBuilder.LABEL));
+            if (this != NEUTRAL) {
+                lines.add(ScenarioSession.text(labelKey).copy().withStyle(tooltipStyle));
+            }
+            lines.add(ScenarioSession.text("conditions.locate").copy().withStyle(TooltipBuilder.HINT));
+            return List.copyOf(lines);
         }
     }
 
@@ -162,7 +174,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     }
 
     private record GroupKey(List<String> conditionKeys, List<String> extraKeys, LuckGate luck,
-                            boolean uncertain, String source) {
+                            boolean uncertain, boolean hiddenConditions, String source) {
     }
 
     private record GroupEntry(Group group, List<ScenarioBranch> branches) {
@@ -718,22 +730,30 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
         Map<GroupKey, GroupEntry> groupedBranches = new LinkedHashMap<>();
         for (ScenarioBranch branch : snapshot.descriptor().branches()) {
-            List<LootConditionInfo> visibleConds = visibleBranchConditions(branch.conditions());
-            List<LootConditionInfo> visibleExtras = visibleBranchConditions(branch.requirements());
+            List<LootConditionInfo> visibleConds = ScenarioBranchCondition.visibleConditions(branch.conditions());
+            List<LootConditionInfo> visibleExtras = ScenarioBranchCondition.visibleConditions(branch.requirements());
+            boolean hidden = ScenarioBranchCondition.hasHiddenConditions(branch);
+            boolean threshold = ScenarioBranchCondition.hasVisibleThreshold(branch, visibleConds, visibleExtras);
+            if (hidden && !threshold && visibleConds.isEmpty() && visibleExtras.isEmpty()) {
+                continue;
+            }
             if (sources.size() <= 1 && !disabled.contains(branch.sourceKey())
-                    && !hasScenarioThreshold(branch, visibleConds, visibleExtras)) {
+                    && !threshold && !branch.uncertain()) {
                 continue;
             }
             GroupKey key = new GroupKey(
                     visibleConds.stream().map(ScenarioBranchCondition::displayKey).toList(),
                     visibleExtras.stream().map(ScenarioBranchCondition::displayKey).toList(),
-                    branch.luck(), branch.uncertain(), branch.sourceKey());
+                    branch.luck(), branch.uncertain(), hidden, branch.sourceKey());
             groupedBranches.computeIfAbsent(key, ignored -> new GroupEntry(
-                    new Group(visibleConds, visibleExtras, branch.luck(), branch.uncertain(), branch.injectionSource()),
+                    new Group(visibleConds, visibleExtras, branch.luck(), hidden || branch.uncertain(), branch.injectionSource()),
                     new ArrayList<>())).branches().add(branch);
         }
 
         if (groupedBranches.isEmpty()) {
+            if (!ScenarioBranchCondition.allUnconditional(snapshot.descriptor().branches())) {
+                return PAD;
+            }
             emptyBannerRect = new UiRect(x, PAD, width, 64);
             emptyBannerMessage = ScenarioSession.text("conditions.all_unconditional");
             return PAD + 64;
@@ -754,8 +774,9 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             List<ScenarioBranch> branches = entry.branches();
             ScenarioBranch first = branches.getFirst();
             BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(first, input, world, JournalClientConnection.scenario().conditionRegistries());
-            BranchKind kind = disabled.contains(first.sourceKey())
-                    ? BranchKind.EXCLUDED : BranchKind.from(status, group.uncertain());
+            BranchKind kind = disabled.contains(first.sourceKey()) ? BranchKind.EXCLUDED
+                    : ScenarioBranchCondition.hasHiddenConditions(first) ? BranchKind.NEUTRAL
+                    : BranchKind.from(status, group.uncertain());
             String source = sourceOf(first);
             EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, kind);
             switch (kind) {
@@ -763,6 +784,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 case BLOCKED -> countBlocked++;
                 case UNCERTAIN -> countUncertain++;
                 case EXCLUDED -> countExcluded++;
+                case NEUTRAL -> { }
             }
             if ((activeFilter == FilterBucket.ALL || kind.bucket() == activeFilter)
                     && (activeSource == null || activeSource.equals(source))
@@ -990,7 +1012,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         if (kind == BranchKind.UNCERTAIN || kind == BranchKind.EXCLUDED || headAction != null || !singleCondition) {
             int rightReserve = headAction == null ? 0 : headAction.rect().width() + CONTROL_GAP;
             int headHeight = headAction == null ? font.lineHeight + 1 : CONTROL_HEIGHT;
-            headIcon = kind == BranchKind.UNCERTAIN ? ScenarioBranchCondition.sourceIcon(group.source()) : kind.icon;
+            headIcon = kind == BranchKind.UNCERTAIN || kind == BranchKind.NEUTRAL
+                    ? ScenarioBranchCondition.sourceIcon(group.source()) : kind.icon;
             MutableComponent title = singleCondition && kind == BranchKind.BLOCKED
                     ? ScenarioSession.text(kind.labelKey).copy() : summarizeGroup(group, evaluated.ordinal(), constraints);
             if (kind == BranchKind.TRIGGERABLE || kind == BranchKind.EXCLUDED) {
@@ -1066,22 +1089,14 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                             .map(ItemDefinition::displayName)
                             .findFirst()
                             .orElse(Component.literal(signature.itemId().toString()));
-                    tip = UiRichTooltipSpec.of(List.of(
-                            name.copy().withStyle(TooltipBuilder.BODY),
-                            ScenarioSession.text("conditions.target_kind.item").copy().withStyle(TooltipBuilder.LABEL),
-                            ScenarioSession.text(kind.labelKey).copy().withStyle(kind.tooltipStyle),
-                            ScenarioSession.text("conditions.locate").copy().withStyle(TooltipBuilder.HINT)));
+                    tip = UiRichTooltipSpec.of(kind.targetTooltip(name, "item"));
                     action = () -> locateTarget.accept(branch.kind(), branch.target());
                 }
                 slots.add(new CandidateSlot(slotId, slotRect, stack, null, true));
                 registerHotspot(slotId, slotRect, tip, action);
             } else {
                 ItemStack iconStack = new ItemStack("table".equals(branch.kind()) ? Items.BOOK : Items.NAME_TAG);
-                UiRichTooltipSpec tip = UiRichTooltipSpec.of(List.of(
-                        target.name().copy().withStyle(TooltipBuilder.BODY),
-                        ScenarioSession.text("conditions.target_kind." + branch.kind()).copy().withStyle(TooltipBuilder.LABEL),
-                        ScenarioSession.text(kind.labelKey).copy().withStyle(kind.tooltipStyle),
-                        ScenarioSession.text("conditions.locate").copy().withStyle(TooltipBuilder.HINT)));
+                UiRichTooltipSpec tip = UiRichTooltipSpec.of(kind.targetTooltip(target.name(), branch.kind()));
                 slots.add(new CandidateSlot(slotId, slotRect, iconStack, null, true));
                 registerHotspot(slotId, slotRect, tip, () -> locateTarget.accept(branch.kind(), branch.target()));
             }
@@ -1496,18 +1511,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private static void appendDotSuffix(MutableComponent target, Component badge, int badgeColor) {
         target.append(Component.literal(" · ").withStyle(style -> style.withColor(TEXT_COLORS.hint())))
                 .append(badge.copy().withStyle(style -> style.withColor(badgeColor)));
-    }
-
-    private static List<LootConditionInfo> visibleBranchConditions(List<LootConditionInfo> raw) {
-        return raw.stream().filter(c -> !ProbabilityFormat.isTrivialConfigCondition(c)).toList();
-    }
-
-    private static boolean hasScenarioThreshold(ScenarioBranch branch,
-                                                List<LootConditionInfo> visibleConditions,
-                                                List<LootConditionInfo> visibleExtras) {
-        if (branch.uncertain() || !branch.luck().isTrivial()) return true;
-        if (visibleConditions.stream().anyMatch(c -> !(c.semantics() instanceof ConditionSemantics.Chance))) return true;
-        return visibleExtras.stream().anyMatch(c -> !(c.semantics() instanceof ConditionSemantics.Chance));
     }
 
     private static int constraintCount(Group group) {

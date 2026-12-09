@@ -80,6 +80,13 @@ public final class JournalTooltipBuilder {
 
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
         spec.line(title.copy().withStyle(TooltipBuilder.BODY));
+        if (data.signature() != null && data.signature().similarInjectionSource() != null) {
+            if (data.probability() != null) {
+                JournalProbability.appendValue(spec, JournalProbability.outputScope(), data.probability());
+            }
+            return spec.build();
+        }
+
         List<Component> details = new ArrayList<>();
         JournalItemDetailAppender.append(details, data.stack());
         for (Component detail : details) {

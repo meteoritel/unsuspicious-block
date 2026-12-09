@@ -12,12 +12,14 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Chance;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree.Truth;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
@@ -42,6 +44,33 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
 
     record IndexedCondition(int index, LootConditionInfo condition, Truth truth) {
+    }
+
+    static List<LootConditionInfo> visibleConditions(List<LootConditionInfo> raw) {
+        return AcquisitionPathSimplifier.readableConditions(raw).stream()
+                .filter(condition -> !ProbabilityFormat.isTrivialConfigCondition(condition)).toList();
+    }
+
+    static boolean hasVisibleThreshold(ScenarioBranch branch, List<LootConditionInfo> conditions,
+                                       List<LootConditionInfo> requirements) {
+        return !branch.luck().isTrivial()
+                || conditions.stream().anyMatch(condition -> !(condition.semantics() instanceof Chance))
+                || requirements.stream().anyMatch(condition -> !(condition.semantics() instanceof Chance));
+    }
+
+    static boolean hasHiddenConditions(ScenarioBranch branch) {
+        if (branch.kind().equals("item")) {
+            var signature = LootResultSignature.fromStoredKey(branch.target());
+            if (signature != null && signature.similarInjectionSource() != null) {
+                return true;
+            }
+        }
+        return branch.conditions().stream().anyMatch(condition -> !AcquisitionPathSimplifier.readableCondition(condition))
+                || branch.requirements().stream().anyMatch(condition -> !AcquisitionPathSimplifier.readableCondition(condition));
+    }
+
+    static boolean allUnconditional(List<ScenarioBranch> branches) {
+        return branches.stream().noneMatch(branch -> branch.uncertain() || hasHiddenConditions(branch));
     }
 
     static UiIcon sourceIcon(String source) {

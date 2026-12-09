@@ -77,6 +77,16 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return new LootResultSignature(itemId, SignatureType.APPROX_ITEM_ONLY, reason);
     }
 
+    /** 同一模组的黑箱注入按物品注册名合并，不读取实例组件。 */
+    public static LootResultSignature similarInjection(ResourceLocation itemId, String source) {
+        return new LootResultSignature(itemId, SignatureType.SIMILAR_INJECTION, source);
+    }
+
+    /** 来源命名空间只在黑箱注入签名中参与物品身份。 */
+    public @Nullable String similarInjectionSource() {
+        return type == SignatureType.SIMILAR_INJECTION ? data : null;
+    }
+
     // 返回用于 NBT / 网络 / Map 键的稳定字符串
     public String toStoredKey() {
         return STORED_KEY_PREFIX + "|" + this.type.name() + "|" + this.itemId + "|" + encodeData(this.data);
@@ -116,6 +126,9 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
             return enchantedApprox(itemId);
         }
         String data = decodeData(parts[3]);
+        if (type == SignatureType.SIMILAR_INJECTION && data == null) {
+            return null;
+        }
         // COMPONENT_EXACT 的组件数据缺失/损坏时降级为近似签名：
         // 否则会得到 data=null 的严格组件签名，匹配时以空组件预览栈参与最高优先级判定，
         // 把无组件的普通掉落错误归到该条目上
@@ -222,6 +235,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         ENCHANTED_RANDOM,
         ENCHANTED_LEVEL,
         ENCHANTED_APPROX,
-        APPROX_ITEM_ONLY
+        APPROX_ITEM_ONLY,
+        SIMILAR_INJECTION
     }
 }

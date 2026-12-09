@@ -59,6 +59,7 @@ public final class LootResultMatcher {
         return switch (signature.type()) {
             case PLAIN -> policy.identityPatch(itemId, stack.getComponentsPatch()).forget(unknown::contains).isEmpty();
             case APPROX_ITEM_ONLY -> true;
+            case SIMILAR_INJECTION -> false;
             case ENCHANTED_RANDOM, ENCHANTED_LEVEL, ENCHANTED_APPROX -> LootResultSignature.isActuallyEnchanted(stack)
                     || unknown.contains(DataComponents.ENCHANTMENTS) || unknown.contains(DataComponents.STORED_ENCHANTMENTS);
             case COMPONENT_EXACT -> matchesComponents(stack, signature, preview, policy, unknown);
@@ -86,6 +87,7 @@ public final class LootResultMatcher {
             case ENCHANTED_RANDOM, ENCHANTED_LEVEL, ENCHANTED_APPROX -> 30;
             case PLAIN -> 20;
             case APPROX_ITEM_ONLY -> 10;
+            case SIMILAR_INJECTION -> 0;
         };
     }
 }

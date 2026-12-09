@@ -1233,8 +1233,10 @@ public final class ScenarioSession {
             var reading = entry.getValue();
             var discovery = reading.discovery();
             if (discovery == null) continue;
-            boolean directSource = reading.direct() || !reading.inlineSources().isEmpty() || reading.childSources().isEmpty();
-            var item = new ItemSummary(entry.getKey(), directSource, false, Set.of(LootOriginKind.UNKNOWN_RUNTIME),
+            var signature = entry.getKey();
+            boolean directSource = signature.similarInjectionSource() != null || reading.direct()
+                    || !reading.inlineSources().isEmpty() || reading.childSources().isEmpty();
+            var item = new ItemSummary(signature, directSource, false, Set.of(LootOriginKind.UNKNOWN_RUNTIME),
                     discovery.customName());
             items.add(item);
             if (directSource) direct.computeIfAbsent(item.itemId(), ignored -> new ArrayList<>()).add(item);

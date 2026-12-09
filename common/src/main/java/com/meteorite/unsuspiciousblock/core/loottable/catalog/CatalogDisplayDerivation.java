@@ -68,13 +68,15 @@ public final class CatalogDisplayDerivation {
             boolean inactive = !item.acquisitionPaths().isEmpty() && pathsComplete
                     && item.acquisitionPaths().stream().noneMatch(path -> path.active(input.disabledMods()))
                     && (evidence == null || evidence.upperBound() == 0);
-            var hints = inactive || !shouldSuggest(pathsComplete, applicable, evidence)
+            var hints = item.signature().similarInjectionSource() != null || inactive
+                    || !shouldSuggest(pathsComplete, applicable, evidence)
                     ? List.<PathHint>of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
-            items.put(item.signature(), itemReading(reading, key, inactive ? new Probability.Excluded() : display(evidence, hints), hints, null));
+            var probability = inactive ? new Probability.Excluded() : display(evidence, hints);
+            items.put(item.signature(), itemReading(reading, key, displayItem(item.signature(), probability), hints, null));
         }
         var published = catalog.items().stream().map(ItemDefinition::signature).collect(Collectors.toSet());
         remaining.forEach((key, signature) -> {
-            var probability = display(reading.itemProbabilities().get(key), List.of());
+            var probability = displayItem(signature, display(reading.itemProbabilities().get(key), List.of()));
             Discovery discovery = null;
             if (!published.contains(signature)) {
                 var item = LootTableCatalog.buildDiscoveredDefinition(signature, probability,
@@ -194,6 +196,17 @@ public final class CatalogDisplayDerivation {
     private static Probability display(@Nullable Probability.Evidence evidence, List<PathHint> hints) {
         if (evidence != null) return evidence;
         return hints.isEmpty() ? Probability.uncovered() : Probability.needsCondition(hints);
+    }
+
+    private static Probability displayItem(LootResultSignature signature, Probability probability) {
+        if (signature.similarInjectionSource() == null) {
+            return probability;
+        }
+        return switch (probability) {
+            case Probability.Sampled sample -> new Probability.Estimated(sample.fraction(), sample.fraction());
+            case Probability.Baseline ignored -> Probability.uncovered();
+            default -> probability;
+        };
     }
 
     /** 保留停用来源的目录位置，向当前网格投影独占来源的排除状态。 */

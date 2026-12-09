@@ -175,7 +175,7 @@ public final class DeclaredInjectionExpansion {
             }
             var pending = new ArrayDeque<ChildCall>();
             for (var edge : bySource.getOrDefault(id, List.of())) {
-                pending.addLast(new ChildCall(edge, null, Set.of(id)));
+                pending.addLast(new ChildCall(edge, edge.owner(), null, Set.of(id)));
             }
             List<ChildEntrance> allEntrances = new ArrayList<>(entrances.get(id));
             Set<EntranceSource> entranceSources = new HashSet<>();
@@ -213,13 +213,16 @@ public final class DeclaredInjectionExpansion {
                             var visited = Set.copyOf(ancestors);
                             for (var nested : bySource.getOrDefault(target, List.of()).reversed()) {
                                 var inherited = rules.mergeConditions(edge.conditions(), nested.conditions());
-                                pending.addFirst(new ChildCall(new InjectionEdge(nested.call(), edge.modifier(), edge.mode(), inherited),
-                                        retained, visited));
+                                String unreadableSource = edge.unreadableSource() == null
+                                        ? nested.unreadableSource() : edge.unreadableSource();
+                                var nestedEdge = new InjectionEdge(nested.call(), edge.modifier(), edge.mode(), inherited,
+                                        unreadableSource);
+                                pending.addFirst(new ChildCall(nestedEdge, nested.owner(), retained, visited));
                             }
                         }
                     }
-                    var contribution = expandChild(items, edge, retained, entrances.get(target), allEntrances,
-                            entranceSources, pathSources, budget, rules);
+                    var contribution = expandChild(items, edge, call.outputOwner(), retained, entrances.get(target),
+                            allEntrances, entranceSources, pathSources, budget, ops, rules);
                     if (contribution != null) contributions.add(contribution);
                 }
             }
@@ -256,12 +259,13 @@ public final class DeclaredInjectionExpansion {
         return new PendingContribution(rule.source(), rule.mode(), List.of(item));
     }
 
-    private record ChildCall(InjectionEdge edge, @Nullable ResourceLocation retained, Set<ResourceLocation> ancestors) {}
+    private record ChildCall(InjectionEdge edge, String outputOwner, @Nullable ResourceLocation retained,
+                             Set<ResourceLocation> ancestors) {}
 
-    private static @Nullable PendingContribution expandChild(List<ItemDefinition> targetItems, InjectionEdge edge,
+    private static @Nullable PendingContribution expandChild(List<ItemDefinition> targetItems, InjectionEdge edge, String outputOwner,
             @Nullable ResourceLocation retained, List<ChildEntrance> childEntrances, List<ChildEntrance> retainedEntrances,
             Set<EntranceSource> entranceSources, Set<PathSource> pathSources, ProjectionBudget.Table budget,
-            NormalizedRulePool.Builder rules) {
+            DynamicOps<JsonElement> ops, NormalizedRulePool.Builder rules) {
         List<LootConditionInfo> conditions = edge.conditions();
         String source = CatalogTopology.injectionSource(edge.owner());
         boolean keptEntrance = false;
@@ -287,28 +291,51 @@ public final class DeclaredInjectionExpansion {
             if (!budget.spend(Stage.VISIT, 1)) break;
             if (item.acquisitionPaths().isEmpty()) {
                 if (!budget.spend(Stage.OUTPUT, 1)) break;
-                items.add(withPaths(item, List.of()));
+                items.add(injectedItem(item, edge.unreadableSource(), List.of(), ops));
                 continue;
             }
-            List<LootAcquisitionPath> paths = new ArrayList<>();
+            Map<LootResultSignature, List<LootAcquisitionPath>> paths = new LinkedHashMap<>();
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
                 if (!budget.spend(Stage.VISIT, 1)) break;
                 ResourceLocation childSource = retained != null ? retained : path.sourceChildTable();
                 String inlineSource = childSource != null ? null : source != null ? source : path.inlineSource();
-                var route = new PathSource(item.signature(), childSource, inlineSource, edge.owner(),
-                        path.countsForCompletion());
+                String unreadableSource = edge.unreadableSource();
+                if (unreadableSource == null) {
+                    unreadableSource = item.signature().similarInjectionSource();
+                }
+                if (unreadableSource == null && (path.entryConditions().stream().anyMatch(LootConditionInfo::hasUnreadableCondition)
+                        || path.inheritedConditions().stream().anyMatch(LootConditionInfo::hasUnreadableCondition))) {
+                    unreadableSource = outputOwner;
+                }
+                var signature = unreadableSource == null ? item.signature()
+                        : LootResultSignature.similarInjection(item.id(), unreadableSource);
+                boolean countsForCompletion = unreadableSource == null && path.countsForCompletion();
+                var route = new PathSource(signature, childSource, inlineSource, edge.owner(), countsForCompletion);
                 long references = (long) conditions.size() + path.inheritedConditions().size()
                         + path.entryConditions().size() + path.luckRequirements().size() + path.functions().size();
-                if (!keepPath(pathSources, route, budget, references, paths.isEmpty() ? 2 : 1)) continue;
-                paths.add(new LootAcquisitionPath(childSource, path.sourceItemTag(), path.entryConditions(),
+                if (!keepPath(pathSources, route, budget, references, paths.containsKey(signature) ? 1 : 2)) continue;
+                paths.computeIfAbsent(signature, ignored -> new ArrayList<>()).add(new LootAcquisitionPath(
+                        childSource, path.sourceItemTag(), path.entryConditions(),
                         rules.mergeConditions(conditions, path.inheritedConditions()),
                         path.functionUncertainty(), path.luckAffected(), path.luckGate(),
-                        path.luckRequirements(), path.functions(), inlineSource, path.countsForCompletion(), source, path.quantity()));
+                        path.luckRequirements(), path.functions(), inlineSource, countsForCompletion,
+                        source, path.quantity()));
             }
-            if (!paths.isEmpty()) items.add(withPaths(item, paths));
+            paths.forEach((signature, matchedPaths) ->
+                    items.add(injectedItem(item, signature.similarInjectionSource(), matchedPaths, ops)));
         }
         if (items.isEmpty() && !keptEntrance) return null;
         return new PendingContribution(edge.owner(), edge.mode(), items);
+    }
+
+    private static ItemDefinition injectedItem(ItemDefinition item, @Nullable String unreadableSource,
+                                                List<LootAcquisitionPath> paths, DynamicOps<JsonElement> ops) {
+        if (unreadableSource == null) {
+            return withPaths(item, paths);
+        }
+        var signature = LootResultSignature.similarInjection(item.id(), unreadableSource);
+        return withPaths(LootTableCatalog.buildDiscoveredDefinition(signature, item.probability(),
+                Set.of(LootOriginKind.MOD_INTEGRATION), ops), paths);
     }
 
     // 首条路径保留来源和完成资格，同一来源的后续说明使用额外路径额度。

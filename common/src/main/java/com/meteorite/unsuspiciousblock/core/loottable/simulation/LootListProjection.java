@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch.InputTest;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -134,7 +135,8 @@ final class LootListProjection {
                 }
             }
             paths.add(new LootProgram.Effect(effect.gate(), effect.operation(), effect.items(), List.copyOf(calls),
-                    effect.itemChance(), effect.tests(), effect.removedItem(), effect.inlineSource(), effect.possibleItems(),
+                    effect.itemChance(), effect.tests(), effect.removedItem(), effect.injectionOwner(),
+                    effect.unreadableCondition(), effect.possibleItems(),
                     effect.weightedDraws(), effect.causes(), effect.opaqueEffect()));
         }
         return modifier.withPaths(List.copyOf(paths));
@@ -313,14 +315,14 @@ final class LootListProjection {
     Evaluation evaluate(Function<Query, Bounds> root,
                         Function<LootProgram.Effect, Function<Query, Bounds>> additions,
                         Function<LootProgram.Gate, LootProgram.Gate> resolveGate,
-                        Function<LootProgram.Effect, Origin> origins) {
-        return evaluate(root, additions, resolveGate, origins, Map.of());
+                        Function<LootProgram.Effect, Route<LootCallSite>> routes) {
+        return evaluate(root, additions, resolveGate, routes, Map.of());
     }
 
     private Evaluation evaluate(Function<Query, Bounds> root,
                                 Function<LootProgram.Effect, Function<Query, Bounds>> additions,
                                 Function<LootProgram.Gate, LootProgram.Gate> resolveGate,
-                                Function<LootProgram.Effect, Origin> origins,
+                                Function<LootProgram.Effect, Route<LootCallSite>> routes,
                                 Map<Query, Set<LootObservation.Cause>> rootCauses) {
         Map<Query, Bounds> before = new HashMap<>();
         var causes = rootCauses;
@@ -331,7 +333,7 @@ final class LootListProjection {
             var outer = resolveGate.apply(step.outer());
             var sequence = sequences.get(index);
             var sequential = sequence == null || outer.impossible() ? null
-                    : sequence.evaluate(before::get, additions, resolveGate, origins, causes);
+                    : sequence.evaluate(before::get, additions, resolveGate, routes, causes);
             var extras = sequence == null ? step.paths().stream().map(additions).toList() : List.<Function<Query, Bounds>>of();
             var next = new HashMap<Query, Bounds>();
             var nextCauses = new HashMap<Query, Set<LootObservation.Cause>>();
@@ -380,7 +382,7 @@ final class LootListProjection {
                             var survival = survives(effect, query);
                             double mass = Math.min(gate.chance(), Math.min(selected.upper(), 1 - step.noOpMass()));
                             double loss = selection.difference(before, query, survival).upper();
-                            double gain = query.acceptsOpaqueOutput(opaque.outputScope(), origins.apply(effect))
+                            double gain = query.acceptsOpaqueOutput(opaque.outputScope(), routes.apply(effect))
                                     ? selection.difference(before, null, query).upper() : 0;
                             low -= Math.min(mass, loss);
                             high += Math.min(mass, gain);
@@ -687,7 +689,7 @@ final class LootListProjection {
             return new Query(signature, origin, entrance, retained, raw, Set.copyOf(rejected), group, identity, nonEmpty);
         }
 
-        boolean acceptsOpaqueOutput(ItemScope scope, Origin produced) {
+        boolean acceptsOpaqueOutput(ItemScope scope, Route<LootCallSite> produced) {
             for (var item : items) {
                 if (scope.includes(BuiltInRegistries.ITEM.getKey(item))) {
                     return true;
@@ -697,8 +699,15 @@ final class LootListProjection {
                 return !(scope instanceof ItemScope.Items(var outputs))
                         || outputs.stream().anyMatch(id -> !excluded.contains(BuiltInRegistries.ITEM.get(id)));
             }
-            if (origin != null && !origin.equals(produced)) {
+            if (origin != null && (!Objects.equals(origin.site(), produced.child())
+                    || !Objects.equals(origin.inlineSource(), produced.inlineSource()))) {
                 return false;
+            }
+            if (signature != null) {
+                var targetSignature = Objects.requireNonNull(LootResultSignature.fromStoredKey(signature));
+                if (!Objects.equals(targetSignature.similarInjectionSource(), produced.similarInjectionSource())) {
+                    return false;
+                }
             }
             var target = targetItem();
             return target != null && !excluded.contains(target) && scope.includes(BuiltInRegistries.ITEM.getKey(target));

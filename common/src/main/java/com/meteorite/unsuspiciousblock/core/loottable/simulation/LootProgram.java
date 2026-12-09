@@ -3,6 +3,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import net.minecraft.advancements.critereon.ItemPredicate;
 import net.minecraft.core.component.DataComponentType;
@@ -53,7 +55,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     }
 
     record Gate(double lower, double chance, UnknownReason reason, boolean conditionRange,
-                @Nullable FactExpression fact, boolean estimated) {
+                @Nullable FactExpression fact, boolean estimated, boolean unreadableCondition) {
         static final Gate NEVER = probability(0);
         static final Gate ALWAYS = probability(1);
         static final Gate OPAQUE = new Gate(1, UnknownReason.UNSUPPORTED_EXECUTION);
@@ -63,15 +65,15 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
 
         Gate(double lower, double chance, UnknownReason reason, boolean conditionRange) {
-            this(lower, chance, reason, conditionRange, null, false);
+            this(lower, chance, reason, conditionRange, null, false, false);
         }
 
         static Gate fact(ConditionIdentity name, UnknownReason reason) {
-            return new Gate(0, 1, reason, false, new FactValue(name, reason), false);
+            return new Gate(0, 1, reason, false, new FactValue(name, reason), false, false);
         }
 
         Gate resolve(Map<ConditionIdentity, Boolean> known) {
-            return fact == null ? this : fact.resolve(known);
+            return fact == null ? this : fact.resolve(known).withUnreadableCondition(unreadableCondition);
         }
 
         List<ConditionIdentity> facts() {
@@ -82,7 +84,8 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
 
         private Gate constrain(Gate fallback, FactExpression expression) {
-            return new Gate(fallback.lower, fallback.chance, fallback.reason, fallback.conditionRange, expression, fallback.estimated);
+            return new Gate(fallback.lower, fallback.chance, fallback.reason, fallback.conditionRange, expression,
+                    fallback.estimated, fallback.unreadableCondition);
         }
 
         static Gate probability(double chance) {
@@ -99,7 +102,12 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
         Gate withEstimate(boolean dependency) {
             return dependency && !estimated
-                    ? new Gate(lower, chance, reason, conditionRange, fact, true) : this;
+                    ? new Gate(lower, chance, reason, conditionRange, fact, true, unreadableCondition) : this;
+        }
+
+        Gate withUnreadableCondition(boolean unreadable) {
+            return unreadable && !unreadableCondition && !impossible()
+                    ? new Gate(lower, chance, reason, conditionRange, fact, estimated, true) : this;
         }
 
         boolean impossible() {
@@ -195,7 +203,12 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
     }
 
-    record Entry(Gate gate, LootExpansion mode, List<Entry> children, List<Ticket> tickets) {}
+    record Entry(Gate gate, LootExpansion mode, List<Entry> children, List<Ticket> tickets) {
+        boolean unreadableExpansion() {
+            return gate.unreadableCondition() || mode == LootExpansion.OPAQUE
+                    || mode != LootExpansion.GROUP && children.stream().anyMatch(Entry::unreadableExpansion);
+        }
+    }
 
     record Ticket(int weight, List<ItemStack> items, @Nullable Call child, List<Function> functions,
                   @Nullable UnknownReason opaqueOutput) {
@@ -360,8 +373,17 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
     record Effect(Gate gate, Operation operation, List<ItemStack> items, List<Call> draws,
                   double itemChance, List<RuleBranch.InputTest> tests, @Nullable Item removedItem,
-                  @Nullable String inlineSource, List<Item> possibleItems, List<WeightedDraw> weightedDraws, Set<UnknownReason> causes,
-                  @Nullable RuleEffect.OpaqueEffect opaqueEffect) {}
+                  String injectionOwner, boolean unreadableCondition, List<Item> possibleItems,
+                  List<WeightedDraw> weightedDraws, Set<UnknownReason> causes,
+                  @Nullable RuleEffect.OpaqueEffect opaqueEffect) {
+        @Nullable String inlineSource() {
+            return CatalogTopology.injectionSource(injectionOwner);
+        }
+
+        Route<LootCallSite> route(Route<LootCallSite> parent) {
+            return parent.enterInjection(injectionOwner, unreadableCondition);
+        }
+    }
 
     record WeightedDraw(List<WeightedChoice> choices) {}
     record WeightedChoice(Gate gate, double weight, List<ItemStack> items) {}

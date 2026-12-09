@@ -671,7 +671,6 @@ public class JournalViewModel {
         }
         if (this.currentSearch.mode() == JournalSearchQuery.Mode.ITEM_NAME) {
             var progress = ArchaeologyJournalClientState.projectProgress(view.id());
-            if (progress == null) return false;
             if (matchesItems(ArchaeologyJournalClientState.directItems(view.id()), progress)) return true;
             if (runtimeCandidates == null || !runtimeCandidates.table().equals(view.id())) return false;
             return runtimeCandidates.directByItem().values().stream().anyMatch(items -> matchesItems(items, progress));
@@ -679,10 +678,12 @@ public class JournalViewModel {
         return this.currentSearch.matchesTableLowercase(view.id(), lowercaseTableName(view.id()), view.type());
     }
 
-    private boolean matchesItems(List<ItemSummary> items, ProgressView progress) {
+    private boolean matchesItems(List<ItemSummary> items, @Nullable ProgressView progress) {
         syncNameCaches();
         for (var item : items) {
-            if (!progress.isItemUnlocked(item.signature())) continue;
+            boolean visible = item.signature().similarInjectionSource() != null
+                    || progress != null && progress.isItemUnlocked(item.signature());
+            if (!visible) continue;
             var text = itemSearchTexts.computeIfAbsent(item, candidate -> LowercaseItem.of(
                     candidate.itemId(), CatalogIndexData.displayName(candidate.itemId(), candidate.customName()).getString()));
             if (currentSearch.matchesItemLowercase(text)) return true;
@@ -817,6 +818,12 @@ public class JournalViewModel {
                 gridItems.add(buildPendingGridItem(item, progress));
             }
         } else {
+            Set<ResourceLocation> splitIdentities = new HashSet<>();
+            for (var item : definition.items()) {
+                if (item.signature().similarInjectionSource() != null) {
+                    splitIdentities.add(item.id());
+                }
+            }
             for (ItemDefinition item : definition.items()) {
                 for (LootAcquisitionPath path : item.acquisitionPaths()) {
                     if (path.sourceChildTable() != null && path.luckAffected()) {
@@ -824,7 +831,8 @@ public class JournalViewModel {
                     }
                 }
                 if (CatalogQueryIndex.hasDirectSource(item)) {
-                    gridItems.add(buildDirectGridItem(item, progress, identities.get(item.id())));
+                    var identityProbability = splitIdentities.contains(item.id()) ? null : identities.get(item.id());
+                    gridItems.add(buildDirectGridItem(item, progress, identityProbability));
                 }
             }
         }
@@ -928,6 +936,9 @@ public class JournalViewModel {
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
             @Nullable ProgressView progress, @Nullable Probability identityProbability) {
+        if (item.signature().similarInjectionSource() != null) {
+            return buildSimilarGridItem(item.signature(), item.displayName(), item.probability());
+        }
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || unlocked && currentSearch.matchesItem(item.id(), item.displayName().getString());
@@ -940,13 +951,26 @@ public class JournalViewModel {
 
     private ItemGridPanel.GridItem buildPendingGridItem(ItemSummary item, @Nullable ProgressView progress) {
         var name = CatalogIndexData.displayName(item.itemId(), item.customName());
+        var probability = Probability.unknown(UnknownReason.NOT_SIMULATED);
+        if (item.signature().similarInjectionSource() != null) {
+            return buildSimilarGridItem(item.signature(), name, probability);
+        }
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || unlocked && currentSearch.matchesItem(item.itemId(), name.getString());
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
-        return new ItemGridPanel.GridItem(item.itemId(), name, null, Probability.unknown(UnknownReason.NOT_SIMULATED), null,
+        return new ItemGridPanel.GridItem(item.itemId(), name, null, probability, null,
                 unlocked, count, item.signature(), highlighted, List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
                 List.of(), List.of());
+    }
+
+    private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Component name,
+                                                        Probability probability) {
+        var itemId = signature.itemId();
+        boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
+                || currentSearch.matchesItem(itemId, name.getString());
+        return new ItemGridPanel.GridItem(itemId, name, null, probability, null,
+                true, -1, signature, highlighted, List.of(), true, List.of(), List.of());
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {
