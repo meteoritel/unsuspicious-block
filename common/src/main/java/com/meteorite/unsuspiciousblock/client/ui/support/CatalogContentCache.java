@@ -80,7 +80,7 @@ public final class CatalogContentCache {
     /** 以公告摘要读取索引，解码仍使用当前连接的注册表。 */
     CompletableFuture<@Nullable CatalogIndexData> readIndex(CatalogIdentity identity, RegistryAccess registries) {
         return read(Content.INDEX, identity.hash(), body ->
-                CatalogReadSnapshot.decodeCanonical(body, identity, registries, () -> {}));
+                CatalogReadSnapshot.decodeCanonical(body, identity, registries, null));
     }
 
     /** 通过索引发布的摘要读取详情，同一块可跨目录代次复用。 */
@@ -109,8 +109,7 @@ public final class CatalogContentCache {
                 try {
                     data = decode.apply(readBody(content, size, directory.resolve(name)));
                 } catch (EOFException | NoSuchFileException | RuntimeException corrupt) {
-                    Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                            .log("{}Discarding invalid archaeology catalog cache block {}", Constants.LOG_TAG, name, corrupt);
+                    Constants.LOG.debug("{}Discarding invalid archaeology catalog cache block {}", Constants.LOG_TAG, name, corrupt);
                     remove(name);
                     persistManifest();
                     return null;

@@ -879,9 +879,10 @@ public final class ScenarioSession {
         if (detail == null) {
             startDetail(lookup.table(), lookup.hash(), false);
         } else {
-            Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                    .log("{}Archaeology table detail disk cache hit: table={} generation={} sha256={}",
-                            Constants.LOG_TAG, lookup.table(), generation, lookup.hash());
+            if (Constants.LOOT_PROFILE_ENABLED) {
+                Constants.LOG.info("{}Archaeology table detail disk cache hit: table={} generation={} sha256={}",
+                        Constants.LOG_TAG, lookup.table(), generation, lookup.hash());
+            }
             commitDetail(lookup.table(), detail);
         }
     }
@@ -1139,8 +1140,11 @@ public final class ScenarioSession {
             }
             var previous = state.RESULTS.get(key);
             if (previous != null && previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE) {
-                state.RESULTS.put(key, new ReceivedResult(previous.requestId(), payload.delta()));
-                projectionChanged(table);
+                var delta = decodeMeasurement(payload);
+                if (delta != null && !previous.delta().equals(delta)) {
+                    state.RESULTS.put(key, new ReceivedResult(previous.requestId(), delta));
+                    projectionChanged(table);
+                }
             }
             return;
         }
@@ -1153,20 +1157,32 @@ public final class ScenarioSession {
             if (query == null || query.id() != payload.requestId() || !query.input().equals(payload.inputKey())
                     || expired(query.started(), CACHE_QUERY_TIMEOUT_MS) || pending != null && pending.id() > query.id()) return;
         }
-        boolean complete = payload.delta().evaluationStatus() == EvaluationStatus.COMPLETE;
         ReceivedResult previous = state.RESULTS.get(key);
         if (previous != null && (previous.requestId() > payload.requestId()
                 || previous.requestId() == payload.requestId()
                 && previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE)) return;
+        var delta = decodeMeasurement(payload);
+        if (delta == null) return;
+        boolean complete = delta.evaluationStatus() == EvaluationStatus.COMPLETE;
         var currentTable = visibleTable;
         var oldMeasurement = currentTable == null ? null : activeMeasurement(currentTable);
-        state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.delta()));
+        state.RESULTS.put(key, new ReceivedResult(payload.requestId(), delta));
         if (state.RESULTS.size() > INPUT_CACHE_CAPACITY) state.RESULTS.pollFirstEntry();
         if (payload.simulation() && complete) {
             state.PENDING.remove(key);
             state.FAILURES.remove(key);
         }
         if (currentTable != null && oldMeasurement != activeMeasurement(currentTable)) projectionChanged(currentTable);
+    }
+
+    private @Nullable ScenarioMeasurementDelta decodeMeasurement(SyncScenarioResultPayload payload) {
+        try {
+            return payload.decodeMeasurement(registries.get());
+        } catch (RuntimeException exception) {
+            Constants.LOG.warn("{}Failed to decode archaeology scenario measurement: ref={} ticket={}",
+                    Constants.LOG_TAG, payload.ref(), payload.requestId(), exception);
+            return null;
+        }
     }
 
     /** 接收与当前引用、规范输入及票据匹配的拒绝回执。 */

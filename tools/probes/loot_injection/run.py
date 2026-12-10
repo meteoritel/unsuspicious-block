@@ -1,12 +1,12 @@
 """核对 NeoForge 战利品规则、真实抽取和考古笔记概率。"""
 import argparse
-from collections import Counter
 import json
 from pathlib import Path
 import re
 import shutil
 
-from diagnostics.loot_simulation_profile import CACHE_SUMMARY, COMPLETION, L2_HIT
+from diagnostics.loot_simulation_profile import COMPLETION, MEASUREMENT_CACHE
+from diagnostics.read_loot_probability_save import iter_buckets
 from probelib.autojs import ProbeError
 from probelib.cases import Case
 from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
@@ -419,7 +419,7 @@ def parse(argv):
     parser.add_argument('--server-config', type=Path)
     parser.add_argument('--include-table', action='append', default=[], help='将指定表加入隔离世界的笔记收录规则')
     parser.add_argument('--world', type=Path)
-    parser.add_argument('--probability-cache', type=Path, help='将 loot_cache 目录复制到隔离世界，可传入 manifest.dat')
+    parser.add_argument('--probability-cache', type=Path, help='将包含有效测量或黑箱试抽分桶的 loot_cache 目录复制到隔离世界')
     parser.add_argument('--record-draws', action='store_true', help='记录观察表的固定种子掉落')
     parser.add_argument('--rebuild-tables', action='store_true', help='观察数据包重载与手动重建后的目录')
     parser.add_argument('--installed-server', type=Path)
@@ -437,12 +437,11 @@ def parse(argv):
     if args.mods_dir is not None and not args.mods_dir.is_dir():
         parser.error('--mods-dir 须指向模组目录')
     if args.probability_cache is not None:
-        cache = args.probability_cache
-        if cache.name == 'manifest.dat' and cache.is_file():
-            cache = cache.parent
-        if not (cache / 'manifest.dat').is_file():
-            parser.error('--probability-cache 须指向含 manifest.dat 的缓存目录或该清单')
-        args.probability_cache = cache
+        try:
+            if not sum(1 for _ in iter_buckets(args.probability_cache)):
+                raise ValueError('目录中没有测量或黑箱试抽分桶')
+        except ValueError as error:
+            parser.error(f'--probability-cache: {error}')
     return args
 
 
@@ -585,19 +584,12 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
     result['tables'] = observe(control, tables)
     if 'sampleCounts' in expected:
         server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
-        samples = {match[1]: 0 for match in L2_HIT.finditer(server_log) if match[2] == 'true'}
+        samples = {match['table']: 0 for match in MEASUREMENT_CACHE.finditer(server_log)
+                   if match['status'] == 'hit' and match['baseline'] == 'true'}
         samples.update({
             match['table']: int(match['samples']) for match in COMPLETION.finditer(server_log)
             if match['publication'] == 'BASELINE'
         })
-        cached_baselines = Counter()
-        for summary in CACHE_SUMMARY.finditer(server_log):
-            cached_baselines[int(summary['generation'])] += int(summary['l1_baselines']) + int(summary['l2_baselines'])
-        for table in expected['sampleCounts']:
-            observed = result['tables'][table]
-            if table not in samples and observed['status'] == 'COMPLETE' and cached_baselines[observed['generation']] > 0:
-                samples[table] = 0
-                cached_baselines[observed['generation']] -= 1
         result['sampleCounts'] = samples
     if 'scenarios' in expected:
         result['scenarios'] = {}

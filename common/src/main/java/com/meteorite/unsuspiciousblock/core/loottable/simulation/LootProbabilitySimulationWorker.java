@@ -62,13 +62,10 @@ public final class LootProbabilitySimulationWorker {
      */
     private static final int MAX_IN_FLIGHT_PER_PLAYER = 2;
 
-    /**
-     * 线程 CPU 时间计量器；不支持时相关字段退化为 0，不影响调度行为。
-     */
-    private static final ThreadMXBean THREAD_MX =
-            ManagementFactory.getThreadMXBean();
-    private static final boolean CPU_TIME_ENABLED =
-            THREAD_MX.isCurrentThreadCpuTimeSupported() && THREAD_MX.isThreadCpuTimeEnabled();
+    private static final class ThreadCpuProfile {
+        private static final ThreadMXBean BEAN = ManagementFactory.getThreadMXBean();
+        private static final boolean ENABLED = BEAN.isCurrentThreadCpuTimeSupported() && BEAN.isThreadCpuTimeEnabled();
+    }
 
     /**
      * 单例，随服务端生命周期创建/销毁
@@ -92,6 +89,7 @@ public final class LootProbabilitySimulationWorker {
      */
     private final Map<UUID, Integer> playerInFlight = new HashMap<>();
     private final Map<ResourceLocation, Integer> slowProbeCalls = new HashMap<>();
+    private final Set<CaptureWarning> captureWarnings = new HashSet<>();
     private final Set<ResourceLocation> fusedModifiers = new HashSet<>();
     private final ExecutorService computation = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "USB loot probability");
@@ -108,11 +106,9 @@ public final class LootProbabilitySimulationWorker {
     private int failedJobs;
     private int discardedJobs;
     private long cacheSummaryGeneration;
-    private int l1OnlyJobs;
-    private int l1OnlyBaselineJobs;
-    private int l1ReusedObservations;
-    private int l2Hits;
-    private int l2BaselineHits;
+    private int measurementHits;
+    private int measurementBaselineHits;
+    private int blackboxHits;
 
     private LootProbabilitySimulationWorker() {
     }
@@ -166,7 +162,7 @@ public final class LootProbabilitySimulationWorker {
     public record SimulationRequest(LootInvocationRef ref, TableDefinition rawTable,
                                     CatalogTopology.View catalogView, LootInvocationPlan plan,
                                     Map<ResourceLocation, List<LootInvocationAddress>> callGroups,
-                                    RuleInputs rules,
+                                    RuleInputs rules, LootConditionTrials conditionTrials,
                                     @Nullable UUID requester, @Nullable SimulationTicket ticket, boolean baseline,
                                     @Nullable MeasurementFingerprint fingerprint, @Nullable BlackboxLootTrial.Target probe) {
         public SimulationRequest {
@@ -178,7 +174,8 @@ public final class LootProbabilitySimulationWorker {
 
         /** 把同一次绑定的持久化键交给工作项，提交时沿用该输入快照。 */
         public SimulationRequest withFingerprint(@Nullable MeasurementFingerprint value) {
-            return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, requester, ticket, baseline, value, probe);
+            return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, conditionTrials,
+                    requester, ticket, baseline, value, probe);
         }
 
         /** 从签发地址取得分片和求值共用的表身份。 */
@@ -210,7 +207,8 @@ public final class LootProbabilitySimulationWorker {
     /**
      * 受理玩家模拟请求。
      */
-    public EnqueueOutcome enqueuePlayerRequest(SimulationRequest request) {
+    public EnqueueOutcome enqueuePlayerRequest(SimulationRequest request, @Nullable SimulationMeasurement measurement,
+                                                @Nullable BlackboxLootEvidence blackbox) {
         WorkKey key = request.dedupKey();
         UUID player = request.requester();
         WorkItem item = this.enqueued.get(key);
@@ -227,7 +225,7 @@ public final class LootProbabilitySimulationWorker {
         }
 
         if (item == null) {
-            item = new WorkItem(request, Priority.HIGH);
+            item = new WorkItem(request, Priority.HIGH, measurement, blackbox);
             this.enqueued.put(key, item);
             this.highQueue.addLast(item);
         } else {
@@ -250,7 +248,7 @@ public final class LootProbabilitySimulationWorker {
             return true;
         }
         if (cacheRequest != null) return false;
-        var item = new WorkItem(request, Priority.HIGH);
+        var item = new WorkItem(request, Priority.HIGH, null, null);
         cacheRequest = item;
         enqueued.put(key, item);
         highQueue.addLast(item);
@@ -264,7 +262,7 @@ public final class LootProbabilitySimulationWorker {
             existing.publication = Publication.BASELINE;
             return;
         }
-        WorkItem item = new WorkItem(request, Priority.LOW);
+        WorkItem item = new WorkItem(request, Priority.LOW, null, null);
         this.enqueued.put(request.dedupKey(), item);
         this.lowQueue.addLast(item);
     }
@@ -286,6 +284,7 @@ public final class LootProbabilitySimulationWorker {
         playerInFlight.clear();
         slowProbeCalls.clear();
         fusedModifiers.clear();
+        captureWarnings.clear();
         pendingPlayerTasks = 0;
         cacheRequest = null;
         resetQueueStats();
@@ -330,9 +329,9 @@ public final class LootProbabilitySimulationWorker {
                 break;
             }
         }
-        if (System.nanoTime() >= deadlineNanos && isBusy()) exhaustedTicks++;
+        if (Constants.LOOT_PROFILE_ENABLED && System.nanoTime() >= deadlineNanos && isBusy()) exhaustedTicks++;
         if (drainedGeneration != 0L && this.current == null && highQueue.isEmpty() && lowQueue.isEmpty()) {
-            if (completedJobs + failedJobs + discardedJobs > 0) {
+            if (Constants.LOOT_PROFILE_ENABLED && completedJobs + failedJobs + discardedJobs > 0) {
                 Constants.LOG.info(Constants.LOG_TAG + "Loot simulation queue drained: generation={} completed={} failed={} discarded={} priority_switches={} budget_limited_ticks={}",
                         drainedGeneration, completedJobs, failedJobs, discardedJobs, preemptions, exhaustedTicks);
             }
@@ -347,24 +346,45 @@ public final class LootProbabilitySimulationWorker {
         }
     }
 
-    /** 记录从 L2 恢复的测量，供当前代次的缓存摘要汇总。 */
-    public void recordL2Hit(long generation, boolean baseline) {
+    /** 记录从磁盘恢复的测量，供当前代次的缓存摘要汇总。 */
+    public void recordMeasurementHit(long generation, boolean baseline) {
+        if (!Constants.LOOT_PROFILE_ENABLED) {
+            return;
+        }
         cacheSummaryGeneration = generation;
-        l2Hits++;
-        if (baseline) l2BaselineHits++;
+        measurementHits++;
+        if (baseline) measurementBaselineHits++;
     }
+
+    /** 从黑箱试抽区恢复一次常规场景证据。 */
+    public void recordBlackboxHit(long generation) {
+        if (!Constants.LOOT_PROFILE_ENABLED) {
+            return;
+        }
+        cacheSummaryGeneration = generation;
+        blackboxHits++;
+    }
+
+    /** 熔断状态由当前目录代次的工作器维护。 */
+    public boolean isFused(ResourceLocation modifier) {
+        return fusedModifiers.contains(modifier);
+    }
+
+    boolean firstSlowCapture(SimulationRequest request) {
+        return captureWarnings.add(new CaptureWarning(request.generation(), request.tableId(), request.input().environment()));
+    }
+
+    private record CaptureWarning(long generation, ResourceLocation table, SimulationInput.Environment environment) {}
 
     private void logCacheSummary() {
         if (cacheSummaryGeneration == 0L) return;
         Constants.LOG.info(
-                "{}Loot cache summary: generation={} l1_only_jobs={} l1_only_baseline_jobs={} l1_reused_observations={} l2_hits={} l2_baseline_hits={}",
-                Constants.LOG_TAG, cacheSummaryGeneration, l1OnlyJobs, l1OnlyBaselineJobs, l1ReusedObservations, l2Hits, l2BaselineHits);
+                "{}Loot cache summary: generation={} measurement_hits={} measurement_baseline_hits={} blackbox_hits={}",
+                Constants.LOG_TAG, cacheSummaryGeneration, measurementHits, measurementBaselineHits, blackboxHits);
         cacheSummaryGeneration = 0L;
-        l1OnlyJobs = 0;
-        l1OnlyBaselineJobs = 0;
-        l1ReusedObservations = 0;
-        l2Hits = 0;
-        l2BaselineHits = 0;
+        measurementHits = 0;
+        measurementBaselineHits = 0;
+        blackboxHits = 0;
     }
 
     private void prioritizePlayers() {
@@ -395,31 +415,28 @@ public final class LootProbabilitySimulationWorker {
     // 返回 true 表示当前任务已经完成或失败，可继续消费预算内的下一任务。
     private boolean advanceCurrent(MinecraftServer server, ServerLevel level, long deadlineNanos, boolean allowProbe) {
         WorkItem item = this.current;
-        if (item.startedNanos == 0L) {
+        if (Constants.LOOT_PROFILE_ENABLED && item.startedNanos == 0L) {
             item.startedNanos = System.nanoTime();
         }
-        long sliceStartNanos = System.nanoTime();
-        long sliceStartCpuNanos = currentThreadCpuTime();
+        long sliceStartNanos = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
+        long sliceStartCpuNanos = Constants.LOOT_PROFILE_ENABLED ? currentThreadCpuTime() : 0L;
         LootProbabilitySimulator.SimResult completedResult;
         try {
             if (item.job == null) {
-                item.job = new LootProbabilitySimulationJob(level, item.request);
+                item.job = new LootProbabilitySimulationJob(level, item.request, item.cachedMeasurement,
+                        item.request.probe() != null && item.cachedBlackbox == null);
             }
-            if (!item.job.advance(this.computation, deadlineNanos)) {
+            if (!item.job.advance(this.computation, deadlineNanos, this)) {
                 var preview = item.job.takePreview();
                 if (preview != null) {
-                    if (!item.requesters.isEmpty()) {
-                        var submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
-                        CatalogSimulationDelivery.deliver(server,
-                                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server));
-                    }
+                    publishPreview(server, item, preview);
                     item.job.startSampling(this.computation);
                 }
                 return false;
             }
             completedResult = item.job.result();
             var target = item.request.probe();
-            if (completedResult != null && completedResult.successful() && target != null
+            if (completedResult != null && completedResult.successful() && target != null && item.cachedBlackbox == null
                     && item.priority == Priority.HIGH && !item.requesters.isEmpty()
                     && item.requesters.keySet().stream().anyMatch(id -> server.getPlayerList().getPlayer(id) != null)) {
                 if (!allowProbe) return false;
@@ -432,27 +449,30 @@ public final class LootProbabilitySimulationWorker {
                 }
                 long probeDeadline = Math.min(deadlineNanos, System.nanoTime() + BlackboxLootProbe.TICK_BUDGET_NANOS);
                 if (!item.probe.advance(probeDeadline)) {
-                    if (item.probe.previewReady()) publishPreview(server, item, completedResult, item.probe.evidence());
-                    else if (!item.probeStarted) publishPreview(server, item, completedResult, null);
-                    item.probeStarted = true;
+                    if (!item.previewDelivered) {
+                        publishPreview(server, item, new LootProbabilitySimulator.SimResult(
+                                completedResult.tableId(), completedResult.input(), completedResult.measurement(), true, false));
+                    }
                     return false;
                 }
                 item.probe.logFinished();
             }
         } finally {
-            item.activeNanos += System.nanoTime() - sliceStartNanos;
-            item.activeCpuNanos += currentThreadCpuTime() - sliceStartCpuNanos;
+            if (Constants.LOOT_PROFILE_ENABLED) {
+                item.activeNanos += System.nanoTime() - sliceStartNanos;
+                item.activeCpuNanos += currentThreadCpuTime() - sliceStartCpuNanos;
+            }
         }
         complete(server, item, completedResult);
         return true;
     }
 
-    private static void publishPreview(MinecraftServer server, WorkItem item, LootProbabilitySimulator.SimResult base,
-                                       @Nullable BlackboxLootEvidence evidence) {
-        var preview = new LootProbabilitySimulator.SimResult(base.tableId(), base.input(), base.measurement(), true, false);
+    private static void publishPreview(MinecraftServer server, WorkItem item, LootProbabilitySimulator.SimResult preview) {
+        if (item.requesters.isEmpty()) return;
         var submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
         CatalogSimulationDelivery.deliver(server,
-                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server, evidence));
+                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server));
+        item.previewDelivered = true;
     }
 
     private void complete(MinecraftServer server, WorkItem item,
@@ -471,11 +491,15 @@ public final class LootProbabilitySimulationWorker {
             return;
         }
         CatalogSimulationSubmission submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
-        long publishStart = System.nanoTime();
-        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server,
-                item.probe == null ? null : item.probe.evidence());
+        long publishStart = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
+        var blackbox = item.probe == null ? item.cachedBlackbox : item.probe.evidence();
+        if (blackbox != null && blackbox.modifiers().stream().anyMatch(fusedModifiers::contains)) {
+            blackbox = null;
+        }
+        boolean converged = item.probe != null && item.probe.converged() && item.job.completeCapture();
+        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server, blackbox, converged);
         CatalogSimulationDelivery.deliver(server, published);
-        long finishedNanos = System.nanoTime();
+        long finishedNanos = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         SubmissionOutcome outcome = published.outcome();
         switch (outcome) {
             case FAILED -> this.failedJobs++;
@@ -485,29 +509,19 @@ public final class LootProbabilitySimulationWorker {
                         item.request.tableId(), item.request.generation(), outcome);
             }
             case COMMITTED, NO_WAITERS -> {
-                item.job.commitObservations(submission.publishesBaseline());
                 item.job.commitMeasurement(submission.publishesBaseline(), result.measurement());
-                int reusedObservations = item.job.reusedObservationCount();
-                if (reusedObservations > 0) {
-                    cacheSummaryGeneration = item.request.generation();
-                    l1OnlyJobs++;
-                    if (submission.publishesBaseline()) l1OnlyBaselineJobs++;
-                    l1ReusedObservations += reusedObservations;
-                    return;
-                }
                 this.completedJobs++;
-                Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
-                                + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",
-                        item.request.tableId(), item.publication, item.request.input().environment(), item.request.generation(),
-                        item.request.input().key(),
-                        item.job.samples(), (finishedNanos - item.startedNanos) / 1_000_000,
-                        item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
-                        item.job.captureMicros(), (finishedNanos - publishStart) / 1_000);
-                if (Constants.LOG.isEnabledForLevel(Constants.LOOT_PROFILE_LEVEL)) {
-                    Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                            .log("{}Loot simulation details: table={} input={} {} {}", Constants.LOG_TAG,
+                if (Constants.LOOT_PROFILE_ENABLED) {
+                    Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
+                                    + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",
+                            item.request.tableId(), item.publication, item.request.input().environment(), item.request.generation(),
+                            item.request.input().key(),
+                            item.job.samples(), (finishedNanos - item.startedNanos) / 1_000_000,
+                            item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
+                            item.job.captureMicros(), (finishedNanos - publishStart) / 1_000);
+                    Constants.LOG.info("{}Loot simulation details: table={} input={} {} {}", Constants.LOG_TAG,
                                     item.request.tableId(), item.request.input().key(), item.job.samplingSummary(),
-                                    item.job.observationDiagnostics());
+                                    item.job.evaluationDiagnostics());
                 }
             }
         }
@@ -515,7 +529,7 @@ public final class LootProbabilitySimulationWorker {
 
     // JVM 未启用线程 CPU 计量时用 0 表示无计量。
     private static long currentThreadCpuTime() {
-        return CPU_TIME_ENABLED ? THREAD_MX.getCurrentThreadCpuTime() : 0L;
+        return ThreadCpuProfile.ENABLED ? ThreadCpuProfile.BEAN.getCurrentThreadCpuTime() : 0L;
     }
 
     private void promote(WorkItem item) {
@@ -533,12 +547,14 @@ public final class LootProbabilitySimulationWorker {
      */
     private static final class WorkItem {
         private final SimulationRequest request;
+        private final @Nullable SimulationMeasurement cachedMeasurement;
+        private final @Nullable BlackboxLootEvidence cachedBlackbox;
         private final Map<UUID, SimulationTicket> requesters = new LinkedHashMap<>();
         private Priority priority;
         private Publication publication;
         private LootProbabilitySimulationJob job;
         private @Nullable BlackboxLootProbe probe;
-        private boolean probeStarted;
+        private boolean previewDelivered;
         private long startedNanos;
         private long activeNanos;
         /**
@@ -546,7 +562,10 @@ public final class LootProbabilitySimulationWorker {
          */
         private long activeCpuNanos;
 
-        private WorkItem(SimulationRequest request, Priority priority) {
+        private WorkItem(SimulationRequest request, Priority priority, @Nullable SimulationMeasurement cachedMeasurement,
+                         @Nullable BlackboxLootEvidence cachedBlackbox) {
+            this.cachedMeasurement = cachedMeasurement;
+            this.cachedBlackbox = cachedBlackbox;
             this.request = request;
             this.priority = priority;
             this.publication = request.baseline() ? Publication.BASELINE : Publication.REQUEST_ONLY;

@@ -29,8 +29,8 @@ flowchart LR
     Load --> Build["快照全表 → 建图 → 编译 → 规范化规则池投影"]
     Build --> Pub["原子发布目录并公告索引摘要"]
     Pub --> Browse["客户端按摘要命中本地缓存或拉取压缩索引"]
-    Pub --> Prewarm["空闲 tick 低频预热已解锁表 (查 L2 分片缓存 / 低优入队)"]
-    Browse --> Open["打开表按需拉取静态详情并高优查 L2 / 加速求值"]
+    Pub --> Prewarm["空闲 tick 低频预热已解锁表 (恢复场景测量 / 低优入队)"]
+    Browse --> Open["打开表按需拉取静态详情并高优查测量与黑箱证据"]
     Open --> Delta["按调用单播 ScenarioMeasurementDelta"]
 ```
 

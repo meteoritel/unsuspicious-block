@@ -43,9 +43,10 @@ public final class CatalogReadSnapshot {
                     JournalWireCompression.writeRegistry(new DigestOutputStream(output, digest), registries,
                             buffer -> JournalCatalogData.STREAM_CODEC.encode(buffer, index)));
             var identity = new CatalogIdentity(generation, revision, HexFormat.of().formatHex(digest.digest()));
-            Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                    .log("{}Frozen archaeology catalog: generation={} revision={} bytes={} body={} sha256={}",
-                            Constants.LOG_TAG, generation, revision, encoded.bytes().length, encoded.originalBytes(), identity.hash());
+            if (Constants.LOOT_PROFILE_ENABLED) {
+                Constants.LOG.info("{}Frozen archaeology catalog: generation={} revision={} bytes={} body={} sha256={}",
+                        Constants.LOG_TAG, generation, revision, encoded.bytes().length, encoded.originalBytes(), identity.hash());
+            }
             return new CatalogReadSnapshot(identity, encoded.bytes());
         } catch (SizeLimitException exception) {
             Constants.LOG.warn("{}Catalog generation {} revision {} exceeds the encoding capacity of {} bytes",
@@ -66,25 +67,28 @@ public final class CatalogReadSnapshot {
     public void enqueue(JournalTransferOutbox outbox, long ticket) {
         outbox.clear();
         outbox.offer(Kind.CATALOG, identity.revision(), ticket, wire);
-        Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                .log("{}Queued archaeology catalog: ticket={} generation={} revision={} bytes={}",
-                        Constants.LOG_TAG, ticket, identity.generation(), identity.revision(), wireBytes());
+        if (Constants.LOOT_PROFILE_ENABLED) {
+            Constants.LOG.info("{}Queued archaeology catalog: ticket={} generation={} revision={} bytes={}",
+                    Constants.LOG_TAG, ticket, identity.generation(), identity.revision(), wireBytes());
+        }
     }
 
     /** 分片正文由请求票据绑定公告，解压后与公告摘要核对。 */
     public static CatalogIndexData decode(byte[] bytes, CatalogIdentity expected, RegistryAccess registries,
-                                            Runnable digestVerified) {
+                                            @Nullable Runnable digestVerified) {
         return decodeCanonical(JournalWireCompression.decode(bytes, Kind.CATALOG.maxBytes()), expected, registries,
                 digestVerified);
     }
 
     /** 规范正文的读法独立于压缩封装，网络与本地缓存共用摘要校验。 */
     public static CatalogIndexData decodeCanonical(byte[] body, CatalogIdentity expected, RegistryAccess registries,
-                                                    Runnable digestVerified) {
+                                                    @Nullable Runnable digestVerified) {
         if (!expected.hash().equals(CatalogIdentity.digest(body, 0))) {
             throw new DecoderException("Archaeology catalog content digest mismatch");
         }
-        digestVerified.run();
+        if (digestVerified != null) {
+            digestVerified.run();
+        }
         RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(body), registries);
         try {
             var data = JournalCatalogData.STREAM_CODEC.decode(buffer);

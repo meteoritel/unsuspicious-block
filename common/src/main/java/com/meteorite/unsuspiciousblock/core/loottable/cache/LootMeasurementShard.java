@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.Content;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.ShardFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootMeasurementCodec;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
@@ -16,16 +15,15 @@ import java.util.HashMap;
 import java.util.Map;
 
 final class LootMeasurementShard {
-    private static final int BUCKETS = 64;
-    private static final int MAX_ENTRIES = 128;
-    private static final int SHARD_BYTES = 2 * 1024 * 1024;
-    private static final int AREA_BYTES = 16 * 1024 * 1024;
+    private static final int BUCKETS = 16;
+    private static final int MAX_ENTRIES = 512;
+    private static final int SHARD_BYTES = 1024 * 1024;
     private static final int ENTRY_OVERHEAD = 160;
     private static final String ENTRIES = "entries";
     private static final Comparator<Entry> COLDEST = Comparator.comparing((Entry entry) -> entry.baseline)
             .thenComparingLong(entry -> entry.accessedAt);
-    static final ShardFormat<LootMeasurementShard> FORMAT = new ShardFormat<>("l2", 2, BUCKETS, SHARD_BYTES,
-            AREA_BYTES, new LootMeasurementShard(Map.of()), LootMeasurementShard::decode, LootMeasurementShard::encode);
+    static final ShardFormat<LootMeasurementShard> FORMAT = new ShardFormat<>("measurements", 1, BUCKETS, SHARD_BYTES,
+            new LootMeasurementShard(Map.of()), LootMeasurementShard::decode, LootMeasurementShard::encode);
     private final Map<MeasurementFingerprint, Entry> entries;
 
     private LootMeasurementShard(Map<MeasurementFingerprint, Entry> entries) {
@@ -33,15 +31,14 @@ final class LootMeasurementShard {
     }
 
     static int bucket(MeasurementFingerprint fingerprint) {
-        int hash = fingerprint.table().toString().hashCode();
-        return Math.floorMod(hash ^ (hash >>> Short.SIZE), BUCKETS);
+        return LootCacheStorage.bucket(fingerprint.table().toString(), BUCKETS);
     }
 
     Entry find(MeasurementFingerprint fingerprint) {
         return entries.get(fingerprint);
     }
 
-    Content<LootMeasurementShard> add(MeasurementFingerprint fingerprint, SimulationMeasurement measurement,
+    LootMeasurementShard add(MeasurementFingerprint fingerprint, SimulationMeasurement measurement,
                                       byte[] body, boolean baseline, long now) {
         var updated = new HashMap<>(entries);
         updated.put(fingerprint, new Entry(fingerprint, measurement, body, baseline, now));
@@ -51,13 +48,12 @@ final class LootMeasurementShard {
             updated.remove(victim.fingerprint);
             bytes -= victim.bytes();
         }
-        return new Content<>(updated.containsKey(fingerprint) ? new LootMeasurementShard(updated) : this,
-                bytes, updated.values().stream().anyMatch(entry -> entry.baseline));
+        return updated.containsKey(fingerprint) ? new LootMeasurementShard(updated) : this;
     }
 
-    private static Content<LootMeasurementShard> decode(CompoundTag tag, int bucket) throws IOException {
+    private static LootMeasurementShard decode(CompoundTag tag, int bucket) throws IOException {
         var records = LootCacheStorage.compoundList(tag, ENTRIES);
-        if (records.isEmpty() || records.size() > MAX_ENTRIES) throw new IOException("Invalid L2 shard entry count");
+        if (records.isEmpty() || records.size() > MAX_ENTRIES) throw new IOException("Invalid measurement bucket entry count");
         var entries = new HashMap<MeasurementFingerprint, Entry>();
         long bytes = 0;
         for (Tag value : records) {
@@ -68,17 +64,17 @@ final class LootMeasurementShard {
                     || !(record.get("measurement") instanceof ByteArrayTag body)
                     || body.isEmpty() || body.size() > LootMeasurementCodec.MAX_BYTES
                     || !record.contains("baseline", Tag.TAG_BYTE) || !record.contains("accessed_at", Tag.TAG_LONG)
-                    || record.getLong("accessed_at") < 0) throw new IOException("Invalid L2 record");
+                    || record.getLong("accessed_at") < 0) throw new IOException("Invalid measurement entry");
             var fingerprint = new MeasurementFingerprint(table, LootCacheDigest.fromBytes(stored.getAsByteArray()));
             bytes += entryBytes(fingerprint, body.size());
             if (bucket(fingerprint) != bucket || bytes > SHARD_BYTES || entries.containsKey(fingerprint)) {
-                throw new IOException("L2 shard contains a misplaced or duplicate key or exceeds its byte budget");
+                throw new IOException("measurement bucket contains a misplaced or duplicate key or exceeds its byte budget");
             }
             var data = body.getAsByteArray();
             entries.put(fingerprint, new Entry(fingerprint, LootMeasurementCodec.decode(data), data,
                     record.getBoolean("baseline"), record.getLong("accessed_at")));
         }
-        return new Content<>(new LootMeasurementShard(entries), bytes, entries.values().stream().anyMatch(entry -> entry.baseline));
+        return new LootMeasurementShard(entries);
     }
 
     private CompoundTag encode() {

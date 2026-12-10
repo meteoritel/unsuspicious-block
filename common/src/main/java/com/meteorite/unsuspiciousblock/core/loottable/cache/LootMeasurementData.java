@@ -6,11 +6,13 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasu
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
-/** 服务端主线程的 L2 入口，使用世界共享的延迟提交与容量账本。 */
+/** 场景测量的存档缓存入口，仅在服务端线程访问。 */
 public final class LootMeasurementData {
+    private final LootCacheStorage storage;
     private final Area<LootMeasurementShard> area;
 
-    LootMeasurementData(Area<LootMeasurementShard> area) {
+    LootMeasurementData(LootCacheStorage storage, Area<LootMeasurementShard> area) {
+        this.storage = storage;
         this.area = area;
     }
 
@@ -26,12 +28,19 @@ public final class LootMeasurementData {
         if (entry == null) return null;
         long now = System.currentTimeMillis();
         entry.touch(now);
-        slot.touch(now);
         return entry.measurement();
     }
 
+    /** 返回显式清空派生缓存的代次令牌。 */
+    public long generation() {
+        return storage.generation();
+    }
+
     /** 将已校验代次的最终测量登记为待提交，预览及失败结果由调用方过滤。 */
-    public void put(MeasurementFingerprint fingerprint, SimulationMeasurement measurement, boolean baseline) {
+    public void put(MeasurementFingerprint fingerprint, SimulationMeasurement measurement, boolean baseline, long generation) {
+        if (generation != storage.generation()) {
+            return;
+        }
         var slot = area.slots().get(LootMeasurementShard.bucket(fingerprint));
         var shard = slot.read();
         var existing = shard.find(fingerprint);
@@ -40,9 +49,8 @@ public final class LootMeasurementData {
         if (body == null) return;
         long now = System.currentTimeMillis();
         var merged = shard.add(fingerprint, measurement, body, baseline, now);
-        if (merged.value() == shard) return;
-        slot.touch(now);
-        slot.replace(merged);
-        area.trim();
+        if (merged != shard) {
+            slot.replace(merged);
+        }
     }
 }

@@ -274,7 +274,7 @@ public final class JournalUiPreferencesStore {
             earlyReading = false;
         } catch (IllegalArgumentException exception) {
             writable = false;
-            Constants.LOG.warn("[{}] Invalid journal UI preferences format; retaining the source file: {}", Constants.MOD_ID, path, exception);
+            Constants.LOG.warn("{}Invalid journal UI preferences format; retaining the source file: {}", Constants.LOG_TAG, path, exception);
         }
     }
 

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""读取战利品概率缓存的提交清单与 L1/L2 分片。"""
+"""读取场景测量与黑箱试抽的概率缓存分桶。"""
 
 import argparse
 from collections import defaultdict
 import gzip
-import json
 from pathlib import Path
+import re
 import struct
 import sys
-from uuid import UUID
 
 _TOOLS_ROOT = Path(__file__).resolve().parents[1]
 if str(_TOOLS_ROOT) not in sys.path:
@@ -17,11 +16,10 @@ if str(_TOOLS_ROOT) not in sys.path:
 from toolslib.cli import configure_console
 from toolslib.repo import repo_root
 
-MANIFEST = "manifest.dat"
 CACHE_PATH = Path("data/unsuspiciousblock/loot_cache")
-MANIFEST_VERSION = 1
-# 与 LootObservationShard、LootMeasurementShard 的账本公式一致。
-LAYERS = {"l1": (2, "evidence", 192), "l2": (2, "measurement", 160)}
+AREAS = {"measurements": (1, 16, "measurement"), "blackbox": (1, 4, "evidence")}
+BUCKET_FILE = re.compile(r"bucket-(0|[1-9][0-9]*)\.dat")
+RESOURCE_ID = re.compile(r"[a-z0-9_.-]+:[a-z0-9_./-]+")
 NBT_NUMBERS = {1: ">b", 2: ">h", 3: ">i", 4: ">q", 5: ">f", 6: ">d"}
 
 
@@ -71,7 +69,7 @@ class Reader:
             value |= (byte & 127) << shift
             if byte < 128:
                 return value
-        raise ValueError("无效的测量 VarInt")
+        raise ValueError("无效的缓存 VarInt")
 
     def count(self, size: int) -> int:
         if not 0 <= size <= len(self.data) - self.offset:
@@ -94,10 +92,11 @@ class Reader:
                 return f"Interval {self.interval()}"
             case 2:
                 baseline = self.interval()
-                reference = self.varint() if self.number(">B") else None
+                reference = self.varint() if self.flag() else None
                 excluded = [self.text() for _ in range(self.count(self.varint()))]
-                span = self.interval() if self.number(">B") else None
-                return f"Baseline {baseline} reference_id={reference} excluded={excluded} range={span}"
+                span = self.interval() if self.flag() else None
+                estimated = self.flag()
+                return f"Baseline {baseline} reference_id={reference} excluded={excluded} range={span} estimated={estimated}"
             case 3:
                 return f"Sampled hits={self.varint()} draws={self.varint()}"
             case 4:
@@ -109,136 +108,180 @@ class Reader:
                 upper = self.number(">d")
                 return f"Estimated [{lower:g}, {upper:g}]"
             case kind:
-                raise ValueError(f"未知 L2 概率类型: {kind}")
+                raise ValueError(f"未知测量概率类型: {kind}")
 
-    def probabilities(self) -> dict[str, str]:
-        return {self.text(): self.probability() for _ in range(self.count(self.varint()))}
+    def flag(self) -> bool:
+        flag = self.number(">B")
+        if flag not in (0, 1):
+            raise ValueError(f"无效的布尔值: {flag}")
+        return bool(flag)
+
+    def series(self, read):
+        return [read() for _ in range(self.count(self.varint()))]
+
+    def fields(self, read_value, read_key=None):
+        if read_key is None:
+            read_key = self.text
+        entries = {}
+        for _ in range(self.count(self.varint())):
+            key = read_key()
+            if key in entries:
+                raise ValueError(f"重复的缓存正文键: {key}")
+            entries[key] = read_value()
+        return entries
+
+    def path(self):
+        return tuple(self.series(lambda: (self.text(), self.text(), self.text(), self.varint())))
+
+    def call(self):
+        return self.varint(), self.text(), self.text(), self.path()
+
+    def cause(self):
+        return self.varint(), self.text(), self.path(), self.text()
+
+    def sample(self) -> str:
+        hits, draws = self.varint(), self.varint()
+        if not 0 <= hits <= draws or draws == 0:
+            raise ValueError(f"无效的试抽计数: hits={hits} draws={draws}")
+        return f"Sampled hits={hits} draws={draws}"
+
+    def finish(self):
+        if self.offset != len(self.data):
+            raise ValueError(f"偏移 {self.offset} 后仍有正文")
 
 
 def load_nbt(path: Path) -> tuple[dict, int]:
     raw = path.read_bytes()
     reader = Reader(gzip.decompress(raw))
     if reader.number(">B") != 10:
-        raise ValueError(f"{path}: 缓存 NBT 根须为 Compound")
+        raise ValueError("缓存 NBT 根须为 Compound")
     reader.nbt(8)
-    return reader.nbt(10), len(raw)
+    value = reader.nbt(10)
+    reader.finish()
+    return value, len(raw)
+
+
+def bucket_for(table: str, count: int) -> int:
+    value = 0
+    for char in table:
+        value = (31 * value + ord(char)) & 0xffffffff
+    return (value ^ (value >> 16)) % count
+
+
+def iter_buckets(path: Path):
+    """读取可复制的分区及桶头，校验分桶归属和条目键。"""
+    if not path.is_dir():
+        raise ValueError("路径须指向 loot_cache 目录")
+    for area, (version, limit, body_key) in AREAS.items():
+        for file in sorted((path / area).glob("bucket-*.dat")):
+            try:
+                name = BUCKET_FILE.fullmatch(file.name)
+                if name is None or not 0 <= (bucket := int(name[1])) < limit:
+                    raise ValueError("无效的桶文件名")
+                data, disk_bytes = load_nbt(file)
+                if (data["format_version"], data["bucket"]) != (version, bucket):
+                    raise ValueError(f"分桶头与预期不一致: format_version={data['format_version']} bucket={data['bucket']}")
+                entries = data["entries"]
+                if not isinstance(entries, list) or not entries:
+                    raise ValueError("分桶缺少条目")
+                keys = set()
+                for entry in entries:
+                    table, fingerprint, body = entry["table"], entry["fingerprint"], entry[body_key]
+                    if (not RESOURCE_ID.fullmatch(table) or bucket_for(table, limit) != bucket
+                            or not isinstance(fingerprint, bytes) or len(fingerprint) != 32
+                            or not isinstance(body, bytes) or not body or entry["accessed_at"] < 0
+                            or (area == "measurements" and entry["baseline"] not in (0, 1))):
+                        raise ValueError("分桶条目格式无效")
+                    key = (table, fingerprint)
+                    if key in keys:
+                        raise ValueError(f"重复的分桶条目: {table} {fingerprint.hex()}")
+                    keys.add(key)
+                yield area, bucket, entries, disk_bytes
+            except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
+                raise ValueError(f"{file}: {error}") from error
 
 
 def read_cache(path: Path):
-    manifest, manifest_disk_bytes = load_nbt(path)
-    if manifest["format_version"] != MANIFEST_VERSION:
-        raise ValueError(f"未知清单版本: {manifest['format_version']}")
-    print(f"清单 {path}  format_version={manifest['format_version']}  manifest_disk_bytes={manifest_disk_bytes}")
-    records = manifest["shards"]
-    unknown_layers = {record["area"] for record in records} - LAYERS.keys()
-    if unknown_layers:
-        raise ValueError(f"未知缓存分区: {', '.join(sorted(unknown_layers))}")
-    ledger = sum(record["bytes"] for record in records)
-    if ledger != manifest["total_bytes"]:
-        raise ValueError(f"清单账本不一致: total_bytes={manifest['total_bytes']}  shards={ledger}")
-    print(f"提交分片账本 total_bytes={ledger}")
+    print(f"缓存目录 {path}")
     tables = defaultdict(lambda: defaultdict(list))
-    for area, (supported_version, body_key, overhead) in LAYERS.items():
-        shards = sorted((record for record in records if record["area"] == area), key=lambda record: record["bucket"])
-        versions = sorted({record["format_version"] for record in shards})
-        print(f"{area.upper()}  format_versions={versions}  supported_version={supported_version}  "
-              f"shards={len(shards)}  ledger_bytes={sum(record['bytes'] for record in shards)}")
-        seen_buckets = set()
-        disk_total = 0
-        for record in shards:
-            bucket = record["bucket"]
-            revision = UUID(bytes=record["revision"])
-            version = record["format_version"]
-            if not 0 <= bucket < 64 or bucket in seen_buckets:
-                raise ValueError(f"{area}/{bucket}: 无效或重复的桶")
-            if version != supported_version:
-                raise ValueError(f"{area}/{bucket}: 不支持的分片版本 {version}")
-            seen_buckets.add(bucket)
-            shard_path = path.parent / area / f"{bucket}-{revision}.dat"
-            shard, disk_bytes = load_nbt(shard_path)
-            if (shard["bucket"], shard["revision"], shard["format_version"]) != (bucket, record["revision"], version):
-                raise ValueError(f"{shard_path}: 分片头与清单不一致")
-            entries = shard["entries"]
-            size = sum(overhead + len(entry["table"]) + len(entry[body_key]) for entry in entries)
-            if size <= 0 or size != record["bytes"]:
-                raise ValueError(f"{shard_path}: 分片账本不一致: manifest={record['bytes']}  entries={size}")
-            disk_total += disk_bytes
-            print(f"  bucket={bucket}  revision={revision}  entries={len(entries)}  "
-                  f"ledger_bytes={size}  disk_bytes={disk_bytes}  baseline={bool(record['baseline'])}  "
-                  f"accessed_at={record['accessed_at']}")
-            for entry in entries:
-                tables[entry["table"]][area].append((bucket, entry))
-        print(f"  committed_disk_bytes={disk_total}")
+    buckets = defaultdict(list)
+    for area, bucket, entries, disk_bytes in iter_buckets(path):
+        buckets[area].append((bucket, len(entries), disk_bytes))
+        for entry in entries:
+            tables[entry["table"]][area].append((bucket, entry))
+    for area, (version, bucket_limit, _) in AREAS.items():
+        rows = sorted(buckets[area])
+        print(f"{area}  format_version={version}  buckets={len(rows)}/{bucket_limit}")
+        for bucket, count, disk_bytes in rows:
+            print(f"  bucket={bucket}  entries={count}  disk_bytes={disk_bytes}")
     return tables
 
 
 def show_entry(area, bucket, entry, show_items):
-    accessed = f"bucket={bucket}  baseline={bool(entry['baseline'])}  accessed_at={entry['accessed_at']}"
-    if area == "l1":
-        body = entry["evidence"]
-        evidence = json.loads(body)
-        print(f"  L1 {accessed}  written_at={entry['written_at']}  body_bytes={len(body)}")
-        print(f"    query_digest={entry['query_digest'].hex()}  dependency_digest={entry['dependency_digest'].hex()}")
-        print(f"    events={len(evidence['values'])}  discoveries={len(evidence['discoveries'])}  "
-              f"cause_targets={len(evidence['causes'])}  unavailable={len(evidence['unavailable'])}  "
-              f"excluded_entries={evidence['excluded_entries']}")
-        if show_items:
-            for value in evidence["values"]:
-                event = json.dumps(value["event"], ensure_ascii=False, sort_keys=True)
-                print(f"    {event}  {value['probability']}")
-            for unavailable in evidence["unavailable"]:
-                event = json.dumps(unavailable["event"], ensure_ascii=False, sort_keys=True)
-                print(f"    {event}  unavailable={unavailable['reason']}")
-        return
-
-    body = entry["measurement"]
+    body = entry[AREAS[area][2]]
+    baseline = f"  baseline={bool(entry['baseline'])}" if area == "measurements" else ""
+    print(f"  {area}  bucket={bucket}{baseline}  accessed_at={entry['accessed_at']}  "
+          f"body_bytes={len(body)}  fingerprint={entry['fingerprint'].hex()}")
     reader = Reader(body)
-    items, children, groups = (reader.probabilities() for _ in range(3))
-    discoveries = reader.count(reader.varint())
-    for _ in range(discoveries):
-        reader.text()
-    # LootMeasurementCodec 将判定标记放在正文末尾，前缀足够读取概率摘要。
-    possible_unlisted, excluded_entries = body[-2:]
-    print(f"  L2 {accessed}  body_bytes={len(body)}  fingerprint={entry['fingerprint'].hex()}")
-    print(f"    items={len(items)}  children={len(children)}  groups={len(groups)}  discoveries={discoveries}  "
-          f"possible_unlisted={bool(possible_unlisted)}  excluded_entries={bool(excluded_entries)}")
+    if area == "blackbox":
+        modifiers = reader.series(reader.text)
+        if not modifiers or len(set(modifiers)) != len(modifiers):
+            raise ValueError("黑箱试抽缺少有效的修改器清单")
+        items, groups = (reader.fields(reader.sample) for _ in range(2))
+        reader.finish()
+        print(f"    modifiers={','.join(modifiers)}  items={len(items)}  groups={len(groups)}")
+        values = (("item", items), ("group", groups))
+    else:
+        items, children, groups = (reader.fields(reader.probability) for _ in range(3))
+        discoveries = reader.series(reader.text)
+        reader.series(reader.text)  # 直接来源。
+        for _ in range(2):
+            reader.fields(lambda: reader.series(reader.text))
+        identities = reader.fields(reader.probability)
+        calls = reader.fields(lambda: reader.fields(reader.probability, reader.call))
+        causes = reader.fields(lambda: reader.series(reader.cause))
+        possible_unlisted = reader.flag()
+        excluded_entries = reader.flag()
+        reader.finish()
+        print(f"    items={len(items)}  children={len(children)}  groups={len(groups)}  discoveries={len(discoveries)}  "
+              f"identities={len(identities)}  call_groups={len(calls)}  causes={len(causes)}  "
+              f"possible_unlisted={possible_unlisted}  excluded_entries={excluded_entries}")
+        values = (("item", items), ("child", children), ("group", groups), ("identity", identities))
     if show_items:
-        for kind, values in (("item", items), ("child", children), ("group", groups)):
-            for key, probability in sorted(values.items()):
+        for kind, records in values:
+            for key, probability in sorted(records.items()):
                 print(f"    {kind}  {key}  {probability}")
 
 
 def newest_save(root: Path) -> Path | None:
-    candidates = root.glob(f"neoforge/run/saves/*/{CACHE_PATH.as_posix()}/{MANIFEST}")
-    return max(candidates, key=lambda path: path.stat().st_mtime, default=None)
+    files = (file for area in AREAS for file in
+             root.glob(f"neoforge/run/saves/*/{CACHE_PATH.as_posix()}/{area}/bucket-*.dat"))
+    latest = max(files, key=lambda file: file.stat().st_mtime, default=None)
+    return None if latest is None else latest.parent.parent
 
 
 def main() -> int:
     configure_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", help="项目根目录，默认由工具位置定位")
-    parser.add_argument("path", nargs="?", type=Path, help="loot_cache 目录或 manifest.dat，默认读取最新 NeoForge 存档")
+    parser.add_argument("path", nargs="?", type=Path, help="loot_cache 目录，默认读取最新 NeoForge 存档的缓存")
     parser.add_argument("--table", help="展开指定战利品表的条目明细")
-    parser.add_argument("--show-items", action="store_true", help="配合 --table 展示 L1 事件及 L2 逐签名概率")
+    parser.add_argument("--show-items", action="store_true", help="配合 --table 展示逐签名、子表和来源组概率")
     args = parser.parse_args()
     if args.show_items and not args.table:
         parser.error("--show-items 需要 --table")
     path = args.path if args.path is not None else newest_save(repo_root(args.root))
     if path is None:
-        parser.error("找不到概率缓存，请传入 loot_cache 目录或 manifest.dat")
-    if path.is_dir():
-        path /= MANIFEST
-    elif path.name != MANIFEST:
-        parser.error("路径须指向 loot_cache 目录或 manifest.dat")
+        parser.error("找不到概率缓存，请传入 loot_cache 目录")
 
     try:
         tables = read_cache(path)
-        for table, layers in sorted(tables.items()):
+        for table, areas in sorted(tables.items()):
             summaries = []
-            for area, (_, body_key, _) in LAYERS.items():
-                entries = layers[area]
-                summaries.append(f"{area.upper()}={len(entries)}"
-                                 f"/baselines={sum(bool(entry['baseline']) for _, entry in entries)}"
+            for area, (_, _, body_key) in AREAS.items():
+                entries = areas.get(area, ())
+                baseline = f"/baselines={sum(bool(entry['baseline']) for _, entry in entries)}" if area == "measurements" else ""
+                summaries.append(f"{area}={len(entries)}{baseline}"
                                  f"/body_bytes={sum(len(entry[body_key]) for _, entry in entries)}")
             print(f"{table}  {'  '.join(summaries)}")
         if args.table:
@@ -246,9 +289,9 @@ def main() -> int:
                 raise ValueError(f"缓存中没有该表: {args.table}")
             print(f"=== {args.table} ===")
             for area, entries in tables[args.table].items():
-                for bucket, entry in entries:
+                for bucket, entry in sorted(entries, key=lambda row: (row[0], row[1]["fingerprint"])):
                     show_entry(area, bucket, entry, args.show_items)
-    except (OSError, EOFError, ValueError, KeyError) as error:
+    except (OSError, EOFError, ValueError, KeyError, TypeError) as error:
         print(f"{path}: {error}", file=sys.stderr)
         return 1
     return 0

@@ -25,8 +25,8 @@ flowchart TD
 - **完成资格与展示口径分离**：
   - `CatalogGeneration` 在构代时预计算每表的 `completionItems()`（汇总目录子树 `STATIC` 和带 `countsForCompletion` 的 `MOD_INTEGRATION` 去重签名）与 `candidatesComplete` 标记，供首次完成奖励检查与首屏索引 `CatalogIndexData` 共用。路径说明截断且候选齐全时，收集判定照常进行。成功重载后按已有收集记录重新检查。
   - `displayTable()` 按需从权威静态表与当代基准测量证据派生，不在全服内存中维护多份重复表定义；`displayTables()` 供管理解锁读取。
-  - `baselineCounts()` 与 `/usb journal catalog status` 汇总待预热、排队在途、L2 命中、已测、待测与失败状态。静态编译失败单独汇总。
-- **惰性预热、点开加速与重载生命周期**：登录、目录重载与脏表更新仅向预热集合登记表 ID（新解锁优先，其次按最近遇到表顺序）。Worker 每 10 tick 在高优队列空闲时至多惰性绑定 1 张表并优先查 L2 分片缓存直接发布基准，未命中再低并发入 `LOW` 队列。玩家打开某表时立刻高优绑定、查当代内存与 L2，未命中则合并或提升为 `HIGH` 队列加速计算，完成时经 `CatalogSimulationDelivery` 单播 `ScenarioMeasurementDelta`。目录只在有效资源代次匹配时执行模拟；资源切换后旧任务退役并结束在途请求。
+  - `baselineCounts()` 与 `/usb journal catalog status` 汇总待预热、排队在途、测量磁盘命中、已测、待测与失败状态。静态编译失败单独汇总。
+- **惰性预热、点开加速与重载生命周期**：登录、目录重载与脏表更新仅向预热集合登记表 ID（新解锁优先，其次按最近遇到表顺序）。Worker 每 10 tick 在高优队列空闲时至多惰性绑定 1 张表并优先查场景测量磁盘区直接发布基准，未命中再低并发入 `LOW` 队列。玩家打开某表时立刻高优绑定、查当代内存与符合准入条件的磁盘证据，未命中则合并或提升为 `HIGH` 队列加速计算，完成时经 `CatalogSimulationDelivery` 单播 `ScenarioMeasurementDelta`。目录只在有效资源代次匹配时执行模拟；资源切换后旧任务退役并结束在途请求。
 
 ## 2. 冻结索引、按表详情与内容寻址同步
 
@@ -42,9 +42,9 @@ flowchart TD
 
 `/usb journal` 的玩家进度由 `JournalCommand` 提供，共享目录维护由 `JournalCatalogCommand` 提供；根 `/usb` 统一检查 OP 2 权限。
 
-- **`catalog rebuild`**：目录所有者忽略旧缓存构建候选。候选成功后原子清空 L1/L2 分片概率缓存、发布读模型并切换任务，失败时保留已发布读模型和缓存。用 `catalog status` 查询待预热、在途基准、L2 命中、队列和目录覆盖。
-- **`catalog status`**。显示待预热、队列、L2 命中与基准状态，并列出静态编译失败的表及原因。模拟失败详情见服务端日志。
-- **构建诊断**。`Loot catalog projection` 的 DEBUG 记录提供投影工作量、额外路径说明工作量、耗时及覆盖原因。`Constants.LOOT_PROFILE_LEVEL`（支持 `-Dusb.loot.profile=true` 提升为 INFO）输出四层编码分段字节、规则池复用、客户端冷热缓存命中与时序拆段，以及模拟详情。缓存汇总见[调度与性能观测](loottable-mechanics.md#4-调度与性能观测)。
+- **`catalog rebuild`**：目录所有者忽略旧缓存构建候选。候选成功后清空场景测量和黑箱试抽两个派生缓存区，发布读模型并切换任务。候选构建失败时继续使用已发布读模型和缓存。实机观测按独立的规则结构指纹校验。用 `catalog status` 查询待预热、在途基准、测量磁盘命中、队列和目录覆盖。
+- **`catalog status`**。显示待预热、队列、测量磁盘命中与基准状态，并列出静态编译失败的表及原因。模拟失败详情见服务端日志。
+- **构建诊断**。`Loot catalog projection` 的 DEBUG 记录提供投影工作量、额外路径说明工作量、耗时及覆盖原因。启动期剖析开关、缓存汇总和日志分级见[调度与性能观测](loottable-mechanics.md#4-调度与性能观测)。
 - **`catalog list`**：列出当前静态目录，使用常规名称解析。缺失翻译仍在目录加载结束时集中汇总。
 - **`unlock tables [all|table_id]`**：读取启动即完整的静态视图（`staticTables()`）；省略最后一个参数时默认为 `all`。
 - **`unlock items [all|table_id]`**：按当前展示视图解锁本表与后代的去重物品；省略最后一个参数时默认为 `all`。共享子表只遍历一次，后续求值发现的物品由实际发现或再次执行命令处理。

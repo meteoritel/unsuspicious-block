@@ -103,7 +103,7 @@ public final class LootTableNames {
                     .append(englishOnlyLines.size()).append(" entries to translate):");
             englishOnlyLines.forEach(line -> message.append('\n').append(line));
         }
-        Constants.LOG.warn("{}", message);
+        Constants.LOG.warn("{}{}", Constants.LOG_TAG, message);
     }
 
     // 生成可直接粘贴进语言 json 的 "key": "value", 行，value 做 JSON 转义

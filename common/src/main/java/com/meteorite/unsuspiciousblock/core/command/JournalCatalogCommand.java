@@ -90,8 +90,8 @@ public final class JournalCatalogCommand {
         source.sendSuccess(() -> Component.translatable(KEY + "status", queue,
                 counts.getOrDefault(EvaluationStatus.COMPLETE, 0), counts.getOrDefault(EvaluationStatus.PENDING, 0),
                 counts.getOrDefault(EvaluationStatus.FAILED, 0)), false);
-        source.sendSuccess(() -> Component.literal("Prewarm pending=%d, baseline queued=%d, L2 hits=%d, L2 baseline hits=%d"
-                .formatted(prewarm.pending(), prewarm.queued(), prewarm.l2Hits(), prewarm.l2BaselineHits())), false);
+        source.sendSuccess(() -> Component.literal("Prewarm pending=%d, baseline queued=%d, Measurement hits=%d, measurement baseline hits=%d"
+                .formatted(prewarm.pending(), prewarm.queued(), prewarm.measurementHits(), prewarm.measurementBaselineHits())), false);
         var failures = ArchaeologyJournalServerCatalog.compileFailures();
         if (!failures.isEmpty()) {
             source.sendSuccess(() -> Component.translatable(KEY + "compile_failures", failures.size()), false);

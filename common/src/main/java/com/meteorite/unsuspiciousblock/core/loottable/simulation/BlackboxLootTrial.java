@@ -22,8 +22,7 @@ import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
-import java.util.Map;
-import java.util.LinkedHashMap;
+import java.util.function.Predicate;
 
 /** 平台单步试抽使用的场景快照、合成工具与输入栈。 */
 public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, Site site, int draw,
@@ -31,15 +30,27 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     /** 请求位置只携带维度与坐标。同步状态在服务端捕获时签发。 */
     public record Position(ResourceKey<Level> dimension, Vec3 coordinates) {}
 
-    /** 当前场景允许执行的修改器以及与玩家实体无关的试抽位置。 */
-    public record Target(Site site, Map<ResourceLocation, String> owners, SiteKey key) {
+    /** 当前场景允许执行的有序修改器、试抽原点与回放群系。 */
+    public record Target(Site site, List<LootModifierRule> modifiers, SiteKey key, List<Holder<Biome>> replayBiomes) {
         public Target {
-            owners = Map.copyOf(owners);
+            modifiers = List.copyOf(modifiers);
+            replayBiomes = List.copyOf(replayBiomes);
+        }
+
+        /** 玩家主动绑定了实时位置时，本次试抽只使用当代内存。 */
+        public boolean livePosition() {
+            return key.syncedPosition() != null;
         }
     }
 
-    /** 同代试抽在已签发抽取入口和输入之外的环境身份。 */
-    public record SiteKey(ResourceKey<Level> dimension, Vec3 position, List<Holder<Biome>> biomes) {}
+    /** 常规场景由目标维度和群系集标识，实时定位另带同步坐标。 */
+    public record SiteKey(ResourceKey<Level> dimension, @Nullable Vec3 syncedPosition,
+                          List<ResourceLocation> biomes, List<ResourceLocation> modifiers) {
+        public SiteKey {
+            biomes = List.copyOf(biomes);
+            modifiers = List.copyOf(modifiers);
+        }
+    }
 
     /** 整个试抽批次共享同一原点，目标群系按抽次轮询。 */
     public record Site(ServerLevel level, Vec3 origin, List<Holder<Biome>> biomes) {
@@ -61,20 +72,29 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     /** 签发受不透明修改器影响的按需场景。 */
     public static @Nullable Target target(MinecraftServer server, SimulationConstraintCatalog catalog,
                                           LootInvocationPlan plan, LootRuleSet rules, LootTrackingSettings settings,
-                                          Position request, @Nullable Position synced) {
-        if (!settings.blackboxProbingEnabled()) return null;
-        var owners = new LinkedHashMap<ResourceLocation, String>();
-        for (var rule : plan.applicableModifiers(rules)) {
-            if (rule.domain().provenance().tier() == Tier.OPAQUE_FALLBACK
-                    && !plan.input().disabledMods().contains(rule.owner()) && settings.allowsBlackboxProbe(rule.id())) {
-                owners.put(rule.id(), rule.owner());
-            }
+                                          Position request, @Nullable Position synced, Predicate<ResourceLocation> fused) {
+        if (!settings.blackboxProbingEnabled()) {
+            return null;
         }
-        if (owners.isEmpty()) return null;
+        var modifiers = plan.applicableModifiers(rules).stream()
+                .filter(rule -> rule.domain().provenance().tier() == Tier.OPAQUE_FALLBACK)
+                .filter(rule -> !plan.input().disabledMods().contains(rule.owner()))
+                .filter(rule -> settings.allowsBlackboxProbe(rule.id()) && !fused.test(rule.id()))
+                .toList();
+        if (modifiers.isEmpty()) {
+            return null;
+        }
         var site = resolveSite(server, catalog, plan.input(), request, synced);
-        if (site == null) return null;
-        var actualBiomes = site.biomes.isEmpty() ? List.of(site.level.getBiome(BlockPos.containing(site.origin))) : site.biomes;
-        return new Target(site, owners, new SiteKey(site.level.dimension(), site.origin, actualBiomes));
+        if (site == null) {
+            return null;
+        }
+        var replayBiomes = site.biomes().isEmpty()
+                ? List.of(site.level.getBiome(BlockPos.containing(site.origin()))) : site.biomes();
+        var keyBiomes = synced == null ? site.biomes() : replayBiomes;
+        var biomeIds = keyBiomes.stream().map(biome -> biome.unwrapKey().orElseThrow().location()).distinct().sorted().toList();
+        var ids = modifiers.stream().map(LootModifierRule::id).toList();
+        var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids);
+        return new Target(site, modifiers, key, replayBiomes);
     }
 
     private static @Nullable Site resolveSite(MinecraftServer server, SimulationConstraintCatalog catalog,
@@ -113,21 +133,14 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         }
 
         var registry = level.registryAccess().registryOrThrow(Registries.BIOME);
-        var biomes = biomeIds.stream().<Holder<Biome>>mapMulti((id, holder) -> registry.getHolder(id).ifPresent(holder))
-                .toList();
-        Vec3 origin;
-        if (biomes.isEmpty()) {
+        var biomes = biomeIds.stream().distinct().sorted()
+                .<Holder<Biome>>mapMulti((id, holder) -> registry.getHolder(id).ifPresent(holder)).toList();
+        Vec3 origin = loadedRepresentative(level);
+        if (origin == null && request.dimension().equals(dimension)) {
             var requestBlock = BlockPos.containing(request.coordinates());
-            origin = request.dimension().equals(dimension) && isLoaded(level, requestBlock)
-                    ? Vec3.atBottomCenterOf(requestBlock) : loadedRepresentative(level);
-        } else {
-            origin = loadedRepresentative(level);
-            if (origin == null && request.dimension().equals(dimension)) {
-                var requestBlock = BlockPos.containing(request.coordinates());
-                var center = new ChunkPos(requestBlock).getMiddleBlockPosition(representativeHeight(level));
-                if (isLoaded(level, center)) {
-                    origin = Vec3.atBottomCenterOf(center);
-                }
+            var center = new ChunkPos(requestBlock).getMiddleBlockPosition(representativeHeight(level));
+            if (isLoaded(level, center)) {
+                origin = Vec3.atBottomCenterOf(center);
             }
         }
         return origin == null ? null : new Site(level, origin, biomes);

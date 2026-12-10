@@ -111,14 +111,12 @@ public final class LootTableCompiler {
         state.referencedEnchantments.addAll(metadata.enchantments);
         walkTable(this.sources.shape(tableId), state, "");
         if (!metadata.unknownConditions.isEmpty()) {
-            Set<ResourceLocation> resolved = collectResolvedConditionTypes(state.events);
-            for (ResourceLocation type : metadata.unknownConditions) {
-                if (conditionDescriptions.contains(type) || resolved.contains(type)) continue;
-                Constants.LOG.warn(Constants.LOG_TAG + "Loot table {} contains unknown condition type {}; its description may be incomplete", tableId, type);
-            }
+            var resolved = collectResolvedConditionTypes(state.events);
+            metadata.unknownConditions.removeIf(type -> conditionDescriptions.contains(type) || resolved.contains(type));
         }
         return new CompiledLootTable(tableId, declaredType(element), state.events,
-                state.referencedEnchantments, metadata.tools, metadata.hasMatchTool, state.opaqueEntries);
+                state.referencedEnchantments, metadata.tools, metadata.hasMatchTool, state.opaqueEntries,
+                metadata.unknownConditions);
     }
 
     private static Set<ResourceLocation> collectResolvedConditionTypes(List<CompiledLootTable.Event> events) {

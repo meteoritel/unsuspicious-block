@@ -85,12 +85,13 @@ public final class JournalClientConnection {
     }
 
     private static final class Session {
-        private final long startedNanos = System.nanoTime();
+        private final long startedNanos;
+        private final long originNanos;
         private final ClientPacketListener source;
         private final long epoch;
         private long receivedNanos;
         private long preferencesLoadedNanos;
-        private long lastTickNanos = startedNanos;
+        private long lastTickNanos;
         private long activeNanos;
         private boolean paused;
         private final JournalMirror mirror;
@@ -102,6 +103,13 @@ public final class JournalClientConnection {
         private Session(ClientPacketListener source, long epoch) {
             this.source = source;
             this.epoch = epoch;
+            synchronized (incoming) {
+                this.startedNanos = System.nanoTime();
+                this.originNanos = Constants.LOOT_PROFILE_ENABLED ? incoming.stream()
+                        .filter(message -> message.source() == source && message.epoch() == 0L)
+                        .mapToLong(Inbound::receivedNanos).min().orElse(startedNanos) : startedNanos;
+            }
+            this.lastTickNanos = startedNanos;
             this.supported = ClientNetwork.supportsJournal();
             this.mirror = new JournalMirror();
             this.signaturePreviews = new LootResultPreviewCache(source.registryAccess());
@@ -218,7 +226,9 @@ public final class JournalClientConnection {
     public static void receive(ClientPacketListener source, Runnable apply) {
         Session session = current;
         long receivedEpoch = session != null && session.source == source ? session.epoch : 0L;
-        incoming.add(new Inbound(source, receivedEpoch, System.nanoTime(), apply));
+        synchronized (incoming) {
+            incoming.add(new Inbound(source, receivedEpoch, profileTime(), apply));
+        }
     }
 
     /** 当前连接的日志只读投影及历史查询入口。 */
@@ -252,6 +262,10 @@ public final class JournalClientConnection {
         return session == null ? ClientNetwork.supportsJournal() : session.supported;
     }
 
+    static long profileTime() {
+        return Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
+    }
+
     static long inboundNanos() {
         return Objects.requireNonNull(current).receivedNanos;
     }
@@ -267,11 +281,13 @@ public final class JournalClientConnection {
 
     static void profileCatalog(String stage, long at, long since, long ticket,
                                @Nullable CatalogIdentity identity, int bytes, int tables) {
+        if (!Constants.LOOT_PROFILE_ENABLED) {
+            return;
+        }
         Session session = Objects.requireNonNull(current);
-        Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                .log("{}Archaeology catalog client: stage={} epoch={} ticket={} identity={} bytes={} tables={} elapsed_us={} stage_us={}",
+        Constants.LOG.info("{}Archaeology catalog client: stage={} epoch={} ticket={} identity={} bytes={} tables={} elapsed_us={} stage_us={}",
                         Constants.LOG_TAG, stage, session.epoch, ticket, identity, bytes, tables,
-                        (at - session.startedNanos) / 1_000, since == 0L ? 0L : (at - since) / 1_000);
+                        (at - session.originNanos) / 1_000, since == 0L ? 0L : (at - since) / 1_000);
     }
 
     /** 目录、进度与日志事务共用客户端连接代次。 */
@@ -302,14 +318,14 @@ public final class JournalClientConnection {
         if (!session.loaded) {
             // 偏好路径需要玩家身份，目录发布也要等到同一份偏好已应用。
             if (minecraft.player == null) return;
-            long ready = System.nanoTime();
+            long ready = profileTime();
             profileCatalog("player_ready", ready, session.startedNanos, 0, null, 0);
             Path preferencesPath = JournalLocalPersistence.resolveCurrentPath(JournalUiPreferencesStore.STORAGE_FILE);
             if (preferencesPath != null) {
                 JournalUiPreferencesStore.loadCurrentPath(preferencesPath);
             }
             session.loaded = true;
-            session.preferencesLoadedNanos = System.nanoTime();
+            session.preferencesLoadedNanos = profileTime();
             profileCatalog("preferences_loaded", session.preferencesLoadedNanos, ready, 0, null, 0);
         }
         Inbound message;

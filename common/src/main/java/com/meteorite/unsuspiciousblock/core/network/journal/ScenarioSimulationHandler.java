@@ -114,10 +114,11 @@ public final class ScenarioSimulationHandler {
             return;
         }
         var status = ArchaeologyJournalServerCatalog.cachedStatus(player, request.ref(), request.enabledConditions(), request.disabledMods(), params, request.environment(), payload.fetchSelected());
-        if (status.selected() != null) {
-            CatalogSimulationDelivery.deliverCached(player, status.selected(), payload.requestId());
+        var outcome = status.outcome();
+        if (status.selected() != null && !CatalogSimulationDelivery.deliverCached(player, status.selected(), payload.requestId())) {
+            outcome = CacheOutcome.REJECTED_INPUT;
         }
-        replyCache(player, payload, status.inputKey(), status.outcome());
+        replyCache(player, payload, status.inputKey(), outcome);
     }
 
     private static void replyCache(ServerPlayer player, RequestScenarioCachePayload payload, String inputKey, CacheOutcome outcome) {

@@ -50,7 +50,7 @@ public final class MissingTranslationKeyExporter {
         try {
             return Map.copyOf(lookup.apply(languageCode));
         } catch (RuntimeException exception) {
-            Constants.LOG.warn("Failed to read loot table language view {}.", languageCode, exception);
+            Constants.LOG.warn(Constants.LOG_TAG + "Failed to read loot table language view {}.", languageCode, exception);
             return Map.of();
         }
     }

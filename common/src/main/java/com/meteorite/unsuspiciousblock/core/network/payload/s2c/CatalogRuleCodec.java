@@ -93,11 +93,11 @@ final class CatalogRuleCodec {
 
         void write(RegistryFriendlyByteBuf buf, Symbols symbols, @Nullable CatalogEncodingProfile profile) {
             if (profile != null) profile.pool(conditions.size(), functions.size());
-            int start = buf.writerIndex();
+            int start = CatalogEncodingProfile.mark(profile);
             buf.writeVarInt(conditions.size());
             for (int id : view.conditions()) writeCondition(buf, symbols, id, profile);
             CatalogEncodingProfile.section(profile, Section.CONDITIONS, start);
-            start = buf.writerIndex();
+            start = CatalogEncodingProfile.mark(profile);
             buf.writeVarInt(functions.size());
             var depths = new IdentityHashMap<LootFunctionInfo, Integer>();
             for (int id : view.functions()) {

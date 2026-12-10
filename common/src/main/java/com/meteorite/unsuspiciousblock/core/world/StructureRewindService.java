@@ -90,7 +90,7 @@ public final class StructureRewindService {
             }
             index = decorationIndex(level, original.getStructure());
         } catch (RuntimeException exception) {
-            Constants.LOG.error("Failed to prepare structure rewind at {}", pos, exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Failed to prepare structure rewind at {}", pos, exception);
             tell(player, "unsupported");
             return false;
         }
@@ -208,7 +208,7 @@ public final class StructureRewindService {
             }
         } catch (RuntimeException exception) {
             TASKS.remove(server);
-            Constants.LOG.error("Structure rewind failed at {} in {}", task.origin, task.level.dimension().location(), exception);
+            Constants.LOG.error(Constants.LOG_TAG + "Structure rewind failed at {} in {}", task.origin, task.level.dimension().location(), exception);
             Player player = server.getPlayerList().getPlayer(task.playerId);
             if (player != null) {
                 tell(player, "failed");

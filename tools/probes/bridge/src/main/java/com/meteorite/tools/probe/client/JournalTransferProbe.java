@@ -130,8 +130,9 @@ public final class JournalTransferProbe extends ChannelDuplexHandler {
                             rejected.currentGeneration(), rejected.ref().address().tableId(), rejected.requestId(), rejected.reason());
                 }
                 case SyncScenarioResultPayload result -> LOG.info(
-                        "[usb-journal-wire] measurement generation={} table={} request={} input={}",
-                        result.ref().generation(), result.ref().address().tableId(), result.requestId(), result.inputKey());
+                        "[usb-journal-wire] measurement generation={} table={} request={} simulation={} input={} wire_bytes={}",
+                        result.ref().generation(), result.ref().address().tableId(), result.requestId(),
+                        result.simulation(), result.inputKey(), result.wire().length);
                 default -> {}
             }
         }

@@ -9,6 +9,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxLootData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
@@ -46,6 +48,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationP
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootConditionTrials;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.MeasurementInputs;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
@@ -103,20 +106,21 @@ public final class CatalogGeneration {
     private final LootSignaturePolicy itemIdentity;
     private final CatalogQueryIndex staticTables;
     private final NormalizedRulePool rulePool;
-    private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
+    private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, CachedMeasurement>> measurements = new HashMap<>();
     private final LinkedHashMap<ProbeScenario, BlackboxLootEvidence> blackboxEvidence = new LinkedHashMap<>(16, 0.75F, true);
     private final Map<UUID, SyncedPosition> syncedPositions = new HashMap<>();
     private final Map<ResourceLocation, Optional<String>> observationStructures = new HashMap<>();
     private final Map<UUID, ObservationWatch> observationWatches = new HashMap<>();
     private final CatalogInvocationIndex invocations;
     private final @Nullable InvocationResources invocationResources;
+    private final @Nullable LootConditionTrials conditionTrials;
     private final Map<LootInvocationAddress, BoundInvocation> invocationBindings = new HashMap<>();
     private final Map<ResourceLocation, Baseline> baselines = new ConcurrentHashMap<>();
     private final LinkedHashSet<ResourceLocation> newlyUnlockedBaselines = new LinkedHashSet<>();
     private final LinkedHashSet<ResourceLocation> pendingBaselines = new LinkedHashSet<>();
     private final Set<ResourceLocation> admittedBaselines = new HashSet<>();
-    private int l2Hits;
-    private int l2BaselineHits;
+    private int measurementHits;
+    private int measurementBaselineHits;
     private final Map<ResourceLocation, ExpandedTable> expansions;
     private final Map<ResourceLocation, Map<ResourceLocation, NativePathReadability>> unreadableChildOutputs
             = new LinkedHashMap<>();
@@ -150,6 +154,7 @@ public final class CatalogGeneration {
         this.staticTables = new CatalogQueryIndex(staticTables);
         this.rulePool = rulePool;
         this.invocationResources = invocationResources;
+        this.conditionTrials = invocationResources == null ? null : new LootConditionTrials(invocationResources.level());
         this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
                 invocationResources == null || this.staticTables.isEmpty() ? Map.of() : invocationResources.analysis().entries());
     }
@@ -169,6 +174,10 @@ public final class CatalogGeneration {
 
     ServerLevel simulationLevel() {
         return Objects.requireNonNull(invocationResources).level();
+    }
+
+    LootConditionTrials conditionTrials() {
+        return Objects.requireNonNull(conditionTrials);
     }
 
     LootProbabilitySimulationWorker.RuleInputs ruleInputs() {
@@ -498,17 +507,68 @@ public final class CatalogGeneration {
      */
 
     @Nullable SimulationMeasurement measurement(LootInvocationAddress address, SimulationInput input) {
+        var cached = cachedMeasurement(address, input);
+        return cached == null ? null : cached.reading();
+    }
+
+    @Nullable CachedMeasurement cachedMeasurement(LootInvocationAddress address, SimulationInput input) {
         var byInput = measurements.get(address);
         return byInput == null ? null : byInput.get(input);
     }
 
-    @Nullable BlackboxLootEvidence blackboxEvidence(SimulationRequest request) {
-        return request.probe() == null ? null : blackboxEvidence.get(ProbeScenario.from(request));
+    record CachedMeasurement(SimulationMeasurement reading, @Nullable MeasurementFingerprint fingerprint) {}
+
+    @Nullable BlackboxLootEvidence blackboxEvidence(MinecraftServer server, SimulationRequest request) {
+        var target = request.probe();
+        if (target == null) {
+            return null;
+        }
+        var scenario = ProbeScenario.from(request);
+        var remembered = blackboxEvidence.get(scenario);
+        if (remembered != null) {
+            return remembered;
+        }
+        var fingerprint = BlackboxProbeFingerprint.capture(request.fingerprint(), target);
+        if (fingerprint == null) {
+            return null;
+        }
+        var evidence = BlackboxLootData.get(server).lookup(fingerprint);
+        if (evidence == null || hasDifferentModifiers(evidence, target.key())) {
+            return null;
+        }
+        rememberBlackboxEvidence(scenario, evidence);
+        var worker = LootProbabilitySimulationWorker.get();
+        if (worker != null) {
+            worker.recordBlackboxHit(generation());
+        }
+        return evidence;
     }
 
-    void recordBlackboxEvidence(SimulationRequest request, BlackboxLootEvidence evidence) {
-        blackboxEvidence.put(ProbeScenario.from(request), evidence);
-        if (blackboxEvidence.size() > MAX_PROBED_SCENARIOS) blackboxEvidence.pollFirstEntry();
+    void recordBlackboxEvidence(MinecraftServer server, SimulationRequest request, BlackboxLootEvidence evidence, boolean converged) {
+        var target = Objects.requireNonNull(request.probe());
+        if (hasDifferentModifiers(evidence, target.key())) {
+            // 当前任务中的熔断已清除旧证据，随后签发的目标会排除该修改器。
+            return;
+        }
+        rememberBlackboxEvidence(ProbeScenario.from(request), evidence);
+        if (converged) {
+            var fingerprint = BlackboxProbeFingerprint.capture(request.fingerprint(), target);
+            if (fingerprint != null) {
+                BlackboxLootData.get(server).put(fingerprint, evidence);
+            }
+        }
+    }
+
+    private static boolean hasDifferentModifiers(BlackboxLootEvidence evidence, SiteKey target) {
+        return evidence.modifiers().size() != target.modifiers().size()
+                || !evidence.modifiers().containsAll(target.modifiers());
+    }
+
+    private void rememberBlackboxEvidence(ProbeScenario scenario, BlackboxLootEvidence evidence) {
+        blackboxEvidence.put(scenario, evidence);
+        if (blackboxEvidence.size() > MAX_PROBED_SCENARIOS) {
+            blackboxEvidence.pollFirstEntry();
+        }
     }
 
     private Set<ProbeScenario> invalidateBlackboxEvidence(ResourceLocation modifier) {
@@ -581,9 +641,9 @@ public final class CatalogGeneration {
         var level = Objects.requireNonNull(invocationResources).level();
         var reading = LootMeasurementData.get(level).lookup(fingerprint);
         if (reading == null || !reading.matchesSignatures(itemIdentity, signaturePreviews.ops())) return null;
-        l2Hits++;
-        if (baseline) l2BaselineHits++;
-        return recordMeasurement(bound.ref().address(), input, reading, bound.constraints().baselineInput());
+        measurementHits++;
+        if (baseline) measurementBaselineHits++;
+        return recordMeasurement(bound.ref().address(), input, reading, bound.constraints().baselineInput(), fingerprint);
     }
 
     void registerPrewarm(ResourceLocation table, boolean priority) {
@@ -624,14 +684,14 @@ public final class CatalogGeneration {
 
     ArchaeologyJournalServerCatalog.PrewarmStatus prewarmStatus() {
         return new ArchaeologyJournalServerCatalog.PrewarmStatus(newlyUnlockedBaselines.size() + pendingBaselines.size(),
-                admittedBaselines.size(), l2Hits, l2BaselineHits);
+                admittedBaselines.size(), measurementHits, measurementBaselineHits);
     }
 
     SimulationMeasurement recordMeasurement(LootInvocationAddress address, SimulationInput input, SimulationMeasurement measured,
-                                            SimulationInput baseline) {
+                                            SimulationInput baseline, @Nullable MeasurementFingerprint fingerprint) {
         var byInput = measurements.computeIfAbsent(address, ignored -> new LinkedHashMap<>(16, 0.75F, true));
-        var accepted = byInput.merge(input, measured, (current, replacement) -> {
-            if (current.isExact() && !replacement.isExact()) {
+        var accepted = byInput.merge(input, new CachedMeasurement(measured, fingerprint), (current, replacement) -> {
+            if (current.reading().isExact() && !replacement.reading().isExact()) {
                 return current;
             }
             return replacement;
@@ -641,7 +701,7 @@ public final class CatalogGeneration {
             if (keys.next().equals(baseline)) keys.next();
             keys.remove();
         }
-        return accepted;
+        return accepted.reading();
     }
 
     /**

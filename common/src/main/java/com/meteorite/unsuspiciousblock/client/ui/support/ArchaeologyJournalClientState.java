@@ -240,10 +240,8 @@ public final class ArchaeologyJournalClientState {
         if (state.announcedCatalog != null && identity.compareTo(state.announcedCatalog) < 0) return;
         if (!identity.equals(state.announcedCatalog)) {
             long received = JournalClientConnection.inboundNanos();
-            state.catalogAnnouncementAppliedNanos = System.nanoTime();
             JournalClientConnection.profileCatalog("announcement_received", received, 0, 0, identity, 0);
-            JournalClientConnection.profileCatalog("announcement_applied", state.catalogAnnouncementAppliedNanos,
-                    received, 0, identity, 0);
+            long applying = JournalClientConnection.profileTime();
             state.announcedCatalog = identity;
             state.catalogRetried = false;
             state.catalogFailed = false;
@@ -251,6 +249,9 @@ public final class ArchaeologyJournalClientState {
             state.catalogAssembly.clear();
             JournalClientConnection.scenario().awaitCatalog();
             lookupCatalog(state, identity);
+            state.catalogAnnouncementAppliedNanos = JournalClientConnection.profileTime();
+            JournalClientConnection.profileCatalog("announcement_applied", state.catalogAnnouncementAppliedNanos,
+                    applying, 0, identity, 0);
         }
     }
 
@@ -278,7 +279,7 @@ public final class ArchaeologyJournalClientState {
         state.catalogWaiting = true;
         state.catalogDeadline = JournalClientConnection.transferTime() + JournalTransferAssembly.RESPONSE_TIMEOUT_MS;
         long ticket = ++state.catalogTicket;
-        state.catalogRequestedNanos = System.nanoTime();
+        state.catalogRequestedNanos = JournalClientConnection.profileTime();
         state.catalogFirstFragmentNanos = 0;
         String stage = ticket == 1 ? "first_request" : state.catalogRetried ? "retry_request" : "request";
         long since = state.catalogAnnouncementAppliedNanos == 0 ? JournalClientConnection.preferencesLoadedNanos()
@@ -293,7 +294,7 @@ public final class ArchaeologyJournalClientState {
         CatalogIdentity expected = state.announcedCatalog;
         if (!state.catalogWaiting || piece.ticket() != state.catalogTicket || expected == null
                 || piece.revision() != expected.revision()) return;
-        if (piece.offset() == 0 && state.catalogFirstFragmentNanos == 0) {
+        if (Constants.LOOT_PROFILE_ENABLED && piece.offset() == 0 && state.catalogFirstFragmentNanos == 0) {
             state.catalogFirstFragmentNanos = JournalClientConnection.inboundNanos();
             JournalClientConnection.profileCatalog("first_fragment", state.catalogFirstFragmentNanos,
                     state.catalogRequestedNanos, piece.ticket(), expected, piece.total());
@@ -307,22 +308,24 @@ public final class ArchaeologyJournalClientState {
             byte[] content = state.catalogAssembly.accept(piece, JournalClientConnection.transferTime());
             if (content == null) return;
             long received = JournalClientConnection.inboundNanos();
-            long assembled = System.nanoTime();
-            long[] verified = new long[1];
+            long assembled = JournalClientConnection.profileTime();
+            long[] verified = Constants.LOOT_PROFILE_ENABLED ? new long[1] : null;
             var data = CatalogReadSnapshot.decode(content, expected, registries,
-                    () -> verified[0] = System.nanoTime());
-            long decoded = System.nanoTime();
+                    verified == null ? null : () -> verified[0] = JournalClientConnection.profileTime());
+            long decoded = JournalClientConnection.profileTime();
             commitCatalog(state, expected, data);
             JournalClientConnection.contentCache().storeIndex(expected, content);
-            long committed = System.nanoTime();
-            JournalClientConnection.profileCatalog("last_fragment", received, state.catalogFirstFragmentNanos,
-                    piece.ticket(), expected, content.length);
-            JournalClientConnection.profileCatalog("assembled", assembled, received, piece.ticket(), expected, content.length);
-            JournalClientConnection.profileCatalog("digest_verified", verified[0], assembled,
-                    piece.ticket(), expected, content.length);
-            JournalClientConnection.profileCatalog("decoded", decoded, verified[0], piece.ticket(), expected, content.length);
-            JournalClientConnection.profileCatalog("committed", committed, decoded,
-                    piece.ticket(), expected, content.length, data.catalog().size());
+            if (verified != null) {
+                long committed = JournalClientConnection.profileTime();
+                JournalClientConnection.profileCatalog("last_fragment", received, state.catalogFirstFragmentNanos,
+                        piece.ticket(), expected, content.length);
+                JournalClientConnection.profileCatalog("assembled", assembled, received, piece.ticket(), expected, content.length);
+                JournalClientConnection.profileCatalog("digest_verified", verified[0], assembled,
+                        piece.ticket(), expected, content.length);
+                JournalClientConnection.profileCatalog("decoded", decoded, verified[0], piece.ticket(), expected, content.length);
+                JournalClientConnection.profileCatalog("committed", committed, decoded,
+                        piece.ticket(), expected, content.length, data.catalog().size());
+            }
         } catch (RuntimeException exception) {
             Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply the archaeology catalog transaction", exception);
             recoverCatalog(state);
@@ -341,7 +344,7 @@ public final class ArchaeologyJournalClientState {
                 requestCatalog(state);
             } else {
                 CatalogIdentity identity = Objects.requireNonNull(state.announcedCatalog);
-                JournalClientConnection.profileCatalog("disk_cache_hit", System.nanoTime(),
+                JournalClientConnection.profileCatalog("disk_cache_hit", JournalClientConnection.profileTime(),
                         state.catalogAnnouncementAppliedNanos, 0, identity, 0, data.catalog().size());
                 commitCatalog(state, identity, data);
             }

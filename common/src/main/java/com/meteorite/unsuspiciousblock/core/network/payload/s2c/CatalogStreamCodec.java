@@ -85,11 +85,11 @@ public final class CatalogStreamCodec {
 
     static void writeIndex(RegistryFriendlyByteBuf buf, CatalogIndexData index) {
         var profile = CatalogEncodingProfile.start(buf);
-        int start = buf.writerIndex();
+        int start = CatalogEncodingProfile.mark(profile);
         buf.writeVarInt(index.catalog().size());
         section(profile, Section.HEADER, start);
         for (var table : index.catalog()) {
-            start = buf.writerIndex();
+            start = CatalogEncodingProfile.mark(profile);
             buf.writeResourceLocation(table.id());
             buf.writeUtf(table.type());
             writeCoverage(buf, table.projectionCoverage());
@@ -100,7 +100,7 @@ public final class CatalogStreamCodec {
             if (initialEntry != null) buf.writeResourceLocation(initialEntry);
             writeDigest(buf, table.detailHash());
             section(profile, Section.HEADER, start);
-            start = buf.writerIndex();
+            start = CatalogEncodingProfile.mark(profile);
             buf.writeVarInt(table.items().size());
             for (var item : table.items()) {
                 writeSignature(buf, item.signature());
@@ -113,10 +113,10 @@ public final class CatalogStreamCodec {
             }
             section(profile, Section.ITEMS, start);
         }
-        start = buf.writerIndex();
+        start = CatalogEncodingProfile.mark(profile);
         writeStructure(buf, index.structure());
         section(profile, Section.STRUCTURE, start);
-        start = buf.writerIndex();
+        start = CatalogEncodingProfile.mark(profile);
         buf.writeVarInt(index.itemVariants().size());
         index.itemVariants().keySet().stream().sorted().forEach(id -> {
             buf.writeResourceLocation(id);
@@ -157,7 +157,7 @@ public final class CatalogStreamCodec {
         var rules = CatalogRuleCodec.Writer.detail(pool, pool.tableView(table));
         writeWithSymbols(buf, "detail", table.id(), (out, symbols, profile) -> {
             rules.write(out, symbols, profile);
-            int start = out.writerIndex();
+            int start = CatalogEncodingProfile.mark(profile);
             symbols.writeId(out, table.id());
             symbols.write(out, table.type());
             CatalogComponentCodec.write(out, table.displayName());
@@ -170,7 +170,7 @@ public final class CatalogStreamCodec {
             boolean fullTruncated = false;
             for (int i = 0; i < table.items().size(); i++) {
                 var item = table.items().get(i);
-                start = out.writerIndex();
+                start = CatalogEncodingProfile.mark(profile);
                 symbols.writeId(out, item.id());
                 out.writeEnum(item.signature().type());
                 out.writeNullable(item.signature().data(), symbols::write);
@@ -180,7 +180,7 @@ public final class CatalogStreamCodec {
                 out.writeVarInt(nativeCount + 1);
                 out.writeVarInt(item.acquisitionPaths().size());
                 section(profile, Section.ITEMS, start);
-                start = out.writerIndex();
+                start = CatalogEncodingProfile.mark(profile);
                 CatalogComponentCodec.writeOptional(out, item.tooltipHint());
                 section(profile, Section.HINTS, start);
                 for (int j = 0; j < item.acquisitionPaths().size(); j++) {
@@ -190,7 +190,7 @@ public final class CatalogStreamCodec {
                     }
                 }
             }
-            start = out.writerIndex();
+            start = CatalogEncodingProfile.mark(profile);
             out.writeVarInt(table.childTableProbabilities().size());
             for (var child : table.childTableProbabilities()) {
                 symbols.writeId(out, child.tableId());
@@ -209,7 +209,7 @@ public final class CatalogStreamCodec {
                 rules.writeConditions(out, notice.conditions(), profile);
             }
             section(profile, Section.CHILDREN, start);
-            start = out.writerIndex();
+            start = CatalogEncodingProfile.mark(profile);
             writeCoverage(out, withDescriptionCoverage(detail.nativeCoverage(), nativeTruncated));
             writeCoverage(out, withDescriptionCoverage(table.projectionCoverage(), fullTruncated));
             section(profile, Section.HEADER, start);
@@ -268,7 +268,7 @@ public final class CatalogStreamCodec {
 
     private static boolean writePath(RegistryFriendlyByteBuf buf, Symbols symbols, CatalogRuleCodec.Writer rules,
                                   LootAcquisitionPath path, @Nullable CatalogEncodingProfile profile) {
-        int start = buf.writerIndex();
+        int start = CatalogEncodingProfile.mark(profile);
         symbols.writeOptionalId(buf, path.sourceChildTable());
         symbols.writeOptionalId(buf, path.sourceItemTag());
         buf.writeEnum(path.functionUncertainty());
@@ -284,11 +284,11 @@ public final class CatalogStreamCodec {
             buf.writeVarInt(quantity.max());
         }
         section(profile, Section.PATHS, start);
-        start = buf.writerIndex();
+        start = CatalogEncodingProfile.mark(profile);
         rules.writeConditions(buf, path.entryConditions(), profile);
         rules.writeConditions(buf, path.inheritedConditions(), profile);
         section(profile, Section.CONDITIONS, start);
-        start = buf.writerIndex();
+        start = CatalogEncodingProfile.mark(profile);
         boolean truncated = rules.writePathFunctions(buf, path.functions(), profile);
         section(profile, Section.FUNCTIONS, start);
         return truncated;
@@ -312,7 +312,7 @@ public final class CatalogStreamCodec {
         var rules = CatalogRuleCodec.Writer.descriptor(descriptor);
         writeWithSymbols(buf, "descriptor", descriptor.ref().address(), (out, symbols, profile) -> {
             rules.write(out, symbols, profile);
-            int start = out.writerIndex();
+            int start = CatalogEncodingProfile.mark(profile);
             writeOptions(out, descriptor.options(), rules, profile);
             out.writeVarInt(descriptor.branches().size());
             for (var branch : descriptor.branches()) {
@@ -329,7 +329,7 @@ public final class CatalogStreamCodec {
                 out.writeUtf(branch.sourceKey());
             }
             section(profile, Section.HEADER, start);
-            start = out.writerIndex();
+            start = CatalogEncodingProfile.mark(profile);
             writeInvocations(out, descriptor.entries());
             out.writeVarInt(descriptor.children().size());
             for (var child : descriptor.children()) {
@@ -361,12 +361,12 @@ public final class CatalogStreamCodec {
 
     static void writeDelta(RegistryFriendlyByteBuf buf, ScenarioMeasurementDelta delta, LootInvocationAddress address) {
         var profile = CatalogEncodingProfile.start(buf);
-        int start = buf.writerIndex();
+        int start = CatalogEncodingProfile.mark(profile);
         buf.writeEnum(delta.evaluationStatus());
         buf.writeBoolean(delta.possibleUnlisted());
         buf.writeBoolean(delta.excludedEntries());
         section(profile, Section.HEADER, start);
-        start = buf.writerIndex();
+        start = CatalogEncodingProfile.mark(profile);
         buf.writeVarInt(delta.items().size());
         delta.items().entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparing(LootResultSignature::toStoredKey)))
                 .forEach(entry -> {
@@ -384,7 +384,7 @@ public final class CatalogStreamCodec {
                     }
                 });
         section(profile, Section.ITEMS, start);
-        start = buf.writerIndex();
+        start = CatalogEncodingProfile.mark(profile);
         buf.writeVarInt(delta.children().size());
         delta.children().keySet().stream().sorted().forEach(id -> {
             var child = delta.children().get(id);
@@ -399,7 +399,7 @@ public final class CatalogStreamCodec {
                     });
         });
         section(profile, Section.CHILDREN, start);
-        start = buf.writerIndex();
+        start = CatalogEncodingProfile.mark(profile);
         buf.writeVarInt(delta.sourceGroups().size());
         delta.sourceGroups().keySet().stream().sorted().forEach(source -> {
             buf.writeUtf(source);
@@ -535,7 +535,7 @@ public final class CatalogStreamCodec {
         var symbols = new Symbols();
         try {
             encoder.write(body, symbols, profile);
-            int start = buf.writerIndex();
+            int start = profile == null ? 0 : buf.writerIndex();
             symbols.writeHeader(buf);
             if (profile != null) profile.bytes(Section.SYMBOLS, buf.writerIndex() - start);
             buf.writeBytes(body);

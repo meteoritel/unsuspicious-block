@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.state;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalDataVersion;
 import com.meteorite.unsuspiciousblock.core.journal.migration.JournalNbtMigrator;
 
@@ -12,8 +13,6 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -38,7 +37,6 @@ public record ExcavationLogEntry(UUID entryId,
                                  String note,
                                  @Nullable List<ResourceLocation> tableStack) {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(ExcavationLogEntry.class);
 
     private static final String ENTRY_ID_TAG = "entry_id";
     private static final String DIMENSION_ID_TAG = "dimension_id";
@@ -301,7 +299,7 @@ public record ExcavationLogEntry(UUID entryId,
         try {
             return UUID.fromString(value);
         } catch (IllegalArgumentException e) {
-            LOGGER.warn("Failed to parse UUID from NBT: {}", value, e);
+            Constants.LOG.warn("{}Failed to parse UUID from NBT: {}", Constants.LOG_TAG, value, e);
             return null;
         }
     }

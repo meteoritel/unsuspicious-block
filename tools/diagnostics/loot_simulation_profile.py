@@ -26,32 +26,25 @@ COMPLETION = re.compile(
 )
 DETAILS = re.compile(r"Loot simulation details: table=(\S+) input=")
 DRAINED = re.compile(r"Loot simulation queue drained: generation=(\d+) completed=(\d+) failed=(\d+) discarded=(\d+)")
-L2_HIT = re.compile(r"Loot measurement L2 hit: table=(\S+) baseline=(true|false) generation=(\d+)")
-CACHE_SUMMARY = re.compile(
-    r"Loot cache summary: generation=(?P<generation>\d+) l1_only_jobs=(?P<l1_jobs>\d+) "
-    r"l1_only_baseline_jobs=(?P<l1_baselines>\d+) l1_reused_observations=(?P<l1_hits>\d+) "
-    r"l2_hits=(?P<l2_hits>\d+) l2_baseline_hits=(?P<l2_baselines>\d+)"
+MEASUREMENT_CACHE = re.compile(
+    r"Loot measurement cache: table=(?P<table>\S+) input=(?P<input>.+?) status=(?P<status>hit|miss) "
+    r"baseline=(?P<baseline>true|false) generation=(?P<generation>\d+)"
 )
-PREWARM = re.compile(r"Prewarm pending=(\d+), baseline queued=(\d+), L2 hits=(\d+), L2 baseline hits=(\d+)")
+CACHE_SUMMARY = re.compile(
+    r"Loot cache summary: generation=(?P<generation>\d+) measurement_hits=(?P<measurement_hits>\d+) "
+    r"measurement_baseline_hits=(?P<measurement_baseline_hits>\d+) blackbox_hits=(?P<blackbox_hits>\d+)"
+)
+PREWARM = re.compile(r"Prewarm pending=\d+, baseline queued=\d+, Measurement hits=\d+, measurement baseline hits=\d+")
+DELIVERY = re.compile(r"Loot scenario delivery: table=\S+ generation=(\d+) request=\d+ simulation=\w+ status=(\w+) bytes=(\d+)")
+ENCODING = re.compile(r"Archaeology catalog encoding: layer=(\w+) scope=.*? bytes=(\d+) sections=\{([^}]*)\}")
+CLIENT_STAGE = re.compile(r"Archaeology catalog client: stage=(\w+) .*? elapsed_us=(-?\d+) stage_us=(-?\d+)")
 CATALOG = re.compile(r"(?:Frozen archaeology catalog|Loot catalog build): generation=(\d+)")
 QUEUED_CATALOG = re.compile(r"Queued archaeology catalog: ticket=\d+ generation=(\d+)")
 DIRECTORY = re.compile(r"Archaeology (?:catalog encoding|catalog client|table detail disk cache hit): .+")
 COUNTERS = re.compile(r"\b([\w]+)=(\d+)(?=\s|,|$)")
 MEASUREMENTS = ("samples", "elapsed_ms", "active_ms", "cpu_ms", "capture_us", "publish_us")
-OBSERVATION = {
-    "observation_hits": "l1_hits",
-    "observation_misses": "l1_misses",
-    "observation_read_mismatch": "l1_read_mismatch",
-    "observation_uncacheable": "l1_uncacheable",
-    "observation_evidence_codec_failures": "l1_evidence_codec_failures",
-    "observation_oversized": "l1_oversized",
-    "observation_staging_refusals": "l1_staging_refusals",
-    "observation_staged_bytes": "l1_staged_bytes",
-    "observation_lookup_us": "l1_lookup_us",
-    "native_evaluations": "native_evaluations",
-    "native_evaluation_us": "native_evaluation_us",
-}
-FIELDS = ("table", *MEASUREMENTS, "line", "source", "l2_hits", *OBSERVATION.values())
+EVALUATION = ("evaluation_us", "sampling_us")
+FIELDS = ("table", *MEASUREMENTS, "line", "source", "measurement_hit", *EVALUATION)
 
 
 @dataclass
@@ -60,11 +53,23 @@ class Generation:
     evidence: list[tuple[int, str]] = field(default_factory=list)
     completions: int = 0
     drains: list[tuple[int, int, int]] = field(default_factory=list)
-    l2_scenario_hits: int = 0
+    measurement_hits: Counter[str] = field(default_factory=Counter)
     cache: Counter[str] = field(default_factory=Counter)
-    observation: Counter[str] = field(default_factory=Counter)
+    evaluation: Counter[str] = field(default_factory=Counter)
+    deliveries: Counter[str] = field(default_factory=Counter)
     prewarm: list[str] = field(default_factory=list)
     catalog: list[str] = field(default_factory=list)
+
+    def baseline_hits(self) -> int:
+        return max(self.cache["measurement_baseline_hits"], self.measurement_hits["true"])
+
+    def scenario_hits(self) -> int:
+        return max(self.cache["measurement_hits"] - self.cache["measurement_baseline_hits"],
+                   self.measurement_hits["false"])
+
+    def baseline_results(self) -> int:
+        unlisted_hits = max(0, self.baseline_hits() - self.measurement_hits["true"])
+        return len(self.rows) + unlisted_hits
 
 
 @dataclass
@@ -72,6 +77,10 @@ class Profile:
     generations: dict[str, Generation] = field(default_factory=dict)
     rebuilds: list[tuple[str, int, int]] = field(default_factory=list)
     directory: list[tuple[int, str, str]] = field(default_factory=list)
+    encodings: Counter[str] = field(default_factory=Counter)
+    encoding_bytes: Counter[str] = field(default_factory=Counter)
+    encoding_sections: dict[str, Counter[str]] = field(default_factory=dict)
+    client_stages: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
 
 
 def scan_log(path: Path) -> Profile:
@@ -93,7 +102,7 @@ def scan_log(path: Path) -> Profile:
                 row = None
                 if completed["publication"] == "BASELINE":
                     row = {key: int(completed[key]) for key in MEASUREMENTS}
-                    row.update(table=completed["table"], line=number, source="worker", l2_hits=0)
+                    row.update(table=completed["table"], line=number, source="worker", measurement_hit=0)
                     generation.rows.append(row)
                 last_completion = (current, completed["table"], completed["input"], row)
             elif details := DETAILS.search(line):
@@ -104,23 +113,24 @@ def scan_log(path: Path) -> Profile:
                     continue
                 generation = profile.generations[generation_id]
                 counters = dict(COUNTERS.findall(line))
-                observation = {name: int(counters[key]) for key, name in OBSERVATION.items() if key in counters}
-                generation.observation.update(observation)
+                timings = {key: int(counters[key]) for key in EVALUATION if key in counters}
+                generation.evaluation.update(timings)
                 if row is not None:
-                    row.update(observation)
+                    row.update(timings)
                 last_completion = None
             elif drained := DRAINED.search(line):
                 generation = profile.generations.setdefault(drained[1], Generation())
                 generation.drains.append(tuple(map(int, drained.groups()[1:])))
                 last_completion = None
-            elif hit := L2_HIT.search(line):
-                current = hit[3]
+            elif cache_event := MEASUREMENT_CACHE.search(line):
+                current = cache_event["generation"]
                 generation = profile.generations.setdefault(current, Generation())
-                if hit[2] == "true":
-                    generation.rows.append(dict(table=hit[1], line=number, source="l2", l2_hits=1,
-                                                samples=0, native_evaluations=0))
-                else:
-                    generation.l2_scenario_hits += 1
+                if cache_event["status"] == "hit":
+                    baseline = cache_event["baseline"]
+                    generation.measurement_hits[baseline] += 1
+                    if baseline == "true":
+                        generation.rows.append(dict(table=cache_event["table"], line=number,
+                                                    source="disk", measurement_hit=1, samples=0))
             elif summary := CACHE_SUMMARY.search(line):
                 current = summary['generation']
                 generation = profile.generations.setdefault(current, Generation())
@@ -133,11 +143,22 @@ def scan_log(path: Path) -> Profile:
                 current = catalog[1]
                 generation = profile.generations.setdefault(current, Generation())
                 generation.catalog.append(line[catalog.start():])
+            elif delivery := DELIVERY.search(line):
+                generation = profile.generations.setdefault(delivery[1], Generation())
+                generation.deliveries[delivery[2]] += 1
             elif queued := QUEUED_CATALOG.search(line):
                 generation = profile.generations.setdefault(queued[1], Generation())
                 generation.catalog.append(line[queued.start():])
             elif directory := DIRECTORY.search(line):
                 profile.directory.append((number, line, directory[0]))
+                if encoding := ENCODING.search(line):
+                    layer, size, sections = encoding.groups()
+                    profile.encodings[layer] += 1
+                    profile.encoding_bytes[layer] += int(size)
+                    profile.encoding_sections.setdefault(layer, Counter()).update(
+                        {key: int(count) for key, count in COUNTERS.findall(sections)})
+                elif stage := CLIENT_STAGE.search(line):
+                    profile.client_stages.setdefault(stage[1], []).append((int(stage[2]), int(stage[3])))
                 continue
             else:
                 continue
@@ -158,11 +179,10 @@ def select_round(profile: Profile, round_number: str) -> tuple[str, Generation, 
         raise ValueError(f"轮次超出范围，日志包含 {len(profile.rebuilds)} 轮")
     generation_id, tables, start_line = profile.rebuilds[index]
     chosen = profile.generations[generation_id]
-    cached_baselines = chosen.cache['l1_baselines'] + chosen.cache['l2_baselines']
-    if (len(chosen.rows) + cached_baselines > tables or len({row["table"] for row in chosen.rows}) != len(chosen.rows)
+    if (chosen.baseline_results() > tables or len({row["table"] for row in chosen.rows}) != len(chosen.rows)
             or sum(batch[0] for batch in chosen.drains) != chosen.completions
             or any(failed or discarded for _, failed, discarded in chosen.drains)
-            or not (cached_baselines or any(row["line"] > start_line for row in chosen.rows))):
+            or not (chosen.baseline_hits() or any(row["line"] > start_line for row in chosen.rows))):
         raise ValueError(f"第 {index + 1} 轮缺少完整队列批次或含有重复表")
     return generation_id, chosen, index + 1
 
@@ -181,15 +201,15 @@ def write_csv(path, rows):
         writer.writerows(rows)
 
 
-def render(rows, baseline, round_number, generation_id, cache):
+def render(chosen, baseline, round_number, generation_id):
+    rows = chosen.rows
     cpu = [row["cpu_ms"] for row in rows if "cpu_ms" in row]
     total = sum(cpu)
     share = f"{sum(sorted(cpu, reverse=True)[:3]) / total:.1%}" if total else "未计量"
     median = f"{statistics.median(cpu):g}ms" if cpu else "未计量"
     label = f"重建第 {round_number} 轮" if round_number else "会话"
-    l2_baselines = cache['l2_baselines'] + sum(row['l2_hits'] for row in rows)
-    baseline_count = len(rows) + cache['l1_baselines'] + cache['l2_baselines']
-    lines = [f"{label}（代次 {generation_id}）记录 {baseline_count} 个基准结果，L2 恢复 {l2_baselines} 个。",
+    lines = [f"{label}（代次 {generation_id}）记录 {chosen.baseline_results()} 个基准结果，"
+             f"磁盘恢复 {chosen.baseline_hits()} 个。",
              "", f"工作器 CPU 合计 {total if cpu else '未计量'}{'ms' if cpu else ''}，中位数 {median}，最慢三项占 {share}。",
              "CPU 与调度只统计服务端线程切片，任务历时还包括跨 tick 等待、后台求值与发布。", ""]
     if baseline is not None:
@@ -202,8 +222,8 @@ def render(rows, baseline, round_number, generation_id, cache):
             delta = f"{cpu_ms - int(before):+d}" if cpu_ms and before and int(before) > 0 else "—"
             lines.append(f"| {row['table']} | {before or '—'} | {row.get('cpu_ms', '—')} | {delta} | {row['source']} |")
     else:
-        columns = (*MEASUREMENTS, "l1_hits", "native_evaluations")
-        lines += ["| 表 | 来源 | 抽样次数 | 任务历时 ms | 调度 ms | CPU ms | 捕获 µs | 发布 µs | L1 命中 | 原生求值 |",
+        columns = (*MEASUREMENTS, *EVALUATION)
+        lines += ["| 表 | 来源 | 抽样次数 | 任务历时 ms | 调度 ms | CPU ms | 捕获 µs | 发布 µs | 求值 µs | 抽样 µs |",
                   "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
         for row in sorted(rows, key=lambda entry: (-entry.get("cpu_ms", -1), entry["table"])):
             values = " | ".join(str(row.get(key, "—")) for key in columns)
@@ -212,25 +232,31 @@ def render(rows, baseline, round_number, generation_id, cache):
 
 
 def render_diagnostics(chosen, profiles):
-    scenario_hits = chosen.l2_scenario_hits + chosen.cache['l2_hits'] - chosen.cache['l2_baselines']
     lines = ["", "## 缓存、惰性预热与目录", "",
              f"- 工作队列排空批次 {len(chosen.drains)}，工作器完成 {chosen.completions} 项，"
              f"失败 {sum(batch[1] for batch in chosen.drains)}，丢弃 {sum(batch[2] for batch in chosen.drains)}，"
-             f"非基准 L2 命中 {scenario_hits} 次。"]
-    if chosen.cache:
-        lines.append(f"- L1 缓存组装 {chosen.cache['l1_jobs']} 项，其中基准 {chosen.cache['l1_baselines']} 项，"
-                     f"复用原始观测 {chosen.cache['l1_hits']} 次。")
+             f"非基准测量磁盘命中 {chosen.scenario_hits()} 次，"
+             f"黑箱试抽磁盘命中 {chosen.cache['blackbox_hits']} 次。"]
     if chosen.prewarm:
         lines.append(f"- 最近一次状态采样 {chosen.prewarm[-1]}")
     else:
         lines.append("- 预热待处理与已入队数量来自 usb journal catalog status 的日志采样。")
-    if chosen.observation:
-        counts = " ".join(f"{key}={value}" for key, value in chosen.observation.items())
-        lines.append(f"- 基准与场景工作器的详细日志合计 {counts}")
+    if chosen.evaluation:
+        counts = " ".join(f"{key}={value}" for key, value in chosen.evaluation.items())
+        lines.append(f"- 基准与场景工作器的求值与抽样耗时合计 {counts}")
+    if chosen.deliveries:
+        counts = " ".join(f"{status}={count}" for status, count in sorted(chosen.deliveries.items()))
+        lines.append(f"- 场景测量按状态投递 {counts}")
     lines.extend(f"- {entry}" for entry in chosen.catalog)
     for label, profile in profiles:
         if profile.directory:
             lines.extend(("", f"### {label}整份日志中的目录事件", ""))
+            for layer, count in sorted(profile.encodings.items()):
+                sections = " ".join(f"{name}={size}" for name, size in sorted(profile.encoding_sections[layer].items()))
+                lines.append(f"- {layer} 编码 {count} 次，原始正文共 {profile.encoding_bytes[layer]} B，分段 {sections}")
+            for stage, times in sorted(profile.client_stages.items()):
+                elapsed, duration = zip(*times)
+                lines.append(f"- {stage} 相对时间 {min(elapsed)}–{max(elapsed)} µs，阶段耗时 {min(duration)}–{max(duration)} µs")
             lines.extend(f"- {entry}" for _, _, entry in profile.directory)
     return lines
 
@@ -262,7 +288,7 @@ def main():
         if args.baseline:
             with args.baseline.open(encoding="utf-8-sig", newline="") as source:
                 baseline = {row["table"]: row for row in csv.DictReader(source)}
-        lines = render(chosen.rows, baseline, round_number, generation_id, chosen.cache)
+        lines = render(chosen, baseline, round_number, generation_id)
         lines.extend(render_diagnostics(chosen, profiles))
         write_csv(args.csv, chosen.rows)
         args.report.parent.mkdir(parents=True, exist_ok=True)

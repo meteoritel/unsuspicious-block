@@ -23,7 +23,8 @@ import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemConditi
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,7 +35,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /** 主线程分批运行已准入的原生条件，编译后向数学求值器交付经验门控。 */
-final class LootConditionTrials {
+public final class LootConditionTrials {
     private static final int MAX_DRAWS = 2048;
     private static final int MIN_DRAWS = 16;
     private static final int FAST_PATH_DRAWS = 2;
@@ -47,14 +48,14 @@ final class LootConditionTrials {
     private static final LootContextParamSet TRIAL_PARAMETERS = trialParameters();
 
     private final ServerLevel level;
-    private final LootRuleSet rules;
-    private final Map<LootItemCondition, List<Reading>> readings = new IdentityHashMap<>();
+    private final Map<LootItemCondition, Map<Inputs, Trial>> readings = new IdentityHashMap<>();
+    private final Set<LootItemCondition> failed = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<String> reported = new LinkedHashSet<>();
     private long deadline;
 
-    LootConditionTrials(ServerLevel level, LootRuleSet rules) {
+    /** 在目录代次的模拟维度内绑定试探环境，读写限于服务端线程。 */
+    public LootConditionTrials(ServerLevel level) {
         this.level = level;
-        this.rules = rules;
     }
 
     void startRegion(long deadline) {
@@ -64,52 +65,76 @@ final class LootConditionTrials {
     Gate bind(LootItemCondition condition, @Nullable ConditionSampling contract, LootPredicateReferences predicates,
               LootHost host, ItemStack stack, @Nullable ResourceLocation query,
               boolean unboundQuery, float luck, boolean unboundLuck, Gate unresolved) {
-        if (rules.conditionTrialFailed(condition)) {
+        if (failed.contains(condition)) {
             return unresolved;
         }
-        if (contract != null && (contract.readsQuery() && unboundQuery || contract.readsLuck() && unboundLuck)) {
-            return unavailable(condition, query, "unbound_query_or_luck", unresolved);
-        }
-
-        var references = new LinkedHashSet<LootContextParam<?>>();
-        if (contract != null) {
-            references.addAll(contract.additionalParams());
-        }
-        try {
-            if (!collectParams(condition, predicates, references)) {
-                return unavailable(condition, query, "missing_predicate", unresolved);
-            }
-        } catch (RuntimeException | LinkageError | AssertionError failure) {
-            fail(condition, query, failure);
-            return unresolved;
-        }
-
         var provided = new LinkedHashSet<LootContextParam<?>>();
         for (var parameter : SAFE_PARAMETERS) {
             if (host.fact(parameter) == Fact.PRESENT) {
                 provided.add(parameter);
             }
         }
-        for (var parameter : references) {
-            Fact fact = host.fact(parameter);
-            boolean needsUnavailableValue = fact != Fact.ABSENT
-                    || contract == null && !SAFE_PARAMETERS.contains(parameter);
-            if (!provided.contains(parameter) && needsUnavailableValue) {
-                return unavailable(condition, query, "unbound_parameter:" + parameter, unresolved);
-            }
-        }
-
         ItemStack tool = provided.contains(LootContextParams.TOOL) ? stack : null;
         var inputs = new Inputs(host, Set.copyOf(provided), tool, query, unboundQuery, luck, unboundLuck);
-        var candidates = readings.computeIfAbsent(condition, ignored -> new ArrayList<>());
-        for (Reading candidate : candidates) {
-            if (candidate.inputs.equivalent(inputs)) {
-                return measure(condition, candidate, unresolved);
+        var candidates = readings.computeIfAbsent(condition, ignored -> new HashMap<>());
+        var trial = candidates.get(inputs);
+        if (trial instanceof Resolved(var estimate)) {
+            return estimate == null ? unresolved : estimate;
+        }
+        var reading = trial instanceof Reading pending ? pending : start(condition, contract, predicates, inputs);
+        if (reading == null) {
+            if (!failed.contains(condition)) {
+                candidates.put(inputs.freezeTool(), Resolved.UNAVAILABLE);
+            }
+            return unresolved;
+        }
+
+        try {
+            observe(condition, reading);
+        } catch (Yield pending) {
+            candidates.put(reading.inputs, reading);
+            throw pending;
+        }
+        if (failed.contains(condition)) {
+            return unresolved;
+        }
+        var result = finish(condition, reading);
+        candidates.put(reading.inputs, result);
+        return result.estimate() == null ? unresolved : result.estimate();
+    }
+
+    private @Nullable Reading start(LootItemCondition condition, @Nullable ConditionSampling contract,
+                                    LootPredicateReferences predicates, Inputs inputs) {
+        var query = inputs.query();
+        if (contract != null && (contract.readsQuery() && inputs.unboundQuery()
+                || contract.readsLuck() && inputs.unboundLuck())) {
+            unavailable(condition, query, "unbound_query_or_luck");
+            return null;
+        }
+        var references = new LinkedHashSet<LootContextParam<?>>();
+        if (contract != null) {
+            references.addAll(contract.additionalParams());
+        }
+        try {
+            if (!collectParams(condition, predicates, references)) {
+                unavailable(condition, query, "missing_predicate");
+                return null;
+            }
+        } catch (RuntimeException | LinkageError | AssertionError failure) {
+            fail(condition, query, failure);
+            return null;
+        }
+
+        for (var parameter : references) {
+            Fact fact = inputs.host().fact(parameter);
+            boolean needsUnavailableValue = fact != Fact.ABSENT
+                    || contract == null && !SAFE_PARAMETERS.contains(parameter);
+            if (!inputs.provided().contains(parameter) && needsUnavailableValue) {
+                unavailable(condition, query, "unbound_parameter:" + parameter);
+                return null;
             }
         }
-        var reading = new Reading(inputs);
-        candidates.add(reading);
-        return measure(condition, reading, unresolved);
+        return new Reading(inputs.freezeTool());
     }
 
     private static LootContextParamSet trialParameters() {
@@ -131,23 +156,20 @@ final class LootConditionTrials {
         };
     }
 
-    private Gate measure(LootItemCondition condition, Reading reading, Gate unresolved) {
-        if (!reading.done) {
-            observe(condition, reading);
-        }
+    private Resolved finish(LootItemCondition condition, Reading reading) {
+        var query = reading.inputs.query();
         if (reading.missing != null) {
-            return unavailable(condition, reading.inputs.query(), reading.missing, unresolved);
-        }
-        if (rules.conditionTrialFailed(condition)) {
-            return unresolved;
+            unavailable(condition, query, reading.missing);
+            return Resolved.UNAVAILABLE;
         }
         if (!reading.deterministic && reading.draws < MIN_DRAWS) {
-            return unavailable(condition, reading.inputs.query(), "insufficient_samples:" + reading.draws, unresolved);
+            unavailable(condition, query, "insufficient_samples:" + reading.draws);
+            return Resolved.UNAVAILABLE;
         }
-        return Gate.estimate((double) reading.hits / reading.draws);
+        return new Resolved(Gate.estimate((double) reading.hits / reading.draws));
     }
 
-    private Gate unavailable(LootItemCondition condition, @Nullable ResourceLocation query, String reason, Gate unresolved) {
+    private void unavailable(LootItemCondition condition, @Nullable ResourceLocation query, String reason) {
         if (Constants.LOG.isDebugEnabled()) {
             var type = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
             if (reported.add(type + "/" + query + "/" + reason)) {
@@ -155,7 +177,6 @@ final class LootConditionTrials {
                         Constants.LOG_TAG, type, query, reason);
             }
         }
-        return unresolved;
     }
 
     private void observe(LootItemCondition condition, Reading reading) {
@@ -195,11 +216,11 @@ final class LootConditionTrials {
                 break;
             }
         }
-        reading.done = true;
     }
 
     private void fail(LootItemCondition condition, @Nullable ResourceLocation query, Throwable failure) {
-        rules.recordConditionTrialFailure(condition);
+        failed.add(condition);
+        readings.remove(condition);
         var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         Constants.LOG.debug("{}Loot condition trial failed: type={} query={} exception={}",
                 Constants.LOG_TAG, id, query, failure.getClass().getSimpleName(), failure);
@@ -225,14 +246,35 @@ final class LootConditionTrials {
 
     private record Inputs(LootHost host, Set<LootContextParam<?>> provided, @Nullable ItemStack tool,
                           @Nullable ResourceLocation query, boolean unboundQuery, float luck, boolean unboundLuck) {
-        boolean equivalent(Inputs other) {
-            return host.equals(other.host) && Objects.equals(query, other.query) && unboundQuery == other.unboundQuery
-                    && luck == other.luck && unboundLuck == other.unboundLuck
-                    && (tool == null ? other.tool == null : other.tool != null && ItemStack.matches(tool, other.tool));
+        Inputs freezeTool() {
+            return tool == null ? this
+                    : new Inputs(host, provided, LootProgram.copyForFunction(tool), query, unboundQuery, luck, unboundLuck);
+        }
+
+        @Override
+        public boolean equals(Object object) {
+            return object instanceof Inputs(var otherHost, var otherParameters, var otherTool, var otherQuery,
+                    var otherUnboundQuery, var otherLuck, var otherUnboundLuck)
+                    && host.equals(otherHost) && provided.equals(otherParameters)
+                    && Objects.equals(query, otherQuery) && unboundQuery == otherUnboundQuery
+                    && Float.compare(luck, otherLuck) == 0 && unboundLuck == otherUnboundLuck
+                    && (tool == otherTool || tool != null && otherTool != null && ItemStack.matches(tool, otherTool));
+        }
+
+        @Override
+        public int hashCode() {
+            int toolHash = tool == null ? 0 : 31 * ItemStack.hashItemAndComponents(tool) + tool.getCount();
+            return Objects.hash(host, provided, query, unboundQuery, luck, unboundLuck, toolHash);
         }
     }
 
-    private static final class Reading {
+    private sealed interface Trial permits Reading, Resolved {}
+
+    private record Resolved(@Nullable Gate estimate) implements Trial {
+        private static final Resolved UNAVAILABLE = new Resolved(null);
+    }
+
+    private static final class Reading implements Trial {
         private final Inputs inputs;
         private final LootTrialAccess access;
         private final TrialRandom random = new TrialRandom();
@@ -241,7 +283,6 @@ final class LootConditionTrials {
         private long nanos;
         private @Nullable String missing;
         private boolean deterministic;
-        private boolean done;
 
         private Reading(Inputs inputs) {
             this.inputs = inputs;

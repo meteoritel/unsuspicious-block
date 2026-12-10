@@ -27,7 +27,11 @@ final class CatalogEncodingProfile {
     }
 
     static @Nullable CatalogEncodingProfile start(ByteBuf buffer) {
-        return Constants.LOG.isEnabledForLevel(Constants.LOOT_PROFILE_LEVEL) ? new CatalogEncodingProfile(buffer) : null;
+        return Constants.LOOT_PROFILE_ENABLED ? new CatalogEncodingProfile(buffer) : null;
+    }
+
+    static int mark(@Nullable CatalogEncodingProfile profile) {
+        return profile == null ? 0 : profile.buffer.writerIndex();
     }
 
     static void section(@Nullable CatalogEncodingProfile profile, Section section, int start) {
@@ -55,12 +59,11 @@ final class CatalogEncodingProfile {
 
     void log(String layer, Object scope) {
         int size = buffer.writerIndex() - start + bytes.getOrDefault(Section.SYMBOLS, 0);
-        Constants.LOG.atLevel(Constants.LOOT_PROFILE_LEVEL)
-                .log("{}Archaeology catalog encoding: layer={} scope={} bytes={} sections={} "
+        Constants.LOG.info("{}Archaeology catalog encoding: layer={} scope={} bytes={} sections={} "
                                 + "condition_nodes={} condition_refs={} repeated_condition_refs={} "
                                 + "function_nodes={} function_refs={} repeated_function_refs={}",
-                        Constants.LOG_TAG, layer, scope, size, bytes,
-                        conditionNodes, conditionRefs, conditionRefs - conditions.cardinality(),
-                        functionNodes, functionRefs, functionRefs - functions.cardinality());
+                Constants.LOG_TAG, layer, scope, size, bytes,
+                conditionNodes, conditionRefs, conditionRefs - conditions.cardinality(),
+                functionNodes, functionRefs, functionRefs - functions.cardinality());
     }
 }

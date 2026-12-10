@@ -6,10 +6,9 @@ import json
 from math import sqrt
 from pathlib import Path
 from random import Random
-import re
 import xml.etree.ElementTree as ET
 
-from diagnostics.loot_simulation_profile import CACHE_SUMMARY, L2_HIT
+from diagnostics.loot_simulation_profile import CACHE_SUMMARY, COMPLETION, MEASUREMENT_CACHE
 from loot_injection.observation_fixture import (
     BRUSH, CHILD, ENCHANTED_BOOK, INSTRUMENT_ITEM, MARKER_ITEM, MODIFIER_ORDER, NAMESPACE, PARENT, STEW_ITEM, VARIANT_ITEM,
     install, put_instrument_tag, swap_parent_modifiers, table_file,
@@ -324,7 +323,7 @@ def cache_logs(case, phase, *, tables=(), after=None):
     directory = case.runtime.directory / 'server' / 'logs'
     names = ('latest.log', 'debug.log')
     matches = ['Loot simulation details: table=', 'Loot simulation completed: table=',
-               'Loot simulation result discarded: table=', 'Loot measurement L2 hit: table=']
+               'Loot simulation result discarded: table=', 'Loot measurement cache: table=']
     watched = tuple(f'table={table}{separator}' for table in tables for separator in (' ', ',')) if tables else (NAMESPACE + ':',)
     rows = {}
     for name in names:
@@ -356,18 +355,11 @@ def enable_observation_diagnostics(runtime):
         runtime.launch['server'].insert(0, f'-Dlog4j2.configurationFile={path.resolve()}')
 
 
-def observation_counter(logs, counter):
-    debug = logs.get('debug.log') or logs.get('latest.log', ())
-    pattern = re.compile(r'\b' + counter + r'=(\d+)')
-    return sum(int(match.group(1)) for line in debug if (match := pattern.search(line)))
-
-
-def restored_scenario_logs(path, generation):
-    lines = path.read_text(encoding='utf-8').splitlines()
-    return [line for line in lines
-            if ((summary := CACHE_SUMMARY.search(line)) and int(summary['generation']) == generation
-                and int(summary['l2_hits']) > int(summary['l2_baselines']))
-            or ((hit := L2_HIT.search(line)) and hit[1] == CHILD and hit[2] == 'false' and int(hit[3]) == generation)]
+def restored_scenario_logs(path, generation, input_key):
+    return [line for line in path.read_text(encoding='utf-8').splitlines()
+            if (hit := MEASUREMENT_CACHE.search(line)) and hit['table'] == CHILD
+            and hit['status'] == 'hit' and hit['baseline'] == 'false'
+            and int(hit['generation']) == generation and hit['input'] == input_key]
 
 
 def run(case, pack, record):
@@ -419,21 +411,26 @@ def run(case, pack, record):
         case.equal(f'同世界重启恢复已提交场景的 {key}', record['restarted'][key], record['committedScenario'][key])
     case.screenshot('restarted')
     log_path = case.runtime.directory / 'server' / 'logs' / 'latest.log'
-    l2_hits = wait_for(lambda: restored_scenario_logs(log_path, record['restarted']['generation']), bool)
+    input_key = record['restarted']['input']
+    measurement_hits = wait_for(
+        lambda: restored_scenario_logs(log_path, record['restarted']['generation'], input_key), bool)
     record['restartLogs'] = cache_logs(case, 'restart')
     restarted_logs = record['restartLogs']['latest.log']
-    input_key = record['restarted']['input']
     worker_completions = [line for line in restarted_logs if f'Loot simulation completed: table={CHILD} ' in line
                           and f' input={input_key} ' in line]
     record['cache'] = {
-        'initialEvaluations': observation_counter(record['initialLogs'], 'native_evaluations'),
-        'reloadMismatches': observation_counter(record['reloadLogs'], 'observation_read_mismatch'),
-        'restartL2ScenarioHits': l2_hits,
+        'initialEvaluations': sum(bool(COMPLETION.search(line)) for line in record['initialLogs']['latest.log']),
+        'reloadMeasurementMisses': [
+            line for line in record['reloadLogs']['latest.log']
+            if (miss := MEASUREMENT_CACHE.search(line)) and miss['status'] == 'miss'
+            and miss['table'] == CHILD and int(miss['generation']) == record['reloaded']['generation']
+        ],
+        'restartScenarioMeasurementHits': measurement_hits,
         'restartScenarioWorkerCompletions': worker_completions,
     }
-    case.equal('原生观测首次求值有实际计算', record['cache']['initialEvaluations'] > 0, True)
-    case.equal('音色标签变更引发实际读值失配', record['cache']['reloadMismatches'] > 0, True)
-    case.equal('同世界重启从 L2 恢复已提交场景', bool(l2_hits), True)
+    case.equal('首次打开完成场景求值', record['cache']['initialEvaluations'] > 0, True)
+    case.equal('音色标签变更后原场景测量失配', bool(record['cache']['reloadMeasurementMisses']), True)
+    case.equal('同世界重启从磁盘恢复已提交场景', bool(measurement_hits), True)
     case.equal('同输入恢复跳过后台模拟作业', worker_completions, [])
 
 

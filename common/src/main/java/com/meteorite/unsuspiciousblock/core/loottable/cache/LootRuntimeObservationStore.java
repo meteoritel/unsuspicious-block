@@ -112,7 +112,7 @@ public final class LootRuntimeObservationStore {
 
     private void invalidate(ResourceLocation table, String previous, String current) {
         dirty = true;
-        Constants.LOG.info("{}Runtime loot observation invalidated: table={} previous={} current={}",
+        Constants.LOG.debug("{}Runtime loot observation invalidated: table={} previous={} current={}",
                 Constants.LOG_TAG, table, previous, current);
     }
 
@@ -131,7 +131,11 @@ public final class LootRuntimeObservationStore {
                 var samples = LootObservationSamples.load(value.getCompound("samples"));
                 if (samples != null) entries.put(new Key(table, bucket), new Entry(structure, samples));
             }
-            Constants.LOG.info("{}Runtime loot observations restored: buckets={}", Constants.LOG_TAG, entries.size());
+            if (entries.isEmpty()) {
+                Constants.LOG.debug("{}Runtime loot observations restored: buckets=0", Constants.LOG_TAG);
+            } else {
+                Constants.LOG.info("{}Runtime loot observations restored: buckets={}", Constants.LOG_TAG, entries.size());
+            }
         } catch (IOException | RuntimeException failure) {
             Constants.LOG.warn("{}Could not restore runtime loot observations from {}", Constants.LOG_TAG, path, failure);
         }

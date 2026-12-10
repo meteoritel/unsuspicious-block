@@ -56,7 +56,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
 
-/** 读取编译器的生效源与外部事实，使 L2 可在编译程序之前决定命中。 */
+/** 读取编译器的生效源与外部事实，在编译程序之前签发测量指纹。 */
 public final class MeasurementInputs {
     private static final int MAX_NAMED_INPUTS = 256;
     private static final Set<String> WORLD_CONDITIONS = Set.of("location_check", "weather_check", "time_check",
@@ -122,13 +122,13 @@ public final class MeasurementInputs {
         }
     }
 
-    /** 某个依赖缺少稳定语义时返回空，保留 L1 和即时求值通道。 */
+    /** 某个依赖缺少稳定语义时返回空，由当前目录代次执行求值。 */
     public static @Nullable MeasurementFingerprint capture(ServerLevel level, SimulationRequest request) {
         var inputs = new MeasurementInputs(level, request);
         try {
             return new MeasurementFingerprint(request.tableId(), LootCacheDigest.of(writer -> inputs.write(writer, request)));
         } catch (UncapturedInput unavailable) {
-            Constants.LOG.debug("{}Loot L2: table={} input={} status=missing_fingerprint dependency={}",
+            Constants.LOG.debug("{}Loot measurement cache: table={} input={} status=missing_fingerprint dependency={}",
                     Constants.LOG_TAG, request.tableId(), request.input().key(), unavailable.getMessage());
             return null;
         }

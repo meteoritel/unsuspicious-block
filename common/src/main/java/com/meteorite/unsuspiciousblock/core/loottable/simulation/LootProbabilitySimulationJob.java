@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
@@ -71,6 +70,9 @@ final class LootProbabilitySimulationJob {
     private final SimulationInput input;
     private final SimulationRequest request;
     private final @Nullable MeasurementFingerprint fingerprint;
+    private final long storageGeneration;
+    private final @Nullable SimulationMeasurement cachedMeasurement;
+    private final boolean captureProbePrograms;
     private boolean capturedAll;
     private SimResult result;
     private SimResult preview;
@@ -78,7 +80,6 @@ final class LootProbabilitySimulationJob {
     private final List<BlackboxLootProbe.Region> probePrograms = new ArrayList<>();
     private FutureTask<Evaluation> computation;
     private FutureTask<SimulationMeasurement> sampling;
-    private LootProgramEvaluator.ObservationCache observations;
     private long captureNanos;
     private long evaluationNanos;
     private long samplingNanos;
@@ -91,7 +92,8 @@ final class LootProbabilitySimulationJob {
     private String samplingStatus = "not_requested";
     private boolean samplingBudgetReached;
 
-    LootProbabilitySimulationJob(ServerLevel level, SimulationRequest request) {
+    LootProbabilitySimulationJob(ServerLevel level, SimulationRequest request,
+                                 @Nullable SimulationMeasurement cachedMeasurement, boolean captureProbePrograms) {
         var invocation = request.plan();
         this.tableId = invocation.address().tableId();
         this.rawTable = request.rawTable();
@@ -102,10 +104,13 @@ final class LootProbabilitySimulationJob {
         this.input = invocation.input();
         this.request = request;
         this.fingerprint = request.fingerprint();
+        this.cachedMeasurement = cachedMeasurement;
+        this.captureProbePrograms = captureProbePrograms;
+        this.storageGeneration = LootMeasurementData.get(level).generation();
         this.callGroups = request.callGroups();
     }
 
-    boolean advance(Executor executor, long deadlineNanos) {
+    boolean advance(Executor executor, long deadlineNanos, LootProbabilitySimulationWorker worker) {
         if (this.result != null) return true;
         try {
             if (this.computation == null) {
@@ -115,8 +120,10 @@ final class LootProbabilitySimulationJob {
                     ready = prepareStep(deadlineNanos);
                 } finally {
                     long sliceNanos = System.nanoTime() - sliceStart;
-                    this.captureNanos += sliceNanos;
-                    if (sliceNanos >= CAPTURE_WARN_NANOS) {
+                    if (Constants.LOOT_PROFILE_ENABLED) {
+                        this.captureNanos += sliceNanos;
+                    }
+                    if (sliceNanos >= CAPTURE_WARN_NANOS && worker.firstSlowCapture(request)) {
                         Constants.LOG.warn(Constants.LOG_TAG + "Slow loot rule capture: table={} environment={} capture_us={} warn_threshold_us={}",
                                 this.tableId, this.input.environment(), TimeUnit.NANOSECONDS.toMicros(sliceNanos),
                                 TimeUnit.NANOSECONDS.toMicros(CAPTURE_WARN_NANOS));
@@ -127,6 +134,7 @@ final class LootProbabilitySimulationJob {
                     }
                 }
                 if (!ready) return false;
+                if (result != null) return true;
                 executor.execute(this.computation);
             }
             if (this.sampling != null) {
@@ -142,11 +150,13 @@ final class LootProbabilitySimulationJob {
             }
             this.preview = new SimResult(this.tableId, this.input, evaluation.measurement(), true, false);
             this.sampling = new FutureTask<>(() -> {
-                long started = System.nanoTime();
+                long started = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
                 try {
                     return evaluation.sample().apply(MAX_SAMPLES);
                 } finally {
-                    samplingNanos = System.nanoTime() - started;
+                    if (Constants.LOOT_PROFILE_ENABLED) {
+                        samplingNanos = System.nanoTime() - started;
+                    }
                 }
             });
             return false;
@@ -201,9 +211,8 @@ final class LootProbabilitySimulationJob {
                 candidates.computeIfAbsent(BuiltInRegistries.ITEM.get(signature.itemId()), ignored -> new ArrayList<>())
                         .add(signature);
             }
-            var reads = new LootObservationInputs(level.registryAccess(), features, exclusions, candidates);
             var signatureOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
-            this.preparation = new Preparation(level, tables, rules, profile, host, plan, reads, candidates, exclusions, features,
+            this.preparation = new Preparation(tables, rules, profile, host, plan, candidates, exclusions, features,
                     signatureOps);
         }
         var state = this.preparation;
@@ -214,14 +223,14 @@ final class LootProbabilitySimulationJob {
             if (compiledAny && System.nanoTime() >= deadlineNanos) return false;
             var region = regions.get(state.nextRegion);
             compiledAny = true;
-            state.trials.startRegion(deadlineNanos);
+            var trials = request.conditionTrials();
+            trials.startRegion(deadlineNanos);
             try {
                 var program = new LootProgramCompiler(this.level, state.profile, state.host,
                         state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables())
-                        .compileWithTrials(this.invocation, state.trials);
-                state.reads.capture(program);
+                        .compileWithTrials(this.invocation, trials);
                 state.programs.add(program);
-                if (request.probe() != null) probePrograms.add(new BlackboxLootProbe.Region(region, program));
+                if (captureProbePrograms) probePrograms.add(new BlackboxLootProbe.Region(region, program));
             } catch (LootConditionTrials.Yield pending) {
                 return false;
             } catch (LootProgramCompiler.UnsupportedRule failure) {
@@ -231,20 +240,24 @@ final class LootProbabilitySimulationJob {
         }
         boolean missingProgram = state.programs.size() != regions.size();
         capturedAll = state.complete && !missingProgram;
+        this.preparation = null;
+        if (cachedMeasurement != null) {
+            this.result = result(cachedMeasurement);
+            return true;
+        }
         boolean samplingAllowed = state.complete && state.programs.size() == 1;
         var frozen = List.copyOf(state.programs);
-        this.observations = new LootProgramEvaluator.ObservationCache(
-                LootObservationData.get(level).snapshot(), state.reads, tableId);
         var gap = regions.isEmpty() ? UnknownReason.NO_REACHABLE_ENVIRONMENT
                 : missingProgram ? UnknownReason.BUDGET_EXHAUSTED : null;
-        this.preparation = null;
         this.computation = new FutureTask<>(() -> {
-            long started = System.nanoTime();
+            long started = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
             try {
                 return measure(frozen, gap, samplingAllowed, state.candidates, state.exclusions, state.features,
                         state.signatureOps);
             } finally {
-                evaluationNanos = System.nanoTime() - started;
+                if (Constants.LOOT_PROFILE_ENABLED) {
+                    evaluationNanos = System.nanoTime() - started;
+                }
             }
         });
         return true;
@@ -256,28 +269,24 @@ final class LootProbabilitySimulationJob {
         private final SimulationProfile profile;
         private final LootHost host;
         private final LootEnvironment.Plan plan;
-        private final LootObservationInputs reads;
         private final Map<Item, List<LootResultSignature>> candidates;
         private final LootSignaturePolicy exclusions;
         private final FeatureFlagSet features;
         private final DynamicOps<JsonElement> signatureOps;
         private final Map<LootProgramCompiler.TableCall, LootProgram.Table> sharedTables = new LinkedHashMap<>();
         private final List<LootProgram> programs = new ArrayList<>();
-        private final LootConditionTrials trials;
         private int nextRegion;
         private boolean complete;
 
-        private Preparation(ServerLevel level, LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
-                            LootHost host, LootEnvironment.Plan plan, LootObservationInputs reads,
+        private Preparation(LootTableSourceSnapshot tables, LootRuleSet rules, SimulationProfile profile,
+                            LootHost host, LootEnvironment.Plan plan,
                             Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
                             FeatureFlagSet features, DynamicOps<JsonElement> signatureOps) {
             this.tables = tables;
             this.rules = rules;
-            this.trials = new LootConditionTrials(level, rules);
             this.profile = profile;
             this.host = host;
             this.plan = plan;
-            this.reads = reads;
             this.candidates = candidates;
             this.exclusions = exclusions;
             this.features = features;
@@ -343,7 +352,7 @@ final class LootProbabilitySimulationJob {
         for (var program : programs) {
             if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             var evaluator = new LootProgramEvaluator(classify, rememberDiscovery, item -> candidates.getOrDefault(item, List.of()), preview,
-                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions, observations);
+                    enabled, this.catalogView, rawTable.sourceGroups().keySet(), exclusions);
             var region = evaluator.evaluate(program, relativeGroups);
             weightLimits += evaluator.weightLimits();
             if (evaluator.peakWeightStates() > peakWeightStates) {
@@ -630,6 +639,10 @@ final class LootProbabilitySimulationJob {
         if (this.sampling != null) this.sampling.cancel(true);
     }
 
+    boolean completeCapture() {
+        return capturedAll;
+    }
+
     List<BlackboxLootProbe.Region> probePrograms() {
         return probePrograms;
     }
@@ -646,11 +659,6 @@ final class LootProbabilitySimulationJob {
         return this.samples;
     }
 
-    int reusedObservationCount() {
-        return sampling == null && capturedAll && evaluationLimits == 0 && weightLimits == 0 && observations != null
-                ? observations.reusedObservationCount() : 0;
-    }
-
     String samplingSummary() {
         return "sampling=" + this.samplingStatus + (this.samples == 0 ? "" : " sample_seed=" + this.sampleSeed)
                 + " evaluation_limits=" + evaluationLimits + " weight_limits=" + weightLimits
@@ -660,24 +668,13 @@ final class LootProbabilitySimulationJob {
     private record Evaluation(SimulationMeasurement measurement, @Nullable IntFunction<SimulationMeasurement> sample) {
     }
 
-    void commitObservations(boolean baseline) {
-        if (observations != null) observations.commit(LootObservationData.get(level), baseline);
-    }
-
     void commitMeasurement(boolean baseline, SimulationMeasurement reading) {
-        if (fingerprint == null || !capturedAll || evaluationLimits != 0 || weightLimits != 0 || samplingBudgetReached) return;
-        // 规则捕获和后台求值可跨 tick。提交前确认活配置与配方仍与查找键一致。
-        if (!fingerprint.equals(MeasurementInputs.capture(level, request))) {
-            Constants.LOG.debug("{}Loot L2: table={} input={} status=commit_rejected dependency=changed",
-                    Constants.LOG_TAG, tableId, input.key());
-            return;
-        }
-        LootMeasurementData.get(level).put(fingerprint, reading, baseline);
+        if (cachedMeasurement != null || fingerprint == null || !capturedAll || evaluationLimits != 0 || weightLimits != 0 || samplingBudgetReached) return;
+        LootMeasurementData.get(level).put(fingerprint, reading, baseline, storageGeneration);
     }
 
-    String observationDiagnostics() {
-        return observations == null ? "" : observations.diagnostics() + " assembly_us="
-                + TimeUnit.NANOSECONDS.toMicros(Math.max(0L, evaluationNanos - observations.accountedNanos()))
+    String evaluationDiagnostics() {
+        return "evaluation_us=" + TimeUnit.NANOSECONDS.toMicros(evaluationNanos)
                 + " sampling_us=" + TimeUnit.NANOSECONDS.toMicros(samplingNanos);
     }
 }

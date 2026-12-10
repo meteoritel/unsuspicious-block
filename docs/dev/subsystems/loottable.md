@@ -38,7 +38,7 @@ flowchart LR
     Comp --> Proj
     Proj --> Pool["NormalizedRulePool (共享条件池/函数池/索引切片)"]
     Pool --> Static["StaticTableProjection (规范化权威静态模型)"]
-    Static --> Sim["双层分片概率缓存 (L1/L2) 与按需求值"]
+    Static --> Sim["场景测量与按需黑箱试抽"]
     Static --> Wire["四层网络读模型 (索引 / 详情 / 说明 / 测量增量)"]
     Sim --> Wire
 ```
@@ -51,17 +51,17 @@ flowchart LR
 flowchart TD
     Boot["服务端启动 / 重载"] --> Build["建立目录与预计算完成度索引"]
     Unlock["登录恢复 / 脏表解锁"] --> Prewarm["登记待预热集合 (新解锁与最近遇到优先)"]
-    Prewarm --> Idle["空闲 tick 低频绑定 1 表 → 查 L2 分片缓存"]
-    Idle -->|"L2 命中"| Publish["直接发布共享基准 (零求值)"]
-    Idle -->|"L2 未命中"| Low["低并发入 LOW 队列"]
+    Prewarm --> Idle["空闲 tick 低频绑定 1 表 → 查场景测量磁盘区"]
+    Idle -->|"测量磁盘命中"| Publish["直接发布共享基准 (零求值)"]
+    Idle -->|"测量磁盘未命中"| Low["低并发入 LOW 队列"]
     Req["玩家打开表或切场景"] --> Handler["ScenarioSimulationHandler (限流 + 参数校验)"]
     Handler --> Catalog["SimulationConstraintCatalog 逐项核验"]
     Catalog -->|"越权或代次过期"| Reject["返回 ScenarioRequestRejectedPayload"]
-    Catalog -->|"当代内存或 L2 命中"| Hit["直接派生 ScenarioMeasurementDelta 单播"]
+    Catalog -->|"当代内存或磁盘证据齐备"| Hit["直接派生 ScenarioMeasurementDelta 单播"]
     Catalog -->|"未命中"| High["合并或提升入 HIGH 队列"]
-    High --> Exact["精确求值 (复用 L1 摘要分片观测)"]
+    High --> Exact["精确求值与按需黑箱试抽"]
     Low --> Exact
-    Exact -->|"候选与数值完整"| Done["发布终态证据并写回 L1/L2"]
+    Exact -->|"候选与数值完整"| Done["发布终态并按准入条件分区落盘"]
     Exact -->|"缺口可纯执行"| Sample["有界抽样补算"]
     Exact -->|"保留可证范围"| Done
     Sample --> Done
@@ -138,7 +138,7 @@ classDiagram
 
 ### 4.2 结果证据与输入状态
 
-`Probability.Evidence` 表示精确值、保守区间、已知规则基准、条件估算、回放抽样的命中与完成次数，以及带原因的未知结果。L1/L2 分片缓存与单表测量增量回执使用相同证据。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
+`Probability.Evidence` 表示精确值、保守区间、已知规则基准、条件估算、回放抽样的命中与完成次数，以及带原因的未知结果。场景测量磁盘区和单表测量增量回执共用这些证据类型。表级 `EvaluationStatus` 表示待计算、已完成或失败。已完成的表允许为空或全部为未知。[呈现规则](../internals/loottable-functions-and-display.md)
 
 目录按调用提供默认场景和已签发选项。场景栏摘要使用当前选择，网格卡片与 Tooltip 读取同一输入的证据。测量包含隔离条目时，`ScenarioMeasurementDelta.excludedEntries` 驱动表级提示，受影响的目标保留未知证据。[场景签发](../internals/loottable-mechanics.md#32-条件组合模型与按需规划-simulationscenarioplanner) · [呈现规则](../internals/loottable-functions-and-display.md)
 

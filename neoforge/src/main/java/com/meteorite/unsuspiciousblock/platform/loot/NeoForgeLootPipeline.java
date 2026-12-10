@@ -426,8 +426,7 @@ public final class NeoForgeLootPipeline {
             diagnostics.add(diagnostic(slot, codecType, "codec_encoding", encoding.failure()));
         }
         var tokens = new ArrayList<>(domain.stateTokens());
-        boolean cacheable = domain.cacheable()
-                && (domain.provenance().tier() != Tier.OPAQUE_FALLBACK || !phase.scope().isEmpty() && !domain.stateTokens().isEmpty());
+        boolean cacheable = domain.cacheable();
         for (var dependency : dependencies.stream().distinct().toList()) {
             for (String message : dependency.diagnostics()) diagnostics.add(diagnostic(slot, codecType, "condition", message));
             var result = dependency.result();

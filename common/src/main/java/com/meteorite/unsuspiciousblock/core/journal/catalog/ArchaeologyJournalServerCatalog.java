@@ -20,7 +20,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootTableCompiler
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGateAnalysis;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxLootData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.MeasurementInputs;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 
@@ -99,6 +101,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
@@ -298,17 +302,19 @@ public final class ArchaeologyJournalServerCatalog {
         LootSignaturePolicy signatureExclusions = LootSignaturePolicy.load(server.getResourceManager(),
                 settings.settings().signatureExclusions());
         var preview = new LootFunctionPreviewContext(server.overworld());
-        long buildStart = System.nanoTime();
+        long buildStart = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         try {
             if (captures != null) resourceAnalysis = captureResources(server, captures);
             generation = buildGeneration(server, settings, signatureExclusions, preview);
             CatalogReadSnapshot snapshot = generation.readSnapshot();
-            LootRuleCapture.Stats captureStats = resources(server).captures().stats();
-            Constants.LOG.debug("{}Loot catalog build: generation={} roots={} closure={} tables={} modifiers_compiled={}/{} modifiers_skipped={} elapsed_us={} initial_wire_bytes={}",
-                    Constants.LOG_TAG, generation.generation(), generation.structure().rootCategories().size(),
-                    generation.session().compiledTables().size(), generation.staticTables().size(),
-                    captureStats.compiled(), captureStats.total(), captureStats.skipped(),
-                    (System.nanoTime() - buildStart) / 1_000, snapshot.wireBytes());
+            if (Constants.LOOT_PROFILE_ENABLED) {
+                LootRuleCapture.Stats captureStats = resources(server).captures().stats();
+                Constants.LOG.info("{}Loot catalog build: generation={} roots={} closure={} tables={} modifiers_compiled={}/{} modifiers_skipped={} elapsed_us={} initial_wire_bytes={}",
+                        Constants.LOG_TAG, generation.generation(), generation.structure().rootCategories().size(),
+                        generation.session().compiledTables().size(), generation.staticTables().size(),
+                        captureStats.compiled(), captureStats.total(), captureStats.skipped(),
+                        (System.nanoTime() - buildStart) / 1_000, snapshot.wireBytes());
+            }
         } catch (RuntimeException exception) {
             if (captures != null) resourceAnalysis = previousResources;
             rebuildFailed = true;
@@ -319,7 +325,7 @@ public final class ArchaeologyJournalServerCatalog {
             return false;
         }
 
-        if (discardMeasurements) LootObservationData.get(server.overworld()).clear();
+        if (discardMeasurements) LootCacheStorage.clear(server);
         applied = new Applied(settings, signatureExclusions, generation, preview);
         generation.observationStore().revalidate(generation::observationStructure);
         rebuildFailed = false;
@@ -595,8 +601,27 @@ public final class ArchaeologyJournalServerCatalog {
                 signatureExclusions,
                 new CatalogGeneration.InvocationResources(resources, level, loadResult.defaultTools()));
 
+        logUnknownConditions(loadResult.session());
         Constants.LOG.info(Constants.LOG_TAG + "Prepared loot catalog: generation={} tables={}", generation, staticTables.size());
         return catalogGeneration;
+    }
+
+    private static final int UNKNOWN_CONDITION_EXAMPLES = 4;
+
+    private static void logUnknownConditions(LootTableAnalysisSession session) {
+        var affected = new TreeMap<ResourceLocation, Set<ResourceLocation>>();
+        session.compiledTables().forEach((table, compiled) -> {
+            for (var condition : compiled.unknownConditions()) {
+                affected.computeIfAbsent(condition, ignored -> new TreeSet<>()).add(table);
+            }
+        });
+        affected.forEach((condition, tables) -> {
+            Constants.LOG.warn("{}Unknown loot condition: generation={} type={} tables={} examples={}",
+                    Constants.LOG_TAG, session.generation(), condition, tables.size(),
+                    tables.stream().limit(UNKNOWN_CONDITION_EXAMPLES).toList());
+            Constants.LOG.debug("{}Unknown loot condition tables: generation={} type={} tables={}",
+                    Constants.LOG_TAG, session.generation(), condition, tables);
+        });
     }
 
     private static final int MAX_TOOL_ABILITY_OPTIONS = 32;
@@ -1009,12 +1034,15 @@ public final class ArchaeologyJournalServerCatalog {
         var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
         if (resolved.isEmpty()) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         var input = resolved.get();
-        var request = simulationRequest(generation, bound, input, player.getUUID(), null, fetchSelected ? player : null);
+        var cached = generation.cachedMeasurement(ref.address(), input);
+        var reading = cached == null ? null : cached.reading();
+        var request = simulationRequest(generation, bound, input, player.getUUID(), null, fetchSelected ? player : null,
+                cached == null ? null : cached.fingerprint());
         if (fetchSelected) {
             generation.watch(player.getUUID(), bound, input, request.probe() == null ? null : request.probe().key());
         }
-        var reading = generation.measurement(ref.address(), input);
         if (reading == null) {
+            request = captureMeasurementKey(generation, request);
             reading = restoreMeasurement(generation, bound, request);
             if (reading == null) {
                 var worker = LootProbabilitySimulationWorker.get();
@@ -1025,7 +1053,7 @@ public final class ArchaeologyJournalServerCatalog {
             }
         }
         if (request.probe() != null) {
-            var evidence = generation.blackboxEvidence(request);
+            var evidence = generation.blackboxEvidence(player.server, request);
             if (evidence == null) return new CachedStatus(CacheOutcome.MISS, input.key(), null);
             reading = evidence.apply(reading, bound.planningTable());
         }
@@ -1052,18 +1080,23 @@ public final class ArchaeologyJournalServerCatalog {
     private static OnDemandResult requestMeasurement(ServerPlayer player, CatalogGeneration generation,
                                                      CatalogGeneration.BoundInvocation bound,
                                                      SimulationInput input, SimulationTicket ticket) {
-        var reading = generation.measurement(bound.ref().address(), input);
-        var request = simulationRequest(generation, bound, input, player.getUUID(), ticket, player);
+        var cached = generation.cachedMeasurement(bound.ref().address(), input);
+        var reading = cached == null ? null : cached.reading();
+        var request = simulationRequest(generation, bound, input, player.getUUID(), ticket, player,
+                cached == null ? null : cached.fingerprint());
         generation.watch(player.getUUID(), bound, input, request.probe() == null ? null : request.probe().key());
-        if (reading == null) reading = restoreMeasurement(generation, bound, request);
-        if (reading != null) {
-            if (request.probe() == null) return cacheHit(generation, bound, input, reading);
-            var blackbox = generation.blackboxEvidence(request);
-            if (blackbox != null) return cacheHit(generation, bound, input, blackbox.apply(reading, bound.planningTable()));
+        if (reading == null) {
+            request = captureMeasurementKey(generation, request);
+            reading = restoreMeasurement(generation, bound, request);
+        }
+        var blackbox = generation.blackboxEvidence(player.server, request);
+        if (reading != null && (request.probe() == null || blackbox != null)) {
+            var display = blackbox == null ? reading : blackbox.apply(reading, bound.planningTable());
+            return cacheHit(generation, bound, input, display);
         }
         var worker = LootProbabilitySimulationWorker.get();
         if (worker == null) return new OnDemandResult(OnDemandOutcome.SIMULATION_FAILED, input);
-        var outcome = worker.enqueuePlayerRequest(request);
+        var outcome = worker.enqueuePlayerRequest(request, reading, blackbox);
         if (outcome == LootProbabilitySimulationWorker.EnqueueOutcome.ACCEPTED && request.baseline()) {
             generation.admitBaseline(request.tableId());
         }
@@ -1082,7 +1115,8 @@ public final class ArchaeologyJournalServerCatalog {
 
     private static SimulationRequest simulationRequest(
             CatalogGeneration generation, CatalogGeneration.BoundInvocation bound, SimulationInput input,
-            @Nullable UUID player, @Nullable SimulationTicket ticket, @Nullable ServerPlayer requester) {
+            @Nullable UUID player, @Nullable SimulationTicket ticket, @Nullable ServerPlayer requester,
+            @Nullable MeasurementFingerprint fingerprint) {
         var ref = bound.ref();
         var groups = new LinkedHashMap<ResourceLocation, List<LootInvocationAddress>>();
         for (var group : generation.callGroups(ref.address())) {
@@ -1090,11 +1124,16 @@ public final class ArchaeologyJournalServerCatalog {
         }
         var plan = bound.plan(input);
         var ruleInputs = generation.ruleInputs();
-        var probe = requester == null ? null : BlackboxLootTrial.target(requester.server, bound.constraints(), plan,
+        var worker = LootProbabilitySimulationWorker.get();
+        var probe = requester == null || worker == null ? null : BlackboxLootTrial.target(requester.server, bound.constraints(), plan,
                 ruleInputs.modifiers(), ServerLootTableConfigManager.effectiveSettings(), requestPosition(requester),
-                generation.syncedPosition(requester.getUUID(), ref, input));
-        var request = new SimulationRequest(ref, bound.planningTable(), generation.topology().view(ref.address().tableId()),
-                plan, groups, ruleInputs, player, ticket, generation.isDefaultBaseline(bound, input), null, probe);
+                generation.syncedPosition(requester.getUUID(), ref, input), worker::isFused);
+        return new SimulationRequest(ref, bound.planningTable(), generation.topology().view(ref.address().tableId()),
+                plan, groups, ruleInputs, generation.conditionTrials(), player, ticket, generation.isDefaultBaseline(bound, input),
+                fingerprint, probe);
+    }
+
+    private static SimulationRequest captureMeasurementKey(CatalogGeneration generation, SimulationRequest request) {
         return request.withFingerprint(MeasurementInputs.capture(generation.simulationLevel(), request));
     }
 
@@ -1104,12 +1143,15 @@ public final class ArchaeologyJournalServerCatalog {
         var fingerprint = request.fingerprint();
         if (fingerprint == null) return null;
         var reading = generation.restoreMeasurement(fingerprint, bound, request.input(), request.baseline());
-        Constants.LOG.debug("{}Loot L2: table={} input={} status={}", Constants.LOG_TAG, request.tableId(),
-                request.input().key(), reading == null ? "valid_key_miss" : "l2_hit");
+        if (Constants.LOOT_PROFILE_ENABLED) {
+            Constants.LOG.info("{}Loot measurement cache: table={} input={} status={} baseline={} generation={}",
+                    Constants.LOG_TAG, request.tableId(), request.input().key(), reading == null ? "miss" : "hit",
+                    request.baseline(), request.generation());
+        }
         if (reading == null) return null;
         if (request.baseline()) generation.publishSimulated(bound, request.input(), reading);
         var worker = LootProbabilitySimulationWorker.get();
-        if (worker != null) worker.recordL2Hit(request.generation(), request.baseline());
+        if (worker != null) worker.recordMeasurementHit(request.generation(), request.baseline());
         return reading;
     }
 
@@ -1146,7 +1188,7 @@ public final class ArchaeologyJournalServerCatalog {
         if (entries == null || entries.defaultRef() == null) return;
         var bound = Objects.requireNonNull(generation.resolve(entries.defaultRef(), ignored -> true));
         var input = bound.constraints().baselineInput();
-        var request = simulationRequest(generation, bound, input, null, null, null);
+        var request = captureMeasurementKey(generation, simulationRequest(generation, bound, input, null, null, null, null));
         if (restoreMeasurement(generation, bound, request) != null) return;
         worker.enqueueBaseline(request);
         generation.admitBaseline(table);
@@ -1159,7 +1201,7 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     /** 当前代次的预热队列及 L2 命中计数。 */
-    public record PrewarmStatus(int pending, int queued, int l2Hits, int l2BaselineHits) {}
+    public record PrewarmStatus(int pending, int queued, int measurementHits, int measurementBaselineHits) {}
 
     /**
      * 按需请求的受理结果，已签发的输入提供回执所需的输入键。
@@ -1238,12 +1280,13 @@ public final class ArchaeologyJournalServerCatalog {
      */
     public static SubmissionResult commitSimulated(SimResult result,
                                                    CatalogSimulationSubmission submission, MinecraftServer server) {
-        return commitSimulated(result, submission, server, null);
+        return commitSimulated(result, submission, server, null, false);
     }
 
     /** 只在通过代次及输入验证后接收当前场景的隔离试抽证据。 */
     public static SubmissionResult commitSimulated(SimResult result, CatalogSimulationSubmission submission,
-                                                    MinecraftServer server, @Nullable BlackboxLootEvidence blackbox) {
+                                                    MinecraftServer server, @Nullable BlackboxLootEvidence blackbox,
+                                                    boolean converged) {
         var request = submission.request();
         if (!submission.claim()) return submissionResult(SubmissionOutcome.DUPLICATE, submission, null);
         CatalogGeneration generation = currentGeneration();
@@ -1273,14 +1316,14 @@ public final class ArchaeologyJournalServerCatalog {
             return submissionResult(SubmissionOutcome.FAILED, submission, null);
         }
         if (!result.complete()) {
-            var preview = blackbox == null ? result.measurement() : blackbox.apply(result.measurement(), bound.planningTable());
             return submissionResult(SubmissionOutcome.COMMITTED, submission,
-                    scenarioResult(generation, bound, input, preview, EvaluationStatus.PENDING));
+                    scenarioResult(generation, bound, input, result.measurement(), EvaluationStatus.PENDING));
         }
-        var reading = generation.recordMeasurement(ref.address(), input, result.measurement(), bound.constraints().baselineInput());
+        var reading = generation.recordMeasurement(ref.address(), input, result.measurement(),
+                bound.constraints().baselineInput(), request.fingerprint());
         if (submission.publishesBaseline()) generation.publishSimulated(bound, input, reading);
         if (blackbox != null) {
-            generation.recordBlackboxEvidence(request, blackbox);
+            generation.recordBlackboxEvidence(server, request, blackbox, converged);
             reading = blackbox.apply(reading, bound.planningTable());
         }
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
@@ -1288,10 +1331,11 @@ public final class ArchaeologyJournalServerCatalog {
                 scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE));
     }
 
-    /** 当前目录内丢弃使用已熔断修改器的缓存证据。 */
+    /** 同步清除已熔断修改器的试抽证据，并刷新仍在查阅受影响场景的玩家。 */
     public static void invalidateBlackboxEvidence(MinecraftServer server, long generationId, ResourceLocation modifier) {
         var generation = currentGeneration();
         if (generation == null || generation.generation() != generationId) return;
+        BlackboxLootData.get(server).invalidate(modifier);
         generation.invalidatedWatchers(modifier).forEach((playerId, watch) -> {
             var player = server.getPlayerList().getPlayer(playerId);
             if (player == null) {

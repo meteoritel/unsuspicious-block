@@ -41,11 +41,12 @@ import java.util.Set;
 public record CompiledLootTable(ResourceLocation id, String declaredType, List<Event> events,
                                 Set<ResourceLocation> referencedEnchantments,
                                 Map<ResourceLocation, String> referencedTools, boolean hasMatchTool,
-                                boolean opaqueEntries) {
+                                boolean opaqueEntries, Set<ResourceLocation> unknownConditions) {
     public CompiledLootTable {
         events = List.copyOf(events);
         referencedEnchantments = Set.copyOf(referencedEnchantments);
         referencedTools = Map.copyOf(referencedTools);
+        unknownConditions = Set.copyOf(unknownConditions);
     }
 
     /** 一次局部产出或具名调用，按生效表中的出现顺序保存。 */

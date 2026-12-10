@@ -29,7 +29,6 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
 
 /** 在服务端按抽次及有序修改器槽位推进隔离试抽。 */
 final class BlackboxLootProbe {
@@ -38,7 +37,6 @@ final class BlackboxLootProbe {
     private static final long SEVERE_CALL_NANOS = TimeUnit.MILLISECONDS.toNanos(40);
     private static final int SEVERE_CALLS = 3;
     private static final int INITIAL_EMPTY_DRAWS = 96;
-    private static final int PREVIEW_DRAWS = 128;
     private static final int MAX_DRAWS = 1024;
     private static final int CALL_BUDGET = 2048;
 
@@ -57,7 +55,6 @@ final class BlackboxLootProbe {
     private int nextModifier;
     private @Nullable Replay activeReplay;
     private @Nullable List<Drop> output;
-    private boolean previewSent;
     private boolean unavailable;
 
     @SuppressWarnings("resource") // 试抽站点借用服务端管理的世界。
@@ -73,6 +70,8 @@ final class BlackboxLootProbe {
         seeds = new Random(31L * request.tableId().hashCode() + request.input().hashCode());
         var budget = new LootProgramSampler.ReplayBudget();
         var features = target.site().level().enabledFeatures();
+        var owners = new HashMap<ResourceLocation, String>();
+        target.modifiers().forEach(rule -> owners.put(rule.id(), rule.owner()));
         var compiled = new LinkedHashMap<Region, Replay>();
         for (var region : programs) {
             var program = region.program();
@@ -81,7 +80,7 @@ final class BlackboxLootProbe {
             int stop = 0;
             for (int index = 0; index < program.modifiers().size(); index++) {
                 var modifier = program.modifiers().get(index);
-                String owner = target.owners().get(modifier.id());
+                String owner = owners.get(modifier.id());
                 if (owner != null && modifier.provenance().tier() == Tier.OPAQUE_FALLBACK) {
                     steps.computeIfAbsent(modifier.id(), id -> new Step(owner));
                     stop = index + 1;
@@ -92,7 +91,7 @@ final class BlackboxLootProbe {
         var dimension = target.key().dimension().location();
         var inDimension = compiled.entrySet().stream().filter(entry -> entry.getKey().matches(Axis.DIMENSION, dimension))
                 .toList();
-        replays = target.key().biomes().stream().map(biome -> {
+        replays = target.replayBiomes().stream().map(biome -> {
             var key = biome.unwrapKey().orElseThrow().location();
             var inBiome = inDimension.stream().filter(entry -> entry.getKey().matches(Axis.BIOME, key))
                     .map(Map.Entry::getValue).toList();
@@ -114,14 +113,6 @@ final class BlackboxLootProbe {
             }
         }
         return finished();
-    }
-
-    boolean previewReady() {
-        if (previewSent || draws < PREVIEW_DRAWS || steps.values().stream().allMatch(step -> step.items.isEmpty())) {
-            return false;
-        }
-        previewSent = true;
-        return true;
     }
 
     private boolean finished() {
@@ -198,13 +189,13 @@ final class BlackboxLootProbe {
         delta.added().forEach(id -> step.items.computeIfAbsent(id, ignored -> new BitSet()).set(draws));
         if (delta.removed() && !step.removals) {
             step.removals = true;
-            Constants.LOG.info("{}Blackbox loot probe observed removal: table={} modifier={}",
+            Constants.LOG.debug("{}Blackbox loot probe observed removal: table={} modifier={}",
                     Constants.LOG_TAG, request.tableId(), modifier);
         }
         if (delta.added().isEmpty() && !step.removals && step.items.isEmpty()
                 && step.calls >= Math.max(INITIAL_EMPTY_DRAWS, target.site().biomes().size())) {
             step.empty = true;
-            Constants.LOG.info("{}Blackbox loot probe stopped after empty draws: table={} modifier={} draws={}",
+            Constants.LOG.debug("{}Blackbox loot probe stopped after empty draws: table={} modifier={} draws={}",
                     Constants.LOG_TAG, request.tableId(), modifier, step.calls);
         }
         previous.clear();
@@ -230,8 +221,13 @@ final class BlackboxLootProbe {
                 groupDraws.computeIfAbsent(step.owner, ignored -> new BitSet()).or(hits);
             });
         });
-        return new BlackboxLootEvidence(sampled(itemDraws), sampled(groupDraws), steps.keySet().stream()
-                .filter(id -> !fused.contains(id)).collect(Collectors.toUnmodifiableSet()));
+        var covered = new HashSet<>(target.key().modifiers());
+        covered.removeAll(fused);
+        return new BlackboxLootEvidence(sampled(itemDraws), sampled(groupDraws), covered);
+    }
+
+    boolean converged() {
+        return finished() && !unavailable && draws > 0 && target.key().modifiers().stream().noneMatch(fused::contains);
     }
 
     private <K> Map<K, Probability.Sampled> sampled(Map<K, BitSet> entries) {
