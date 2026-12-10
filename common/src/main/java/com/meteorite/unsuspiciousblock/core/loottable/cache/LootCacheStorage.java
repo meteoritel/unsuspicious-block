@@ -25,9 +25,10 @@ import java.util.function.Function;
 
 /** 由服务端线程读写的存档派生缓存，按固定桶独立加载和原子提交。 */
 public final class LootCacheStorage {
-    private static final int FLUSH_INTERVAL_TICKS = 200;
-    private static final int BUCKETS_PER_FLUSH = 2;
+    private static final int FLUSH_INTERVAL_TICKS = 100;
+    private static final int BUCKETS_PER_FLUSH = 4;
     private static final int STOP_ATTEMPTS = 2;
+    private static final List<String> LEGACY_ARTIFACTS = List.of("l1", "l2", "manifest.dat");
     private static final Map<MinecraftServer, LootCacheStorage> WORLDS = new IdentityHashMap<>();
 
     private final Path root;
@@ -42,6 +43,26 @@ public final class LootCacheStorage {
     private LootCacheStorage(MinecraftServer server) {
         root = server.getWorldPath(LevelResource.ROOT)
                 .resolve("data").resolve(Constants.MOD_ID).resolve("loot_cache");
+        cleanLegacyArtifacts();
+    }
+
+    private void cleanLegacyArtifacts() {
+        if (Files.notExists(root)) {
+            return;
+        }
+        for (String name : LEGACY_ARTIFACTS) {
+            Path legacy = root.resolve(name);
+            if (Files.notExists(legacy)) {
+                continue;
+            }
+            try (var paths = Files.walk(legacy)) {
+                for (var path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.deleteIfExists(path);
+                }
+            } catch (IOException | UncheckedIOException exception) {
+                Constants.LOG.warn("{}Could not remove legacy loot cache artifact {}", Constants.LOG_TAG, legacy, exception);
+            }
+        }
     }
 
     /** 注册存档缓存，桶内容按需读取。 */

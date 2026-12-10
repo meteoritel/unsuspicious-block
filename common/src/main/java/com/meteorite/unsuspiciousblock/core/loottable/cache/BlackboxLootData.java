@@ -20,6 +20,7 @@ import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -52,26 +53,35 @@ public final class BlackboxLootData {
         return LootCacheStorage.get(server).blackbox();
     }
 
-    /** 恢复已收敛的证据，空产出也返回一条有效记录。 */
+    /** 恢复已收敛的证据，空产出也返回一条有效记录；按需解码并局部隔离损坏载荷。 */
     public @Nullable BlackboxLootEvidence lookup(BlackboxProbeFingerprint fingerprint) {
-        var entry = area.slots().get(bucket(fingerprint)).read().entries().get(fingerprint);
+        var slot = area.slots().get(bucket(fingerprint));
+        var current = slot.read();
+        var entry = current.entries().get(fingerprint);
         if (entry == null) {
             return null;
         }
+        var decoded = entry.evidence();
+        if (decoded == null) {
+            var updated = new LinkedHashMap<>(current.entries());
+            updated.remove(fingerprint);
+            slot.replace(updated.isEmpty() ? EMPTY : new Bucket(Map.copyOf(updated)));
+            return null;
+        }
         entry.accessedAt = System.currentTimeMillis();
-        return entry.evidence;
+        return decoded;
     }
 
     /** 登记经过调用方收敛校验的证据，普通写入由存档节拍提交。 */
     public void put(BlackboxProbeFingerprint fingerprint, BlackboxLootEvidence evidence) {
         var slot = area.slots().get(bucket(fingerprint));
         var current = slot.read();
-        var existing = current.entries().get(fingerprint);
-        if (existing != null && existing.evidence.equals(evidence)) {
-            return;
-        }
         var body = encode(evidence);
         if (body == null) {
+            return;
+        }
+        var existing = current.entries().get(fingerprint);
+        if (existing != null && existing.matchesBody(body)) {
             return;
         }
         var updated = new LinkedHashMap<>(current.entries());
@@ -92,7 +102,10 @@ public final class BlackboxLootData {
         for (var slot : area.slots()) {
             var current = slot.read();
             var updated = new LinkedHashMap<>(current.entries());
-            if (updated.values().removeIf(entry -> entry.evidence.modifiers().contains(modifier))) {
+            if (updated.values().removeIf(entry -> {
+                var decoded = entry.evidence();
+                return decoded == null || decoded.modifiers().contains(modifier);
+            })) {
                 slot.replace(updated.isEmpty() ? EMPTY : new Bucket(Map.copyOf(updated)));
             }
             slot.flushPending();
@@ -126,13 +139,7 @@ public final class BlackboxLootData {
                 throw new IOException("Blackbox bucket contains a misplaced or duplicate key or exceeds its byte budget");
             }
             var data = body.getAsByteArray();
-            try {
-                var evidence = decode(data);
-                entries.put(fingerprint, new Entry(fingerprint, evidence, data, record.getLong(ACCESSED_AT)));
-            } catch (DecoderException | IllegalArgumentException | IndexOutOfBoundsException invalid) {
-                Constants.LOG.warn("{}Ignoring invalid blackbox evidence: table={} key={}", Constants.LOG_TAG,
-                        table, fingerprint.digest(), invalid);
-            }
+            entries.put(fingerprint, new Entry(fingerprint, null, data, record.getLong(ACCESSED_AT)));
         }
         return entries.isEmpty() ? EMPTY : new Bucket(Map.copyOf(entries));
     }
@@ -258,15 +265,33 @@ public final class BlackboxLootData {
 
     private static final class Entry {
         private final BlackboxProbeFingerprint fingerprint;
-        private final BlackboxLootEvidence evidence;
+        private @Nullable BlackboxLootEvidence evidence;
         private final byte[] body;
         private long accessedAt;
 
-        private Entry(BlackboxProbeFingerprint fingerprint, BlackboxLootEvidence evidence, byte[] body, long accessedAt) {
+        private Entry(BlackboxProbeFingerprint fingerprint, @Nullable BlackboxLootEvidence evidence, byte[] body, long accessedAt) {
             this.fingerprint = fingerprint;
             this.evidence = evidence;
             this.body = body;
             this.accessedAt = accessedAt;
+        }
+
+        private @Nullable BlackboxLootEvidence evidence() {
+            if (evidence != null) {
+                return evidence;
+            }
+            try {
+                evidence = decode(body);
+                return evidence;
+            } catch (DecoderException | IllegalArgumentException | IndexOutOfBoundsException invalid) {
+                Constants.LOG.warn("{}Ignoring invalid blackbox evidence: table={} key={}", Constants.LOG_TAG,
+                        fingerprint.table(), fingerprint.digest(), invalid);
+                return null;
+            }
+        }
+
+        private boolean matchesBody(byte[] candidate) {
+            return Arrays.equals(body, candidate);
         }
 
         private long bytes() {

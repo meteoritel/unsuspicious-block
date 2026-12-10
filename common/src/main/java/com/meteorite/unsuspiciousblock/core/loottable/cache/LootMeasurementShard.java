@@ -1,18 +1,23 @@
 package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.ShardFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootMeasurementCodec;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
+import io.netty.handler.codec.DecoderException;
 import net.minecraft.nbt.ByteArrayTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 final class LootMeasurementShard {
     private static final int BUCKETS = 16;
@@ -20,10 +25,14 @@ final class LootMeasurementShard {
     private static final int SHARD_BYTES = 1024 * 1024;
     private static final int ENTRY_OVERHEAD = 160;
     private static final String ENTRIES = "entries";
-    private static final Comparator<Entry> COLDEST = Comparator.comparing((Entry entry) -> entry.baseline)
+    /** 基线条目享有有限的保鲜加权窗口，避免过期旧版基线永久挤压活跃自定义场景。 */
+    private static final long BASELINE_RETENTION_BONUS_MS = TimeUnit.DAYS.toMillis(7);
+    private static final Comparator<Entry> COLDEST = Comparator
+            .comparingLong(LootMeasurementShard::evictionScore)
             .thenComparingLong(entry -> entry.accessedAt);
+    private static final LootMeasurementShard EMPTY = new LootMeasurementShard(Map.of());
     static final ShardFormat<LootMeasurementShard> FORMAT = new ShardFormat<>("measurements", 1, BUCKETS, SHARD_BYTES,
-            new LootMeasurementShard(Map.of()), LootMeasurementShard::decode, LootMeasurementShard::encode);
+            EMPTY, LootMeasurementShard::decode, LootMeasurementShard::encode);
     private final Map<MeasurementFingerprint, Entry> entries;
 
     private LootMeasurementShard(Map<MeasurementFingerprint, Entry> entries) {
@@ -51,6 +60,24 @@ final class LootMeasurementShard {
         return updated.containsKey(fingerprint) ? new LootMeasurementShard(updated) : this;
     }
 
+    LootMeasurementShard remove(MeasurementFingerprint fingerprint) {
+        if (!entries.containsKey(fingerprint)) {
+            return this;
+        }
+        var updated = new HashMap<>(entries);
+        updated.remove(fingerprint);
+        return updated.isEmpty() ? EMPTY : new LootMeasurementShard(updated);
+    }
+
+    private static long evictionScore(Entry entry) {
+        if (!entry.baseline) {
+            return entry.accessedAt;
+        }
+        return entry.accessedAt > Long.MAX_VALUE - BASELINE_RETENTION_BONUS_MS
+                ? Long.MAX_VALUE
+                : entry.accessedAt + BASELINE_RETENTION_BONUS_MS;
+    }
+
     private static LootMeasurementShard decode(CompoundTag tag, int bucket) throws IOException {
         var records = LootCacheStorage.compoundList(tag, ENTRIES);
         if (records.isEmpty() || records.size() > MAX_ENTRIES) throw new IOException("Invalid measurement bucket entry count");
@@ -71,7 +98,7 @@ final class LootMeasurementShard {
                 throw new IOException("measurement bucket contains a misplaced or duplicate key or exceeds its byte budget");
             }
             var data = body.getAsByteArray();
-            entries.put(fingerprint, new Entry(fingerprint, LootMeasurementCodec.decode(data), data,
+            entries.put(fingerprint, new Entry(fingerprint, null, data,
                     record.getBoolean("baseline"), record.getLong("accessed_at")));
         }
         return new LootMeasurementShard(entries);
@@ -99,12 +126,12 @@ final class LootMeasurementShard {
 
     static final class Entry {
         private final MeasurementFingerprint fingerprint;
-        private final SimulationMeasurement measurement;
+        private @Nullable SimulationMeasurement measurement;
         private final byte[] body;
         private final boolean baseline;
         private long accessedAt;
 
-        private Entry(MeasurementFingerprint fingerprint, SimulationMeasurement measurement, byte[] body,
+        private Entry(MeasurementFingerprint fingerprint, @Nullable SimulationMeasurement measurement, byte[] body,
                       boolean baseline, long accessedAt) {
             this.fingerprint = fingerprint;
             this.measurement = measurement;
@@ -113,8 +140,22 @@ final class LootMeasurementShard {
             this.accessedAt = accessedAt;
         }
 
-        SimulationMeasurement measurement() {
-            return measurement;
+        @Nullable SimulationMeasurement measurement() {
+            if (measurement != null) {
+                return measurement;
+            }
+            try {
+                measurement = LootMeasurementCodec.decode(body);
+                return measurement;
+            } catch (DecoderException | IllegalArgumentException | IndexOutOfBoundsException invalid) {
+                Constants.LOG.warn("{}Ignoring invalid cached measurement: table={} key={}",
+                        Constants.LOG_TAG, fingerprint.table(), fingerprint.digest(), invalid);
+                return null;
+            }
+        }
+
+        boolean matchesBody(byte[] candidate) {
+            return Arrays.equals(body, candidate);
         }
 
         void touch(long now) {

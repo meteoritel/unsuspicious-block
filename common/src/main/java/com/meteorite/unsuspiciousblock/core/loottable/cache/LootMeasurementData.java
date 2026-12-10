@@ -21,14 +21,20 @@ public final class LootMeasurementData {
         return LootCacheStorage.get(level.getServer()).measurements();
     }
 
-    /** 仅在指纹匹配时读取证据，命中只更新内存热度。 */
+    /** 仅在指纹匹配时读取证据，命中只更新内存热度，按需解码并在发现坏条目时局部清理。 */
     public @Nullable SimulationMeasurement lookup(MeasurementFingerprint fingerprint) {
         var slot = area.slots().get(LootMeasurementShard.bucket(fingerprint));
-        var entry = slot.read().find(fingerprint);
+        var shard = slot.read();
+        var entry = shard.find(fingerprint);
         if (entry == null) return null;
+        var decoded = entry.measurement();
+        if (decoded == null) {
+            slot.replace(shard.remove(fingerprint));
+            return null;
+        }
         long now = System.currentTimeMillis();
         entry.touch(now);
-        return entry.measurement();
+        return decoded;
     }
 
     /** 返回显式清空派生缓存的代次令牌。 */
@@ -43,10 +49,10 @@ public final class LootMeasurementData {
         }
         var slot = area.slots().get(LootMeasurementShard.bucket(fingerprint));
         var shard = slot.read();
-        var existing = shard.find(fingerprint);
-        if (existing != null && existing.measurement().equals(measurement)) return;
         byte[] body = LootMeasurementCodec.encode(measurement);
         if (body == null) return;
+        var existing = shard.find(fingerprint);
+        if (existing != null && existing.matchesBody(body)) return;
         long now = System.currentTimeMillis();
         var merged = shard.add(fingerprint, measurement, body, baseline, now);
         if (merged != shard) {
