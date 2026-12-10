@@ -8,7 +8,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.resources.ResourceLocation;
 import java.nio.file.Path;
 import net.minecraft.world.item.ItemStack;
@@ -66,6 +68,12 @@ public interface IPlatformHelper {
     /** 取得本次重载实际启用的修改器，保留执行次序。 */
     default LootRuleCapture captureLootRules(MinecraftServer server) {
         return new LootRuleCapture(List.of());
+    }
+
+    /** 执行单步隔离试抽。空 Optional 表示当前平台、资源代或位置无法执行该调用。 */
+    @SuppressWarnings("unused") // 由拥有不透明修改器的 Loader 实现。
+    default Optional<List<ItemStack>> probeBlackboxLoot(BlackboxLootTrial trial) {
+        return Optional.empty();
     }
 
     /** 返回已注册的条件领域语义。缺省值交由 Codec 声明及公共条件处理。 */

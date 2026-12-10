@@ -253,7 +253,7 @@ public final class LootCacheStorage {
         return root.resolve(id.area()).resolve(id.bucket() + "-" + revision.id() + ".dat");
     }
 
-    private static void writeAtomic(Path target, CompoundTag tag) throws IOException {
+    static void writeAtomic(Path target, CompoundTag tag) throws IOException {
         Files.createDirectories(target.getParent());
         var temporary = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".tmp");
         try {

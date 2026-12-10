@@ -131,12 +131,13 @@ public final class LootMeasurementCodec {
                 out.writeByte(INTERVAL);
                 writeInterval(out, interval);
             }
-            case Probability.Baseline(var lower, var upper, var reason, var reference, var excluded, var range) -> {
+            case Probability.Baseline(var lower, var upper, var reason, var reference, var excluded, var range, var estimated) -> {
                 out.writeByte(BASELINE).writeDouble(lower).writeDouble(upper);
                 out.writeEnum(reason);
                 out.writeNullable(reference, FriendlyByteBuf::writeEnum);
                 writeList(out, excluded, FriendlyByteBuf::writeResourceLocation);
                 out.writeNullable(range, LootMeasurementCodec::writeInterval);
+                out.writeBoolean(estimated);
             }
             case Probability.Estimated(var lower, var upper) -> out.writeByte(ESTIMATED).writeDouble(lower).writeDouble(upper);
             case Probability.Sampled(var hits, var draws) -> {
@@ -159,7 +160,8 @@ public final class LootMeasurementCodec {
             case INTERVAL -> readInterval(in);
             case BASELINE -> new Probability.Baseline(in.readDouble(), in.readDouble(), in.readEnum(UnknownReason.class),
                     in.readNullable(buf -> buf.readEnum(UnknownReason.class)),
-                    readList(in, FriendlyByteBuf::readResourceLocation), in.readNullable(LootMeasurementCodec::readInterval));
+                    readList(in, FriendlyByteBuf::readResourceLocation), in.readNullable(LootMeasurementCodec::readInterval),
+                    in.readBoolean());
             case ESTIMATED -> new Probability.Estimated(in.readDouble(), in.readDouble());
             case SAMPLED -> new Probability.Sampled(in.readVarInt(), in.readVarInt());
             case UNKNOWN -> new Probability.Unknown(in.readEnum(UnknownReason.class));

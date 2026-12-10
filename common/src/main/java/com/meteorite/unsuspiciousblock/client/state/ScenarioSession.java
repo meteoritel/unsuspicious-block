@@ -1157,7 +1157,7 @@ public final class ScenarioSession {
         ReceivedResult previous = state.RESULTS.get(key);
         if (previous != null && (previous.requestId() > payload.requestId()
                 || previous.requestId() == payload.requestId()
-                && (previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE || !complete))) return;
+                && previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE)) return;
         var currentTable = visibleTable;
         var oldMeasurement = currentTable == null ? null : activeMeasurement(currentTable);
         state.RESULTS.put(key, new ReceivedResult(payload.requestId(), payload.delta()));
@@ -1504,7 +1504,14 @@ public final class ScenarioSession {
     private void apply(SyncSimulationAssistPayload payload) {
         var p = payload.selection();
         var original = Objects.requireNonNull(state.assistDraft);
-        applyDraft(original.withInput(mergeAssist(p, original.input(), payload.witness())));
+        var draft = original.withInput(mergeAssist(p, original.input(), payload.witness()));
+        var committed = commit(draft);
+        if (committed.applied()) {
+            var key = keyOf(draft.table(), inputKey(draft.table(), Objects.requireNonNull(selection(draft.table()))));
+            state.RESULTS.remove(key);
+            state.PENDING.remove(key);
+            request(draft.table(), true);
+        }
     }
 
     private SimulationInput mergeAssist(ScenarioSelection response, SimulationInput original, @Nullable Witness witness) {

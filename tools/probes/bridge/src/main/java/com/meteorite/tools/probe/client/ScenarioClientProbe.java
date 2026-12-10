@@ -218,11 +218,14 @@ public final class ScenarioClientProbe {
         var causes = new LinkedHashMap<String, Integer>();
         measurement.causes().values().forEach(values -> values.forEach(value ->
                 causes.merge(JournalSnapshot.json(cause(value)), 1, Integer::sum)));
+        var groups = new LinkedHashMap<String, Object>();
+        measurement.sourceGroups().forEach((source, probability) -> groups.put(source, bounds(probability, true)));
         return JournalSnapshot.json(Map.ofEntries(Map.entry("id", address.tableId().toString()),
                 Map.entry("mode", address.mode().toString()), Map.entry("path", path(address)),
                 Map.entry("generation", ref.generation()), Map.entry("input", snapshot.inputKey()),
                 Map.entry("status", measurement.evaluationStatus().toString()), Map.entry("items", items),
                 Map.entry("children", children), Map.entry("variants", variants), Map.entry("causes", causes),
+                Map.entry("groups", groups), Map.entry("environment", snapshot.choice().environment().name()),
                 Map.entry("luck", snapshot.choice().params().luck())));
     }
 
@@ -230,8 +233,23 @@ public final class ScenarioClientProbe {
         var kind = probability.getClass().getSimpleName();
         double lower = probability.lowerBound();
         double upper = probability.upperBound();
-        return range ? Map.of("kind", kind, "range", new double[]{lower, upper})
-                : Map.of("kind", kind, "lower", lower, "upper", upper);
+        var result = new LinkedHashMap<String, Object>();
+        result.put("kind", kind);
+        if (range) {
+            result.put("range", new double[]{lower, upper});
+        } else {
+            result.put("lower", lower);
+            result.put("upper", upper);
+        }
+        if (probability instanceof Probability.Sampled sampled) {
+            result.put("hits", sampled.hits());
+            result.put("draws", sampled.draws());
+        } else if (probability instanceof Probability.Baseline baseline) {
+            result.put("range", new double[]{baseline.lower(), baseline.upper()});
+            result.put("estimated", baseline.estimated());
+            result.put("excludedRules", baseline.excludedRules().stream().map(ResourceLocation::toString).sorted().toList());
+        }
+        return result;
     }
 
     private record Variant(String item, String name, String signature, @Nullable String components,

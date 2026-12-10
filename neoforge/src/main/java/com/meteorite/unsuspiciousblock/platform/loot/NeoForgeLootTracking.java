@@ -13,6 +13,7 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.LootStackLedger.Sou
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootTrackingContext;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootTrackingContextHolder;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativeInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootScope;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.ActiveLootModifierAccess;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -43,6 +44,7 @@ public final class NeoForgeLootTracking {
     /** 在 raw 之前建立完整抽取帧，避免将它自身的 raw 误判为 GLM 子表调用。 */
     public static ObjectArrayList<ItemStack> drawFull(@Nullable ResourceLocation table, LootContextParamSet parameters,
                                                       LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
+        if (BlackboxLootScope.active()) return original.call(context);
         boolean newDiscoveryScope = DISCOVER_TABLES.get() == null && supportedHost(parameters, context);
         if (!newDiscoveryScope) {
             return trackFull(table, context, original);
@@ -121,6 +123,10 @@ public final class NeoForgeLootTracking {
         }
         try (var ignored = LootTrackingContextHolder.open(parent.session, child)) {
             ObjectArrayList<ItemStack> result = runFull(nested, context, original);
+            var modifier = caller.step == null ? null : caller.step.modifierId();
+            if (modifier != null) {
+                result.forEach(stack -> parent.ledger.attributeNativeModifier(stack, modifier));
+            }
             recordCall(parent, caller, table, context, true);
             return result;
         }
@@ -140,7 +146,7 @@ public final class NeoForgeLootTracking {
                 roll.ledger.rootOutput(roll.last);
                 if (DISCOVER_TABLES.get() != null
                         && ArchaeologyJournalServerCatalog.observesLoot(context.getLevel().getServer(), roll.table())) {
-                    roll.ledger.observeRoot(context);
+                    roll.ledger.observeRoot(context, context.getQueriedLootTableId());
                 }
             }
             succeeded = true;
@@ -241,8 +247,10 @@ public final class NeoForgeLootTracking {
         Dispatch caller = roll.dispatch;
         String owner = blackBoxSource(roll, caller.step, context, table);
         var injection = owner == null ? nativeInjection(roll, caller.step, context, table, false) : null;
-        Consumer<ItemStack> classifiedOutput = injection == null ? output : stack -> {
-            roll.ledger.classifyNativeInjection(stack, injection);
+        var modifier = caller.step == null ? null : caller.step.modifierId();
+        Consumer<ItemStack> classifiedOutput = modifier == null ? output : stack -> {
+            if (injection != null) roll.ledger.classifyNativeInjection(stack, injection);
+            roll.ledger.attributeNativeModifier(stack, modifier);
             output.accept(stack);
         };
         roll.dispatch = null;
@@ -285,7 +293,7 @@ public final class NeoForgeLootTracking {
         if (roll.blackBoxSource != null || step == null || step.modifierId() == null) {
             return roll.blackBoxSource;
         }
-        return ArchaeologyJournalServerCatalog.blackBoxOwner(context.getLevel().getServer(), roll.table(),
+        return ArchaeologyJournalServerCatalog.blackBoxOwner(context.getLevel().getServer(), context.getQueriedLootTableId(),
                 step.modifierId(), child);
     }
 

@@ -49,7 +49,7 @@ public final class SimulationAssistHandler {
             var catalog = bound.constraints();
             var raw = bound.planningTable();
             var branches = bound.branches();
-            if (catalog != null && raw != null && branches != null) {
+            if (catalog != null && branches != null) {
                 try {
                     var params = new ScenarioParams(selected.luck(), selected.toolId(),
                             selected.toolEnchantments());
@@ -101,6 +101,7 @@ public final class SimulationAssistHandler {
                         } else {
                             var probe = PlayerStateProbe.probe(player, catalog, previous.get(), bound.context().host());
                             result = probe.input();
+                            ArchaeologyJournalServerCatalog.bindSyncedPosition(player, selected.ref(), result);
                             notes.addAll(probe.notes());
                         }
                         if (result != null) {

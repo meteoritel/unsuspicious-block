@@ -8,6 +8,9 @@
     "loot.LootModifierManagerAccess",
     "loot.ActiveLootModifierAccess",
     "loot.LootModifierConditionsAccess",
+    "loot.BlackboxLootPlayerSpawnMixin",
+    "loot.LootProbeAttachmentAccess",
+    "loot.LootContextTrialQueryMixin",
     "loot.CommonHooksLootModifierTrackingMixin",
     "loot.LootTableModifierTrackingMixin"
   ],

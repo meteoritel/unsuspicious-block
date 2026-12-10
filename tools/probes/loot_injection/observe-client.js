@@ -45,3 +45,20 @@ Probe.lootGridSlot = function (name) {
     return this.type('com.meteorite.tools.probe.client.JournalUiProbe').gridSlot(this.client(),
         node.x + node.width / 2, node.y + node.height / 2);
 };
+
+Probe.lootVisibleGrid = function () {
+    var cells = this.lootUiFindGridCells();
+    for (var i = 0; cells !== null && i < cells.cells.length; i++) {
+        var point = cells.cells[i], view = this.lootUiReadGridPanelState(point.x, point.y);
+        if (view !== null) return view;
+    }
+    return null;
+};
+
+Probe.lootCellTooltip = function (key) {
+    var grid = this.lootVisibleGrid();
+    var slot = grid === null ? null : grid.slots.find(function (cell) { return cell.key === key; });
+    if (!slot) return null;
+    var point = this.lootUiFindGridCells().cells[slot.index];
+    return this.lootUiMeasureTooltipAt(point.x, point.y);
+};

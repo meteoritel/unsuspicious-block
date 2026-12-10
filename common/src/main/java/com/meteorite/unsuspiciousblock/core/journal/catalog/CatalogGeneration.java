@@ -3,12 +3,15 @@ package com.meteorite.unsuspiciousblock.core.journal.catalog;
 import java.util.UUID;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
@@ -35,10 +38,15 @@ import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectio
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativePathReadability;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Position;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.SiteKey;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.MeasurementInputs;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
@@ -46,11 +54,17 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogStreamCod
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.SizeLimitException;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
@@ -67,6 +81,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -78,7 +93,7 @@ import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTr
  */
 public final class CatalogGeneration {
     private static final int MAX_MEASUREMENTS_PER_TABLE = 8;
-    private static final int MAX_OBSERVED_TABLES = 128;
+    private static final int MAX_PROBED_SCENARIOS = 128;
     private static final int DETAIL_CACHE_BYTES = 64 * 1024 * 1024;
 
     private final LootTableAnalysisSession session;
@@ -89,8 +104,9 @@ public final class CatalogGeneration {
     private final CatalogQueryIndex staticTables;
     private final NormalizedRulePool rulePool;
     private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
-    private final LinkedHashMap<LootInvocationAddress, LootObservationSamples> observations =
-            new LinkedHashMap<>(16, 0.75F, true);
+    private final LinkedHashMap<ProbeScenario, BlackboxLootEvidence> blackboxEvidence = new LinkedHashMap<>(16, 0.75F, true);
+    private final Map<UUID, SyncedPosition> syncedPositions = new HashMap<>();
+    private final Map<ResourceLocation, Optional<String>> observationStructures = new HashMap<>();
     private final Map<UUID, ObservationWatch> observationWatches = new HashMap<>();
     private final CatalogInvocationIndex invocations;
     private final @Nullable InvocationResources invocationResources;
@@ -177,11 +193,58 @@ public final class CatalogGeneration {
 
     private SimulationMeasurement withObservations(BoundInvocation bound, SimulationInput input,
                                                    SimulationMeasurement reading) {
-        if (!input.equals(bound.constraints().baselineInput())) {
-            return reading;
-        }
-        var samples = observations.get(bound.ref().address());
-        return samples == null ? reading : samples.apply(reading, bound.planningTable());
+        var address = bound.ref().address();
+        if (!address.equals(observationAddress(address.tableId()))) return reading;
+        String structure = observationStructure(address.tableId());
+        if (structure == null) return reading;
+        var key = observationKey(bound, input);
+        if (key == null) return reading;
+        var samples = observationStore().read(key, structure);
+        return samples == null ? reading : samples.apply(reading, bound.planningTable(), input.disabledMods());
+    }
+
+    private @Nullable LootInvocationAddress observationAddress(ResourceLocation table) {
+        var entries = entries(table, ignored -> true);
+        if (entries == null || entries.defaultRef() == null) return null;
+        var address = entries.defaultRef().address();
+        return address.path().isEmpty() && address.mode().runsModifiers() ? address : null;
+    }
+
+    @Nullable String observationStructure(ResourceLocation table) {
+        return observationStructures.computeIfAbsent(table, id -> {
+            var address = observationAddress(id);
+            if (address == null) return Optional.empty();
+            return Optional.ofNullable(MeasurementInputs.observationStructure(simulationLevel(), ruleInputs(), address))
+                    .map(LootCacheDigest::toString);
+        }).orElse(null);
+    }
+
+    @SuppressWarnings("resource") // 存档属于服务端生命周期。
+    LootRuntimeObservationStore observationStore() {
+        return LootRuntimeObservationStore.get(simulationLevel().getServer());
+    }
+
+    @Nullable LootRuntimeObservationStore.Key observationKey(BoundInvocation bound, boolean hasEntity, ItemStack tool,
+                                                             float luck) {
+        DynamicOps<Tag> ops = RegistryOps.create(NbtOps.INSTANCE, registries);
+        var normalized = tool.isEmpty() ? ItemStack.EMPTY : tool.copyWithCount(1);
+        var encoded = ItemStack.OPTIONAL_CODEC.encodeStart(ops, normalized).result().orElse(null);
+        if (encoded == null) return null;
+        var bucket = LootCacheDigest.of(writer -> {
+            writer.text(bound.ref().address().entryId().toString());
+            writer.text(bound.context().host().actor().name());
+            writer.integer(hasEntity ? 1 : 0);
+            writer.integer(Float.floatToIntBits(LuckGrid.quantize(luck)));
+            writer.tag(encoded);
+        });
+        return new LootRuntimeObservationStore.Key(bound.ref().address().tableId(), bucket.toString());
+    }
+
+    @Nullable LootRuntimeObservationStore.Key observationKey(BoundInvocation bound, SimulationInput input) {
+        var plan = bound.plan(input);
+        var params = input.params();
+        return observationKey(bound, plan.host().fact(LootContextParams.THIS_ENTITY) == LootHost.Fact.PRESENT,
+                params.createToolStack(registries), params.luck());
     }
 
     synchronized boolean matchesDetail(ResourceLocation id, String hash) {
@@ -439,29 +502,79 @@ public final class CatalogGeneration {
         return byInput == null ? null : byInput.get(input);
     }
 
-    LootObservationSamples observation(LootInvocationAddress address) {
-        var samples = observations.computeIfAbsent(address, ignored -> new LootObservationSamples());
-        if (observations.size() > MAX_OBSERVED_TABLES) {
-            observations.pollFirstEntry();
+    @Nullable BlackboxLootEvidence blackboxEvidence(SimulationRequest request) {
+        return request.probe() == null ? null : blackboxEvidence.get(ProbeScenario.from(request));
+    }
+
+    void recordBlackboxEvidence(SimulationRequest request, BlackboxLootEvidence evidence) {
+        blackboxEvidence.put(ProbeScenario.from(request), evidence);
+        if (blackboxEvidence.size() > MAX_PROBED_SCENARIOS) blackboxEvidence.pollFirstEntry();
+    }
+
+    private Set<ProbeScenario> invalidateBlackboxEvidence(ResourceLocation modifier) {
+        var affected = new HashSet<ProbeScenario>();
+        blackboxEvidence.entrySet().removeIf(entry -> {
+            if (!entry.getValue().modifiers().contains(modifier)) return false;
+            affected.add(entry.getKey());
+            return true;
+        });
+        return affected;
+    }
+
+    Map<UUID, ObservationWatch> invalidatedWatchers(ResourceLocation modifier) {
+        var affected = invalidateBlackboxEvidence(modifier);
+        var watchers = new LinkedHashMap<UUID, ObservationWatch>();
+        observationWatches.forEach((player, watch) -> {
+            if (watch.site() != null && affected.contains(new ProbeScenario(watch.ref().address(), watch.input(), watch.site()))) {
+                watchers.put(player, watch);
+            }
+        });
+        return watchers;
+    }
+
+    void syncPosition(UUID player, LootInvocationRef ref, SimulationInput input, Position position) {
+        syncedPositions.put(player, new SyncedPosition(ref, input, position));
+    }
+
+    @Nullable Position syncedPosition(UUID player, LootInvocationRef ref, SimulationInput input) {
+        var bound = syncedPositions.get(player);
+        return bound != null && bound.ref().equals(ref) && bound.input().equals(input) ? bound.position() : null;
+    }
+
+    private record SyncedPosition(LootInvocationRef ref, SimulationInput input, Position position) {}
+
+    private record ProbeScenario(LootInvocationAddress address, SimulationInput input, SiteKey site) {
+        private static ProbeScenario from(SimulationRequest request) {
+            return new ProbeScenario(request.ref().address(), request.input(), Objects.requireNonNull(request.probe()).key());
         }
-        return samples;
     }
 
-    void watch(UUID player, BoundInvocation bound, SimulationInput input) {
-        observationWatches.put(player, new ObservationWatch(bound.ref(), input));
+    void watch(UUID player, BoundInvocation bound, SimulationInput input, @Nullable SiteKey site) {
+        observationWatches.put(player, new ObservationWatch(bound.ref(), input, site));
     }
 
-    List<UUID> watchers(BoundInvocation bound, SimulationInput input) {
-        var watch = new ObservationWatch(bound.ref(), input);
-        return observationWatches.entrySet().stream().filter(entry -> entry.getValue().equals(watch))
-                .map(Map.Entry::getKey).toList();
+    Map<UUID, SimulationInput> watchers(BoundInvocation bound) {
+        var watchers = new LinkedHashMap<UUID, SimulationInput>();
+        observationWatches.forEach((player, watch) -> {
+            if (watch.ref().equals(bound.ref())) watchers.put(player, watch.input());
+        });
+        return watchers;
+    }
+
+    SimulationMeasurement watchedMeasurement(UUID player, BoundInvocation bound, SimulationInput input,
+                                             SimulationMeasurement reading) {
+        var watch = observationWatches.get(player);
+        if (watch == null || watch.site() == null) return reading;
+        var evidence = blackboxEvidence.get(new ProbeScenario(bound.ref().address(), input, watch.site()));
+        return evidence == null ? reading : evidence.apply(reading, bound.planningTable());
     }
 
     void forgetWatcher(UUID player) {
         observationWatches.remove(player);
+        syncedPositions.remove(player);
     }
 
-    private record ObservationWatch(LootInvocationRef ref, SimulationInput input) {}
+    record ObservationWatch(LootInvocationRef ref, SimulationInput input, @Nullable SiteKey site) {}
 
     @Nullable SimulationMeasurement restoreMeasurement(MeasurementFingerprint fingerprint, BoundInvocation bound,
                                                       SimulationInput input, boolean baseline) {

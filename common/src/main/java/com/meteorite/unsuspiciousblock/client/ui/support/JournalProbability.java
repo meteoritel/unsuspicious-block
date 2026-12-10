@@ -15,7 +15,6 @@ import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.resources.ResourceLocation;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -27,7 +26,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
 public final class JournalProbability {
@@ -190,12 +188,6 @@ public final class JournalProbability {
                     out.add(new Detail(intervalDescription(baseline.referenceReason()),
                             TooltipBuilder.CONDITION_PROBABILISTIC));
                 }
-                out.add(new Detail(baselineSummary(baseline.reason()), TooltipBuilder.HINT));
-                if (advanced && !baseline.excludedRules().isEmpty()) {
-                    out.add(new Detail(text("probability_baseline_rules", baseline.excludedRules().stream()
-                            .map(ResourceLocation::toString)
-                            .collect(Collectors.joining(", "))), TooltipBuilder.HINT));
-                }
             }
             case Probability.Sampled sampled -> {
                 if (sampled.hits() == 0) {
@@ -285,18 +277,11 @@ public final class JournalProbability {
         };
     }
 
-    private static Component baselineSummary(UnknownReason reason) {
-        return switch (reason) {
-            case WORLD_FACT -> text("probability_baseline_world_fact");
-            case PLAYER_STATE -> text("probability_baseline_player_state");
-            default -> text("probability_baseline_hint");
-        };
-    }
-
-    private static String baselineNumeric(Probability.Baseline baseline) {
-        return baseline.lower() == baseline.upper()
+    private static Component baselineNumeric(Probability.Baseline baseline) {
+        String value = baseline.lower() == baseline.upper()
                 ? percent(baseline.lower(), RoundingMode.HALF_UP)
                 : range(baseline.lower(), baseline.upper());
+        return baseline.estimated() ? text("probability_approximate", value) : Component.literal(value);
     }
 
     private static Component intervalDescription(UnknownReason reason) {

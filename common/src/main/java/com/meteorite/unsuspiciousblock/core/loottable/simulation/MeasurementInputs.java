@@ -77,6 +77,7 @@ public final class MeasurementInputs {
     private final Set<ResourceLocation> fullQueries = new HashSet<>();
     private final Set<ResourceLocation> predicates = new HashSet<>();
     private final LootPredicateReferences predicateReferences;
+    private final boolean structureOnly;
     private Set<String> disabledMods;
     private final Set<ResourceLocation> functions = new HashSet<>();
     private final Set<ResourceLocation> scannedTags = new HashSet<>();
@@ -85,13 +86,40 @@ public final class MeasurementInputs {
     private boolean readsWorld;
 
     private MeasurementInputs(ServerLevel level, SimulationRequest request) {
+        this(level, request.rules(), false);
+    }
+
+    private MeasurementInputs(ServerLevel level, LootProbabilitySimulationWorker.RuleInputs inputs, boolean structureOnly) {
         this.level = level;
-        this.tables = request.rules().tables();
+        this.tables = inputs.tables();
         this.predicateReferences = tables.predicateReferences();
-        this.rules = request.rules().modifiers();
-        this.identity = request.rules().identity();
+        this.rules = inputs.modifiers();
+        this.identity = inputs.identity();
+        this.structureOnly = structureOnly;
         this.runtimeOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
         this.lootOps = RegistryOps.create(JsonOps.INSTANCE, level.getServer().reloadableRegistries().get());
+    }
+
+    /** 捕获真实掉落规则结构，独立于模拟资格、执行预算与动态试探证据。 */
+    public static @Nullable LootCacheDigest observationStructure(ServerLevel level,
+                                                                 LootProbabilitySimulationWorker.RuleInputs inputs,
+                                                                 LootInvocationAddress address) {
+        var structure = new MeasurementInputs(level, inputs, true);
+        structure.disabledMods = Set.of();
+        try {
+            return LootCacheDigest.of(out -> {
+                address(out, address);
+                out.text(Services.PLATFORM.getPlatformName());
+                ids(out, FeatureFlags.REGISTRY.toNames(level.enabledFeatures()));
+                structure.table(out, address.rootTable());
+                structure.fullQueries.add(address.rootTable());
+                structure.modifiers(out, address.rootTable(), structure.rules.forTable(address.rootTable()));
+            });
+        } catch (UncapturedInput unavailable) {
+            Constants.LOG.debug("{}Runtime loot observation structure unavailable: table={} reason={}",
+                    Constants.LOG_TAG, address.tableId(), unavailable.getMessage());
+            return null;
+        }
     }
 
     /** 某个依赖缺少稳定语义时返回空，保留 L1 和即时求值通道。 */
@@ -247,7 +275,7 @@ public final class MeasurementInputs {
         if (!first) return;
         checkNamedInputs();
         bool(out, tables.tableIds().contains(table));
-        if (tables.hasPartialEncoding(table) || !tables.shape(table).known()) {
+        if (tables.hasPartialEncoding(table) || !structureOnly && !tables.shape(table).known()) {
             throw new UncapturedInput("table:" + table);
         }
         inspect(out, tables.effectiveJson(table));
@@ -270,7 +298,7 @@ public final class MeasurementInputs {
     }
 
     private void domain(Writer out, LootModifierRule rule, ResourceLocation table, LootModifierRule.Domain domain) {
-        if (!domain.cacheable()) {
+        if (!structureOnly && !domain.cacheable()) {
             throw new UncapturedInput("modifier:" + rule.id() + "@" + table);
         }
         var provenance = domain.provenance();
@@ -438,8 +466,8 @@ public final class MeasurementInputs {
 
     private void notes(Writer out, List<LootConditionInfo> notes) {
         list(out, notes, (writer, note) -> {
-            if (!note.identity().semantic()) throw new UncapturedInput();
-            writer.text(note.identity().key());
+            if (!structureOnly && !note.identity().semantic()) throw new UncapturedInput();
+            writer.text(note.identity().semantic() ? note.identity().key() : "");
             bool(writer, note.semantics() instanceof ConditionSemantics.Controlled);
             if (note.semantics() instanceof ConditionSemantics.Controlled(var mode)) {
                 writer.text(mode.name());
@@ -456,7 +484,8 @@ public final class MeasurementInputs {
     private void condition(Writer out, LootItemCondition condition) {
         var encoded = LootCodecCanonicalizer.json(encode(LootItemCondition.DIRECT_CODEC, lootOps, condition));
         json(out, encoded);
-        conditionInputs(out, condition, encoded.getAsJsonObject());
+        if (structureOnly) discover(out, encoded);
+        else conditionInputs(out, condition, encoded.getAsJsonObject());
     }
 
     private void conditionInputs(Writer out, LootItemCondition condition, JsonObject encoded) {
@@ -474,7 +503,7 @@ public final class MeasurementInputs {
     }
 
     private @Nullable LootConditionSemanticResult stableCondition(LootItemCondition condition) {
-        if (rules.conditionSampling(condition) != null) {
+        if (rules.conditionSampling(condition) != null || rules.allowsAutomaticConditionTrial(condition)) {
             throw new UncapturedInput("condition_trial:" + BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType()));
         }
         return rules.resolvedCondition(condition);
@@ -562,10 +591,10 @@ public final class MeasurementInputs {
             var type = resource(object, "type");
             if (type != null) {
                 var provider = BuiltInRegistries.LOOT_NUMBER_PROVIDER_TYPE.get(type);
-                if (provider != null && provider != NumberProviders.CONSTANT && provider != NumberProviders.UNIFORM
+                if (!structureOnly && provider != null && provider != NumberProviders.CONSTANT && provider != NumberProviders.UNIFORM
                         && provider != NumberProviders.BINOMIAL) throw new UncapturedInput();
             }
-            if (object.get("predicates") instanceof JsonObject subPredicates && subPredicates.keySet().stream()
+            if (!structureOnly && object.get("predicates") instanceof JsonObject subPredicates && subPredicates.keySet().stream()
                     .map(ResourceLocation::tryParse).anyMatch(key -> key != null && external(key)
                             && BuiltInRegistries.ITEM_SUB_PREDICATE_TYPE.containsKey(key))) throw new UncapturedInput();
             if (ResourceLocation.withDefaultNamespace("item").equals(type)) {
@@ -594,7 +623,11 @@ public final class MeasurementInputs {
     }
 
     private void function(Writer out, ResourceLocation function, JsonObject object) {
-        if (external(function)) throw new UncapturedInput();
+        if (external(function)) {
+            if (structureOnly) return;
+            throw new UncapturedInput();
+        }
+        if (structureOnly && !function.getPath().equals("reference")) return;
         switch (function.getPath()) {
             case "reference" -> {
                 var id = resource(object, "name");
@@ -630,6 +663,7 @@ public final class MeasurementInputs {
 
     private void condition(Writer out, ResourceLocation id, JsonObject object) {
         if (external(id)) {
+            if (structureOnly) return;
             var decoded = LootItemCondition.DIRECT_CODEC.parse(lootOps, object).result().orElseThrow(UncapturedInput::new);
             var semantic = stableCondition(decoded);
             if (semantic != null) {

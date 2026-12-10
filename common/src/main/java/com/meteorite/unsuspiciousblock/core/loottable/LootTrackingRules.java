@@ -115,12 +115,15 @@ public final class LootTrackingRules {
         }
         return new LootTrackingSettings(settings.followBuiltinRules(), settings.disabledBuiltinRules(),
                 List.copyOf(rules), List.copyOf(excludedTables), settings.signatureExcludedComponents(),
-                settings.maxLogEntriesPerTable(), settings.trackingTimeoutTicks());
+                settings.maxLogEntriesPerTable(), settings.trackingTimeoutTicks(), settings.blackboxProbingEnabled(),
+                settings.blackboxProbingBlacklist());
     }
 
     boolean affectsCatalogComparedTo(LootTrackingRules previous) {
         return !effective.equals(previous.effective) || !exclusions.equals(previous.exclusions)
-                || !settings.signatureExclusions().equals(previous.settings.signatureExclusions());
+                || !settings.signatureExclusions().equals(previous.settings.signatureExclusions())
+                || settings.blackboxProbingEnabled() != previous.settings.blackboxProbingEnabled()
+                || !settings.blackboxProbingBlacklist().equals(previous.settings.blackboxProbingBlacklist());
     }
 
     private static Rule toRule(String selector) {

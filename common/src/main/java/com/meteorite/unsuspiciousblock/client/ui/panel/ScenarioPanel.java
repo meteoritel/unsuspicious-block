@@ -154,7 +154,9 @@ public final class ScenarioPanel implements UiInputContainer {
         sceneControl = scene;
 
         boolean canCalculate = status.canCalculate();
-        boolean showModifierAction = ready && (!modifiers.isEmpty() || !options.controls().mods().isEmpty());
+        Set<ResourceLocation> excludedRules = ScenarioControlsView.collectBaselineExcludedRules(result);
+        boolean showModifierAction = ready && (!modifiers.isEmpty() || !options.controls().mods().isEmpty()
+                || !excludedRules.isEmpty());
         var projectionCoverage = presentation.projectionCoverage();
         List<Component> projectionHints = new ArrayList<>();
         if (presentation.possibleUnlisted()) {
@@ -173,15 +175,10 @@ public final class ScenarioPanel implements UiInputContainer {
         calculate.setFocusable(true);
         if (showModifierAction) {
             boolean hasBaseline = ScenarioControlsView.hasBaselineProbability(result);
-            Set<ResourceLocation> excludedRules = ScenarioControlsView.collectBaselineExcludedRules(result);
             boolean conditionalOnly = hasBaseline && allConditionalAssumptions(modifiers, excludedRules);
             Component scope;
             if (!choice.disabledMods().isEmpty()) {
                 scope = text("scope.excluded_count", choice.disabledMods().size());
-            } else if (conditionalOnly) {
-                scope = text("modifiers.conditional_baseline_button");
-            } else if (hasBaseline) {
-                scope = text("modifiers.baseline_button");
             } else {
                 scope = text("modifiers.affected_button");
             }
@@ -268,7 +265,7 @@ public final class ScenarioPanel implements UiInputContainer {
             ModSummary summary = summaries.get(modId);
             Component impact = excluded
                     ? text("scope.state_excluded").copy().withStyle(TooltipBuilder.HINT)
-                    : (summary != null ? summary.impactText() : text("modifiers.impact_short.add"))
+                    : (summary != null ? summary.baselineImpactText() : text("modifiers.impact_short.add"))
                             .copy().withStyle(TooltipBuilder.LABEL);
             spec.iconLine(UiAtlas.TT_MOD, entry.getValue().copy()
                     .withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.ACCENT)
@@ -279,7 +276,7 @@ public final class ScenarioPanel implements UiInputContainer {
             if (!shownMods.add(summary.modId())) continue;
             spec.iconLine(UiAtlas.TT_MOD, summary.displayName().copy().withStyle(TooltipBuilder.BODY)
                     .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                    .append(summary.impactText().copy().withStyle(TooltipBuilder.LABEL)), 0, false);
+                    .append(summary.baselineImpactText().copy().withStyle(TooltipBuilder.LABEL)), 0, false);
         }
 
         if (advanced) {

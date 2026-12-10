@@ -408,7 +408,7 @@ public final class LootCatalogProbe {
                 case Probability.Exact ignored -> Map.of("kind", "Exact");
                 case Probability.Interval interval -> Map.of("kind", "Interval", "reason", interval.reason().toString());
                 case Probability.Baseline baseline -> Map.of("kind", "Baseline", "lower", baseline.lower(), "upper", baseline.upper(),
-                        "reason", baseline.reason().toString(), "excludedRules",
+                        "reason", baseline.reason().toString(), "estimated", baseline.estimated(), "excludedRules",
                         baseline.excludedRules().stream().map(Object::toString).sorted().toList());
                 case Probability.Unknown unknown -> Map.of("kind", "Unknown", "reason", unknown.reason().toString());
                 default -> Map.of("kind", "NeedsCondition");

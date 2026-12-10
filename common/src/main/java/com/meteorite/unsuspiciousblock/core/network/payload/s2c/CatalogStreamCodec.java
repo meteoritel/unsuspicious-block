@@ -744,6 +744,7 @@ public final class CatalogStreamCodec {
                     buf.writeDouble(actualRange.upper());
                     buf.writeEnum(actualRange.reason());
                 }
+                buf.writeBoolean(baseline.estimated());
             }
             case Probability.NeedsCondition needsCondition -> {
                 buf.writeByte(PROB_NEEDS_CONDITION);
@@ -773,7 +774,8 @@ public final class CatalogStreamCodec {
                 for (int i = 0; i < count; i++) excludedRules.add(buf.readResourceLocation());
                 var actualRange = buf.readNullable(input ->
                         new Probability.Interval(input.readDouble(), input.readDouble(), input.readEnum(UnknownReason.class)));
-                yield new Probability.Baseline(lower, upper, reason, referenceReason, excludedRules, actualRange);
+                yield new Probability.Baseline(lower, upper, reason, referenceReason, excludedRules, actualRange,
+                        buf.readBoolean());
             }
             case PROB_EXCLUDED -> new Probability.Excluded();
             default -> throw new IllegalArgumentException("Unknown probability kind: " + kind);

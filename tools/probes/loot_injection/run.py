@@ -446,6 +446,37 @@ def parse(argv):
     return args
 
 
+def verify_blackbox_client(runtime, server, expected, *, fixture):
+    from loot_injection.observation import enable_observation_diagnostics
+
+    enable_observation_diagnostics(runtime)
+    if fixture:
+        from loot_injection.blackbox_fixture import run
+        from loot_injection.observation_fixture import install_blackbox
+
+        pack = install_blackbox(server / 'world')
+        execute = lambda case, record: run(case, pack, record)
+    else:
+        from loot_injection.linked_mod_ui import run
+
+        table, = expected['tables']
+        execute = lambda case, record: run(case, table, expected['linkedModUi'], record)
+    record = dict(name='blackbox-fixture' if fixture else 'linked-mod-ui', actions=[], assertions=[], screenshots=[])
+    case = Case(runtime, record)
+    try:
+        runtime.start('server', wait_for_tick=True)
+        case.server.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
+        execute(case, record)
+    except Exception as error:
+        record['failure'] = str(error)
+        case.diagnostic_screenshot()
+        raise
+    finally:
+        case.cleanup()
+        write_json(runtime.directory / 'client-assertions.json', record)
+    return record
+
+
 def main(argv):
     if argv[:1] == ['relics-unified']:
         from loot_injection import relics_unified
@@ -461,12 +492,17 @@ def main(argv):
         return hosts.main(argv[1:])
     args = parse(argv)
     expected = json.loads(args.expect.read_text(encoding='utf-8'))
+    blackbox_fixture = expected.get('blackboxFixture', False)
+    linked_ui = 'linkedModUi' in expected
+    if blackbox_fixture and (not args.fixture or args.world or args.native_map or args.structure_facts):
+        raise ProbeError('黑箱断言使用 --fixture 和全新超平坦世界')
     frequency_specs = expected.pop('frequency', {})
     tables = expected['tables']
     if not tables:
         raise ProbeError('至少声明一个待观察的表')
     frequency_fixtures = ('data/usb_probe/function/loot_frequency/relics.mcfunction',) if frequency_specs else ()
-    needs = LaunchNeeds(WITH_CLIENT, frequency_fixtures, language=args.language) if 'client' in expected else LaunchNeeds()
+    needs = LaunchNeeds(WITH_CLIENT, frequency_fixtures, language=args.language) if (
+        'client' in expected or blackbox_fixture or linked_ui) else LaunchNeeds()
     artifact = read_artifact(args.artifact)
     runtime = session(args, needs, 'loot-injection', loot_profile='true')
     runtime.config['heapGib'] = args.heap_gib
@@ -516,101 +552,111 @@ def main(argv):
         for change in expected.get('configuration', []):
             declared.update(change['expect']['tables'])
         declare_fixture_invocations(server, sorted(declared))
-        control = runtime.start('server', wait_for_tick=True)
-        control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
-        active_order = bind_order_expectations(control, expected)
-        if active_order is not None:
-            result['activeOrder'] = active_order
-        if args.spark_cold:
-            result['sparkCold'] = save_cold_profile(runtime)
-        result['beforeUnlock'] = {table: control.evaluate(expression('lootInjection', table)) for table in tables}
-        if any(row['busy'] for row in result['beforeUnlock'].values()):
-            raise AssertionError('已有未解锁表的基准求值任务，见 result.json')
-        if 'scenarios' in expected:
-            for table, wanted in expected['scenarios'].items():
-                outcome = control.evaluate(expression('lootInjectionScenario', table, wanted['luck'], True))
-                if outcome != 'UNKNOWN_TABLE':
-                    raise AssertionError(f'未解锁表接受了场景请求 {table}: {outcome}')
-        control.evaluate(expression('lootInjectionUnlock', list(tables)))
-        result['tables'] = observe(control, tables)
-        if 'sampleCounts' in expected:
-            server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
-            samples = {match[1]: 0 for match in L2_HIT.finditer(server_log) if match[2] == 'true'}
-            samples.update({
-                match['table']: int(match['samples']) for match in COMPLETION.finditer(server_log)
-                if match['publication'] == 'BASELINE'
-            })
-            cached_baselines = Counter()
-            for summary in CACHE_SUMMARY.finditer(server_log):
-                cached_baselines[int(summary['generation'])] += int(summary['l1_baselines']) + int(summary['l2_baselines'])
-            for table in expected['sampleCounts']:
-                observed = result['tables'][table]
-                if table not in samples and observed['status'] == 'COMPLETE' and cached_baselines[observed['generation']] > 0:
-                    samples[table] = 0
-                    cached_baselines[observed['generation']] -= 1
-            result['sampleCounts'] = samples
-        if 'scenarios' in expected:
-            result['scenarios'] = {}
-            for table, wanted in expected['scenarios'].items():
-                luck = wanted['luck']
-                outcome = control.evaluate(expression('lootInjectionScenario', table, luck, True))
-                accepted = ('QUEUED', 'CACHE_HIT') if args.probability_cache else ('QUEUED',)
-                if outcome not in accepted:
-                    raise AssertionError(f'已解锁表的场景请求异常 {table}: {outcome}')
-                result['scenarios'][table] = wait_for(
-                    lambda: control.evaluate(expression('lootInjectionScenario', table, luck, False)),
-                    lambda row: row is not None)
-        draw_tables = expected.get('draws', tables if args.record_draws else {})
-        if draw_tables:
-            result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in draw_tables}
-        if 'drawSamples' in expected:
-            result['drawSamples'] = {}
-            draw_samples(control, expected['drawSamples'], result['drawSamples'])
-        if 'worldDraws' in expected:
-            runtime.console.command('forceload add -16 -16 15 15')
-            wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
-            runtime.console.command('function usb_loot_probe:loot_injection/setup')
-            result['worldDraws'] = {}
-            for index, table in enumerate(expected['worldDraws']):
-                runtime.console.command(
-                    'function usb_loot_probe:loot_injection/clear',
-                    f'data modify storage usb_loot_probe:probe table set value "{table}"',
-                    'function usb_loot_probe:loot_injection/draw with storage usb_loot_probe:probe',
-                    f'say USB_LOOT_PROBE_DRAW_DONE_{index}')
-                marker = f'USB_LOOT_PROBE_DRAW_DONE_{index}'
-                runtime.console.wait(lambda line, _: marker in line or None, timeout=15,
-                                     description=f'真实抽取 {table}')
-                result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
-        if 'client' in expected:
-            observe_client(runtime, expected['client'], result, frequency_specs)
-        verdict = {key: value for key, value in expected.items() if key not in ('configuration', 'drawSamples')}
-        if 'client' in verdict:
-            verdict['client'] = {table: {key: value for key, value in wanted.items()
-                                         if key != 'search'}
-                                 for table, wanted in verdict['client'].items()}
-        if not contains(result, verdict):
-            raise AssertionError('有效规则或概率不匹配，见 result.json')
-        current = result['tables']
-        if args.rebuild_tables:
-            previous = max(row['generation'] for row in current.values())
-            for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
-                current = rebuild_tables(runtime, control, command, tables, previous)
-                result[key] = current
-                previous = max(row['generation'] for row in current.values())
-                if not contains(current, tables):
-                    raise AssertionError(f'{command} 后目录断言失败，见 result.json')
-        if 'configuration' in expected:
-            result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
-            if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
-                raise AssertionError('配置生效后的概率不匹配，见 result.json')
-        if args.spark_seconds:
-            result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
-        if args.native_map:
-            result['nativeMap'] = native_map(runtime, control, json.loads(args.native_map.read_text(encoding='utf-8')))
-        if args.structure_facts:
-            result['locationFacts'] = location_facts(runtime, control, args.structure_facts)
-        result['passed'] = True
+        if blackbox_fixture or linked_ui:
+            result['clientCase'] = verify_blackbox_client(runtime, server, expected, fixture=blackbox_fixture)
+            if result['clientCase']['cleanupErrors']:
+                raise ProbeError('黑箱掉落场景清理失败，见 client-assertions.json')
+            result['passed'] = True
+        else:
+            verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result)
     finally:
         result['cleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', result)
     return 2 if result['cleanupErrors'] else 0
+
+
+def verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result):
+    control = runtime.start('server', wait_for_tick=True)
+    control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
+    active_order = bind_order_expectations(control, expected)
+    if active_order is not None:
+        result['activeOrder'] = active_order
+    if args.spark_cold:
+        result['sparkCold'] = save_cold_profile(runtime)
+    result['beforeUnlock'] = {table: control.evaluate(expression('lootInjection', table)) for table in tables}
+    if any(row['busy'] for row in result['beforeUnlock'].values()):
+        raise AssertionError('已有未解锁表的基准求值任务，见 result.json')
+    if 'scenarios' in expected:
+        for table, wanted in expected['scenarios'].items():
+            outcome = control.evaluate(expression('lootInjectionScenario', table, wanted['luck'], True))
+            if outcome != 'UNKNOWN_TABLE':
+                raise AssertionError(f'未解锁表接受了场景请求 {table}: {outcome}')
+    control.evaluate(expression('lootInjectionUnlock', list(tables)))
+    result['tables'] = observe(control, tables)
+    if 'sampleCounts' in expected:
+        server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
+        samples = {match[1]: 0 for match in L2_HIT.finditer(server_log) if match[2] == 'true'}
+        samples.update({
+            match['table']: int(match['samples']) for match in COMPLETION.finditer(server_log)
+            if match['publication'] == 'BASELINE'
+        })
+        cached_baselines = Counter()
+        for summary in CACHE_SUMMARY.finditer(server_log):
+            cached_baselines[int(summary['generation'])] += int(summary['l1_baselines']) + int(summary['l2_baselines'])
+        for table in expected['sampleCounts']:
+            observed = result['tables'][table]
+            if table not in samples and observed['status'] == 'COMPLETE' and cached_baselines[observed['generation']] > 0:
+                samples[table] = 0
+                cached_baselines[observed['generation']] -= 1
+        result['sampleCounts'] = samples
+    if 'scenarios' in expected:
+        result['scenarios'] = {}
+        for table, wanted in expected['scenarios'].items():
+            luck = wanted['luck']
+            outcome = control.evaluate(expression('lootInjectionScenario', table, luck, True))
+            accepted = ('QUEUED', 'CACHE_HIT') if args.probability_cache else ('QUEUED',)
+            if outcome not in accepted:
+                raise AssertionError(f'已解锁表的场景请求异常 {table}: {outcome}')
+            result['scenarios'][table] = wait_for(
+                lambda: control.evaluate(expression('lootInjectionScenario', table, luck, False)),
+                lambda row: row is not None)
+    draw_tables = expected.get('draws', tables if args.record_draws else {})
+    if draw_tables:
+        result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in draw_tables}
+    if 'drawSamples' in expected:
+        result['drawSamples'] = {}
+        draw_samples(control, expected['drawSamples'], result['drawSamples'])
+    if 'worldDraws' in expected:
+        runtime.console.command('forceload add -16 -16 15 15')
+        wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
+        runtime.console.command('function usb_loot_probe:loot_injection/setup')
+        result['worldDraws'] = {}
+        for index, table in enumerate(expected['worldDraws']):
+            runtime.console.command(
+                'function usb_loot_probe:loot_injection/clear',
+                f'data modify storage usb_loot_probe:probe table set value "{table}"',
+                'function usb_loot_probe:loot_injection/draw with storage usb_loot_probe:probe',
+                f'say USB_LOOT_PROBE_DRAW_DONE_{index}')
+            marker = f'USB_LOOT_PROBE_DRAW_DONE_{index}'
+            runtime.console.wait(lambda line, _: marker in line or None, timeout=15,
+                                 description=f'真实抽取 {table}')
+            result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
+    if 'client' in expected:
+        observe_client(runtime, expected['client'], result, frequency_specs)
+    verdict = {key: value for key, value in expected.items() if key not in ('configuration', 'drawSamples')}
+    if 'client' in verdict:
+        verdict['client'] = {table: {key: value for key, value in wanted.items()
+                                     if key != 'search'}
+                             for table, wanted in verdict['client'].items()}
+    if not contains(result, verdict):
+        raise AssertionError('有效规则或概率不匹配，见 result.json')
+    current = result['tables']
+    if args.rebuild_tables:
+        previous = max(row['generation'] for row in current.values())
+        for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
+            current = rebuild_tables(runtime, control, command, tables, previous)
+            result[key] = current
+            previous = max(row['generation'] for row in current.values())
+            if not contains(current, tables):
+                raise AssertionError(f'{command} 后目录断言失败，见 result.json')
+    if 'configuration' in expected:
+        result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
+        if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
+            raise AssertionError('配置生效后的概率不匹配，见 result.json')
+    if args.spark_seconds:
+        result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
+    if args.native_map:
+        result['nativeMap'] = native_map(runtime, control, json.loads(args.native_map.read_text(encoding='utf-8')))
+    if args.structure_facts:
+        result['locationFacts'] = location_facts(runtime, control, args.structure_facts)
+    result['passed'] = True

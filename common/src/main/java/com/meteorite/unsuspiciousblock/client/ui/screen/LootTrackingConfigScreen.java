@@ -92,9 +92,14 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
     private final UiTextInput logLimit;
     private final FieldBlock timeoutBlock;
     private final UiTextInput timeout;
+    private final ToggleFieldRow blackboxProbingRow;
+    private final UiControl blackboxProbing;
+    private final FieldBlock blacklistBlock;
+    private final UiTextArea blacklist;
     private boolean advancedOpen;
     private boolean followBuiltins;
     private boolean overrideComponents;
+    private boolean blackboxProbingEnabled;
     private @Nullable Draft baseline;
     private @Nullable UpdateTrackedLootTablePayload.Replace pendingDraft;
     private long draftResources;
@@ -162,6 +167,17 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
                 timeout, 20);
         registerEditor(timeout);
         addDynamicSection(timeoutBlock, timeoutBlock);
+
+        blackboxProbing = UiControls.button(theme(), UiControlRole.SECONDARY, unlaid, uiFont, Component.empty(), null);
+        blackboxProbingRow = new ToggleFieldRow(text("blackbox_title"), text("blackbox_hint"), blackboxProbing);
+        addDynamicSection(blackboxProbingRow, blackboxProbingRow);
+        setBlackboxProbing(LootTrackingSettings.DEFAULT_BLACKBOX_PROBING_ENABLED);
+
+        blacklist = createRuleArea(text("blackbox_blacklist_title"), "mod_id\nmod_id:modifier");
+        blacklistBlock = new FieldBlock(text("blackbox_blacklist_title"), text("blackbox_blacklist_hint"),
+                blacklist, COMPONENTS_HEIGHT);
+        registerEditor(blacklist);
+        addDynamicSection(blacklistBlock, blacklistBlock);
 
         installModalStack(modals);
     }
@@ -294,6 +310,10 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         components.setEnabled(editable && overrideComponents);
         logLimitBlock.setVisible(advancedOpen);
         timeoutBlock.setVisible(advancedOpen);
+        blackboxProbingRow.setVisible(advancedOpen);
+        blackboxProbing.setEnabled(editable);
+        blacklistBlock.setVisible(advancedOpen);
+        blacklist.setEnabled(editable);
         if (advancedOpen) {
             updateTimeoutHint();
         }
@@ -470,7 +490,9 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
             LootTrackingSettings settings = new LootTrackingSettings(draft.followBuiltins(), draft.disabled(),
                     additionalRules, excludedTables, signatureExclusions,
                     draft.logLimit().isBlank() ? null : Integer.valueOf(draft.logLimit().trim()),
-                    draft.timeout().isBlank() ? null : Long.valueOf(draft.timeout().trim()));
+                    draft.timeout().isBlank() ? null : Long.valueOf(draft.timeout().trim()),
+                    draft.blackboxProbingEnabled(), draft.blacklist().lines().map(String::trim)
+                    .filter(line -> !line.isEmpty()).toList());
             String encoded = LootTrackingConfigFile.encodeSettings(settings);
             if (encoded.length() > UpdateTrackedLootTablePayload.MAX_CONFIG_CHARS) {
                 showFeedback(text("too_large"), FeedbackKind.ERROR);
@@ -590,7 +612,8 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
 
     private Draft readDraft() {
         return new Draft(followBuiltins, List.copyOf(disabledBuiltinRules), additional.value(), exclusions.value(),
-                overrideComponents, components.value(), logLimit.value(), timeout.value());
+                overrideComponents, components.value(), logLimit.value(), timeout.value(),
+                blackboxProbingEnabled, blacklist.value());
     }
 
     private void writeDraft(Draft draft) {
@@ -604,16 +627,20 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
         components.setValue(draft.components());
         logLimit.setValue(draft.logLimit());
         timeout.setValue(draft.timeout());
+        setBlackboxProbing(draft.blackboxProbingEnabled());
+        blacklist.setValue(draft.blacklist());
     }
 
     private record Draft(boolean followBuiltins, List<String> disabled, String additional, String excluded,
-                         boolean overrideComponents, String components, String logLimit, String timeout) {
+                         boolean overrideComponents, String components, String logLimit, String timeout,
+                         boolean blackboxProbingEnabled, String blacklist) {
         private static Draft from(LootTrackingSettings settings) {
             return new Draft(settings.followBuiltinRules(), settings.disabledBuiltinRules(),
                     String.join("\n", settings.additionalTrackingRules()), String.join("\n", settings.excludedLootTables()),
                     settings.signatureExcludedComponents() != null, String.join("\n", settings.signatureExclusions()),
                     Objects.toString(settings.maxLogEntriesPerTable(), ""),
-                    Objects.toString(settings.trackingTimeoutTicks(), ""));
+                    Objects.toString(settings.trackingTimeoutTicks(), ""), settings.blackboxProbingEnabled(),
+                    String.join("\n", settings.blackboxProbingBlacklist()));
         }
 
         private Draft merge(Draft initial, Draft recent) {
@@ -622,7 +649,9 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
                     keep(additional, initial.additional, recent.additional), keep(excluded, initial.excluded, recent.excluded),
                     keep(overrideComponents, initial.overrideComponents, recent.overrideComponents),
                     keep(components, initial.components, recent.components), keep(logLimit, initial.logLimit, recent.logLimit),
-                    keep(timeout, initial.timeout, recent.timeout));
+                    keep(timeout, initial.timeout, recent.timeout),
+                    keep(blackboxProbingEnabled, initial.blackboxProbingEnabled, recent.blackboxProbingEnabled),
+                    keep(blacklist, initial.blacklist, recent.blacklist));
         }
 
         private static <T> T keep(T draft, T initial, T recent) {
@@ -640,6 +669,17 @@ public final class LootTrackingConfigScreen extends ConfigFormScreen {
                 List.of(text("override_components_hint")),
                 () -> setComponentsOverride(!overrideComponents));
         componentsOverride.setAccessibleName(text("toggle", text("override_components"), state));
+    }
+
+    private void setBlackboxProbing(boolean enabled) {
+        blackboxProbingEnabled = enabled;
+        Component state = text(enabled ? "blackbox_on" : "blackbox_off");
+        blackboxProbing.setSelected(enabled);
+        blackboxProbing.configure(Minecraft.getInstance().font, state,
+                enabled ? theme().get().textScheme().positive() : theme().get().textScheme().label(),
+                UiAtlas.icon(enabled ? UiAtlas.Icon.DARK_TRACKED : UiAtlas.Icon.DARK_UNTRACKED),
+                List.of(text("blackbox_hint")), () -> setBlackboxProbing(!blackboxProbingEnabled));
+        blackboxProbing.setAccessibleName(text("toggle", text("blackbox_title"), state));
     }
 
     /** 分区标题 + 右侧轻量统计 + 底部细分隔线。 */

@@ -1,0 +1,7 @@
+{
+  "blackboxFixture": true,
+  "tables": {
+    "minecraft:chests/buried_treasure": {},
+    "usb_loot_probe:chests/guarded_trials": {}
+  }
+}

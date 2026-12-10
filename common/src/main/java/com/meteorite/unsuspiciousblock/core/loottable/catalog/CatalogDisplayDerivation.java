@@ -61,7 +61,8 @@ public final class CatalogDisplayDerivation {
             var evidence = reading.itemProbabilities().get(key);
             if (status == EvaluationStatus.COMPLETE && item.signature().type() == SignatureType.APPROX_ITEM_ONLY
                     && evidence instanceof Probability.Exact(var value) && value == 0
-                    && discovered.values().stream().anyMatch(candidate -> item.id().equals(candidate.itemId()))) continue;
+                    && discovered.values().stream().anyMatch(candidate -> candidate.similarInjectionSource() == null
+                            && item.id().equals(candidate.itemId()))) continue;
             boolean applicable = scenario.applicableSignatures().contains(key)
                     && item.acquisitionPaths().stream().anyMatch(path -> path.active(input.disabledMods())
                             && ScenarioConditionEvaluator.isLuckSatisfied(path.luckGate(), input.params().luck()));
@@ -72,11 +73,11 @@ public final class CatalogDisplayDerivation {
                     || !shouldSuggest(pathsComplete, applicable, evidence)
                     ? List.<PathHint>of() : PathHintAnalyzer.hintsFor(item.acquisitionPaths());
             var probability = inactive ? new Probability.Excluded() : display(evidence, hints);
-            items.put(item.signature(), itemReading(reading, key, displayItem(item.signature(), probability), hints, null));
+            items.put(item.signature(), itemReading(reading, key, probability, hints, null));
         }
         var published = catalog.items().stream().map(ItemDefinition::signature).collect(Collectors.toSet());
         remaining.forEach((key, signature) -> {
-            var probability = displayItem(signature, display(reading.itemProbabilities().get(key), List.of()));
+            var probability = display(reading.itemProbabilities().get(key), List.of());
             Discovery discovery = null;
             if (!published.contains(signature)) {
                 var item = LootTableCatalog.buildDiscoveredDefinition(signature, probability,
@@ -209,17 +210,6 @@ public final class CatalogDisplayDerivation {
     private static Probability display(@Nullable Probability.Evidence evidence, List<PathHint> hints) {
         if (evidence != null) return evidence;
         return hints.isEmpty() ? Probability.uncovered() : Probability.needsCondition(hints);
-    }
-
-    private static Probability displayItem(LootResultSignature signature, Probability probability) {
-        if (signature.similarInjectionSource() == null) {
-            return probability;
-        }
-        return switch (probability) {
-            case Probability.Sampled sample -> new Probability.Estimated(sample.fraction(), sample.fraction());
-            case Probability.Baseline ignored -> Probability.uncovered();
-            default -> probability;
-        };
     }
 
     /** 保留停用来源的目录位置，向当前网格投影独占来源的排除状态。 */

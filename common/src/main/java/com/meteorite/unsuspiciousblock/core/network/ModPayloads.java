@@ -59,7 +59,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  */
 public final class ModPayloads {
     /** 同步目录与场景结果采用的网络协议版本。 */
-    public static final String PROTOCOL_VERSION = "4.54";
+    public static final String PROTOCOL_VERSION = "4.55";
 
     private ModPayloads() {
     }

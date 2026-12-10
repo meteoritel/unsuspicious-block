@@ -63,7 +63,8 @@ public record LegacyLootTrackingConfig(@Nullable List<String> selectors, List<St
                 logLimit != null && logLimit >= LootTrackingSettings.MIN_LOG_ENTRIES
                         && logLimit <= LootTrackingSettings.MAX_LOG_ENTRIES ? logLimit : null,
                 timeoutTicks != null && timeoutTicks >= LootTrackingSettings.MIN_TIMEOUT_TICKS
-                        && timeoutTicks <= LootTrackingSettings.MAX_TIMEOUT_TICKS ? timeoutTicks : null);
+                        && timeoutTicks <= LootTrackingSettings.MAX_TIMEOUT_TICKS ? timeoutTicks : null,
+                LootTrackingSettings.DEFAULT_BLACKBOX_PROBING_ENABLED, List.of());
     }
 
     private static List<String> validComponentIds(List<String> values) {

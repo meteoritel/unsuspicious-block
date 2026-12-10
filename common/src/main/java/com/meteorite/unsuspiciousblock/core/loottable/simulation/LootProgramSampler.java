@@ -34,6 +34,7 @@ final class LootProgramSampler {
     private final Set<List<LootCallSite>> calls = new HashSet<>();
     private final ReplayBudget budget;
     private @Nullable String unavailableReason;
+    private boolean probing;
 
     LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView, long seed,
                        ReplayBudget budget) {
@@ -70,41 +71,58 @@ final class LootProgramSampler {
         List<Drop> items = new ArrayList<>();
         table(program.root(), drop -> append(items, drop, program.splitRoot()), route, invocation);
         for (var modifier : program.modifiers()) {
-            charge();
-            if (!modifier.outer().known()) {
-                throw new Unavailable("unbound_gate:" + modifier.id());
-            }
-            if (fails(modifier.outer())) continue;
-            if (modifier.sequential()) {
-                for (var path : modifier.paths()) {
-                    charge();
-                    if (selected(path, items)) {
-                        applyModifier(modifier.id(), path, items, route, invocation);
-                    }
-                }
-                continue;
-            }
-            if (!modifier.disjoint()) throw new Unavailable("overlapping_modifier_paths:" + modifier.id());
-            double draw = modifier.noOpMass() > 0 ? random.nextDouble() - modifier.noOpMass() : -1;
-            if (modifier.noOpMass() > 0 && draw < 0) continue;
-            for (var path : modifier.paths()) {
-                charge();
-                if (!selected(path, items)) continue;
-                if (!path.gate().known()) throw new Unavailable("unbound_gate:" + modifier.id());
-                if (path.gate().chance() == 0) continue;
-                if (path.gate().chance() == 1) {
-                    apply(path, items, route, invocation);
-                    break;
-                }
-                if (draw < 0) draw = random.nextDouble();
-                if (draw < path.gate().chance()) {
-                    apply(path, items, route, invocation);
-                    break;
-                }
-                draw -= path.gate().chance();
-            }
+            applyModifier(modifier, items, route, invocation);
         }
         return items;
+    }
+
+    List<Drop> startProbeDraw() {
+        probing = true;
+        var items = new ArrayList<Drop>();
+        table(program.root(), drop -> append(items, drop, program.splitRoot()), Route.ROOT, List.of());
+        return items;
+    }
+
+    void applyProbeModifier(LootProgram.Modifier modifier, List<Drop> items) {
+        applyModifier(modifier, items, Route.ROOT, List.of());
+    }
+
+    private void applyModifier(LootProgram.Modifier modifier, List<Drop> items,
+                               Route<LootCallSite> route, List<LootCallSite> invocation) {
+        charge();
+        if (probing && modifier.provenance().tier() == RuleProvenance.Tier.OPAQUE_FALLBACK) return;
+        if (!modifier.outer().known()) {
+            throw new Unavailable("unbound_gate:" + modifier.id());
+        }
+        if (fails(modifier.outer())) return;
+        if (modifier.sequential()) {
+            for (var path : modifier.paths()) {
+                charge();
+                if (selected(path, items)) {
+                    applyModifier(modifier.id(), path, items, route, invocation);
+                }
+            }
+            return;
+        }
+        if (!modifier.disjoint()) throw new Unavailable("overlapping_modifier_paths:" + modifier.id());
+        double draw = modifier.noOpMass() > 0 ? random.nextDouble() - modifier.noOpMass() : -1;
+        if (modifier.noOpMass() > 0 && draw < 0) return;
+        for (var path : modifier.paths()) {
+            charge();
+            if (!selected(path, items)) continue;
+            if (!path.gate().known()) throw new Unavailable("unbound_gate:" + modifier.id());
+            if (path.gate().chance() == 0) continue;
+            if (path.gate().chance() == 1) {
+                apply(path, items, route, invocation);
+                return;
+            }
+            if (draw < 0) draw = random.nextDouble();
+            if (draw < path.gate().chance()) {
+                apply(path, items, route, invocation);
+                return;
+            }
+            draw -= path.gate().chance();
+        }
     }
 
     private void applyModifier(ResourceLocation modifier, LootProgram.Effect path, List<Drop> items,

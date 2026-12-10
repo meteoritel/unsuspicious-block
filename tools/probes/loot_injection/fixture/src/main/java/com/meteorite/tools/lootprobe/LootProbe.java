@@ -56,6 +56,14 @@ public final class LootProbe {
         modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);
         modifiers.register("fallback_draws", () -> FallbackDraws.CODEC);
         modifiers.register(bus);
+        var conditions = DeferredRegister.create(Registries.LOOT_CONDITION_TYPE, ID);
+        conditions.register("guarded_trial", () -> GuardedTrialCondition.TYPE);
+        conditions.register(bus);
+        var opaque = DeferredRegister.<MapCodec<? extends IGlobalLootModifier>>create(
+                NeoForgeRegistries.Keys.GLOBAL_LOOT_MODIFIER_SERIALIZERS, OpaqueDraw.ID);
+        opaque.register("draw", () -> OpaqueDraw.CODEC);
+        opaque.register(bus);
+        NeoForge.EVENT_BUS.addListener(OpaqueDraw::chunkLoaded);
         NeoForge.EVENT_BUS.addListener(this::loaded);
     }
 

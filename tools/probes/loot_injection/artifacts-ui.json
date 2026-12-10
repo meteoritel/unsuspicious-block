@@ -1,14 +1,41 @@
 {
   "tables": {
-    "minecraft:archaeology/ocean_ruin_cold": {
-      "status": "COMPLETE",
-      "items": {"minecraft:blade_pottery_sherd": [0.0625, 0.0625]}
-    }
+    "minecraft:chests/buried_treasure": {}
   },
-  "client": {
-    "minecraft:archaeology/ocean_ruin_cold": {
-      "search": "冷水海底废墟",
-      "items": {"minecraft:blade_pottery_sherd": {"state": "EXACT", "card": "6.25%"}}
+  "linkedModUi": {
+    "search": "埋藏的宝藏",
+    "initialSeeds": [
+      11,
+      31,
+      47,
+      83,
+      103,
+      131,
+      157,
+      181,
+      211,
+      239,
+      269,
+      307,
+      337,
+      367,
+      397,
+      431,
+      467,
+      499,
+      541,
+      577,
+      617,
+      659,
+      701,
+      751
+    ],
+    "cards": {
+      "minecraft:cooked_cod": "75%",
+      "minecraft:cooked_salmon": "75%",
+      "minecraft:diamond": "53.1%",
+      "minecraft:emerald": "53.1%",
+      "unsuspiciousblock:eye_of_cat": "100%"
     }
   }
 }

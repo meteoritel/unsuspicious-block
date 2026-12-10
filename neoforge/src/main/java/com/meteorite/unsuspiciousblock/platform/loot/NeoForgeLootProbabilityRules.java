@@ -2,12 +2,15 @@ package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
+import java.util.Optional;
 
 /** 将目录捕获、条件查询和槽位诊断绑定到同一资源代。 */
 public final class NeoForgeLootProbabilityRules {
@@ -27,6 +30,14 @@ public final class NeoForgeLootProbabilityRules {
     public static @Nullable NeoForgeLootConditionSemantics conditions() {
         var snapshot = current;
         return snapshot == null ? null : snapshot.pipeline().conditions();
+    }
+
+    /** 使用请求世界所属服务端当前发布的修改器实例。 */
+    @SuppressWarnings("resource")
+    public static Optional<List<ItemStack>> probe(BlackboxLootTrial trial) {
+        var snapshot = current;
+        return snapshot == null || snapshot.server() != trial.site().level().getServer()
+                ? Optional.empty() : snapshot.pipeline().probe(trial);
     }
 
     /** 诊断读取保持加载顺序，既有目录无需为查询新增解析工作。 */

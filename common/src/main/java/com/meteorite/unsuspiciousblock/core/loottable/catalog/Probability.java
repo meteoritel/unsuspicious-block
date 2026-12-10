@@ -31,20 +31,15 @@ public sealed interface Probability {
     /** 略过无法量化的修改器路径后求得的参考数值，可附带实际结果的已知范围。 */
     record Baseline(double lower, double upper, UnknownReason reason,
                     @Nullable UnknownReason referenceReason, List<ResourceLocation> excludedRules,
-                    @Nullable Interval actualRange) implements Evidence {
+                    @Nullable Interval actualRange, boolean estimated) implements Evidence {
         public Baseline {
             requireFraction(lower);
             requireFraction(upper);
-            if (lower > upper || upper == 0 || lower == 0 && upper == 1) {
+            if (lower > upper || lower == 0 && upper == 1) {
                 throw new IllegalArgumentException("Invalid baseline probability");
             }
             Objects.requireNonNull(reason);
             excludedRules = List.copyOf(excludedRules);
-        }
-
-        /** 构造仅携带数值与未知原因的参考基线。 */
-        public Baseline(double lower, double upper, UnknownReason reason) {
-            this(lower, upper, reason, lower == upper ? null : reason, List.of(), null);
         }
     }
 

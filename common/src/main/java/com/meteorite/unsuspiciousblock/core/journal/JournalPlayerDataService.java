@@ -7,6 +7,7 @@ import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStat
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSession;
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSessionHolder;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
 import com.meteorite.unsuspiciousblock.core.network.ArchaeologyJournalNetwork;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
@@ -42,6 +43,7 @@ public final class JournalPlayerDataService {
     public static void onServerStarted(MinecraftServer server) {
         JournalLogStorage.start(server);
         LootCacheStorage.onServerStarted(server);
+        LootRuntimeObservationStore.start(server);
     }
 
     /** 释放存档之前提交日志和已接受的概率缓存分片。 */
@@ -50,6 +52,7 @@ public final class JournalPlayerDataService {
             JournalLogStorage.stop(server);
         } finally {
             LootCacheStorage.onServerStopped(server);
+            LootRuntimeObservationStore.stop(server);
         }
     }
 
@@ -57,6 +60,7 @@ public final class JournalPlayerDataService {
     public static void onServerTick(MinecraftServer server) {
         JournalLogStorage.tick(server);
         LootCacheStorage.onServerTick(server);
+        LootRuntimeObservationStore.tick(server);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             JournalLogHandler.tick(player);
             JournalStateHandler.tick(player);

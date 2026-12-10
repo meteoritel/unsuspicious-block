@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.platform.loot;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
@@ -26,6 +27,7 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
@@ -41,6 +43,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /** 以 NeoForge 当前调度顺序向目录发布五层解析得到的领域规则。 */
@@ -48,6 +51,7 @@ public final class NeoForgeLootPipeline {
     private static final String SEMANTIC_VERSION = "1";
     private final Generation generation;
     private final LootRuleCapture capture;
+    private final NeoForgeBlackboxLootProbe probe = new NeoForgeBlackboxLootProbe();
     private volatile ActiveRules diagnosticSource;
 
     private NeoForgeLootPipeline(MinecraftServer server) {
@@ -75,6 +79,15 @@ public final class NeoForgeLootPipeline {
     /** 将当前资源代接入公共目录构建，后续更新使用 LootRuleCapture.refresh 的返回值。 */
     public LootRuleCapture lootRules() {
         return capture;
+    }
+
+    Optional<List<ItemStack>> probe(BlackboxLootTrial trial) {
+        for (var slot : diagnosticSource.inspected) {
+            if (slot.id().equals(trial.modifier()) && slot.provenance().tier() == Tier.OPAQUE_FALLBACK) {
+                return probe.apply(generation.slots().get(slot.index()).modifier(), trial);
+            }
+        }
+        return Optional.empty();
     }
 
     /** 与捕获器共享本资源代的条件声明和 SPI 注册快照。 */

@@ -12,13 +12,15 @@ RING = 'relics:ring_of_the_seven_deadly_sins'
 LABEL = 'screen.unsuspiciousblock.archaeology_journal.simulation.'
 
 
-def sync_actor(case, table):
+def sync_actor(case, table, *, environment=None):
     query = lambda: case.client.evaluate(expression('observationScenario', table))
     case.click('journal/tab/scenario')
     label = case.client.evaluate(expression('label', LABEL + 'probe.button'))
     case.click({'name': label})
-    current = wait_for(query, lambda value: value and not value['pending'] and value['notes'], timeout=45)
-    if current['status'] != 'CACHED':
+    current = wait_for(query, lambda value: value and not value['pending']
+                       and (value['notes'] if environment is None else value['environment'] == environment)
+                       and value['status'] in ('UNCOMPUTED', 'PENDING', 'CACHED'), timeout=45)
+    if current['status'] == 'UNCOMPUTED':
         label = case.client.evaluate(expression('label', LABEL + 'calculate'))
         case.click({'text': label})
     return current, read_selected(case, table, 'FULL')

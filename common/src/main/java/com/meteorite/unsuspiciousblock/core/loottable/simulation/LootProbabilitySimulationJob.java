@@ -49,15 +49,15 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 
 /**
  * 单个场景的概率任务。主线程负责捕获规则，后台只读取已移交的规则与场景。
  */
 final class LootProbabilitySimulationJob {
     // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
-    static final int MEASUREMENT_ALGORITHM_VERSION = 7;
+    static final int MEASUREMENT_ALGORITHM_VERSION = 8;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
@@ -75,6 +75,7 @@ final class LootProbabilitySimulationJob {
     private SimResult result;
     private SimResult preview;
     private @Nullable Preparation preparation;
+    private final List<BlackboxLootProbe.Region> probePrograms = new ArrayList<>();
     private FutureTask<Evaluation> computation;
     private FutureTask<SimulationMeasurement> sampling;
     private LootProgramEvaluator.ObservationCache observations;
@@ -143,7 +144,7 @@ final class LootProbabilitySimulationJob {
             this.sampling = new FutureTask<>(() -> {
                 long started = System.nanoTime();
                 try {
-                    return evaluation.sample().get();
+                    return evaluation.sample().apply(MAX_SAMPLES);
                 } finally {
                     samplingNanos = System.nanoTime() - started;
                 }
@@ -220,6 +221,7 @@ final class LootProbabilitySimulationJob {
                         .compileWithTrials(this.invocation, state.trials);
                 state.reads.capture(program);
                 state.programs.add(program);
+                if (request.probe() != null) probePrograms.add(new BlackboxLootProbe.Region(region, program));
             } catch (LootConditionTrials.Yield pending) {
                 return false;
             } catch (LootProgramCompiler.UnsupportedRule failure) {
@@ -288,6 +290,35 @@ final class LootProbabilitySimulationJob {
                                @Nullable UnknownReason gap, boolean samplingAllowed,
                                Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
                                FeatureFlagSet features, DynamicOps<JsonElement> signatureOps) {
+        var full = evaluate(programs, gap, samplingAllowed, candidates, exclusions, features, signatureOps, null);
+        if (!LootReferenceBaseline.needsReference(full.measurement())) {
+            return full;
+        }
+        var excluded = new LinkedHashSet<ResourceLocation>();
+        var projected = programs.stream().map(program -> LootReferenceBaseline.project(program, excluded)).toList();
+        if (excluded.isEmpty()) {
+            return full;
+        }
+
+        var reference = evaluate(projected, gap, samplingAllowed, candidates, exclusions, features,
+                signatureOps, full.measurement());
+        var ruleIds = excluded.stream().sorted().toList();
+        var preview = LootReferenceBaseline.merge(full.measurement(), reference.measurement(), ruleIds);
+        if (full.sample() == null && reference.sample() == null) {
+            return new Evaluation(preview, null);
+        }
+        return new Evaluation(preview, limit -> {
+            int fullLimit = reference.sample() == null ? limit : limit / 2;
+            var finalFull = full.sample() == null ? full.measurement() : full.sample().apply(fullLimit);
+            var finalReference = reference.sample() == null ? reference.measurement() : reference.sample().apply(limit);
+            return LootReferenceBaseline.merge(finalFull, finalReference, ruleIds);
+        });
+    }
+
+    private Evaluation evaluate(List<LootProgram> programs, @Nullable UnknownReason gap, boolean samplingAllowed,
+                                Map<Item, List<LootResultSignature>> candidates, LootSignaturePolicy exclusions,
+                                FeatureFlagSet features, DynamicOps<JsonElement> signatureOps,
+                                @Nullable SimulationMeasurement full) {
         Predicate<ItemStack> enabled = stack -> stack.isItemEnabled(features);
         Map<String, LootResultSignature> signatures = new LinkedHashMap<>();
         Map<LootResultSignature, ItemStack> previews = new HashMap<>();
@@ -370,29 +401,34 @@ final class LootProbabilitySimulationJob {
         var program = programs.getFirst();
         var batches = new LinkedHashMap<LootProgram, ReplayTargets>();
         items.forEach((key, evidence) -> {
-            if (replayable(evidence)) {
+            if (replayable(evidence) && (full == null || LootReferenceBaseline.needsReference(full.itemProbabilities().get(key)))) {
                 var slice = LootListProjection.replayOutput(program, LootListProjection.Query.signature(key));
                 batches.computeIfAbsent(slice, ignored -> new ReplayTargets()).items.add(key);
             }
         });
         identities.forEach((id, evidence) -> {
-            if (replayable(evidence)) {
+            if (replayable(evidence) && (full == null || LootReferenceBaseline.needsReference(full.identityProbabilities().get(id)))) {
                 var item = BuiltInRegistries.ITEM.get(id);
                 var slice = LootListProjection.replayOutput(program, LootListProjection.Query.identity(item, null));
                 batches.computeIfAbsent(slice, ignored -> new ReplayTargets()).identities.add(id);
             }
         });
         groups.forEach((source, evidence) -> {
-            if (replayable(evidence)) {
+            if (replayable(evidence) && (full == null || LootReferenceBaseline.needsReference(full.groupProbabilities().get(source)))) {
                 var slice = LootListProjection.replayOutput(program, LootListProjection.Query.group(source));
                 batches.computeIfAbsent(slice, ignored -> new ReplayTargets()).groups.add(source);
             }
         });
-        boolean unlisted = exact.possibleUnlisted() && !exact.excludedEntries();
+        boolean unlisted = full == null && exact.possibleUnlisted() && !exact.excludedEntries();
         if (unlisted) batches.computeIfAbsent(program, ignored -> new ReplayTargets()).discover = true;
 
         var childBatches = new LinkedHashMap<LootProgram, Set<ResourceLocation>>();
         calls.forEach((target, readings) -> {
+            if (full != null && !LootReferenceBaseline.needsReference(full.childProbabilities().get(target))
+                    && full.callProbabilities().getOrDefault(target, Map.of()).values().stream()
+                    .noneMatch(LootReferenceBaseline::needsReference)) {
+                return;
+            }
             if (replayable(children.get(target)) || readings.values().stream().anyMatch(LootProbabilitySimulationJob::replayable)) {
                 var paths = new LinkedHashSet<List<LootCallSite>>();
                 readings.keySet().forEach(address -> paths.add(address.path().subList(parentDepth, address.path().size())));
@@ -404,21 +440,23 @@ final class LootProbabilitySimulationJob {
             this.samplingStatus = "no_replayable_target";
             return new Evaluation(exact, null);
         }
-        this.sampleSeed = fingerprint == null ? ThreadLocalRandom.current().nextLong() : fingerprint.digest().first();
-        return new Evaluation(exact, () -> {
+        long seed = fingerprint == null ? ThreadLocalRandom.current().nextLong() : fingerprint.digest().first();
+        return new Evaluation(exact, limit -> {
             var partial = exact;
             var budget = new LootProgramSampler.ReplayBudget();
-            int requested = Math.max(1, MAX_SAMPLES / (batches.size() + childBatches.size()));
+            this.sampleSeed = seed;
+            int requested = Math.max(1, (limit - this.samples) / (batches.size() + childBatches.size()));
             for (var batch : batches.entrySet()) {
                 var targets = batch.getValue();
-                var sampler = new LootProgramSampler(batch.getKey(), enabled, this.catalogView, this.sampleSeed, budget);
-                int draws = sampler.batchSize(Math.min(requested, MAX_SAMPLES - this.samples));
+                var sampler = new LootProgramSampler(batch.getKey(), enabled, this.catalogView, seed, budget);
+                int draws = sampler.batchSize(Math.min(requested, limit - this.samples));
                 if (draws == 0) samplingUnavailable(sampler.unavailableReason());
                 else partial = sample(sampler, draws, partial, classify, targets);
             }
             for (var batch : childBatches.entrySet()) {
-                var sampler = new LootProgramSampler(batch.getKey(), enabled, this.catalogView, this.sampleSeed, budget);
-                partial = sampleCalls(sampler, partial, parentDepth, batch.getValue(), requested);
+                var sampler = new LootProgramSampler(batch.getKey(), enabled, this.catalogView, seed, budget);
+                int draws = sampler.batchSize(Math.min(requested, limit - this.samples));
+                partial = sampleCalls(sampler, partial, parentDepth, batch.getValue(), draws);
             }
             return partial;
         });
@@ -521,8 +559,7 @@ final class LootProbabilitySimulationJob {
     }
 
     private SimulationMeasurement sampleCalls(LootProgramSampler sampler, SimulationMeasurement partial, int parentDepth,
-                                              Set<ResourceLocation> targetsToRead, int requested) {
-        int draws = sampler.batchSize(Math.min(requested, MAX_SAMPLES - this.samples));
+                                              Set<ResourceLocation> targetsToRead, int draws) {
         if (draws == 0) {
             samplingUnavailable(sampler.unavailableReason());
             return partial;
@@ -593,6 +630,10 @@ final class LootProbabilitySimulationJob {
         if (this.sampling != null) this.sampling.cancel(true);
     }
 
+    List<BlackboxLootProbe.Region> probePrograms() {
+        return probePrograms;
+    }
+
     @Nullable SimResult result() {
         return this.result;
     }
@@ -616,7 +657,7 @@ final class LootProbabilitySimulationJob {
                 + " peak_weight_states=" + peakWeightStates + " peak_state_weight_span=" + peakStateWeightSpan;
     }
 
-    private record Evaluation(SimulationMeasurement measurement, @Nullable Supplier<SimulationMeasurement> sample) {
+    private record Evaluation(SimulationMeasurement measurement, @Nullable IntFunction<SimulationMeasurement> sample) {
     }
 
     void commitObservations(boolean baseline) {

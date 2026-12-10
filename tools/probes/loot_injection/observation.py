@@ -109,12 +109,12 @@ def read_selected(case, table, mode, *, position=None, luck=None, after=None):
                        timeout=75)
 
 
-def open_chest(case, table=PARENT):
+def open_chest(case, table=PARENT, *, seed=SEED, capture='actual-chest', take=True):
     case.own_scene()
     load_area(case, -2, -3, 2, 2)
     build_scene(case, 'fill -2 99 -3 2 99 2 minecraft:stone',
                 'fill -2 100 -3 2 102 2 minecraft:air',
-                f'setblock 0 100 1 minecraft:chest{{LootTable:"{table}",LootTableSeed:{SEED}L}}')
+                f'setblock 0 100 1 minecraft:chest{{LootTable:"{table}",LootTableSeed:{seed}L}}')
     move_player(case, ARENA_POSITION, ARENA_ROTATION)
     case.action('client', 'Probe.closeScreen()')
     chest = lambda: case.server.evaluate('Probe.observationChest(0, 100, 1)')
@@ -126,13 +126,15 @@ def open_chest(case, table=PARENT):
              lambda state: (state['screen'] or '').endswith('ContainerScreen'))
     opened = case.expect('右键开箱消耗原生战利品表', chest,
                          lambda value: value is not None and value['pending'] is None, expected='LootTable cleared')
-    path = case.runtime.directory / 'loot-observation-actual-chest.png'
-    capture = capture_frame(case, path)
-    case.equal('截图显示原版容器', capture['screen'].endswith('ContainerScreen'), True)
-    case.record['screenshots'].append(capture | {'relative': path.name})
-    case.action('client', 'Probe.observationQuickTakeChest()')
-    case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
-    move_player(case, ARENA_POSITION, (180, 0))
+    if capture:
+        path = case.runtime.directory / f'loot-observation-{capture}.png'
+        frame = capture_frame(case, path)
+        case.equal('截图显示原版容器', frame['screen'].endswith('ContainerScreen'), True)
+        case.record['screenshots'].append(frame | {'relative': path.name})
+    if take:
+        case.action('client', 'Probe.observationQuickTakeChest()')
+        case.action('client', '(Probe.client().player.closeContainer(), Probe.closeScreen())')
+        move_player(case, ARENA_POSITION, (180, 0))
     return {'before': before, 'opened': opened}
 
 

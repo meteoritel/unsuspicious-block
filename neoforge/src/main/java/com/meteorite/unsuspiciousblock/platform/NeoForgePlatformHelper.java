@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.platform;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
@@ -25,6 +26,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 /** NeoForge 平台实现 */
 public class NeoForgePlatformHelper implements IPlatformHelper {
@@ -42,6 +44,11 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     @Override
     public LootRuleCapture captureLootRules(MinecraftServer server) {
         return NeoForgeLootProbabilityRules.capture(server);
+    }
+
+    @Override
+    public Optional<List<ItemStack>> probeBlackboxLoot(BlackboxLootTrial trial) {
+        return NeoForgeLootProbabilityRules.probe(trial);
     }
 
     @Override

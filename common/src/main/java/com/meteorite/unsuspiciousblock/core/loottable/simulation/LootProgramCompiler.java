@@ -448,7 +448,11 @@ final class LootProgramCompiler {
         if (trials == null || mathematical.known()) {
             return mathematical;
         }
-        return trials.bind(condition, predicates, host, tool, queriedTable, unboundQuery,
+        var contract = rules.conditionSampling(condition);
+        if (contract == null && !rules.allowsAutomaticConditionTrial(condition)) {
+            return mathematical;
+        }
+        return trials.bind(condition, contract, predicates, host, tool, queriedTable, unboundQuery,
                 profile.luck(), unboundFreshLuck, mathematical);
     }
 

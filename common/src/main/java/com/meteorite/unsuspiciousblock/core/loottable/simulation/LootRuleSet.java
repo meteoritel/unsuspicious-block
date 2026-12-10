@@ -51,6 +51,8 @@ public final class LootRuleSet {
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, LootConditionInfo> analyzedConditions =
             Collections.synchronizedMap(new IdentityHashMap<>());
+    // 条件试探和失败登记都在服务端主线程进行。
+    private final Set<LootItemCondition> failedConditionTrials = Collections.newSetFromMap(new IdentityHashMap<>());
     private volatile Set<ResourceLocation> coveredTables = Set.of();
     private volatile RuleIndex index;
 
@@ -260,6 +262,20 @@ public final class LootRuleSet {
                 Optional.ofNullable(Services.PLATFORM.lootConditionSampling(key, ops))).orElse(null);
     }
 
+    boolean allowsAutomaticConditionTrial(LootItemCondition condition) {
+        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        return id != null && !ResourceLocation.DEFAULT_NAMESPACE.equals(id.getNamespace())
+                && resolvedCondition(condition) == null && conditionSemantics(condition) instanceof ConditionSemantics.Unknown;
+    }
+
+    boolean conditionTrialFailed(LootItemCondition condition) {
+        return failedConditionTrials.contains(condition);
+    }
+
+    void recordConditionTrialFailure(LootItemCondition condition) {
+        failedConditionTrials.add(condition);
+    }
+
     ConditionSemantics conditionSemantics(LootItemCondition condition) {
         return analyzedCondition(condition).semantics();
     }
@@ -300,6 +316,10 @@ public final class LootRuleSet {
                     }
                     default -> {
                         if (unreadable && child == null) return rule.owner();
+                        if (child == null && branch.effect() instanceof RuleEffect.WeightedSelect weighted
+                                && weighted.choices().stream().allMatch(choice -> hasUnreadableConditions(choice.conditions()))) {
+                            return rule.owner();
+                        }
                     }
                 }
             }

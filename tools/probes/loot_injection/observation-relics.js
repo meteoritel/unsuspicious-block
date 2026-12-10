@@ -6,9 +6,12 @@ Probe.observationGreed = function () {
     var result = curios.findFirstCurio(ring);
     if (result.isEmpty()) return null;
     var stack = result.get().stack();
-    var ability = ring.getRelicData(player, stack).getAbilitiesData().getAbilityData('greed');
+    var relic = ring.getRelicData(player, stack);
+    var leveling = relic.getLevelingData();
+    var ability = relic.getAbilitiesData().getAbilityData('greed');
     return {slot: String(result.get().slotContext().identifier()), usable: ability.canPlayerUse(player),
         chance: Number(ability.getStatData('chance').getValue()),
+        experience: Number(leveling.getExperience()), sourceExperience: Number(leveling.getTotalSourceExperience()),
         nullified: Number(ability.getStatisticData().getMetricData('nullified_tables').getValue())};
 };
 

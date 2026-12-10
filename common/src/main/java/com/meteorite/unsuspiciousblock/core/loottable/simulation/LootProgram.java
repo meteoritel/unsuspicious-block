@@ -376,6 +376,11 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
                   String injectionOwner, boolean unreadableCondition, List<Item> possibleItems,
                   List<WeightedDraw> weightedDraws, Set<UnknownReason> causes,
                   @Nullable RuleEffect.OpaqueEffect opaqueEffect) {
+        Effect withDraws(List<Call> calls) {
+            return new Effect(gate, operation, items, calls, itemChance, tests, removedItem, injectionOwner,
+                    unreadableCondition, possibleItems, weightedDraws, causes, opaqueEffect);
+        }
+
         @Nullable String inlineSource() {
             return CatalogTopology.injectionSource(injectionOwner);
         }

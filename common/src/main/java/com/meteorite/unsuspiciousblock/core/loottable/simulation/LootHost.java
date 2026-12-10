@@ -141,20 +141,18 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
     }
 
     /** 检查实机实体角色和原点与场景输入相符。 */
-    public boolean matchesObservation(SimulationProfile profile, LootContext context) {
-        var host = bindScenario(profile);
+    public boolean matchesObservation(LootContext context) {
         var entity = context.getParamOrNull(LootContextParams.THIS_ENTITY);
-        if (host.origin() && !context.hasParam(LootContextParams.ORIGIN)) {
+        if (origin() && !context.hasParam(LootContextParams.ORIGIN)) {
             return false;
         }
-        return switch (host.fact(LootContextParams.THIS_ENTITY)) {
-            case ABSENT -> entity == null;
-            case UNBOUND -> false;
-            case PRESENT -> switch (host.actor()) {
-                case PLAYER -> entity instanceof Player;
-                case FISHING_HOOK -> entity instanceof FishingHook;
-                case OTHER, UNRESOLVED -> false;
-            };
+        var fact = fact(LootContextParams.THIS_ENTITY);
+        if (entity == null) return fact != Fact.PRESENT;
+        if (fact == Fact.ABSENT) return false;
+        return switch (actor()) {
+            case PLAYER -> entity instanceof Player;
+            case FISHING_HOOK -> entity instanceof FishingHook;
+            case OTHER, UNRESOLVED -> false;
         };
     }
 

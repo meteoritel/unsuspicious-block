@@ -118,6 +118,23 @@ public final class LootStackLedger {
         save(stack, state(stack, shares, prior.transformation()));
     }
 
+    /** 给可解析注入的子表产物补齐修改器来源，供实机来源组取同抽并集。 */
+    public void attributeNativeModifier(ItemStack stack, ResourceLocation modifier) {
+        var prior = stacks.get(stack);
+        if (prior == null) return;
+        var shares = new ArrayList<Share>(prior.shares().size());
+        boolean changed = false;
+        for (var share : prior.shares()) {
+            var source = share.source();
+            if (source.kind() == Kind.CHILD_TABLE && source.modifierId() == null) {
+                source = new Source(source.kind(), source.path(), modifier, source.blackBoxSource());
+                changed = true;
+            }
+            shares.add(new Share(source, share.count()));
+        }
+        if (changed) save(stack, state(stack, shares, prior.transformation()));
+    }
+
     /** 保留实际调用事实，统一在抽取成功后与目录比对。 */
     public void recordCall(ChildCall call) {
         if (active()) calls.add(call);
@@ -180,12 +197,13 @@ public final class LootStackLedger {
     }
 
     /** 在根调用正常返回后交付最终存活证据，包含空结果。 */
-    public void observeRoot(LootContext context) {
+    public void observeRoot(LootContext context, ResourceLocation modifierQuery) {
         var output = rootOutput;
         if (output == null || !active() || !matchesResources()) {
             return;
         }
         Set<LootResultSignature> hits = new LinkedHashSet<>();
+        Set<String> sources = new LinkedHashSet<>();
         Set<ResourceLocation> ambiguous = new LinkedHashSet<>();
         for (var stack : output.order()) {
             for (var share : output.stacks().get(stack).shares()) {
@@ -194,10 +212,16 @@ public final class LootStackLedger {
                 } else {
                     var signature = LootSession.signature(stack, share.source());
                     hits.add(signature);
+                    String owner = signature.similarInjectionSource();
+                    if (owner == null && share.source().modifierId() != null) {
+                        owner = ArchaeologyJournalServerCatalog.lootModifierOwner(server, modifierQuery,
+                                share.source().modifierId());
+                    }
+                    if (owner != null) sources.add(owner);
                 }
             }
         }
-        ArchaeologyJournalServerCatalog.recordLootObservation(server, root, context, hits, ambiguous);
+        ArchaeologyJournalServerCatalog.recordLootObservation(server, root, context, hits, sources, ambiguous);
     }
 
     /** 交付只保留实际存在的栈。在已知的交付边界容许唯一的拷贝或拆栈。 */
@@ -248,6 +272,21 @@ public final class LootStackLedger {
             });
             for (CopyCandidates group : candidates.values()) {
                 if (group.donor == null) continue;
+                if (!delivery && source.blackBoxSource() != null) {
+                    // 跨修改器边界仅能确认超出前序可配对份额的同组件新增数量。
+                    long added = Math.max(0, group.units() - group.available);
+                    for (var stack : group.outputs) {
+                        int confirmed = (int) Math.min(added, stack.getCount());
+                        int uncertain = stack.getCount() - confirmed;
+                        var shares = new ArrayList<Share>(2);
+                        if (confirmed > 0) shares.add(new Share(source, confirmed));
+                        if (uncertain > 0) shares.add(new Share(AMBIGUOUS, uncertain));
+                        after.put(stack, state(stack, shares, null));
+                        added -= confirmed;
+                    }
+                    ambiguous++;
+                    continue;
+                }
                 boolean unique = delivery && !group.ambiguous && group.units() == group.available;
                 int offset = group.offset;
                 for (ItemStack stack : group.outputs) {
@@ -457,7 +496,7 @@ public final class LootStackLedger {
             if (donor != null || source.shares().size() != 1) ambiguous = true;
             donor = source;
             offset = retained;
-            available = lost;
+            available += lost;
         }
 
         private long units() {

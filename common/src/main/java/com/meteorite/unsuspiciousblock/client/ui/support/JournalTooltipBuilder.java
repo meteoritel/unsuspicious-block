@@ -85,7 +85,12 @@ public final class JournalTooltipBuilder {
             spec.line(Component.literal(signature.itemId().toString()).withStyle(TooltipBuilder.HINT));
             List<Chip> stats = new ArrayList<>();
             if (data.probability() != null) {
-                stats.add(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(data.probability()), true));
+                var value = JournalProbability.tooltipValue(data.probability());
+                if (data.probability() instanceof Probability.Sampled(var hits, var draws)) {
+                    value.append(" (").append(Integer.toString(hits)).append("/")
+                            .append(Integer.toString(draws)).append(")");
+                }
+                stats.add(new Chip(UiAtlas.TT_CHANCE, value, true));
             }
             if (data.count() >= 0) {
                 stats.add(new Chip(UiAtlas.TT_COUNT, Component.literal(Integer.toString(data.count())), true));

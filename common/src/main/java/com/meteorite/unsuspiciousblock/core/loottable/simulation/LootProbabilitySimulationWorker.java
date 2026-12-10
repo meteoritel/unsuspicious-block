@@ -10,6 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerpri
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogSimulationSubmission.Publication;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.SiteKey;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
@@ -23,9 +24,11 @@ import java.lang.management.ThreadMXBean;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -88,6 +91,8 @@ public final class LootProbabilitySimulationWorker {
      * 每玩家在途请求计数——入队时加、完成时减；玩家退出时残留由上限自行收敛。
      */
     private final Map<UUID, Integer> playerInFlight = new HashMap<>();
+    private final Map<ResourceLocation, Integer> slowProbeCalls = new HashMap<>();
+    private final Set<ResourceLocation> fusedModifiers = new HashSet<>();
     private final ExecutorService computation = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "USB loot probability");
         thread.setDaemon(true);
@@ -163,7 +168,7 @@ public final class LootProbabilitySimulationWorker {
                                     Map<ResourceLocation, List<LootInvocationAddress>> callGroups,
                                     RuleInputs rules,
                                     @Nullable UUID requester, @Nullable SimulationTicket ticket, boolean baseline,
-                                    @Nullable MeasurementFingerprint fingerprint) {
+                                    @Nullable MeasurementFingerprint fingerprint, @Nullable BlackboxLootTrial.Target probe) {
         public SimulationRequest {
             callGroups = Map.copyOf(callGroups);
             if (!ref.address().equals(plan.address())) {
@@ -173,7 +178,7 @@ public final class LootProbabilitySimulationWorker {
 
         /** 把同一次绑定的持久化键交给工作项，提交时沿用该输入快照。 */
         public SimulationRequest withFingerprint(@Nullable MeasurementFingerprint value) {
-            return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, requester, ticket, baseline, value);
+            return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, requester, ticket, baseline, value, probe);
         }
 
         /** 从签发地址取得分片和求值共用的表身份。 */
@@ -186,14 +191,15 @@ public final class LootProbabilitySimulationWorker {
         public SimulationInput input() { return plan.input(); }
 
         private WorkKey dedupKey() {
-            return new WorkKey(ref.generation(), ref.address(), input());
+            return new WorkKey(ref.generation(), ref.address(), input(), probe == null ? null : probe.key());
         }
     }
 
     /** 一次概率请求使用的同代资源、规则与物品身份。 */
     public record RuleInputs(LootTableSourceSnapshot tables, LootRuleSet modifiers, LootSignaturePolicy identity) {}
 
-    private record WorkKey(long generation, LootInvocationAddress address, SimulationInput input) {}
+    private record WorkKey(long generation, LootInvocationAddress address, SimulationInput input,
+                           @Nullable SiteKey probe) {}
 
     /** 客户端请求与已签发调用引用的配对。 */
     public record SimulationTicket(long requestId, LootInvocationRef ref) {}
@@ -278,6 +284,8 @@ public final class LootProbabilitySimulationWorker {
         current = null;
         enqueued.clear();
         playerInFlight.clear();
+        slowProbeCalls.clear();
+        fusedModifiers.clear();
         pendingPlayerTasks = 0;
         cacheRequest = null;
         resetQueueStats();
@@ -305,6 +313,7 @@ public final class LootProbabilitySimulationWorker {
         prioritizePlayers();
 
         boolean attempted = false;
+        boolean advancedProbe = false;
         while (!attempted || System.nanoTime() < deadlineNanos) {
             attempted = true;
             if (this.current == null) {
@@ -313,8 +322,9 @@ public final class LootProbabilitySimulationWorker {
             if (this.current == null) {
                 break;
             }
-            if (advanceCurrent(server, level, deadlineNanos)) {
+            if (advanceCurrent(server, level, deadlineNanos, !advancedProbe)) {
                 drainedGeneration = this.current.request.generation();
+                advancedProbe |= this.current.probe != null;
                 this.current = null;
             } else {
                 break;
@@ -383,7 +393,7 @@ public final class LootProbabilitySimulationWorker {
     }
 
     // 返回 true 表示当前任务已经完成或失败，可继续消费预算内的下一任务。
-    private boolean advanceCurrent(MinecraftServer server, ServerLevel level, long deadlineNanos) {
+    private boolean advanceCurrent(MinecraftServer server, ServerLevel level, long deadlineNanos, boolean allowProbe) {
         WorkItem item = this.current;
         if (item.startedNanos == 0L) {
             item.startedNanos = System.nanoTime();
@@ -408,12 +418,41 @@ public final class LootProbabilitySimulationWorker {
                 return false;
             }
             completedResult = item.job.result();
+            var target = item.request.probe();
+            if (completedResult != null && completedResult.successful() && target != null
+                    && item.priority == Priority.HIGH && !item.requesters.isEmpty()
+                    && item.requesters.keySet().stream().anyMatch(id -> server.getPlayerList().getPlayer(id) != null)) {
+                if (!allowProbe) return false;
+                if (item.probe == null) {
+                    item.probe = new BlackboxLootProbe(item.request, target, item.job.probePrograms(),
+                            slowProbeCalls, fusedModifiers, id -> {
+                        fusedModifiers.add(id);
+                        ArchaeologyJournalServerCatalog.invalidateBlackboxEvidence(server, item.request.generation(), id);
+                    });
+                }
+                long probeDeadline = Math.min(deadlineNanos, System.nanoTime() + BlackboxLootProbe.TICK_BUDGET_NANOS);
+                if (!item.probe.advance(probeDeadline)) {
+                    if (item.probe.previewReady()) publishPreview(server, item, completedResult, item.probe.evidence());
+                    else if (!item.probeStarted) publishPreview(server, item, completedResult, null);
+                    item.probeStarted = true;
+                    return false;
+                }
+                item.probe.logFinished();
+            }
         } finally {
             item.activeNanos += System.nanoTime() - sliceStartNanos;
             item.activeCpuNanos += currentThreadCpuTime() - sliceStartCpuNanos;
         }
         complete(server, item, completedResult);
         return true;
+    }
+
+    private static void publishPreview(MinecraftServer server, WorkItem item, LootProbabilitySimulator.SimResult base,
+                                       @Nullable BlackboxLootEvidence evidence) {
+        var preview = new LootProbabilitySimulator.SimResult(base.tableId(), base.input(), base.measurement(), true, false);
+        var submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
+        CatalogSimulationDelivery.deliver(server,
+                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server, evidence));
     }
 
     private void complete(MinecraftServer server, WorkItem item,
@@ -433,7 +472,8 @@ public final class LootProbabilitySimulationWorker {
         }
         CatalogSimulationSubmission submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
         long publishStart = System.nanoTime();
-        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server);
+        var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server,
+                item.probe == null ? null : item.probe.evidence());
         CatalogSimulationDelivery.deliver(server, published);
         long finishedNanos = System.nanoTime();
         SubmissionOutcome outcome = published.outcome();
@@ -497,6 +537,8 @@ public final class LootProbabilitySimulationWorker {
         private Priority priority;
         private Publication publication;
         private LootProbabilitySimulationJob job;
+        private @Nullable BlackboxLootProbe probe;
+        private boolean probeStarted;
         private long startedNanos;
         private long activeNanos;
         /**

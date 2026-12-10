@@ -9,8 +9,8 @@ import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
@@ -37,8 +37,14 @@ import java.util.concurrent.TimeUnit;
 final class LootConditionTrials {
     private static final int MAX_DRAWS = 2048;
     private static final int MIN_DRAWS = 16;
-    private static final long CONDITION_BUDGET = TimeUnit.MILLISECONDS.toNanos(2);
+    private static final int FAST_PATH_DRAWS = 2;
+    private static final long CONDITION_BUDGET = TimeUnit.MILLISECONDS.toNanos(10);
     private static final long SEED = 0x74C82B26L;
+    private static final long SECOND_SEED = 0x2E0BDFAFL;
+    private static final List<LootContextParam<?>> SAFE_PARAMETERS = List.of(
+            LootContextParams.TOOL, LootContextParams.ENCHANTMENT_ACTIVE,
+            LootContextParams.ENCHANTMENT_LEVEL, LootContextParams.EXPLOSION_RADIUS);
+    private static final LootContextParamSet TRIAL_PARAMETERS = trialParameters();
 
     private final ServerLevel level;
     private final LootRuleSet rules;
@@ -55,52 +61,61 @@ final class LootConditionTrials {
         this.deadline = deadline;
     }
 
-    Gate bind(LootItemCondition condition, LootPredicateReferences predicates, LootHost host, ItemStack stack,
-              @Nullable ResourceLocation query,
+    Gate bind(LootItemCondition condition, @Nullable ConditionSampling contract, LootPredicateReferences predicates,
+              LootHost host, ItemStack stack, @Nullable ResourceLocation query,
               boolean unboundQuery, float luck, boolean unboundLuck, Gate unresolved) {
-        var contract = rules.conditionSampling(condition);
-        if (contract == null) {
-            return unavailable(condition, query, "no_execution_contract", unresolved);
+        if (rules.conditionTrialFailed(condition)) {
+            return unresolved;
         }
-        if (contract.readsQuery() && unboundQuery || contract.readsLuck() && unboundLuck) {
+        if (contract != null && (contract.readsQuery() && unboundQuery || contract.readsLuck() && unboundLuck)) {
             return unavailable(condition, query, "unbound_query_or_luck", unresolved);
         }
 
-        var references = new LinkedHashSet<>(contract.additionalParams());
-        if (!collectParams(condition, predicates, references)) {
-            return unavailable(condition, query, "missing_predicate", unresolved);
+        var references = new LinkedHashSet<LootContextParam<?>>();
+        if (contract != null) {
+            references.addAll(contract.additionalParams());
         }
-        var values = host.values();
+        try {
+            if (!collectParams(condition, predicates, references)) {
+                return unavailable(condition, query, "missing_predicate", unresolved);
+            }
+        } catch (RuntimeException | LinkageError | AssertionError failure) {
+            fail(condition, query, failure);
+            return unresolved;
+        }
+
+        var provided = new LinkedHashSet<LootContextParam<?>>();
+        for (var parameter : SAFE_PARAMETERS) {
+            if (host.fact(parameter) == Fact.PRESENT) {
+                provided.add(parameter);
+            }
+        }
         for (var parameter : references) {
             Fact fact = host.fact(parameter);
-            if (fact == Fact.UNBOUND || fact == Fact.PRESENT && !hasTrialValue(parameter, values)) {
+            boolean needsUnavailableValue = fact != Fact.ABSENT
+                    || contract == null && !SAFE_PARAMETERS.contains(parameter);
+            if (!provided.contains(parameter) && needsUnavailableValue) {
                 return unavailable(condition, query, "unbound_parameter:" + parameter, unresolved);
             }
         }
-        var selected = new Values(
-                references.contains(LootContextParams.ENCHANTMENT_ACTIVE) ? values.enchantmentActive() : null,
-                references.contains(LootContextParams.ENCHANTMENT_LEVEL) ? values.enchantmentLevel() : null,
-                references.contains(LootContextParams.EXPLOSION_RADIUS) ? values.explosionRadius() : null);
-        ItemStack tool = references.contains(LootContextParams.TOOL) && host.tool() ? stack : null;
-        var inputs = new Inputs(tool, selected, contract.readsQuery() ? query : null, contract.readsLuck() ? luck : 0);
+
+        ItemStack tool = provided.contains(LootContextParams.TOOL) ? stack : null;
+        var inputs = new Inputs(host, Set.copyOf(provided), tool, query, unboundQuery, luck, unboundLuck);
         var candidates = readings.computeIfAbsent(condition, ignored -> new ArrayList<>());
         for (Reading candidate : candidates) {
             if (candidate.inputs.equivalent(inputs)) {
                 return measure(condition, candidate, unresolved);
             }
         }
-        var parameterSet = LootContextParamSet.builder();
-        references.forEach(parameterSet::optional);
-        var reading = new Reading(inputs, parameterSet.build());
+        var reading = new Reading(inputs);
         candidates.add(reading);
         return measure(condition, reading, unresolved);
     }
 
-    private static boolean hasTrialValue(LootContextParam<?> param, Values values) {
-        return param == LootContextParams.TOOL
-                || param == LootContextParams.ENCHANTMENT_ACTIVE && values.enchantmentActive() != null
-                || param == LootContextParams.ENCHANTMENT_LEVEL && values.enchantmentLevel() != null
-                || param == LootContextParams.EXPLOSION_RADIUS && values.explosionRadius() != null;
+    private static LootContextParamSet trialParameters() {
+        var parameters = LootContextParamSet.builder();
+        SAFE_PARAMETERS.forEach(parameters::optional);
+        return parameters.build();
     }
 
     private static boolean collectParams(LootItemCondition condition, LootPredicateReferences predicates,
@@ -120,9 +135,14 @@ final class LootConditionTrials {
         if (!reading.done) {
             observe(condition, reading);
         }
-        if (reading.failed || reading.draws < MIN_DRAWS) {
-            return unavailable(condition, reading.inputs.query(), reading.failed ? "condition_failed" : "insufficient_samples",
-                    unresolved);
+        if (reading.missing != null) {
+            return unavailable(condition, reading.inputs.query(), reading.missing, unresolved);
+        }
+        if (rules.conditionTrialFailed(condition)) {
+            return unresolved;
+        }
+        if (!reading.deterministic && reading.draws < MIN_DRAWS) {
+            return unavailable(condition, reading.inputs.query(), "insufficient_samples:" + reading.draws, unresolved);
         }
         return Gate.estimate((double) reading.hits / reading.draws);
     }
@@ -139,66 +159,107 @@ final class LootConditionTrials {
     }
 
     private void observe(LootItemCondition condition, Reading reading) {
-        while (reading.draws < MAX_DRAWS && reading.nanos < CONDITION_BUDGET) {
+        while (reading.draws < MAX_DRAWS && (reading.draws < FAST_PATH_DRAWS || reading.nanos < CONDITION_BUDGET)) {
             if (System.nanoTime() >= deadline) {
                 throw new Yield();
             }
+            if (reading.draws == FAST_PATH_DRAWS - 1) {
+                reading.random.setSeed(SECOND_SEED);
+            }
+            var inputs = reading.inputs;
+            var access = reading.access;
+            var context = context(reading);
             long start = System.nanoTime();
             try {
-                if (condition.test(context(reading))) {
+                if (access.test(condition, context)) {
                     reading.hits++;
                 }
                 reading.draws++;
+            } catch (LootTrialAccess.UnboundInput ignored) {
+                break;
             } catch (RuntimeException | LinkageError | AssertionError failure) {
-                var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-                Constants.LOG.debug("{}Loot condition trial failed for {}", Constants.LOG_TAG, id, failure);
-                reading.failed = true;
+                if (access.missing() == null) {
+                    fail(condition, inputs.query(), failure);
+                }
                 break;
             } finally {
                 reading.nanos += System.nanoTime() - start;
+                reading.missing = access.missing();
+            }
+            if (reading.missing != null) {
+                break;
+            }
+            if (reading.draws == FAST_PATH_DRAWS && reading.random.calls == 0
+                    && (reading.hits == 0 || reading.hits == FAST_PATH_DRAWS)) {
+                reading.deterministic = true;
+                break;
             }
         }
         reading.done = true;
     }
 
+    private void fail(LootItemCondition condition, @Nullable ResourceLocation query, Throwable failure) {
+        rules.recordConditionTrialFailure(condition);
+        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        Constants.LOG.debug("{}Loot condition trial failed: type={} query={} exception={}",
+                Constants.LOG_TAG, id, query, failure.getClass().getSimpleName(), failure);
+    }
+
     private LootContext context(Reading reading) {
         var inputs = reading.inputs;
-        var values = inputs.values();
+        Values values = inputs.host().values();
         ItemStack tool = inputs.tool();
         var params = new LootParams.Builder(level)
-                .withLuck(inputs.luck())
-                .withOptionalParameter(LootContextParams.TOOL, tool == null ? null : tool.copy())
+                .withLuck(inputs.unboundLuck() ? 0 : inputs.luck())
+                .withOptionalParameter(LootContextParams.TOOL, tool == null ? null : LootProgram.copyForFunction(tool))
                 .withOptionalParameter(LootContextParams.ENCHANTMENT_ACTIVE, values.enchantmentActive())
                 .withOptionalParameter(LootContextParams.ENCHANTMENT_LEVEL, values.enchantmentLevel())
                 .withOptionalParameter(LootContextParams.EXPLOSION_RADIUS, values.explosionRadius());
-        var builder = new LootContext.Builder(params.create(reading.parameters))
+        var builder = new LootContext.Builder(params.create(TRIAL_PARAMETERS))
                 .withOptionalRandomSource(reading.random);
-        if (inputs.query() != null) {
+        if (!inputs.unboundQuery() && inputs.query() != null) {
             Services.PLATFORM.bindLootTrialQuery(builder, inputs.query());
         }
         return builder.create(Optional.empty());
     }
 
-    private record Inputs(@Nullable ItemStack tool, Values values, @Nullable ResourceLocation query, float luck) {
+    private record Inputs(LootHost host, Set<LootContextParam<?>> provided, @Nullable ItemStack tool,
+                          @Nullable ResourceLocation query, boolean unboundQuery, float luck, boolean unboundLuck) {
         boolean equivalent(Inputs other) {
-            return Objects.equals(query, other.query) && luck == other.luck && values.equals(other.values)
+            return host.equals(other.host) && Objects.equals(query, other.query) && unboundQuery == other.unboundQuery
+                    && luck == other.luck && unboundLuck == other.unboundLuck
                     && (tool == null ? other.tool == null : other.tool != null && ItemStack.matches(tool, other.tool));
         }
     }
 
     private static final class Reading {
         private final Inputs inputs;
-        private final LootContextParamSet parameters;
-        private final RandomSource random = RandomSource.create(SEED);
+        private final LootTrialAccess access;
+        private final TrialRandom random = new TrialRandom();
         private int hits;
         private int draws;
         private long nanos;
-        private boolean failed;
+        private @Nullable String missing;
+        private boolean deterministic;
         private boolean done;
 
-        private Reading(Inputs inputs, LootContextParamSet parameters) {
+        private Reading(Inputs inputs) {
             this.inputs = inputs;
-            this.parameters = parameters;
+            this.access = new LootTrialAccess(inputs.host(), inputs.provided(), inputs.unboundLuck(), inputs.unboundQuery());
+        }
+    }
+
+    private static final class TrialRandom extends LegacyRandomSource {
+        private int calls;
+
+        private TrialRandom() {
+            super(SEED);
+        }
+
+        @Override
+        public int next(int bits) {
+            calls++;
+            return super.next(bits);
         }
     }
 

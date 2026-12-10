@@ -97,6 +97,13 @@ public final class ScenarioControlsView {
             return !excludedRuleIds.isEmpty();
         }
 
+        /** 显示外部规则对掉落的影响，以及它在当前参考基线中的状态。 */
+        public Component baselineImpactText() {
+            return hasExcludedBaseline()
+                    ? ScenarioSession.text("modifiers.reference_excluded_impact", impactText())
+                    : impactText();
+        }
+
         /** 合并后的单句玩家可读影响描述（如「可能增减掉落」）。 */
         public Component impactText() {
             if (impacts.size() == 1) {

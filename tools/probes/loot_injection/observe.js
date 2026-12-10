@@ -106,6 +106,26 @@ function activeLootModifier(modifierId) {
     return Probe.lootModifierBridge().active().get(Probe.id(modifierId));
 }
 
+Probe.lootOpaqueCalls = function (ids) {
+    var result = {};
+    ids.forEach(function (id) {
+        var row = activeLootModifier('usb_probe_blackbox:' + id).observation();
+        result[id] = {trials: Number(row.get('trials')), realDraws: Number(row.get('realDraws')), ticks: Number(row.get('ticks')),
+            unsafe: Number(row.get('unsafe')), origins: Array.from(row.get('origins'), String),
+            biomes: Array.from(row.get('biomes'), String).sort()};
+    });
+    return result;
+};
+
+Probe.lootWatchOpaqueChunks = function (start) {
+    var fixture = this.type('com.meteorite.tools.lootprobe.OpaqueDraw');
+    if (start) {
+        fixture.watchChunks();
+        return true;
+    }
+    return Array.from(fixture.finishWatchingChunks(), String).sort();
+};
+
 Probe.lootInjectionSelectFixtureTables = function (modifierId, tableIds) {
     var ids = new (Probe.type('java.util.ArrayList'))();
     tableIds.forEach(function (id) { ids.add(Probe.id(id)); });

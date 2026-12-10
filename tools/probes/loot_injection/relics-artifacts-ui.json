@@ -1,31 +1,45 @@
 {
-  "beforeUnlock": {
-    "minecraft:chests/buried_treasure": {"status": "PENDING"}
-  },
   "tables": {
-    "minecraft:chests/buried_treasure": {
-      "status": "COMPLETE",
-      "signatures": {
-        "relics:experience_disperser": ["usb_sig|PLAIN|relics:experience_disperser|"],
-        "relics:roller_skate": ["usb_sig|PLAIN|relics:roller_skate|"]
-      },
-      "items": {"minecraft:cooked_cod": [0.75, 0.75], "minecraft:heart_of_the_sea": [1, 1]},
-      "evidence": {"minecraft:cooked_cod": {"kind": "Exact"}, "minecraft:heart_of_the_sea": {"kind": "Exact"}},
-      "groups": {"artifacts": [0.25, 0.25]},
-      "groupEvidence": {"artifacts": {"kind": "Exact"}},
-      "excludedEntries": true
-    }
+    "minecraft:chests/buried_treasure": {}
   },
-  "client": {
-    "minecraft:chests/buried_treasure": {
-      "search": "埋藏的宝藏",
-      "items": {
-        "minecraft:cooked_cod": {"state": "EXACT", "card": "75%"}
-      },
-      "gridSources": {
-        "artifacts": {"slot": 0, "opens": true},
-        "relics": {"slot": 1, "opens": true}
-      }
-    }
+  "linkedModUi": {
+    "search": "埋藏的宝藏",
+    "initialSeeds": [
+      11,
+      31,
+      47,
+      83,
+      103,
+      131,
+      157,
+      181,
+      211,
+      239,
+      269,
+      307,
+      337,
+      367,
+      397,
+      431,
+      467,
+      499,
+      541,
+      577,
+      617,
+      659,
+      701,
+      751
+    ],
+    "cards": {
+      "minecraft:cooked_cod": "75%*",
+      "minecraft:cooked_salmon": "75%*",
+      "minecraft:diamond": "53.1%*",
+      "minecraft:emerald": "53.1%*",
+      "unsuspiciousblock:eye_of_cat": "100%"
+    },
+    "relics": [
+      "relics:experience_disperser",
+      "relics:roller_skate"
+    ]
   }
 }

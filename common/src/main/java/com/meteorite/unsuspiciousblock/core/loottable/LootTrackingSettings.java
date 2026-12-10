@@ -11,19 +11,21 @@ public record LootTrackingSettings(boolean followBuiltinRules, List<String> disa
                                    List<String> additionalTrackingRules, List<String> excludedLootTables,
                                    @Nullable List<String> signatureExcludedComponents,
                                    @Nullable Integer maxLogEntriesPerTable,
-                                   @Nullable Long trackingTimeoutTicks) {
+                                   @Nullable Long trackingTimeoutTicks, boolean blackboxProbingEnabled,
+                                   List<String> blackboxProbingBlacklist) {
     public static final int MIN_LOG_ENTRIES = 64;
     public static final int MAX_LOG_ENTRIES = 4096;
     public static final int DEFAULT_LOG_ENTRIES = 512;
     public static final long MIN_TIMEOUT_TICKS = 600L;
     public static final long MAX_TIMEOUT_TICKS = 60000L;
     public static final long DEFAULT_TIMEOUT_TICKS = 6000L;
+    public static final boolean DEFAULT_BLACKBOX_PROBING_ENABLED = true;
     private static final List<String> DEFAULT_SIGNATURE_EXCLUSIONS = List.of("relics:data");
 
     public static final LootTrackingSettings DEFAULT = new LootTrackingSettings(
-            true, List.of(), List.of(), List.of(), null, null, null);
+            true, List.of(), List.of(), List.of(), null, null, null, DEFAULT_BLACKBOX_PROBING_ENABLED, List.of());
     static final LootTrackingSettings EMPTY = new LootTrackingSettings(
-            false, List.of(), List.of(), List.of(), null, null, null);
+            false, List.of(), List.of(), List.of(), null, null, null, false, List.of());
 
     public LootTrackingSettings {
         disabledBuiltinRules = disabledBuiltinRules.stream().map(LootTrackingSettings::requireRuleId)
@@ -32,6 +34,8 @@ public record LootTrackingSettings(boolean followBuiltinRules, List<String> disa
                 .distinct().sorted().toList();
         excludedLootTables = excludedLootTables.stream().map(LootTrackingSettings::requireExactId)
                 .distinct().sorted().toList();
+        blackboxProbingBlacklist = blackboxProbingBlacklist.stream()
+                .map(LootTrackingSettings::requireBlackboxSelector).distinct().sorted().toList();
         if (signatureExcludedComponents != null) {
             signatureExcludedComponents = signatureExcludedComponents.stream().map(LootTrackingSettings::requireExactId)
                     .distinct().sorted().toList();
@@ -56,6 +60,19 @@ public record LootTrackingSettings(boolean followBuiltinRules, List<String> disa
 
     public long timeoutTicks() {
         return trackingTimeoutTicks == null ? DEFAULT_TIMEOUT_TICKS : trackingTimeoutTicks;
+    }
+
+    /** 按完整规则 ID 或来源命名空间判断当前世界是否允许试抽。 */
+    public boolean allowsBlackboxProbe(ResourceLocation modifier) {
+        return blackboxProbingEnabled && !blackboxProbingBlacklist.contains(modifier.getNamespace())
+                && !blackboxProbingBlacklist.contains(modifier.toString());
+    }
+
+    private static String requireBlackboxSelector(String selector) {
+        boolean valid = selector.indexOf(':') >= 0 ? isExactId(selector)
+                : !selector.isEmpty() && ResourceLocation.isValidNamespace(selector);
+        if (!valid) throw new IllegalArgumentException("blackbox_probing_blacklist: " + selector);
+        return selector;
     }
 
     private static String requireRuleId(String id) {

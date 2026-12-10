@@ -593,6 +593,15 @@ public final class ScenarioWorldConstraints {
     /** 在当前场景的世界读取域上查询分支条件。 */
     public Selection selection(ScenarioControls controls, Collection<String> enabled, Collection<String> disabledMods,
                                Environment environment) {
+        return selection(controls, enabled, disabledMods, environment, true);
+    }
+
+    Selection probingSelection(ScenarioControls controls, SimulationInput input) {
+        return selection(controls, input.enabledConditions(), input.disabledMods(), input.environment(), false);
+    }
+
+    private Selection selection(ScenarioControls controls, Collection<String> enabled, Collection<String> disabledMods,
+                                Environment environment, boolean bindWitness) {
         Map<Read, Set<ResourceLocation>> allowed = new LinkedHashMap<>();
         List<List<Test>> excluded = new ArrayList<>();
         if (environment == Environment.NATURAL) {
@@ -620,7 +629,7 @@ public final class ScenarioWorldConstraints {
                 for (var test : tests) restrict(allowed, test, true);
             }
         }
-        if (environment == Environment.CONCRETE) {
+        if (environment == Environment.CONCRETE && bindWitness) {
             // 遗留大域选项仍然可选。先找到满足已选正反事实的分支，再固定每个读取。
             choices.values().stream().flatMap(List::stream)
                     .forEach(test -> allowed.putIfAbsent(test.read(), domain(allowed, test.read())));
@@ -649,32 +658,19 @@ public final class ScenarioWorldConstraints {
             this.environment = environment;
         }
 
-        /** 比对真实抽取所能确认的场景世界事实。 */
-        public boolean matchesObservation(LootContext context) {
-            for (var entry : allowed.entrySet()) {
-                var value = probeValue(entry.getKey(), context);
-                if (value == null || !entry.getValue().contains(value)) {
-                    return false;
-                }
-            }
-            for (var conjunction : excluded) {
-                boolean matches = true;
-                for (var test : conjunction) {
-                    var value = probeValue(test.read(), context);
-                    if (value == null) {
-                        return false;
-                    }
-                    matches &= test.matches().contains(value);
-                }
-                if (matches) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
         Map<Read, Set<ResourceLocation>> executionDomains() {
             return allowed;
+        }
+
+        List<ResourceLocation> originDomain(Axis axis) {
+            Set<ResourceLocation> values = null;
+            for (var entry : allowed.entrySet()) {
+                var key = AxisKey.of(entry.getKey());
+                if (key.kind() != axis || key.entity().isPresent() || !key.offset().equals(BlockPos.ZERO)) continue;
+                if (values == null) values = new LinkedHashSet<>(entry.getValue());
+                else values.retainAll(entry.getValue());
+            }
+            return values == null ? List.of() : values.stream().sorted().toList();
         }
 
         Map<Optional<EntityTarget>, Set<ResourceLocation>> biomeDomains() {

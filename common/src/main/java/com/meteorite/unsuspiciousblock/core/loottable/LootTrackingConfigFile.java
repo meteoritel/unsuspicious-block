@@ -32,6 +32,8 @@ public final class LootTrackingConfigFile {
     private static final String COMPONENTS = "signature_excluded_components";
     private static final String LOG_LIMIT = "max_log_entries_per_table";
     private static final String TIMEOUT = "tracking_timeout_ticks";
+    private static final String BLACKBOX_ENABLED = "blackbox_probing_enabled";
+    private static final String BLACKBOX_BLACKLIST = "blackbox_probing_blacklist";
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
 
     private LootTrackingConfigFile() {}
@@ -45,12 +47,11 @@ public final class LootTrackingConfigFile {
     }
 
     private static LootTrackingSettings readSettings(JsonObject json) {
-        if (json.has(FOLLOW) && !requirePrimitive(json.get(FOLLOW), FOLLOW).isBoolean()) {
-            throw new IllegalArgumentException(FOLLOW);
-        }
-        return new LootTrackingSettings(!json.has(FOLLOW) || json.get(FOLLOW).getAsBoolean(),
+        return new LootTrackingSettings(readBoolean(json, FOLLOW, true),
                 readListOrEmpty(json, DISABLED), readListOrEmpty(json, ADDITIONAL), readListOrEmpty(json, EXCLUDED),
-                readList(json, COMPONENTS), readInt(json, LOG_LIMIT), readLong(json, TIMEOUT));
+                readList(json, COMPONENTS), readInt(json, LOG_LIMIT), readLong(json, TIMEOUT),
+                readBoolean(json, BLACKBOX_ENABLED, LootTrackingSettings.DEFAULT_BLACKBOX_PROBING_ENABLED),
+                readListOrEmpty(json, BLACKBOX_BLACKLIST));
     }
 
     static void save(Path file, LootTrackingSettings settings) throws IOException {
@@ -84,6 +85,8 @@ public final class LootTrackingConfigFile {
         }
         if (settings.maxLogEntriesPerTable() != null) json.addProperty(LOG_LIMIT, settings.maxLogEntriesPerTable());
         if (settings.trackingTimeoutTicks() != null) json.addProperty(TIMEOUT, settings.trackingTimeoutTicks());
+        json.addProperty(BLACKBOX_ENABLED, settings.blackboxProbingEnabled());
+        json.add(BLACKBOX_BLACKLIST, JSON.toJsonTree(settings.blackboxProbingBlacklist()));
         return json;
     }
 
@@ -147,6 +150,13 @@ public final class LootTrackingConfigFile {
     private static List<String> readListOrEmpty(JsonObject json, String key) {
         List<String> list = readList(json, key);
         return list == null ? List.of() : list;
+    }
+
+    private static boolean readBoolean(JsonObject json, String key, boolean defaultValue) {
+        if (!json.has(key)) return defaultValue;
+        JsonPrimitive value = requirePrimitive(json.get(key), key);
+        if (!value.isBoolean()) throw new IllegalArgumentException(key);
+        return value.getAsBoolean();
     }
 
     @Nullable
