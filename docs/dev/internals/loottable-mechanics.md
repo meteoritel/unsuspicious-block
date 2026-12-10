@@ -149,7 +149,11 @@ flowchart TD
 
 已确定资格和权重的候选保留分母占位。候选资格或权重未知时，该池的相关目标保留缺口。回放按目标保留所在池的竞争票、修改器读写和具名调用依赖，再执行完整的有界批次。彼此独立的池可各自发布数值证据。
 
-解析失败的第三方叶子按 NeoForge SPI 的类型与版本约定进入条件试探。回调读取已声明的工具副本、查询表和幸运，使用注入的随机流。测量阶段将经验触发率代入权重与列表运算。按重新绑定的门控及证据生成 L1 表观测摘要。动态条件影响的测量通过指纹资格跳过 L2，由当前目录代次缓存。不透明 GLM 的概率来自可比的真实根抽取，含零命中样本。目录将同代观测叠加到基准测量，当前场景的客户端可接收修订。
+未能静态解析的第三方叶子由自动条件试探给出触发率，无需提供方先行签发试抽合同；SPI 提供的显式语义或合同在场时按其精确结果优先。试探在无实体上下文中运行：静态声明依赖未提供参数的条件直接保持未知，运行期读取未提供参数或未绑定幸运、查询表标识时立即中止，不产出虚假零值。
+
+试探随机流记录调用次数。连续少量次数内随机调用为零的条件判定为确定性开关，直接收敛并保留估算身份；出现随机调用后按单次时间切片预算继续有界采样，把经验触发率代入权重与列表运算。试探抛出的运行时异常、链接错误与断言错误在当前资源代内记为不可用，并写入带条件类型与查询标识的诊断日志。按重新绑定的门控及证据生成 L1 表观测摘要。凡由试探参与门控的测量都保留估算身份，不进入跨重启 L2 持久化，仅在当前目录代次内存中复用。
+
+不透明 GLM 的概率来自可比的真实根抽取，含零命中样本。目录将同代观测叠加到基准测量，当前场景的客户端可接收修订。
 
 服务端按代表宿主、已签发事实和有限注册域细分环境。维度和天气读取保留世界角色，群系读取还保留原点偏移和取整方式。自然环境预设在同源位置约束维度与群系。环境先按维度和天气切分，再对仍可能触发的分支按群系切分。达到区域预算时，其余读取保留未知。原版表、具名调用和有序修改器在同一区域共用世界事实。求值结果按物品签名、来源组和子表入口取跨区域包络。无可达环境使用原因状态，抽样消费可完整重放的单一区域程序。
 
@@ -165,6 +169,18 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 相同的条件区间跨地点合并时保留其原因。已证明的地点分区改变概率边界时可发布地点区间。带装备要求的路径若仍取决于玩家状态，受影响目标保留对应原因。 [考古笔记概率呈现](loottable-functions-and-display.md)
 
+### 3.6 参考基线与按需黑箱试抽
+
+有效修改器链含未建模不透明修改器并把可求解目标拉低为未知时，求值同步计算排除这些修改器后的已知规则结果，发布为参考基线并记录被隔离的修改器标识。基线保留底层证据是精确值还是条件估算，供两端区分展示。黑箱证据与实机观测只填充仍为未知的目标，不覆写已有数值，也不因假人未触发删除而把参考基线升格为精确值。 [参考基线](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootReferenceBaseline.java)
+
+不透明修改器的试抽只在玩家发起仿真请求时收集区域，预热与基准请求不携带试抽目标，因此服务端启动不产生全表试抽。平台在隔离假人上单步调用未知修改器，差分调用前后列表的栈级产物，按物品与修改器来源登记新增类似物品，并统计单品命中率与同来源并集命中率。签名以物品注册名与来源模组归并，与原表同名条目分卡。
+
+试抽原点限于目标维度已加载区块（玩家同步坐标、请求坐标或出生点与可见区块中的安全代表点），不读取未加载区块。场景指定目标群系且该坐标实际群系不符时，单次调用期间以线程局部覆盖标准群系查询，多群系目标按抽样次序轮询，调用结束还原；同步自身坐标的具体场景保持当地真实群系。 [群系定向](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/BlackboxLootScope.java) · [调用编排](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/BlackboxLootTrial.java)
+
+真实掉落结算同样把黑箱来源的产物投影为类似物品，与原表同名条目分卡统计、独立解锁与计数。实机观测的聚合样本按表入口与观测桶落在存档中，桶记录条目、宿主角色、是否携带实体、量化后的幸运与工具物品栈，不含场景入口口径，因此同工具同幸运下的自然生成地与具体场景共用同一份样本。观测不设显示门槛，首个样本即可给出带命中与抽取次数的读数，样本持续累积到上限后不再扩增。 [观测聚合](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootObservationSamples.java)
+
+预算分两层：主线程每 tick 分配独立时间切片，耗尽后保存进度礼让到下一 tick；故障判定只在抛出异常或稳态下连续严重超时阻塞时触发，触发后在当前资源代内拉黑该修改器并降级为参考基线与实机观测。单个修改器首次调用享有更宽松的冷启动窗口。连续多次既无新增也无删改的修改器判为常规口径无产出并早停，剩余预算转给有产出的修改器。试抽结果只留在当前目录代次的按需测量中，不写入跨重启 L2。
+
 ## 4. 调度与性能观测
 
 `LootProbabilitySimulationWorker` 在服务端 tick 末尾按预算推进计划准备（多区域表跨 tick 分片编译并复用代次级条件/函数解码缓存）并提交结果。后台单线程计算已绑定场景的规则。登录、重建与脏表同步只向预热集合登记表 ID（新解锁优先，其次按最近遇到顺序），Worker 每 10 tick 在高优队列空闲时至多惰性绑定 1 张表并优先查 L2 分片缓存直接发布共享基准，未命中再以低并发（至多 1 项在途）送入 `LOW` 队列。玩家打开表或切场景时立刻查当代内存与 L2，未命中即合并或提升入 `HIGH` 队列加速计算。目录重载取消过期任务，交付时检查代次令牌、生效资源和玩家进度。
@@ -177,15 +193,16 @@ INFO 逐项记录新求值的模拟结果。`Loot cache summary` 在预热和模
 
 完成日志的 `elapsed_ms` 从任务首次推进计至最终交付，涵盖跨 tick 等待和后台求值。`server_active_ms` 和 `server_cpu_ms` 只统计服务端线程的推进切片。`capture_us` 是准备规则的墙钟时间，`publish_us` 是最终提交和交付的墙钟时间。
 
-## 5. 双层结果缓存与失效机制
+## 5. 结果缓存与失效机制
 
 | 缓存层 | 索引键与证据 | 持久化与生命周期 |
 |---|---|---|
 | **L1 原始表观测** | `ObservationDigestKey`（`queryDigest + dependencyDigest` 双定长 SHA-256，覆盖表规则、子表调用边、物品默认组件与签名、附魔、特性、外层函数、共享事实与熔炼候选）；单条 512 KiB 门槛仅约束纯证据体 | `<world>/data/unsuspiciousblock/loot_cache/l1/` 按表哈希分桶压缩分片（分片格式版本 `2`），首次查询懒加载；只读命中仅更新内存热度，不重建全量快照、不标记分片脏写 |
-| **L2 最终场景测量** | `MeasurementFingerprint` 复合 SHA-256（`SEMANTIC_VERSION = 8`，覆盖调用地址、规范输入、生效表及其原生/注入闭包、有序修改器 `RuleProvenance` / 规范 Codec 摘要与活跃 `DynamicStateToken`、签名策略、上下文先验、特性旗标与熔炼结果）；证据为完整 `SimulationMeasurement` | `<world>/data/unsuspiciousblock/loot_cache/l2/` 压缩分片（分片格式版本 `2`），与 L1 共用 `manifest.dat` 原子提交索引、每 200 tick 限量刷盘（最多 2 桶）、停服刷盘与总容量 48 MiB 基准优先淘汰 |
+| **L2 最终场景测量** | `MeasurementFingerprint` 复合 SHA-256（`SEMANTIC_VERSION = 9`，覆盖调用地址、规范输入、生效表及其原生/注入闭包、有序修改器 `RuleProvenance` / 规范 Codec 摘要与活跃 `DynamicStateToken`、签名策略、上下文先验、特性旗标与熔炼结果）；证据为完整 `SimulationMeasurement` | `<world>/data/unsuspiciousblock/loot_cache/l2/` 压缩分片（分片格式版本 `2`），与 L1 共用 `manifest.dat` 原子提交索引、每 200 tick 限量刷盘（最多 2 桶）、停服刷盘与总容量 48 MiB 基准优先淘汰 |
 | **当代内存测量** | 调用地址与完整规范场景输入（`CatalogGeneration` 内存缓存） | 当前目录代次，保护共享基准，其余按最近访问淘汰 |
+| **实机观测持久化** | 表入口与观测桶（条目、宿主角色、是否携带实体、工具与量化幸运）；按表的规则结构指纹失效 | `<world>/data/unsuspiciousblock/loot_runtime_observations.dat`，与 L1/L2 分片分开存放，加载与刷盘经同一世界服务，容量按桶数封顶 |
 
-`LootCacheStorage` 由 `JournalPlayerDataService` 在服务端启停与 tick 驱动，世界启动时仅加载轻量 `manifest.dat`。包含确定性降级修改器（`Domain.cacheable() == true` 且无预算耗尽或不可复现异常）的测量同样允许写入 L2 持久化复用；仅当存在不可缓存动态依赖、求值预算耗尽或提交前指纹变化时，跳过 L2 写入并回落 L1 或重算。`/usb journal catalog rebuild` 在候选目录成功后原子清空 L1 与 L2。 [分片存储引擎](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootCacheStorage.java) · [L1 观测访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootObservationData.java) · [L2 测量访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootMeasurementData.java)
+`LootCacheStorage` 由 `JournalPlayerDataService` 在服务端启停与 tick 驱动，世界启动时仅加载轻量 `manifest.dat`。包含确定性降级修改器（`Domain.cacheable() == true` 且无预算耗尽或不可复现异常）的测量同样允许写入 L2 持久化复用；自动条件试探与黑箱试抽参与的证据使规范输入无法完整捕获，同样跳过 L2 写入；存在不可缓存动态依赖、求值预算耗尽或提交前指纹变化时亦然，均回落 L1 或重算。`/usb journal catalog rebuild` 在候选目录成功后原子清空 L1 与 L2。 [分片存储引擎](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootCacheStorage.java) · [L1 观测访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootObservationData.java) · [L2 测量访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootMeasurementData.java)
 
 熔炼静态预览按配方 ID 构造确定性候选证据，产物冲突时标记待定，数量按候选范围表达；求值冻结可按物品匹配的熔炼结果并纳入 L1/L2 指纹。存储格式版本不匹配或坏分片按空缓存重建。
 
@@ -196,13 +213,14 @@ INFO 逐项记录新求值的模拟结果。`Loot cache summary` 在预热和模
 - **惰性预热与点开加速**。在启动事件分发结束后的服务端 tick 构建目录并发布索引摘要。登录恢复、新解锁与重载后登记待预热表，由 Worker 空闲低频逐表绑定并优先命中 L2 直接发布基准。打开调用时按当代签发选项恢复已保存选择，立刻查当代内存与 L2，命中即单播 `ScenarioMeasurementDelta`，缺失时高优入队。
 - **数据包重载和事件驱动配置刷新**。配置管理器在服务端观察资源代次变化；NeoForge 通过全已加载模组 Mod Event Bus 监听 `ModConfigEvent.Loading` 与 `ModConfigEvent.Reloading` 推进配置修订号，并在服务端按需核对已观测配置与 `DynamicStateToken`，仅当影响已发布目录的输入实际变化时签发新目录代次。
 - **作业完成**。最终提交验证当代资源、目录令牌、场景和已观测输入。部分进度可展示为待完成。已接受的完整工作提交 L1 原始观测、L2 最终测量与当代内存。显式重建在候选目录成功后原子清空 L1 与 L2。
+- **实机观测加载与失效**。世界启动时读取实机观测文件，条目按表记录当时的规则结构指纹；当前指纹与记录不符的条目在核对时清除并记录表标识，其余条目立即参与测量组装与展示。进程内按固定周期限量刷盘，停服时不留待写。
 - **基准失败**。异常维持「未知」证据，自动基准按代次记忆失败。新的目录代次可重新受理基准，玩家可显式再次请求模拟。
 
 ## 6. 约束目录与按需请求链路
 
 `SimulationConstraintCatalog` 按完整输入校验模拟、缓存和辅助请求。各区域的原始观测按实际读值复用。默认工具复用分类 `default_tool`，缺省为空手。工具来自子树的 `match_tool`，标签取代表成员并保留谓词说明。当前附魔真值由有效参数和工具的默认组件共同决定。 [约束目录](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/SimulationConstraintCatalog.java)
 
-网络协议 `4.52` 传输四层目录与场景载荷（索引、单表详情、共享条件池调用说明与 `ScenarioMeasurementDelta`），并通过 `ScenarioMeasurementDelta.excludedEntries` 同步表级隔离标记。
+网络协议 `4.55` 传输四层目录与场景载荷（索引、单表详情、共享条件池调用说明与 `ScenarioMeasurementDelta`），并通过 `ScenarioMeasurementDelta.excludedEntries` 同步表级隔离标记。
 
 ```mermaid
 sequenceDiagram

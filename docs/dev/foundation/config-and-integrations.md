@@ -24,6 +24,8 @@ Fabric 与 NeoForge 共用 `<世界目录>/serverconfig/unsuspiciousblock-loot-t
 | `additional_tracking_rules` | 世界附加选择器，语法见[战利品表系统](../subsystems/loottable.md#5-收录范围与自定义表名) |
 | `excluded_loot_tables` | 使用完整 `namespace:path` 的根表排除项 |
 | `signature_excluded_components`、`max_log_entries_per_table`、`tracking_timeout_ticks` | 可选覆盖。省略字段继承默认值，显式空组件列表关闭签名排除 |
+| `blackbox_probing_enabled` | 是否按需对不透明全局修改器执行黑箱试抽，默认 `true` |
+| `blackbox_probing_blacklist` | 禁止试抽的模组命名空间或完整修改器 ID，命中任一项即跳过 |
 
 ### 2.1 旧配置导入
 
@@ -36,7 +38,7 @@ Fabric 与 NeoForge 共用 `<世界目录>/serverconfig/unsuspiciousblock-loot-t
 
 ### 2.2 配置界面与热重载
 
-Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 [`LootTrackingConfigScreen`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/screen/LootTrackingConfigScreen.java)。页面使用 `ConfigFormScreen` 在本地维护草稿，点击底部「应用」后先经服务端预览收录影响，再由服务端主线程即时写盘并同步重建发布目录、规则与签名策略（单人暂停界面下同样立即生效，不再依赖服务端 tick 延迟推进）。加载当前版本时可保留已编辑的字段，退出时可确认舍弃未应用的草稿。专用服务器及 LAN 需要权限等级 2，私有单人的世界主人可以编辑世界规则与实例级补充表名。旧 NeoForge COMMON 追踪字段只作为迁移输入，通用配置表单显示当前可编辑字段。
+Fabric ModMenu、NeoForge Mods 和考古笔记追踪管理均可打开共用的 [`LootTrackingConfigScreen`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/screen/LootTrackingConfigScreen.java)。页面使用 `ConfigFormScreen` 在本地维护草稿，点击底部「应用」后先经服务端预览收录影响，再由服务端主线程即时写盘并同步重建发布目录、规则与签名策略（单人暂停界面下同样立即生效，不再依赖服务端 tick 延迟推进）。加载当前版本时可保留已编辑的字段，退出时可确认舍弃未应用的草稿。专用服务器及 LAN 需要权限等级 2，私有单人的世界主人可以编辑世界规则与实例级补充表名。旧 NeoForge COMMON 追踪字段只作为迁移输入，通用配置表单显示当前可编辑字段。黑箱试抽的总开关与黑名单收在配置页的进阶区，黑名单按行填写 `mod_id` 或 `mod_id:modifier`。
 
 预览和提交校验配置版本与资源代次。显式应用在磁盘原子写入成功后立即执行目录重建并返回终态结果；构建失败可通过再次点击「应用」、`/reload` 或目录重建命令恢复。仅变更日志上限或追踪超时时直接复用已发布目录。两端可直接编辑共用 JSON 后执行 `/reload`。补充表名的作用域和合并规则见[战利品表系统](../subsystems/loottable.md)。
 

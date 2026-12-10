@@ -27,6 +27,7 @@ Create 配置通过 NeoForge 的 `requiredMods` 启用，由配置插件按模�
 | 玩家与容器状态 | 附加持久化或瞬态字段，桥接 NBT 读写与宿主回调 | [考古笔记系统](../subsystems/journal.md)、[猫族关系系统](../subsystems/cat-favor.md)、[方块与物品](../subsystems/blocks-items.md) |
 | 战利品追踪 | 捕获刷拭、容器打开、钓鱼收杆、原生嵌套表及 NeoForge `CommonHooks` GLM 调度与 `LootTable` 完整调用边界 | [战利品追踪核心数据流](../internals/journal-tracking.md) |
 | 条件与函数模拟 | 将条件求值与函数执行捕获转交当前线程的模拟作用域 | [战利品表机制细节](../internals/loottable-mechanics.md)、[战利品表函数与展示规则](../internals/loottable-functions-and-display.md) |
+| 试探与试抽隔离 | 在条件试探与黑箱试抽线程内重定向标准群系查询与上下文参数、幸运、世界读取，并枚举服务端区块图里已加载的区块供试抽定位 | [战利品表机制细节](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽) |
 | 模板与骨块来源 | 在结构模板成功写入骨块时记录自然来源 | [方块与物品机制细节](../internals/blocks-items-details.md) |
 | 轻步机关 | 压力板实体筛选及绊线实体判断只对持有轻步的玩家附加过滤；NeoForge 耕地采用可取消事件 | [猫族关系系统](../subsystems/cat-favor.md) |
 | 区域驱避 | 接入索敌、生成玩家筛选、路径候选、AI 推进写入和原版缓存动作 | [实体与 AI](../subsystems/entities-world.md)的「区域光环」 |
@@ -87,6 +88,7 @@ public abstract class AnvilMenuMixin {
 - **兼容优先，不抢占已有结果**：如铁砧与工具交互仅在原版未处理时介入。
 - **高频查询读取位掩码缓存**：轻步等猫族能力通过 `CatPassiveAbilities` 每 tick 预计算位掩码，Mixin 中禁止直接扫描玩家背包（见[猫族关系系统](../subsystems/cat-favor.md)）。
 - **组合条件读取**：`SimulationCompositeConditionMixin` 暴露组合条件的子项，供静态分析构建条件树。
+- **线程局部覆盖**：`BlackboxLootScope` 以线程局部状态承载当前试抽的群系与原点，`BlackboxLootBiomeMixin` 重定向 `LevelReader` 的标准群系查询后按该状态返回，无激活状态时原样透传。`LootContextTrialAccessMixin` 同理把参数、幸运与世界的读取转交试探守卫，仅在试探线程内生效。
 - **查找完整 Mixin 类清单**：以各 `.mixins.json` 配置及其插件为准。
 
 ## 6. AccessTransformer / AccessWidener

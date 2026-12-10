@@ -180,10 +180,12 @@ NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部
 
 1. **Phase 0（外层条件与表域收窄）**：由 `NeoForgeLootOuterConditions` 与独立条件语义管线 `NeoForgeLootConditionSemantics`（含官方 `ModConfigs`/`ModConfigSpec` 只读配置查询 `NeoForgeLootConfig`）解析 `LootModifier` 基类外层条件，先求 `TableScope` 并裁剪不命中当前追踪闭包的修改器；`IGlobalLootModifier` 自定义实现未继承该基类时没有可统一读取的外层条件数组；`NeoForgeLootCodec` 仅在后续层级实际读取字段时惰性编码一次并在当前代次内复用。
 2. **Tier 0（内置直读）**：`NeoForgeLootBuiltins` 通过 `table()` 建模 NeoForge 原生 `AddTableLootModifier`。本模组修改器通过 `NeoForgeLootRuleSource` 提供同一 `RuleBranch` 模型。
-3. **Tier 1（公开 Java SPI）**：`LootSemanticsRegistry` 按注册类型与 `mod_version_range` 匹配显式注册或 `ServiceLoader` 发现的提供方。由提供方签发条件语义、动态状态依赖或条件试探合同。
+3. **Tier 1（公开 Java SPI）**：`LootSemanticsRegistry` 按注册类型与 `mod_version_range` 匹配显式注册或 `ServiceLoader` 发现的提供方。由提供方签发条件语义与动态状态依赖；未获签发且无法静态解析的条件交由自动**条件试探**处理，不要求提供方先行声明试抽合同。
 4. **Tier 2（Codec 类型模板）**：`NeoForgeLootTypeTemplates` 加载 `loot_modifier_types` Schema v1 模板，按字段契约与条件分派产出复用领域模型。
 5. **Tier 3（实例声明与叠加层）**：`LootRuleDeclarations`（协同 `LootRuleV5Parser`、`LootRuleDocument`、`LootConditionCombiner` 与 `LootDeclaredEffects`）单次扫描 `loot_modifier_rules` Schema v5，`standalone` 独立定义完整领域语义，`overlay` 叠加补充外层条件绑定、场景假设或开放候选。
 6. **Tier 4（最小爆炸半径回退）**：其余活跃修改器落为保留外层表域的 `OpaqueEffect`，将不确定性收束至命中表域内。
+
+保留外层表域的 `OpaqueEffect` 在玩家打开受影响表时按需进入**黑箱试抽**：平台在隔离假人上分片调用该修改器，差分调用前后列表的栈级产物，把新增物品按物品与修改器来源登记为**类似物品**并统计抽样概率。试抽结果与被动**实机观测**只填充仍为未知的目标，已发布的**参考基线概率**保持不变。服务端配置提供总开关与修改器／模组命名空间黑名单，触发熔断的修改器在当前资源代内降级为基线与实机观测。 [预算与熔断](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽)
 
 配置刷新采用事件驱动：NeoForge 入口在全部已加载模组的 Mod Event Bus 订阅 `ModConfigEvent.Loading` 与 `ModConfigEvent.Reloading` 推进配置修订号，并结合 `DynamicStateToken` 在影响已发布目录的输入实际变化时触发新代次。 [五层管线](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootPipeline.java) · [条件语义](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootConditionSemantics.java) · [实例声明](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootRuleDeclarations.java) · [公开 SPI](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootSemanticsRegistry.java)
 
