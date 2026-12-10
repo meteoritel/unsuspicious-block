@@ -56,14 +56,14 @@ NeoForge 握手阶段要求服务端具备客户端声明的必需通道；同�
 
 ### 3.1 通用协议原则
 
-- **协议版本与四层紧凑编解码**。目录与场景按四层契约传输：`CatalogIndexData`（首屏目录索引与轻量物品摘要）、`TableDetailData`（单表规范化共享池与获取路径）、`Descriptor`（共享条件池的调用说明）及 `ScenarioMeasurementDelta`（纯概率测量与运行时发现增量）。四层统一由 `CatalogStreamCodec`、`CatalogRuleCodec` 与 `CatalogComponentCodec` 以确定性紧凑格式编解码，普通物品显示名由客户端按注册表解析。当前协议版本为 `4.57`，线格式调整时同步修改读写两端、Fabric 受影响的版本化通道和 `ModPayloads.PROTOCOL_VERSION`。
+- **协议版本与四层紧凑编解码**。目录与场景按四层契约传输：`CatalogIndexData`（首屏目录索引与轻量物品摘要）、`TableDetailData`（单表规范化共享池与获取路径）、`Descriptor`（共享条件池的调用说明）及 `ScenarioMeasurementDelta`（纯概率测量与运行时发现增量）。四层统一由 `CatalogStreamCodec`、`CatalogRuleCodec` 与 `CatalogComponentCodec` 以确定性紧凑格式编解码，普通物品显示名由客户端按注册表解析。当前协议版本为 `4.58`，线格式调整时同步修改读写两端、Fabric 受影响的版本化通道和 `ModPayloads.PROTOCOL_VERSION`。
 - **目录快照一致性与内容寻址**：首屏目录索引与按表静态详情的 SHA-256 均计算于**未压缩规范字节流**，使摘要与压缩算法解耦；`CatalogGeneration.readSnapshot()` 与单表详情冻结缓存共用同一份压缩字节，客户端本地缓存按该摘要直接校验复用（构建细节见[笔记目录构建细节](../internals/journal-catalog-build.md)）。
 - **按需概率计算的协议约束**（业务链路见[战利品表系统](../subsystems/loottable.md)）：
   - **共享选择值**。`ScenarioSelection` 携带当代签发调用、选中条件、排除来源、参数与环境口径。服务端按同一份签发域校验并规范化输入。模拟、缓存查询和辅助请求各自携带外层 `requestId`。
   - **打开调用**。调用请求可携带场景偏好。服务端在同一次受理中恢复场景并查找测量，必要时将其加入模拟队列。调用说明先于测量或拒绝发送，说明携带受理的输入键，后续沿同一票据交付。导航到子调用时可以单独获取沿途的调用说明。
   - **测值身份与交互身份分开**：结果按 `LootInvocationRef + inputKey` 校验并进入对应输入缓存；有效旧输入结果保留供切换查看，当前选择保持原值。只有种类和 `requestId` 匹配的回执能结束对应等待。Worker 按同代 `(调用地址, 规范输入)` 去重，每玩家等待关系保存最新票据，重试替换票据且只占一次额度；
   - **受理拒绝与缓存查询**。`ScenarioRequestRejectedPayload` 回显原票据与调用引用，并带当前代次和拒绝原因。匹配票据即可结束等待，过期回执仍匹配当前表身份时可以刷新目录。缓存查询返回命中、未命中、忙、过期或输入拒绝。被新票据替换、重复提交或交付时已失权的请求通过客户端超时或连接复位释放等待。
-  - **单表回执**。场景测量通过 `unsuspiciousblock:sync_scenario_result_v15` 按票据单播。服务端按玩家可见调用过滤增量，在注册表上下文中预编码正文。同一提交中可见增量相同的订阅者共享字节数组。线路 codec 只写标头和字节数组。客户端校验代次、票据与规范输入后解码正文，并校验外包及正文尾部。
+  - **单表回执**。场景测量通过 `unsuspiciousblock:sync_scenario_result_v16` 按票据单播。服务端按玩家可见调用过滤增量，在注册表上下文中预编码正文；同一提交中可见增量相同的订阅者共享字节数组。若同一请求票据已下发过 `PENDING` 预览且终态内容完全一致，服务端发送空正文回执，由客户端直接将同票据预览升格为 `COMPLETE`。线路 codec 只写标头和字节数组；客户端校验代次、票据与规范输入后解码正文并校验边界和尾部。
   - **推荐范围与见证**：辅助请求使用独立通道、冷却与请求序号，携带目标级 `ITEM / CHILD_TABLE` 或同内容版本的 `BRANCH` 引用。响应回显范围、候选选择、搜索终态及路径见证；客户端核对版本、基础输入、签发域与见证归属后提供应用预览，计算由玩家另行触发。求解边界见[战利品表机制](../internals/loottable-mechanics.md#32-条件组合模型与按需规划-simulationscenarioplanner)。
 
 ### 3.2 笔记事务

@@ -33,6 +33,8 @@ MEASUREMENT_CACHE = re.compile(
 CACHE_SUMMARY = re.compile(
     r"Loot cache summary: generation=(?P<generation>\d+) measurement_hits=(?P<measurement_hits>\d+) "
     r"measurement_baseline_hits=(?P<measurement_baseline_hits>\d+) blackbox_hits=(?P<blackbox_hits>\d+)"
+    r"(?: measurement_misses=(?P<measurement_misses>\d+))?"
+    r"(?: measurement_unfingerprintable=(?P<measurement_unfingerprintable>\d+))?"
 )
 PREWARM = re.compile(r"Prewarm pending=\d+, baseline queued=\d+, Measurement hits=\d+, measurement baseline hits=\d+")
 DELIVERY = re.compile(r"Loot scenario delivery: table=\S+ generation=(\d+) request=\d+ simulation=\w+ status=(\w+) bytes=(\d+)")
@@ -135,7 +137,7 @@ def scan_log(path: Path) -> Profile:
                 current = summary['generation']
                 generation = profile.generations.setdefault(current, Generation())
                 generation.cache.update({key: int(count) for key, count in summary.groupdict().items()
-                                         if key != 'generation'})
+                                         if key != 'generation' and count is not None})
             elif (status := PREWARM.search(line)) and current is not None:
                 generation = profile.generations[current]
                 generation.prewarm.append(status[0])
@@ -232,11 +234,15 @@ def render(chosen, baseline, round_number, generation_id):
 
 
 def render_diagnostics(chosen, profiles):
+    cache_extra = ""
+    if "measurement_misses" in chosen.cache or "measurement_unfingerprintable" in chosen.cache:
+        cache_extra = (f"，测量未命中 {chosen.cache['measurement_misses']} 次，"
+                       f"无指纹跳过 {chosen.cache['measurement_unfingerprintable']} 次")
     lines = ["", "## 缓存、惰性预热与目录", "",
              f"- 工作队列排空批次 {len(chosen.drains)}，工作器完成 {chosen.completions} 项，"
              f"失败 {sum(batch[1] for batch in chosen.drains)}，丢弃 {sum(batch[2] for batch in chosen.drains)}，"
              f"非基准测量磁盘命中 {chosen.scenario_hits()} 次，"
-             f"黑箱试抽磁盘命中 {chosen.cache['blackbox_hits']} 次。"]
+             f"黑箱试抽磁盘命中 {chosen.cache['blackbox_hits']} 次{cache_extra}。"]
     if chosen.prewarm:
         lines.append(f"- 最近一次状态采样 {chosen.prewarm[-1]}")
     else:

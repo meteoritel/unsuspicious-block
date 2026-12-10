@@ -26,7 +26,7 @@ flowchart TD
   - `CatalogGeneration` 在构代时预计算每表的 `completionItems()`（汇总目录子树 `STATIC` 和带 `countsForCompletion` 的 `MOD_INTEGRATION` 去重签名）与 `candidatesComplete` 标记，供首次完成奖励检查与首屏索引 `CatalogIndexData` 共用。路径说明截断且候选齐全时，收集判定照常进行。成功重载后按已有收集记录重新检查。
   - `displayTable()` 按需从权威静态表与当代基准测量证据派生，不在全服内存中维护多份重复表定义；`displayTables()` 供管理解锁读取。
   - `baselineCounts()` 与 `/usb journal catalog status` 汇总待预热、排队在途、测量磁盘命中、已测、待测与失败状态。静态编译失败单独汇总。
-- **惰性预热、点开加速与重载生命周期**：登录、目录重载与脏表更新仅向预热集合登记表 ID（新解锁优先，其次按最近遇到表顺序）。Worker 每 10 tick 在高优队列空闲时至多惰性绑定 1 张表并优先查场景测量磁盘区直接发布基准，未命中再低并发入 `LOW` 队列。玩家打开某表时立刻高优绑定、查当代内存与符合准入条件的磁盘证据，未命中则合并或提升为 `HIGH` 队列加速计算，完成时经 `CatalogSimulationDelivery` 单播 `ScenarioMeasurementDelta`。目录只在有效资源代次匹配时执行模拟；资源切换后旧任务退役并结束在途请求。
+- **惰性预热、点开加速与重载生命周期**：登录、目录重载与脏表更新仅向预热集合登记表 ID（新解锁优先，其次按最近遇到表顺序）。高优队列空闲时，Worker 在温和的单 tick 预热预算内按低优水位连续惰性绑定表并优先查场景测量磁盘区直接发布基准，未命中则入 `LOW` 队列推进。玩家打开某表时立刻高优绑定、查当代内存与符合准入条件的磁盘证据，未命中则合并或提升为 `HIGH` 队列加速计算，完成时经 `CatalogSimulationDelivery` 单播 `ScenarioMeasurementDelta`。目录只在有效资源代次匹配时执行模拟；资源切换后旧任务退役并结束在途请求。
 
 ## 2. 冻结索引、按表详情与内容寻址同步
 
