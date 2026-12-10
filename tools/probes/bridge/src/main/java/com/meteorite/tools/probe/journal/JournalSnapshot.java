@@ -24,6 +24,7 @@ public final class JournalSnapshot {
         var progress = state.getTable(id);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("unlocked", progress != null && progress.isUnlocked());
+        result.put("allItemsUnlocked", progress != null && progress.isAllItemsUnlocked());
         result.put("claimed", progress != null && progress.isCompletionRewardClaimed());
         Map<String, Object> items = new LinkedHashMap<>();
         if (progress != null) {

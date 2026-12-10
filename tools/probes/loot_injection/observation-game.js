@@ -165,3 +165,7 @@ Probe.observationChestSeedMatch = function (tableId, seeds) {
     }
     return picked;
 };
+Probe.lootProgressNbt = function (snbt, table) {
+    // @java static JournalProbe#readProgressNbt(String,ResourceLocation) -> String
+    return JSON.parse(String(this.type('com.meteorite.tools.probe.server.JournalProbe').readProgressNbt(snbt, this.id(table))));
+};

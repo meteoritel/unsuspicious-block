@@ -8,6 +8,7 @@ import com.meteorite.meteosuikit.api.render.UiRichTooltip.RowSnapshot;
 import com.meteorite.tools.probe.journal.JournalSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
+import com.meteorite.unsuspiciousblock.client.ui.panel.DetailOverlayPanel;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
 import com.meteorite.unsuspiciousblock.client.ui.panel.RightPageContainer;
 import com.meteorite.unsuspiciousblock.client.ui.screen.ArchaeologyJournalScreen;
@@ -65,6 +66,32 @@ public final class JournalUiProbe {
         state.put("pageCount", grid.pageCount());
         state.put("slots", grid.visibleCellSnapshots());
         return JournalSnapshot.json(state);
+    }
+
+    /** 观察活动介绍页的实际条目列表，未显示介绍时返回 JSON null。 */
+    public static String introItems(Minecraft client) throws ReflectiveOperationException {
+        if (!(client.screen instanceof ArchaeologyJournalScreen screen)) {
+            return "null";
+        }
+        var rightPage = (RightPageContainer) readField(ArchaeologyJournalScreen.class, screen, "rightPage");
+        if (rightPage.getActiveTab() != RightPageContainer.Tab.INTRO) {
+            return "null";
+        }
+        var detail = readField(RightPageContainer.class, rightPage, "detailPanel");
+        var entries = (List<?>) readField(DetailOverlayPanel.class, detail, "unlockedItems");
+        var items = new ArrayList<Map<String, Object>>();
+        for (var entry : entries) {
+            var item = (DetailOverlayPanel.IntroItem) readField(entry.getClass(), entry, "item");
+            items.add(Map.of("signature", item.signature().toStoredKey(), "name", item.displayName().getString(),
+                    "count", item.count()));
+        }
+        return JournalSnapshot.json(items);
+    }
+
+    private static Object readField(Class<?> owner, Object instance, String name) throws ReflectiveOperationException {
+        var field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(instance);
     }
 
     /** 根据实际指针命中返回富提示布局与可见文字。 */

@@ -7,13 +7,14 @@ from loot_injection.observation_relics import sync_actor
 from loot_injection.run import ROOT, SOURCE, expression
 from probelib.cases import catalog_generation
 from probelib.runtime import write_json
-from probelib.scenes import build_scene
+from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player
 from probelib.verdicts import wait_for
 
 
 APPLE = 'minecraft:apple'
 SETTINGS = 'server/world/serverconfig/unsuspiciousblock-loot-tracking.json'
 MOD_BUTTON = 'screen.unsuspiciousblock.archaeology_journal.simulation.modifiers.affected_button'
+EMERALD = 'minecraft:emerald'
 
 
 def install_client_observers(case):
@@ -163,6 +164,20 @@ def verify_probing(case, record):
     case.equal('来源组内尚无真实获得时整组遮罩', (group['unlocked'], group['renderedProbability']), (False, None))
     case.screenshot('fixture-natural-sandbox')
 
+    case.action('client', 'Probe.closeScreen()')
+    x, y, z = ARENA_POSITION
+    move_player(case, (x + 1, y, z), ARENA_ROTATION)
+    case.action('server', 'Probe.lootWatchOpaqueChunks(true)')
+    try:
+        moved = full_page(case)
+        moved_calls = counts()
+    finally:
+        record['loadedDuringReuse'] = case.action('server', 'Probe.lootWatchOpaqueChunks(false)')
+    case.equal('同维度移动后复用原试抽证据与调用次数',
+               (moved['environment'], get_rows(moved, APPLE), moved_calls),
+               ('NATURAL', get_rows(page, APPLE), calls))
+    case.equal('移动后再次查阅仍未触发区块加载', record['loadedDuringReuse'], [])
+
     build_scene(case, 'fillbiome -8 92 -8 7 108 7 minecraft:desert')
     synced = sync_concrete(case, BURIAL)
     diamond = next(iter(get_rows(synced, 'minecraft:diamond').values()))
@@ -233,6 +248,173 @@ def verify_observation(case, pack, record, seed, plain, similar):
     record['invalidated'] = invalidated
 
 
+def player_progress(case, table):
+    return case.client.evaluate(expression('journal', table))
+
+
+def journal_command(case, subcommand):
+    case.action('client', expression('lootJournalCommand', subcommand))
+
+
+def wait_reveal(case, table, *, unlocked, all_items, empty=False):
+    return case.expect(f'{table} 实际收到表进度',
+                       lambda: player_progress(case, table),
+                       lambda state: (state['unlocked'], state['allItemsUnlocked']) == (unlocked, all_items)
+                       and (not empty or not state['items']),
+                       expected={'unlocked': unlocked, 'allItemsUnlocked': all_items, 'empty': empty})
+
+
+def receive_command_message(case, key, *args):
+    expected = case.client.evaluate(expression('lootCommandMessage', 'command.unsuspiciousblock.usb.journal.' + key, list(args)))
+    return case.expect('管理员收到实际命令回执', lambda: case.client.evaluate('Probe.lootChatMessages()'),
+                       lambda messages: expected in messages, expected=expected)
+
+
+def find_grid_cell(case, predicate):
+    grid = lambda: case.client.evaluate('Probe.lootVisibleGrid()')
+    state = wait_for(grid, lambda row: row and row['slots'])
+    for direction, pages in ((1, state['page']), (-1, state['pageCount'])):
+        for _ in range(pages):
+            if direction < 0:
+                cell = next((slot for slot in state['slots'] if predicate(slot)), None)
+                if cell is not None:
+                    return cell
+                if state['page'] + 1 == state['pageCount']:
+                    break
+            next_page = state['page'] - direction
+            case.action('client', expression('lootUiTurnGridPage', direction))
+            state = wait_for(grid, lambda row: row and row['page'] == next_page)
+    raise AssertionError(f'活动网格中没有目标格位，最后一页为 {state}')
+
+
+def assert_grid_reveal(case, key, unlocked):
+    cell = find_grid_cell(case, lambda slot: slot['key'] == key)
+    case.equal('实际格位的可见性和概率遮罩', (cell['unlocked'], cell['renderedProbability'] is not None),
+               (unlocked, unlocked))
+    return cell
+
+
+def check_search(case, table, item, name, *, expected):
+    case.equal('快捷反查按真实进度判定', case.client.evaluate(expression('lootHasItemSearchResult', item)), expected)
+    for term in (item, name):
+        case.click('journal/search')
+        case.action('client', expression('replaceText', '$' + term))
+        layout = case.stable_layout()
+        case.equal(f'左页物品搜索 {term} 命中目标表',
+                   any(node['key'] == f'table/{table}' and node['visible'] for node in layout['nodes']), expected)
+
+
+def verify_discovery_toast(case, item, name):
+    expected = {'name': name, 'icon': item}
+    return case.expect('真实取得的黑箱物品进入客户端物品通知',
+                       lambda: case.client.evaluate('Probe.lootItemUnlockToasts()'),
+                       lambda entries: expected in entries, expected=expected, timeout=12)
+
+
+def verify_intro(case, signature, name, count):
+    case.click('journal/tab/intro')
+    expected = {'signature': signature, 'name': name, 'count': count}
+    case.expect('活动介绍页展示来源签名、名称与实际获得数',
+                lambda: case.client.evaluate('Probe.lootIntroItems()'),
+                lambda entries: entries is not None and expected in entries, expected=expected)
+
+
+def verify_unlock_closure(case, record, seed):
+    previous = configure(case, blackbox_probing_enabled=True, blackbox_probing_blacklist=[])
+    build_scene(case, 'op UsbProbe', 'fillbiome -8 92 -8 7 108 7 minecraft:plains')
+    wait_for(lambda: case.client.evaluate('Probe.client().player.hasPermissions(2)'), bool)
+    journal_command(case, 'reset')
+    for table in (BURIAL, GUARDED):
+        wait_reveal(case, table, unlocked=False, all_items=False, empty=True)
+    journal_command(case, 'unlock tables ' + GUARDED)
+    wait_reveal(case, GUARDED, unlocked=True, all_items=False, empty=True)
+    journal_command(case, 'unlock tables')
+    for table in (BURIAL, GUARDED):
+        wait_reveal(case, table, unlocked=True, all_items=False, empty=True)
+    case.action('client', 'Probe.dismissNotifications()')
+    journal_command(case, 'unlock items')
+    for table in (BURIAL, GUARDED):
+        wait_reveal(case, table, unlocked=True, all_items=True, empty=True)
+    receive_command_message(case, 'unlock.items.all.success')
+    counts = lambda: case.server.evaluate(expression('lootOpaqueCalls', OPAQUE_DRAWS))
+    case.equal('管理命令与后台预热未触发试抽', [row['trials'] for row in counts().values()], [0] * 4)
+    page = full_page(case, after=previous)
+    group = find_grid_cell(case, lambda cell: cell['key'].startswith('group:') and OPAQUE in cell['key'])
+    assert_grid_reveal(case, group['key'], True)
+    source = case.client.evaluate(expression('lootSourceName', OPAQUE))
+    case.click({'name': source})
+    emerald = next(row for row in page['variants'] if row['item'] == EMERALD)
+    emerald_key = 'item:' + emerald['signature']
+    assert_grid_reveal(case, emerald_key, True)
+    verify_intro(case, emerald['signature'], emerald['name'], 0)
+    case.screenshot('fixture-admin-before-probe')
+    case.equal('管理揭示没有逐物 Toast', case.client.evaluate('Probe.lootItemUnlockToasts()'), [])
+
+    journal_command(case, 'reset ' + BURIAL)
+    wait_reveal(case, BURIAL, unlocked=False, all_items=False, empty=True)
+    wait_reveal(case, GUARDED, unlocked=True, all_items=True, empty=True)
+    journal_command(case, 'unlock tables ' + BURIAL)
+    wait_reveal(case, BURIAL, unlocked=True, all_items=False, empty=True)
+    full_page(case)
+    assert_grid_reveal(case, group['key'], False)
+
+    build_scene(case, 'fillbiome -8 92 -8 7 108 7 minecraft:desert')
+    flat = sync_concrete(case, BURIAL)
+    case.click('journal/tab/archaeology')
+    diamond = next(row for row in flat['variants'] if row['item'] == 'minecraft:diamond')
+    diamond_key = 'item:' + diamond['signature']
+    assert_grid_reveal(case, diamond_key, False)
+    journal_command(case, 'unlock items ' + BURIAL)
+    wait_reveal(case, BURIAL, unlocked=True, all_items=True, empty=True)
+    receive_command_message(case, 'unlock.items.success', BURIAL)
+    assert_grid_reveal(case, diamond_key, True)
+    verify_intro(case, diamond['signature'], diamond['name'], 0)
+    case.screenshot('fixture-admin-after-probe')
+    case.equal('单表管理揭示不触发逐物 Toast', case.client.evaluate('Probe.lootItemUnlockToasts()'), [])
+    case.action('client', expression('observationResetControls', BURIAL))
+
+    journal_command(case, 'reset')
+    for table in (BURIAL, GUARDED):
+        wait_reveal(case, table, unlocked=False, all_items=False, empty=True)
+    # 从平原普通开箱取得原表物品，海滩类似物品仍是未发现候选。
+    build_scene(case, 'fillbiome -8 92 -8 7 108 7 minecraft:plains')
+    open_chest(case, BURIAL, seed=seed, capture=None)
+    full_page(case)
+    assert_grid_reveal(case, group['key'], False)
+    check_search(case, BURIAL, EMERALD, emerald['name'], expected=False)
+    case.action('client', 'Probe.dismissNotifications()')
+    build_scene(case, 'fillbiome -8 92 -8 7 108 7 minecraft:beach')
+    record['closureChest'] = open_chest(case, BURIAL, seed=seed, capture=None)
+    record['closureToast'] = verify_discovery_toast(case, EMERALD, emerald['name'])
+    open_table(case, GUARDED, search='guarded_trials')
+    check_search(case, BURIAL, EMERALD, emerald['name'], expected=True)
+
+    previous = configure(case, blackbox_probing_enabled=False)
+    full_page(case, after=previous)
+    button = case.client.evaluate(expression('label', MOD_BUTTON))
+    case.click({'name': button})
+    toggle_source(case, OPAQUE, BURIAL, lambda result: all(row['signature'] != emerald['signature']
+                                                         for row in result['variants']))
+    verify_intro(case, emerald['signature'], emerald['name'], 1)
+    case.screenshot('fixture-collected-without-probe')
+
+
+def verify_nbt(case, record):
+    legacy = ('{data_version:2,tables:{"' + BURIAL
+              + '":{unlocked:1b,items:{"minecraft:apple":{unlocked:1b,count:2}}}}}')
+    current = '{data_version:3,tables:{"' + BURIAL + '":{unlocked:1b,all_items_unlocked:1b,items:{}}}}'
+    read = lambda tag: case.server.evaluate(expression('lootProgressNbt', tag, BURIAL))
+    old, new, future = read(legacy), read(current), read(current.replace('data_version:3', 'data_version:4', 1))
+    record['unlockNbt'] = {'v2': old, 'v3': new, 'v4': future}
+    case.equal('v2 升到 v3 保留实际签名和计数',
+               (old['version'], old['roundTrip'], old['progress']['allItemsUnlocked'],
+                [item['count'] for item in old['progress']['items'].values()]), (3, True, False, [2]))
+    case.equal('v3 无损往返且表级揭示没有零计数物品',
+               (new['version'], new['roundTrip'], new['progress']['allItemsUnlocked'], new['progress']['items']),
+               (3, True, True, {}))
+    case.equal('未来版本拒绝并保留输入', (future['rejected'], future['inputUnchanged']), (True, True))
+
+
 def run(case, pack, record):
     install_observers(case)
     install_client_observers(case)
@@ -250,3 +432,5 @@ def run(case, pack, record):
     verify_guarded_conditions(case, record)
     config_cycle(case, record)
     verify_observation(case, pack, record, seed, plain, similar)
+    verify_nbt(case, record)
+    verify_unlock_closure(case, record, seed)

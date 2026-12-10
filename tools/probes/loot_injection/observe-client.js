@@ -62,3 +62,33 @@ Probe.lootCellTooltip = function (key) {
     var point = this.lootUiFindGridCells().cells[slot.index];
     return this.lootUiMeasureTooltipAt(point.x, point.y);
 };
+
+Probe.lootHasItemSearchResult = function (item) {
+    // @java static JournalClientProbe#hasItemSearchResult(ResourceLocation) -> boolean
+    return this.journalBridge().hasItemSearchResult(this.id(item));
+};
+
+Probe.lootItemUnlockToasts = function () {
+    // @java static JournalClientProbe#itemUnlockToasts(Minecraft) -> String
+    return JSON.parse(String(this.journalBridge().itemUnlockToasts(this.client())));
+};
+
+Probe.lootChatMessages = function () {
+    // @java static JournalClientProbe#chatMessages(Minecraft) -> String
+    return JSON.parse(String(this.journalBridge().chatMessages(this.client())));
+};
+
+Probe.lootJournalCommand = function (subcommand) {
+    this.client().player.connection.sendCommand('usb journal ' + subcommand);
+    return true;
+};
+
+Probe.lootCommandMessage = function (key, args) {
+    var component = this.type('net.minecraft.network.chat.Component');
+    return String((args.length === 0 ? component.translatable(key) : component.translatable(key, args[0])).getString());
+};
+
+Probe.lootIntroItems = function () {
+    // @java static JournalUiProbe#introItems(Minecraft) -> String
+    return JSON.parse(String(this.type('com.meteorite.tools.probe.client.JournalUiProbe').introItems(this.client())));
+};

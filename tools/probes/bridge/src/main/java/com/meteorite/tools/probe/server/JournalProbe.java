@@ -4,6 +4,7 @@ import com.meteorite.tools.probe.journal.JournalSnapshot;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState;
 import com.meteorite.unsuspiciousblock.core.blockentity.PendingJournalHost;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
+import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogNotePayload;
@@ -11,6 +12,9 @@ import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLog
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateJournalLogRetentionPayload.Action;
 import com.meteorite.unsuspiciousblock.core.world.JournalLogStorage;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.TagParser;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -43,6 +47,24 @@ public final class JournalProbe {
             result.put("logs", JournalSnapshot.entries(history.getEntries()));
         }
         return JournalSnapshot.json(result);
+    }
+
+    /** 在服务端主线程用独立 NBT 输入观察生产读写接口，保留拒绝原因和输入完整性。 */
+    public static String readProgressNbt(String snbt, ResourceLocation table) throws CommandSyntaxException {
+        CompoundTag input = TagParser.parseTag(snbt);
+        CompoundTag before = input.copy();
+        var state = new ArchaeologyJournalState();
+        try {
+            state.readFrom(input);
+        } catch (IllegalArgumentException exception) {
+            return JournalSnapshot.json(Map.of("rejected", true, "message", exception.getMessage(),
+                    "inputUnchanged", before.equals(input)));
+        }
+        CompoundTag saved = state.toTag();
+        var restored = new ArchaeologyJournalState();
+        restored.readFrom(saved);
+        return JournalSnapshot.json(Map.of("rejected", false, "version", saved.getInt("data_version"),
+                "roundTrip", saved.equals(restored.toTag()), "progress", JournalSnapshot.progress(restored, table)));
     }
 
     /** 用生产处理器为指定日志写入夹具注记。 */
