@@ -14,6 +14,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTri
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
+import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery.DeliveredPreview;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -52,8 +53,10 @@ public final class LootProbabilitySimulationWorker {
      * 每 tick 用于准备和提交概率任务的时间预算。
      */
     static final long TICK_BUDGET_NANOS = 15_000_000L;
-    private static final long PREWARM_HIT_BUDGET_NANOS = 4_000_000L;
-    private static final int PREWARM_INTERVAL_TICKS = 10;
+    /** 纯后台空闲预热（恢复磁盘命中与推进低优基准）的温和单 tick 预算。 */
+    private static final long PREWARM_TICK_BUDGET_NANOS = 8_000_000L;
+    /** 空闲预热向低优队列补齐任务的背压水位上限。 */
+    private static final int PREWARM_LOW_QUEUE_WATERMARK = 4;
 
     /** 含玩家等待者的工作上限，覆盖排队和正在运行的任务。 */
     private static final int MAX_PENDING_PLAYER_REQUESTS = 32;
@@ -107,9 +110,10 @@ public final class LootProbabilitySimulationWorker {
     private int failedJobs;
     private int discardedJobs;
     private long cacheSummaryGeneration;
-    private int prewarmCooldownTicks;
     private int measurementHits;
     private int measurementBaselineHits;
+    private int measurementMisses;
+    private int measurementUnfingerprintable;
     private int blackboxHits;
 
     private LootProbabilitySimulationWorker() {
@@ -288,7 +292,6 @@ public final class LootProbabilitySimulationWorker {
         fusedModifiers.clear();
         captureWarnings.clear();
         pendingPlayerTasks = 0;
-        prewarmCooldownTicks = 0;
         cacheRequest = null;
         resetQueueStats();
         return waiting;
@@ -308,23 +311,33 @@ public final class LootProbabilitySimulationWorker {
     public void tick(MinecraftServer server) {
         ArchaeologyJournalServerCatalog.refreshLootConfiguration(server);
         if (!ArchaeologyJournalServerCatalog.canExecute(server)) return;
-        long deadlineNanos = System.nanoTime() + TICK_BUDGET_NANOS;
+        long tickStartNanos = System.nanoTime();
+        long deadlineNanos = tickStartNanos + TICK_BUDGET_NANOS;
+        long prewarmDeadlineNanos = tickStartNanos + PREWARM_TICK_BUDGET_NANOS;
         long drainedGeneration = 0L;
         ServerLevel level = server.overworld();
 
         prioritizePlayers();
 
-        boolean attempted = false;
+        boolean didWork = false;
         boolean advancedProbe = false;
-        while (!attempted || System.nanoTime() < deadlineNanos) {
-            attempted = true;
+        while (true) {
             if (this.current == null) {
+                if (highQueue.isEmpty() && lowQueue.size() < PREWARM_LOW_QUEUE_WATERMARK
+                        && System.nanoTime() < prewarmDeadlineNanos) {
+                    didWork |= refillIdlePrewarm(server, prewarmDeadlineNanos);
+                }
                 this.current = pollNext();
             }
             if (this.current == null) {
                 break;
             }
-            if (advanceCurrent(server, level, deadlineNanos, !advancedProbe)) {
+            long activeDeadline = this.current.priority == Priority.HIGH ? deadlineNanos : prewarmDeadlineNanos;
+            if (didWork && System.nanoTime() >= activeDeadline) {
+                break;
+            }
+            didWork = true;
+            if (advanceCurrent(server, level, activeDeadline, !advancedProbe)) {
                 drainedGeneration = this.current.request.generation();
                 advancedProbe |= this.current.probe != null;
                 this.current = null;
@@ -340,33 +353,22 @@ public final class LootProbabilitySimulationWorker {
             }
             resetQueueStats();
         }
-        if (drainedGeneration == 0L && !isBusy()) {
-            advanceIdlePrewarm(server, deadlineNanos);
-        }
         if (cacheSummaryGeneration != 0L && !isBusy() && ArchaeologyJournalServerCatalog.prewarmStatus().pending() == 0) {
             logCacheSummary();
         }
     }
 
-    private void advanceIdlePrewarm(MinecraftServer server, long deadlineNanos) {
-        if (prewarmCooldownTicks > 0) {
-            prewarmCooldownTicks--;
-            return;
-        }
-
-        long prewarmDeadline = Math.min(deadlineNanos, System.nanoTime() + PREWARM_HIT_BUDGET_NANOS);
-        while (System.nanoTime() < prewarmDeadline) {
+    private boolean refillIdlePrewarm(MinecraftServer server, long prewarmDeadlineNanos) {
+        boolean progressed = false;
+        while (lowQueue.size() < PREWARM_LOW_QUEUE_WATERMARK && System.nanoTime() < prewarmDeadlineNanos) {
             switch (ArchaeologyJournalServerCatalog.advancePrewarm(server, this)) {
-                case HIT, SKIPPED -> { }
-                case ENQUEUED -> {
-                    prewarmCooldownTicks = PREWARM_INTERVAL_TICKS;
-                    return;
-                }
+                case HIT, SKIPPED, ENQUEUED -> progressed = true;
                 case EMPTY -> {
-                    return;
+                    return progressed;
                 }
             }
         }
+        return progressed;
     }
 
     /** 记录从磁盘恢复的测量，供当前代次的缓存摘要汇总。 */
@@ -377,6 +379,24 @@ public final class LootProbabilitySimulationWorker {
         cacheSummaryGeneration = generation;
         measurementHits++;
         if (baseline) measurementBaselineHits++;
+    }
+
+    /** 记录一次测量查盘未命中，确保全未命中的冷启动同样输出缓存摘要。 */
+    public void recordMeasurementMiss(long generation) {
+        if (!Constants.LOOT_PROFILE_ENABLED) {
+            return;
+        }
+        cacheSummaryGeneration = generation;
+        measurementMisses++;
+    }
+
+    /** 记录一次因缺少稳定指纹而跳过查盘的测量查询。 */
+    public void recordMeasurementUnfingerprintable(long generation) {
+        if (!Constants.LOOT_PROFILE_ENABLED) {
+            return;
+        }
+        cacheSummaryGeneration = generation;
+        measurementUnfingerprintable++;
     }
 
     /** 从黑箱试抽区恢复一次常规场景证据。 */
@@ -402,11 +422,14 @@ public final class LootProbabilitySimulationWorker {
     private void logCacheSummary() {
         if (cacheSummaryGeneration == 0L) return;
         Constants.LOG.info(
-                "{}Loot cache summary: generation={} measurement_hits={} measurement_baseline_hits={} blackbox_hits={}",
-                Constants.LOG_TAG, cacheSummaryGeneration, measurementHits, measurementBaselineHits, blackboxHits);
+                "{}Loot cache summary: generation={} measurement_hits={} measurement_baseline_hits={} blackbox_hits={} measurement_misses={} measurement_unfingerprintable={}",
+                Constants.LOG_TAG, cacheSummaryGeneration, measurementHits, measurementBaselineHits, blackboxHits,
+                measurementMisses, measurementUnfingerprintable);
         cacheSummaryGeneration = 0L;
         measurementHits = 0;
         measurementBaselineHits = 0;
+        measurementMisses = 0;
+        measurementUnfingerprintable = 0;
         blackboxHits = 0;
     }
 
@@ -493,8 +516,8 @@ public final class LootProbabilitySimulationWorker {
     private static void publishPreview(MinecraftServer server, WorkItem item, LootProbabilitySimulator.SimResult preview) {
         if (item.requesters.isEmpty()) return;
         var submission = new CatalogSimulationSubmission(item.request, item.publication, item.requesters);
-        CatalogSimulationDelivery.deliver(server,
-                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server));
+        item.deliveredPreviews.putAll(CatalogSimulationDelivery.deliverPreview(server,
+                ArchaeologyJournalServerCatalog.commitSimulated(preview, submission, server)));
         item.previewDelivered = true;
     }
 
@@ -521,7 +544,7 @@ public final class LootProbabilitySimulationWorker {
         }
         boolean converged = item.probe != null && item.probe.converged() && item.job.completeCapture();
         var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server, blackbox, converged);
-        CatalogSimulationDelivery.deliver(server, published);
+        CatalogSimulationDelivery.deliver(server, published, item.deliveredPreviews);
         long finishedNanos = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
         SubmissionOutcome outcome = published.outcome();
         switch (outcome) {
@@ -574,6 +597,7 @@ public final class LootProbabilitySimulationWorker {
         private final @Nullable SimulationMeasurement cachedMeasurement;
         private final @Nullable BlackboxLootEvidence cachedBlackbox;
         private final Map<UUID, SimulationTicket> requesters = new LinkedHashMap<>();
+        private final Map<UUID, DeliveredPreview> deliveredPreviews = new HashMap<>();
         private Priority priority;
         private Publication publication;
         private LootProbabilitySimulationJob job;

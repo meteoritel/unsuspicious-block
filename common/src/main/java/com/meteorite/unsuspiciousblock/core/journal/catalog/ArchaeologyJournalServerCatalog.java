@@ -1140,17 +1140,23 @@ public final class ArchaeologyJournalServerCatalog {
     private static @Nullable SimulationMeasurement restoreMeasurement(CatalogGeneration generation,
                                                                       CatalogGeneration.BoundInvocation bound,
                                                                       SimulationRequest request) {
+        var worker = LootProbabilitySimulationWorker.get();
         var fingerprint = request.fingerprint();
-        if (fingerprint == null) return null;
+        if (fingerprint == null) {
+            if (worker != null) worker.recordMeasurementUnfingerprintable(request.generation());
+            return null;
+        }
         var reading = generation.restoreMeasurement(fingerprint, bound, request.input(), request.baseline());
         if (Constants.LOOT_PROFILE_ENABLED) {
             Constants.LOG.info("{}Loot measurement cache: table={} input={} status={} baseline={} generation={}",
                     Constants.LOG_TAG, request.tableId(), request.input().key(), reading == null ? "miss" : "hit",
                     request.baseline(), request.generation());
         }
-        if (reading == null) return null;
+        if (reading == null) {
+            if (worker != null) worker.recordMeasurementMiss(request.generation());
+            return null;
+        }
         if (request.baseline()) generation.publishSimulated(bound, request.input(), reading);
-        var worker = LootProbabilitySimulationWorker.get();
         if (worker != null) worker.recordMeasurementHit(request.generation(), request.baseline());
         return reading;
     }

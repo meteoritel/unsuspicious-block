@@ -20,11 +20,22 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
                                         byte[] wire) implements CustomPacketPayload {
     /** 服务端推送同代观测增量使用的保留票据。 */
     public static final long OBSERVATION_UPDATE = 0L;
+    private static final byte[] EMPTY_WIRE = new byte[0];
     private static final int MAX_BODY_BYTES = 1024 * 1024;
     private static final int MAX_WIRE_BYTES = JournalWireCompression.maxWireBytes(MAX_BODY_BYTES);
 
     public static final Type<SyncScenarioResultPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v15"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v16"));
+
+    /** 构造预览即终态的零正文确认回执，通知客户端将同票据的 PENDING 预览直接升格为 COMPLETE。 */
+    public static SyncScenarioResultPayload confirmPreview(long requestId, LootInvocationRef ref, String inputKey) {
+        return new SyncScenarioResultPayload(requestId, true, ref, inputKey, EMPTY_WIRE);
+    }
+
+    /** 判断当前回执是否为无正文的预览终态确认。 */
+    public boolean confirmsPreview() {
+        return simulation && wire.length == 0;
+    }
 
     @Override
     public @NotNull Type<SyncScenarioResultPayload> type() {
@@ -49,7 +60,7 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
         String inputKey = buf.readUtf();
         byte[] wire = buf.readByteArray(MAX_WIRE_BYTES);
         if (requestId < OBSERVATION_UPDATE || simulation && requestId == OBSERVATION_UPDATE
-                || inputKey.isEmpty() || wire.length == 0 || buf.isReadable()) {
+                || inputKey.isEmpty() || (!simulation && wire.length == 0) || buf.isReadable()) {
             throw new DecoderException("Invalid archaeology scenario result");
         }
         return new SyncScenarioResultPayload(requestId, simulation, ref, inputKey, wire);

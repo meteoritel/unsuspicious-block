@@ -151,11 +151,21 @@ public final class CatalogStreamCodec {
         return new CatalogIndexData(tables, structure, declarations);
     }
 
-    /** 单表详情的规范未压缩字节供内容摘要与详情应答共用。 */
+    /** 单表详情的规范未压缩字节供详情应答使用，并按需记录编码分段剖析。 */
     public static void writeDetail(RegistryFriendlyByteBuf buf, TableDetailData detail, NormalizedRulePool pool) {
+        writeDetail(buf, detail, pool, true);
+    }
+
+    /** 启动期计算单表内容摘要时使用，生成完全一致的规范字节但不输出按需传输剖析日志。 */
+    public static void writeDetailForHash(RegistryFriendlyByteBuf buf, TableDetailData detail, NormalizedRulePool pool) {
+        writeDetail(buf, detail, pool, false);
+    }
+
+    private static void writeDetail(RegistryFriendlyByteBuf buf, TableDetailData detail, NormalizedRulePool pool,
+                                    boolean recordProfile) {
         var table = detail.definition();
         var rules = CatalogRuleCodec.Writer.detail(pool, pool.tableView(table));
-        writeWithSymbols(buf, "detail", table.id(), (out, symbols, profile) -> {
+        writeWithSymbols(buf, "detail", table.id(), recordProfile, (out, symbols, profile) -> {
             rules.write(out, symbols, profile);
             int start = CatalogEncodingProfile.mark(profile);
             symbols.writeId(out, table.id());
@@ -310,7 +320,7 @@ public final class CatalogStreamCodec {
 
     static void writeDescriptor(RegistryFriendlyByteBuf buf, Descriptor descriptor) {
         var rules = CatalogRuleCodec.Writer.descriptor(descriptor);
-        writeWithSymbols(buf, "descriptor", descriptor.ref().address(), (out, symbols, profile) -> {
+        writeWithSymbols(buf, "descriptor", descriptor.ref().address(), true, (out, symbols, profile) -> {
             rules.write(out, symbols, profile);
             int start = CatalogEncodingProfile.mark(profile);
             writeOptions(out, descriptor.options(), rules, profile);
@@ -529,9 +539,10 @@ public final class CatalogStreamCodec {
     }
 
     // 符号按实际出现顺序分配。先收集引用，写出字典后再拼接载荷体。
-    private static void writeWithSymbols(RegistryFriendlyByteBuf buf, String layer, Object scope, PooledEncoder encoder) {
+    private static void writeWithSymbols(RegistryFriendlyByteBuf buf, String layer, Object scope,
+                                         boolean recordProfile, PooledEncoder encoder) {
         var body = new RegistryFriendlyByteBuf(Unpooled.buffer(), buf.registryAccess());
-        var profile = CatalogEncodingProfile.start(body);
+        var profile = recordProfile ? CatalogEncodingProfile.start(body) : null;
         var symbols = new Symbols();
         try {
             encoder.write(body, symbols, profile);

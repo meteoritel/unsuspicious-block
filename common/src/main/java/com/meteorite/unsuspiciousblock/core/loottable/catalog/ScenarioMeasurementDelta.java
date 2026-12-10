@@ -77,6 +77,23 @@ public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolea
                 permittedChildren, sourceGroups, identities, permittedCauses);
     }
 
+    /** 返回仅更新计算状态后的副本，供客户端将已接收预览升格为终态。 */
+    public ScenarioMeasurementDelta withEvaluationStatus(EvaluationStatus status) {
+        return status == this.evaluationStatus ? this : new ScenarioMeasurementDelta(
+                status, possibleUnlisted, excludedEntries, items, children, sourceGroups, identities, causes);
+    }
+
+    /** 比较两份测量的实际内容是否完全一致（忽略计算状态字段）。 */
+    public boolean hasSameContent(ScenarioMeasurementDelta other) {
+        return possibleUnlisted == other.possibleUnlisted
+                && excludedEntries == other.excludedEntries
+                && items.equals(other.items)
+                && children.equals(other.children)
+                && sourceGroups.equals(other.sourceGroups)
+                && identities.equals(other.identities)
+                && causes.equals(other.causes);
+    }
+
     /** 目录概率概览使用发布的测量覆盖范围。 */
     public String coverage(boolean candidatesComplete) {
         if (evaluationStatus != EvaluationStatus.COMPLETE) return "";

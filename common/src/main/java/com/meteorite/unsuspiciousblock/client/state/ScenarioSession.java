@@ -140,7 +140,7 @@ public final class ScenarioSession {
     private long viewRevision;
     private @Nullable DescriptionRequest descriptionRequest;
     private final JournalTransferAssembly invocationAssembly = new JournalTransferAssembly();
-    private @Nullable CustomPacketPayload earlyInvocationOutcome;
+    private final List<CustomPacketPayload> earlyInvocationOutcomes = new ArrayList<>(2);
     private @Nullable Descriptor descriptor;
     private final Set<LootInvocationRef> unavailableDescriptors = new LinkedHashSet<>();
     private final Map<LootInvocationAddress, LootInvocationRef> catalogRefs = new HashMap<>();
@@ -799,8 +799,8 @@ public final class ScenarioSession {
             return;
         }
         descriptionRequest = null;
-        var outcome = earlyInvocationOutcome;
-        earlyInvocationOutcome = null;
+        var outcomes = List.copyOf(earlyInvocationOutcomes);
+        earlyInvocationOutcomes.clear();
         var call = reply.descriptor();
         descriptions.put(call.ref(), call);
         while (descriptions.size() > INPUT_CACHE_CAPACITY) {
@@ -813,8 +813,10 @@ public final class ScenarioSession {
             String accepted = reply.inputKey();
             if (accepted != null && input != null && accepted.equals(input.key())) {
                 beginMeasurement(new ResultKey(call.ref(), accepted), pending.id());
-                if (outcome instanceof SyncScenarioResultPayload result) receive(result);
-                if (outcome instanceof ScenarioRequestRejectedPayload rejection) receiveRejection(rejection);
+                for (var outcome : outcomes) {
+                    if (outcome instanceof SyncScenarioResultPayload result) receive(result);
+                    else if (outcome instanceof ScenarioRequestRejectedPayload rejection) receiveRejection(rejection);
+                }
             }
         }
         updateVisibleTable();
@@ -1022,7 +1024,7 @@ public final class ScenarioSession {
             return;
         }
         invocationAssembly.clear();
-        earlyInvocationOutcome = null;
+        earlyInvocationOutcomes.clear();
         startDescription(request.ref(), request.openScenario(), true);
     }
 
@@ -1035,7 +1037,7 @@ public final class ScenarioSession {
     private void cancelDescription() {
         if (descriptionRequest != null) send.accept(new Cancel(Stream.INVOCATION, descriptionRequest.id()));
         invocationAssembly.clear();
-        earlyInvocationOutcome = null;
+        earlyInvocationOutcomes.clear();
         descriptionRequest = null;
     }
 
@@ -1128,7 +1130,7 @@ public final class ScenarioSession {
         var table = ref.address().tableId();
         if (!active || ref.generation() != generation) return;
         if (payload.simulation() && awaitingInvocation(payload.requestId(), ref)) {
-            earlyInvocationOutcome = payload;
+            earlyInvocationOutcomes.add(payload);
             return;
         }
         var key = new ResultKey(ref, payload.inputKey());
@@ -1161,8 +1163,17 @@ public final class ScenarioSession {
         if (previous != null && (previous.requestId() > payload.requestId()
                 || previous.requestId() == payload.requestId()
                 && previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE)) return;
-        var delta = decodeMeasurement(payload);
-        if (delta == null) return;
+        ScenarioMeasurementDelta delta;
+        if (payload.confirmsPreview()) {
+            if (previous == null || previous.requestId() != payload.requestId()
+                    || previous.delta().evaluationStatus() != EvaluationStatus.PENDING) {
+                return;
+            }
+            delta = previous.delta().withEvaluationStatus(EvaluationStatus.COMPLETE);
+        } else {
+            delta = decodeMeasurement(payload);
+            if (delta == null) return;
+        }
         boolean complete = delta.evaluationStatus() == EvaluationStatus.COMPLETE;
         var currentTable = visibleTable;
         var oldMeasurement = currentTable == null ? null : activeMeasurement(currentTable);
@@ -1191,7 +1202,7 @@ public final class ScenarioSession {
         var table = ref.address().tableId();
         if (!active || ref.generation() != generation) return;
         if (awaitingInvocation(payload.requestId(), ref)) {
-            earlyInvocationOutcome = payload;
+            earlyInvocationOutcomes.add(payload);
             return;
         }
         var rejected = state.PENDING.entrySet().stream().filter(entry -> entry.getKey().ref().equals(ref)
@@ -1620,7 +1631,7 @@ public final class ScenarioSession {
         requestedTreePath = List.of();
         descriptionRequest = null;
         invocationAssembly.clear();
-        earlyInvocationOutcome = null;
+        earlyInvocationOutcomes.clear();
         descriptor = null;
         unavailableDescriptors.clear();
         catalogRefs.clear();

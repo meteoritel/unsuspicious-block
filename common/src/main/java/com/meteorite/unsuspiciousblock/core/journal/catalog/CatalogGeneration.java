@@ -268,7 +268,7 @@ public final class CatalogGeneration {
         byte[] wire;
         try {
             wire = JournalWireCompression.encode(TABLE_DETAIL.maxBytes(),
-                    output -> writeDetail(output, expansions.get(id))).bytes();
+                    output -> writeDetail(output, expansions.get(id), true)).bytes();
         } catch (SizeLimitException exception) {
             Constants.LOG.warn("{}Archaeology table detail {} exceeds the encoding capacity of {} bytes",
                     Constants.LOG_TAG, id, TABLE_DETAIL.maxBytes(), exception);
@@ -284,14 +284,20 @@ public final class CatalogGeneration {
         return wire;
     }
 
-    private void writeDetail(OutputStream output, ExpandedTable expansion) {
+    private void writeDetail(OutputStream output, ExpandedTable expansion, boolean recordProfile) {
         var detail = new TableDetailData(expansion.table(), expansion.nativeCoverage(), expansion.nativePathCounts());
-        JournalWireCompression.writeRegistry(output, registries, buffer -> CatalogStreamCodec.writeDetail(buffer, detail, rulePool));
+        JournalWireCompression.writeRegistry(output, registries, buffer -> {
+            if (recordProfile) {
+                CatalogStreamCodec.writeDetail(buffer, detail, rulePool);
+            } else {
+                CatalogStreamCodec.writeDetailForHash(buffer, detail, rulePool);
+            }
+        });
     }
 
     private String detailHash(ResourceLocation id) {
         var digest = CatalogReadSnapshot.sha256();
-        writeDetail(new DigestOutputStream(OutputStream.nullOutputStream(), digest), expansions.get(id));
+        writeDetail(new DigestOutputStream(OutputStream.nullOutputStream(), digest), expansions.get(id), false);
         return HexFormat.of().formatHex(digest.digest());
     }
 

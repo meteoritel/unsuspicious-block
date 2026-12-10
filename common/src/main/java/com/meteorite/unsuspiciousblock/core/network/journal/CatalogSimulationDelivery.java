@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.ScenarioResult;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.SubmissionOutcome;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog.SubmissionResult;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.SizeLimitException;
@@ -20,35 +21,53 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /** 同步与异步模拟结果共用的传输入口。 */
 public final class CatalogSimulationDelivery {
     private CatalogSimulationDelivery() {}
 
+    /** 已成功下发给玩家的 PENDING 预览快照，供终态零差异时跳过重复编码。 */
+    public record DeliveredPreview(long requestId, ScenarioMeasurementDelta delta) {}
+
     static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId, @Nullable Descriptor descriptor) {
-        if (!deliverResult(player, result, requestId, true, descriptor, new HashMap<>())) {
+        if (deliverResult(player, result, requestId, true, descriptor, null, new HashMap<>()) == null) {
             reject(player, result, requestId);
         }
     }
 
     /** 缓存命中的回执以成功交付完整测量为条件。 */
     static boolean deliverCached(ServerPlayer player, ScenarioResult result, long requestId) {
-        return deliverResult(player, result, requestId, false, null, new HashMap<>());
+        return deliverResult(player, result, requestId, false, null, null, new HashMap<>()) != null;
     }
 
     /** 同输入的实机新证据使用独立于请求票据的增量。 */
     public static void deliverObservation(ServerPlayer player, ScenarioResult result) {
-        deliverResult(player, result, SyncScenarioResultPayload.OBSERVATION_UPDATE, false, null, new HashMap<>());
+        deliverResult(player, result, SyncScenarioResultPayload.OBSERVATION_UPDATE, false, null, null, new HashMap<>());
     }
 
-    private static boolean deliverResult(ServerPlayer player, ScenarioResult result, long requestId, boolean simulation,
-                                         @Nullable Descriptor descriptor,
-                                         Map<ScenarioMeasurementDelta, Optional<byte[]>> encoded) {
+    private static @Nullable ScenarioMeasurementDelta deliverResult(
+            ServerPlayer player, ScenarioResult result, long requestId, boolean simulation,
+            @Nullable Descriptor descriptor, @Nullable DeliveredPreview previousPreview,
+            Map<ScenarioMeasurementDelta, Optional<byte[]>> encoded) {
         var visible = descriptor == null ? ArchaeologyJournalServerCatalog.describe(player, result.ref()) : descriptor;
-        if (visible == null) return false;
+        if (visible == null) return null;
         var delta = result.delta().visibleCalls(visible);
+        if (simulation && previousPreview != null
+                && previousPreview.requestId() == requestId
+                && delta.evaluationStatus() == EvaluationStatus.COMPLETE
+                && delta.hasSameContent(previousPreview.delta())) {
+            Services.NETWORK.sendToPlayer(player,
+                    SyncScenarioResultPayload.confirmPreview(requestId, result.ref(), result.inputKey()));
+            if (Constants.LOOT_PROFILE_ENABLED) {
+                Constants.LOG.info("{}Loot scenario delivery: table={} generation={} request={} simulation=true status={} bytes=0",
+                        Constants.LOG_TAG, result.ref().address().tableId(), result.ref().generation(), requestId,
+                        delta.evaluationStatus());
+            }
+            return delta;
+        }
         var wire = encoded.computeIfAbsent(delta, value -> encode(player, result, value));
-        if (wire.isEmpty()) return false;
+        if (wire.isEmpty()) return null;
         Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, simulation,
                 result.ref(), result.inputKey(), wire.get()));
         if (Constants.LOOT_PROFILE_ENABLED) {
@@ -56,7 +75,7 @@ public final class CatalogSimulationDelivery {
                     Constants.LOG_TAG, result.ref().address().tableId(), result.ref().generation(), requestId, simulation,
                     delta.evaluationStatus(), wire.get().length);
         }
-        return true;
+        return delta;
     }
 
     private static Optional<byte[]> encode(ServerPlayer player, ScenarioResult result, ScenarioMeasurementDelta delta) {
@@ -75,8 +94,9 @@ public final class CatalogSimulationDelivery {
                 ArchaeologyJournalServerCatalog.currentGenerationId(), Reason.SIMULATION_FAILED));
     }
 
-    /** 向仍在线的请求者交付结果，共享基准由目录直接发布。 */
-    public static void deliver(MinecraftServer server, SubmissionResult result) {
+    /** 向仍在线的请求者交付 PENDING 预览，并返回每位玩家实际收到的预览快照。 */
+    public static Map<UUID, DeliveredPreview> deliverPreview(MinecraftServer server, SubmissionResult result) {
+        Map<UUID, DeliveredPreview> delivered = new HashMap<>();
         Map<ScenarioMeasurementDelta, Optional<byte[]>> encoded = new HashMap<>();
         for (var entry : result.requesters().entrySet()) {
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
@@ -85,7 +105,42 @@ public final class CatalogSimulationDelivery {
             switch (result.outcome()) {
                 case COMMITTED -> {
                     var scenario = Objects.requireNonNull(result.scenario());
-                    if (!deliverResult(player, scenario, ticket.requestId(), true, null, encoded)) {
+                    var sent = deliverResult(player, scenario, ticket.requestId(), true, null, null, encoded);
+                    if (sent == null) {
+                        reject(player, scenario, ticket.requestId());
+                    } else if (sent.evaluationStatus() == EvaluationStatus.PENDING) {
+                        delivered.put(entry.getKey(), new DeliveredPreview(ticket.requestId(), sent));
+                    }
+                }
+                case FAILED, STALE -> Services.NETWORK.sendToPlayer(player, new ScenarioRequestRejectedPayload(
+                        ticket.requestId(), ticket.ref(), result.inputKey(),
+                        ArchaeologyJournalServerCatalog.currentGenerationId(), result.outcome() == SubmissionOutcome.STALE
+                        ? Reason.STALE_HASH : Reason.SIMULATION_FAILED));
+                case DUPLICATE, NO_WAITERS -> {
+                }
+            }
+        }
+        return delivered;
+    }
+
+    /** 向仍在线的请求者交付结果，共享基准由目录直接发布。 */
+    public static void deliver(MinecraftServer server, SubmissionResult result) {
+        deliver(server, result, Map.of());
+    }
+
+    /** 向仍在线的请求者交付终态结果；与已下发预览内容一致时跳过重复编码与全量正文。 */
+    public static void deliver(MinecraftServer server, SubmissionResult result,
+                               Map<UUID, DeliveredPreview> deliveredPreviews) {
+        Map<ScenarioMeasurementDelta, Optional<byte[]>> encoded = new HashMap<>();
+        for (var entry : result.requesters().entrySet()) {
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            if (player == null) continue;
+            var ticket = entry.getValue();
+            switch (result.outcome()) {
+                case COMMITTED -> {
+                    var scenario = Objects.requireNonNull(result.scenario());
+                    var preview = deliveredPreviews.get(entry.getKey());
+                    if (deliverResult(player, scenario, ticket.requestId(), true, null, preview, encoded) == null) {
                         reject(player, scenario, ticket.requestId());
                     }
                 }
