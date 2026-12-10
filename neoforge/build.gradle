@@ -96,6 +96,30 @@ neoForge {
     }
 }
 
+// 仅在开发运行环境为本模组放开 debug.log 的 DEBUG 级别，保持 Console 与 latest.log 为 INFO。
+tasks.matching { it.name == 'prepareClientRun' || it.name == 'prepareServerRun' }.configureEach {
+    inputs.property('usbModDebugLogger', true)
+    doLast {
+        def runName = it.name.substring('prepare'.length(), it.name.length() - 'Run'.length())
+        runName = runName[0].toLowerCase(Locale.ROOT) + runName.substring(1)
+        def log4jFile = layout.buildDirectory.file("moddev/${runName}Log4j2.xml").get().asFile
+        if (log4jFile.exists()) {
+            def content = log4jFile.getText('UTF-8')
+            if (!content.contains("name=\"${mod_id}\"")) {
+                def modLogger = """        <Logger name="${mod_id}" level="DEBUG" additivity="false">
+            <AppenderRef ref="Console" level="\${sys:forge.logging.console.level:-info}"/>
+            <AppenderRef ref="ServerGuiConsole" level="\${sys:forge.logging.console.level:-info}"/>
+            <AppenderRef ref="File" level="\${sys:forge.logging.file.level:-info}"/>
+            <AppenderRef ref="DebugFile" level="DEBUG"/>
+        </Logger>
+
+        <Root """
+                log4jFile.setText(content.replace('        <Root ', modLogger), 'UTF-8')
+            }
+        }
+    }
+}
+
 sourceSets.main.resources { srcDir 'src/generated/resources' }
 
 processResources {
