@@ -681,8 +681,8 @@ public class JournalViewModel {
     private boolean matchesItems(List<ItemSummary> items, @Nullable ProgressView progress) {
         syncNameCaches();
         for (var item : items) {
-            boolean visible = item.signature().similarInjectionSource() != null
-                    || progress != null && progress.isItemUnlocked(item.signature());
+            boolean visible = progress != null && (item.signature().similarInjectionSource() != null
+                    ? progress.isItemUnlockedExact(item.signature()) : progress.isItemUnlocked(item.signature()));
             if (!visible) continue;
             var text = itemSearchTexts.computeIfAbsent(item, candidate -> LowercaseItem.of(
                     candidate.itemId(), CatalogIndexData.displayName(candidate.itemId(), candidate.customName()).getString()));
@@ -937,7 +937,7 @@ public class JournalViewModel {
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
             @Nullable ProgressView progress, @Nullable Probability identityProbability) {
         if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), item.displayName(), item.probability());
+            return buildSimilarGridItem(item.signature(), item.probability(), progress);
         }
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
@@ -953,7 +953,7 @@ public class JournalViewModel {
         var name = CatalogIndexData.displayName(item.itemId(), item.customName());
         var probability = Probability.unknown(UnknownReason.NOT_SIMULATED);
         if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), name, probability);
+            return buildSimilarGridItem(item.signature(), probability, progress);
         }
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
@@ -964,13 +964,16 @@ public class JournalViewModel {
                 List.of(), List.of());
     }
 
-    private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Component name,
-                                                        Probability probability) {
+    private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Probability probability,
+                                                        @Nullable ProgressView progress) {
         var itemId = signature.itemId();
+        var name = BuiltInRegistries.ITEM.get(itemId).getDescription();
+        boolean unlocked = progress != null && progress.isItemUnlockedExact(signature);
+        int count = progress == null ? 0 : progress.getItemCountExact(signature);
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || currentSearch.matchesItem(itemId, name.getString());
+                || unlocked && currentSearch.matchesItem(itemId, name.getString());
         return new ItemGridPanel.GridItem(itemId, name, null, probability, null,
-                true, -1, signature, highlighted, List.of(), true, List.of(), List.of());
+                unlocked, count, signature, highlighted, List.of(), true, List.of(), List.of());
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

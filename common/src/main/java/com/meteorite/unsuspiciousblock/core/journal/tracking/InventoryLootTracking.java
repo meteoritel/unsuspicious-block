@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
-import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
@@ -8,11 +7,11 @@ import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry.GameTimestamp;
 import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.MergeAcquisition;
 import com.meteorite.unsuspiciousblock.core.loottable.ServerLootTableConfigManager;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -66,11 +65,16 @@ public final class InventoryLootTracking {
     }
 
     /** 保留填入库存的根表物品，以及已按最终库存校正的子表结果。 */
-    public void stage(LootSession.Commit commit, ExcavationLogEntry source) {
+    public void stage(Container inventory, LootSession.Commit commit, ExcavationLogEntry source) {
         contents.pending().stage(source, commit.discoveredLoot());
         contents.track(commit.rootContext().rootTableId(), commit.finalItemCounts());
+        contents.bindSlots(inventory, commit.attributedStacks());
         generation = source.entryId();
         changed.run();
+    }
+
+    Map<String, Integer> currentCounts(Container inventory) {
+        return contents.currentCounts(inventory);
     }
 
     public Map<String, Integer> remaining() {
@@ -90,18 +94,16 @@ public final class InventoryLootTracking {
     }
 
     /** 刷拭或铲取消耗原始槽位，精掘、拆栈及实际交付决定取得量。 */
-    public void acquireBrushLoot(ServerPlayer player, ItemStack original, int deliveredCount) {
+    public void acquireBrushLoot(ServerPlayer player, int slot, ItemStack original, int deliveredCount) {
         ResourceLocation rootTable = contents.table();
         ExcavationLogEntry source = contents.pending().current();
         if (rootTable == null || source == null) return;
-        LootResultSignature signature = LootResultMatcher.resolve(original,
-                ArchaeologyLootRuntimeTracker.toSignatures(remaining()), ArchaeologyJournalServerCatalog::previewSignature,
-                        ArchaeologyJournalServerCatalog.signatureExclusions());
-        if (signature == null) return;
-        if (deliveredCount > 0) {
-            recordAcquisition(player, rootTable, source, Map.of(signature.toStoredKey(), deliveredCount));
+        var shares = intersect(contents.removeBrushSlot(slot, original), remaining());
+        var acquired = LootCounts.confirmedDelivery(shares, original.getCount(), deliveredCount);
+        if (!acquired.isEmpty()) {
+            recordAcquisition(player, rootTable, source, acquired);
         }
-        contents.consume(signature.toStoredKey(), original.getCount());
+        shares.forEach(contents::consume);
     }
 
     /** 只消费原始库存的待领取余量，并把本次取得量记到领取者名下。 */
@@ -177,14 +179,14 @@ public final class InventoryLootTracking {
     }
 
     /** 保存到 Lootr 原有的库存 tag，沿用已有物品余量及日志来源字段。 */
-    public void write(CompoundTag tag) {
-        contents.write(tag);
+    public void write(CompoundTag tag, HolderLookup.Provider registries) {
+        contents.write(tag, registries);
         if (generation != null) tag.putUUID(GENERATION, generation);
     }
 
     /** 旧库存仍可从待定条目恢复其稳定 ID，旧记录的个人实得量带有原所有者。 */
-    public void read(CompoundTag tag) {
-        contents.read(tag);
+    public void read(CompoundTag tag, HolderLookup.Provider registries) {
+        contents.read(tag, registries);
         ExcavationLogEntry source = contents.pending().current();
         generation = tag.hasUUID(GENERATION) ? tag.getUUID(GENERATION) : source == null ? null : source.entryId();
     }

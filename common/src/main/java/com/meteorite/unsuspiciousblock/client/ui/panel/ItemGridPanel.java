@@ -904,6 +904,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         this.groups.clear();
         Map<GroupKey, Map<LootResultSignature, GridItem>> groupedItems = new LinkedHashMap<>();
         for (GridItem item : this.items) {
+            String blackBoxSource = item.signature().similarInjectionSource();
+            if (blackBoxSource != null && sourceGroups.containsKey(blackBoxSource)) {
+                groupedItems.computeIfAbsent(GroupKey.source(blackBoxSource), ignored -> new LinkedHashMap<>())
+                        .putIfAbsent(item.signature(), item);
+                continue;
+            }
             boolean hasDirectPath = item.acquisitionPaths().isEmpty();
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
                 if (path.sourceChildTable() != null) continue;

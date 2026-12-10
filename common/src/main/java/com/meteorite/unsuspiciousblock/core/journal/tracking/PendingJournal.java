@@ -49,9 +49,11 @@ public final class PendingJournal {
         replace(ArchaeologyLootRuntimeTracker.applyPendingLoot(player, table, entry, discoveries, actual, gameTime, dayTime));
     }
 
-    public void mergeActual(ServerPlayer player, ResourceLocation table, ItemStack actual,
-                            long gameTime, long dayTime) {
-        replace(ArchaeologyLootRuntimeTracker.applyPendingLoot(player, table, entry, discoveries, actual, gameTime, dayTime));
+    /** 按刷拭宿主保存的单栈份额确认实际交付。 */
+    public void mergeBrushLoot(ServerPlayer player, ResourceLocation table, ItemStack original, int delivered,
+                               long gameTime, long dayTime) {
+        replace(ArchaeologyLootRuntimeTracker.applyPendingLoot(
+                player, table, entry, discoveries, original, delivered, gameTime, dayTime));
     }
 
     public void finish(ServerPlayer player, ResourceLocation table) {

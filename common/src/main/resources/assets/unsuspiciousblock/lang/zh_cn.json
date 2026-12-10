@@ -777,7 +777,7 @@
   "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted_level": "%s级附魔",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted": "已附魔",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.approximate": "近似物品",
-  "screen.unsuspiciousblock.archaeology_journal.item_hint.similar_injection": "%s（类似物品 · %s）",
+  "screen.unsuspiciousblock.archaeology_journal.item_hint.similar_injection_source": "类似物品 · %s",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.set_count_range": "数量：%s-%s",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.set_count": "数量：%s",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.path_quantity_unknown": "数量取决于生成条件",

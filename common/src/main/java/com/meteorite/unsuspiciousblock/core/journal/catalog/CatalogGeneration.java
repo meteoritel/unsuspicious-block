@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import java.util.UUID;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
@@ -31,6 +32,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddres
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativePathReadability;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
@@ -76,6 +78,7 @@ import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTr
  */
 public final class CatalogGeneration {
     private static final int MAX_MEASUREMENTS_PER_TABLE = 8;
+    private static final int MAX_OBSERVED_TABLES = 128;
     private static final int DETAIL_CACHE_BYTES = 64 * 1024 * 1024;
 
     private final LootTableAnalysisSession session;
@@ -86,6 +89,9 @@ public final class CatalogGeneration {
     private final CatalogQueryIndex staticTables;
     private final NormalizedRulePool rulePool;
     private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, SimulationMeasurement>> measurements = new HashMap<>();
+    private final LinkedHashMap<LootInvocationAddress, LootObservationSamples> observations =
+            new LinkedHashMap<>(16, 0.75F, true);
+    private final Map<UUID, ObservationWatch> observationWatches = new HashMap<>();
     private final CatalogInvocationIndex invocations;
     private final @Nullable InvocationResources invocationResources;
     private final Map<LootInvocationAddress, BoundInvocation> invocationBindings = new HashMap<>();
@@ -96,6 +102,8 @@ public final class CatalogGeneration {
     private int l2Hits;
     private int l2BaselineHits;
     private final Map<ResourceLocation, ExpandedTable> expansions;
+    private final Map<ResourceLocation, Map<ResourceLocation, NativePathReadability>> unreadableChildOutputs
+            = new LinkedHashMap<>();
     private final Map<String, String> sourceNames;
     private final RegistryAccess registries;
     private final LootResultPreviewCache signaturePreviews;
@@ -152,13 +160,28 @@ public final class CatalogGeneration {
         return new LootProbabilitySimulationWorker.RuleInputs(resources.sources(), resources.rules(), itemIdentity);
     }
 
+    Map<ResourceLocation, NativePathReadability> unreadableChildOutputs(ResourceLocation table) {
+        var expansion = expansions.get(table);
+        return expansion == null ? Map.of()
+                : unreadableChildOutputs.computeIfAbsent(table, ignored -> expansion.unreadableNativeOutputs());
+    }
+
     boolean matchesResources(MinecraftServer server) {
         return this.runtimeRegistries == server.reloadableRegistries();
     }
 
     ScenarioMeasurementDelta delta(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
         return CatalogDisplayDerivation.delta(bound.staticProjection().table(), bound.planningTable(),
-                bound.constraints(), input, reading, status, signaturePreviews.ops());
+                bound.constraints(), input, withObservations(bound, input, reading), status, signaturePreviews.ops());
+    }
+
+    private SimulationMeasurement withObservations(BoundInvocation bound, SimulationInput input,
+                                                   SimulationMeasurement reading) {
+        if (!input.equals(bound.constraints().baselineInput())) {
+            return reading;
+        }
+        var samples = observations.get(bound.ref().address());
+        return samples == null ? reading : samples.apply(reading, bound.planningTable());
     }
 
     synchronized boolean matchesDetail(ResourceLocation id, String hash) {
@@ -326,7 +349,7 @@ public final class CatalogGeneration {
             var world = constraints.worldSelection(input);
             var profile = input.params().applyTo(constraints.baseProfile(), registries);
             var scenario = constraints.buildExecutionScenario(input, planningTable(), profile, world);
-            var active = modifiers.stream().filter(rule -> !input.disabledMods().contains(rule.id().getNamespace())).toList();
+            var active = modifiers.stream().filter(rule -> !input.disabledMods().contains(rule.owner())).toList();
             return new LootInvocationPlan(ref.address(), input, scenario, context.host(), world, context.queryId(),
                     active, context.scope());
         }
@@ -416,6 +439,30 @@ public final class CatalogGeneration {
         return byInput == null ? null : byInput.get(input);
     }
 
+    LootObservationSamples observation(LootInvocationAddress address) {
+        var samples = observations.computeIfAbsent(address, ignored -> new LootObservationSamples());
+        if (observations.size() > MAX_OBSERVED_TABLES) {
+            observations.pollFirstEntry();
+        }
+        return samples;
+    }
+
+    void watch(UUID player, BoundInvocation bound, SimulationInput input) {
+        observationWatches.put(player, new ObservationWatch(bound.ref(), input));
+    }
+
+    List<UUID> watchers(BoundInvocation bound, SimulationInput input) {
+        var watch = new ObservationWatch(bound.ref(), input);
+        return observationWatches.entrySet().stream().filter(entry -> entry.getValue().equals(watch))
+                .map(Map.Entry::getKey).toList();
+    }
+
+    void forgetWatcher(UUID player) {
+        observationWatches.remove(player);
+    }
+
+    private record ObservationWatch(LootInvocationRef ref, SimulationInput input) {}
+
     @Nullable SimulationMeasurement restoreMeasurement(MeasurementFingerprint fingerprint, BoundInvocation bound,
                                                       SimulationInput input, boolean baseline) {
         var level = Objects.requireNonNull(invocationResources).level();
@@ -470,7 +517,12 @@ public final class CatalogGeneration {
     SimulationMeasurement recordMeasurement(LootInvocationAddress address, SimulationInput input, SimulationMeasurement measured,
                                             SimulationInput baseline) {
         var byInput = measurements.computeIfAbsent(address, ignored -> new LinkedHashMap<>(16, 0.75F, true));
-        var accepted = byInput.computeIfAbsent(input, ignored -> measured);
+        var accepted = byInput.merge(input, measured, (current, replacement) -> {
+            if (current.isExact() && !replacement.isExact()) {
+                return current;
+            }
+            return replacement;
+        });
         if (byInput.size() > MAX_MEASUREMENTS_PER_TABLE) {
             var keys = byInput.keySet().iterator();
             if (keys.next().equals(baseline)) keys.next();
@@ -517,7 +569,7 @@ public final class CatalogGeneration {
         }
         var bound = baseline.bound();
         return CatalogDisplayDerivation.derive(bound.planningTable(), bound.constraints(), baseline.input(),
-                reading, EvaluationStatus.COMPLETE, signaturePreviews.ops());
+                withObservations(bound, baseline.input(), reading), EvaluationStatus.COMPLETE, signaturePreviews.ops());
     }
 
     /**

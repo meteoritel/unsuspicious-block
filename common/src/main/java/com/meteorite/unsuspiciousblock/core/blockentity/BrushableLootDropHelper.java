@@ -53,12 +53,10 @@ public final class BrushableLootDropHelper {
      *
      * @param rolledItem       翻倍后的主物品（写入 BlockEntity.item）
      * @param extraDrops       额外弹出的副本列表（与主物品分开弹出）
-     * @param totalTrackedItem 用于考古日志结算的总追踪物品（主物品 + 额外中相同物品合并）
      */
     public record DropResult(
             ItemStack rolledItem,
-            List<ItemStack> extraDrops,
-            ItemStack totalTrackedItem
+            List<ItemStack> extraDrops
     ) {
     }
 
@@ -78,7 +76,7 @@ public final class BrushableLootDropHelper {
 
         // dispatch 返回空列表视为附魔未触发，保持原物品
         if (drops.isEmpty()) {
-            return new DropResult(originalItem, List.of(), originalItem);
+            return new DropResult(originalItem, List.of());
         }
 
         ItemStack main = drops.getFirst();
@@ -86,14 +84,7 @@ public final class BrushableLootDropHelper {
                 ? new ArrayList<>(drops.subList(1, drops.size()))
                 : List.of();
 
-        // 合并主物品与额外副本中相同物品的计数，作为日志结算总数
-        ItemStack total = main.copy();
-        for (ItemStack e : extra) {
-            if (!e.isEmpty() && ItemStack.isSameItemSameComponents(total, e)) {
-                total.grow(e.getCount());
-            }
-        }
-        return new DropResult(main, extra, total);
+        return new DropResult(main, extra);
     }
 
     /**
@@ -129,7 +120,7 @@ public final class BrushableLootDropHelper {
     /**
      * 使用翻倍后的总计数结算待定日志条目，确保考古笔记日志的 actualLoot 反映翻倍后的实际获取量。
      */
-    public static void settleJournal(DropContext ctx, ItemStack totalTrackedItem) {
+    public static void settleJournal(DropContext ctx, ItemStack original, int delivered) {
         if (ctx.lootTableName() == null || ctx.pendingEntry() == null || ctx.pendingEntry().current() == null) {
             return;
         }
@@ -140,7 +131,7 @@ public final class BrushableLootDropHelper {
         long dayTime = ctx.brushDayTime() >= 0L
                 ? ctx.brushDayTime()
                 : player.serverLevel().getDayTime();
-        ctx.pendingEntry().mergeActual(player, ctx.lootTableName(), totalTrackedItem, gameTime, dayTime);
+        ctx.pendingEntry().mergeBrushLoot(player, ctx.lootTableName(), original, delivered, gameTime, dayTime);
         ctx.pendingEntry().discard();
     }
 }

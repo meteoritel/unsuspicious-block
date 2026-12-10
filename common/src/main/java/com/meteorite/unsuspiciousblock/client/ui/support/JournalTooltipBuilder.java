@@ -81,9 +81,20 @@ public final class JournalTooltipBuilder {
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
         spec.line(title.copy().withStyle(TooltipBuilder.BODY));
         if (data.signature() != null && data.signature().similarInjectionSource() != null) {
+            var signature = data.signature();
+            spec.line(Component.literal(signature.itemId().toString()).withStyle(TooltipBuilder.HINT));
+            List<Chip> stats = new ArrayList<>();
             if (data.probability() != null) {
-                JournalProbability.appendValue(spec, JournalProbability.outputScope(), data.probability());
+                stats.add(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(data.probability()), true));
             }
+            if (data.count() >= 0) {
+                stats.add(new Chip(UiAtlas.TT_COUNT, Component.literal(Integer.toString(data.count())), true));
+            }
+            if (!stats.isEmpty()) {
+                spec.statStrip(stats, 0);
+            }
+            spec.line(Component.translatable(KEY_PREFIX + "item_hint.similar_injection_source",
+                    LootReadableFormat.modDisplayName(signature.similarInjectionSource())).withStyle(TooltipBuilder.LABEL));
             return spec.build();
         }
 

@@ -68,9 +68,10 @@ flowchart TD
 
 ## 5. 宿主状态持久化与终结
 
-- **待定日志**由 `PendingJournal` 持有预期条目和逐表发现证据。普通容器、可疑方块与 Lootr 库存在领取时核对最近发布的目录成员，旧记录仅凭已有逐表证据分配保留子表的计数，其余实际产物计入有效根表。容器用 `ContainerLootTracking` 保存所有者、表和余量，覆盖、超时及销毁由 `ContainerTrackingService` 终结。
+- **待定日志**由 `PendingJournal` 持有预期条目和逐表发现证据。普通可疑方块在原版抽取边界暂存第一栈的来源，刷拭按成功弹出的数量结算，考古铲按实际交付数量结算。容器将存活份额绑定到生成后的槽位，菜单以来源减量和玩家物品增量确认领取。普通容器、可疑方块与 Lootr 库存在领取时核对最近发布的目录成员，旧记录仅凭已有逐表证据分配保留子表的计数，其余实际产物计入有效根表。容器用 `ContainerLootTracking` 保存所有者、表和余量，覆盖、超时及销毁由 `ContainerTrackingService` 终结。
 - **Lootr 库存 (`InventoryLootTracking`)**：随 Lootr 的库存 NBT 保存生成标识、实际命中的表和待领取余量，复用既有容器 NBT 字段。玩家或队伍共用的库存来源与个人日志独立。分次领取按同一生成 ID 在本人的日志会话中合并，保留已有备注。 [库存状态](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/journal/tracking/InventoryLootTracking.java)
 - **扫描授权 (`ScanIdentity`)**：Lootr 方块持有扫描者和库存生成标识。考古铲验证该标识并从同一份已有库存取出物品。普通刷拭与考古铲使用同一库存来源结算。旧扫描记录具备扫描者、表和槽位内容时可迁入库存；需要恢复授权时使用扫描仪。 [Lootr 方块适配](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/compat/lootr/LootrBrushableBlockEntityMixin.java)
+- **黑箱来源**：物品按注册名与 GLM 所属模组归并为类似物品。同名原表产物保留普通签名。类似物品在来源份额实际交付时解锁，来源歧义只用于概率区间和全来源事件。
 - **NBT 兼容性**：既有 `unsuspiciousblock_tracked_loot_*` 与 `unsuspiciousblock_pending_journal_entry` 键保持原样读写；即使余量已清空，待定日志内部携带的原 `tableStack` 仍可用于完成最终终结归属。
 
 ## 6. 相关文档

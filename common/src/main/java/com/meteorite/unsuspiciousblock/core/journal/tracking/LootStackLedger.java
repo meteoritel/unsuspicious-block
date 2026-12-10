@@ -5,10 +5,15 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation.ChildCall;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation.Limit;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservation.MutationSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativeInjection;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativePathReadability;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
+import net.minecraft.world.level.storage.loot.LootContext;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -26,7 +31,9 @@ public final class LootStackLedger {
     private static final int MAX_STACK_REFERENCES = 4096;
     private static final int MAX_TABLE_DEPTH = 32;
     private static final int MAX_CHILD_CALLS = 1024;
-    private static final Source UNKNOWN = new Source(Kind.UNKNOWN_RUNTIME, List.of(), null);
+    private static final Source UNKNOWN = new Source(Kind.UNKNOWN_RUNTIME, List.of(), null, null);
+
+    private static final Source AMBIGUOUS = new Source(Kind.AMBIGUOUS, List.of(), null, null);
 
     private final ResourceLocation root;
     private final MinecraftServer server;
@@ -84,17 +91,31 @@ public final class LootStackLedger {
         return revision;
     }
 
-    boolean canCollect(int size) {
-        if (active() && size >= MAX_STACK_REFERENCES) truncate(Limit.STACK_REFERENCES);
-        return active();
-    }
-
     /** 在 Consumer 执行前登记，以便已知拆栈边界能找到原栈份额。 */
     public void capture(ItemStack stack, Source source, long since) {
         if (!active() || stack.isEmpty()) return;
         StackLedger prior = stacks.get(stack);
         StackLedger inherited = prior != null && prior.revision() > since ? prior : null;
         save(stack, inherit(stack, inherited, source));
+    }
+
+    /** 只为实际来自该子表原生路径的输出应用路径可读性。 */
+    public void classifyNativeInjection(ItemStack stack, NativeInjection injection) {
+        var prior = stacks.get(stack);
+        var readability = injection.unreadableOutputs().get(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+        if (prior == null || readability == null) {
+            return;
+        }
+        List<Share> shares = new ArrayList<>();
+        for (var share : prior.shares()) {
+            var source = share.source();
+            if (source.kind() == Kind.CHILD_TABLE && source.blackBoxSource() == null) {
+                source = readability == NativePathReadability.MIXED ? AMBIGUOUS
+                        : new Source(source.kind(), source.path(), source.modifierId(), injection.owner());
+            }
+            shares.add(new Share(source, share.count()));
+        }
+        save(stack, state(stack, shares, prior.transformation()));
     }
 
     /** 保留实际调用事实，统一在抽取成功后与目录比对。 */
@@ -111,7 +132,8 @@ public final class LootStackLedger {
     }
 
     /** 从实际调度输入固定一份快照，后续原地变化仍能与它比较。 */
-    public @Nullable Boundary beginDispatch(List<ItemStack> input, Source nativeSource, long since) {
+    public @Nullable Boundary beginDispatch(List<ItemStack> input, Source nativeSource, long since,
+                                             @Nullable NativeInjection injection) {
         if (!active()) return null;
         List<ItemStack> order = outputs(input);
         if (order == null) return null;
@@ -119,6 +141,9 @@ public final class LootStackLedger {
         for (ItemStack stack : order) {
             capture(stack, nativeSource, since);
             if (!active()) return null;
+            if (injection != null) {
+                classifyNativeInjection(stack, injection);
+            }
             observed.put(stack, stacks.get(stack));
         }
         return new Boundary(input, order, observed, revision, null);
@@ -154,6 +179,27 @@ public final class LootStackLedger {
         if (active()) save(original, inherit(original, prior, UNKNOWN));
     }
 
+    /** 在根调用正常返回后交付最终存活证据，包含空结果。 */
+    public void observeRoot(LootContext context) {
+        var output = rootOutput;
+        if (output == null || !active() || !matchesResources()) {
+            return;
+        }
+        Set<LootResultSignature> hits = new LinkedHashSet<>();
+        Set<ResourceLocation> ambiguous = new LinkedHashSet<>();
+        for (var stack : output.order()) {
+            for (var share : output.stacks().get(stack).shares()) {
+                if (share.source().uncertain()) {
+                    ambiguous.add(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+                } else {
+                    var signature = LootSession.signature(stack, share.source());
+                    hits.add(signature);
+                }
+            }
+        }
+        ArchaeologyJournalServerCatalog.recordLootObservation(server, root, context, hits, ambiguous);
+    }
+
     /** 交付只保留实际存在的栈。在已知的交付边界容许唯一的拷贝或拆栈。 */
     Map<ItemStack, StackLedger> delivered(List<ItemStack> delivered) {
         if (!active()) return Map.of();
@@ -172,10 +218,8 @@ public final class LootStackLedger {
                                          Source source, boolean delivery) {
         Map<ItemStack, StackLedger> after = new IdentityHashMap<>();
         List<ItemStack> unowned = new ArrayList<>();
-        boolean retained = false;
         for (ItemStack stack : order) {
             StackLedger previous = before.stacks().get(stack);
-            if (previous != null) retained = true;
             StackLedger captured = stacks.get(stack);
             if (captured != null && captured.revision() > before.revision()
                     && (previous == null || delivery)) previous = captured;
@@ -186,7 +230,7 @@ public final class LootStackLedger {
         boolean replaced = before.list() != output;
         int inferred = 0;
         int ambiguous = 0;
-        if (!unowned.isEmpty() && (delivery || retained && !replaced)) {
+        if (!unowned.isEmpty()) {
             Map<Components, CopyCandidates> candidates = new HashMap<>();
             for (ItemStack stack : unowned) {
                 candidates.computeIfAbsent(new Components(stack), ignored -> new CopyCandidates()).outputs.add(stack);
@@ -204,8 +248,7 @@ public final class LootStackLedger {
             });
             for (CopyCandidates group : candidates.values()) {
                 if (group.donor == null) continue;
-                boolean unique = !group.ambiguous && (group.outputs.size() == 1 && !delivery
-                        ? group.units() <= group.available : group.units() == group.available);
+                boolean unique = delivery && !group.ambiguous && group.units() == group.available;
                 int offset = group.offset;
                 for (ItemStack stack : group.outputs) {
                     if (unique) {
@@ -214,13 +257,27 @@ public final class LootStackLedger {
                         inferred++;
                         offset += stack.getCount();
                     } else {
-                        after.put(stack, inherit(stack, null, UNKNOWN));
+                        after.put(stack, inherit(stack, null, AMBIGUOUS));
                         ambiguous++;
                     }
                 }
             }
         }
 
+        if (!delivery) {
+            for (var stack : order) {
+                var prior = before.stacks().get(stack);
+                if (prior == null || stack.getCount() <= prior.content().getCount()) {
+                    continue;
+                }
+                boolean merged = before.order().stream().anyMatch(donor -> donor != stack
+                        && !after.containsKey(donor) && ItemStack.isSameItemSameComponents(
+                        before.stacks().get(donor).content(), stack));
+                if (merged) {
+                    after.put(stack, inherit(stack, prior, AMBIGUOUS));
+                }
+            }
+        }
         for (ItemStack stack : unowned) {
             if (!after.containsKey(stack)) after.put(stack, inherit(stack, null, source));
         }
@@ -296,6 +353,9 @@ public final class LootStackLedger {
         if (prior == null) return state(stack, List.of(new Share(source, stack.getCount())), null);
         boolean transformed = !ItemStack.isSameItemSameComponents(prior.content(), stack);
         if (!transformed && prior.content().getCount() == stack.getCount()) return prior;
+        if (transformed && prior.content().getItem() != stack.getItem()) {
+            return state(stack, List.of(new Share(source, stack.getCount())), source);
+        }
         return state(stack, slice(prior.shares(), 0, stack.getCount(), source),
                 transformed ? source : prior.transformation());
     }
@@ -326,17 +386,23 @@ public final class LootStackLedger {
     }
 
     /** 份额来源取实际边界，无法消歧时使用根表运行期口径。 */
-    public enum Kind { ROOT_NATIVE, CHILD_TABLE, MODIFIER, UNRESOLVED_MODIFIER, OUT_OF_BAND, UNKNOWN_RUNTIME }
+    public enum Kind { ROOT_NATIVE, CHILD_TABLE, MODIFIER, UNRESOLVED_MODIFIER, OUT_OF_BAND, UNKNOWN_RUNTIME, AMBIGUOUS }
 
     /** 路径保留折叠表和全调用下的中间表，供结算投影使用。 */
-    public record Source(Kind kind, List<ResourceLocation> path, @Nullable ResourceLocation modifierId) {
+    public record Source(Kind kind, List<ResourceLocation> path, @Nullable ResourceLocation modifierId,
+                         @Nullable String blackBoxSource) {
         public Source {
             path = List.copyOf(path);
         }
 
+        /** 来源未辨识时，实物可参与全来源事件，不能签发单来源份额。 */
+        public boolean uncertain() {
+            return kind == Kind.AMBIGUOUS || kind == Kind.UNRESOLVED_MODIFIER || kind == Kind.OUT_OF_BAND;
+        }
+
         /** 根表与子表的原生产物同样可以被后续修改器继承或移除。 */
-        public static Source nativeLoot(List<ResourceLocation> path) {
-            return new Source(path.size() == 1 ? Kind.ROOT_NATIVE : Kind.CHILD_TABLE, path, null);
+        public static Source nativeLoot(List<ResourceLocation> path, @Nullable String blackBoxSource) {
+            return new Source(path.size() == 1 ? Kind.ROOT_NATIVE : Kind.CHILD_TABLE, path, null, blackBoxSource);
         }
     }
 

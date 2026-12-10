@@ -103,8 +103,6 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 | `branches[].counts_for_completion` | 默认 `true`；设为 `false` 后物品仍可展示、搜索、解锁与记日志，但该路径自身不计入收集完成度。 |
 | `candidates` | 可选的开放候选补充组（仅 `sequential` / `first_matching` 允许），字段见下文「开放候选」。 |
 
-内置 v5 示例：[Lantea 石板声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/lantea_sandstone_tablets.json) · [Relics Greed 声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_greed_loot.json) · [Relics 遗物声明](../../neoforge/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_modifier_rules/relics_relic_loot.json)。
-
 ```json
 {
   "schema_version": 5,

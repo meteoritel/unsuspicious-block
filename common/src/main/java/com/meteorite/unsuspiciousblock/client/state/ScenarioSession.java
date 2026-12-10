@@ -1132,6 +1132,18 @@ public final class ScenarioSession {
         }
         var key = new ResultKey(ref, payload.inputKey());
         Pending pending = state.PENDING.get(key);
+        if (!payload.simulation() && payload.requestId() == SyncScenarioResultPayload.OBSERVATION_UPDATE) {
+            var selected = selection(table);
+            if (!ref.equals(visibleRef) || selected == null || !inputKey(table, selected).equals(payload.inputKey())) {
+                return;
+            }
+            var previous = state.RESULTS.get(key);
+            if (previous != null && previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE) {
+                state.RESULTS.put(key, new ReceivedResult(previous.requestId(), payload.delta()));
+                projectionChanged(table);
+            }
+            return;
+        }
         if (payload.simulation()) {
             if (pending == null || pending.id() != payload.requestId() || expired(pending.started(), SIMULATION_TIMEOUT_MS)) return;
         } else {

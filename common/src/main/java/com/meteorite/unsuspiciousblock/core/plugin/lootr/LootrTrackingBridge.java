@@ -52,6 +52,6 @@ public final class LootrTrackingBridge {
             ItemStack stack = inventory.getItem(slot);
             if (!stack.isEmpty()) stacks.add(stack);
         }
-        capture.complete(stacks, new Deferred(new PendingTarget.Inventory(tracked.unsuspiciousblock$inventoryLoot())));
+        capture.complete(stacks, new Deferred(new PendingTarget.Inventory(tracked)));
     }
 }

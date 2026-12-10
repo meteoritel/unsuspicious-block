@@ -116,7 +116,7 @@ public final class LootRuleSet {
     Map<String, List<LootConditionInfo>> scenarioConditions(ResourceLocation table, @Nullable LootHost host) {
         Map<String, List<LootConditionInfo>> sources = new LinkedHashMap<>();
         for (LootModifierRule rule : forTable(table)) {
-            String source = disableableSource(rule.id().getNamespace());
+            String source = disableableSource(rule.owner());
             var conditions = sources.computeIfAbsent(source == null ? ConditionOption.TABLE : source,
                     ignored -> new ArrayList<>());
             for (var indexed : matchingBranches(rule, table)) {
@@ -270,6 +270,44 @@ public final class LootRuleSet {
                         sources.predicateReferences(), this::resolvedCondition).getFirst());
     }
 
+    /** 只为存在未量化效果的调用积累实机概率。 */
+    public boolean observesBlackBox(ResourceLocation table) {
+        for (var rule : forTable(table)) {
+            if (blackBoxOwner(table, rule.id(), null) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 返回活跃修改器在该物理调用的黑箱所有者。 */
+    public @Nullable String blackBoxOwner(ResourceLocation table, ResourceLocation modifier,
+                                          @Nullable ResourceLocation child) {
+        for (var rule : forTable(table)) {
+            if (!rule.id().equals(modifier)) {
+                continue;
+            }
+            boolean unreadableOuter = hasUnreadableConditions(rule.conditions());
+            for (var indexed : matchingBranches(rule, table)) {
+                var branch = indexed.branch();
+                boolean unreadable = unreadableOuter || hasUnreadableConditions(branch.conditions());
+                switch (branch.effect()) {
+                    case RuleEffect.OpaqueEffect ignored -> {
+                        return rule.owner();
+                    }
+                    case InvokeTable call when child != null && child.equals(call.table()) -> {
+                        if (unreadable) return rule.owner();
+                    }
+                    default -> {
+                        if (unreadable && child == null) return rule.owner();
+                    }
+                }
+            }
+            return null;
+        }
+        return null;
+    }
+
     boolean hasUnreadableConditions(List<LootItemCondition> conditions) {
         return conditions.stream().anyMatch(this::hasUnreadableCondition);
     }
@@ -329,7 +367,7 @@ public final class LootRuleSet {
                         && branch.notes().conditions().isEmpty() && diagnostic.isEmpty()) continue;
                 var impact = impact(branch.effect());
                 var key = new NoticeKey(rule.id(), impact, world, conditions.stream().map(LootConditionInfo::identity).toList());
-                matches.computeIfAbsent(key, ignored -> new ModifierNotice(rule.id(), ruleSourceLabel(rule.id()),
+                matches.computeIfAbsent(key, ignored -> new ModifierNotice(rule.id(), sourceLabel(rule.owner()),
                         impact, world, conditions, visibleSummary));
             }
         }
@@ -370,19 +408,6 @@ public final class LootRuleSet {
     }
 
     private record NoticeKey(ResourceLocation id, Impact impact, boolean world, List<ConditionIdentity> conditions) {
-    }
-
-    /**
-     * 规则签发来源的玩家可读名：已加载模组取其显示名，未加载时退回可读路径名，不暴露裸规则 ID。
-     */
-    public static Component ruleSourceLabel(ResourceLocation ruleId) {
-        String namespace = ruleId.getNamespace();
-        if ("minecraft".equals(namespace) || Services.PLATFORM.isModLoaded(namespace)) {
-            return sourceLabel(namespace);
-        }
-        String humanized = LootReadableFormat.humanizePath(ruleId.getPath());
-        return humanized.isBlank() || humanized.length() > MAX_LABEL_LENGTH
-                ? Component.translatable(NOTICE_TEXT + "source_unknown") : Component.literal(humanized);
     }
 
     /**
@@ -437,7 +462,7 @@ public final class LootRuleSet {
                                 LootSignaturePolicy exclusions, List<DeclaredLootInjection> result) {
         var branch = indexed.branch();
         var effect = branch.effect();
-        String source = rule.id().getNamespace();
+        String source = rule.owner();
         String mode = impact(effect) == Impact.REPLACE ? "replace" : "append";
         boolean completion = branch.notes().countsForCompletion();
         boolean exact = branch.trigger() instanceof TriggerSpec.ExactChance;
@@ -518,7 +543,7 @@ public final class LootRuleSet {
                 var site = call(table, rule.id(), indexed.index(), effect);
                 String mode = effect.mergeMode() == RuleEffect.MergeMode.APPEND ? "append" : "replace";
                 boolean unreadable = hasUnreadableConditions(rule.conditions()) || hasUnreadableConditions(indexed.branch().conditions());
-                result.add(new InjectionEdge(site, rule.id(), mode, conditions, unreadable ? rule.id().getNamespace() : null));
+                result.add(new InjectionEdge(site, rule.id(), rule.owner(), mode, conditions, unreadable ? rule.owner() : null));
             }
         }
         return result.isEmpty() ? List.of() : List.copyOf(result);

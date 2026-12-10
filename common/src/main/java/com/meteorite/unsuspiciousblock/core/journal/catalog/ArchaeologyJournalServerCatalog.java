@@ -37,6 +37,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddres
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
+import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativeInjection;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
@@ -77,7 +78,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
@@ -136,7 +139,97 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
-    /** 在当前服务端线程登记真实调用，表体分析延迟至 tick。 */
+    /** 查询真实修改器边是否已经确定为黑箱。 */
+    public static @Nullable String blackBoxOwner(MinecraftServer server, ResourceLocation table,
+                                                  ResourceLocation modifier, @Nullable ResourceLocation child) {
+        var generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(server)) {
+            return null;
+        }
+        return generation.ruleInputs().modifiers().blackBoxOwner(table, modifier, child);
+    }
+
+    /** 查询已声明的子表调用边及其原生输出可读性。 */
+    public static @Nullable NativeInjection nativeInjection(MinecraftServer server, ResourceLocation host,
+                                                             ResourceLocation modifier, ResourceLocation child,
+                                                             boolean full) {
+        var generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(server)) {
+            return null;
+        }
+        var outputs = generation.unreadableChildOutputs(child);
+        if (outputs.isEmpty()) {
+            return null;
+        }
+        for (var edge : generation.ruleInputs().modifiers().edgesFor(host)) {
+            if (edge.modifier().equals(modifier) && edge.target().equals(child)
+                    && edge.call().kind().runsModifiers() == full) {
+                return new NativeInjection(edge.owner(), outputs);
+            }
+        }
+        return null;
+    }
+
+    /** 判断该服当前目录是否需要终表黑箱证据。 */
+    public static boolean observesLoot(MinecraftServer server, ResourceLocation table) {
+        var generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(server)) {
+            return false;
+        }
+        var definition = generation.staticTable(table);
+        if (definition == null) {
+            return false;
+        }
+        var modifiers = generation.ruleInputs().modifiers();
+        return definition.possibleUnlisted() || modifiers.observesBlackBox(table)
+                || modifiers.edgesFor(table).stream().anyMatch(edge ->
+                        !generation.unreadableChildOutputs(edge.target()).isEmpty());
+    }
+
+    /** 将可比的实机抽取附到自然入口的已签发基准。 */
+    public static void recordLootObservation(MinecraftServer server, ResourceLocation table, LootContext context,
+                                             Set<LootResultSignature> hits, Set<ResourceLocation> ambiguous) {
+        var generation = currentGeneration();
+        if (generation == null || !generation.matchesResources(server)) {
+            return;
+        }
+        var entry = generation.entries(table, ignored -> true);
+        if (entry == null || entry.defaultRef() == null || !entry.defaultRef().address().path().isEmpty()) {
+            return;
+        }
+        var bound = generation.resolve(entry.defaultRef(), ignored -> true);
+        if (bound == null) {
+            return;
+        }
+        var input = bound.constraints().baselineInput();
+        ItemStack tool = context.getParamOrNull(LootContextParams.TOOL);
+        ItemStack expectedTool = input.params().createToolStack(context.getLevel().registryAccess());
+        boolean toolMatches = tool == null ? expectedTool.isEmpty() : ItemStack.isSameItemSameComponents(tool, expectedTool);
+        var profile = input.params().applyTo(bound.constraints().baseProfile(), context.getLevel().registryAccess());
+        if (!bound.ref().address().mode().runsModifiers() || context.getLuck() != input.params().luck() || !toolMatches
+                || !bound.context().host().matchesObservation(profile, context)
+                || !bound.constraints().worldSelection(input).matchesObservation(context)) {
+            return;
+        }
+        if (!generation.observation(bound.ref().address()).record(hits, ambiguous)) {
+            return;
+        }
+        var reading = generation.measurement(bound.ref().address(), input);
+        if (reading == null) {
+            return;
+        }
+        var scenario = scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE);
+        for (var watcher : generation.watchers(bound, input)) {
+            var player = server.getPlayerList().getPlayer(watcher);
+            if (player == null) {
+                generation.forgetWatcher(watcher);
+            } else {
+                CatalogSimulationDelivery.deliverObservation(player, scenario);
+            }
+        }
+    }
+
+    /** 将合法宿主的运行期表纳入目录发现。 */
     public static void recordRuntimeEncounter(MinecraftServer server, ResourceLocation table) {
         if (!server.isSameThread()) {
             return;
@@ -896,6 +989,9 @@ public final class ArchaeologyJournalServerCatalog {
         var resolved = bound.constraints().resolve(enabledConditions, disabledMods, params, environment);
         if (resolved.isEmpty()) return new CachedStatus(CacheOutcome.REJECTED_INPUT, "", null);
         var input = resolved.get();
+        if (fetchSelected) {
+            generation.watch(player.getUUID(), bound, input);
+        }
         var reading = generation.measurement(ref.address(), input);
         if (reading == null) {
             var request = simulationRequest(generation, bound, input, player.getUUID(), null);
@@ -931,6 +1027,7 @@ public final class ArchaeologyJournalServerCatalog {
     private static OnDemandResult requestMeasurement(ServerPlayer player, CatalogGeneration generation,
                                                      CatalogGeneration.BoundInvocation bound,
                                                      SimulationInput input, SimulationTicket ticket) {
+        generation.watch(player.getUUID(), bound, input);
         var reading = generation.measurement(bound.ref().address(), input);
         if (reading != null) return cacheHit(generation, bound, input, reading);
         var request = simulationRequest(generation, bound, input, player.getUUID(), ticket);
@@ -975,6 +1072,8 @@ public final class ArchaeologyJournalServerCatalog {
         var fingerprint = request.fingerprint();
         if (fingerprint == null) return null;
         var reading = generation.restoreMeasurement(fingerprint, bound, request.input(), request.baseline());
+        Constants.LOG.debug("{}Loot L2: table={} input={} status={}", Constants.LOG_TAG, request.tableId(),
+                request.input().key(), reading == null ? "valid_key_miss" : "l2_hit");
         if (reading == null) return null;
         if (request.baseline()) generation.publishSimulated(bound, request.input(), reading);
         var worker = LootProbabilitySimulationWorker.get();

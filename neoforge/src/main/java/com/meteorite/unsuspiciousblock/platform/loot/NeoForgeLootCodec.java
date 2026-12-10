@@ -32,6 +32,10 @@ final class NeoForgeLootCodec {
         return type;
     }
 
+    static String owner(ResourceLocation instance, @Nullable ResourceLocation codecType) {
+        return codecType == null ? instance.getNamespace() : codecType.getNamespace();
+    }
+
     synchronized Encoding encode() {
         if (encoding != null) return encoding;
         try {

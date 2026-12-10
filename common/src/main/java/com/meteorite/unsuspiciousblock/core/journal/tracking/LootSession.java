@@ -1,13 +1,15 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,57 +29,64 @@ public final class LootSession {
     /** 以实物的当前组件识别签名，用同一栈的存活份额累计目录子表。 */
     public Commit complete(Iterable<ItemStack> delivered) {
         claimCompletion();
-        Map<String, Integer> finalCounts = new LinkedHashMap<>();
         List<ItemStack> stacks = new ArrayList<>();
-        Map<ItemStack, String> signatures = new IdentityHashMap<>();
         for (ItemStack stack : delivered) {
-            if (stack.isEmpty()) continue;
-            String key = ArchaeologyLootRuntimeTracker.identify(stack).toStoredKey();
-            if (ledger.canCollect(stacks.size())) {
+            if (!stack.isEmpty()) {
                 stacks.add(stack);
-                signatures.put(stack, key);
             }
-            finalCounts.merge(key, stack.getCount(), Integer::sum);
+        }
+
+        Map<ResourceLocation, Map<String, Integer>> discoveries = new LinkedHashMap<>();
+        Map<String, Integer> finalCounts = new LinkedHashMap<>();
+        var survivors = ledger.matchesResources() ? ledger.delivered(stacks) : Map.<ItemStack, LootStackLedger.StackLedger>of();
+        Map<ItemStack, Map<String, Integer>> attributed = new IdentityHashMap<>();
+        for (ItemStack stack : stacks) {
+            if (attributed.containsKey(stack)) {
+                continue;
+            }
+            Map<String, Integer> stackCounts = new LinkedHashMap<>();
+            attributed.put(stack, stackCounts);
+            var survivor = survivors.get(stack);
+            if (survivor == null) {
+                stackCounts.put(ArchaeologyLootRuntimeTracker.identify(stack).toStoredKey(), stack.getCount());
+            } else {
+                for (var share : survivor.shares()) {
+                    if (share.source().uncertain()) {
+                        continue;
+                    }
+                    String key = signature(stack, share.source()).toStoredKey();
+                    stackCounts.merge(key, share.count(), Integer::sum);
+                    for (var table : ArchaeologyLootRuntimeTracker.runtimeSettlementPath(share.source().path())) {
+                        if (!table.equals(rootContext.rootTableId())) {
+                            discoveries.computeIfAbsent(table, ignored -> new LinkedHashMap<>())
+                                    .merge(key, share.count(), Integer::sum);
+                        }
+                    }
+                }
+            }
+            stackCounts.forEach((key, count) -> finalCounts.merge(key, count, Integer::sum));
         }
 
         Map<String, Integer> normalized = LootCounts.normalize(finalCounts);
-        Map<ResourceLocation, Map<String, Integer>> discoveries = new LinkedHashMap<>();
         if (!normalized.isEmpty()) discoveries.put(rootContext.rootTableId(), normalized);
-        if (!normalized.isEmpty() && ledger.matchesResources() && ledger.active()) {
-            recordSurvivors(stacks, discoveries, signatures);
-        }
         ledger.publishDiscoveries();
-        return new Commit(rootContext, List.copyOf(discoveries.keySet()), discoveries, normalized);
+        return new Commit(rootContext, List.copyOf(discoveries.keySet()), discoveries, normalized, attributed);
+    }
+
+    static LootResultSignature signature(ItemStack stack, LootStackLedger.Source source) {
+        if (source.blackBoxSource() != null) {
+            return LootResultSignature.similarInjection(BuiltInRegistries.ITEM.getKey(stack.getItem()), source.blackBoxSource());
+        }
+        return ArchaeologyLootRuntimeTracker.identify(stack);
     }
 
     /** 仅有计数的入口没有物品身份，直接以根表清单提交。 */
     public Commit complete(Map<String, Integer> finalItemCounts) {
         claimCompletion();
         Map<String, Integer> counts = LootCounts.normalize(finalItemCounts);
-        if (counts.isEmpty()) return new Commit(rootContext, List.of(), Map.of(), counts);
+        if (counts.isEmpty()) return new Commit(rootContext, List.of(), Map.of(), counts, Map.of());
         ResourceLocation root = rootContext.rootTableId();
-        return new Commit(rootContext, List.of(root), Map.of(root, counts), counts);
-    }
-
-    private void recordSurvivors(List<ItemStack> delivered, Map<ResourceLocation, Map<String, Integer>> discoveries,
-                                 Map<ItemStack, String> signatures) {
-        var survivors = ledger.delivered(delivered);
-        Map<List<ResourceLocation>, List<ResourceLocation>> paths = new HashMap<>();
-        for (ItemStack stack : delivered) {
-            var survivor = survivors.get(stack);
-            if (survivor == null) continue;
-            // 同一个引用即使异常地出现在多处槽位，也只消费一次已知份额。
-            survivors.remove(stack);
-            String key = signatures.get(stack);
-            for (var share : survivor.shares()) {
-                var tables = paths.computeIfAbsent(share.source().path(), ArchaeologyLootRuntimeTracker::runtimeSettlementPath);
-                if (tables.isEmpty()) continue;
-                for (ResourceLocation table : tables) {
-                    discoveries.computeIfAbsent(table, ignored -> new LinkedHashMap<>())
-                            .merge(key, share.count(), Integer::sum);
-                }
-            }
-        }
+        return new Commit(rootContext, List.of(root), Map.of(root, counts), counts, Map.of());
     }
 
     /** 只在资源匹配和预算允许时建立具名子表作用域。 */
@@ -100,7 +109,7 @@ public final class LootSession {
     public record Commit(LootTrackingContext rootContext,
                          List<ResourceLocation> tableStack,
                          Map<ResourceLocation, Map<String, Integer>> discoveredLoot,
-                         Map<String, Integer> finalItemCounts) {
+                         Map<String, Integer> finalItemCounts, Map<ItemStack, Map<String, Integer>> attributedStacks) {
         public Commit {
             Objects.requireNonNull(rootContext, "rootContext");
             tableStack = List.copyOf(tableStack);
@@ -109,6 +118,10 @@ public final class LootSession {
                     immutableDiscoveries.put(tableId, Map.copyOf(itemCounts)));
             discoveredLoot = Map.copyOf(immutableDiscoveries);
             finalItemCounts = Map.copyOf(finalItemCounts);
+            var immutableStacks = new IdentityHashMap<ItemStack, Map<String, Integer>>();
+            attributedStacks.forEach((stack, counts) ->
+                    immutableStacks.put(stack, Collections.unmodifiableMap(new LinkedHashMap<>(counts))));
+            attributedStacks = Collections.unmodifiableMap(immutableStacks);
         }
     }
 }

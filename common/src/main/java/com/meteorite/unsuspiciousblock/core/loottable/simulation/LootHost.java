@@ -9,6 +9,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gat
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
+import net.minecraft.world.level.storage.loot.LootContext;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -135,6 +138,24 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
     boolean scenarioBindable(EntityTarget target) {
         return actor == Actor.PLAYER && target == EntityTarget.THIS
                 && fact(LootContextParams.THIS_ENTITY) == Fact.UNBOUND;
+    }
+
+    /** 检查实机实体角色和原点与场景输入相符。 */
+    public boolean matchesObservation(SimulationProfile profile, LootContext context) {
+        var host = bindScenario(profile);
+        var entity = context.getParamOrNull(LootContextParams.THIS_ENTITY);
+        if (host.origin() && !context.hasParam(LootContextParams.ORIGIN)) {
+            return false;
+        }
+        return switch (host.fact(LootContextParams.THIS_ENTITY)) {
+            case ABSENT -> entity == null;
+            case UNBOUND -> false;
+            case PRESENT -> switch (host.actor()) {
+                case PLAYER -> entity instanceof Player;
+                case FISHING_HOOK -> entity instanceof FishingHook;
+                case OTHER, UNRESOLVED -> false;
+            };
+        };
     }
 
     LootHost bindScenario(SimulationProfile profile) {

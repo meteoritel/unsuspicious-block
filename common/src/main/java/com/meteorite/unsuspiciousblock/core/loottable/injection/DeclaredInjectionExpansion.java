@@ -59,6 +59,18 @@ public final class DeclaredInjectionExpansion {
     /** 将获取路径关联到分支实际产出的物品。 */
     public record ContributionPath(LootResultSignature signature, LootAcquisitionPath path) {}
 
+    /** 子表产出可由多条入口路径解释，混合路径保留来源歧义。 */
+    public enum NativePathReadability {
+        READABLE, UNREADABLE, MIXED
+    }
+
+    /** 查询实际子表产出时使用该表的原生路径投影。 */
+    public record NativeInjection(String owner, Map<ResourceLocation, NativePathReadability> unreadableOutputs) {
+        public NativeInjection {
+            unreadableOutputs = Map.copyOf(unreadableOutputs);
+        }
+    }
+
     /** 宿主的权威静态表与原生调用、注入分支各自需要的差异。 */
     public static final class ExpandedTable {
         private final TableDefinition table;
@@ -103,6 +115,27 @@ public final class DeclaredInjectionExpansion {
                         item.signature(), original.paths(), original.origins(), item.adjustmentHints()));
             });
             return List.copyOf(items);
+        }
+
+        /** 建立按物品 ID 查询的不可读路径集合，保留同名混合路径的歧义。 */
+        public Map<ResourceLocation, NativePathReadability> unreadableNativeOutputs() {
+            Map<ResourceLocation, NativePathReadability> outputs = new LinkedHashMap<>();
+            for (var item : nativeItems()) {
+                if (item.acquisitionPaths().isEmpty()) {
+                    outputs.merge(item.id(), NativePathReadability.READABLE, ExpandedTable::mergeReadability);
+                }
+                for (var path : item.acquisitionPaths()) {
+                    var readability = hasUnreadableCondition(path)
+                            ? NativePathReadability.UNREADABLE : NativePathReadability.READABLE;
+                    outputs.merge(item.id(), readability, ExpandedTable::mergeReadability);
+                }
+            }
+            outputs.values().removeIf(state -> state == NativePathReadability.READABLE);
+            return Map.copyOf(outputs);
+        }
+
+        private static NativePathReadability mergeReadability(NativePathReadability first, NativePathReadability second) {
+            return first == second ? first : NativePathReadability.MIXED;
         }
 
         /** 详情按静态条目顺序记录原生路径范围，支持不同物理调用复用同一详情。 */
@@ -215,7 +248,7 @@ public final class DeclaredInjectionExpansion {
                                 var inherited = rules.mergeConditions(edge.conditions(), nested.conditions());
                                 String unreadableSource = edge.unreadableSource() == null
                                         ? nested.unreadableSource() : edge.unreadableSource();
-                                var nestedEdge = new InjectionEdge(nested.call(), edge.modifier(), edge.mode(), inherited,
+                                var nestedEdge = new InjectionEdge(nested.call(), edge.modifier(), edge.owner(), edge.mode(), inherited,
                                         unreadableSource);
                                 pending.addFirst(new ChildCall(nestedEdge, nested.owner(), retained, visited));
                             }
@@ -303,8 +336,7 @@ public final class DeclaredInjectionExpansion {
                 if (unreadableSource == null) {
                     unreadableSource = item.signature().similarInjectionSource();
                 }
-                if (unreadableSource == null && (path.entryConditions().stream().anyMatch(LootConditionInfo::hasUnreadableCondition)
-                        || path.inheritedConditions().stream().anyMatch(LootConditionInfo::hasUnreadableCondition))) {
+                if (unreadableSource == null && hasUnreadableCondition(path)) {
                     unreadableSource = outputOwner;
                 }
                 var signature = unreadableSource == null ? item.signature()
@@ -326,6 +358,11 @@ public final class DeclaredInjectionExpansion {
         }
         if (items.isEmpty() && !keptEntrance) return null;
         return new PendingContribution(edge.owner(), edge.mode(), items);
+    }
+
+    private static boolean hasUnreadableCondition(LootAcquisitionPath path) {
+        return path.entryConditions().stream().anyMatch(LootConditionInfo::hasUnreadableCondition)
+                || path.inheritedConditions().stream().anyMatch(LootConditionInfo::hasUnreadableCondition);
     }
 
     private static ItemDefinition injectedItem(ItemDefinition item, @Nullable String unreadableSource,

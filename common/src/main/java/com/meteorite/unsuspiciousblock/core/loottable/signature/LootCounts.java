@@ -40,6 +40,22 @@ public final class LootCounts {
         return Collections.unmodifiableMap(normalized);
     }
 
+    /** 使用单栈的来源份额计算部分交付能够确认的数量。 */
+    public static Map<String, Integer> confirmedDelivery(Map<String, Integer> shares,
+                                                          int originalCount, int deliveredCount) {
+        if (shares.size() == 1 && shares.values().iterator().next() == originalCount) {
+            return deliveredCount > 0 ? Map.of(shares.keySet().iterator().next(), deliveredCount) : Map.of();
+        }
+        int withheld = originalCount - Math.min(originalCount, deliveredCount);
+        Map<String, Integer> confirmed = new LinkedHashMap<>();
+        shares.forEach((signature, count) -> {
+            if (count > withheld) {
+                confirmed.put(signature, count - withheld);
+            }
+        });
+        return confirmed;
+    }
+
     // 将 source 中的有效条目合并到 target
     public static void mergeInto(Map<String, Integer> target, @Nullable Map<String, Integer> source) {
         if (source == null || source.isEmpty()) {

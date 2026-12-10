@@ -57,7 +57,7 @@ import java.util.function.Supplier;
  */
 final class LootProbabilitySimulationJob {
     // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
-    static final int MEASUREMENT_ALGORITHM_VERSION = 5;
+    static final int MEASUREMENT_ALGORITHM_VERSION = 7;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
@@ -626,7 +626,11 @@ final class LootProbabilitySimulationJob {
     void commitMeasurement(boolean baseline, SimulationMeasurement reading) {
         if (fingerprint == null || !capturedAll || evaluationLimits != 0 || weightLimits != 0 || samplingBudgetReached) return;
         // 规则捕获和后台求值可跨 tick。提交前确认活配置与配方仍与查找键一致。
-        if (!fingerprint.equals(MeasurementInputs.capture(level, request))) return;
+        if (!fingerprint.equals(MeasurementInputs.capture(level, request))) {
+            Constants.LOG.debug("{}Loot L2: table={} input={} status=commit_rejected dependency=changed",
+                    Constants.LOG_TAG, tableId, input.key());
+            return;
+        }
         LootMeasurementData.get(level).put(fingerprint, reading, baseline);
     }
 

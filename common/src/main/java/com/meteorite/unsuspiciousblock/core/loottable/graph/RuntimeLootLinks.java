@@ -60,7 +60,7 @@ public final class RuntimeLootLinks {
      * 一条平台注入边：{@code source} 在运行时把 {@code target} 注入自己的产出，
      * 并由 {@code gate} 决定"进不进得去"。
      */
-    public record InjectionEdge(LootCallSite call, ResourceLocation modifier,
+    public record InjectionEdge(LootCallSite call, ResourceLocation modifier, String owner,
                                 String mode, List<LootConditionInfo> conditions, @Nullable String unreadableSource) {
         public InjectionEdge {
             conditions = List.copyOf(conditions);
@@ -70,9 +70,6 @@ public final class RuntimeLootLinks {
 
         public ResourceLocation target() { return call.target(); }
 
-        public String owner() {
-            return modifier.getNamespace();
-        }
     }
 
     /**

@@ -4,6 +4,7 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.ContainerLootTracki
 import com.meteorite.unsuspiciousblock.core.journal.tracking.PendingJournal;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.Container;
 import org.jetbrains.annotations.Nullable;
@@ -37,8 +38,8 @@ public interface TrackedContainerLootState extends Container, PendingJournalHost
     }
 
     default void unsuspiciousblock$clearAllTrackingState() { unsuspiciousblock$tracking().clear(); }
-    default void unsuspiciousblock$writeTrackedLootData(CompoundTag tag) { unsuspiciousblock$tracking().write(tag); }
-    default void unsuspiciousblock$readTrackedLootData(CompoundTag tag) { unsuspiciousblock$tracking().read(tag); }
+    default void unsuspiciousblock$writeTrackedLootData(CompoundTag tag, HolderLookup.Provider registries) { unsuspiciousblock$tracking().write(tag, registries); }
+    default void unsuspiciousblock$readTrackedLootData(CompoundTag tag, HolderLookup.Provider registries) { unsuspiciousblock$tracking().read(tag, registries); }
 
     default boolean unsuspiciousblock$hasTrackedLoot() {
         return unsuspiciousblock$getTrackedLootTableName() != null && !unsuspiciousblock$getTrackedLootCounts().isEmpty();

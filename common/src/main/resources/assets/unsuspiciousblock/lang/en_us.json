@@ -777,7 +777,7 @@
   "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted_level": "Level %s Enchant",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted": "Enchanted",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.approximate": "Approx. Result",
-  "screen.unsuspiciousblock.archaeology_journal.item_hint.similar_injection": "%s (Similar Item · %s)",
+  "screen.unsuspiciousblock.archaeology_journal.item_hint.similar_injection_source": "Similar item · %s",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.set_count_range": "Count: %s-%s",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.set_count": "Count: %s",
   "screen.unsuspiciousblock.archaeology_journal.item_hint.path_quantity_unknown": "Quantity depends on generation conditions",

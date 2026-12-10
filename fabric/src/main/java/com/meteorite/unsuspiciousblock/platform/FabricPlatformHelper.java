@@ -50,7 +50,7 @@ public class FabricPlatformHelper implements IPlatformHelper {
         var branch = new RuleBranch(TableScope.Unrestricted.INSTANCE, List.of(), List.of(), List.of(),
                 TriggerSpec.ExactChance.fromFloat(chance), new RuleEffect.ReplaceAll(List.of(new ItemStack(item))),
                 RuleBranch.BranchNotes.DEFAULT);
-        return new LootModifierRule(id, List.of(), new LootModifierRule.Domain(provenance, scope,
+        return new LootModifierRule(id, id.getNamespace(), List.of(), new LootModifierRule.Domain(provenance, scope,
                 new BranchModel.Sequential(List.of(branch))), List.of());
     }
 

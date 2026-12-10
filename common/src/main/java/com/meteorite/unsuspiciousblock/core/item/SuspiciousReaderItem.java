@@ -5,12 +5,8 @@ import com.meteorite.unsuspiciousblock.core.achievement.AchievementManager;
 import com.meteorite.unsuspiciousblock.core.achievement.ModAchievements;
 import com.meteorite.unsuspiciousblock.core.block.SealedContents;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState;
-import com.meteorite.unsuspiciousblock.core.blockentity.PendingJournalHost;
 import com.meteorite.unsuspiciousblock.core.blockentity.UnsuspiciousBlockEntity;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncReaderScanResultPayload;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.core.sound.ModSounds;
@@ -299,7 +295,7 @@ public class SuspiciousReaderItem extends Item {
 
         // 单方块模式免费（能量消耗为 0）
         boolean alreadyScanned = scanState.unsuspiciousblock$isScanner(serverPlayer.getUUID());
-        ScanResult result = scanBrushable(serverPlayer, level, clickedPos, blockEntity, scanState);
+        ScanResult result = scanBrushable(serverPlayer, blockEntity, scanState);
         logScanResult(clickedPos, result);
         Services.NETWORK.sendToPlayer(serverPlayer, new SyncReaderScanResultPayload(
                 false, List.of(createScanEntry(clickedPos, result, alreadyScanned)), List.of()));
@@ -323,7 +319,7 @@ public class SuspiciousReaderItem extends Item {
         Level level = player.level();
         for (BrushableTarget target : targets.suspicious()) {
             BlockPos pos = target.blockEntity().getBlockPos();
-            ScanResult result = scanBrushable(player, level, pos, target.blockEntity(), target.state());
+            ScanResult result = scanBrushable(player, target.blockEntity(), target.state());
             results.add(createScanEntry(pos, result, target.alreadyScanned()));
             logScanResult(pos, result);
         }
@@ -436,17 +432,9 @@ public class SuspiciousReaderItem extends Item {
                 tag -> tag.putLong(TAG_LAST_CHARGE_ATTEMPT, gameTime));
     }
 
-    private ScanResult scanBrushable(ServerPlayer player, Level level, BlockPos pos, BlockEntity blockEntity,
+    private ScanResult scanBrushable(ServerPlayer player, BlockEntity blockEntity,
                                       BrushableBlockEntityScanState scanState) {
         ItemStack lootItem = scanState.unsuspiciousblock$scanFor(player);
-
-        ResourceLocation lootTableName = scanState.unsuspiciousblock$getLootTableName();
-        if (lootTableName != null && scanState instanceof PendingJournalHost pendingHost) {
-            LootCapture.stageScanned(new LootCapture.Source(
-                    player, lootTableName, LootSourceType.ARCHAEOLOGY, pos,
-                    BuiltInRegistries.BLOCK.getKey(blockEntity.getBlockState().getBlock()), level.getGameTime(), level.getDayTime()), lootItem,
-                    LootSettlementTarget.brush(pendingHost.unsuspiciousblock$pendingJournal()));
-        }
 
         SealedContents.CrafterIdentity crafter = blockEntity instanceof UnsuspiciousBlockEntity sealedBlock
                 ? sealedBlock.getCrafter().orElse(null)

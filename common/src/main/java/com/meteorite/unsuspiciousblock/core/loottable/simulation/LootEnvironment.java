@@ -79,7 +79,7 @@ record LootEnvironment(Map<Read, Set<ResourceLocation>> domains, boolean concret
                                          ShapeWork work) {
         for (var rule : modifiers) {
             if (work.remaining-- <= 0) return;
-            if (input.disabledMods().contains(rule.id().getNamespace())) continue;
+            if (input.disabledMods().contains(rule.owner())) continue;
             recordGroup.accept(rule.conditions());
             for (var indexed : rules.matchingBranches(rule, table)) {
                 if (work.remaining-- <= 0) return;

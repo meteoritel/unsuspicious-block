@@ -95,7 +95,20 @@ public final class CatalogDisplayDerivation {
             children.put(id, new ChildReading(display(evidence, hints), hints, reading.callProbabilities().getOrDefault(id, Map.of())));
         }
         Map<String, Probability> groups = new LinkedHashMap<>();
-        scope.sourceGroups().keySet().forEach(source -> groups.put(source, display(reading.groupProbabilities().get(source), List.of())));
+        Map<LootResultSignature, ItemDefinition> groupedCandidates = new LinkedHashMap<>();
+        for (var item : scope.items()) {
+            if (items.containsKey(item.signature())) {
+                groupedCandidates.put(item.signature(), item);
+            }
+        }
+        for (var signature : items.keySet()) {
+            if (signature.similarInjectionSource() != null && !groupedCandidates.containsKey(signature)) {
+                groupedCandidates.put(signature, LootTableCatalog.buildDiscoveredDefinition(signature, PENDING,
+                        Set.of(LootOriginKind.MOD_INTEGRATION), signatureOps));
+            }
+        }
+        CatalogProjection.sourceGroups(List.copyOf(groupedCandidates.values())).keySet().forEach(source ->
+                groups.put(source, display(reading.groupProbabilities().get(source), List.of())));
         return new ScenarioMeasurementDelta(status, reading.possibleUnlisted() || status == EvaluationStatus.PENDING && scope.possibleUnlisted(),
                 reading.excludedEntries(), items, children, groups, new LinkedHashMap<>(reading.identityProbabilities()), reading.causes());
     }

@@ -349,6 +349,7 @@ public final class NeoForgeLootPipeline {
         var phase = active.phase;
         var type = phase.scope().isEmpty() ? null : slot.codec().type();
         var codecType = type == null ? null : type.id();
+        String owner = NeoForgeLootCodec.owner(slot.id(), codecType);
         var diagnostics = new ArrayList<Diagnostic>();
         if (type != null && type.failure() != null) diagnostics.add(diagnostic(slot, null, "codec_type", type.failure()));
         var outer = phase.conditions();
@@ -388,7 +389,6 @@ public final class NeoForgeLootPipeline {
                     diagnostics.add(diagnostic(slot, codecType, "loot_modifier_rules", failure.toString()));
                 }
                 if (domain == null) {
-                    var owner = codecType == null ? slot.id().getNamespace() : codecType.getNamespace();
                     String version = ModVersionRange.installed(owner);
                     String ruleVersion = ModVersionRange.installed(slot.id().getNamespace());
                     domain = new Domain(new RuleProvenance(Tier.OPAQUE_FALLBACK, owner,
@@ -414,7 +414,7 @@ public final class NeoForgeLootPipeline {
         }
         var tokens = new ArrayList<>(domain.stateTokens());
         boolean cacheable = domain.cacheable()
-                && (domain.provenance().tier() != Tier.OPAQUE_FALLBACK || encoding != null && encoding.digest() != null);
+                && (domain.provenance().tier() != Tier.OPAQUE_FALLBACK || !phase.scope().isEmpty() && !domain.stateTokens().isEmpty());
         for (var dependency : dependencies.stream().distinct().toList()) {
             for (String message : dependency.diagnostics()) diagnostics.add(diagnostic(slot, codecType, "condition", message));
             var result = dependency.result();
@@ -425,7 +425,7 @@ public final class NeoForgeLootPipeline {
         String digest = encoding == null || encoding.digest() == null ? domain.codecDigest() : encoding.digest();
         var published = new Domain(domain.provenance(), phase.scope().intersect(domain.scope()), domain.branches(),
                 digest, tokens, cacheable);
-        var rule = new LootModifierRule(slot.id(), outer, published, diagnostics);
+        var rule = new LootModifierRule(slot.id(), owner, outer, published, diagnostics);
         var snapshot = new SlotSnapshot(slot.index(), slot.id(), codecType, published.provenance(), phase.scope(),
                 digest, encoding == null ? null : encoding.canonical(), diagnostics);
         return new ResolvedSlot(rule, snapshot, List.copyOf(dependencies), provider, domain.stateTokens());

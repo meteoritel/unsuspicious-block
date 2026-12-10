@@ -31,13 +31,13 @@ public abstract class AbstractMinecartContainerMixin implements TrackedContainer
     // 原版矿车保存物品与战利品表后，追加本模组追踪状态
     @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
     private void unsuspiciousblock$saveTrackedLootData(CompoundTag tag, CallbackInfo ci) {
-        this.unsuspiciousblock$writeTrackedLootData(tag);
+        this.unsuspiciousblock$writeTrackedLootData(tag, ((AbstractMinecartContainer) (Object) this).registryAccess());
     }
 
     // 原版矿车读取物品与战利品表后，恢复本模组追踪状态
     @Inject(method = "readAdditionalSaveData", at = @At("TAIL"))
     private void unsuspiciousblock$loadTrackedLootData(CompoundTag tag, CallbackInfo ci) {
-        this.unsuspiciousblock$readTrackedLootData(tag);
+        this.unsuspiciousblock$readTrackedLootData(tag, ((AbstractMinecartContainer) (Object) this).registryAccess());
     }
 
     // 仅在实体真正销毁时结算待定日志；区块卸载仍依靠实体 NBT 保留状态

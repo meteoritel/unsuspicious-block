@@ -9,10 +9,11 @@ import java.util.List;
 import java.util.Objects;
 
 /** 发布经平台解析的修改器领域语义及可定位诊断。 */
-public record LootModifierRule(ResourceLocation id, List<LootItemCondition> conditions, Domain domain,
+public record LootModifierRule(ResourceLocation id, String owner, List<LootItemCondition> conditions, Domain domain,
                                List<Diagnostic> diagnostics) {
     public LootModifierRule {
         Objects.requireNonNull(id);
+        Objects.requireNonNull(owner);
         conditions = List.copyOf(conditions);
         Objects.requireNonNull(domain);
         diagnostics = List.copyOf(diagnostics);

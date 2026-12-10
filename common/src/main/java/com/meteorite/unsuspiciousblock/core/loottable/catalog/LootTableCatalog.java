@@ -12,7 +12,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionEffectKin
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckSpec;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -368,7 +367,6 @@ public final class LootTableCatalog {
 
     private static final String ENCHANTED_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.enchanted";
     private static final String APPROXIMATE_HINT_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.approximate";
-    private static final String SIMILAR_ITEM_KEY = "screen.unsuspiciousblock.archaeology_journal.item_hint.similar_injection";
 
     /** 为已取得签名的新增产物构建目录条目。 */
     public static ItemDefinition buildDiscoveredDefinition(LootResultSignature signature, Probability probability,
@@ -384,9 +382,8 @@ public final class LootTableCatalog {
     /** 根据签名预览的稳定组件选择展示名称。 */
     public static Component resolveMergedDisplayName(ResourceLocation itemId, LootResultSignature signature,
                                                       DynamicOps<JsonElement> ops) {
-        String source = signature.similarInjectionSource();
-        if (source != null) {
-            return Component.translatable(SIMILAR_ITEM_KEY, itemId.toString(), LootReadableFormat.modDisplayName(source));
+        if (signature.similarInjectionSource() != null) {
+            return BuiltInRegistries.ITEM.get(itemId).getDescription();
         }
         ItemStack previewStack = signature.createPreviewStack(ops);
         if (previewStack.isEmpty()) {

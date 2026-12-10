@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.mixin.compat.lootr;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.GeneratedLootInventory;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.InventoryLootTracking;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.server.level.ServerPlayer;
 import noobanidus.mods.lootr.common.api.data.ILootrSavedData;
 import noobanidus.mods.lootr.common.data.LootrInventory;
@@ -35,7 +36,7 @@ public abstract class LootrInventoryMixin implements GeneratedLootInventory {
 
     // Lootr 保存库存物品后，将本模组追踪字段写入同一个 CompoundTag
     @Inject(method = "saveToTag", at = @At("RETURN"))
-    private void unsuspiciousblock$appendTrackingData(CallbackInfoReturnable<CompoundTag> cir) {
-        this.unsuspiciousblock$tracking.write(cir.getReturnValue());
+    private void unsuspiciousblock$appendTrackingData(HolderLookup.Provider provider, CallbackInfoReturnable<CompoundTag> cir) {
+        this.unsuspiciousblock$tracking.write(cir.getReturnValue(), provider);
     }
 }

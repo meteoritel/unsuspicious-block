@@ -49,11 +49,9 @@ public final class LootCapture {
         }
     }
 
-    /** 扫描暂存预期战利品，等玩家领取时登记最近遇到。 */
-    public static void stageScanned(Source source, ItemStack stack, LootSettlementTarget target) {
-        try (CaptureHandle handle = beginTracking(source)) {
-            handle.complete(stack, target);
-        }
+    /** 在扫描实际抽取时保留来源，等领取时登记最近遇到。 */
+    public static CaptureHandle beginScan(Source source) {
+        return beginTracking(source);
     }
 
     /** 仅供跨既有注入相位的 adapter 持有；close 只终止，不隐式提交。 */
@@ -93,7 +91,7 @@ public final class LootCapture {
                                          Consumer<ItemStack> output, Consumer<Consumer<ItemStack>> roll) {
         var ledger = session.ledger();
         long since = ledger.revision();
-        var source = LootStackLedger.Source.nativeLoot(child.tableStack());
+        var source = LootStackLedger.Source.nativeLoot(child.tableStack(), child.blackBoxSource());
         boolean succeeded = false;
         try (var ignored = LootTrackingContextHolder.open(session, child)) {
             roll.accept(stack -> {
@@ -177,7 +175,7 @@ public final class LootCapture {
                 LootTrackingEvents.submit(active.session(), stacks, target);
             } else {
                 var ledger = active.session().ledger();
-                var source = LootStackLedger.Source.nativeLoot(active.context().tableStack());
+                var source = LootStackLedger.Source.nativeLoot(active.context().tableStack(), active.context().blackBoxSource());
                 for (ItemStack stack : stacks) ledger.capture(stack, source, since);
             }
         }

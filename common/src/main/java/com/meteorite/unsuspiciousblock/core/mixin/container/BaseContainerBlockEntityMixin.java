@@ -19,7 +19,7 @@ public abstract class BaseContainerBlockEntityMixin {
     @Inject(method = "saveAdditional(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;)V", at = @At("TAIL"))
     private void unsuspiciousblock$saveTrackedLootData(CompoundTag tag, HolderLookup.Provider registries, CallbackInfo ci) {
         if ((Object) this instanceof TrackedContainerLootState trackedContainer) {
-            trackedContainer.unsuspiciousblock$writeTrackedLootData(tag);
+            trackedContainer.unsuspiciousblock$writeTrackedLootData(tag, registries);
         }
     }
 
@@ -27,7 +27,7 @@ public abstract class BaseContainerBlockEntityMixin {
     @Inject(method = "loadAdditional(Lnet/minecraft/nbt/CompoundTag;Lnet/minecraft/core/HolderLookup$Provider;)V", at = @At("TAIL"))
     private void unsuspiciousblock$loadTrackedLootData(CompoundTag tag, HolderLookup.Provider registries, CallbackInfo ci) {
         if ((Object) this instanceof TrackedContainerLootState trackedContainer) {
-            trackedContainer.unsuspiciousblock$readTrackedLootData(tag);
+            trackedContainer.unsuspiciousblock$readTrackedLootData(tag, registries);
         }
     }
 }

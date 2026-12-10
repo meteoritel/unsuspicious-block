@@ -2,7 +2,9 @@ package com.meteorite.unsuspiciousblock.core.mixin.block;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalIntRef;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.meteorite.unsuspiciousblock.core.block.UnsuspiciousBlockInteractions;
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState;
@@ -29,6 +31,8 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -183,9 +187,11 @@ public abstract class BrushableBlockEntityMixin implements PendingJournalHost, B
         this.unsuspiciousblock$brushTool = ItemStack.EMPTY;
     }
 
-    // 在可疑方块真正掉出物品时抽取精掘翻倍，弹出额外副本，并记录获得次数写入日志
-    @Inject(method = "dropContent", at = @At("HEAD"))
-    private void unsuspiciousblock$onBrushItemDrop(Player player, CallbackInfo ci) {
+    @Inject(method = "dropContent", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+            target = "Lnet/minecraft/world/level/block/entity/BrushableBlockEntity;unpackLootTable(Lnet/minecraft/world/entity/player/Player;)V"))
+    private void unsuspiciousblock$prepareBrushDrop(Player player, CallbackInfo ci,
+            @Share("brushOrigin") LocalRef<ItemStack> originRef,
+            @Share("brushExtraCount") LocalIntRef extraCount) {
         // 仅在服务端、且有战利品表、且物品非空时走完整精掘+日志流程
         if (this.unsuspiciousblock$tracking.table() == null
                 || !(player instanceof ServerPlayer sp)
@@ -195,15 +201,32 @@ public abstract class BrushableBlockEntityMixin implements PendingJournalHost, B
 
         BrushableLootDropHelper.DropContext ctx = this.unsuspiciousblock$dropContext(sp);
 
-        // 精掘翻倍：dispatch 后更新主物品，额外副本由 helper 弹出
-        BrushableLootDropHelper.DropResult result =
-                BrushableLootDropHelper.rollBrushItemDrop(ctx.stroke(), this.item);
-        this.item = result.rolledItem();
-        BrushableLootDropHelper.spawnExtraDrops(ctx.stroke(), result.extraDrops());
+        ItemStack origin = item.copy();
+        originRef.set(origin);
+        var result = BrushableLootDropHelper.rollBrushItemDrop(ctx.stroke(), item);
+        item = result.rolledItem();
+        for (ItemStack extra : BrushableLootDropHelper.spawnExtraDrops(ctx.stroke(), result.extraDrops())) {
+            if (ItemStack.isSameItemSameComponents(origin, extra)) {
+                extraCount.set(extraCount.get() + extra.getCount());
+            }
+        }
+    }
 
-        // 使用翻倍后的总计数结算待定日志条目
-        BrushableLootDropHelper.settleJournal(ctx, result.totalTrackedItem());
-        this.unsuspiciousblock$tracking.pending().discard();
+    @WrapOperation(method = "dropContent", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;addFreshEntity(Lnet/minecraft/world/entity/Entity;)Z"))
+    private boolean unsuspiciousblock$settleBrushDrop(Level level, Entity entity, Operation<Boolean> original,
+            @Local(argsOnly = true) Player player,
+            @Share("brushOrigin") LocalRef<ItemStack> originRef,
+            @Share("brushExtraCount") LocalIntRef extraCount) {
+        boolean spawned = original.call(level, entity);
+        ItemStack origin = originRef.get();
+        if (origin != null && player instanceof ServerPlayer serverPlayer) {
+            ItemStack main = ((ItemEntity) entity).getItem();
+            int mainCount = spawned && ItemStack.isSameItemSameComponents(origin, main) ? main.getCount() : 0;
+            BrushableLootDropHelper.settleJournal(unsuspiciousblock$dropContext(serverPlayer),
+                    origin, mainCount + extraCount.get());
+        }
+        return spawned;
     }
 
     @Unique
@@ -247,8 +270,7 @@ public abstract class BrushableBlockEntityMixin implements PendingJournalHost, B
         this.unsuspiciousblock$tracking.recordResolved(this.lootTable.location());
         this.unsuspiciousblock$lootTableParsedThisCall = true;
         // 扫描只在领取阶段登记，刷扫在根表抽取时登记。
-        if (this.unsuspiciousblock$brushContext && player instanceof ServerPlayer sp
-                && level instanceof ServerLevel serverLevel) {
+        if (player instanceof ServerPlayer sp && level instanceof ServerLevel serverLevel) {
             long gameTime = this.unsuspiciousblock$brushContext && this.unsuspiciousblock$brushGameTime >= 0L
                     ? this.unsuspiciousblock$brushGameTime
                     : serverLevel.getGameTime();
@@ -258,9 +280,9 @@ public abstract class BrushableBlockEntityMixin implements PendingJournalHost, B
             BlockEntity blockEntity = this.unsuspiciousblock$asBlockEntity();
             BlockPos pos = blockEntity.getBlockPos();
             ResourceLocation sourceBlockId = BuiltInRegistries.BLOCK.getKey(blockEntity.getBlockState().getBlock());
-            lootSession.set(LootCapture.begin(new LootCapture.Source(
-                    sp, this.unsuspiciousblock$tracking.table(), LootSourceType.ARCHAEOLOGY,
-                    pos, sourceBlockId, gameTime, dayTime)));
+            var source = new LootCapture.Source(sp, this.unsuspiciousblock$tracking.table(), LootSourceType.ARCHAEOLOGY,
+                    pos, sourceBlockId, gameTime, dayTime);
+            lootSession.set(unsuspiciousblock$brushContext ? LootCapture.begin(source) : LootCapture.beginScan(source));
         }
     }
 
@@ -292,10 +314,8 @@ public abstract class BrushableBlockEntityMixin implements PendingJournalHost, B
             boolean parsedThisCall = this.unsuspiciousblock$lootTableParsedThisCall;
             this.unsuspiciousblock$lootTableParsedThisCall = false;
             if (!parsedThisCall) return;
-            // 扫描仪路径自行提交；刷拭记录翻倍前的期望值。
-            if (this.unsuspiciousblock$brushContext && this.unsuspiciousblock$tracking.table() != null
-                    && player instanceof ServerPlayer && !this.item.isEmpty() && capture != null) {
-                capture.complete(this.item.copy(), LootSettlementTarget.brush(this.unsuspiciousblock$tracking.pending()));
+            if (capture != null) {
+                capture.complete(item, LootSettlementTarget.brush(unsuspiciousblock$tracking.pending()));
             }
             this.unsuspiciousblock$syncBlockEntity();
         }

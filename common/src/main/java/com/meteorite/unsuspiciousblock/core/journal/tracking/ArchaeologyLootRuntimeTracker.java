@@ -10,7 +10,6 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.LootRuntimeObservat
 import com.meteorite.unsuspiciousblock.core.journal.tracking.event.LootTrackingEvents;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultMatcher;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
@@ -52,6 +51,9 @@ public final class ArchaeologyLootRuntimeTracker {
             Map<String, Integer> discovery = commit.discoveredLoot().get(tableId);
             if (discovery == null) continue;
             List<LootResultSignature> signatures = toSignatures(discovery);
+            if (!recordItemCounts) {
+                signatures = signatures.stream().filter(signature -> signature.similarInjectionSource() == null).toList();
+            }
             Map<LootResultSignature, Integer> signatureCounts = recordItemCounts
                     ? toSignatureCounts(discovery)
                     : Map.of();
@@ -115,23 +117,17 @@ public final class ArchaeologyLootRuntimeTracker {
     }
 
     @Nullable
-    // 将实际获取物品应用到待定日志条目（单物品栈版本）
+    // 将刷拭宿主的单栈来源份额应用到已交付数量
     public static ExcavationLogEntry applyPendingLoot(ServerPlayer player, ResourceLocation tableId,
                                                       @Nullable ExcavationLogEntry pendingEntry,
                                                       Map<ResourceLocation, Map<String, Integer>> discoveries,
-                                                      ItemStack stack, long gameTime, long dayTime) {
-        if (stack.isEmpty()) {
+                                                      ItemStack original, int deliveredCount,
+                                                      long gameTime, long dayTime) {
+        if (pendingEntry == null || deliveredCount <= 0) {
             return pendingEntry;
         }
-        LootResultSignature signature = pendingEntry == null ? identify(stack)
-                : LootResultMatcher.resolve(stack, toSignatures(pendingEntry.expectedLoot()),
-                        ArchaeologyJournalServerCatalog::previewSignature,
-                        ArchaeologyJournalServerCatalog.signatureExclusions());
-        if (signature == null) {
-            return pendingEntry;
-        }
-        return applyPendingLoot(player, tableId, pendingEntry, discoveries,
-                Map.of(signature.toStoredKey(), stack.getCount()), gameTime, dayTime);
+        var actual = LootCounts.confirmedDelivery(pendingEntry.expectedLoot(), original.getCount(), deliveredCount);
+        return applyPendingLoot(player, tableId, pendingEntry, discoveries, actual, gameTime, dayTime);
     }
 
     @Nullable
@@ -254,6 +250,9 @@ public final class ArchaeologyLootRuntimeTracker {
     // 将历史或其他表产生的签名安全映射为指定表的规范签名；存在歧义时保留原签名
     public static LootResultSignature canonicalizeSignature(ResourceLocation tableId,
                                                               LootResultSignature signature) {
+        if (signature.similarInjectionSource() != null) {
+            return signature;
+        }
         if (!ArchaeologyJournalServerCatalog.signatureExclusions().components(signature.itemId()).isEmpty()
                 && (signature.type() == LootResultSignature.SignatureType.COMPONENT_EXACT
                 || signature.type() == LootResultSignature.SignatureType.PLAIN)) {
@@ -271,7 +270,7 @@ public final class ArchaeologyLootRuntimeTracker {
             if (candidate.equals(stableSignature)) {
                 return stableSignature;
             }
-            if (candidate.itemId().equals(signature.itemId())) {
+            if (candidate.similarInjectionSource() == null && candidate.itemId().equals(signature.itemId())) {
                 matchingItem.add(candidate);
             }
         }

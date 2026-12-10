@@ -32,7 +32,8 @@ public record LootTrackingContext(
         long dayTime,
         List<ResourceLocation> tableStack,
         BlockPos pos,
-        @Nullable ResourceLocation sourceBlockId
+        @Nullable ResourceLocation sourceBlockId,
+        @Nullable String blackBoxSource
 ) {
     public LootTrackingContext {
         if (player == null || rootTableId == null || lootSource == null) {
@@ -49,7 +50,7 @@ public record LootTrackingContext(
                                            LootSourceType lootSource, long gameTime, long dayTime,
                                            BlockPos pos, @Nullable ResourceLocation sourceBlockId) {
         return new LootTrackingContext(player, rootTableId, lootSource, gameTime, dayTime,
-                List.of(rootTableId), pos, sourceBlockId);
+                List.of(rootTableId), pos, sourceBlockId, null);
     }
 
     // 派生子上下文：tableStack 追加 childTableId，rootTableId 与其余字段保持不变
@@ -61,7 +62,16 @@ public record LootTrackingContext(
         newStack.addAll(this.tableStack);
         newStack.add(childTableId);
         return new LootTrackingContext(this.player, this.rootTableId, this.lootSource,
-                this.gameTime, this.dayTime, newStack, this.pos, this.sourceBlockId);
+                this.gameTime, this.dayTime, newStack, this.pos, this.sourceBlockId, this.blackBoxSource);
+    }
+
+    /** 记录调用链首次经过的黑箱修改器。 */
+    public LootTrackingContext withBlackBoxSource(@Nullable String owner) {
+        if (blackBoxSource != null || owner == null) {
+            return this;
+        }
+        return new LootTrackingContext(player, rootTableId, lootSource, gameTime, dayTime,
+                tableStack, pos, sourceBlockId, owner);
     }
 
     // 返回当前层级的表 ID（tableStack 末尾元素）

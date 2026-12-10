@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
@@ -98,7 +99,9 @@ public final class MeasurementInputs {
         var inputs = new MeasurementInputs(level, request);
         try {
             return new MeasurementFingerprint(request.tableId(), LootCacheDigest.of(writer -> inputs.write(writer, request)));
-        } catch (UncapturedInput ignored) {
+        } catch (UncapturedInput unavailable) {
+            Constants.LOG.debug("{}Loot L2: table={} input={} status=missing_fingerprint dependency={}",
+                    Constants.LOG_TAG, request.tableId(), request.input().key(), unavailable.getMessage());
             return null;
         }
     }
@@ -244,7 +247,9 @@ public final class MeasurementInputs {
         if (!first) return;
         checkNamedInputs();
         bool(out, tables.tableIds().contains(table));
-        if (tables.hasPartialEncoding(table) || !tables.shape(table).known()) throw new UncapturedInput();
+        if (tables.hasPartialEncoding(table) || !tables.shape(table).known()) {
+            throw new UncapturedInput("table:" + table);
+        }
         inspect(out, tables.effectiveJson(table));
         list(out, tables.shape(table).calls(), (writer, call) -> {
             site(writer, call);
@@ -253,18 +258,21 @@ public final class MeasurementInputs {
     }
 
     private void modifiers(Writer out, ResourceLocation table, List<LootModifierRule> applicable) {
-        var enabled = applicable.stream().filter(rule -> !disabledMods.contains(rule.id().getNamespace())).toList();
+        var enabled = applicable.stream().filter(rule -> !disabledMods.contains(rule.owner())).toList();
         list(out, enabled, (writer, rule) -> modifier(writer, rule, table));
     }
 
     private void modifier(Writer out, LootModifierRule rule, ResourceLocation table) {
         id(out, rule.id());
+        out.text(rule.owner());
         conditions(out, rule.conditions());
         domain(out, rule, table, rule.domain());
     }
 
     private void domain(Writer out, LootModifierRule rule, ResourceLocation table, LootModifierRule.Domain domain) {
-        if (!domain.cacheable()) throw new UncapturedInput();
+        if (!domain.cacheable()) {
+            throw new UncapturedInput("modifier:" + rule.id() + "@" + table);
+        }
         var provenance = domain.provenance();
         out.text(provenance.tier().name());
         out.text(provenance.sourceId());
@@ -467,7 +475,7 @@ public final class MeasurementInputs {
 
     private @Nullable LootConditionSemanticResult stableCondition(LootItemCondition condition) {
         if (rules.conditionSampling(condition) != null) {
-            throw new UncapturedInput();
+            throw new UncapturedInput("condition_trial:" + BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType()));
         }
         return rules.resolvedCondition(condition);
     }
@@ -642,7 +650,7 @@ public final class MeasurementInputs {
                 });
                 return;
             }
-            throw new UncapturedInput();
+            throw new UncapturedInput("external_condition:" + id);
         } else if (id.getPath().equals("reference")) {
             var reference = requiredResource(object, "name");
             if (!predicates.add(reference)) return;
@@ -671,7 +679,9 @@ public final class MeasurementInputs {
     }
 
     private void checkNamedInputs() {
-        if (visitedTables.size() + functions.size() + predicates.size() > MAX_NAMED_INPUTS) throw new UncapturedInput();
+        if (visitedTables.size() + functions.size() + predicates.size() > MAX_NAMED_INPUTS) {
+            throw new UncapturedInput("named_input_budget");
+        }
     }
 
     private static <T> Optional<HolderSet.Named<T>> tag(Writer out, Registry<T> registry, ResourceLocation id) {
@@ -763,7 +773,11 @@ public final class MeasurementInputs {
 
     private static final class UncapturedInput extends RuntimeException {
         private UncapturedInput() {
-            super(null, null, false, false);
+            this("unstable_or_unencodable_input");
+        }
+
+        private UncapturedInput(String dependency) {
+            super(dependency, null, false, false);
         }
     }
 }

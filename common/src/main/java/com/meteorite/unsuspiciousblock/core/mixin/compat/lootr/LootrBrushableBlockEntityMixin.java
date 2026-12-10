@@ -119,7 +119,7 @@ public abstract class LootrBrushableBlockEntityMixin implements BrushableBlockEn
             return Extraction.EMPTY;
         }
         ItemStack original = item.copy();
-        return new Extraction(item, delivered -> tracking.acquireBrushLoot(player, original, delivered.getCount()));
+        return new Extraction(item, delivered -> tracking.acquireBrushLoot(player, unsuspiciousblock$LOOT_SLOT, original, delivered.getCount()));
     }
 
     @Override
@@ -201,7 +201,7 @@ public abstract class LootrBrushableBlockEntityMixin implements BrushableBlockEn
             ItemStack origin = originalRef.get();
             int mainCount = spawned && ItemStack.isSameItemSameComponents(origin, main) ? main.getCount() : 0;
             InventoryLootTracking tracking = inventory.unsuspiciousblock$inventoryLoot();
-            tracking.acquireBrushLoot(serverPlayer, origin, mainCount + extraCount.get());
+            tracking.acquireBrushLoot(serverPlayer, unsuspiciousblock$LOOT_SLOT, origin, mainCount + extraCount.get());
             if (unsuspiciousblock$scanGeneration != null && unsuspiciousblock$scanGeneration.equals(tracking.generation())) {
                 unsuspiciousblock$clearScanned();
             }

@@ -71,21 +71,26 @@ final class LootProgramSampler {
         table(program.root(), drop -> append(items, drop, program.splitRoot()), route, invocation);
         for (var modifier : program.modifiers()) {
             charge();
+            if (!modifier.outer().known()) {
+                throw new Unavailable("unbound_gate:" + modifier.id());
+            }
             if (fails(modifier.outer())) continue;
             if (modifier.sequential()) {
                 for (var path : modifier.paths()) {
                     charge();
-                    if (selected(path, items) && !fails(path.gate())) apply(path, items, route, invocation);
+                    if (selected(path, items)) {
+                        applyModifier(modifier.id(), path, items, route, invocation);
+                    }
                 }
                 continue;
             }
-            if (!modifier.disjoint()) throw new Unavailable("overlapping_modifier_paths");
+            if (!modifier.disjoint()) throw new Unavailable("overlapping_modifier_paths:" + modifier.id());
             double draw = modifier.noOpMass() > 0 ? random.nextDouble() - modifier.noOpMass() : -1;
             if (modifier.noOpMass() > 0 && draw < 0) continue;
             for (var path : modifier.paths()) {
                 charge();
                 if (!selected(path, items)) continue;
-                requireKnown(path.gate());
+                if (!path.gate().known()) throw new Unavailable("unbound_gate:" + modifier.id());
                 if (path.gate().chance() == 0) continue;
                 if (path.gate().chance() == 1) {
                     apply(path, items, route, invocation);
@@ -100,6 +105,17 @@ final class LootProgramSampler {
             }
         }
         return items;
+    }
+
+    private void applyModifier(ResourceLocation modifier, LootProgram.Effect path, List<Drop> items,
+                               Route<LootCallSite> route, List<LootCallSite> invocation) {
+        try {
+            if (!fails(path.gate())) {
+                apply(path, items, route, invocation);
+            }
+        } catch (Unavailable unavailable) {
+            throw new Unavailable(unavailable.getMessage() + ":" + modifier);
+        }
     }
 
     private boolean selected(LootProgram.Effect path, List<Drop> items) {
@@ -283,7 +299,6 @@ final class LootProgramSampler {
 
     static void requireKnown(Gate gate) {
         if (!gate.known()) throw new Unavailable("unbound_gate");
-        if (gate.estimated()) throw new Unavailable("estimated_condition");
     }
 
     private void append(List<Drop> items, Drop drop, boolean split) {

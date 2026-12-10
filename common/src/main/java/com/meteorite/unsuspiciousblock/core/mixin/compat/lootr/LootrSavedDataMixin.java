@@ -33,7 +33,7 @@ public abstract class LootrSavedDataMixin {
 
             LootrInventory inventory = data.getInventory(entry.getUUID("uuid"));
             if (inventory instanceof GeneratedLootInventory tracked) {
-                tracked.unsuspiciousblock$inventoryLoot().read(entry.getCompound("chest"));
+                tracked.unsuspiciousblock$inventoryLoot().read(entry.getCompound("chest"), provider);
             }
         }
     }

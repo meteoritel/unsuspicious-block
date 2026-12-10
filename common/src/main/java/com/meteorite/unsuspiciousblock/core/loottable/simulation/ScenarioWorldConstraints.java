@@ -649,6 +649,30 @@ public final class ScenarioWorldConstraints {
             this.environment = environment;
         }
 
+        /** 比对真实抽取所能确认的场景世界事实。 */
+        public boolean matchesObservation(LootContext context) {
+            for (var entry : allowed.entrySet()) {
+                var value = probeValue(entry.getKey(), context);
+                if (value == null || !entry.getValue().contains(value)) {
+                    return false;
+                }
+            }
+            for (var conjunction : excluded) {
+                boolean matches = true;
+                for (var test : conjunction) {
+                    var value = probeValue(test.read(), context);
+                    if (value == null) {
+                        return false;
+                    }
+                    matches &= test.matches().contains(value);
+                }
+                if (matches) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         Map<Read, Set<ResourceLocation>> executionDomains() {
             return allowed;
         }

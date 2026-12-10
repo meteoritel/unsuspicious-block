@@ -44,6 +44,11 @@ public final class CatalogSimulationDelivery {
         }
     }
 
+    /** 同输入的实机新证据使用独立于请求票据的增量。 */
+    public static void deliverObservation(ServerPlayer player, ScenarioResult result) {
+        deliverResult(player, result, SyncScenarioResultPayload.OBSERVATION_UPDATE, false, null);
+    }
+
     /** 向仍在线的请求者交付结果，共享基准由目录直接发布。 */
     public static void deliver(MinecraftServer server, SubmissionResult result) {
         for (var entry : result.requesters().entrySet()) {

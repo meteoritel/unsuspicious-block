@@ -6,13 +6,10 @@ import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScan
 import com.meteorite.unsuspiciousblock.core.blockentity.BrushableBlockEntityScanState.Extraction;
 import com.meteorite.unsuspiciousblock.core.blockentity.PendingJournalHost;
 import com.meteorite.unsuspiciousblock.core.blockentity.UnsuspiciousBlockEntity;
-import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootCapture;
-import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -267,18 +264,12 @@ public class ArchaeologicalShovelItem extends ShovelItem {
         }
 
         ResourceLocation lootTableName = scanState.unsuspiciousblock$getLootTableName();
-        if (lootTableName != null && scanState instanceof PendingJournalHost pendingHost) {
-            if (pendingHost.unsuspiciousblock$pendingJournal().current() == null) {
-                LootCapture.submitFinal(new LootCapture.Source(
-                        player, lootTableName, LootSourceType.ARCHAEOLOGY, pos,
-                        BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()), level.getGameTime(), level.getDayTime()), extracted,
-                        LootSettlementTarget.brush(pendingHost.unsuspiciousblock$pendingJournal()));
-            } else {
-                LootCapture.recordEncounter(player, lootTableName);
-            }
+        if (lootTableName != null) {
+            LootCapture.recordEncounter(player, lootTableName);
         }
 
-        ItemStack delivered = extracted.copy();
+        ItemStack lootOrigin = extracted.copy();
+        ItemStack delivered = lootOrigin.copy();
         player.getInventory().add(extracted);
         if (!extracted.isEmpty()) {
             ItemEntity itemEntity = new ItemEntity(
@@ -294,8 +285,8 @@ public class ArchaeologicalShovelItem extends ShovelItem {
         if (lootTableName != null && scanState instanceof PendingJournalHost pendingHost) {
             long gameTime = level.getGameTime();
             long dayTime = level.getDayTime();
-            pendingHost.unsuspiciousblock$pendingJournal().mergeActual(
-                    player, lootTableName, delivered, gameTime, dayTime);
+            pendingHost.unsuspiciousblock$pendingJournal().mergeBrushLoot(
+                    player, lootTableName, lootOrigin, delivered.getCount(), gameTime, dayTime);
         }
 
         scanState.unsuspiciousblock$clearScanned();

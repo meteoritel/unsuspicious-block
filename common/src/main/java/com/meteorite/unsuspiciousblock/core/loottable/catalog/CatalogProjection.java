@@ -14,7 +14,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignat
 
 /** 路径条件的交集与合并，统一使用条件携带的语义或出处身份。 */
 public final class CatalogProjection {
-    private static final int INLINE_GROUP_THRESHOLD = 4;
+    private static final int INLINE_GROUP_THRESHOLD = 5;
     private CatalogProjection() {}
 
     /** 返回每条路径均需要的条件。 */
@@ -30,6 +30,11 @@ public final class CatalogProjection {
     public static Map<String, Probability> sourceGroups(List<ItemDefinition> items) {
         Map<String, Set<LootResultSignature>> members = new LinkedHashMap<>();
         for (ItemDefinition item : items) {
+            String injection = item.signature().similarInjectionSource();
+            if (injection != null) {
+                members.computeIfAbsent(injection, ignored -> new LinkedHashSet<>()).add(item.signature());
+                continue;
+            }
             for (LootAcquisitionPath path : item.acquisitionPaths()) {
                 if (path.inlineSource() != null) {
                     members.computeIfAbsent(path.inlineSource(), ignored -> new LinkedHashSet<>()).add(item.signature());

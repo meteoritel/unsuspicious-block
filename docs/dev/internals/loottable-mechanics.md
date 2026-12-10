@@ -149,7 +149,7 @@ flowchart TD
 
 已确定资格和权重的候选保留分母占位。候选资格或权重未知时，该池的相关目标保留缺口。回放按目标保留所在池的竞争票、修改器读写和具名调用依赖，再执行完整的有界批次。彼此独立的池可各自发布数值证据。
 
-解析失败的第三方叶子按 NeoForge SPI 的类型与版本约定进入条件试探。回调读取已声明的工具副本、查询表和幸运，使用注入的随机流。测量阶段将经验触发率代入权重与列表运算。按重新绑定的门控及证据生成 L1 表观测摘要。动态条件影响的测量通过指纹资格跳过 L2，由当前目录代次缓存。
+解析失败的第三方叶子按 NeoForge SPI 的类型与版本约定进入条件试探。回调读取已声明的工具副本、查询表和幸运，使用注入的随机流。测量阶段将经验触发率代入权重与列表运算。按重新绑定的门控及证据生成 L1 表观测摘要。动态条件影响的测量通过指纹资格跳过 L2，由当前目录代次缓存。不透明 GLM 的概率来自可比的真实根抽取，含零命中样本。目录将同代观测叠加到基准测量，当前场景的客户端可接收修订。
 
 服务端按代表宿主、已签发事实和有限注册域细分环境。维度和天气读取保留世界角色，群系读取还保留原点偏移和取整方式。自然环境预设在同源位置约束维度与群系。环境先按维度和天气切分，再对仍可能触发的分支按群系切分。达到区域预算时，其余读取保留未知。原版表、具名调用和有序修改器在同一区域共用世界事实。求值结果按物品签名、来源组和子表入口取跨区域包络。无可达环境使用原因状态，抽样消费可完整重放的单一区域程序。
 
@@ -182,7 +182,7 @@ INFO 逐项记录新求值的模拟结果。`Loot cache summary` 在预热和模
 | 缓存层 | 索引键与证据 | 持久化与生命周期 |
 |---|---|---|
 | **L1 原始表观测** | `ObservationDigestKey`（`queryDigest + dependencyDigest` 双定长 SHA-256，覆盖表规则、子表调用边、物品默认组件与签名、附魔、特性、外层函数、共享事实与熔炼候选）；单条 512 KiB 门槛仅约束纯证据体 | `<world>/data/unsuspiciousblock/loot_cache/l1/` 按表哈希分桶压缩分片（分片格式版本 `2`），首次查询懒加载；只读命中仅更新内存热度，不重建全量快照、不标记分片脏写 |
-| **L2 最终场景测量** | `MeasurementFingerprint` 复合 SHA-256（`SEMANTIC_VERSION = 6`，覆盖调用地址、规范输入、生效表及其原生/注入闭包、有序修改器 `RuleProvenance` / 规范 Codec 摘要与活跃 `DynamicStateToken`、签名策略、上下文先验、特性旗标与熔炼结果）；证据为完整 `SimulationMeasurement` | `<world>/data/unsuspiciousblock/loot_cache/l2/` 压缩分片（分片格式版本 `2`），与 L1 共用 `manifest.dat` 原子提交索引、每 200 tick 限量刷盘（最多 2 桶）、停服刷盘与总容量 48 MiB 基准优先淘汰 |
+| **L2 最终场景测量** | `MeasurementFingerprint` 复合 SHA-256（`SEMANTIC_VERSION = 8`，覆盖调用地址、规范输入、生效表及其原生/注入闭包、有序修改器 `RuleProvenance` / 规范 Codec 摘要与活跃 `DynamicStateToken`、签名策略、上下文先验、特性旗标与熔炼结果）；证据为完整 `SimulationMeasurement` | `<world>/data/unsuspiciousblock/loot_cache/l2/` 压缩分片（分片格式版本 `2`），与 L1 共用 `manifest.dat` 原子提交索引、每 200 tick 限量刷盘（最多 2 桶）、停服刷盘与总容量 48 MiB 基准优先淘汰 |
 | **当代内存测量** | 调用地址与完整规范场景输入（`CatalogGeneration` 内存缓存） | 当前目录代次，保护共享基准，其余按最近访问淘汰 |
 
 `LootCacheStorage` 由 `JournalPlayerDataService` 在服务端启停与 tick 驱动，世界启动时仅加载轻量 `manifest.dat`。包含确定性降级修改器（`Domain.cacheable() == true` 且无预算耗尽或不可复现异常）的测量同样允许写入 L2 持久化复用；仅当存在不可缓存动态依赖、求值预算耗尽或提交前指纹变化时，跳过 L2 写入并回落 L1 或重算。`/usb journal catalog rebuild` 在候选目录成功后原子清空 L1 与 L2。 [分片存储引擎](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootCacheStorage.java) · [L1 观测访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootObservationData.java) · [L2 测量访问](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/LootMeasurementData.java)

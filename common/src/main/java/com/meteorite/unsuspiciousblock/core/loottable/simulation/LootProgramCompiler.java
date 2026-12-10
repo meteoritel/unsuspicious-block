@@ -126,7 +126,7 @@ final class LootProgramCompiler {
                                                  List<LootModifierRule> selectedRules, int depth) {
         List<LootProgram.Modifier> modifiers = new ArrayList<>();
         for (var rule : selectedRules) {
-            if (input.disabledMods().contains(rule.id().getNamespace())) continue;
+            if (input.disabledMods().contains(rule.owner())) continue;
             Gate outer = all(rule.conditions());
             if (outer.impossible()) continue;
             var modifier = compileDomain(id, query, input, rule, outer, depth);
@@ -165,7 +165,7 @@ final class LootProgramCompiler {
                 } else if (!outcome) gate = Gate.NEVER;
             }
             if (gate.impossible()) continue;
-            String owner = rule.id().getNamespace();
+            String owner = rule.owner();
             boolean unreadable = outer.unreadableCondition() || conditions.unreadableCondition();
             var tests = branch.inputTests();
             var causes = gate.reason() == null ? Set.<UnknownReason>of() : Set.of(gate.reason());

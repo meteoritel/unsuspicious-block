@@ -14,6 +14,9 @@ import org.jetbrains.annotations.NotNull;
 public record SyncScenarioResultPayload(long requestId, boolean simulation, LootInvocationRef ref,
                                         String inputKey,
                                         ScenarioMeasurementDelta delta) implements CustomPacketPayload {
+    /** 服务端推送同代观测增量使用的保留票据。 */
+    public static final long OBSERVATION_UPDATE = 0L;
+
 
     public static final Type<SyncScenarioResultPayload> TYPE =
             new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v14"));
