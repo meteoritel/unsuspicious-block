@@ -78,6 +78,7 @@ final class LootProgramCompiler {
     private @Nullable LootCallSite freshScope;
     private boolean unboundFreshLuck;
     private boolean unboundQuery;
+    private boolean unreproducibleTrial;
 
     LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
                         LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment) {
@@ -104,6 +105,10 @@ final class LootProgramCompiler {
     LootProgram compileWithTrials(LootInvocationPlan plan, LootConditionTrials trials) {
         this.trials = trials;
         return compile(plan);
+    }
+
+    boolean hasUnreproducibleTrial() {
+        return unreproducibleTrial;
     }
 
     LootProgram compile(LootInvocationPlan plan) {
@@ -452,8 +457,12 @@ final class LootProgramCompiler {
         if (contract == null && !rules.allowsAutomaticConditionTrial(condition)) {
             return mathematical;
         }
-        return trials.bind(condition, contract, predicates, host, tool, queriedTable, unboundQuery,
+        var binding = trials.bind(condition, contract, predicates, host, tool, queriedTable, unboundQuery,
                 profile.luck(), unboundFreshLuck, mathematical);
+        if (!binding.reproducible()) {
+            unreproducibleTrial = true;
+        }
+        return binding.gate();
     }
 
     private Gate conditionByModel(LootItemCondition condition) {

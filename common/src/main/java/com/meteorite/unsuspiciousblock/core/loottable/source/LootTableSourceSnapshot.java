@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
@@ -16,8 +17,11 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.TypedDataComponent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -55,6 +59,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -69,6 +74,8 @@ public final class LootTableSourceSnapshot {
     private final ReloadableServerRegistries.Holder registries;
     private final DynamicOps<JsonElement> ops;
     private final Map<ResourceLocation, Source> sources = new HashMap<>();
+    private final Map<ResourceLocation, CanonicalTable> canonicalTables = new HashMap<>();
+    private final Map<ResourceLocation, Optional<LootCacheDigest>> itemPrototypeComponentDigests = new HashMap<>();
     private final Map<ResourceLocation, LootTableContextPrior> contextPriors;
     private final Set<ResourceLocation> dimensions;
     private final Set<ResourceLocation> biomes;
@@ -77,6 +84,8 @@ public final class LootTableSourceSnapshot {
     private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
     private final Map<TagKey<Item>, List<Holder<Item>>> catalogTags = new HashMap<>();
     private final Map<LootItemCondition, ConditionIdentity> conditionIdentities =
+            Collections.synchronizedMap(new IdentityHashMap<>());
+    private final Map<LootItemCondition, Optional<JsonElement>> canonicalConditions =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemFunction, Object> functionMetadata =
             Collections.synchronizedMap(new IdentityHashMap<>());
@@ -193,6 +202,86 @@ public final class LootTableSourceSnapshot {
     public JsonElement effectiveJson(ResourceLocation tableId) {
         return source(tableId).json();
     }
+
+    /** 返回单表规范化后的 JSON 与对应内容摘要，同一代次内供测量指纹直接复用。 */
+    public CanonicalTable canonicalTable(ResourceLocation tableId) {
+        return canonicalTables.computeIfAbsent(tableId, id -> {
+            JsonElement canonical = LootCodecCanonicalizer.json(effectiveJson(id));
+            LootCacheDigest digest = LootCacheDigest.of(writer -> writeCanonicalJson(writer, canonical));
+            return new CanonicalTable(canonical, digest);
+        });
+    }
+
+    /** 缓存同代次条件对象的规范化 JSON，避免跨表测量指纹重复执行条件编码与排序。 */
+    public @Nullable JsonElement canonicalConditionJson(LootItemCondition condition) {
+        synchronized (this.canonicalConditions) {
+            return this.canonicalConditions.computeIfAbsent(condition, key ->
+                    LootItemCondition.DIRECT_CODEC.encodeStart(this.ops, key)
+                            .result()
+                            .map(LootCodecCanonicalizer::json)).orElse(null);
+        }
+    }
+
+    /** 缓存同代次物品注册原型的默认组件摘要；若任一组件不可编码则返回空。 */
+    public @Nullable LootCacheDigest itemPrototypeComponentsDigest(ResourceLocation itemId, RegistryOps<Tag> nbtOps) {
+        return itemPrototypeComponentDigests.computeIfAbsent(itemId, id -> encodeItemPrototypeComponents(id, nbtOps))
+                .orElse(null);
+    }
+
+    private static Optional<LootCacheDigest> encodeItemPrototypeComponents(ResourceLocation itemId,
+                                                                           RegistryOps<Tag> nbtOps) {
+        Item item = BuiltInRegistries.ITEM.get(itemId);
+        List<TypedComponentEntry> ordered = new ArrayList<>();
+        for (TypedDataComponent<?> component : item.components()) {
+            var key = BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(component.type());
+            if (key.isEmpty()) {
+                return Optional.empty();
+            }
+            var encoded = component.encodeValue(nbtOps).result();
+            if (encoded.isEmpty()) {
+                return Optional.empty();
+            }
+            ResourceLocation componentId = key.get().location();
+            Tag canonical = LootCodecCanonicalizer.component(NbtOps.INSTANCE, componentId.toString(), encoded.get());
+            ordered.add(new TypedComponentEntry(componentId, canonical));
+        }
+        ordered.sort(Comparator.comparing(TypedComponentEntry::id));
+        LootCacheDigest digest = LootCacheDigest.of(writer -> {
+            writer.integer(ordered.size());
+            for (TypedComponentEntry entry : ordered) {
+                writer.text(entry.id().toString());
+                writer.tag(entry.value());
+            }
+        });
+        return Optional.of(digest);
+    }
+
+    /** 以统一结构将已规范化的 JSON 馈入摘要写入器。 */
+    public static void writeCanonicalJson(LootCacheDigest.Writer out, JsonElement value) {
+        if (value instanceof JsonObject object) {
+            out.integer(0);
+            out.integer(object.size());
+            for (String key : object.keySet()) {
+                out.text(key);
+                writeCanonicalJson(out, object.get(key));
+            }
+        } else if (value.isJsonArray()) {
+            out.integer(1);
+            var elements = value.getAsJsonArray().asList();
+            out.integer(elements.size());
+            for (JsonElement element : elements) {
+                writeCanonicalJson(out, element);
+            }
+        } else {
+            out.integer(2);
+            out.text(value.toString());
+        }
+    }
+
+    /** 同一资源代次内缓存的单表规范 JSON 及其结构摘要。 */
+    public record CanonicalTable(JsonElement json, LootCacheDigest digest) {}
+
+    private record TypedComponentEntry(ResourceLocation id, Tag value) {}
 
     /** 编译当前代的只读表结构。具名调用的目标表按自己的 ID 独立编译。 */
     public TableShape shape(ResourceLocation tableId) {

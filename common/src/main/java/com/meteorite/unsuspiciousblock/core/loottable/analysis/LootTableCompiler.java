@@ -111,21 +111,12 @@ public final class LootTableCompiler {
         state.referencedEnchantments.addAll(metadata.enchantments);
         walkTable(this.sources.shape(tableId), state, "");
         if (!metadata.unknownConditions.isEmpty()) {
-            var resolved = collectResolvedConditionTypes(state.events);
-            metadata.unknownConditions.removeIf(type -> conditionDescriptions.contains(type) || resolved.contains(type));
+            metadata.unknownConditions.removeIf(type -> conditionDescriptions.contains(type)
+                    || state.resolvedConditions.contains(type));
         }
         return new CompiledLootTable(tableId, declaredType(element), state.events,
                 state.referencedEnchantments, metadata.tools, metadata.hasMatchTool, state.opaqueEntries,
                 metadata.unknownConditions);
-    }
-
-    private static Set<ResourceLocation> collectResolvedConditionTypes(List<CompiledLootTable.Event> events) {
-        Set<ResourceLocation> resolved = new LinkedHashSet<>();
-        for (CompiledLootTable.Event event : events) {
-            collectResolvedFromList(event.context().conditions(), resolved);
-            collectResolvedFromList(event.context().inheritedConditions(), resolved);
-        }
-        return resolved;
     }
 
     private static void collectResolvedFromList(List<LootConditionInfo> conditions, Set<ResourceLocation> out) {
@@ -269,6 +260,8 @@ public final class LootTableCompiler {
         final List<CompiledLootTable.Event> events = new ArrayList<>();
         /** 本表 JSON 引用到的附魔（id 去重、保持出现顺序）。 */
         final Set<ResourceLocation> referencedEnchantments = new LinkedHashSet<>();
+        /** 编译过程中实际被描述器或 SPI 成功解析的条件类型（含短路裁剪掉的分支）。 */
+        final Set<ResourceLocation> resolvedConditions = new LinkedHashSet<>();
         List<LootConditionInfo> inheritedConditions = List.of();
         List<JsonElement> inheritedFunctions = List.of();
         boolean luckAffected;
@@ -310,7 +303,7 @@ public final class LootTableCompiler {
             state.poolRolls = knownNumber(pool.rolls);
             state.poolBonusRolls = knownNumber(pool.bonusRolls);
             state.inheritedConditions = LootParseUtil.appendConditions(previousConditions,
-                    conditions(pool.conditions, state.tableId + position + "/conditions"));
+                    conditions(pool.conditions, state.tableId + position + "/conditions", state));
             state.inheritedFunctions = prependFunctions(encodeFunctions(pool.functions), previousFunctions);
             for (EntryShape entry : shape.entries()) {
                 walkEntry(entry, state);
@@ -352,14 +345,17 @@ public final class LootTableCompiler {
         };
     }
 
-    private List<LootConditionInfo> conditions(List<LootItemCondition> conditions, String position) {
-        return LootConditionHandlers.analyzeAll(conditions, this.lootOps, this.conditionDescriptions, position);
+    private List<LootConditionInfo> conditions(List<LootItemCondition> conditions, String position, CompileState state) {
+        List<LootConditionInfo> analyzed = LootConditionHandlers.analyzeAll(
+                conditions, this.lootOps, this.conditionDescriptions, position);
+        collectResolvedFromList(analyzed, state.resolvedConditions);
+        return analyzed;
     }
 
     // 组合短路使用展开结果。有效权重只决定池能否选中已发出的候选。
     private LootConditionInfo walkEntry(EntryShape shape, CompileState state) {
         List<LootConditionInfo> conditions = conditions(shape.entry().conditions,
-                state.tableId + shape.position() + "/conditions");
+                state.tableId + shape.position() + "/conditions", state);
         LootConditionInfo canRun = allOf(conditions);
         if (canRun == NEVER) return NEVER;
         switch (shape.kind()) {

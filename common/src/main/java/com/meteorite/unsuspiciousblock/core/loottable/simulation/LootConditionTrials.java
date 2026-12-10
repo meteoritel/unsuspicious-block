@@ -36,6 +36,8 @@ import java.util.concurrent.TimeUnit;
 
 /** 主线程分批运行已准入的原生条件，编译后向数学求值器交付经验门控。 */
 public final class LootConditionTrials {
+    /** 试探随机源、样本预算或判定逻辑变化时递增，以隔离持久化测量指纹。 */
+    static final int ALGORITHM_VERSION = 1;
     private static final int MAX_DRAWS = 2048;
     private static final int MIN_DRAWS = 16;
     private static final int FAST_PATH_DRAWS = 2;
@@ -62,11 +64,13 @@ public final class LootConditionTrials {
         this.deadline = deadline;
     }
 
-    Gate bind(LootItemCondition condition, @Nullable ConditionSampling contract, LootPredicateReferences predicates,
-              LootHost host, ItemStack stack, @Nullable ResourceLocation query,
-              boolean unboundQuery, float luck, boolean unboundLuck, Gate unresolved) {
+    record Binding(Gate gate, boolean reproducible) {}
+
+    Binding bind(LootItemCondition condition, @Nullable ConditionSampling contract, LootPredicateReferences predicates,
+                 LootHost host, ItemStack stack, @Nullable ResourceLocation query,
+                 boolean unboundQuery, float luck, boolean unboundLuck, Gate unresolved) {
         if (failed.contains(condition)) {
-            return unresolved;
+            return new Binding(unresolved, false);
         }
         var provided = new LinkedHashSet<LootContextParam<?>>();
         for (var parameter : SAFE_PARAMETERS) {
@@ -78,22 +82,23 @@ public final class LootConditionTrials {
         var inputs = new Inputs(host, Set.copyOf(provided), tool, query, unboundQuery, luck, unboundLuck);
         var candidates = readings.computeIfAbsent(condition, ignored -> new HashMap<>());
         var trial = candidates.get(inputs);
-        if (trial instanceof Resolved(var estimate)) {
-            return estimate == null ? unresolved : estimate;
+        if (trial instanceof Resolved(var estimate, boolean reproducible)) {
+            return new Binding(estimate == null ? unresolved : estimate, reproducible);
         }
         var reading = trial instanceof Reading pending ? pending : start(condition, contract, predicates, inputs);
         if (reading == null) {
-            if (!failed.contains(condition)) {
+            boolean failedCondition = failed.contains(condition);
+            if (!failedCondition) {
                 candidates.put(inputs.freezeTool(), Resolved.UNAVAILABLE);
             }
-            return unresolved;
+            return new Binding(unresolved, !failedCondition);
         }
 
         var result = resolve(condition, reading, candidates);
         if (System.nanoTime() >= deadline) {
             throw new Yield(condition, reading.inputs);
         }
-        return result.estimate() == null ? unresolved : result.estimate();
+        return new Binding(result.estimate() == null ? unresolved : result.estimate(), result.reproducible());
     }
 
     // 先续完已挂起的试探，避免重新编译区域时在抵达同一条件之前再次用完预算。
@@ -112,7 +117,7 @@ public final class LootConditionTrials {
             throw pending;
         }
         if (failed.contains(condition)) {
-            return Resolved.UNAVAILABLE;
+            return Resolved.UNREPRODUCIBLE;
         }
         var result = finish(condition, reading);
         candidates.put(reading.inputs, result);
@@ -180,9 +185,9 @@ public final class LootConditionTrials {
         }
         if (!reading.deterministic && reading.draws < MIN_DRAWS) {
             unavailable(condition, query, "insufficient_samples:" + reading.draws);
-            return Resolved.UNAVAILABLE;
+            return Resolved.UNREPRODUCIBLE;
         }
-        return new Resolved(Gate.estimate((double) reading.hits / reading.draws));
+        return new Resolved(Gate.estimate((double) reading.hits / reading.draws), true);
     }
 
     private void unavailable(LootItemCondition condition, @Nullable ResourceLocation query, String reason) {
@@ -286,8 +291,9 @@ public final class LootConditionTrials {
 
     private sealed interface Trial permits Reading, Resolved {}
 
-    private record Resolved(@Nullable Gate estimate) implements Trial {
-        private static final Resolved UNAVAILABLE = new Resolved(null);
+    private record Resolved(@Nullable Gate estimate, boolean reproducible) implements Trial {
+        private static final Resolved UNAVAILABLE = new Resolved(null, true);
+        private static final Resolved UNREPRODUCIBLE = new Resolved(null, false);
     }
 
     private static final class Reading implements Trial {

@@ -46,6 +46,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -59,6 +60,8 @@ final class LootProbabilitySimulationJob {
     static final int MEASUREMENT_ALGORITHM_VERSION = 8;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
+    /** 后台提交后在当前 tick 剩余预算内的短时等待上限，消除轻量表的整 tick 空等。 */
+    private static final long SHORT_COMPUTATION_WAIT_NANOS = TimeUnit.MICROSECONDS.toNanos(1_500);
     private static final Evidence UNKNOWN = new Probability.Unknown(UnknownReason.UNSUPPORTED_EXECUTION);
     private final ResourceLocation tableId;
     private final TableDefinition rawTable;
@@ -74,6 +77,7 @@ final class LootProbabilitySimulationJob {
     private final @Nullable SimulationMeasurement cachedMeasurement;
     private final boolean captureProbePrograms;
     private boolean capturedAll;
+    private boolean unreproducibleTrial;
     private SimResult result;
     private SimResult preview;
     private @Nullable Preparation preparation;
@@ -115,6 +119,7 @@ final class LootProbabilitySimulationJob {
     boolean advance(Executor executor, long deadlineNanos, LootProbabilitySimulationWorker worker) {
         if (this.result != null) return true;
         try {
+            boolean justSubmitted = false;
             if (this.computation == null) {
                 long sliceStart = System.nanoTime();
                 boolean ready;
@@ -138,14 +143,27 @@ final class LootProbabilitySimulationJob {
                 if (!ready) return false;
                 if (result != null) return true;
                 executor.execute(this.computation);
+                justSubmitted = true;
             }
             if (this.sampling != null) {
                 if (!this.sampling.isDone()) return false;
                 this.result = result(this.sampling.get());
                 return true;
             }
-            if (!this.computation.isDone()) return false;
-            Evaluation evaluation = this.computation.get();
+            Evaluation evaluation;
+            if (this.computation.isDone()) {
+                evaluation = this.computation.get();
+            } else if (justSubmitted) {
+                long waitNanos = Math.min(SHORT_COMPUTATION_WAIT_NANOS, deadlineNanos - System.nanoTime());
+                if (waitNanos <= 0L) return false;
+                try {
+                    evaluation = this.computation.get(waitNanos, TimeUnit.NANOSECONDS);
+                } catch (TimeoutException pending) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
             if (evaluation.sample() == null) {
                 this.result = result(evaluation.measurement());
                 return true;
@@ -288,9 +306,10 @@ final class LootProbabilitySimulationJob {
                         return false;
                     }
                 }
-                var program = new LootProgramCompiler(level, state.profile, state.host,
-                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables())
-                        .compileWithTrials(invocation, trials);
+                var compiler = new LootProgramCompiler(level, state.profile, state.host,
+                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables());
+                var program = compiler.compileWithTrials(invocation, trials);
+                unreproducibleTrial |= compiler.hasUnreproducibleTrial();
                 state.programs.add(program);
                 if (captureProbePrograms) {
                     probePrograms.add(new BlackboxLootProbe.Region(region, program));
@@ -721,7 +740,8 @@ final class LootProbabilitySimulationJob {
     }
 
     void commitMeasurement(boolean baseline, SimulationMeasurement reading) {
-        if (cachedMeasurement != null || fingerprint == null || !capturedAll || evaluationLimits != 0 || weightLimits != 0 || samplingBudgetReached) return;
+        if (cachedMeasurement != null || fingerprint == null || !capturedAll || unreproducibleTrial
+                || evaluationLimits != 0 || weightLimits != 0 || samplingBudgetReached) return;
         LootMeasurementData.get(level).put(fingerprint, reading, baseline, storageGeneration);
     }
 

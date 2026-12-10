@@ -28,6 +28,7 @@ import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
@@ -85,6 +86,7 @@ public final class MeasurementInputs {
     private final LootSignaturePolicy identity;
     private final RegistryOps<JsonElement> runtimeOps;
     private final RegistryOps<JsonElement> lootOps;
+    private final RegistryOps<Tag> nbtOps;
     private final Set<ResourceLocation> visitedTables = new HashSet<>();
     private final Set<ResourceLocation> fullQueries = new HashSet<>();
     private final Set<ResourceLocation> predicates = new HashSet<>();
@@ -110,6 +112,7 @@ public final class MeasurementInputs {
         this.structureOnly = structureOnly;
         this.runtimeOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
         this.lootOps = RegistryOps.create(JsonOps.INSTANCE, level.getServer().reloadableRegistries().get());
+        this.nbtOps = RegistryOps.create(NbtOps.INSTANCE, level.registryAccess());
     }
 
     /** 捕获真实掉落规则结构，独立于模拟资格、执行预算与动态试探证据。 */
@@ -217,7 +220,11 @@ public final class MeasurementInputs {
             var item = BuiltInRegistries.ITEM.get(itemId);
             id(writer, itemId);
             writer.integer(item.getEnchantmentValue());
-            components(writer, item.components());
+            var prototypeComponents = tables.itemPrototypeComponentsDigest(itemId, nbtOps);
+            if (prototypeComponents == null) {
+                throw new UncapturedInput("item_components:" + itemId);
+            }
+            writer.digest(prototypeComponents);
             ids(writer, identity.declarations().getOrDefault(itemId, List.of()));
         });
     }
@@ -291,7 +298,9 @@ public final class MeasurementInputs {
         if (tables.hasPartialEncoding(table) || !structureOnly && !tables.shape(table).known()) {
             throw new UncapturedInput("table:" + table);
         }
-        inspect(out, tables.effectiveJson(table));
+        var canonical = tables.canonicalTable(table);
+        out.digest(canonical.digest());
+        discover(out, canonical.json());
         list(out, tables.shape(table).calls(), (writer, call) -> {
             site(writer, call);
             table(writer, call.target());
@@ -495,19 +504,28 @@ public final class MeasurementInputs {
     }
 
     private void condition(Writer out, LootItemCondition condition) {
-        var encoded = LootCodecCanonicalizer.json(encode(LootItemCondition.DIRECT_CODEC, lootOps, condition));
+        var encoded = tables.canonicalConditionJson(condition);
+        if (encoded == null) {
+            throw new UncapturedInput("unencodable_condition");
+        }
         json(out, encoded);
         if (structureOnly) discover(out, encoded);
         else conditionInputs(out, condition, encoded.getAsJsonObject());
     }
 
     private void conditionInputs(Writer out, LootItemCondition condition, JsonObject encoded) {
-        var semantic = stableCondition(condition);
-        bool(out, semantic != null);
+        if (usesConditionTrial(condition)) {
+            out.integer(2);
+            trialCondition(out, condition);
+            return;
+        }
+        var semantic = rules.resolvedCondition(condition);
         if (semantic != null) {
+            out.integer(1);
             conditionSemantic(out, semantic);
             return;
         }
+        out.integer(0);
         switch (condition) {
             case CompositeLootItemCondition composite -> conditions(out, composite.terms);
             case InvertedLootItemCondition(var term) -> condition(out, term);
@@ -515,11 +533,19 @@ public final class MeasurementInputs {
         }
     }
 
-    private @Nullable LootConditionSemanticResult stableCondition(LootItemCondition condition) {
-        if (rules.conditionSampling(condition) != null || rules.allowsAutomaticConditionTrial(condition)) {
-            throw new UncapturedInput("condition_trial:" + BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType()));
+    private boolean usesConditionTrial(LootItemCondition condition) {
+        return rules.conditionSampling(condition) != null || rules.allowsAutomaticConditionTrial(condition);
+    }
+
+    private static void trialCondition(Writer out, LootItemCondition condition) {
+        var typeId = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        if (typeId == null) {
+            throw new UncapturedInput("unregistered_condition");
         }
-        return rules.resolvedCondition(condition);
+        out.text("condition_trial");
+        id(out, typeId);
+        out.integer(LootConditionTrials.ALGORITHM_VERSION);
+        optional(out, Services.PLATFORM.getModVersion(typeId.getNamespace()), Writer::text);
     }
 
     private static void conditionSemantic(Writer out, LootConditionSemanticResult semantic) {
@@ -572,7 +598,6 @@ public final class MeasurementInputs {
     }
 
     private void components(Writer out, DataComponentMap components) {
-        var ops = RegistryOps.create(NbtOps.INSTANCE, level.registryAccess());
         var values = components.stream().sorted(Comparator.comparing(component ->
                 BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(component.type()).orElseThrow(UncapturedInput::new)
                         .location())).toList();
@@ -581,7 +606,7 @@ public final class MeasurementInputs {
             var id = BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(component.type())
                     .orElseThrow(UncapturedInput::new).location();
             id(out, id);
-            var encoded = component.encodeValue(ops).result().orElseThrow(UncapturedInput::new);
+            var encoded = component.encodeValue(nbtOps).result().orElseThrow(UncapturedInput::new);
             out.tag(LootCodecCanonicalizer.component(NbtOps.INSTANCE, id.toString(), encoded));
         }
     }
@@ -682,9 +707,13 @@ public final class MeasurementInputs {
         if (external(id)) {
             if (structureOnly) return;
             var decoded = LootItemCondition.DIRECT_CODEC.parse(lootOps, object).result().orElseThrow(UncapturedInput::new);
-            var semantic = stableCondition(decoded);
+            var semantic = rules.resolvedCondition(decoded);
             if (semantic != null) {
                 conditionSemantic(out, semantic);
+                return;
+            }
+            if (usesConditionTrial(decoded)) {
+                trialCondition(out, decoded);
                 return;
             }
             if (decoded instanceof LootWorldCondition) {
@@ -699,6 +728,11 @@ public final class MeasurementInputs {
                         number(out, chance.calculate(level));
                     }
                 });
+                return;
+            }
+            if (rules.conditionSemantics(decoded) instanceof ConditionSemantics.Controlled) {
+                out.text("controlled_external");
+                id(out, id);
                 return;
             }
             throw new UncapturedInput("external_condition:" + id);
@@ -766,19 +800,7 @@ public final class MeasurementInputs {
     }
 
     private static void json(Writer out, JsonElement value) {
-        if (value instanceof JsonObject object) {
-            out.integer(0);
-            list(out, object.keySet(), (writer, key) -> {
-                writer.text(key);
-                json(writer, object.get(key));
-            });
-        } else if (value.isJsonArray()) {
-            out.integer(1);
-            list(out, value.getAsJsonArray().asList(), MeasurementInputs::json);
-        } else {
-            out.integer(2);
-            out.text(value.toString());
-        }
+        LootTableSourceSnapshot.writeCanonicalJson(out, value);
     }
 
     private static void address(Writer out, LootInvocationAddress address) {
