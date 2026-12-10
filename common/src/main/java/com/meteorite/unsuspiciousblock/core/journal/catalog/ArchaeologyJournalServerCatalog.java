@@ -826,14 +826,6 @@ public final class ArchaeologyJournalServerCatalog {
     }
 
     /**
-     * 获取本代展示定义，包含已发布的运行时发现。
-     */
-    public static Map<ResourceLocation, TableDefinition> displayTables() {
-        CatalogGeneration generation = currentGeneration();
-        return generation == null ? Map.of() : generation.displayTables();
-    }
-
-    /**
      * 汇总本代静态目录的基准状态。
      */
     public static Map<EvaluationStatus, Integer> baselineCounts() {

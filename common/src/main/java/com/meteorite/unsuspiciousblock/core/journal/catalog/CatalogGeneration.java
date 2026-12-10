@@ -645,15 +645,6 @@ public final class CatalogGeneration {
     }
 
     /**
-     * 冻结当代展示定义，供使用运行时发现的管理查询。
-     */
-    public synchronized Map<ResourceLocation, TableDefinition> displayTables() {
-        Map<ResourceLocation, TableDefinition> tables = new LinkedHashMap<>();
-        this.staticTables.forEach((id, table) -> tables.put(id, displayTable(id, table)));
-        return Map.copyOf(tables);
-    }
-
-    /**
      * 汇总当前基准输入的计算状态。
      */
     public synchronized Map<EvaluationStatus, Integer> baselineCounts() {

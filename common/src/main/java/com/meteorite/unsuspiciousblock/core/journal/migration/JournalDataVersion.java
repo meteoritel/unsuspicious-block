@@ -15,7 +15,8 @@ public final class JournalDataVersion {
     public static final int LEGACY_NBT_VERSION = 0;
     public static final int NBT_VERSION_LOOT_SOURCE = 1;
     public static final int NBT_VERSION_LOG_RETENTION = 2;
-    public static final int JOURNAL_STATE_NBT_CURRENT = 2;
+    public static final int NBT_VERSION_ALL_ITEMS_UNLOCKED = 3;
+    public static final int JOURNAL_STATE_NBT_CURRENT = NBT_VERSION_ALL_ITEMS_UNLOCKED;
     public static final int JOURNAL_LOG_STATE_NBT_CURRENT = 2;
     public static final int TABLE_LOG_HISTORY_NBT_CURRENT = 2;
     public static final int EXCAVATION_LOG_ENTRY_NBT_CURRENT = 2;

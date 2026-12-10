@@ -106,6 +106,7 @@ public class JournalViewModel {
     private final Map<ResourceLocation, String> lowercaseTableNames = new LinkedHashMap<>();
     private long nameOverrideRevision = Long.MIN_VALUE;
     private final Map<ItemSummary, LowercaseItem> itemSearchTexts = new IdentityHashMap<>();
+    private final Map<ResourceLocation, LowercaseItem> collectedItemSearchTexts = new HashMap<>();
     private @Nullable Map<ResourceLocation, TableSummary> nameCacheCatalog;
     private Language nameCacheLanguage;
 
@@ -643,6 +644,7 @@ public class JournalViewModel {
         this.displayNameTexts.clear();
         this.lowercaseTableNames.clear();
         this.itemSearchTexts.clear();
+        this.collectedItemSearchTexts.clear();
     }
 
     // 目录显示名文本（原样大小写，供排序比较）
@@ -670,20 +672,39 @@ public class JournalViewModel {
             return true;
         }
         if (this.currentSearch.mode() == JournalSearchQuery.Mode.ITEM_NAME) {
-            var progress = ArchaeologyJournalClientState.projectProgress(view.id());
-            if (matchesItems(ArchaeologyJournalClientState.directItems(view.id()), progress)) return true;
-            if (runtimeCandidates == null || !runtimeCandidates.table().equals(view.id())) return false;
-            return runtimeCandidates.directByItem().values().stream().anyMatch(items -> matchesItems(items, progress));
+            return matchesItemSearch(view.id());
         }
         return this.currentSearch.matchesTableLowercase(view.id(), lowercaseTableName(view.id()), view.type());
     }
 
-    private boolean matchesItems(List<ItemSummary> items, @Nullable ProgressView progress) {
+    private boolean matchesItemSearch(ResourceLocation tableId) {
+        var progress = ArchaeologyJournalClientState.projectProgress(tableId);
+        if (progress == null) {
+            return false;
+        }
         syncNameCaches();
+        if (matchesItems(ArchaeologyJournalClientState.directItems(tableId), progress)) {
+            return true;
+        }
+        if (runtimeCandidates != null && runtimeCandidates.table().equals(tableId)
+                && runtimeCandidates.directByItem().values().stream().anyMatch(items -> matchesItems(items, progress))) {
+            return true;
+        }
+        for (var itemId : progress.collectedItemIds()) {
+            var text = collectedItemSearchTexts.computeIfAbsent(itemId,
+                    id -> LowercaseItem.of(id, CatalogIndexData.displayName(id, null).getString()));
+            if (currentSearch.matchesItemLowercase(text)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean matchesItems(List<ItemSummary> items, ProgressView progress) {
         for (var item : items) {
-            boolean visible = progress != null && (item.signature().similarInjectionSource() != null
-                    ? progress.isItemUnlockedExact(item.signature()) : progress.isItemUnlocked(item.signature()));
-            if (!visible) continue;
+            if (!progress.isItemUnlocked(item.signature())) {
+                continue;
+            }
             var text = itemSearchTexts.computeIfAbsent(item, candidate -> LowercaseItem.of(
                     candidate.itemId(), CatalogIndexData.displayName(candidate.itemId(), candidate.customName()).getString()));
             if (currentSearch.matchesItemLowercase(text)) return true;
@@ -888,7 +909,10 @@ public class JournalViewModel {
                 if (preview.size() == CHILD_PREVIEW_SIZE) return List.copyOf(preview);
             }
         }
-        for (var signature : historicalItems(progress, items).keySet()) {
+        for (var signature : progress.historicalItems().keySet()) {
+            if (items.stream().anyMatch(item -> item.signature().equals(signature))) {
+                continue;
+            }
             preview.add(DetailOverlayPanel.IntroItem.previewStack(signature.itemId(), signature));
             if (preview.size() == CHILD_PREVIEW_SIZE) break;
         }
@@ -896,42 +920,43 @@ public class JournalViewModel {
     }
 
     private List<DetailOverlayPanel.IntroItem> buildIntroItems(ResourceLocation table, @Nullable ProgressView progress) {
-        List<ItemSummary> items = subtreeItems(table);
-        var runtime = JournalClientConnection.scenario().runtimeCandidates();
-        if (runtime != null && runtime.table().equals(table) && !runtime.items().isEmpty()) {
-            var candidates = new LinkedHashMap<LootResultSignature, ItemSummary>();
-            for (var item : items) candidates.put(item.signature(), item);
-            for (var item : runtime.items()) candidates.putIfAbsent(item.signature(), item);
-            items = List.copyOf(candidates.values());
+        var candidates = new LinkedHashMap<LootResultSignature, Component>();
+        for (var item : subtreeItems(table)) {
+            candidates.put(item.signature(), CatalogIndexData.displayName(item.itemId(), item.customName()));
         }
-        List<DetailOverlayPanel.IntroItem> result = new ArrayList<>(items.size());
-        for (var item : items) {
-            var name = CatalogIndexData.displayName(item.itemId(), item.customName());
-            int count = progress == null ? 0 : progress.getItemCountExact(item.signature());
-            boolean unlocked = progress != null && progress.isItemUnlockedExact(item.signature());
-            boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                    || currentSearch.matchesItem(item.itemId(), name.getString());
-            result.add(new DetailOverlayPanel.IntroItem(item.itemId(), name, item.signature(), unlocked, count, highlighted));
+        if (runtimeCandidates != null && runtimeCandidates.table().equals(table)) {
+            for (var item : runtimeCandidates.items()) {
+                candidates.putIfAbsent(item.signature(), CatalogIndexData.displayName(item.itemId(), item.customName()));
+            }
         }
         if (progress != null) {
-            historicalItems(progress, items).forEach((signature, count) -> {
+            for (var signature : progress.collectedSimilarItems()) {
+                candidates.computeIfAbsent(signature, item -> CatalogIndexData.displayName(item.itemId(), null));
+            }
+        }
+
+        List<DetailOverlayPanel.IntroItem> result = new ArrayList<>(candidates.size());
+        candidates.forEach((signature, name) -> {
+            var itemId = signature.itemId();
+            int count = progress == null ? 0 : progress.getItemCountExact(signature);
+            boolean unlocked = progress != null && progress.isItemUnlockedExact(signature);
+            boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
+                    || currentSearch.matchesItem(itemId, name.getString());
+            result.add(new DetailOverlayPanel.IntroItem(itemId, name, signature, unlocked, count, highlighted));
+        });
+        if (progress != null) {
+            progress.historicalItems().forEach((signature, count) -> {
+                if (candidates.containsKey(signature)) {
+                    return;
+                }
                 ResourceLocation itemId = signature.itemId();
-                Component name = BuiltInRegistries.ITEM.get(itemId).getDescription();
+                Component name = CatalogIndexData.displayName(itemId, null);
                 Component history = Component.translatable("screen.unsuspiciousblock.archaeology_journal.item_history", name);
                 boolean highlighted = currentSearch.matchesItem(itemId, name.getString());
                 result.add(new DetailOverlayPanel.IntroItem(itemId, history, signature, true, count, highlighted));
             });
         }
         return List.copyOf(result);
-    }
-
-    private static Map<LootResultSignature, Integer> historicalItems(ProgressView progress, List<ItemSummary> items) {
-        if (progress.historicalItems().isEmpty()) return Map.of();
-        Set<LootResultSignature> current = new HashSet<>();
-        for (var item : items) current.add(item.signature());
-        var historical = new LinkedHashMap<>(progress.historicalItems());
-        historical.keySet().removeAll(current);
-        return historical;
     }
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,

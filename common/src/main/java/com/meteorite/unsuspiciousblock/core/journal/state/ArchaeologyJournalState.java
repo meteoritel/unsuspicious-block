@@ -29,6 +29,7 @@ import java.util.Set;
 public final class ArchaeologyJournalState {
     private static final String TABLES_TAG = "tables";
     private static final String UNLOCKED_TAG = "unlocked";
+    private static final String ALL_ITEMS_UNLOCKED_TAG = "all_items_unlocked";
     private static final String ITEMS_TAG = "items";
     private static final String COUNT_TAG = "count";
     private static final String REVISION_TAG = "revision";
@@ -130,6 +131,15 @@ public final class ArchaeologyJournalState {
     // 解锁指定战利品表（同时创建 TableProgress）
     public boolean unlockTable(ResourceLocation tableId) {
         boolean changed = this.getOrCreateTable(tableId).unlock();
+        if (changed) {
+            this.markDirty(tableId);
+        }
+        return changed;
+    }
+
+    /** 揭示目标表的全部物品，包含后续进入目录的候选。返回进度是否发生变化。 */
+    public boolean unlockAllItems(ResourceLocation tableId) {
+        boolean changed = this.getOrCreateTable(tableId).unlockAllItems();
         if (changed) {
             this.markDirty(tableId);
         }
@@ -344,14 +354,21 @@ public final class ArchaeologyJournalState {
     public record RecentLootTable(ResourceLocation tableId, long encounterOrder) {
     }
 
+    /** 一张表的揭示状态与逐签名收集进度。 */
     public static final class TableProgress {
         private boolean unlocked;
+        private boolean allItemsUnlocked;
         // 该表的 100% 完成奖励是否已发放；clear/removeTable 会移除整个 TableProgress 从而重置此标记
         private boolean completionRewardClaimed;
         private final LinkedHashMap<String, ItemProgress> items = new LinkedHashMap<>();
 
         public boolean isUnlocked() {
             return this.unlocked;
+        }
+
+        /** 表级揭示覆盖当前与未来候选的可见性。 */
+        public boolean isAllItemsUnlocked() {
+            return this.allItemsUnlocked;
         }
 
         // 该表的 100% 完成奖励是否已发放
@@ -372,7 +389,13 @@ public final class ArchaeologyJournalState {
         }
 
         public boolean isItemUnlocked(LootResultSignature signature) {
-            if (signature != null && signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY) {
+            if (signature == null) {
+                return false;
+            }
+            if (this.allItemsUnlocked) {
+                return true;
+            }
+            if (signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY) {
                 return hasCollectedItem(signature.itemId());
             }
             ItemProgress item = this.getItemProgress(signature);
@@ -427,6 +450,15 @@ public final class ArchaeologyJournalState {
             }
 
             this.unlocked = true;
+            return true;
+        }
+
+        private boolean unlockAllItems() {
+            if (this.allItemsUnlocked) {
+                return false;
+            }
+            this.unlocked = true;
+            this.allItemsUnlocked = true;
             return true;
         }
 
@@ -488,12 +520,13 @@ public final class ArchaeologyJournalState {
         }
 
         public boolean isEmpty() {
-            return !this.unlocked && !this.completionRewardClaimed && this.items.isEmpty();
+            return !this.unlocked && !this.allItemsUnlocked && !this.completionRewardClaimed && this.items.isEmpty();
         }
 
         public TableProgress copy() {
             TableProgress copy = new TableProgress();
             copy.unlocked = this.unlocked;
+            copy.allItemsUnlocked = this.allItemsUnlocked;
             copy.completionRewardClaimed = this.completionRewardClaimed;
             for (Map.Entry<String, ItemProgress> entry : this.items.entrySet()) {
                 copy.items.put(entry.getKey(), entry.getValue().copy());
@@ -504,6 +537,9 @@ public final class ArchaeologyJournalState {
         public CompoundTag toTag() {
             CompoundTag tag = new CompoundTag();
             tag.putBoolean(UNLOCKED_TAG, this.unlocked);
+            if (this.allItemsUnlocked) {
+                tag.putBoolean(ALL_ITEMS_UNLOCKED_TAG, true);
+            }
             if (this.completionRewardClaimed) {
                 tag.putBoolean(COMPLETION_REWARD_CLAIMED_TAG, true);
             }
@@ -518,7 +554,8 @@ public final class ArchaeologyJournalState {
 
         public static TableProgress fromTag(CompoundTag tag) {
             TableProgress progress = new TableProgress();
-            progress.unlocked = tag.getBoolean(UNLOCKED_TAG);
+            progress.allItemsUnlocked = tag.getBoolean(ALL_ITEMS_UNLOCKED_TAG);
+            progress.unlocked = progress.allItemsUnlocked || tag.getBoolean(UNLOCKED_TAG);
             progress.completionRewardClaimed = tag.getBoolean(COMPLETION_REWARD_CLAIMED_TAG);
 
             if (tag.contains(ITEMS_TAG, Tag.TAG_COMPOUND)) {

@@ -40,7 +40,7 @@ public final class JournalNbtMigrator {
     private static final String RETENTION_LIMIT_TAG = "retention_limit";
 
     private static final NbtMigration JOURNAL_STATE = migration(JournalDataVersion.JOURNAL_STATE_NBT,
-            Map.of(0, tag -> {}, 1, tag -> {}));
+            Map.of(0, tag -> {}, 1, tag -> {}, JournalDataVersion.NBT_VERSION_LOG_RETENTION, tag -> {}));
     private static final NbtMigration JOURNAL_LOG_STATE = migration(
             JournalDataVersion.JOURNAL_LOG_STATE_NBT, Map.of(
                     0, tag -> migrateTables(tag, JournalNbtMigrator::migrateTableLogHistoryV0ToV1,
@@ -59,7 +59,7 @@ public final class JournalNbtMigrator {
     private JournalNbtMigrator() {
     }
 
-    /** 迁移玩家目录进度，旧版本没有字段变化，沿共享 NBT 版本轴补齐标记。 */
+    /** 迁移玩家目录进度。旧存档缺省的表级揭示状态为关闭。 */
     public static void migrateJournalState(CompoundTag tag) {
         JOURNAL_STATE.migrate(tag);
     }

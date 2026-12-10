@@ -1,11 +1,9 @@
 package com.meteorite.unsuspiciousblock.core.command;
 
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
@@ -22,7 +20,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -112,34 +109,21 @@ public final class JournalCommand {
 
     private static int unlockAllItems(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         ServerPlayer player = requirePlayer(context);
-        ArchaeologyJournalServerCatalog.ensureLoaded(context.getSource().getServer());
-        Map<ResourceLocation, TableDefinition> catalog = ArchaeologyJournalServerCatalog.displayTables();
-        int itemCount = countTotalItems(catalog);
+        Map<ResourceLocation, TableDefinition> catalog = getRawCatalog(context.getSource());
         return mutateAndSync(context.getSource(), player, state -> {
             for (ResourceLocation tableId : catalog.keySet()) {
-                unlockTableItems(state, tableId, CatalogQueryIndex.subtreeItems(catalog, tableId));
+                state.unlockAllItems(tableId);
             }
-        }, Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.all.success", itemCount, catalog.size()));
+        }, Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.all.success"));
     }
 
     private static int unlockSingleTableItems(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         ServerPlayer player = requirePlayer(context);
         ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
         requireTable(context.getSource(), tableId);
-        List<ItemDefinition> items = CatalogQueryIndex.subtreeItems(
-                ArchaeologyJournalServerCatalog.displayTables(), tableId);
         return mutateAndSync(context.getSource(), player,
-                state -> unlockTableItems(state, tableId, items),
-                Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.success", tableId.toString(), items.size()));
-    }
-
-    private static void unlockTableItems(ArchaeologyJournalState state, ResourceLocation tableId,
-                                         List<ItemDefinition> items) {
-        if (items.isEmpty()) {
-            state.unlockTable(tableId);
-            return;
-        }
-        state.unlockItems(tableId, items.stream().map(ItemDefinition::signature).toList());
+                state -> state.unlockAllItems(tableId),
+                Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.success", tableId.toString()));
     }
 
     private static ServerPlayer requirePlayer(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -207,14 +191,6 @@ public final class JournalCommand {
     // 并对 minecraft 命名空间做特殊处理（无冒号时同时匹配 namespace 与 path）
     private static CompletableFuture<Suggestions> suggestTableIds(CommandSourceStack source, SuggestionsBuilder builder) {
         return SharedSuggestionProvider.suggestResource(getRawCatalog(source).keySet(), builder);
-    }
-
-    private static int countTotalItems(Map<ResourceLocation, TableDefinition> catalog) {
-        int count = 0;
-        for (ResourceLocation tableId : catalog.keySet()) {
-            count += CatalogQueryIndex.subtreeItems(catalog, tableId).size();
-        }
-        return count;
     }
 
 }

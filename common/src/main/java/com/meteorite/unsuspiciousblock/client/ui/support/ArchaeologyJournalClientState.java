@@ -152,35 +152,52 @@ public final class ArchaeologyJournalClientState {
 
     /** 同一次进度发布共享签名投影和按物品 ID 合并的近似收集计数。 */
     public static final class ProgressView {
+        private final boolean allItemsUnlocked;
         private final Map<LootResultSignature, Integer> exactCounts = new HashMap<>();
         private final Map<ResourceLocation, Integer> approximateCounts = new HashMap<>();
+        private final Set<ResourceLocation> collectedItemIds;
+        private final List<LootResultSignature> collectedSimilarItems;
         private final SequencedMap<LootResultSignature, Integer> historicalItems;
 
         private ProgressView(TableProgress stored, TableProgress projected) {
+            this.allItemsUnlocked = stored.isAllItemsUnlocked();
             var historical = new LinkedHashMap<LootResultSignature, Integer>();
+            var collectedIds = new LinkedHashSet<ResourceLocation>();
+            var similarItems = new ArrayList<LootResultSignature>();
             for (var signature : projected.getItemSignatures()) {
                 var progress = Objects.requireNonNull(projected.getItemProgress(signature));
                 if (!progress.isUnlocked()) continue;
                 exactCounts.put(signature, progress.getCount());
                 approximateCounts.merge(signature.itemId(), progress.getCount(), Integer::sum);
+                if (progress.getCount() > 0 && BuiltInRegistries.ITEM.containsKey(signature.itemId())) {
+                    collectedIds.add(signature.itemId());
+                    if (signature.similarInjectionSource() != null) {
+                        similarItems.add(signature);
+                    }
+                }
                 if (stored == projected && signature.type() == LootResultSignature.SignatureType.PLAIN) {
                     historical.put(signature, progress.getCount());
                 }
             }
             if (stored != projected) {
                 for (var signature : stored.getItemSignatures()) {
-                    if (signature.type() == LootResultSignature.SignatureType.PLAIN && stored.isItemUnlocked(signature)) {
-                        historical.put(signature, stored.getItemCount(signature));
+                    var progress = Objects.requireNonNull(stored.getItemProgress(signature));
+                    if (signature.type() == LootResultSignature.SignatureType.PLAIN && progress.isUnlocked()) {
+                        historical.put(signature, progress.getCount());
                     }
                 }
             }
+            collectedItemIds = Collections.unmodifiableSet(collectedIds);
+            collectedSimilarItems = List.copyOf(similarItems);
             historicalItems = Collections.unmodifiableSequencedMap(historical);
         }
 
         /** 近似候选使用物品级收集证据，精确候选仍按完整签名匹配。 */
         public boolean isItemUnlocked(LootResultSignature signature) {
-            return signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY
-                    ? approximateCounts.containsKey(signature.itemId()) : exactCounts.containsKey(signature);
+            if (signature.type() == LootResultSignature.SignatureType.APPROX_ITEM_ONLY) {
+                return this.allItemsUnlocked || approximateCounts.containsKey(signature.itemId());
+            }
+            return isItemUnlockedExact(signature);
         }
 
         /** 复用近似物品的汇总计数，避免逐个候选重新解码整张表的进度。 */
@@ -196,7 +213,17 @@ public final class ArchaeologyJournalClientState {
 
         /** 介绍页以精确签名区分已解锁但尚无计数的候选。 */
         public boolean isItemUnlockedExact(LootResultSignature signature) {
-            return exactCounts.containsKey(signature);
+            return this.allItemsUnlocked || exactCounts.containsKey(signature);
+        }
+
+        /** 搜索可读取的实际获得记录。管理揭示以及零计数的旧记录不进入此集合。 */
+        public Set<ResourceLocation> collectedItemIds() {
+            return collectedItemIds;
+        }
+
+        /** 按完整来源签名保留实际获得的类似物品，供无场景结果时展示。 */
+        public List<LootResultSignature> collectedSimilarItems() {
+            return collectedSimilarItems;
         }
 
         /** 介绍页仍能展示从当前目录移除的历史普通物品。 */
@@ -496,7 +523,7 @@ public final class ArchaeologyJournalClientState {
         }
     }
 
-    /** 快捷搜索只检查该物品的直属候选和已解锁进度。 */
+    /** 快捷搜索检查当前目录中的可见候选与玩家跨表的实际获得记录。 */
     public static boolean hasItemSearchResult(ResourceLocation itemId) {
         for (var candidate : connectionState.index.itemTables(itemId).entrySet()) {
             if (!canReadTableDetail(candidate.getKey())) continue;
@@ -504,10 +531,23 @@ public final class ArchaeologyJournalClientState {
             if (candidate.getValue().stream().anyMatch(progress::isItemUnlocked)) return true;
         }
         var runtime = JournalClientConnection.scenario().runtimeCandidates();
-        if (runtime == null || !canReadTableDetail(runtime.table())) return false;
-        var progress = Objects.requireNonNull(projectProgress(runtime.table()));
-        return runtime.directByItem().getOrDefault(itemId, List.of()).stream()
-                .anyMatch(item -> progress.isItemUnlocked(item.signature()));
+        if (runtime != null && canReadTableDetail(runtime.table())) {
+            var progress = Objects.requireNonNull(projectProgress(runtime.table()));
+            if (runtime.directByItem().getOrDefault(itemId, List.of()).stream()
+                    .anyMatch(item -> progress.isItemUnlocked(item.signature()))) {
+                return true;
+            }
+        }
+        for (var entry : connectionState.journalState.getTables().entrySet()) {
+            if (!entry.getValue().isUnlocked() || !connectionState.index.tables().containsKey(entry.getKey())) {
+                continue;
+            }
+            var progress = Objects.requireNonNull(projectProgress(entry.getKey()));
+            if (progress.collectedItemIds().contains(itemId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 目录消费者共享同一批轻量摘要，按表定位时无需构造详情。 */
@@ -563,9 +603,7 @@ public final class ArchaeologyJournalClientState {
             if (oldProgress == null || !oldProgress.isUnlocked()) {
                 newTables.add(ClientLootTableLanguageStore.displayName(tableId));
             }
-            if (oldProgress != null) {
-                collectItemUnlocks(table, newProgress, oldProgress, itemNames, itemIcons);
-            }
+            collectItemUnlocks(table, newProgress, oldProgress, itemNames, itemIcons);
         });
         state.pendingUnlocks.clear();
         notifyUnlocks(newTables, itemNames, itemIcons);
@@ -585,20 +623,40 @@ public final class ArchaeologyJournalClientState {
 
     // 收集单个表中物品的新解锁
     private static void collectItemUnlocks(TableSummary table,
-                                           ArchaeologyJournalState.TableProgress newProgress,
-                                           ArchaeologyJournalState.TableProgress oldProgress,
+                                           TableProgress newProgress,
+                                           @Nullable TableProgress oldProgress,
                                            List<Component> outNames,
                                            List<ItemStack> outIcons) {
+        if (newProgress.isAllItemsUnlocked() && (oldProgress == null || !oldProgress.isAllItemsUnlocked())) {
+            return;
+        }
+        Set<LootResultSignature> declaredSignatures = new LinkedHashSet<>();
         for (ItemSummary item : table.items()) {
-            if (newProgress.isItemUnlocked(item.signature())
-                    && !oldProgress.isItemUnlocked(item.signature())) {
-                ItemStack icon = JournalClientConnection.previewSignature(item.signature());
-                if (icon.isEmpty()) {
-                    icon = new ItemStack(BuiltInRegistries.ITEM.get(item.itemId()));
-                }
-                outNames.add(CatalogIndexData.displayName(item.itemId(), item.customName()));
-                outIcons.add(icon);
+            var signature = item.signature();
+            if (declaredSignatures.add(signature) && oldProgress != null
+                    && newProgress.isItemUnlocked(signature) && !oldProgress.isItemUnlocked(signature)) {
+                appendItemUnlock(signature, item.customName(), outNames, outIcons);
             }
         }
+        for (var signature : newProgress.getItemSignatures()) {
+            if (declaredSignatures.contains(signature) || !BuiltInRegistries.ITEM.containsKey(signature.itemId())) {
+                continue;
+            }
+            var recorded = Objects.requireNonNull(newProgress.getItemProgress(signature));
+            if (recorded.isUnlocked() && (oldProgress == null || !oldProgress.isItemUnlocked(signature))) {
+                appendItemUnlock(signature, null, outNames, outIcons);
+            }
+        }
+    }
+
+    private static void appendItemUnlock(LootResultSignature signature, @Nullable Component customName,
+                                         List<Component> names, List<ItemStack> icons) {
+        var itemId = signature.itemId();
+        ItemStack icon = JournalClientConnection.previewSignature(signature);
+        if (icon.isEmpty()) {
+            icon = new ItemStack(BuiltInRegistries.ITEM.get(itemId));
+        }
+        names.add(CatalogIndexData.displayName(itemId, customName));
+        icons.add(icon);
     }
 }
