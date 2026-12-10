@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
@@ -10,6 +11,7 @@ import net.minecraft.nbt.CompoundTag;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.Set;
 
@@ -27,8 +29,11 @@ public final class JournalStateHandler {
         ArchaeologyJournalServerCatalog.registerPrewarm(player, dirty, true);
         var session = sessions.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
         Kind kind = Kind.PROGRESS_CHANGE;
-        session.progress().offer(kind, state.getRevision(), session.progressTickets().latest(),
-                JournalWireNbt.encode(state.writeDirtyTablesToTag(dirty), kind.maxBytes()));
+        long revision = state.getRevision();
+        long ticket = session.progressTickets().latest();
+        byte[] wire = JournalWireNbt.encode(state.writeDirtyTablesToTag(dirty), kind, revision, ticket);
+        session.progress().offer(kind, revision, ticket, wire);
+        logPrepared(kind, player, revision, ticket, dirty.size(), wire, dirty);
     }
 
     /** 登录、破坏性更新及恢复均以当前修订覆盖既有队列。 */
@@ -41,9 +46,26 @@ public final class JournalStateHandler {
         ArchaeologyJournalServerCatalog.registerPrewarm(player, state.getTables().keySet(), false);
         CompoundTag document = state.writeDirtyTablesToTag(state.getTables().keySet());
         Kind kind = Kind.PROGRESS_BASELINE;
+        long revision = state.getRevision();
+        long ticket = session.progressTickets().latest();
         session.progress().clear();
-        session.progress().offer(kind, state.getRevision(), session.progressTickets().latest(),
-                JournalWireNbt.encode(document, kind.maxBytes()));
+        byte[] wire = JournalWireNbt.encode(document, kind, revision, ticket);
+        session.progress().offer(kind, revision, ticket, wire);
+        logPrepared(kind, player, revision, ticket, state.getTables().size(), wire, null);
+    }
+
+    private static void logPrepared(Kind kind, ServerPlayer player, long revision, long ticket,
+                                    int tables, byte @Nullable [] wire, @Nullable Set<ResourceLocation> tableIds) {
+        if (!Constants.LOOT_TRACE_ENABLED) return;
+        String status = wire == null ? "encode_overflow" : "ok";
+        int bytes = wire == null ? -1 : wire.length;
+        if (tableIds == null) {
+            Constants.LOG.info("{}Server progress prepared: kind={} player={} revision={} ticket={} tables={} bytes={} status={}",
+                    Constants.LOG_TAG, kind, player.getUUID(), revision, ticket, tables, bytes, status);
+        } else {
+            Constants.LOG.info("{}Server progress prepared: kind={} player={} revision={} ticket={} tables={} bytes={} status={} table_ids={}",
+                    Constants.LOG_TAG, kind, player.getUUID(), revision, ticket, tables, bytes, status, tableIds);
+        }
     }
 
     /** 新票据的全量响应覆盖在途旧数据。 */

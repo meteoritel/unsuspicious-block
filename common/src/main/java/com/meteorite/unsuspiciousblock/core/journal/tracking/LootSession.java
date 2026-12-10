@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootCounts;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -23,7 +24,7 @@ public final class LootSession {
 
     public LootSession(LootTrackingContext rootContext) {
         this.rootContext = Objects.requireNonNull(rootContext, "rootContext");
-        this.ledger = new LootStackLedger(rootContext.player().server, rootContext.rootTableId());
+        this.ledger = new LootStackLedger(rootContext.player().server, rootContext.rootTableId(), rootContext.traceId());
     }
 
     /** 以实物的当前组件识别签名，用同一栈的存活份额累计目录子表。 */
@@ -40,6 +41,7 @@ public final class LootSession {
         Map<String, Integer> finalCounts = new LinkedHashMap<>();
         var survivors = ledger.matchesResources() ? ledger.delivered(stacks) : Map.<ItemStack, LootStackLedger.StackLedger>of();
         Map<ItemStack, Map<String, Integer>> attributed = new IdentityHashMap<>();
+        long uncertainItems = 0;
         for (ItemStack stack : stacks) {
             if (attributed.containsKey(stack)) {
                 continue;
@@ -52,6 +54,7 @@ public final class LootSession {
             } else {
                 for (var share : survivor.shares()) {
                     if (share.source().uncertain()) {
+                        if (Constants.LOOT_TRACE_ENABLED) uncertainItems += share.count();
                         continue;
                     }
                     String key = signature(stack, share.source()).toStoredKey();
@@ -69,6 +72,14 @@ public final class LootSession {
 
         Map<String, Integer> normalized = LootCounts.normalize(finalCounts);
         if (!normalized.isEmpty()) discoveries.put(rootContext.rootTableId(), normalized);
+        if (Constants.LOOT_TRACE_ENABLED) {
+            Constants.LOG.info("{}Loot resolved: trace={} table={} source={} pos={} player={} stacks={} attributed={} uncertain={} signatures={} discovery_tables={}",
+                    Constants.LOG_TAG, rootContext.traceId(), rootContext.rootTableId(), rootContext.lootSource(),
+                    rootContext.pos(), rootContext.player().getUUID(), stacks.size(), survivors.size(),
+                    uncertainItems, normalized.size(), discoveries.keySet());
+            Constants.LOG.debug("{}Loot signatures: trace={} table={} discoveries={}",
+                    Constants.LOG_TAG, rootContext.traceId(), rootContext.rootTableId(), discoveries);
+        }
         ledger.publishDiscoveries();
         return new Commit(rootContext, List.copyOf(discoveries.keySet()), discoveries, normalized, attributed);
     }

@@ -51,7 +51,14 @@ public final class LootTrackingEvents {
         ArchaeologyJournalState state = resolveTrackingState(player, commit.rootContext().rootTableId());
         if (commit.finalItemCounts().isEmpty() && settlementTarget instanceof LootSettlementTarget.Deferred(var pending))
             pending.stage(commit, null);
-        if (state == null || commit.discoveredLoot().isEmpty()) return;
+        if (state == null || commit.discoveredLoot().isEmpty()) {
+            if (Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Loot settlement skipped: trace={} table={} player={} tracking_state={} discovery_tables={}",
+                        Constants.LOG_TAG, commit.rootContext().traceId(), commit.rootContext().rootTableId(),
+                        player.getUUID(), state != null, commit.discoveredLoot().keySet());
+            }
+            return;
+        }
         dispatch(new LootDiscoveredEvent(commit, state, settlementTarget));
     }
 

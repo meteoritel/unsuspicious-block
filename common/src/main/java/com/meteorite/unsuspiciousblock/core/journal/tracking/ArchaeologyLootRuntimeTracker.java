@@ -153,6 +153,11 @@ public final class ArchaeologyLootRuntimeTracker {
 
         ExcavationLogEntry updatedEntry = pendingEntry.withActualLootMerged(normalizedActualLoot, gameTime, dayTime);
         upsertForTrackedTables(player, tableId, updatedEntry, discoveries, pendingEntry.actualLoot());
+        if (Constants.LOOT_TRACE_ENABLED) {
+            Constants.LOG.info("{}Pending loot merged: pending={} table={} player={} signatures={} tables={}",
+                    Constants.LOG_TAG, updatedEntry.entryId(), tableId, player.getUUID(),
+                    normalizedActualLoot.size(), settlementTables(tableId, updatedEntry.tableStack()).size());
+        }
         return updatedEntry;
     }
 

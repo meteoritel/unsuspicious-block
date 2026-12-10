@@ -31,27 +31,40 @@ public final class CatalogSimulationDelivery {
     public record DeliveredPreview(long requestId, ScenarioMeasurementDelta delta) {}
 
     static void deliverSimulation(ServerPlayer player, ScenarioResult result, long requestId, @Nullable Descriptor descriptor) {
-        if (deliverResult(player, result, requestId, true, descriptor, null, new HashMap<>()) == null) {
+        if (deliverResult(player, result, requestId, true, descriptor, null, new HashMap<>(), 0L) == null) {
             reject(player, result, requestId);
         }
     }
 
     /** 缓存命中的回执以成功交付完整测量为条件。 */
     static boolean deliverCached(ServerPlayer player, ScenarioResult result, long requestId) {
-        return deliverResult(player, result, requestId, false, null, null, new HashMap<>()) != null;
+        return deliverResult(player, result, requestId, false, null, null, new HashMap<>(), 0L) != null;
     }
 
     /** 同输入的实机新证据使用独立于请求票据的增量。 */
     public static void deliverObservation(ServerPlayer player, ScenarioResult result) {
-        deliverResult(player, result, SyncScenarioResultPayload.OBSERVATION_UPDATE, false, null, null, new HashMap<>());
+        deliverObservation(player, result, 0L);
+    }
+
+    /** 同输入的实机新证据使用独立于请求票据的增量，并可附带触发抽取的 traceId。 */
+    public static void deliverObservation(ServerPlayer player, ScenarioResult result, long traceId) {
+        deliverResult(player, result, SyncScenarioResultPayload.OBSERVATION_UPDATE,
+                false, null, null, new HashMap<>(), traceId);
     }
 
     private static @Nullable ScenarioMeasurementDelta deliverResult(
             ServerPlayer player, ScenarioResult result, long requestId, boolean simulation,
             @Nullable Descriptor descriptor, @Nullable DeliveredPreview previousPreview,
-            Map<ScenarioMeasurementDelta, Optional<byte[]>> encoded) {
+            Map<ScenarioMeasurementDelta, Optional<byte[]>> encoded, long traceId) {
+        boolean observation = !simulation && requestId == SyncScenarioResultPayload.OBSERVATION_UPDATE;
         var visible = descriptor == null ? ArchaeologyJournalServerCatalog.describe(player, result.ref()) : descriptor;
-        if (visible == null) return null;
+        if (visible == null) {
+            if (observation && Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Server observation skipped: trace={} ref={} input={} player={} reason=not_visible",
+                        Constants.LOG_TAG, traceId, result.ref(), result.inputKey(), player.getUUID());
+            }
+            return null;
+        }
         var delta = result.delta().visibleCalls(visible);
         if (simulation && previousPreview != null
                 && previousPreview.requestId() == requestId
@@ -70,7 +83,11 @@ public final class CatalogSimulationDelivery {
         if (wire.isEmpty()) return null;
         Services.NETWORK.sendToPlayer(player, new SyncScenarioResultPayload(requestId, simulation,
                 result.ref(), result.inputKey(), wire.get()));
-        if (Constants.LOOT_PROFILE_ENABLED) {
+        if (observation && Constants.LOOT_TRACE_ENABLED) {
+            Constants.LOG.info("{}Server observation delivered: trace={} table={} generation={} input={} player={} bytes={}",
+                    Constants.LOG_TAG, traceId, result.ref().address().tableId(), result.ref().generation(),
+                    result.inputKey(), player.getUUID(), wire.get().length);
+        } else if (Constants.LOOT_PROFILE_ENABLED) {
             Constants.LOG.info("{}Loot scenario delivery: table={} generation={} request={} simulation={} status={} bytes={}",
                     Constants.LOG_TAG, result.ref().address().tableId(), result.ref().generation(), requestId, simulation,
                     delta.evaluationStatus(), wire.get().length);
@@ -105,7 +122,7 @@ public final class CatalogSimulationDelivery {
             switch (result.outcome()) {
                 case COMMITTED -> {
                     var scenario = Objects.requireNonNull(result.scenario());
-                    var sent = deliverResult(player, scenario, ticket.requestId(), true, null, null, encoded);
+                    var sent = deliverResult(player, scenario, ticket.requestId(), true, null, null, encoded, 0L);
                     if (sent == null) {
                         reject(player, scenario, ticket.requestId());
                     } else if (sent.evaluationStatus() == EvaluationStatus.PENDING) {
@@ -140,7 +157,7 @@ public final class CatalogSimulationDelivery {
                 case COMMITTED -> {
                     var scenario = Objects.requireNonNull(result.scenario());
                     var preview = deliveredPreviews.get(entry.getKey());
-                    if (deliverResult(player, scenario, ticket.requestId(), true, null, preview, encoded) == null) {
+                    if (deliverResult(player, scenario, ticket.requestId(), true, null, preview, encoded, 0L) == null) {
                         reject(player, scenario, ticket.requestId());
                     }
                 }

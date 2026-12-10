@@ -20,6 +20,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -99,14 +100,22 @@ public final class ContainerTrackingService {
                 : container.unsuspiciousblock$tracking().settlementTable();
         try {
             if (recipient != null && table != null) {
+                var pending = container.unsuspiciousblock$pendingJournal().current();
                 container.unsuspiciousblock$pendingJournal().finish(recipient, table);
+                if (Constants.LOOT_TRACE_ENABLED && pending != null) {
+                    Constants.LOG.info("{}Container loot finalized: pending={} table={} reason={} player={}",
+                            Constants.LOG_TAG, pending.entryId(), table, reason.name().toLowerCase(Locale.ROOT),
+                            recipient.getUUID());
+                }
             }
             container.unsuspiciousblock$clearAllTrackingState();
         } catch (RuntimeException | Error failure) {
-            String context = "Failed to finalize container tracking: reason=" + reason + ", table=" + table
-                    + ", owner=" + container.unsuspiciousblock$getTrackedPlayerUuid();
+            UUID owner = container.unsuspiciousblock$getTrackedPlayerUuid();
+            String context = "Failed to finalize container tracking: reason=" + reason + " table=" + table
+                    + " owner=" + owner;
             failure.addSuppressed(new IllegalStateException(context));
-            Constants.LOG.error(Constants.LOG_TAG + context, failure);
+            Constants.LOG.error("{}Failed to finalize container tracking: reason={} table={} owner={}",
+                    Constants.LOG_TAG, reason, table, owner, failure);
             throw failure;
         }
     }

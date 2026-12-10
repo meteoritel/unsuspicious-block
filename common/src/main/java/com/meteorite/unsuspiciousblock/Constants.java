@@ -11,4 +11,7 @@ public class Constants {
     public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
     /** 开发启动可将目录传输和战利品求值诊断写入常规日志。 */
     public static final boolean LOOT_PROFILE_ENABLED = Boolean.getBoolean("usb.loot.profile");
+    /** 开发或排障期间将战利品运行期解析、追踪与同步链路日志写入常规日志。 */
+    public static final boolean LOOT_TRACE_ENABLED = Boolean.parseBoolean(
+            System.getProperty("usb.loot.trace", System.getenv("USB_LOOT_TRACE")));
 }

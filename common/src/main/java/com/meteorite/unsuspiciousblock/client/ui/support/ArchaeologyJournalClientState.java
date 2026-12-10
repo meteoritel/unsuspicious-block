@@ -370,6 +370,10 @@ public final class ArchaeologyJournalClientState {
         state.catalogCapacityExceeded = false;
         state.committedCatalog = identity;
         applyCatalog(data, identity.generation());
+        if (Constants.LOOT_TRACE_ENABLED) {
+            Constants.LOG.info("{}Client catalog committed: generation={} revision={} tables={} hash={}",
+                    Constants.LOG_TAG, identity.generation(), identity.revision(), data.catalog().size(), identity.hash());
+        }
     }
 
     private static void recoverCatalog(ConnectionState state) {
@@ -417,12 +421,28 @@ public final class ArchaeologyJournalClientState {
         if (state.progressFailed || piece.ticket() != state.progressTicket
                 || piece.revision() < state.committedProgress
                 || piece.revision() == state.committedProgress && !state.waitingProgress
-                || !baseline && state.waitingProgress && state.progressTicket > 0) return;
+                || !baseline && state.waitingProgress && state.progressTicket > 0) {
+            if (piece.offset() == 0) {
+                Constants.LOG.debug("{}Client progress ignored: kind={} revision={} ticket={} committed={} expected_ticket={} waiting={} failed={}",
+                        Constants.LOG_TAG, piece.kind(), piece.revision(), piece.ticket(), state.committedProgress,
+                        state.progressTicket, state.waitingProgress, state.progressFailed);
+            }
+            return;
+        }
         if (piece.total() == 0) {
+            Constants.LOG.warn("{}Client progress failed: kind={} revision={} ticket={} reason=server_failure_frame",
+                    Constants.LOG_TAG, piece.kind(), piece.revision(), piece.ticket());
             failProgress(state);
             return;
         }
         if (!baseline && (state.waitingProgress || piece.revision() != state.committedProgress + 1)) {
+            if (Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Client progress resync: revision={} committed={} ticket={} waiting={}",
+                        Constants.LOG_TAG, piece.revision(), state.committedProgress, piece.ticket(), state.waitingProgress);
+            } else {
+                Constants.LOG.debug("{}Client progress resync: revision={} committed={} ticket={} waiting={}",
+                        Constants.LOG_TAG, piece.revision(), state.committedProgress, piece.ticket(), state.waitingProgress);
+            }
             recoverProgress(state);
             return;
         }
@@ -448,6 +468,16 @@ public final class ArchaeologyJournalClientState {
             state.waitingProgress = false;
             state.progressRetried = false;
             stateRevision.incrementAndGet();
+            if (Constants.LOOT_TRACE_ENABLED) {
+                int tableCount = baseline ? state.journalState.getTables().size() : previous.size();
+                if (baseline) {
+                    Constants.LOG.info("{}Client progress committed: kind={} revision={} ticket={} tables={}",
+                            Constants.LOG_TAG, piece.kind(), piece.revision(), piece.ticket(), tableCount);
+                } else {
+                    Constants.LOG.info("{}Client progress committed: kind={} revision={} ticket={} tables={} table_ids={}",
+                            Constants.LOG_TAG, piece.kind(), piece.revision(), piece.ticket(), tableCount, previous.keySet());
+                }
+            }
             var visibilityChanged = new LinkedHashSet<ResourceLocation>();
             for (var id : previous.keySet()) {
                 var before = previous.get(id);

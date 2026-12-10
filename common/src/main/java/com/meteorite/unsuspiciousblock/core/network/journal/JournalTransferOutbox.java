@@ -63,6 +63,7 @@ public final class JournalTransferOutbox {
         int budget = JournalTransferPayload.MAX_PAYLOAD_BYTES;
         while (!pending.isEmpty()) {
             Transfer transfer = pending.getFirst();
+            boolean firstPiece = transfer.offset == 0;
             int length = Math.min(JournalTransferPayload.PIECE_BYTES, transfer.bytes.length - transfer.offset);
             if (length + JournalTransferPayload.HEADER_BYTES > budget) return;
             byte[] piece = transfer.offset == 0 && length == transfer.bytes.length ? transfer.bytes
@@ -71,7 +72,14 @@ public final class JournalTransferOutbox {
                     transfer.ticket, transfer.bytes.length, transfer.offset, piece));
             budget -= length + JournalTransferPayload.HEADER_BYTES;
             transfer.offset += length;
-            if (transfer.offset == transfer.bytes.length) queuedBytes -= pending.removeFirst().bytes.length;
+            boolean complete = transfer.offset == transfer.bytes.length;
+            if (Constants.LOOT_TRACE_ENABLED && (firstPiece || complete)) {
+                String stage = firstPiece && complete ? "single" : firstPiece ? "first" : "complete";
+                Constants.LOG.info("{}Server transfer dispatched: kind={} player={} revision={} ticket={} total_bytes={} stage={}",
+                        Constants.LOG_TAG, transfer.kind, player.getUUID(), transfer.revision, transfer.ticket,
+                        transfer.bytes.length, stage);
+            }
+            if (complete) queuedBytes -= pending.removeFirst().bytes.length;
         }
     }
 

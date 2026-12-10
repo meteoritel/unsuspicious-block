@@ -71,6 +71,11 @@ public final class InventoryLootTracking {
         contents.bindSlots(inventory, commit.attributedStacks());
         generation = source.entryId();
         changed.run();
+        if (Constants.LOOT_TRACE_ENABLED) {
+            Constants.LOG.info("{}Inventory loot staged: trace={} inventory={} table={} pos={} signatures={}",
+                    Constants.LOG_TAG, commit.rootContext().traceId(), generation, contents.table(),
+                    commit.rootContext().pos(), remaining().size());
+        }
     }
 
     Map<String, Integer> currentCounts(Container inventory) {
@@ -97,7 +102,13 @@ public final class InventoryLootTracking {
     public void acquireBrushLoot(ServerPlayer player, int slot, ItemStack original, int deliveredCount) {
         ResourceLocation rootTable = contents.table();
         ExcavationLogEntry source = contents.pending().current();
-        if (rootTable == null || source == null) return;
+        if (rootTable == null || source == null) {
+            if (Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Inventory brush acquisition skipped: inventory={} player={} table={} reason=no_source",
+                        Constants.LOG_TAG, generation, player.getUUID(), rootTable);
+            }
+            return;
+        }
         var shares = intersect(contents.removeBrushSlot(slot, original), remaining());
         var acquired = LootCounts.confirmedDelivery(shares, original.getCount(), deliveredCount);
         if (!acquired.isEmpty()) {
@@ -110,7 +121,13 @@ public final class InventoryLootTracking {
     public void acquire(ServerPlayer player, Map<String, Integer> acquired) {
         ResourceLocation rootTable = contents.table();
         ExcavationLogEntry source = contents.pending().current();
-        if (rootTable == null || source == null) return;
+        if (rootTable == null || source == null) {
+            if (Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Inventory menu acquisition skipped: inventory={} player={} table={} reason=no_source",
+                        Constants.LOG_TAG, generation, player.getUUID(), rootTable);
+            }
+            return;
+        }
         Map<String, Integer> actual = intersect(acquired, remaining());
         if (actual.isEmpty()) return;
         recordAcquisition(player, rootTable, source, actual);
@@ -150,9 +167,14 @@ public final class InventoryLootTracking {
                 ArchaeologyChallengeChecker.checkAndGrant(player, state);
                 JournalCompletionRewardChecker.checkAndReward(player, state, changedTables);
             }
+            if (Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Inventory loot settled: inventory={} table={} player={} signatures={} tables={} progress_changed={} table_ids={}",
+                        Constants.LOG_TAG, generation, rootTable, player.getUUID(), actual.size(),
+                        changedTables.size(), stateChanged, changedTables);
+            }
         } catch (RuntimeException | Error failure) {
-            Constants.LOG.error(Constants.LOG_TAG + "Failed to record loot taken from inventory: table={}, inventory={}, player={}",
-                    rootTable, generation, player.getUUID(), failure);
+            Constants.LOG.error("{}Failed to record loot taken from inventory: table={} inventory={} player={}",
+                    Constants.LOG_TAG, rootTable, generation, player.getUUID(), failure);
             throw failure;
         }
     }

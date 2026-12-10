@@ -193,7 +193,9 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 启动属性 `-Dusb.loot.profile=true` 将 `Constants.LOOT_PROFILE_ENABLED` 设为真，以 INFO 输出逐项完成、队列排空、规则求值与抽样耗时、缓存恢复、编码分段、场景投递与客户端时间轴。默认关闭时直接跳过性能采集及输出。`Loot cache summary` 汇总场景测量磁盘命中、其中的基准命中、黑箱试抽磁盘命中以及测量未命中与无指纹跳过次数，在预热和队列处理完毕、目录退役或停服时输出。
 
-生产 INFO 保留低频生命周期事件，包括目录准备完成、显式重建、数据迁移及非空实机观测恢复。黑箱试抽与实机观测的常规诊断走 DEBUG。未知条件按目录代次和条件类型发出汇总 WARN，受影响的完整表清单走 DEBUG。规则捕获达到告警门槛时按目录代次、表和场景环境至多告警一次。模组日志经 `Constants.LOG` 输出，统一使用 `Constants.LOG_TAG`。 [捕获诊断](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProbabilitySimulationJob.java)
+启动属性 `-Dusb.loot.trace=true`（或环境变量 `USB_LOOT_TRACE=true`）将 `Constants.LOOT_TRACE_ENABLED` 设为真，以 INFO 输出战利品捕获、结算、Lootr 与容器暂存、实机观测记录与投递、进度编码与出站发送及客户端提交链路，并通过单次抽取分配的 `trace` 与延迟宿主标识 `pending` / `inventory` 串联全链；该开关与性能剖析开关正交，默认关闭时零运行时分配。
+
+生产 INFO 保留低频生命周期事件，包括目录发布完成（`Server catalog published`）、显式重建、数据迁移及非空实机观测恢复；`Prepared loot catalog` 与进度重同步走 DEBUG。黑箱试抽常规诊断、实机观测结构/上下文跳过与观测桶或样本上限提示按目录代次或会话去重走 DEBUG。未知条件按目录代次和条件类型发出汇总 WARN（完整表清单走 DEBUG），规则捕获达到告警门槛按 `(代次, 表, 环境)` 去重告警，账本截断按 `(代次, 表, 限制)` 去重告警，Lootr 容器兼容缺失按 `(代次, 表, 容器类型)` 去重告警，NBT 事务编码超限在服务端记录带上下文的 WARN 并向客户端发送空失败帧。模组日志统一经 `Constants.LOG` 与 `Constants.LOG_TAG` 输出，采用空格分隔的 `key=value` 字段约定。 [捕获诊断](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProbabilitySimulationJob.java)
 
 求值详情记录单池权重预算与全局求值预算的耗尽次数，并记录实际构建的总权重状态峰值和该步权重跨度。结合目录构建诊断可以区分路径投影的开销与权重递推的开销。
 

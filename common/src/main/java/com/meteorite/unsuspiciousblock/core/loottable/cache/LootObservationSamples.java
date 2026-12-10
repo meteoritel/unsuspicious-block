@@ -21,7 +21,7 @@ import java.util.function.Function;
 
 /** 一个规则结构与常规参数桶下的终表事件计数。 */
 public final class LootObservationSamples {
-    private static final int MAX_DRAWS = 4096;
+    static final int MAX_DRAWS = 4096;
     private static final int MAX_TARGETS = 512;
 
     private final Map<LootResultSignature, Integer> injections = new LinkedHashMap<>();
@@ -31,6 +31,7 @@ public final class LootObservationSamples {
     private final Map<ResourceLocation, Integer> ambiguousItems = new LinkedHashMap<>();
     private int ambiguousDraws;
     private int draws;
+    private boolean maxDrawsNoticed;
 
     boolean record(Set<LootResultSignature> hits, Set<String> sources, Set<ResourceLocation> ambiguous) {
         if (draws == MAX_DRAWS) return false;
@@ -46,6 +47,13 @@ public final class LootObservationSamples {
             ambiguousDraws++;
             sources.forEach(source -> increment(groupOverlap, source));
         }
+        return true;
+    }
+
+    /** 在同一世界会话内仅报告一次抽样上限饱和，避免后续抽取重复告警。 */
+    boolean markMaxDrawsNotice() {
+        if (maxDrawsNoticed) return false;
+        maxDrawsNoticed = true;
         return true;
     }
 

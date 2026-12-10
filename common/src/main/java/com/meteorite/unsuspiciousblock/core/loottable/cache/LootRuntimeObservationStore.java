@@ -37,6 +37,7 @@ public final class LootRuntimeObservationStore {
     private final Map<Key, Entry> entries = new LinkedHashMap<>(16, 0.75F, true);
     private boolean dirty;
     private int ticks;
+    private boolean bucketCapNoticed;
 
     private LootRuntimeObservationStore(MinecraftServer server) {
         path = server.getWorldPath(LevelResource.ROOT).resolve("data").resolve(Constants.MOD_ID)
@@ -79,11 +80,36 @@ public final class LootRuntimeObservationStore {
         if (samples == null) {
             samples = new LootObservationSamples();
             entries.put(key, new Entry(structure, samples));
-            if (entries.size() > MAX_BUCKETS) entries.remove(entries.keySet().iterator().next());
+            if (entries.size() > MAX_BUCKETS) {
+                var evicted = entries.keySet().iterator().next();
+                entries.remove(evicted);
+                if (!bucketCapNoticed) {
+                    bucketCapNoticed = true;
+                    if (Constants.LOOT_TRACE_ENABLED) {
+                        Constants.LOG.info("{}Runtime loot observation bucket cap reached: max_buckets={} action=evict_lru evicted_table={} evicted_bucket={}",
+                                Constants.LOG_TAG, MAX_BUCKETS, evicted.table(), evicted.bucket());
+                    } else {
+                        Constants.LOG.debug("{}Runtime loot observation bucket cap reached: max_buckets={} action=evict_lru evicted_table={} evicted_bucket={}",
+                                Constants.LOG_TAG, MAX_BUCKETS, evicted.table(), evicted.bucket());
+                    }
+                }
+            }
         }
         boolean recorded = samples.record(hits, sources, ambiguous);
-        dirty |= recorded;
-        return recorded;
+        if (!recorded) {
+            if (samples.markMaxDrawsNotice()) {
+                if (Constants.LOOT_TRACE_ENABLED) {
+                    Constants.LOG.info("{}Runtime loot observation sample cap reached: table={} bucket={} max_draws={}",
+                            Constants.LOG_TAG, key.table(), key.bucket(), LootObservationSamples.MAX_DRAWS);
+                } else {
+                    Constants.LOG.debug("{}Runtime loot observation sample cap reached: table={} bucket={} max_draws={}",
+                            Constants.LOG_TAG, key.table(), key.bucket(), LootObservationSamples.MAX_DRAWS);
+                }
+            }
+            return false;
+        }
+        dirty = true;
+        return true;
     }
 
     /** 仅返回与当前规则指纹相同的存档聚合。 */

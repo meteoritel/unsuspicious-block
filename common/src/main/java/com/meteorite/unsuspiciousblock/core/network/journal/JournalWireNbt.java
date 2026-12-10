@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.SizeLimitException;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
@@ -18,6 +20,15 @@ public final class JournalWireNbt {
 
     /** 编码超过线路容量时通知调用方发送失败帧。 */
     public static byte @Nullable [] encode(CompoundTag tag, int limit) {
+        return encode(tag, limit, null, 0L, 0L);
+    }
+
+    /** 编码超过线路容量时记录事务上下文并返回 null，通知发送方写入失败帧。 */
+    public static byte @Nullable [] encode(CompoundTag tag, Kind kind, long revision, long ticket) {
+        return encode(tag, kind.maxBytes(), kind, revision, ticket);
+    }
+
+    private static byte @Nullable [] encode(CompoundTag tag, int limit, @Nullable Kind kind, long revision, long ticket) {
         try {
             return JournalWireCompression.encode(limit, out -> {
                 var data = new DataOutputStream(new BufferedOutputStream(out));
@@ -25,6 +36,13 @@ public final class JournalWireNbt {
                 data.flush();
             }).bytes();
         } catch (SizeLimitException exception) {
+            if (kind != null) {
+                Constants.LOG.warn("{}Archaeology journal NBT exceeds encoding capacity: kind={} revision={} ticket={} limit={}",
+                        Constants.LOG_TAG, kind, revision, ticket, limit, exception);
+            } else {
+                Constants.LOG.warn("{}Archaeology journal NBT exceeds encoding capacity: limit={}",
+                        Constants.LOG_TAG, limit, exception);
+            }
             return null;
         }
     }

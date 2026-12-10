@@ -124,6 +124,6 @@ public final class JournalLogPublication {
     }
 
     private void offer(Kind kind, long ticket, CompoundTag document) {
-        outbox.offer(kind, revision, ticket, JournalWireNbt.encode(document, kind.maxBytes()));
+        outbox.offer(kind, revision, ticket, JournalWireNbt.encode(document, kind, revision, ticket));
     }
 }

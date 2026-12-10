@@ -1128,16 +1128,24 @@ public final class ScenarioSession {
     public void receive(SyncScenarioResultPayload payload) {
         var ref = payload.ref();
         var table = ref.address().tableId();
-        if (!active || ref.generation() != generation) return;
+        boolean observation = !payload.simulation() && payload.requestId() == SyncScenarioResultPayload.OBSERVATION_UPDATE;
+        if (!active || ref.generation() != generation) {
+            if (observation && Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Client observation ignored: ref={} reason=inactive_or_generation active={} generation={}",
+                        Constants.LOG_TAG, ref, active, generation);
+            }
+            return;
+        }
         if (payload.simulation() && awaitingInvocation(payload.requestId(), ref)) {
             earlyInvocationOutcomes.add(payload);
             return;
         }
         var key = new ResultKey(ref, payload.inputKey());
         Pending pending = state.PENDING.get(key);
-        if (!payload.simulation() && payload.requestId() == SyncScenarioResultPayload.OBSERVATION_UPDATE) {
+        if (observation) {
             var selected = selection(table);
             if (!ref.equals(visibleRef) || selected == null || !inputKey(table, selected).equals(payload.inputKey())) {
+                logObservationIgnored(ref, payload.inputKey(), "selection_mismatch", null);
                 return;
             }
             var previous = state.RESULTS.get(key);
@@ -1146,7 +1154,16 @@ public final class ScenarioSession {
                 if (delta != null && !previous.delta().equals(delta)) {
                     state.RESULTS.put(key, new ReceivedResult(previous.requestId(), delta));
                     projectionChanged(table);
+                    if (Constants.LOOT_TRACE_ENABLED) {
+                        Constants.LOG.info("{}Client observation committed: ref={} input={}",
+                                Constants.LOG_TAG, ref, payload.inputKey());
+                    }
+                } else {
+                    logObservationIgnored(ref, payload.inputKey(), delta == null ? "decode_failed" : "unchanged", null);
                 }
+            } else {
+                logObservationIgnored(ref, payload.inputKey(), "awaiting_measurement",
+                        previous == null ? null : previous.delta().evaluationStatus());
             }
             return;
         }
@@ -1184,6 +1201,13 @@ public final class ScenarioSession {
             state.FAILURES.remove(key);
         }
         if (currentTable != null && oldMeasurement != activeMeasurement(currentTable)) projectionChanged(currentTable);
+    }
+
+    private static void logObservationIgnored(LootInvocationRef ref, String input, String reason,
+                                              @Nullable EvaluationStatus previousStatus) {
+        if (!Constants.LOOT_TRACE_ENABLED) return;
+        Constants.LOG.info("{}Client observation ignored: ref={} input={} reason={} previous_status={}",
+                Constants.LOG_TAG, ref, input, reason, previousStatus);
     }
 
     private @Nullable ScenarioMeasurementDelta decodeMeasurement(SyncScenarioResultPayload payload) {

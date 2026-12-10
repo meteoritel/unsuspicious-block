@@ -1,11 +1,13 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking.event;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.ArchaeologyChallengeChecker;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.ArchaeologyLootRuntimeTracker;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.JournalCompletionRewardChecker;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogHandler;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootSession;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.LootSettlementTarget;
+import com.meteorite.unsuspiciousblock.core.journal.tracking.settlement.PendingTarget;
 
 /**
  * 聚合战利品提交的命名结算链。
@@ -54,9 +56,32 @@ public final class LootTrackingBootstrap {
     // 由策略决定立即写入最终日志或回传待定日志
     private static void onSettle(LootDiscoveredEvent event) {
         switch (event.settlementTarget()) {
-            case LootSettlementTarget.Immediate ignored -> ArchaeologyLootRuntimeTracker.recordCompletedSession(event.commit());
-            case LootSettlementTarget.Deferred deferred -> deferred.pending().stage(event.commit(),
-                    ArchaeologyLootRuntimeTracker.createPendingEntry(event.commit()));
+            case LootSettlementTarget.Immediate ignored -> {
+                ArchaeologyLootRuntimeTracker.recordCompletedSession(event.commit());
+                if (Constants.LOOT_TRACE_ENABLED && !event.commit().finalItemCounts().isEmpty()) {
+                    var context = event.commit().rootContext();
+                    Constants.LOG.info("{}Loot settled immediately: trace={} table={} source={} player={} signatures={}",
+                            Constants.LOG_TAG, context.traceId(), context.rootTableId(), context.lootSource(),
+                            context.player().getUUID(), event.commit().finalItemCounts().size());
+                }
+            }
+            case LootSettlementTarget.Deferred deferred -> {
+                var entry = ArchaeologyLootRuntimeTracker.createPendingEntry(event.commit());
+                deferred.pending().stage(event.commit(), entry);
+                if (Constants.LOOT_TRACE_ENABLED && entry != null) {
+                    var context = event.commit().rootContext();
+                    String host = switch (deferred.pending()) {
+                        case PendingTarget.Brush ignored -> "brush";
+                        case PendingTarget.Container ignored -> "container";
+                        case PendingTarget.Inventory ignored -> null;
+                    };
+                    if (host != null) {
+                        Constants.LOG.info("{}Pending loot staged: trace={} pending={} host={} table={} pos={} signatures={}",
+                                Constants.LOG_TAG, context.traceId(), entry.entryId(), host, context.rootTableId(),
+                                context.pos(), event.commit().finalItemCounts().size());
+                    }
+                }
+            }
         }
     }
 

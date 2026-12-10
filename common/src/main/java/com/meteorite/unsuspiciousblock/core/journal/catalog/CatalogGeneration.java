@@ -98,6 +98,7 @@ public final class CatalogGeneration {
     private static final int MAX_MEASUREMENTS_PER_TABLE = 8;
     private static final int MAX_PROBED_SCENARIOS = 128;
     private static final int DETAIL_CACHE_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_DIAGNOSTIC_KEYS = 256;
 
     private final LootTableAnalysisSession session;
     private final CatalogTopology topology;
@@ -132,6 +133,7 @@ public final class CatalogGeneration {
     private Map<ResourceLocation, String> detailHashes = Map.of();
     private final LinkedHashMap<ResourceLocation, byte[]> frozenDetails = new LinkedHashMap<>(16, 0.75F, true);
     private long frozenDetailBytes;
+    private final Set<Object> loggedDiagnostics = new HashSet<>();
 
     CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
                       Map<ResourceLocation, TableDefinition> staticTables,
@@ -638,6 +640,11 @@ public final class CatalogGeneration {
     void forgetWatcher(UUID player) {
         observationWatches.remove(player);
         syncedPositions.remove(player);
+    }
+
+    /** 记录当前代次内已输出过的有界诊断键，避免同一原因重复刷屏。 */
+    synchronized boolean markDiagnosticLogged(Object key) {
+        return loggedDiagnostics.size() < MAX_DIAGNOSTIC_KEYS && loggedDiagnostics.add(key);
     }
 
     record ObservationWatch(LootInvocationRef ref, SimulationInput input, @Nullable SiteKey site) {}

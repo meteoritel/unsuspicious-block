@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.tracking;
 
+import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
 import com.meteorite.unsuspiciousblock.core.journal.state.LootSourceType;
@@ -126,10 +127,19 @@ public final class LootCapture {
         if (player == null
                 || !ArchaeologyJournalServerCatalog.tracked(player.server, source.table())
                 || ArchaeologyJournalStateHolder.getState(player) == null) {
+            if (Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Loot capture inactive: table={} source={} pos={} player={}",
+                        Constants.LOG_TAG, source.table(), source.type(), source.pos(),
+                        player == null ? null : player.getUUID());
+            }
             return new CaptureHandle(null);
         }
         LootTrackingContext context = LootTrackingContext.root(player, source.table(), source.type(),
                 source.gameTime(), source.dayTime(), source.pos(), source.block());
+        if (Constants.LOOT_TRACE_ENABLED) {
+            Constants.LOG.info("{}Loot capture started: trace={} table={} source={} pos={} player={}",
+                    Constants.LOG_TAG, context.traceId(), source.table(), source.type(), source.pos(), player.getUUID());
+        }
         return new CaptureHandle(new ActiveCapture(new LootSession(context), context, true));
     }
 

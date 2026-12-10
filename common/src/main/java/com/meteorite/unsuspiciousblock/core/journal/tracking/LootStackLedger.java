@@ -38,6 +38,7 @@ public final class LootStackLedger {
     private final ResourceLocation root;
     private final MinecraftServer server;
     private final long generation;
+    private final long traceId;
     private final Map<ItemStack, StackLedger> stacks = new IdentityHashMap<>();
     private final Set<ChildCall> calls = new LinkedHashSet<>();
     private long revision;
@@ -48,9 +49,14 @@ public final class LootStackLedger {
     private @Nullable Boundary rootOutput;
 
     public LootStackLedger(MinecraftServer server, ResourceLocation root) {
+        this(server, root, LootTrackingContext.nextTraceId());
+    }
+
+    public LootStackLedger(MinecraftServer server, ResourceLocation root, long traceId) {
         this.server = server;
         this.root = root;
         this.generation = ArchaeologyJournalServerCatalog.currentGenerationId();
+        this.traceId = traceId;
     }
 
     /** 过期资源的栈和目录不应跨代关联。 */
@@ -200,6 +206,10 @@ public final class LootStackLedger {
     public void observeRoot(LootContext context, ResourceLocation modifierQuery) {
         var output = rootOutput;
         if (output == null || !active() || !matchesResources()) {
+            if (Constants.LOOT_TRACE_ENABLED) {
+                Constants.LOG.info("{}Runtime observation skipped: trace={} table={} output_available={} ledger_active={} matches_resources={}",
+                        Constants.LOG_TAG, traceId, root, output != null, active(), matchesResources());
+            }
             return;
         }
         Set<LootResultSignature> hits = new LinkedHashSet<>();
@@ -221,7 +231,7 @@ public final class LootStackLedger {
                 }
             }
         }
-        ArchaeologyJournalServerCatalog.recordLootObservation(server, root, context, hits, sources, ambiguous);
+        ArchaeologyJournalServerCatalog.recordLootObservation(server, root, context, hits, sources, ambiguous, traceId);
     }
 
     /** 交付只保留实际存在的栈。在已知的交付边界容许唯一的拷贝或拆栈。 */
@@ -382,7 +392,13 @@ public final class LootStackLedger {
         truncated = true;
         stacks.clear();
         rootOutput = null;
-        Constants.LOG.warn(Constants.LOG_TAG + "Loot attribution truncated: table={}, limit={}", root, limit);
+        if (ArchaeologyJournalServerCatalog.markAttributionTruncationLogged(generation, root, limit)) {
+            Constants.LOG.warn("{}Loot attribution truncated: trace={} table={} generation={} limit={}",
+                    Constants.LOG_TAG, traceId, root, generation, limit);
+        } else if (Constants.LOOT_TRACE_ENABLED) {
+            Constants.LOG.info("{}Loot attribution truncated: trace={} table={} generation={} limit={}",
+                    Constants.LOG_TAG, traceId, root, generation, limit);
+        }
         if (LootRuntimeObservation.enabled()) {
             LootRuntimeObservation.publish(new LootRuntimeObservation.Truncated(root, limit));
         }
