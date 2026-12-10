@@ -112,6 +112,13 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public @Nullable String getModVersion(String modId) {
+        return ModList.get().getModContainerById(modId)
+                .map(container -> container.getModInfo().getVersion().toString())
+                .orElse(null);
+    }
+
+    @Override
     public String getModDisplayName(String modId) {
         return ModList.get().getModContainerById(modId)
                 .map(container -> container.getModInfo().getDisplayName())

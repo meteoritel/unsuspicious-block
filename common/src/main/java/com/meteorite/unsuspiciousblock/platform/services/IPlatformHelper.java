@@ -27,6 +27,11 @@ public interface IPlatformHelper {
 
     boolean isModLoaded(String modId);
 
+    /** 返回指定模组当前已安装的版本字符串；未安装或无法读取时返回空。 */
+    default @Nullable String getModVersion(String modId) {
+        return null;
+    }
+
     /** 模组显示名；平台无法提供时退回可读名，不暴露裸模组 ID。 */
     default String getModDisplayName(String modId) {
         if ("minecraft".equals(modId)) {

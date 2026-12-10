@@ -308,6 +308,11 @@ public class UnsuspiciousBlockNeoForge {
                         "com.meteorite.unsuspiciousblock.platform.plugin.curio.NeoForgeCuriosIntegration",
                         Runnable.class).run();
             }
+            if (Services.PLATFORM.isModLoaded("artifacts")) {
+                OptionalModIntegration.instantiate(
+                        "com.meteorite.unsuspiciousblock.platform.plugin.artifacts.ArtifactsLootConditionIntegration",
+                        Runnable.class).run();
+            }
         });
     }
 
