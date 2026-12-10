@@ -15,6 +15,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.phys.Vec3;
@@ -103,26 +104,39 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     private static @Nullable Site chooseSite(MinecraftServer server, ResourceKey<Level> dimension, Position request,
                                              @Nullable Position synced, List<ResourceLocation> biomeIds) {
         var level = server.getLevel(dimension);
-        if (level == null) return null;
-        Vec3 origin;
-        if (synced != null && isLoaded(level, BlockPos.containing(synced.coordinates()))) {
-            origin = synced.coordinates();
-        } else if (request.dimension().equals(dimension) && isLoaded(level, BlockPos.containing(request.coordinates()))) {
-            origin = Vec3.atBottomCenterOf(BlockPos.containing(request.coordinates()));
-        } else {
-            origin = loadedRepresentative(level);
+        if (level == null) {
+            return null;
         }
-        if (origin == null) return null;
+        if (synced != null) {
+            return isLoaded(level, BlockPos.containing(synced.coordinates()))
+                    ? new Site(level, synced.coordinates(), List.of()) : null;
+        }
+
         var registry = level.registryAccess().registryOrThrow(Registries.BIOME);
         var biomes = biomeIds.stream().<Holder<Biome>>mapMulti((id, holder) -> registry.getHolder(id).ifPresent(holder))
                 .toList();
-        return new Site(level, origin, biomes);
+        Vec3 origin;
+        if (biomes.isEmpty()) {
+            var requestBlock = BlockPos.containing(request.coordinates());
+            origin = request.dimension().equals(dimension) && isLoaded(level, requestBlock)
+                    ? Vec3.atBottomCenterOf(requestBlock) : loadedRepresentative(level);
+        } else {
+            origin = loadedRepresentative(level);
+            if (origin == null && request.dimension().equals(dimension)) {
+                var requestBlock = BlockPos.containing(request.coordinates());
+                var center = new ChunkPos(requestBlock).getMiddleBlockPosition(representativeHeight(level));
+                if (isLoaded(level, center)) {
+                    origin = Vec3.atBottomCenterOf(center);
+                }
+            }
+        }
+        return origin == null ? null : new Site(level, origin, biomes);
     }
 
     private static @Nullable Vec3 loadedRepresentative(ServerLevel level) {
         var spawn = level.getLevelData().getSpawnPos();
         if (isLoaded(level, spawn)) return Vec3.atBottomCenterOf(spawn);
-        int y = Mth.clamp(spawn.getY(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
+        int y = representativeHeight(level);
         BlockPos best = null;
         double distance = Double.POSITIVE_INFINITY;
         var chunks = (LoadedLootChunkAccess) level.getChunkSource().chunkMap;
@@ -131,12 +145,17 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
             if (chunk == null) continue;
             var candidate = chunk.getPos().getMiddleBlockPosition(y);
             double next = candidate.distSqr(spawn);
-            if (next < distance && isLoaded(level, candidate)) {
+            boolean preferred = next < distance || next == distance && best != null && candidate.compareTo(best) < 0;
+            if (preferred && isLoaded(level, candidate)) {
                 best = candidate;
                 distance = next;
             }
         }
         return best == null ? null : Vec3.atBottomCenterOf(best);
+    }
+
+    private static int representativeHeight(ServerLevel level) {
+        return Mth.clamp(level.getLevelData().getSpawnPos().getY(), level.getMinBuildHeight(), level.getMaxBuildHeight() - 1);
     }
 
     private static boolean isLoaded(ServerLevel level, BlockPos pos) {
