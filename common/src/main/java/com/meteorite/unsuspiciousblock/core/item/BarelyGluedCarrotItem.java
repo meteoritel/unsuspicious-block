@@ -14,28 +14,24 @@ import java.util.List;
 
 /**
  * 勉强粘好的胡萝卜——由上下两半胡萝卜与蜂蜜瓶拼合而成的彩蛋食物。
- * 食用后提供可观饱食度，满饱食度下亦可食用并附带短时幸运、急迫与生命恢复增益。
+ * 食用后提供可观饱食度，满饱食度下亦可食用并附带 1 分钟幸运增益。
  */
 public class BarelyGluedCarrotItem extends Item {
 
     private static final int NUTRITION = 6;
     private static final float SATURATION_MODIFIER = 0.6F;
     private static final int LUCK_DURATION_TICKS = 1200;
-    private static final int HASTE_DURATION_TICKS = 300;
-    private static final int REGEN_DURATION_TICKS = 300;
     private static final float GUARANTEED_EFFECT_CHANCE = 1.0F;
 
     private static final String DESC_KEY = "item.unsuspiciousblock.barely_glued_carrot.tooltip.desc";
     private static final String ALWAYS_EDIBLE_KEY = "item.unsuspiciousblock.barely_glued_carrot.tooltip.always_edible";
 
-    /** 6 饥饿 / 7.2 饱和，满饱食度可食用，附带幸运 I、急迫 I 与生命恢复 I。 */
+    /** 6 饥饿 / 7.2 饱和，满饱食度可食用，附带幸运 I 1 分钟。 */
     public static final FoodProperties FOOD_PROPERTIES = new FoodProperties.Builder()
             .nutrition(NUTRITION)
             .saturationModifier(SATURATION_MODIFIER)
             .alwaysEdible()
             .effect(new MobEffectInstance(MobEffects.LUCK, LUCK_DURATION_TICKS, 0), GUARANTEED_EFFECT_CHANCE)
-            .effect(new MobEffectInstance(MobEffects.DIG_SPEED, HASTE_DURATION_TICKS, 0), GUARANTEED_EFFECT_CHANCE)
-            .effect(new MobEffectInstance(MobEffects.REGENERATION, REGEN_DURATION_TICKS, 0), GUARANTEED_EFFECT_CHANCE)
             .build();
 
     /** 构造勉强粘好的胡萝卜物品。 */

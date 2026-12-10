@@ -14,7 +14,7 @@
 #### 雨天胡萝卜彩蛋
 
 - **土里的红砖：** 生存模式下冒雨收获露天成熟胡萝卜时，有概率挖到红砖飞出来砸中自己、掉落两截胡萝卜并解锁隐藏进度（使用锄头为 **10%**，空手或其他工具为 **3%**）。
-- **勉强粘好的胡萝卜：** 两截胡萝卜可直接食用，也可与蜂蜜瓶合成**勉强粘好的胡萝卜**。饱腹状态下仍可食用，提供短暂的**幸运 I**、**急迫 I** 与**生命恢复 I**。
+- **勉强粘好的胡萝卜：** 两截胡萝卜可直接食用，也可与蜂蜜瓶合成**勉强粘好的胡萝卜**。饱腹状态下仍可食用，提供 **1:00** 的**幸运 I**。
 
 #### 考古笔记
 
@@ -60,7 +60,7 @@
 #### Rainy-Day Carrot Surprise
 
 - **Buried Brick.** Harvest a mature carrot out in the rain in Survival mode and a brick might fly out of the soil and hit you, dropping two carrot halves and unlocking a hidden advancement. The chance is **10%** with a hoe and **3%** by hand or with another tool.
-- **Barely Glued Carrot.** Eat the two carrot halves as they are or craft them with a Honey Bottle into a **Barely Glued Carrot**. You can eat it even when full to briefly gain **Luck I**, **Haste I**, and **Regeneration I**.
+- **Barely Glued Carrot.** Eat the two carrot halves as they are or craft them with a Honey Bottle into a **Barely Glued Carrot**. You can eat it even when full to gain **Luck I** for **1:00**.
 
 #### Archaeology Journal
 

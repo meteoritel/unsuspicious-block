@@ -41,7 +41,7 @@ This is a hidden easter egg (with a hidden challenge advancement, "It Should've 
 
 - **How It Triggers**: Harvest a **fully grown carrot** outdoors **in the rain or thunderstorm** while in **Survival mode** (the player must also be exposed to rain). The trigger chance is **10%** with a **hoe**, or **3%** by hand or with any other tool.
 - **What Happens**: Normal carrot drops are reduced by 1 and replaced with **Half Carrot (Leafy Top)**, **Half Carrot (Tip)**, and **1 Brick**. The flying brick deals **3 damage (1.5 hearts) that bypasses armor, Resistance, enchantments, and shields**.
-- **Uses**: Both carrot halves are hidden from the Creative inventory by default and can be eaten directly (restoring 2 hunger each), or crafted shapelessly with **1 Honey Bottle** into a **Barely Glued Carrot** (restores 6 hunger / 7.2 saturation, **can be eaten even when full**, and grants **Luck I for 1:00**, **Haste I for 0:15**, and **Regeneration I for 0:15**).
+- **Uses**: Both carrot halves are hidden from the Creative inventory by default and can be eaten directly (restoring 2 hunger each), or crafted shapelessly with **1 Honey Bottle** into a **Barely Glued Carrot** (restores 6 hunger / 7.2 saturation, **can be eaten even when full**, and grants **Luck I for 1:00**).
 
 ![Crafting a Barely Glued Carrot from two carrot halves and a Honey Bottle](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-recipe-barely-glued-carrot.png)
 
