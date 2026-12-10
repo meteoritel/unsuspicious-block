@@ -38,7 +38,6 @@ docs/aegis
 common/logs
 report
 /CONTEXT.md
-/docs/adr/
 /.zcodeignore
 /docs/plan/
 

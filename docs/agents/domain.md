@@ -22,3 +22,9 @@ Issue 标题、重构建议、问题假设及其他输出中的领域概念，�
 方案与现行 ADR 冲突时，指出对应文件、冲突点及重新评估理由。
 
 当前实现与机制以 `docs/dev/` 对应权威文档为准。ADR 仅记录已确认落地的决策；过时决策移入 `.local/archive/`，命名与索引更新遵循 [Issue 追踪器](issue-tracker.md)的归档约定。
+
+## 现行 ADR 索引
+
+- [0001 未建模全局修改器存在时发布参考基线概率](../adr/0001-baseline-probability-under-opaque-modifiers.md)
+- [0002 未知战利品条件默认启用带缺参感知的安全条件试探](../adr/0002-automatic-guarded-condition-trials.md)
+- [0003 不透明修改器采用按需隔离黑箱试抽与持久化实机观测互补](../adr/0003-sandbox-probing-and-observation-for-opaque-modifiers.md)
