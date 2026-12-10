@@ -1,9 +1,20 @@
 {
-  "type": "unsuspiciousblock:fishing_loot",
+  "type": "neoforge:add_table",
   "conditions": [
     {
       "condition": "neoforge:loot_table_id",
       "loot_table_id": "minecraft:gameplay/fishing"
+    },
+    {
+      "condition": "unsuspiciousblock:tool_enchantment",
+      "enchantment": "unsuspiciousblock:mud_dredging",
+      "min_level": 1,
+      "chance": {
+        "type": "minecraft:linear",
+        "base": 0.2,
+        "per_level_above_first": 0.1
+      }
     }
-  ]
+  ],
+  "table": "unsuspiciousblock:gameplay/fishing/mud_dredging"
 }

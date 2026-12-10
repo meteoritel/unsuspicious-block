@@ -4,12 +4,12 @@ Beyond brushing ruins, you can fish with Mud Dredging to pull extra cargo from o
 
 ## Mud Dredging
 
-Enchanting a fishing rod with [Mud Dredging](en-Lost-Pages-and-Enchantments) (I–III) adds a chance to catch 1 bonus item per reel-in: **20%** at Level I, increasing by **10%** per extra level (**40%** at Level III).
+Enchanting a fishing rod with [Mud Dredging](en-Lost-Pages-and-Enchantments) (I–III) adds a chance at a bonus catch on each successful reel-in. The chance starts at **20%** at level I and rises by **10 percentage points** per level, reaching **40%** at level III.
 
 ### Shallow vs. Open Water
 
 - **Shallow Water**: Only pulls basic silt items (clay balls, mud, glass bottles, bone meal, lily pads).
-- **Open Water**: Unlocks regional loot pools; if **Relics** is installed, open-water catches also have a **2%** chance to roll a Relics item.
+- **Open water** can yield loot from the local biome or basic silt items.
 
 ### Regional Pools
 

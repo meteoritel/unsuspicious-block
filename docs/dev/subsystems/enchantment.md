@@ -11,7 +11,7 @@
 | 附魔 Key | `core/enchantment/ModEnchantments.java`（4 个 `ResourceKey<Enchantment>`） |
 | 效果框架 | `core/enchantment/framework/`：`EnchantmentManager`、`EnchantmentEffects`、`effect/`、`trigger/`、`builtin/`（`FossilHunterEffect`、`TextileRecoveryEffect`、`PrecisionExcavationEffect`） |
 | 剪羊毛接入 | Fabric 的 `SheepMixin` 与 `NeoForgeEnchantmentEventAdapter` 创建共用触发上下文 |
-| 泥底打捞门槛 | `core/loottable/condition/ToolEnchantmentCondition.java` + `core/loottable/graph/RuntimeLootLinks.java` |
+| 泥底打捞门槛 | `ToolEnchantmentCondition`，平台声明见[战利品注入](loottable.md#62-自定义条件) |
 | 失落书页锻造 | `core/enchantment/EnchantedBookRoller.java`；配方 `data/unsuspiciousblock/recipe/enchant_book_smithing.json` |
 | 附魔揭示 | `core/enchantment/reveal/`：`EnchantmentRevealManager`、`EnchantmentRevealConditions`、`IEnchantmentRevealCondition` |
 | 客户端展示 | `client/enchantment/EnchantmentRevealClientState.java`、`client/mixin/EnchantmentScreenMixin` |
@@ -43,12 +43,12 @@ flowchart LR
     Sync --> Client["EnchantmentRevealClientState — 在附魔台悬停时渲染完整列表"]
 ```
 
-### 2.3 泥底打捞（条件注入，不走效果框架）
+### 2.3 泥底打捞（条件注入）
 
 ```mermaid
 flowchart LR
-    Fish["钓鱼 Loot Roll (父表 minecraft:gameplay/fishing)"] --> Gate["入口门槛：RuntimeLootLinks.MUD_DREDGING_GATE (附魔 + 最低等级 + 概率曲线 0.2 + 0.1/级)"]
-    Gate -->|"命中"| Child["进入子表 gameplay/fishing/mud_dredging (子表自身不写入口门槛，只描述内部掉落)"]
+    Fish["钓鱼父表 minecraft:gameplay/fishing"] --> Gate["注入处的 ToolEnchantmentCondition"]
+    Gate -->|"通过"| Child["抽取泥底打捞子表"]
 ```
 
 ## 3. 关键类
@@ -101,12 +101,10 @@ EnchantmentManager.registerValueEffect(BRUSH_ITEM_DROP, PRECISION_EXCAVATION, ne
 
 ## 6. 泥底打捞（条件注入）
 
-泥底打捞**不通过效果框架触发**，而是在钓鱼抽取时通过自定义条件 [`ToolEnchantmentCondition`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/ToolEnchantmentCondition.java) 注入额外掉落（底层机制见[战利品表系统](loottable.md)的「自定义条件」一节）：
+钓鱼抽取时，`ToolEnchantmentCondition` 读取鱼竿附魔等级。I 级的触发率为 20%，每升一级增加 10 个百分点。平台注入与考古笔记入口见[自定义条件](loottable.md#62-自定义条件)。
 
-- **单一入口声明**：Fabric 的 `FishingLootInjection` 与 NeoForge 的 `FishingLootModifier` 共用 `RuntimeLootLinks.MUD_DREDGING_GATE`（绑定附魔、最低等级 `1` 及概率曲线 `0.2 + 0.1/级`），GLM 数据仅保留 `loot_table_id` 过滤，确保玩法逻辑与笔记展示严格同源。
-- **表与群系分支**：`mud_dredging` 主表 Pool 1 在非开阔水域仅产出五种基础沉积物（`weight: 1`×5），开阔水域按沼泽条件互斥进入 `common` 或 `swamp` 子表（`weight: 10`）；Pool 2 在开阔水域以 `2%` 概率尝试展开可选标签 `unsuspiciousblock:mud_dredging_relics`（包装 `#relics:relic`，未安装 Relics 模组时静默为空）。`common` 表区分通用船货、内陆淡水与海洋/海岸遗物，`swamp` 表提供精简女巫湿货、粘液球与古旧金斧/单张唱片等；`ancient_coin` 与 `lost_page` 均不在泥底打捞产出。群系条件与候选留在数据表，不在 Loader 注入代码中分支。
-- **哈希和入口条件**：`injectionGateEnchantments` 记录在发起注入的父表上，确保修改附魔 `max_level` 时关联父表缓存自动失效；附魔概率由 `RuntimeLootLinks.MUD_DREDGING_GATE` 同时提供给 Fabric、NeoForge 与笔记投影。
-- **沉船木桶**：仅在 `#minecraft:is_ocean` 与 `#minecraft:is_beach` 群系可打捞出木桶物品，各自经 `set_loot_table` 对等绑定 Minecraft 1.21.1 的 `chests/shipwreck_map` 或 `chests/shipwreck_treasure`，开桶时生成完整原版箱子战利品。
+- **表与群系分支**。泥底打捞主表始终保留基础沉积物候选。开阔水域通过 `alternatives` 加入一个地区子表候选，沼泽优先选择 `swamp`，其余群系回落到 `common`。常规子表以 `group` 共用群系条件，各物品保留自己的权重、品质和函数。
+- **沉船木桶**。海洋或海滩可打捞出木桶物品。两种木桶各自经 `set_loot_table` 绑定 `chests/shipwreck_map` 或 `chests/shipwreck_treasure`，开桶时生成原版箱子战利品。
 - **时序前提**：`ToolEnchantmentCondition` 类型必须在 `UnsuspiciousBlockCommon.init()` 之前注册完成（见[架构总览](../foundation/architecture.md)）。
 
 ## 7. 失落书页锻造 (`EnchantedBookRoller`)
@@ -139,7 +137,7 @@ flowchart TD
 
 - **附魔数值属性保留在数据包**：代码层仅持有 `ResourceKey`，禁止在 Java 代码中硬编码附魔等级上限或互斥列表。
 - **新触发类型必须双端接入**：缺一端事件适配会导致该附魔在对应 Loader 下完全失效。
-- **泥底打捞不走效果框架**：任何钓鱼相关改动均面向 `RuntimeLootLinks` 与 `ToolEnchantmentCondition`，不要往 `EnchantmentManager` 写入钓鱼分支。
+- **泥底打捞由战利品条件驱动**。修改触发门槛时同步更新两个 Loader 的注入声明。
 - **附魔等级影响概率**。附魔函数及场景条件使用其适用的等级范围。求值读到的等级范围变化时，重新计算受影响的观测。
 
 ## 11. 相关文档

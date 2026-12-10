@@ -52,6 +52,7 @@ public final class LootProbabilitySimulationWorker {
      * 每 tick 用于准备和提交概率任务的时间预算。
      */
     static final long TICK_BUDGET_NANOS = 15_000_000L;
+    private static final long PREWARM_HIT_BUDGET_NANOS = 4_000_000L;
     private static final int PREWARM_INTERVAL_TICKS = 10;
 
     /** 含玩家等待者的工作上限，覆盖排队和正在运行的任务。 */
@@ -106,6 +107,7 @@ public final class LootProbabilitySimulationWorker {
     private int failedJobs;
     private int discardedJobs;
     private long cacheSummaryGeneration;
+    private int prewarmCooldownTicks;
     private int measurementHits;
     private int measurementBaselineHits;
     private int blackboxHits;
@@ -286,6 +288,7 @@ public final class LootProbabilitySimulationWorker {
         fusedModifiers.clear();
         captureWarnings.clear();
         pendingPlayerTasks = 0;
+        prewarmCooldownTicks = 0;
         cacheRequest = null;
         resetQueueStats();
         return waiting;
@@ -337,12 +340,32 @@ public final class LootProbabilitySimulationWorker {
             }
             resetQueueStats();
         }
-        if (drainedGeneration == 0L && !isBusy() && server.getTickCount() % PREWARM_INTERVAL_TICKS == 0
-                && System.nanoTime() < deadlineNanos) {
-            ArchaeologyJournalServerCatalog.advancePrewarm(server, this);
+        if (drainedGeneration == 0L && !isBusy()) {
+            advanceIdlePrewarm(server, deadlineNanos);
         }
         if (cacheSummaryGeneration != 0L && !isBusy() && ArchaeologyJournalServerCatalog.prewarmStatus().pending() == 0) {
             logCacheSummary();
+        }
+    }
+
+    private void advanceIdlePrewarm(MinecraftServer server, long deadlineNanos) {
+        if (prewarmCooldownTicks > 0) {
+            prewarmCooldownTicks--;
+            return;
+        }
+
+        long prewarmDeadline = Math.min(deadlineNanos, System.nanoTime() + PREWARM_HIT_BUDGET_NANOS);
+        while (System.nanoTime() < prewarmDeadline) {
+            switch (ArchaeologyJournalServerCatalog.advancePrewarm(server, this)) {
+                case HIT, SKIPPED -> { }
+                case ENQUEUED -> {
+                    prewarmCooldownTicks = PREWARM_INTERVAL_TICKS;
+                    return;
+                }
+                case EMPTY -> {
+                    return;
+                }
+            }
         }
     }
 
@@ -513,12 +536,13 @@ public final class LootProbabilitySimulationWorker {
                 this.completedJobs++;
                 if (Constants.LOOT_PROFILE_ENABLED) {
                     Constants.LOG.info(Constants.LOG_TAG + "Loot simulation completed: table={} publication={} environment={} generation={} input={}"
-                                    + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={}",
+                                    + " samples={} elapsed_ms={} server_active_ms={} server_cpu_ms={} capture_us={} publish_us={} plan_us={} compile_us={}",
                             item.request.tableId(), item.publication, item.request.input().environment(), item.request.generation(),
                             item.request.input().key(),
                             item.job.samples(), (finishedNanos - item.startedNanos) / 1_000_000,
                             item.activeNanos / 1_000_000, item.activeCpuNanos / 1_000_000,
-                            item.job.captureMicros(), (finishedNanos - publishStart) / 1_000);
+                            item.job.captureMicros(), (finishedNanos - publishStart) / 1_000,
+                            item.job.planMicros(), item.job.compileMicros());
                     Constants.LOG.info("{}Loot simulation details: table={} input={} {} {}", Constants.LOG_TAG,
                                     item.request.tableId(), item.request.input().key(), item.job.samplingSummary(),
                                     item.job.evaluationDiagnostics());

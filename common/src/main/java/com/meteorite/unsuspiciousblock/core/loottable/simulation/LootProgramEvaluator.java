@@ -148,7 +148,7 @@ final class LootProgramEvaluator {
 
     Result evaluate(LootProgram program, Map<ResourceLocation, List<List<LootCallSite>>> childPaths) {
         childPaths.forEach((id, paths) -> {
-            var group = Query.entrances(id, Set.copyOf(paths));
+            var group = Query.entrances(id, Collections.unmodifiableSet(new LinkedHashSet<>(paths)));
             childQueries.put(id, group);
             observeQuery(group);
             for (var path : paths) {
@@ -1148,7 +1148,11 @@ final class LootProgramEvaluator {
             }
             return applyGate(gate, missed, opaqueStack(stack, use, index, UnknownReason.UNSUPPORTED_EXECUTION));
         }
-        for (var read : effect.reads()) reason = UnknownReason.limitingCause(reason, unknown.get(read));
+        for (var entry : unknown.entrySet()) {
+            if (effect.reads().contains(entry.getKey())) {
+                reason = UnknownReason.limitingCause(reason, entry.getValue());
+            }
+        }
         Vector hit;
         if (outcomes.isEmpty()) {
             if (reason == null) reason = UnknownReason.UNSUPPORTED_EXECUTION;
@@ -1192,7 +1196,7 @@ final class LootProgramEvaluator {
                     } else if (!nextUnknown.isEmpty()) {
                         var knownUnknown = new LinkedHashMap<>(nextUnknown);
                         knownUnknown.keySet().retainAll(live);
-                        nextUnknown = Map.copyOf(knownUnknown);
+                        nextUnknown = Collections.unmodifiableMap(knownUnknown);
                     }
                 }
                 int count = readsCount ? transformed.getCount() : transformed.isEmpty() ? 0 : 1;
@@ -1378,13 +1382,19 @@ final class LootProgramEvaluator {
         if (previous.isEmpty() && reason == null || effect.writes().isEmpty()) return previous;
         var result = new LinkedHashMap<>(previous);
         effect.overwrites().forEach(result::remove);
-        effect.writes().forEach(component -> {
-            if (reason != null) result.put(component, reason);
-            else if (result.get(component) == UnknownReason.ENCHANTMENT_LEVELS) {
-                result.put(component, UnknownReason.UNSUPPORTED_EXECUTION);
+        if (reason != null) {
+            var writes = effect.writes().stream().sorted(Comparator.comparing(DataComponentType::toString)).toList();
+            for (var component : writes) {
+                result.put(component, reason);
             }
-        });
-        return Map.copyOf(result);
+        } else {
+            for (var component : effect.writes()) {
+                if (result.get(component) == UnknownReason.ENCHANTMENT_LEVELS) {
+                    result.put(component, UnknownReason.UNSUPPORTED_EXECUTION);
+                }
+            }
+        }
+        return Collections.unmodifiableMap(result);
     }
 
     private Vector stackOutput(ItemStack stack, TableUse use, Map<DataComponentType<?>, UnknownReason> unknown) {
@@ -1475,7 +1485,7 @@ final class LootProgramEvaluator {
         second.forEach((query, incoming) -> causes.merge(query, incoming, (left, right) -> {
             var merged = new LinkedHashSet<>(left);
             merged.addAll(right);
-            return Set.copyOf(merged);
+            return Collections.unmodifiableSet(merged);
         }));
         return causes;
     }
@@ -1540,7 +1550,7 @@ final class LootProgramEvaluator {
                     }
                 }
             }
-            return Set.copyOf(result);
+            return Collections.unmodifiableSet(result);
         }
 
         Probability.Evidence group(String source) {

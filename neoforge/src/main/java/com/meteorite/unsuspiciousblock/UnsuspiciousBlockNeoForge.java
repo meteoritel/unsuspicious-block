@@ -24,7 +24,6 @@ import com.meteorite.unsuspiciousblock.platform.world.NeoForgeBoneBlockTracker;
 import com.meteorite.unsuspiciousblock.core.inventory.AncientCoinRepair;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.platform.loot.AddItemLootModifier;
-import com.meteorite.unsuspiciousblock.platform.loot.FishingLootModifier;
 import com.meteorite.unsuspiciousblock.platform.loot.InjectItemLootModifier;
 import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootConditionSemantics;
 import com.meteorite.unsuspiciousblock.platform.loot.NeoForgeLootProbabilityRules;
@@ -152,7 +151,6 @@ public class UnsuspiciousBlockNeoForge {
     static {
         LOOT_MODIFIERS.register("add_item", () -> AddItemLootModifier.CODEC);
         LOOT_MODIFIERS.register("inject_item", () -> InjectItemLootModifier.CODEC);
-        LOOT_MODIFIERS.register("fishing_loot", () -> FishingLootModifier.CODEC);
     }
 
     /**

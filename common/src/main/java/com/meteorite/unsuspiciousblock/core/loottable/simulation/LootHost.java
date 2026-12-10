@@ -71,13 +71,6 @@ public record LootHost(LootContextParamSet parameters, Map<LootContextParam<?>, 
         return new LootHost(declared, Map.of(), Actor.UNRESOLVED, false, NO_VALUES);
     }
 
-    /** 新建钓鱼上下文传递父级的实体，且调用本身要求鱼竿和原点已存在。 */
-    LootHost freshFishing() {
-        return new LootHost(LootContextParamSets.FISHING,
-                Map.of(LootContextParams.THIS_ENTITY, fact(LootContextParams.THIS_ENTITY),
-                        LootContextParams.ATTACKING_ENTITY, Fact.ABSENT), actor, true, NO_VALUES);
-    }
-
     /** 根据游戏调用处的绑定读取参数事实。 */
     public Fact fact(LootContextParam<?> parameter) {
         if (parameter == LootContextParams.ENCHANTMENT_ACTIVE && values.enchantmentActive() != null

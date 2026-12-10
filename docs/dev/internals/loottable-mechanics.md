@@ -83,7 +83,7 @@ scenario=baseline+concrete|luck=0.00|tool=minecraft:diamond_pickaxe|ench=
 
 顶层预览通过 `LootHost.representative` 按表类型、玩法路径或原版参数集绑定代表宿主。钓鱼、刷扫、淘洗和容器使用各自的原点、工具和实体角色。其他必须提供 `ORIGIN` 的参数集绑定原点存在性，其余参数按实际可知程度保留。通用表缺少可绑定的宿主事实时使用未绑定预览。沿具名调用执行时按调用方式保留或重建宿主。
 
-容器与原版刷拭实际使用 CHEST，工具缺省。钓鱼使用 FISHING，原版将鱼钩作为 `THIS_ENTITY`，NeoForge 还将鱼钩所有者绑定为 `ATTACKING_ENTITY`。本模组新建的钓鱼子表上下文复制鱼钩、原点、工具和幸运。偏移与世界谓词的场景事实由 `LootEnvironment` 绑定。
+容器与原版刷拭实际使用 CHEST，工具缺省。钓鱼使用 FISHING，原版将鱼钩作为 `THIS_ENTITY`，NeoForge 还将鱼钩所有者绑定为 `ATTACKING_ENTITY`。泥底打捞继承钓鱼父表的上下文。偏移与世界谓词的场景事实由 `LootEnvironment` 绑定。
 
 静态求解缺失且提供方签发试验契约时，`LootConditionTrials` 使用原版上下文执行条件。工具取场景栈的私有副本，随机源由试验持有，NeoForge 查询 ID 由平台写入。已确认缺省的参数保持缺省。需要实际实体、原点或方块状态的条件须先取得对应值。采样命中率作为经验门控参与数学求值，零命中保留估算身份。
 
@@ -159,7 +159,7 @@ flowchart TD
 
 目录签发条件的有限域供两端校验。肯定选择收紧同一读取的允许集合，否定复合条件保留各项可使合取为假的取值。场景资料和推荐从该约束推导可证真值，剩余情况保留未知。 [场景约束](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/ScenarioWorldConstraints.java)
 
-NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条分支表达追加、替换、移除、加权单选、有序具名抽取或不透明变更。同一子表的重复引用具有独立地址，入口概率保留同次抽取的共同条件和联合事件。调度和引用区分 `MODIFIER_RAW`、`MODIFIER_SPLIT_RAW`、`MODIFIER_FRESH_RAW` 与走完整 GLM 管线的 `MODIFIER_FULL` 调用。钓鱼的泥地打捞使用新建上下文，其子表条件读取 NeoForge 初始查询 ID。 [平台接线](../subsystems/loottable.md#6-战利品注入与自定义条件)
+NeoForge 修改器沿 Loader 的活跃实例顺序应用。每条分支表达追加、替换、移除、加权单选、有序具名抽取或不透明变更。同一子表的重复引用具有独立地址，入口概率保留同次抽取的共同条件和联合事件。调度和引用区分 `MODIFIER_RAW`、`MODIFIER_SPLIT_RAW`、`MODIFIER_FRESH_RAW` 与走完整 GLM 管线的 `MODIFIER_FULL` 调用。泥底打捞由原生 `add_table` 以 `MODIFIER_SPLIT_RAW` 调用，沿原版分栈出口追加掉落。 [平台接线](../subsystems/loottable.md#6-战利品注入与自定义条件)
 
 NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领域模型 `Domain`（携带 `RuleProvenance` 来源层级与语义版本、`TableScope` 适用表域与 `BranchModel` 分支结构）。`BranchModel` 区分顺序执行（`Sequential`）与互斥单选（`Exclusive`，含显式 `noOpMass`）；每条 `RuleBranch` 组合表域、输入前置测试、上下文需求（`ContextRequirement`）、条件列表、触发规格（`TriggerSpec`：`ExactChance`、`BoundedChance`、`WorldFact`）与纯语义效果（`RuleEffect`：`NoOp`、`AppendItems`、`ReplaceAll`、`RemoveItem`、`WeightedSelect`、`InvokeTable`、`OpaqueEffect`）。 [规则模型](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootModifierRule.java) · [程序编译](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootProgramCompiler.java)
 
@@ -183,7 +183,11 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 ## 4. 调度与性能观测
 
-`LootProbabilitySimulationWorker` 在服务端 tick 末尾按预算推进计划准备（多区域表跨 tick 分片编译并复用代次级条件/函数解码缓存）并提交结果。后台单线程计算已绑定场景的规则。登录、重建与脏表同步只向预热集合登记表 ID（新解锁优先，其次按最近遇到顺序），Worker 每 10 tick 在高优队列空闲时至多惰性绑定 1 张表并优先从场景测量磁盘区恢复共享基准，未命中再以低并发（至多 1 项在途）送入 `LOW` 队列。玩家打开表或切场景时先查当代内存，再按需恢复场景测量和黑箱证据。缺失的计算或试抽合并或提升到 `HIGH` 队列，已有测量可直接用于试抽结果的装配。目录重载取消过期任务，交付时检查代次令牌、生效资源和玩家进度。
+`LootProbabilitySimulationWorker` 在服务端 tick 末尾按软预算推进规则捕获和结果提交。环境规划完成后先检查预算，区域编译可跨 tick 保留进度并复用代次级条件与函数解码缓存。条件试探在切片内分批采样，剩余试探先在下一切片续跑，再恢复区域编译。后台单线程计算已绑定场景的规则。
+
+登录、重建与脏表同步登记待预热表 ID，新解锁与最近遇到的表优先。工作器空闲时在 tick 总预算内划出预热软子预算，连续从磁盘恢复共享基准。预算耗尽后下一空闲 tick 可继续恢复。未命中并入队 `LOW` 时结束当 tick 的预热，队列排空后等待冷却再继续。
+
+玩家打开表或切场景时先查当代内存，再按需恢复场景测量和黑箱证据。缺失的计算或试抽合并或提升到 `HIGH` 队列，已有测量可直接用于试抽结果的装配。目录重载取消过期任务，交付时检查代次令牌、生效资源和玩家进度。
 
 列表投影可在后续规则无需读取该列表时略过不透明追加。略过后只补算能证明独立的目标，例如同表中未列入封闭新增候选的物品、可归属到其他来源的分组及已知子表入口。已存在的精确值和区间继续用于展示。目录候选仍来自规则和有来源证据的发现。 [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
@@ -193,7 +197,7 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 求值详情记录单池权重预算与全局求值预算的耗尽次数，并记录实际构建的总权重状态峰值和该步权重跨度。结合目录构建诊断可以区分路径投影的开销与权重递推的开销。
 
-完成日志的 `elapsed_ms` 从任务首次推进计至最终交付，涵盖跨 tick 等待和后台求值。`server_active_ms` 和 `server_cpu_ms` 只统计服务端线程的推进切片。`capture_us` 是准备规则的墙钟时间，`publish_us` 是最终提交和交付的墙钟时间。
+完成日志的 `elapsed_ms` 从任务首次推进计至最终交付，涵盖跨 tick 等待和后台求值。`server_active_ms` 和 `server_cpu_ms` 统计服务端线程的推进切片。`capture_us` 汇总规则准备的墙钟时间，其中 `plan_us` 记录环境规划及准备初始化，`compile_us` 汇总区域编译和条件试探。`publish_us` 记录最终提交和交付。
 
 ## 5. 结果缓存与失效机制
 
@@ -205,11 +209,13 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 `LootCacheStorage` 按需加载各桶，定期分批刷盘，停服提交剩余写入。坏桶或不匹配的格式按空缓存加载。纯不透明回退修改器的外层条件依赖可完整捕获时，其参考基线可持久化。存在未捕获动态状态、自动条件试探、求值缺口或不可复现异常的测量按当前输入重求。磁盘路径及格式见[本地持久化与数据迁移](../foundation/persistence.md#1-版本轴与事实源)。 [测量指纹](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/MeasurementFingerprint.java) · [试抽指纹](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/cache/BlackboxProbeFingerprint.java)
 
+测量指纹从注册的物品原型读取默认组件，从场景工具读取实际组件，并按调用地址规范顺序写入子表调用组。场景测量按稳定的键序编码，原因列表保留规则求值顺序。语义版本进入测量键，旧键失配时按当前输入重求。
+
 ### 启动、重载与失败保护
 
 真实抽取可将已注册表交给当前资源分析预热。服务端 tick 按表推进，共享单表编译的成功与失败缓存。分析对象随资源或规则更新替换，目录收录由配置根和可达调用确定。
 
-- **惰性预热与点开加速**。在启动事件分发结束后的服务端 tick 构建目录并发布索引摘要。登录恢复、新解锁与重载后登记待预热表，由 Worker 空闲低频逐表绑定并优先恢复磁盘测量并直接发布基准。打开调用时按当代签发选项恢复已保存选择，先查当代内存，再按需恢复持久化结果。所需证据齐备时单播 `ScenarioMeasurementDelta`，缺失时高优入队。
+- **目录发布与点开加速**。在启动事件分发结束后的服务端 tick 构建目录并发布索引摘要。打开调用时按当代签发选项恢复已保存选择。所需证据齐备时单播 `ScenarioMeasurementDelta`。
 - **数据包重载和事件驱动配置刷新**。配置管理器在服务端观察资源代次变化；NeoForge 通过全已加载模组 Mod Event Bus 监听 `ModConfigEvent.Loading` 与 `ModConfigEvent.Reloading` 推进配置修订号，并在服务端按需核对已观测配置与 `DynamicStateToken`，仅当影响已发布目录的输入实际变化时签发新目录代次。
 - **作业完成**。最终提交验证当代资源、目录令牌与规范场景。工作器可交付一次预览，终态一起提交正式证据。目录重建清空派生缓存的时机见[目录维护命令](journal-catalog-build.md#3-调试命令与目录稳定性)。
 - **实机观测加载与失效**。世界启动时读取实机观测文件，条目按表记录当时的规则结构指纹；当前指纹与记录不符的条目在核对时清除并记录表标识，其余条目立即参与测量组装与展示。进程内按固定周期限量刷盘，停服时不留待写。

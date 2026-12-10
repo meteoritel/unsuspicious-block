@@ -20,35 +20,30 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * 平台运行时联动的单一权威——把"两张表之间的注入关系"与"模拟上下文类型判定"
- * 收敛到同一处声明，取代散落在目录加载器、场景规划器、条件类、客户端视图模型与
- * Mixin 里的字面量。
+ * 钓鱼表身份、Fabric 注入门槛与模拟上下文类型的声明。
  * <p>
- * 引用图保留平台声明的调用位置，目录与执行依赖遍历分别选择各自可达的目标。
- * <p>
- * 注入边的**入口门槛**也声明在这里（见 {@link InjectionEdge}）：它对玩法、每表哈希、附魔等级旋钮
- * 与父表页的子表入口说明都是同一份事实，因此只有一个来源。
+ * 引用图从生效规则读取平台注入位置与外层条件，供目录展示和执行遍历共用。
  */
 public final class RuntimeLootLinks {
     /** 原版钓鱼表——Fabric 加载期注入池与 NeoForge GLM 的挂载点。 */
     public static final ResourceLocation FISHING_TABLE =
             ResourceLocation.withDefaultNamespace("gameplay/fishing");
 
-    /** 泥地打捞子表——由平台注入进钓鱼表，原始 JSON 中看不到这条引用。 */
+    /** 泥底打捞子表，由平台机制挂到钓鱼表。 */
     public static final ResourceLocation MUD_DREDGING_TABLE =
             ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "gameplay/fishing/mud_dredging");
 
-    /** 泥地打捞子表的 {@link ResourceKey} 形态——平台注入与掉落追踪共用的表身份。 */
+    /** 泥底打捞子表的 {@link ResourceKey}，供 Fabric 注入具名引用。 */
     public static final ResourceKey<LootTable> MUD_DREDGING_TABLE_KEY =
             ResourceKey.create(Registries.LOOT_TABLE, MUD_DREDGING_TABLE);
 
     /** 原版与模组钓鱼表声明的战利品表类型，表示模拟需要钓鱼上下文（默认钓竿、假浮标）。 */
     private static final String FISHING_DECLARED_TYPE = "fishing";
 
-    /** 泥地打捞注入边的门槛概率曲线：基础 20%，每高一级 +10%。 */
+    /** Fabric 泥底打捞门槛的概率曲线，基础 20%，每高一级加 10 个百分点。 */
     private static final LevelBasedValue MUD_DREDGING_CHANCE = new LevelBasedValue.Linear(0.2F, 0.1F);
 
-    /** 泥地打捞注入边的门槛：工具带泥底打捞、至少 I 级、按实际等级掷一次概率。 */
+    /** Fabric 父表注入池使用的附魔门槛，与 NeoForge 修改器 JSON 由接线检查核对。 */
     public static final InjectionGate MUD_DREDGING_GATE = new InjectionGate(
             ModEnchantments.MUD_DREDGING.location(), ToolEnchantmentCondition.DEFAULT_MIN_LEVEL,
             Optional.of(MUD_DREDGING_CHANCE));
@@ -57,8 +52,7 @@ public final class RuntimeLootLinks {
     }
 
     /**
-     * 一条平台注入边：{@code source} 在运行时把 {@code target} 注入自己的产出，
-     * 并由 {@code gate} 决定"进不进得去"。
+     * 平台在源表中注入目标表的调用，保留生效规则的条件供目录与场景分析读取。
      */
     public record InjectionEdge(LootCallSite call, ResourceLocation modifier, String owner,
                                 String mode, List<LootConditionInfo> conditions, @Nullable String unreadableSource) {
@@ -73,14 +67,7 @@ public final class RuntimeLootLinks {
     }
 
     /**
-     * 注入边的**入口门槛**——附魔 + 最低等级 + 按等级变化的概率曲线。
-     * <p>
-     * 被注入子表自己的 JSON 里**不写**这条条件：它由注入处承载（Fabric 追加的父表 pool 条件、
-     * NeoForge GLM 的代码判定），因此子表在自己的页面里按"已进入本表"展示内容分布，
-     * 而父表页的子表入口按这条门槛回答"能不能进本表"。
-     * <p>
-     * 两端都从本声明构造条件，所以"玩法"与"tooltip 上写的话"不可能各说一套；
-     * 附魔身份也只有 {@link ModEnchantments#MUD_DREDGING} 一个字面量来源。
+     * 注入时按工具附魔、最低等级与概率曲线构造条件，供 Fabric 父表注入池使用。
      */
     public record InjectionGate(ResourceLocation enchantmentId, int minLevel,
                                 Optional<LevelBasedValue> chance) {

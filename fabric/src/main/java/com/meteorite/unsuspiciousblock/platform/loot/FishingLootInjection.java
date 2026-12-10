@@ -7,19 +7,15 @@ import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 
 /**
- * Fabric 平台泥地打捞钓鱼战利品注入——通过 {@link LootTableEvents#MODIFY} 向原版钓鱼表
- * 追加一个父表 pool，由该 pool 的条件承载**入口门槛与掉落概率**（附魔等级曲线），
- * 被注入的泥地打捞子表自身不写条件，因此它在自己的页面里按"已进入本表"展示内容分布。
- * <p>
- * 门槛条件从 {@link RuntimeLootLinks#MUD_DREDGING_GATE} 构造，与 NeoForge 端、与父表页
- * 子表入口的"需要什么条件"同源——三处不会各说一套。
- * NeoForge 端通过 FishingLootModifier（GLM）实现等价语义。
+ * 通过 {@link LootTableEvents#MODIFY} 为钓鱼父表追加泥底打捞注入池，
+ * 让玩法抽取与目录分析从生效的原生表读取同一入口门槛。
  */
 public final class FishingLootInjection {
 
     private FishingLootInjection() {
     }
 
+    /** 在 Fabric 战利品表修改事件上挂接注入池。 */
     public static void register() {
         LootTableEvents.MODIFY.register((lootTableId, tableBuilder, source, registries) -> {
             if (!lootTableId.location().equals(RuntimeLootLinks.FISHING_TABLE)) {

@@ -24,6 +24,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.NbtOps;
@@ -58,6 +59,12 @@ import java.util.function.BiConsumer;
 
 /** 读取编译器的生效源与外部事实，在编译程序之前签发测量指纹。 */
 public final class MeasurementInputs {
+    static final Comparator<LootInvocationAddress> ADDRESS_ORDER = Comparator
+            .comparing((LootInvocationAddress address) -> address.kind().name())
+            .thenComparing(LootInvocationAddress::entryId)
+            .thenComparing(LootInvocationAddress::rootTable)
+            .thenComparing(LootInvocationAddress::path, MeasurementInputs::comparePaths);
+
     private static final int MAX_NAMED_INPUTS = 256;
     private static final Set<String> WORLD_CONDITIONS = Set.of("location_check", "weather_check", "time_check",
             "entity_properties", "damage_source_properties");
@@ -66,6 +73,11 @@ public final class MeasurementInputs {
             .thenComparing(LootEnvironment.Read::kind)
             .thenComparing(LootEnvironment.Read::truncate)
             .thenComparing(LootEnvironment.Read::offset);
+    private static final Comparator<LootCallSite> CALL_SITE_ORDER = Comparator
+            .comparing(LootCallSite::source)
+            .thenComparing(LootCallSite::target)
+            .thenComparing(LootCallSite::position)
+            .thenComparing(site -> site.kind().name());
 
     private final ServerLevel level;
     private final LootTableSourceSnapshot tables;
@@ -182,7 +194,8 @@ public final class MeasurementInputs {
         var children = request.callGroups().entrySet().stream().sorted(Map.Entry.comparingByKey()).toList();
         list(out, children, (writer, entry) -> {
             id(writer, entry.getKey());
-            list(writer, entry.getValue(), MeasurementInputs::address);
+            var addresses = entry.getValue().stream().sorted(ADDRESS_ORDER).toList();
+            list(writer, addresses, MeasurementInputs::address);
         });
         table(out, address.rootTable());
         table(out, address.tableId());
@@ -204,7 +217,7 @@ public final class MeasurementInputs {
             var item = BuiltInRegistries.ITEM.get(itemId);
             id(writer, itemId);
             writer.integer(item.getEnchantmentValue());
-            components(writer, new ItemStack(item));
+            components(writer, item.components());
             ids(writer, identity.declarations().getOrDefault(itemId, List.of()));
         });
     }
@@ -555,8 +568,12 @@ public final class MeasurementInputs {
     }
 
     private void components(Writer out, ItemStack stack) {
+        components(out, stack.getComponents());
+    }
+
+    private void components(Writer out, DataComponentMap components) {
         var ops = RegistryOps.create(NbtOps.INSTANCE, level.registryAccess());
-        var values = stack.getComponents().stream().sorted(Comparator.comparing(component ->
+        var values = components.stream().sorted(Comparator.comparing(component ->
                 BuiltInRegistries.DATA_COMPONENT_TYPE.getResourceKey(component.type()).orElseThrow(UncapturedInput::new)
                         .location())).toList();
         out.integer(values.size());
@@ -770,6 +787,17 @@ public final class MeasurementInputs {
         id(out, address.entryId());
         id(out, address.rootTable());
         list(out, address.path(), MeasurementInputs::site);
+    }
+
+    private static int comparePaths(List<LootCallSite> first, List<LootCallSite> second) {
+        int commonLength = Math.min(first.size(), second.size());
+        for (int i = 0; i < commonLength; i++) {
+            int order = CALL_SITE_ORDER.compare(first.get(i), second.get(i));
+            if (order != 0) {
+                return order;
+            }
+        }
+        return Integer.compare(first.size(), second.size());
     }
 
     private static void site(Writer out, LootCallSite site) {

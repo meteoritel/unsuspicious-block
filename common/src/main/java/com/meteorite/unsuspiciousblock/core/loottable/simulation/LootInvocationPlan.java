@@ -21,8 +21,8 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
     /** 查询 ID 的写入位置，平台初始值允许已知缺省。 */
     public enum QuerySource { INITIAL, FULL_EXIT, UNBOUND }
 
-    /** 平台新建上下文时由已捕获操作给出的参数复制方式。 */
-    public enum FreshContext { COPY_FISHING_INPUTS, UNBOUND }
+    /** 外部规则声明为新建上下文时的参数绑定方式。 */
+    public enum FreshContext { UNBOUND }
 
     /**
      * 当前上下文和随机流的来源。新上下文后继承的原生调用共用同一根位点。
@@ -79,7 +79,6 @@ public record LootInvocationPlan(LootInvocationAddress address, SimulationInput 
 
     static LootHost freshHost(LootHost parent, FreshContext fresh) {
         return switch (fresh) {
-            case COPY_FISHING_INPUTS -> parent.freshFishing();
             case UNBOUND -> LootHost.preview(parent.parameters());
         };
     }

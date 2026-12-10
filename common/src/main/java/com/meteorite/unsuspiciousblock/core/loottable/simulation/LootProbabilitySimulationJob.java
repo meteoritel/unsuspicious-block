@@ -81,6 +81,8 @@ final class LootProbabilitySimulationJob {
     private FutureTask<Evaluation> computation;
     private FutureTask<SimulationMeasurement> sampling;
     private long captureNanos;
+    private long planNanos;
+    private long compileNanos;
     private long evaluationNanos;
     private long samplingNanos;
     private int samples;
@@ -198,46 +200,33 @@ final class LootProbabilitySimulationJob {
 
     private boolean prepareStep(long deadlineNanos) {
         if (this.preparation == null) {
-            var tables = ruleInputs.tables();
-            var rules = ruleInputs.modifiers();
-            var profile = this.input.params().applyTo(this.invocation.scenario().profile(), this.level.registryAccess());
-            var host = this.invocation.host();
-            var plan = LootEnvironment.plan(this.invocation, profile, tables, rules);
-            LootSignaturePolicy exclusions = ruleInputs.identity();
-            FeatureFlagSet features = level.enabledFeatures();
-            Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
-            for (ItemDefinition item : rawTable.items()) {
-                var signature = item.signature();
-                candidates.computeIfAbsent(BuiltInRegistries.ITEM.get(signature.itemId()), ignored -> new ArrayList<>())
-                        .add(signature);
+            long started = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
+            try {
+                this.preparation = planPreparation();
+            } finally {
+                if (Constants.LOOT_PROFILE_ENABLED) {
+                    this.planNanos += System.nanoTime() - started;
+                }
             }
-            var signatureOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
-            this.preparation = new Preparation(tables, rules, profile, host, plan, candidates, exclusions, features,
-                    signatureOps);
+            // 保留就绪的规划，避免冷启动规划和首区域编译叠在同一个超预算切片内。
+            if (System.nanoTime() >= deadlineNanos) {
+                return false;
+            }
         }
+
         var state = this.preparation;
         var regions = state.plan.regions();
-        // 每个 tick 至少推进一个区域避免饿死；剩余区域逼近单 tick 预算时暂存并留给下一 tick 续跑。
-        boolean compiledAny = false;
-        while (state.nextRegion < regions.size()) {
-            if (compiledAny && System.nanoTime() >= deadlineNanos) return false;
-            var region = regions.get(state.nextRegion);
-            compiledAny = true;
-            var trials = request.conditionTrials();
-            trials.startRegion(deadlineNanos);
-            try {
-                var program = new LootProgramCompiler(this.level, state.profile, state.host,
-                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables())
-                        .compileWithTrials(this.invocation, trials);
-                state.programs.add(program);
-                if (captureProbePrograms) probePrograms.add(new BlackboxLootProbe.Region(region, program));
-            } catch (LootConditionTrials.Yield pending) {
+        long compileStarted = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;
+        try {
+            if (!compileRegions(state, deadlineNanos)) {
                 return false;
-            } catch (LootProgramCompiler.UnsupportedRule failure) {
-                state.complete = false;
             }
-            state.nextRegion++;
+        } finally {
+            if (Constants.LOOT_PROFILE_ENABLED) {
+                this.compileNanos += System.nanoTime() - compileStarted;
+            }
         }
+
         boolean missingProgram = state.programs.size() != regions.size();
         capturedAll = state.complete && !missingProgram;
         this.preparation = null;
@@ -263,6 +252,68 @@ final class LootProbabilitySimulationJob {
         return true;
     }
 
+    private Preparation planPreparation() {
+        var tables = ruleInputs.tables();
+        var rules = ruleInputs.modifiers();
+        var profile = input.params().applyTo(invocation.scenario().profile(), level.registryAccess());
+        var host = invocation.host();
+        var plan = LootEnvironment.plan(invocation, profile, tables, rules);
+        Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
+        for (ItemDefinition item : rawTable.items()) {
+            var signature = item.signature();
+            candidates.computeIfAbsent(BuiltInRegistries.ITEM.get(signature.itemId()), ignored -> new ArrayList<>())
+                    .add(signature);
+        }
+        var signatureOps = RegistryOps.create(JsonOps.INSTANCE, level.registryAccess());
+        return new Preparation(tables, rules, profile, host, plan, candidates, ruleInputs.identity(),
+                level.enabledFeatures(), signatureOps);
+    }
+
+    private boolean compileRegions(Preparation state, long deadlineNanos) {
+        var regions = state.plan.regions();
+        var trials = request.conditionTrials();
+        trials.startSlice(deadlineNanos);
+        boolean compiledAny = false;
+        while (state.nextRegion < regions.size()) {
+            if (compiledAny && System.nanoTime() >= deadlineNanos) {
+                return false;
+            }
+            var region = regions.get(state.nextRegion);
+            compiledAny = true;
+            try {
+                if (state.pendingTrial != null) {
+                    trials.resume(state.pendingTrial);
+                    state.pendingTrial = null;
+                    if (System.nanoTime() >= deadlineNanos) {
+                        return false;
+                    }
+                }
+                var program = new LootProgramCompiler(level, state.profile, state.host,
+                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables())
+                        .compileWithTrials(invocation, trials);
+                state.programs.add(program);
+                if (captureProbePrograms) {
+                    probePrograms.add(new BlackboxLootProbe.Region(region, program));
+                }
+            } catch (LootConditionTrials.Yield pending) {
+                state.pendingTrial = pending;
+                return false;
+            } catch (LootProgramCompiler.UnsupportedRule failure) {
+                state.complete = false;
+            }
+            state.nextRegion++;
+        }
+        return true;
+    }
+
+    long planMicros() {
+        return TimeUnit.NANOSECONDS.toMicros(planNanos);
+    }
+
+    long compileMicros() {
+        return TimeUnit.NANOSECONDS.toMicros(compileNanos);
+    }
+
     private static final class Preparation {
         private final LootTableSourceSnapshot tables;
         private final LootRuleSet rules;
@@ -275,6 +326,7 @@ final class LootProbabilitySimulationJob {
         private final DynamicOps<JsonElement> signatureOps;
         private final Map<LootProgramCompiler.TableCall, LootProgram.Table> sharedTables = new LinkedHashMap<>();
         private final List<LootProgram> programs = new ArrayList<>();
+        private @Nullable LootConditionTrials.Yield pendingTrial;
         private int nextRegion;
         private boolean complete;
 

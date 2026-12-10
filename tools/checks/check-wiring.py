@@ -10,6 +10,46 @@ from checkslib.json_input import read_json
 from toolslib.repo import java_files, properties, repository_files
 
 PROJECT = 'com.meteorite.unsuspiciousblock.'
+COMMON_JAVA = Path('common/src/main/java/com/meteorite/unsuspiciousblock')
+MUD_DREDGING_MODIFIER = 'data/unsuspiciousblock/loot_modifiers/mud_dredging_fishing.json'
+FLOAT_LITERAL = r'([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[fF]'
+
+
+def declaration(path: Path, name: str, initializer: str) -> tuple[str, ...]:
+    text = path.read_text(encoding='utf-8-sig')
+    match = re.search(rf'\b{name}\s*=\s*{initializer}\s*;', text)
+    if match is None:
+        raise ValueError(f'无法解析 {path.name} 中的 {name}')
+    return match.groups()
+
+
+def mud_dredging_modifier(root: Path) -> dict:
+    java = root / COMMON_JAVA
+    links = java / 'core/loottable/graph/RuntimeLootLinks.java'
+    namespace, = declaration(java / 'Constants.java', 'MOD_ID', r'"([^"]+)"')
+    fishing, = declaration(links, 'FISHING_TABLE', r'ResourceLocation\.withDefaultNamespace\("([^"]+)"\)')
+    target, = declaration(links, 'MUD_DREDGING_TABLE',
+                          r'ResourceLocation\.fromNamespaceAndPath\(Constants\.MOD_ID,\s*"([^"]+)"\)')
+    declaration(links, 'MUD_DREDGING_GATE',
+                r'new InjectionGate\(\s*ModEnchantments\.MUD_DREDGING\.location\(\),\s*'
+                r'ToolEnchantmentCondition\.DEFAULT_MIN_LEVEL,\s*Optional\.of\(MUD_DREDGING_CHANCE\)\)')
+    enchantment, = declaration(java / 'core/enchantment/ModEnchantments.java', 'MUD_DREDGING', r'key\("([^"]+)"\)')
+    minimum, = declaration(java / 'core/loottable/condition/ToolEnchantmentCondition.java', 'DEFAULT_MIN_LEVEL', r'(\d+)')
+    base, per_level = declaration(links, 'MUD_DREDGING_CHANCE',
+                                  rf'new LevelBasedValue\.Linear\({FLOAT_LITERAL},\s*{FLOAT_LITERAL}\)')
+    return {
+        'type': 'neoforge:add_table',
+        'conditions': [
+            {'condition': 'neoforge:loot_table_id', 'loot_table_id': f'minecraft:{fishing}'},
+            {
+                'condition': f'{namespace}:tool_enchantment',
+                'enchantment': f'{namespace}:{enchantment}',
+                'min_level': int(minimum),
+                'chance': {'type': 'minecraft:linear', 'base': float(base), 'per_level_above_first': float(per_level)},
+            },
+        ],
+        'table': f'{namespace}:{target}',
+    }
 
 
 def check(root: Path) -> list[Finding]:
@@ -38,6 +78,10 @@ def check(root: Path) -> list[Finding]:
     def resource_exists(module: str, name: str) -> bool:
         return name in resources.get(module, {}) or name in resources['common']
 
+    if MUD_DREDGING_MODIFIER not in resources['neoforge']:
+        report(root / 'neoforge/src/main/resources' / MUD_DREDGING_MODIFIER,
+               'loot.mud_dredging', '缺少 NeoForge 泥底打捞修改器')
+
     for module, entries in resources.items():
         for name, path in entries.items():
             if name.endswith('.json') or name == 'pack.mcmeta':
@@ -46,6 +90,11 @@ def check(root: Path) -> list[Finding]:
                 except ValueError as error:
                     report(path, 'resource.json', str(error), getattr(error, 'lineno', None))
                     continue
+                if module == 'neoforge' and name == MUD_DREDGING_MODIFIER:
+                    expected = mud_dredging_modifier(root)
+                    if (data != expected or type(data['conditions'][1]['min_level']) is not int):
+                        report(path, 'loot.mud_dredging',
+                               f'修改器须与 Fabric 泥底打捞注入一致，预期 {expected}')
                 if name.endswith('.mixins.json'):
                     if not isinstance(data, dict) or not isinstance(data.get('package'), str):
                         report(path, 'mixin.config', 'Mixin 配置须声明 package')

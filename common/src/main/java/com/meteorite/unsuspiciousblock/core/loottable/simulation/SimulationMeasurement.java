@@ -12,9 +12,12 @@ import com.mojang.serialization.DynamicOps;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * 一次完整输入的物品、子表概率证据及新增产物来源。
@@ -34,16 +37,30 @@ public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
                                     Map<String, List<ObservationCause>> causes,
                                     boolean excludedEntries) {
     public SimulationMeasurement {
-        itemProbabilities = Map.copyOf(itemProbabilities);
-        childProbabilities = Map.copyOf(childProbabilities);
-        groupProbabilities = Map.copyOf(groupProbabilities);
-        discoveredSignatures = Map.copyOf(discoveredSignatures);
-        discoveredDirectly = Set.copyOf(discoveredDirectly);
-        discoveredChildSources = Map.copyOf(discoveredChildSources);
-        discoveredInlineSources = Map.copyOf(discoveredInlineSources);
-        identityProbabilities = Map.copyOf(identityProbabilities);
-        callProbabilities = Map.copyOf(callProbabilities);
-        causes = Map.copyOf(causes);
+        itemProbabilities = orderedMap(itemProbabilities);
+        childProbabilities = orderedMap(childProbabilities);
+        groupProbabilities = orderedMap(groupProbabilities);
+        discoveredSignatures = orderedMap(discoveredSignatures);
+        discoveredDirectly = Collections.unmodifiableSet(new TreeSet<>(discoveredDirectly));
+        discoveredChildSources = orderedMap(discoveredChildSources);
+        discoveredInlineSources = orderedMap(discoveredInlineSources);
+        identityProbabilities = orderedMap(identityProbabilities);
+
+        var orderedCalls = new TreeMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
+        callProbabilities.forEach((table, calls) -> {
+            var addresses = new TreeMap<LootInvocationAddress, Probability>(MeasurementInputs.ADDRESS_ORDER);
+            addresses.putAll(calls);
+            orderedCalls.put(table, Collections.unmodifiableMap(addresses));
+        });
+        callProbabilities = Collections.unmodifiableMap(orderedCalls);
+
+        var orderedCauses = new TreeMap<String, List<ObservationCause>>();
+        causes.forEach((target, reasons) -> orderedCauses.put(target, List.copyOf(reasons)));
+        causes = Collections.unmodifiableMap(orderedCauses);
+    }
+
+    private static <K extends Comparable<? super K>, V> Map<K, V> orderedMap(Map<K, V> values) {
+        return Collections.unmodifiableMap(new TreeMap<>(values));
     }
 
     /** 空输入的已完成证据。 */

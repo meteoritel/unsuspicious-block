@@ -201,7 +201,8 @@ NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部
 
 - `tool_enchantment` 表达 `enchantment`（必填）、`min_level`（可选，默认 `1`）与 `chance`（可选 `LevelBasedValue`）。 [条件定义](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/ToolEnchantmentCondition.java)
 - `loot_world` 表达地点条件使用的世界和原点取整规则，在规则声明与条件绑定中区分实体所在世界和掉落上下文世界。 [条件定义](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/condition/LootWorldCondition.java)
-- **单一门槛声明**：钓鱼额外掉落门槛 `RuntimeLootLinks.MUD_DREDGING_GATE` 由 Fabric 注入池与 NeoForge `FishingLootModifier` 共用；被注入子表 `gameplay/fishing/mud_dredging` 自身不重复书写该门槛。
+- Fabric 以 `RuntimeLootLinks.MUD_DREDGING_GATE` 构建钓鱼父表的注入池。NeoForge 在 `mud_dredging_fishing.json` 的 `neoforge:add_table` 外层 `conditions` 声明同一附魔门槛，仓库接线检查核对两端的父表、子表、附魔、最低等级和概率曲线。
+- 考古笔记从生效的注入条件生成父表的子表入口说明、附魔等级选项及测量依赖。进入泥底打捞子表后，场景概率按该子表内容计算。
 - **时序前提**：条件类型注册必须在 `UnsuspiciousBlockCommon.init()` 之前完成（见[架构总览](../foundation/architecture.md)）。未注册的条件类型会导致整张表 JSON 解析失败。
 
 ## 7. 函数规则

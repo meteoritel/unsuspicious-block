@@ -23,9 +23,8 @@ import org.spongepowered.asm.mixin.injection.At;
  * 在钓鱼收杆流程的 loot roll 期间建立 {@code LootCapture} 作用域，
  * 使 {@link NestedLootTableMixin} 自动捕获钓鱼嵌套子表物品并汇入同一会话。
  * <p>
- * 本 Mixin 仅负责上下文生命周期管理，
- * 不再替换战利品表——战利品注入由平台专属机制处理
- * （Fabric: {@code LootTableEvents.MODIFY}，NeoForge: {@code FishingLootModifier} GLM）。
+ * Fabric 注入池和 NeoForge 的 {@code neoforge:add_table} 均在此作用域内结算，
+ * 以便平台追踪与原版钓鱼归属同一次抽取。
  */
 @Mixin(FishingHook.class)
 public abstract class FishingHookMixin {

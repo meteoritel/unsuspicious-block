@@ -58,7 +58,7 @@ public final class LootConditionTrials {
         this.level = level;
     }
 
-    void startRegion(long deadline) {
+    void startSlice(long deadline) {
         this.deadline = deadline;
     }
 
@@ -89,6 +89,22 @@ public final class LootConditionTrials {
             return unresolved;
         }
 
+        var result = resolve(condition, reading, candidates);
+        if (System.nanoTime() >= deadline) {
+            throw new Yield(condition, reading.inputs);
+        }
+        return result.estimate() == null ? unresolved : result.estimate();
+    }
+
+    // 先续完已挂起的试探，避免重新编译区域时在抵达同一条件之前再次用完预算。
+    void resume(Yield pending) {
+        var candidates = readings.get(pending.condition);
+        if (candidates != null && candidates.get(pending.inputs) instanceof Reading reading) {
+            resolve(pending.condition, reading, candidates);
+        }
+    }
+
+    private Resolved resolve(LootItemCondition condition, Reading reading, Map<Inputs, Trial> candidates) {
         try {
             observe(condition, reading);
         } catch (Yield pending) {
@@ -96,11 +112,11 @@ public final class LootConditionTrials {
             throw pending;
         }
         if (failed.contains(condition)) {
-            return unresolved;
+            return Resolved.UNAVAILABLE;
         }
         var result = finish(condition, reading);
         candidates.put(reading.inputs, result);
-        return result.estimate() == null ? unresolved : result.estimate();
+        return result;
     }
 
     private @Nullable Reading start(LootItemCondition condition, @Nullable ConditionSampling contract,
@@ -181,8 +197,9 @@ public final class LootConditionTrials {
 
     private void observe(LootItemCondition condition, Reading reading) {
         while (reading.draws < MAX_DRAWS && (reading.draws < FAST_PATH_DRAWS || reading.nanos < CONDITION_BUDGET)) {
-            if (System.nanoTime() >= deadline) {
-                throw new Yield();
+            long start = System.nanoTime();
+            if (start >= deadline) {
+                throw new Yield(condition, reading.inputs);
             }
             if (reading.draws == FAST_PATH_DRAWS - 1) {
                 reading.random.setSeed(SECOND_SEED);
@@ -190,7 +207,6 @@ public final class LootConditionTrials {
             var inputs = reading.inputs;
             var access = reading.access;
             var context = context(reading);
-            long start = System.nanoTime();
             try {
                 if (access.test(condition, context)) {
                     reading.hits++;
@@ -305,8 +321,13 @@ public final class LootConditionTrials {
     }
 
     static final class Yield extends RuntimeException {
-        Yield() {
+        private final LootItemCondition condition;
+        private final Inputs inputs;
+
+        private Yield(LootItemCondition condition, Inputs inputs) {
             super(null, null, false, false);
+            this.condition = condition;
+            this.inputs = inputs;
         }
     }
 }

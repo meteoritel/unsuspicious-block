@@ -87,7 +87,7 @@ public final class LootMeasurementCodec {
                     buf -> readList(buf, LootMeasurementCodec::readText));
             var identities = readMap(in, FriendlyByteBuf::readResourceLocation, LootMeasurementCodec::readEvidence);
             var calls = readMap(in, FriendlyByteBuf::readResourceLocation, buf ->
-                    Map.copyOf(readMap(buf, LootInvocationCodec.ADDRESS::decode, LootMeasurementCodec::readProbability)));
+                    readMap(buf, LootInvocationCodec.ADDRESS::decode, LootMeasurementCodec::readProbability));
             var causes = readMap(in, LootMeasurementCodec::readText, buf -> readList(buf, LootMeasurementCodec::readCause));
             var reading = new SimulationMeasurement(items, children, groups, discoveries, direct, childSources, inlineSources,
                     in.readBoolean(), identities, calls, causes, in.readBoolean());

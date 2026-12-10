@@ -29,7 +29,7 @@ With **Jade** installed, looking at the following targets shows extra info:
 
 ### Relics
 
-With **Relics** installed, open-water Mud Dredging adds a 2% chance to drop a Relics item, and the NeoForge version also displays select Relics chest loot and conditions in the Archaeology Journal. Additionally, `relics:data` is excluded from item signatures by default so copies of the same relic with different random attributes share one collection entry.
+With **Relics** installed, the NeoForge version displays select Relics chest loot and conditions in the Archaeology Journal. By default, item signatures exclude `relics:data` so copies of the same relic with different random attributes share one collection entry.
 
 ### Lootr (NeoForge Only)
 

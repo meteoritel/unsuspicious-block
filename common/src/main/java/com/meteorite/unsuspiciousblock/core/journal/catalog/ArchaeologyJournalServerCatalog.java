@@ -1178,20 +1178,33 @@ public final class ArchaeologyJournalServerCatalog {
         }
     }
 
-    /** 由空闲 tick 消费最多一个 ID，并在编译前优先恢复共享基准。 */
-    public static void advancePrewarm(MinecraftServer server, LootProbabilitySimulationWorker worker) {
+    /** 预热单步的结果，用于区分可继续恢复、后台任务入队和当前无表可推进。 */
+    public enum PrewarmStep { HIT, ENQUEUED, SKIPPED, EMPTY }
+
+    /**
+     * 由空闲工作器在主线程调用，每步最多消费一个表 ID，并在编译前优先恢复共享基准。
+     * 返回结果决定工作器是否可在当前 tick 继续预热。
+     */
+    public static PrewarmStep advancePrewarm(MinecraftServer server, LootProbabilitySimulationWorker worker) {
         var generation = currentGeneration();
         if (generation == null || !generation.hasPendingPrewarm() || !generation.matchesResources(server)
-                || capturedInputsChanged()) return;
+                || capturedInputsChanged()) {
+            return PrewarmStep.EMPTY;
+        }
         var table = generation.pollPrewarm();
         var entries = generation.entries(table, ignored -> true);
-        if (entries == null || entries.defaultRef() == null) return;
+        if (entries == null || entries.defaultRef() == null) {
+            return PrewarmStep.SKIPPED;
+        }
         var bound = Objects.requireNonNull(generation.resolve(entries.defaultRef(), ignored -> true));
         var input = bound.constraints().baselineInput();
         var request = captureMeasurementKey(generation, simulationRequest(generation, bound, input, null, null, null, null));
-        if (restoreMeasurement(generation, bound, request) != null) return;
+        if (restoreMeasurement(generation, bound, request) != null) {
+            return PrewarmStep.HIT;
+        }
         worker.enqueueBaseline(request);
         generation.admitBaseline(table);
+        return PrewarmStep.ENQUEUED;
     }
 
     /** 管理命令区分尚未绑定、已入队以及跨重启命中的基准。 */
