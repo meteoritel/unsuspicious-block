@@ -51,69 +51,86 @@ public final class JournalCommand {
 
     private static LiteralArgumentBuilder<CommandSourceStack> buildResetSubcommand() {
         return Commands.literal("reset")
-                .then(Commands.literal("all").executes(context -> mutateCurrentPlayer(context,
-                        ArchaeologyJournalState::clear,
-                        JournalLogHandler::clearLogs,
-                        Component.translatable("command.unsuspiciousblock.usb.journal.reset.success"))))
+                .executes(JournalCommand::resetAll)
+                .then(Commands.literal("all").executes(JournalCommand::resetAll))
                 .then(Commands.argument(TABLE_ID_ARG, ResourceLocationArgument.id())
                         .suggests((context, builder) -> suggestTableIds(context.getSource(), builder))
-                        .executes(context -> {
-                            ServerPlayer player = requirePlayer(context);
-                            ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
-                            requireTable(context.getSource(), tableId);
-                            return mutateAndSyncFull(context.getSource(), player,
-                                    state -> state.removeTable(tableId),
-                                    target -> JournalLogHandler.clearLogsForTable(target, tableId),
-                                    Component.translatable("command.unsuspiciousblock.usb.journal.reset_table.success", tableId.toString()));
-                        }));
+                        .executes(JournalCommand::resetTable));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> buildUnlockSubcommand() {
         return Commands.literal("unlock")
                 .then(Commands.literal("tables")
-                        .then(Commands.literal("all").executes(context -> {
-                            ServerPlayer player = requirePlayer(context);
-                            Map<ResourceLocation, TableDefinition> catalog = getRawCatalog(context.getSource());
-                            return mutateAndSync(context.getSource(), player, state -> {
-                                for (ResourceLocation tableId : catalog.keySet()) {
-                                    state.unlockTable(tableId);
-                                }
-                            }, Component.translatable("command.unsuspiciousblock.usb.journal.unlock.tables.all.success", catalog.size()));
-                        }))
+                        .executes(JournalCommand::unlockAllTables)
+                        .then(Commands.literal("all").executes(JournalCommand::unlockAllTables))
                         .then(Commands.argument(TABLE_ID_ARG, ResourceLocationArgument.id())
                                 .suggests((context, builder) -> suggestTableIds(context.getSource(), builder))
-                                .executes(context -> {
-                                    ServerPlayer player = requirePlayer(context);
-                                    ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
-                                    requireTable(context.getSource(), tableId);
-                                    return mutateAndSync(context.getSource(), player,
-                                            state -> state.unlockTable(tableId),
-                                            Component.translatable("command.unsuspiciousblock.usb.journal.unlock.tables.success", tableId.toString()));
-                                })))
+                                .executes(JournalCommand::unlockSingleTable)))
                 .then(Commands.literal("items")
-                        .then(Commands.literal("all").executes(context -> {
-                            ServerPlayer player = requirePlayer(context);
-                            ArchaeologyJournalServerCatalog.ensureLoaded(context.getSource().getServer());
-                            Map<ResourceLocation, TableDefinition> catalog = ArchaeologyJournalServerCatalog.displayTables();
-                            int itemCount = countTotalItems(catalog);
-                            return mutateAndSync(context.getSource(), player, state -> {
-                                for (ResourceLocation tableId : catalog.keySet()) {
-                                    unlockTableItems(state, tableId, CatalogQueryIndex.subtreeItems(catalog, tableId));
-                                }
-                            }, Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.all.success", itemCount, catalog.size()));
-                        }))
+                        .executes(JournalCommand::unlockAllItems)
+                        .then(Commands.literal("all").executes(JournalCommand::unlockAllItems))
                         .then(Commands.argument(TABLE_ID_ARG, ResourceLocationArgument.id())
                                 .suggests((context, builder) -> suggestTableIds(context.getSource(), builder))
-                                .executes(context -> {
-                                    ServerPlayer player = requirePlayer(context);
-                                    ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
-                                    requireTable(context.getSource(), tableId);
-                                    List<ItemDefinition> items = CatalogQueryIndex.subtreeItems(
-                                            ArchaeologyJournalServerCatalog.displayTables(), tableId);
-                                    return mutateAndSync(context.getSource(), player,
-                                            state -> unlockTableItems(state, tableId, items),
-                                            Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.success", tableId.toString(), items.size()));
-                                })));
+                                .executes(JournalCommand::unlockSingleTableItems)));
+    }
+
+    private static int resetAll(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        return mutateCurrentPlayer(context,
+                ArchaeologyJournalState::clear,
+                JournalLogHandler::clearLogs,
+                Component.translatable("command.unsuspiciousblock.usb.journal.reset.success"));
+    }
+
+    private static int resetTable(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = requirePlayer(context);
+        ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
+        requireTable(context.getSource(), tableId);
+        return mutateAndSyncFull(context.getSource(), player,
+                state -> state.removeTable(tableId),
+                target -> JournalLogHandler.clearLogsForTable(target, tableId),
+                Component.translatable("command.unsuspiciousblock.usb.journal.reset_table.success", tableId.toString()));
+    }
+
+    private static int unlockAllTables(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = requirePlayer(context);
+        Map<ResourceLocation, TableDefinition> catalog = getRawCatalog(context.getSource());
+        return mutateAndSync(context.getSource(), player, state -> {
+            for (ResourceLocation tableId : catalog.keySet()) {
+                state.unlockTable(tableId);
+            }
+        }, Component.translatable("command.unsuspiciousblock.usb.journal.unlock.tables.all.success", catalog.size()));
+    }
+
+    private static int unlockSingleTable(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = requirePlayer(context);
+        ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
+        requireTable(context.getSource(), tableId);
+        return mutateAndSync(context.getSource(), player,
+                state -> state.unlockTable(tableId),
+                Component.translatable("command.unsuspiciousblock.usb.journal.unlock.tables.success", tableId.toString()));
+    }
+
+    private static int unlockAllItems(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = requirePlayer(context);
+        ArchaeologyJournalServerCatalog.ensureLoaded(context.getSource().getServer());
+        Map<ResourceLocation, TableDefinition> catalog = ArchaeologyJournalServerCatalog.displayTables();
+        int itemCount = countTotalItems(catalog);
+        return mutateAndSync(context.getSource(), player, state -> {
+            for (ResourceLocation tableId : catalog.keySet()) {
+                unlockTableItems(state, tableId, CatalogQueryIndex.subtreeItems(catalog, tableId));
+            }
+        }, Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.all.success", itemCount, catalog.size()));
+    }
+
+    private static int unlockSingleTableItems(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        ServerPlayer player = requirePlayer(context);
+        ResourceLocation tableId = ResourceLocationArgument.getId(context, TABLE_ID_ARG);
+        requireTable(context.getSource(), tableId);
+        List<ItemDefinition> items = CatalogQueryIndex.subtreeItems(
+                ArchaeologyJournalServerCatalog.displayTables(), tableId);
+        return mutateAndSync(context.getSource(), player,
+                state -> unlockTableItems(state, tableId, items),
+                Component.translatable("command.unsuspiciousblock.usb.journal.unlock.items.success", tableId.toString(), items.size()));
     }
 
     private static void unlockTableItems(ArchaeologyJournalState state, ResourceLocation tableId,

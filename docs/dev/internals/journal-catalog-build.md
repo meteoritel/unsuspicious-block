@@ -46,9 +46,9 @@ flowchart TD
 - **`catalog status`**。显示待预热、队列、L2 命中与基准状态，并列出静态编译失败的表及原因。模拟失败详情见服务端日志。
 - **构建诊断**。`Loot catalog projection` 的 DEBUG 记录提供投影工作量、额外路径说明工作量、耗时及覆盖原因。`Constants.LOOT_PROFILE_LEVEL`（支持 `-Dusb.loot.profile=true` 提升为 INFO）输出四层编码分段字节、规则池复用、客户端冷热缓存命中与时序拆段，以及模拟详情。缓存汇总见[调度与性能观测](loottable-mechanics.md#4-调度与性能观测)。
 - **`catalog list`**：列出当前静态目录，使用常规名称解析。缺失翻译仍在目录加载结束时集中汇总。
-- **`unlock tables <all|table_id>`**：读取启动即完整的静态视图（`staticTables()`）；选择目标为必填项。
-- **`unlock items <all|table_id>`**：按当前展示视图解锁本表与后代的去重物品。共享子表只遍历一次，后续求值发现的物品由实际发现或再次执行命令处理。
-- **`reset <all|table_id>`**：修改执行玩家的进度，发送全量状态，再清除相应日志。普通解锁使用增量状态同步。
+- **`unlock tables [all|table_id]`**：读取启动即完整的静态视图（`staticTables()`）；省略最后一个参数时默认为 `all`。
+- **`unlock items [all|table_id]`**：按当前展示视图解锁本表与后代的去重物品；省略最后一个参数时默认为 `all`。共享子表只遍历一次，后续求值发现的物品由实际发现或再次执行命令处理。
+- **`reset [all|table_id]`**：修改执行玩家的进度，发送全量状态，再清除相应日志；省略最后一个参数时默认为 `all`。普通解锁使用增量状态同步。
 - **执行者**：玩家进度命令要求玩家源，控制台可用 `/execute as <player> run usb journal ...`；目录维护可直接由控制台执行。裸 `/usb` 根据已注册树生成用法导航。
 
 ## 4. 相关文档
