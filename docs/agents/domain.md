@@ -27,4 +27,6 @@ Issue 标题、重构建议、问题假设及其他输出中的领域概念，�
 
 - [0001 未建模全局修改器存在时发布参考基线概率](../adr/0001-baseline-probability-under-opaque-modifiers.md)
 - [0002 未知战利品条件默认启用带缺参感知的安全条件试探](../adr/0002-automatic-guarded-condition-trials.md)
-- [0003 不透明修改器采用按需隔离黑箱试抽与持久化实机观测互补](../adr/0003-sandbox-probing-and-observation-for-opaque-modifiers.md)
+- [0004 服务端概率缓存收束为单层精简结果缓存](../adr/0004-single-layer-probability-result-cache.md)
+- [0005 不透明修改器采用可跨重启持久化的按需黑箱试抽与实机观测互补](../adr/0005-persistent-on-demand-blackbox-probing.md)
+- [0006 开发期性能剖析与生产日志采用启动期硬布尔开关隔离](../adr/0006-hard-flag-isolation-for-profiling-logs.md)
