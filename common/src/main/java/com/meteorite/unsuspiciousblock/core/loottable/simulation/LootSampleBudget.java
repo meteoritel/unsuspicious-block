@@ -137,6 +137,13 @@ final class LootSampleBudget {
         for (var function : functions) {
             LootProgramSampler.requireKnown(function.gate());
             if (function.gate().chance() == 0) continue;
+            var replacement = function.replacement();
+            if (replacement != null) {
+                var drawn = table(replacement.target());
+                count = Math.max(count, drawn.count());
+                perStack = bounded(perStack + drawn.work() + drawn.stacks() + 1);
+                continue;
+            }
             var group = function.group();
             if (group != null) {
                 var nested = functions(new Shape(0, 1, count), group.steps());

@@ -69,6 +69,7 @@ final class LootProgramCompiler {
     private final @Nullable Map<TableCall, LootProgram.Table> sharedTables;
     private final Set<ResourceLocation> sensitiveTables;
     private final Map<TableCall, LootProgram.Table> tables = new LinkedHashMap<>();
+    private final Map<LootProgram.Table, Boolean> singleStackTables = new IdentityHashMap<>();
     private LootNativeFunctions nativeFunctions;
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private final Set<ResourceLocation> fullCalls = new HashSet<>();
@@ -318,13 +319,72 @@ final class LootProgramCompiler {
             rolls = LootNumberDistribution.rolls(pool.rolls, pool.bonusRolls, this.profile.luck(), host.values().enchantmentLevel());
         } catch (UnsupportedRule exception) {
             return new LootProgram.Pool(gate, Map.of(1, 1.0),
-                    shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions), true);
+                    shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), poolFunctions(shape, depth), true);
         }
         if (rolls.keySet().stream().allMatch(count -> count == 0)) {
             return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         }
         return new LootProgram.Pool(gate, rolls,
-                shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), functions(pool.functions));
+                shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), poolFunctions(shape, depth));
+    }
+
+    private List<LootProgram.Function> poolFunctions(PoolShape shape, int depth) {
+        if (shape.replacements().isEmpty()) {
+            return functions(shape.pool().functions);
+        }
+        List<LootProgram.Function> compiled = new ArrayList<>();
+        var active = new LinkedHashSet<ResourceKey<LootItemFunction>>();
+        for (int index = 0; index < shape.pool().functions.size(); index++) {
+            var replacement = shape.replacements().get(index);
+            if (replacement == null) {
+                compileFunctions(List.of(shape.pool().functions.get(index)), compiled, active, 0);
+                continue;
+            }
+            var gate = all(replacement.conditions());
+            if (!gate.impossible()) {
+                var site = replacement.call();
+                var target = namedTable(site.target(), depth + 1);
+                compiled.add(LootProgram.Function.replaceStack(gate, site, target, emitsAtMostOneStack(target)));
+            }
+        }
+        return List.copyOf(compiled);
+    }
+
+    // 命中向量只有“至少出现一次”的证据。证明一次原始抽取最多产出一栈后才能用于首栈求值。
+    private boolean emitsAtMostOneStack(LootProgram.Table table) {
+        var known = singleStackTables.get(table);
+        if (known != null) {
+            return known;
+        }
+        boolean single = hasSingleRollOutput(table);
+        singleStackTables.put(table, single);
+        return single;
+    }
+
+    private boolean hasSingleRollOutput(LootProgram.Table table) {
+        if (table.pools().size() > 1) {
+            return false;
+        }
+        for (var pool : table.pools()) {
+            if (pool.opaque() || pool.rolls().keySet().stream().anyMatch(rolls -> rolls > 1)
+                    || !pool.entries().stream().allMatch(this::emitsAtMostOneStack)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean emitsAtMostOneStack(LootProgram.Entry entry) {
+        if (entry.mode() == LootExpansion.OPAQUE) {
+            return false;
+        }
+        for (var ticket : entry.tickets()) {
+            if (ticket.opaqueOutput() != null || ticket.items().size() > 1
+                    || ticket.child() != null && (!ticket.items().isEmpty() || !emitsAtMostOneStack(ticket.child().table()))) {
+                return false;
+            }
+        }
+        return entry.children().stream().allMatch(this::emitsAtMostOneStack);
     }
 
     private LootProgram.Entry entry(EntryShape shape, int depth) {

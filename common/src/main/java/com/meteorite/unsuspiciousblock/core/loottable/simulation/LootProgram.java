@@ -238,44 +238,52 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     record Function(Gate gate, List<Outcome> outcomes,
                     @Nullable StackOutcomes stackOutcomes, int maximumOutcomes,
                     @Nullable UnknownReason uncertainty, @Nullable Item uncertainReplacement,
-                    @Nullable Tag input, StackEffect effect, @Nullable FunctionGroup group) {
+                    @Nullable Tag input, StackEffect effect, @Nullable FunctionGroup group,
+                    @Nullable StackReplacement replacement) {
         Function(Gate gate, List<Outcome> outcomes) {
-            this(gate, outcomes, null, outcomes.size(), null, null, null, StackEffect.NONE, null);
+            this(gate, outcomes, null, outcomes.size(), null, null, null, StackEffect.NONE, null, null);
         }
 
         static Function dynamic(Gate gate, int maximumOutcomes, StackOutcomes outcomes) {
-            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null, null, StackEffect.NONE, null);
+            return new Function(gate, List.of(), outcomes, maximumOutcomes, null, null, null, StackEffect.NONE, null, null);
         }
 
         static Function uncertain(Gate gate, @Nullable Item replacement) {
-            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement, null, StackEffect.NONE, null);
+            return new Function(gate, List.of(), null, 0, UnknownReason.UNSUPPORTED_EXECUTION, replacement, null, StackEffect.NONE, null, null);
         }
 
         static Function levelEnchantments(Gate gate, StackOutcomes outcomes, UnknownReason reason) {
-            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK, null, StackEffect.NONE, null);
+            return new Function(gate, List.of(), outcomes, 2, reason, Items.ENCHANTED_BOOK, null, StackEffect.NONE, null, null);
         }
 
         static Function group(Gate gate, List<Function> steps, @Nullable ItemPredicate predicate, @Nullable Tag input) {
             return new Function(gate, List.of(), null, 0, null, null, input, StackEffect.NONE,
-                    new FunctionGroup(steps, predicate));
+                    new FunctionGroup(steps, predicate), null);
+        }
+
+        static Function replaceStack(Gate gate, LootCallSite site, Table target, boolean singleOutput) {
+            return new Function(gate, List.of(), null, 0, null, null, null, StackEffect.NONE, null,
+                    new StackReplacement(site, target, singleOutput));
         }
 
         Function withInput(Tag value) {
-            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, value, effect, group);
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, value, effect, group, replacement);
         }
 
         Function withEffect(StackEffect value) {
-            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, input, value, group);
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, uncertainty, uncertainReplacement, input, value, group, replacement);
         }
 
         Function withUncertainty(UnknownReason reason) {
-            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, reason, uncertainReplacement, input, effect, group);
+            return new Function(gate, outcomes, stackOutcomes, maximumOutcomes, reason, uncertainReplacement, input, effect, group, replacement);
         }
 
         List<Outcome> outcomes(ItemStack stack) {
             return stackOutcomes == null ? outcomes : stackOutcomes.resolve(stack);
         }
     }
+
+    record StackReplacement(LootCallSite site, Table target, boolean singleOutput) {}
 
     record FunctionGroup(List<Function> steps, @Nullable ItemPredicate predicate) {}
 

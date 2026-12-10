@@ -1,6 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
@@ -22,6 +24,7 @@ import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.ActiveLootModifierAccess;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
@@ -164,6 +167,11 @@ public final class NeoForgeLootPipeline {
         @Override
         public List<LootModifierRule> rules() {
             return published;
+        }
+
+        @Override
+        public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+            return conditions.resolveCondition(condition, ops);
         }
 
         @Override

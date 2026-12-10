@@ -201,7 +201,8 @@ final class LootListProjection {
     }
 
     private static boolean changesIdentity(List<LootProgram.Function> functions) {
-        return functions.stream().anyMatch(function -> function.effect().transfer() != null
+        return functions.stream().anyMatch(function -> function.replacement() != null
+                || function.effect().transfer() != null
                 || function.group() != null && changesIdentity(function.group().steps())
                 || function.uncertainty() != null && function.uncertainReplacement() != Items.AIR
                 || function.input() instanceof CompoundTag input && LootNativeFunctions.SMELTING.equals(input.getString("kind")));
@@ -249,6 +250,12 @@ final class LootListProjection {
     private static LootProgram.Table historyTable(LootProgram.Table table, Set<List<LootCallSite>> paths) {
         var pools = new ArrayList<LootProgram.Pool>();
         for (var pool : table.pools()) {
+            boolean invokesReplacement = pool.functions().stream().anyMatch(function -> function.replacement() != null
+                    && paths.stream().anyMatch(path -> path.getFirst().equals(function.replacement().site())));
+            if (invokesReplacement) {
+                pools.add(pool);
+                continue;
+            }
             var entries = pool.entries().stream().map(entry -> historyEntry(entry, paths)).toList();
             if (entries.stream().noneMatch(LootListProjection::invokesHistory)) continue;
             pools.add(new LootProgram.Pool(pool.gate(), pool.rolls(), entries, List.of(), pool.opaque()));

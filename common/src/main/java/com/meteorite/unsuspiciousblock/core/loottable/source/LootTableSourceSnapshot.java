@@ -45,6 +45,8 @@ import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer
 import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 import net.minecraft.world.level.storage.loot.entries.SequentialEntry;
 import net.minecraft.world.level.storage.loot.entries.TagEntry;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
@@ -55,6 +57,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -307,20 +310,38 @@ public final class LootTableSourceSnapshot {
         }
     }
 
-    private static TableShape shape(ResourceLocation id, LootTable table, String position, int depth) {
+    private TableShape shape(ResourceLocation id, LootTable table, String position, int depth) {
         List<PoolShape> pools = new ArrayList<>(table.pools.size());
         List<LootCallSite> calls = new ArrayList<>();
+        List<StackReplacement> stackReplacements = new ArrayList<>();
         for (int index = 0; index < table.pools.size(); index++) {
             LootPool pool = table.pools.get(index);
-            pools.add(new PoolShape(pool,
-                    entries(id, pool.entries, position + "/pools/" + index + "/entries", calls,
-                            depth + TABLE_TO_ENTRY_DEPTH)));
+            String poolPath = position + "/pools/" + index;
+            var entries = entries(id, pool.entries, poolPath + "/entries", calls, stackReplacements,
+                    depth + TABLE_TO_ENTRY_DEPTH);
+            Map<Integer, StackReplacement> replacements = new LinkedHashMap<>();
+            for (int functionIndex = 0; functionIndex < pool.functions.size(); functionIndex++) {
+                if (!(pool.functions.get(functionIndex) instanceof LootItemConditionalFunction function)) {
+                    continue;
+                }
+                var target = Services.PLATFORM.lootStackReplacementTarget(function, this.ops);
+                if (target != null) {
+                    var call = new LootCallSite(id, target, poolPath + "/functions/" + functionIndex,
+                            LootCallSite.Kind.NATIVE_RAW);
+                    var replacement = new StackReplacement(call, function);
+                    replacements.put(functionIndex, replacement);
+                    calls.add(call);
+                    stackReplacements.add(replacement);
+                }
+            }
+            pools.add(new PoolShape(pool, entries, Collections.unmodifiableMap(replacements)));
         }
-        return new TableShape(table, List.copyOf(pools), List.copyOf(calls), false);
+        return new TableShape(table, List.copyOf(pools), List.copyOf(calls), List.copyOf(stackReplacements), false);
     }
 
-    private static List<EntryShape> entries(ResourceLocation id, List<LootPoolEntryContainer> entries,
-                                            String parent, List<LootCallSite> calls, int depth) {
+    private List<EntryShape> entries(ResourceLocation id, List<LootPoolEntryContainer> entries,
+                                     String parent, List<LootCallSite> calls, List<StackReplacement> stackReplacements,
+                                     int depth) {
         List<EntryShape> result = new ArrayList<>(entries.size());
         for (int index = 0; index < entries.size(); index++) {
             LootPoolEntryContainer entry = entries.get(index);
@@ -334,16 +355,17 @@ public final class LootTableSourceSnapshot {
             } else if (kind == EntryKind.INLINE_TABLE) {
                 LootTable table = ((NestedLootTable) entry).contents.right().orElseThrow();
                 TableShape inline = depth + 1 + TABLE_TO_ENTRY_DEPTH > MAX_ENTRY_DEPTH
-                        ? new TableShape(table, List.of(), List.of(), true)
+                        ? new TableShape(table, List.of(), List.of(), List.of(), true)
                         : shape(id, table, position + "/value", depth + 1);
                 calls.addAll(inline.calls());
+                stackReplacements.addAll(inline.stackReplacements());
                 result.add(new EntryShape(entry, kind, position, List.of(), null, inline));
             } else if (entry instanceof CompositeEntryBase composite && !composite.children.isEmpty()) {
                 if (depth >= MAX_ENTRY_DEPTH) {
                     result.add(new EntryShape(entry, EntryKind.DEPTH_LIMIT, position, List.of(), null, null));
                 } else {
                     result.add(new EntryShape(entry, kind, position,
-                            entries(id, composite.children, position + "/children", calls, depth + 1), null, null));
+                            entries(id, composite.children, position + "/children", calls, stackReplacements, depth + 1), null, null));
                 }
             } else {
                 result.add(new EntryShape(entry, kind, position, List.of(), null, null));
@@ -381,7 +403,7 @@ public final class LootTableSourceSnapshot {
 
     /** 生效表的池及其本地具名调用，内联表的调用保留出现顺序。 */
     public record TableShape(LootTable table, List<PoolShape> pools, List<LootCallSite> calls,
-                             boolean depthCutoff) {
+                             List<StackReplacement> stackReplacements, boolean depthCutoff) {
         /** 表的运行时实现是否由共用结构描述。 */
         public boolean known() {
             return !depthCutoff && table.getClass() == LootTable.class && pools.stream().allMatch(PoolShape::known);
@@ -393,8 +415,30 @@ public final class LootTableSourceSnapshot {
         }
     }
 
+    /** 池函数的子表调用及其实际触发条件。 */
+    public record StackReplacement(LootCallSite call, LootItemConditionalFunction function) {
+        /** 读取同一个生效函数对象的触发条件。 */
+        public List<LootItemCondition> conditions() {
+            return function.predicates;
+        }
+    }
+
     /** 生效池及其条目形状。 */
-    public record PoolShape(LootPool pool, List<EntryShape> entries) {
+    public record PoolShape(LootPool pool, List<EntryShape> entries, Map<Integer, StackReplacement> replacements) {
+        /** 返回指定位置起仍对同一个原物品栈生效的普通函数。 */
+        public List<LootItemFunction> ordinaryFunctions(int start) {
+            if (replacements.isEmpty()) {
+                return pool.functions.subList(start, pool.functions.size());
+            }
+            List<LootItemFunction> ordinary = new ArrayList<>();
+            for (int index = start; index < pool.functions.size(); index++) {
+                if (!replacements.containsKey(index)) {
+                    ordinary.add(pool.functions.get(index));
+                }
+            }
+            return ordinary;
+        }
+
         private boolean known() {
             return pool.getClass() == LootPool.class && entries.stream().allMatch(EntryShape::known);
         }

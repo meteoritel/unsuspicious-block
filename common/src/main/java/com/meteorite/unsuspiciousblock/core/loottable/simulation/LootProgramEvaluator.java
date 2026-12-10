@@ -606,10 +606,15 @@ final class LootProgramEvaluator {
         }
     }
 
-    private static void collectFunctionFacts(List<LootProgram.Function> functions, Set<ConditionIdentity> names) {
+    private void collectFunctionFacts(List<LootProgram.Function> functions, Set<ConditionIdentity> names) {
         for (var function : functions) {
             names.addAll(function.gate().facts());
-            if (function.group() != null) collectFunctionFacts(function.group().steps(), names);
+            if (function.group() != null) {
+                collectFunctionFacts(function.group().steps(), names);
+            }
+            if (function.replacement() != null) {
+                names.addAll(tableFacts(function.replacement().target()).reads());
+            }
         }
     }
 
@@ -1043,7 +1048,8 @@ final class LootProgramEvaluator {
         if (site != null && !call.full()) {
             var observed = entranceEvents(call, use, route, path);
             if (!observed.isEmpty()) {
-                probes = join(List.of(new EntranceProbe(use.functions().size(), call.split(), List.copyOf(observed))), probes);
+                var stage = call.split() ? CallbackStage.ENABLED : CallbackStage.NONEMPTY;
+                probes = join(List.of(new EntranceProbe(use.functions().size(), stage, List.copyOf(observed))), probes);
             }
         }
         return new TableUse(use.functions(), use.split() || call.split(), route, probes, path);
@@ -1066,6 +1072,9 @@ final class LootProgramEvaluator {
     }
 
     private Vector stack(ItemStack stack, TableUse use) {
+        if (evaluatingStack) {
+            return stack(stack, use, 0, Map.of(), false);
+        }
         stackWork = MAX_STACK_WORK;
         evaluatingStack = true;
         try {
@@ -1089,10 +1098,12 @@ final class LootProgramEvaluator {
             var later = use.probes().stream().filter(probe -> index != functions.size() - probe.outerFunctions()).toList();
             var withoutProbe = new TableUse(functions, use.split(), use.route(), later, use.path());
             var output = stack(stack, withoutProbe, index, unknown, looseCount);
-            if (stack.isEmpty()) return output;
             var events = new LinkedHashMap<>(output.events());
             for (var probe : matching) {
-                if (probe.split() && !enabled.test(stack)) continue;
+                if (probe.stage() != CallbackStage.RAW && stack.isEmpty()
+                        || probe.stage() == CallbackStage.ENABLED && !enabled.test(stack)) {
+                    continue;
+                }
                 charge(probe.observations().size());
                 for (var event : probe.observations()) events.put(event, Bounds.ONE);
             }
@@ -1110,7 +1121,14 @@ final class LootProgramEvaluator {
                 && (effect.transfer() == null || stack.item != Items.BOOK)) {
             return stack(stack, use, index + 1, unknown, looseCount);
         }
+        var replacement = function.replacement();
+        if (replacement != null && stack.isEmpty()) {
+            return stack(stack, use, index + 1, unknown, looseCount);
+        }
         var missed = gate.equals(Gate.ALWAYS) ? Vector.ZERO : stack(stack, use, index + 1, unknown, looseCount);
+        if (replacement != null) {
+            return applyGate(gate, missed, replaceStack(replacement, stack, use, index, unknown, looseCount));
+        }
         var group = function.group();
         if (group != null) {
             var next = join(functions.subList(0, index), join(group.steps(), remaining));
@@ -1237,6 +1255,33 @@ final class LootProgramEvaluator {
         var nonempty = LootProgram.copyForFunction(stack);
         nonempty.setCount(Math.max(1, stack.getCount()));
         return stack(empty, use, index, unknown, false).envelope(stack(nonempty, use, index, unknown, true), reason);
+    }
+
+    private Vector replaceStack(LootProgram.StackReplacement replacement, ItemStack stack, TableUse use, int index,
+                                Map<DataComponentType<?>, UnknownReason> unknown, boolean looseCount) {
+        // 边际向量可精确表达单栈回调。跨调用帧的池函数和多栈顺序由逐次回放处理。
+        if (!replacement.singleOutput() || !use.path().isEmpty()
+                && !use.path().getLast().target().equals(replacement.site().source())) {
+            return opaqueStack(stack, use, index, UnknownReason.UNSUPPORTED_EXECUTION);
+        }
+
+        var remaining = use.functions().subList(index + 1, use.functions().size());
+        var continued = use.withFunctions(remaining)
+                .withUnreadableCondition(use.functions().get(index).gate().unreadableCondition());
+        var child = childUse(new LootProgram.Call(replacement.site(), replacement.target()), continued);
+        var callback = new Event(null, null, false, null, replacement.site());
+        // 在后续函数之前观察回调，零回调才保留原栈，空栈回调仍然消耗原栈。
+        var probe = new EntranceProbe(remaining.size(), CallbackStage.RAW, List.of(callback));
+        var applied = new TableUse(child.functions(), child.split(), child.route(),
+                join(List.of(probe), child.probes()), child.path());
+        var emitted = table(replacement.target(), applied);
+        if (emitted.gaps().targets().containsKey(callback)) {
+            return opaqueStack(stack, use, index, emitted.gaps().targets().get(callback));
+        }
+        var noCallback = emitted.get(callback).complement();
+        var retainedInput = noCallback.impossible() ? Vector.ZERO
+                : stack(stack, use, index + 1, unknown, looseCount).scale(noCallback);
+        return emitted.without(callback).plus(retainedInput);
     }
 
     private static Vector applyGate(Gate gate, Vector missed, Vector hit) {
@@ -1641,9 +1686,13 @@ final class LootProgramEvaluator {
         }
     }
 
-    record Event(String item, ResourceLocation child, boolean raw, Query query) {
+    record Event(String item, ResourceLocation child, boolean raw, Query query, @Nullable LootCallSite rawCall) {
         Event(String item, ResourceLocation child, boolean raw) {
             this(item, child, raw, null);
+        }
+
+        Event(String item, ResourceLocation child, boolean raw, Query query) {
+            this(item, child, raw, query, null);
         }
 
         static Event projection(Query query) {
@@ -1664,7 +1713,11 @@ final class LootProgramEvaluator {
         }
     }
 
-    private record EntranceProbe(int outerFunctions, boolean split, List<Event> observations) {
+    private enum CallbackStage {
+        RAW, NONEMPTY, ENABLED
+    }
+
+    private record EntranceProbe(int outerFunctions, CallbackStage stage, List<Event> observations) {
     }
 
     private record TableUse(List<LootProgram.Function> functions, boolean split, Route<LootCallSite> route,
@@ -1774,6 +1827,15 @@ final class LootProgramEvaluator {
             Map<Event, Bounds> copy = new LinkedHashMap<>(events);
             copy.put(event, Bounds.ONE);
             return new Vector(copy, items, children, gaps);
+        }
+
+        Vector without(Event event) {
+            if (!events.containsKey(event)) {
+                return this;
+            }
+            var remaining = new LinkedHashMap<>(events);
+            remaining.remove(event);
+            return new Vector(remaining, items, children, gaps);
         }
 
         Vector map(Function<Bounds, Bounds> transform) {

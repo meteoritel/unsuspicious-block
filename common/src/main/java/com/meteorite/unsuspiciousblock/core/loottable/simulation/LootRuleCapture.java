@@ -1,13 +1,18 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 
@@ -20,6 +25,11 @@ public final class LootRuleCapture {
 
         /** 确保给定表集合可能涉及的修改器完成编译，返回按原始加载顺序排列的最新激活规则。 */
         Activation ensureScope(Set<ResourceLocation> tables);
+
+        /** 解析本资源代的生效条件，并按需记录外部状态依赖。 */
+        default @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+            return Services.PLATFORM.resolveLootCondition(condition, ops);
+        }
 
         /** 仅检查影响指定活跃表集合的已编译修改器是否存在输入变动。 */
         default boolean inputsChanged(Set<ResourceLocation> activeTables) {
@@ -54,11 +64,14 @@ public final class LootRuleCapture {
     private final Provider provider;
 
     public LootRuleCapture(List<LootModifierRule> rules) {
-        this(rules, () -> false, UnaryOperator.identity());
+        this(rules, Services.PLATFORM::resolveLootCondition, () -> false, UnaryOperator.identity());
     }
 
-    public LootRuleCapture(List<LootModifierRule> rules, BooleanSupplier changed, UnaryOperator<LootRuleCapture> refresh) {
-        this.provider = new StaticProvider(List.copyOf(rules), changed, refresh);
+    /** 捕获固定修改器及与本代绑定的外部条件。仅在依赖变动时创建新句柄。 */
+    public LootRuleCapture(List<LootModifierRule> rules,
+                           BiFunction<LootItemCondition, DynamicOps<JsonElement>, LootConditionSemanticResult> conditions,
+                           BooleanSupplier changed, UnaryOperator<LootRuleCapture> refresh) {
+        this.provider = new StaticProvider(List.copyOf(rules), conditions, changed, refresh);
     }
 
     public LootRuleCapture(Provider provider) {
@@ -72,6 +85,11 @@ public final class LootRuleCapture {
     /** 仅在服务端线程调用：确保给定表集合涉及的修改器已完成编译。 */
     public Activation ensureScope(Set<ResourceLocation> tables) {
         return provider.ensureScope(tables);
+    }
+
+    /** 返回本代的平台条件语义，缺省时由公共条件声明解释。 */
+    public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+        return provider.resolveCondition(condition, ops);
     }
 
     /** 仅在服务端线程调用：仅刷新影响指定活跃表集合且输入变动的修改器。 */
@@ -115,7 +133,9 @@ public final class LootRuleCapture {
         return provider.stats();
     }
 
-    private record StaticProvider(List<LootModifierRule> rules, BooleanSupplier changed,
+    private record StaticProvider(List<LootModifierRule> rules,
+                                  BiFunction<LootItemCondition, DynamicOps<JsonElement>, LootConditionSemanticResult> conditions,
+                                  BooleanSupplier changed,
                                   UnaryOperator<LootRuleCapture> refresh) implements Provider {
         @Override
         public Activation ensureScope(Set<ResourceLocation> tables) {
@@ -128,8 +148,13 @@ public final class LootRuleCapture {
         }
 
         @Override
+        public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+            return conditions.apply(condition, ops);
+        }
+
+        @Override
         public LootRuleCapture refresh(LootRuleCapture previous, Set<ResourceLocation> activeTables) {
-            return refresh.apply(previous);
+            return changed.getAsBoolean() ? refresh.apply(previous) : previous;
         }
 
         @Override

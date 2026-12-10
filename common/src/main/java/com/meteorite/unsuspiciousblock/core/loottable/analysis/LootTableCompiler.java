@@ -10,6 +10,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateRefere
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.mojang.serialization.DynamicOps;
@@ -57,6 +58,7 @@ public final class LootTableCompiler {
     private final DynamicOps<JsonElement> lootOps;
     private final LootTableSourceSnapshot sources;
     private final LootConditionDescriptions conditionDescriptions;
+    private final LootRuleSet rules;
     private final Map<ResourceLocation, Compilation> compiledById = new HashMap<>();
     private final Map<LootItemFunction, JsonElement> encodedFunctions = new IdentityHashMap<>();
 
@@ -72,11 +74,13 @@ public final class LootTableCompiler {
         }
     }
 
+    /** 同一资源代的静态目录与概率分析共享冻结的条件结果。 */
     public LootTableCompiler(HolderLookup.Provider registries, LootTableSourceSnapshot sources,
-                             LootConditionDescriptions conditionDescriptions) {
+                             LootConditionDescriptions conditionDescriptions, LootRuleSet rules) {
         this.lootOps = RegistryOps.create(JsonOps.INSTANCE, registries);
         this.sources = sources;
         this.conditionDescriptions = conditionDescriptions;
+        this.rules = rules;
     }
 
     /**
@@ -304,9 +308,24 @@ public final class LootTableCompiler {
             state.poolBonusRolls = knownNumber(pool.bonusRolls);
             state.inheritedConditions = LootParseUtil.appendConditions(previousConditions,
                     conditions(pool.conditions, state.tableId + position + "/conditions", state));
-            state.inheritedFunctions = prependFunctions(encodeFunctions(pool.functions), previousFunctions);
+            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.ordinaryFunctions(0)), previousFunctions);
+            int firstEntry = state.events.size();
             for (EntryShape entry : shape.entries()) {
                 walkEntry(entry, state);
+            }
+            if (state.events.size() > firstEntry || pool.getClass() != LootPool.class || state.opaqueEntries) {
+                for (var replacement : shape.replacements().entrySet()) {
+                    var call = replacement.getValue().call();
+                    var gate = conditions(replacement.getValue().conditions(), state.tableId + call.position() + "/conditions", state);
+                    if (allOf(gate) == NEVER) {
+                        continue;
+                    }
+                    var tail = encodeFunctions(shape.ordinaryFunctions(replacement.getKey() + 1));
+                    var context = new CompiledLootTable.EventContext(gate, tail,
+                            state.inheritedConditions, previousFunctions, state.luckAffected,
+                            state.inheritedLuckSpecs, new LuckSpec(1, 0, state.poolRolls, state.poolBonusRolls));
+                    state.events.add(new CompiledLootTable.ReferenceSite(call, context));
+                }
             }
         } finally {
             state.inheritedConditions = previousConditions;
@@ -347,7 +366,7 @@ public final class LootTableCompiler {
 
     private List<LootConditionInfo> conditions(List<LootItemCondition> conditions, String position, CompileState state) {
         List<LootConditionInfo> analyzed = LootConditionHandlers.analyzeAll(
-                conditions, this.lootOps, this.conditionDescriptions, position);
+                conditions, this.lootOps, this.conditionDescriptions, position, sources.predicateReferences(), rules::resolvedCondition);
         collectResolvedFromList(analyzed, state.resolvedConditions);
         return analyzed;
     }

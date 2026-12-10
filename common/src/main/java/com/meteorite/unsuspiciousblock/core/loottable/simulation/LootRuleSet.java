@@ -335,8 +335,10 @@ public final class LootRuleSet {
      * 冻结本代次的条件值，供目录、概率及指纹使用同一份解析结果。
      */
     public @Nullable LootConditionSemanticResult resolvedCondition(LootItemCondition condition) {
-        return resolvedConditions.computeIfAbsent(condition, key -> Optional.ofNullable(
-                LootConditionHandlers.resolveSemantic(key, ops, descriptions))).orElse(null);
+        return resolvedConditions.computeIfAbsent(condition, key -> {
+            var platform = capture.resolveCondition(key, ops);
+            return Optional.ofNullable(platform == null ? descriptions.resolve(key, ops) : platform);
+        }).orElse(null);
     }
 
     /**

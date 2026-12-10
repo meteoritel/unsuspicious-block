@@ -1,6 +1,11 @@
 package com.meteorite.unsuspiciousblock.platform;
 
+import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
+import com.meteorite.unsuspiciousblock.platform.plugin.artifacts.ArtifactsLootConditions;
+import com.meteorite.unsuspiciousblock.platform.plugin.artifacts.ArtifactsPoolFunction;
+import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
@@ -20,12 +25,30 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.SemanticVersion;
+import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Fabric 平台实现 */
 public class FabricPlatformHelper implements IPlatformHelper {
+    private static final int SUPPORTED_ARTIFACTS_MAJOR = 13;
+
+    private static final class ArtifactsLoot {
+        private static final boolean ENABLED = FabricLoader.getInstance()
+                .getModContainer(ArtifactsLootConditions.MOD_ID)
+                .map(container -> container.getMetadata().getVersion())
+                .map(version -> version instanceof SemanticVersion semantic
+                        && semantic.getVersionComponent(0) == SUPPORTED_ARTIFACTS_MAJOR)
+                .orElse(false);
+    }
+
+    @Override
+    public @Nullable ResourceLocation lootStackReplacementTarget(LootItemConditionalFunction function, DynamicOps<JsonElement> ops) {
+        return ArtifactsLoot.ENABLED ? ArtifactsPoolFunction.target(function, ops) : null;
+    }
 
     @Override
     public String getPlatformName() {
@@ -39,9 +62,23 @@ public class FabricPlatformHelper implements IPlatformHelper {
 
     @Override
     public LootRuleCapture captureLootRules(MinecraftServer server) {
-        return new LootRuleCapture(List.of(
+        var rules = List.of(
                 archaeologyReplacement(LootInjection.TRAIL_RUINS_COMMON_ID, ModItems.ANCIENT_COIN, LootInjection.ANCIENT_COIN_CHANCE),
-                archaeologyReplacement(LootInjection.TRAIL_RUINS_RARE_ID, ModItems.LOST_PAGE, LootInjection.LOST_PAGE_CHANCE)));
+                archaeologyReplacement(LootInjection.TRAIL_RUINS_RARE_ID, ModItems.LOST_PAGE, LootInjection.LOST_PAGE_CHANCE));
+        return ArtifactsLoot.ENABLED ? captureArtifactStates(rules) : new LootRuleCapture(rules);
+    }
+
+    private static LootRuleCapture captureArtifactStates(List<LootModifierRule> rules) {
+        Set<DynamicStateToken> states = ConcurrentHashMap.newKeySet();
+        return new LootRuleCapture(rules, (condition, ops) -> {
+            var semantic = ArtifactsLootConditions.resolve(condition, ops);
+            if (semantic != null && semantic.stateToken() != null) {
+                states.add(semantic.stateToken());
+            }
+            return semantic;
+        },
+                () -> states.stream().anyMatch(state -> !state.equals(ArtifactsLootConditions.currentState(state))),
+                ignored -> captureArtifactStates(rules));
     }
 
     private static LootModifierRule archaeologyReplacement(ResourceLocation table, Item item, float chance) {

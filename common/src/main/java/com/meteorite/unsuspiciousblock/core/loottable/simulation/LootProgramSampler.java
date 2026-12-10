@@ -193,8 +193,8 @@ final class LootProgramSampler {
             if (pool.opaque()) throw new Unavailable("opaque_pool");
             int rolls = choose(new ArrayList<>(pool.rolls().keySet()), value -> pool.rolls().get(value));
             var poolRoute = route.withUnreadableCondition(pool.gate().unreadableCondition());
-            Consumer<Drop> consumer = drop -> output.accept(new Drop(
-                    apply(apply(drop.stack(), pool.functions()), table.functions()), drop.route()));
+            Consumer<Drop> consumer = drop -> output.accept(
+                    apply(apply(drop, pool.functions(), poolRoute, path), table.functions(), route, path));
             for (int roll = 0; roll < rolls; roll++) {
                 charge();
                 List<Candidate> candidates = new ArrayList<>();
@@ -204,11 +204,12 @@ final class LootProgramSampler {
                 var selected = candidate.ticket();
                 if (selected.opaqueOutput() != null) throw new Unavailable("opaque_entry_output");
                 for (ItemStack stack : selected.items()) {
-                    consumer.accept(new Drop(apply(LootProgram.copyForFunction(stack), selected.functions()), candidate.route()));
+                    var drop = new Drop(LootProgram.copyForFunction(stack), candidate.route());
+                    consumer.accept(apply(drop, selected.functions(), candidate.route(), path));
                 }
                 if (selected.child() != null) {
-                    call(selected.child(), drop -> consumer.accept(new Drop(
-                            apply(drop.stack(), selected.functions()), drop.route())), candidate.route(), path);
+                    call(selected.child(), drop -> consumer.accept(
+                            apply(drop, selected.functions(), candidate.route(), path)), candidate.route(), path);
                 }
             }
         }
@@ -218,18 +219,11 @@ final class LootProgramSampler {
                       List<LootCallSite> parent) {
         var site = call.site();
         var route = this.catalogView.follow(incoming, site);
-        var path = parent;
-        if (site != null) {
-            var invoked = new ArrayList<>(parent);
-            invoked.add(site);
-            path = List.copyOf(invoked);
-        }
-        var invocation = path;
+        var invocation = invocationPath(parent, site);
         Consumer<Drop> observed = drop -> {
             ItemStack stack = drop.stack();
             if (site != null && !stack.isEmpty() && (!call.split() || call.full() || this.enabled.test(stack))) {
-                this.calls.add(invocation);
-                if (incoming.open() && route.child() != null) this.children.add(route.child().target());
+                observeCall(incoming, route, invocation);
             }
             output.accept(drop);
         };
@@ -237,6 +231,49 @@ final class LootProgramSampler {
             execute(new LootProgram(call.table(), call.modifiers(), true), route, invocation).forEach(observed);
         } else {
             table(call.table(), observed, route, invocation);
+        }
+    }
+
+    private static List<LootCallSite> invocationPath(List<LootCallSite> parent, @Nullable LootCallSite site) {
+        if (site == null) {
+            return parent;
+        }
+        var invoked = new ArrayList<>(parent);
+        invoked.add(site);
+        return List.copyOf(invoked);
+    }
+
+    private void observeCall(Route<LootCallSite> incoming, Route<LootCallSite> route, List<LootCallSite> path) {
+        this.calls.add(path);
+        if (incoming.open() && route.child() != null) {
+            this.children.add(route.child().target());
+        }
+    }
+
+    private Drop replaceStack(LootProgram.StackReplacement replacement, Drop input,
+                              Route<LootCallSite> incoming, List<LootCallSite> parent) {
+        var invocation = invocationPath(parent, replacement.site());
+        var route = catalogView.follow(incoming, replacement.site());
+        var first = new FirstDrop();
+        // 后续回调仍消耗抽取，只有首栈进入替换和本调用点的来源观测。
+        table(replacement.target(), first, route, invocation);
+        if (first.drop == null) {
+            return input;
+        }
+        if (!first.drop.stack().isEmpty()) {
+            observeCall(incoming, route, invocation);
+        }
+        return first.drop;
+    }
+
+    private static final class FirstDrop implements Consumer<Drop> {
+        private @Nullable Drop drop;
+
+        @Override
+        public void accept(Drop produced) {
+            if (drop == null) {
+                drop = produced;
+            }
         }
     }
 
@@ -275,13 +312,31 @@ final class LootProgramSampler {
 
     private record Candidate(LootProgram.Ticket ticket, Route<LootCallSite> route) {}
 
-    private ItemStack apply(ItemStack stack, List<LootProgram.Function> functions) {
+    private Drop apply(Drop drop, List<LootProgram.Function> functions,
+                       Route<LootCallSite> invocationRoute, List<LootCallSite> path) {
+        ItemStack stack = drop.stack();
+        var route = drop.route();
         for (var function : functions) {
             charge();
             if (fails(function.gate())) continue;
+            var replacement = function.replacement();
+            if (replacement != null) {
+                if (!stack.isEmpty()) {
+                    var incoming = invocationRoute.withUnreadableCondition(
+                            route.unreadableCondition() || function.gate().unreadableCondition());
+                    var selected = replaceStack(replacement, new Drop(stack, route), incoming, path);
+                    stack = selected.stack();
+                    route = selected.route();
+                }
+                continue;
+            }
             var group = function.group();
             if (group != null) {
-                if (group.predicate() == null || group.predicate().test(stack)) stack = apply(stack, group.steps());
+                if (group.predicate() == null || group.predicate().test(stack)) {
+                    var transformed = apply(new Drop(stack, route), group.steps(), invocationRoute, path);
+                    stack = transformed.stack();
+                    route = transformed.route();
+                }
                 continue;
             }
             if (function.uncertainty() != null) throw new Unavailable("opaque_function");
@@ -295,7 +350,7 @@ final class LootProgramSampler {
             charge(outcomes.size());
             stack = choose(outcomes, LootProgram.Outcome::chance).transform().apply(stack);
         }
-        return stack;
+        return new Drop(stack, route);
     }
 
     private <T> T choose(List<T> choices, ToDoubleFunction<T> weight) {

@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePol
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.StackReplacement;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.Codec;
@@ -47,8 +48,10 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -295,13 +298,28 @@ public final class MeasurementInputs {
         if (!first) return;
         checkNamedInputs();
         bool(out, tables.tableIds().contains(table));
-        if (tables.hasPartialEncoding(table) || !structureOnly && !tables.shape(table).known()) {
+        var shape = tables.shape(table);
+        if (tables.hasPartialEncoding(table) || !structureOnly && !shape.known()) {
             throw new UncapturedInput("table:" + table);
         }
         var canonical = tables.canonicalTable(table);
         out.digest(canonical.digest());
-        discover(out, canonical.json());
-        list(out, tables.shape(table).calls(), (writer, call) -> {
+        if (structureOnly || shape.stackReplacements().isEmpty()) {
+            discover(out, canonical.json());
+        } else {
+            // 只有已建模且在生效表编码中出现的函数可进入测量缓存。
+            Map<JsonElement, ArrayDeque<StackReplacement>> replacements = new HashMap<>();
+            for (var replacement : shape.stackReplacements()) {
+                var encoded = encode(LootItemFunctions.ROOT_CODEC, lootOps, replacement.function());
+                var canonicalFunction = LootCodecCanonicalizer.json(encoded);
+                replacements.computeIfAbsent(canonicalFunction, ignored -> new ArrayDeque<>()).addLast(replacement);
+            }
+            discover(out, canonical.json(), replacements);
+            if (!replacements.isEmpty()) {
+                throw new UncapturedInput("unmatched_stack_replacement");
+            }
+        }
+        list(out, shape.calls(), (writer, call) -> {
             site(writer, call);
             table(writer, call.target());
         });
@@ -623,12 +641,31 @@ public final class MeasurementInputs {
     }
 
     private void discover(Writer out, JsonElement value) {
+        discover(out, value, Map.of());
+    }
+
+    private void discover(Writer out, JsonElement value, Map<JsonElement, ArrayDeque<StackReplacement>> replacements) {
         if (value.isJsonArray()) {
-            value.getAsJsonArray().forEach(element -> discover(out, element));
+            for (var element : value.getAsJsonArray()) {
+                discover(out, element, replacements);
+            }
         } else if (value instanceof JsonObject object) {
             var function = resource(object, "function");
             var condition = resource(object, "condition");
-            if (function != null) function(out, function, object);
+            if (function != null) {
+                var modeled = replacements.get(object);
+                if (modeled != null) {
+                    var replacement = modeled.removeFirst();
+                    if (modeled.isEmpty()) {
+                        replacements.remove(object);
+                    }
+                    out.text("first_raw_stack_v1");
+                    optional(out, Services.PLATFORM.getModVersion(function.getNamespace()), Writer::text);
+                    conditions(out, replacement.conditions());
+                    return;
+                }
+                function(out, function, object);
+            }
             if (condition != null) condition(out, condition, object);
             var type = resource(object, "type");
             if (type != null) {
@@ -651,7 +688,9 @@ public final class MeasurementInputs {
                     members.forEach(member -> items.add(BuiltInRegistries.ITEM.getKey(member.value())));
                 }
             }
-            object.keySet().forEach(key -> discover(out, object.get(key)));
+            for (var entry : object.entrySet()) {
+                discover(out, entry.getValue(), replacements);
+            }
         } else if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
             var name = value.getAsString();
             if (name.startsWith("#")) {

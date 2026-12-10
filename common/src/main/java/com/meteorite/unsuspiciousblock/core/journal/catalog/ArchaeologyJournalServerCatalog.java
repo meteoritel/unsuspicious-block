@@ -465,7 +465,7 @@ public final class ArchaeologyJournalServerCatalog {
         var conditions = LootConditionDescriptions.load(manager);
         LootRuleSet rules = new LootRuleSet(captures, server.registryAccess(), conditions, sources);
         return new ResourceAnalysis(registries, manager, sources, rules, captures,
-                new LootTableCompiler(server.registryAccess(), sources, conditions),
+                new LootTableCompiler(server.registryAccess(), sources, conditions, rules),
                 JournalCategoryLoader.load(manager), conditions);
     }
 
