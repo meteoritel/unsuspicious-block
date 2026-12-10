@@ -2,96 +2,107 @@
 
 ## [1.6.1]
 
+> **联机升级提示：** 客户端和服务端均需更新至 **1.6.1**。
+
 ### 新增
 
 #### 咕噜荆芥与灵猫药水
-- **咕噜荆芥花枝：** 用剪刀修剪耕地上的成熟咕噜荆芥（支持发射器自动采收），可获得 **1–3 枝咕噜荆芥花枝**，并可制成紫色染料。植株随后会重新生长，再次成熟后恢复保护光环。
-- **灵猫药水：** 用**成熟咕噜荆芥**与**粗制药水**酿造，获得 **3:00 喵步 I**。加入红石粉可延长至 **8:00**，加入萤石粉可强化为 **1:30 喵步 II**；同步支持喷溅型、滞留型及**喵步之箭**。
+
+- **咕噜荆芥花枝：** 用剪刀修剪耕地上的成熟咕噜荆芥（也可用发射器自动采收），可获得 **1–3 枝咕噜荆芥花枝**，花枝可合成紫色染料。植株随后会重新生长，再次成熟后恢复保护光环。
+- **灵猫药水：** 用**成熟咕噜荆芥**与**粗制药水**酿造，可获得 **3:00 喵步 I**。加入红石粉可延长至 **8:00**，加入萤石粉可强化为 **1:30 喵步 II**；同步提供喷溅型、滞留型及**喵步之箭**。
 - **喵步效果：** 两级均提供 **+3 格**安全下落高度。
-  - **喵步 I：** 减免 **50%** 摔落伤害，并在非疾跑状态下消除脚步声、落地声、涉水声及对应振动。
+  - **喵步 I：** 减免 **50%** 摔落伤害，非疾跑时消除脚步声、落地声、涉水声及对应振动。
   - **喵步 II：** 减免 **80%** 摔落伤害，疾跑时同样保持静默。
 
 #### 雨天胡萝卜彩蛋
 
-- **土里的红砖：** 生存模式下冒雨收获露天成熟胡萝卜时，有概率挖到红砖飞出来砸中自己、掉落两截胡萝卜并解锁隐藏进度（使用锄头为 **10%**，空手或其他工具为 **3%**）。
-- **勉强粘好的胡萝卜：** 两截胡萝卜可直接食用，也可与蜂蜜瓶合成**勉强粘好的胡萝卜**。饱腹状态下仍可食用，提供 **1:00** 的**幸运 I**。
+- **土里的红砖：** 生存模式下冒雨收获露天成熟胡萝卜时，有概率从土里挖出红砖砸中自己（用锄头为 **10%**，空手或其他工具为 **3%**），同时掉落两截胡萝卜并解锁隐藏进度。
+- **勉强粘好的胡萝卜：** 两截胡萝卜可直接食用，也能与蜂蜜瓶合成为**勉强粘好的胡萝卜**；饱腹状态下仍可食用，提供 **1:00 幸运 I**。
 
 #### 考古笔记
 
-- 默认收录全部原版村庄箱子的战利品。
-- 点击欢迎页的最近发掘记录可打开日志详情。点击最近发现的物品或介绍页里的物品，可在掉落列表中直接定位。
+- **村庄宝箱：** 默认收录全部原版村庄箱子的战利品。
+- **快捷跳转：** 点击欢迎页的最近发掘记录可直接查看日志；点击最近发现或介绍页里的物品，可直接跳到掉落列表对应位置。
+- **详情视图：** 点击带获取说明的已发现物品，可打开宽屏详情查看完整获取途径与条件。
 
 ### 变化
 
 #### 考古笔记
 
-- 已发现的物品会显示一次完整掉落中至少获得一件的概率。结果可以是精确值、区间或带 ≈ 的估计值。悬停可查看获取途径、数量、幸运的影响，以及概率浮动或未知的原因。带 * 的参考值所略过的规则可在「场景」页查看。
-- 在「场景」页可按自然生成地估算，或选择维度、群系、天气和时段来比较掉落概率。打开「模拟装备」可调整工具、附魔和幸运值，查看幸运门槛，或一键填入自身状态。条件树可在宽屏视图中拖动和缩放。
-- 可在「场景」页单独开关模组来源，比较它们对概率的影响。这些设置仅用于笔记预览。掉落详情会标出来源模组，也可点开模组分组查看物品。
-- NeoForge 版可查看更多联动掉落，包括 **Relics** 的部分宝箱掉落。随机属性不同的同一件饰品共用一个收集条目。
-- 管理世界的追踪规则时，可以先预览目录变化，再应用到当前世界。目录和日志也会提示符合追踪规则却未能收录的战利品表。
+- **掉落概率：** 更新了概率计算算法，从抽样模拟调整为数学方案解析并计算。可在「场景」页查看不同条件对应的结果。
+- **场景与装备模拟：** 「场景」页为原版结构箱子提供自然生成预设；自选场景支持调整维度、群系、天气和时段，并提示在所选维度中无法自然生成的群系。打开「模拟装备」可调整工具、附魔和幸运值，查看幸运门槛或一键填入自身状态；宽屏视图下的条件树支持拖动和缩放。
+- **模组来源预览与分组：** 可在「场景」页单独开关各模组来源，对比它们对概率的影响（仅用于笔记预览）。掉落详情会标注来源模组，也可直接点开模组分组查看物品。
+- **模组掉落补充（仅 NeoForge）：** 对于无法直接算出概率的模组掉落，笔记可按需试抽并结合实际掉落记录补全概率；能确认来源的额外掉落会在对应模组下作为「类似物品」单独解锁和计数，也可在场景仪表盘中排除指定模组的掉落注入。
+- **按需载入：** 笔记改为按需载入战利品表详情，优先计算当前查看的表，并复用已保存的概率结果。
+
+#### 考古笔记指令
+
+- `/usb journal unlock tables`、`/usb journal unlock items` 和 `/usb journal reset` 省略表名时，将对全部战利品表生效。
 
 #### 玩法与外观
 
-- 原版苦力怕和幻翼会避开成熟咕噜荆芥及其盆栽的光环。
-- 更新了咕噜荆芥种子的纹理，为 Fabric 和 NeoForge 的模组列表新增图标。
-- **原创纹理**及源稿现在采用 CC BY 4.0 许可。
+- 成熟咕噜荆芥和盆栽可提供区域防护。
+- **泥底打捞**不再能在开阔水域额外捞出 **Relics** 饰品。
+- 更新了咕噜荆芥种子的纹理，并为 Fabric 和 NeoForge 的模组列表新增图标。
+- **原创纹理**及源稿现采用 CC BY 4.0 许可。
 
 ### 修复
 
 - 修复原版苦力怕和幻翼被咕噜荆芥光环驱避时卡在原地的问题。
-- 修复考古笔记解锁通知切换时文字被裁切、通知跳动，以及日志中的物品格挡住翻页按钮的问题。
-- 编辑战利品表规则或名称时，若发生连接中断或请求超时，界面现会给出提示并保留草稿。
+- 修复考古笔记解锁提示切换时文字被裁切、提示跳动，以及日志中的物品格遮挡翻页按钮的问题。
+- 编辑战利品表规则或名称时若发生断连或超时，界面现在会给出提示并保留草稿。
 
-### 数据包
 
-- 整合包可为模组掉落补充条件说明，并指定需要单独计入收集的物品变体；NeoForge 版还支持补充候选掉落及其条件，并自定义额外掉落是否计入完成度。
+
+> **Multiplayer Note:** Both the client and server must be updated to **1.6.1**.
 
 ### Added
 
 #### Purrmint and the Potion of the Spirit Cat
 
-- **Purrmint Sprigs.** Shear mature Purrmint on farmland to collect **1–3 Purrmint Sprigs**, which can be crafted into purple dye. Dispensers equipped with shears can harvest them automatically. The plant regrows and restores its protective aura when it matures again.
-- **Potion of the Spirit Cat.** Brew **mature Purrmint** with an **Awkward Potion** to get **Catfooted I for 3:00**. Redstone Dust extends the duration to **8:00**. Glowstone Dust upgrades the effect to **Catfooted II for 1:30**. Splash and lingering potions and **Arrows of Catfooted** are also available.
+- **Purrmint Sprigs.** Shear mature Purrmint on farmland (or automate harvesting with dispensers) to collect **1–3 Purrmint Sprigs**, which can be crafted into purple dye. The plant regrows and restores its protective aura when it matures again.
+- **Potion of the Spirit Cat.** Brew **mature Purrmint** with an **Awkward Potion** to get **Catfooted I for 3:00**. Redstone Dust extends the duration to **8:00**, and Glowstone Dust upgrades the effect to **Catfooted II for 1:30**; splash and lingering potions plus **Arrows of Catfooted** are also available.
 - **Catfooted.** Both levels let you safely fall an extra **3 blocks**.
   - **Catfooted I.** Reduces fall damage by **50%** and silences footsteps, landings, wading sounds, and their vibrations when you move without sprinting.
-  - **Catfooted II.** Reduces fall damage by **80%** and keeps those sounds and vibrations suppressed even while sprinting.
+  - **Catfooted II.** Reduces fall damage by **80%** and keeps you silent even while sprinting.
 
 #### Rainy-Day Carrot Surprise
 
-- **Buried Brick.** Harvest a mature carrot out in the rain in Survival mode and a brick might fly out of the soil and hit you, dropping two carrot halves and unlocking a hidden advancement. The chance is **10%** with a hoe and **3%** by hand or with another tool.
+- **Buried Brick.** Harvest a mature carrot out in the rain in Survival mode and a brick might fly out of the soil and hit you (**10%** with a hoe, **3%** by hand or with another tool), dropping two carrot halves and unlocking a hidden advancement.
 - **Barely Glued Carrot.** Eat the two carrot halves as they are or craft them with a Honey Bottle into a **Barely Glued Carrot**. You can eat it even when full to gain **Luck I** for **1:00**.
 
 #### Archaeology Journal
 
-- The journal now tracks loot from all vanilla village chests by default.
-- Click a recent excavation on the welcome page to open its log entry. Click a recent find or an item on the introduction page to jump to that item in the loot list.
+- **Village Chests.** Tracks loot from all vanilla village chests by default.
+- **Quick Navigation.** Click a recent excavation on the welcome page to open its log entry, or click a recent find or an item on the introduction page to jump straight to its spot in the loot list.
+- **Widescreen Details.** Click a discovered item with acquisition details to open a widescreen view of its full ways to obtain and conditions.
 
 ### Changed
 
 #### Archaeology Journal
 
-- Discovered items show the chance of getting at least one in a full loot roll. The journal can show an exact value, a range, or an estimate marked with ≈. Hover for ways to get the item, quantities, the effect of luck, and reasons why the odds vary or are unknown. Open **Scenarios** to see which rules were left out of reference values marked with \*.
-- In **Scenarios**, estimate drop odds using natural generation conditions or choose a dimension, biome, weather, and time of day to compare the odds. Open **Simulated Loadout** to adjust your tool, enchantments, and luck, check luck thresholds, or copy your current setup in one click. You can pan and zoom the condition tree in the widescreen view.
-- Toggle individual mod sources in **Scenarios** to compare their effect on the odds. These settings apply only to the journal preview. Drop details show the source mod, and you can open mod groups to see their items.
-- On NeoForge, the journal shows more modded drops, including some **Relics** chest loot. Copies of the same relic with different random attributes share one collection entry.
-- When editing a world's tracking rules, you can preview the changes to the catalog before applying them to the current world. The catalog and log also flag loot tables that match the tracking rules but could not be included.
+- **Drop Odds.** Updated the probability calculation from sampling simulation to analytical math parsing and calculation. Check **Scenarios** to see results under different conditions.
+- **Scenarios & Simulated Loadout.** **Scenarios** offers natural generation presets for vanilla structure chests, while custom scenarios let you adjust dimension, biome, weather, and time of day (flagging biomes that don't naturally generate in the selected dimension). Open **Simulated Loadout** to adjust your tool, enchantments, and luck, check luck thresholds, or fill in your current state in one click. You can pan and zoom the condition tree in the widescreen view.
+- **Mod Source Preview & Groups.** Toggle individual mod sources in **Scenarios** to compare their impact on drop odds (for journal preview only). Drop details label the source mod, and you can open mod groups directly to view their items.
+- **Modded Drop Fallback (NeoForge Only).** For modded drops whose odds can't be calculated directly, the journal can sample them on demand and fill in the odds using your actual drop logs. Extra drops with an identified source are unlocked and counted separately as **Similar items** under their source mod, and you can exclude specific mods' drop injections from the Scenarios dashboard.
+- **On-Demand Loading.** Loot table details now load on demand, prioritizing the table you're viewing and reusing saved drop odds.
+
+#### Archaeology Journal Commands
+
+- `/usb journal unlock tables`, `/usb journal unlock items`, and `/usb journal reset` now apply to all loot tables when you leave out the table ID.
 
 #### Gameplay and Visuals
 
-- Vanilla Creepers and Phantoms avoid the auras of mature Purrmint and Potted Purrmint.
+- Mature and Potted Purrmint provide protection within their auras.
+- **Mud Dredging** can no longer fish up bonus **Relics** trinkets in open water.
 - Refreshed the Purrmint Seeds texture and added a mod list icon for Fabric and NeoForge.
 - **Original textures** and their source files are now licensed under CC BY 4.0.
 
 ### Fixed
 
 - Fixed vanilla Creepers and Phantoms getting stuck when repelled by Purrmint's aura.
-- Fixed text clipping and layout shifts when journal unlock notifications change. Fixed item slots overlapping the log's page buttons.
-- Loot table rule and name editors now report disconnects and timeouts and keep your draft.
-
-### Data Packs
-
-- Modpacks can describe the conditions for modded drops and specify which item variants the journal tracks separately. On NeoForge, they can also supply possible drops and their conditions and choose whether extra drops count toward completion.
+- Fixed text clipping and layout shifts when journal unlock notifications change, as well as item slots overlapping the log's page buttons.
+- Loot table rule and name editors now show a warning and keep your draft if a disconnect or timeout occurs.
 
 [完整改动 / Full diff][1.6.1-diff]
 
