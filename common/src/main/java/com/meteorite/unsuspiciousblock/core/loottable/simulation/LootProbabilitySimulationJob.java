@@ -72,6 +72,7 @@ final class LootProbabilitySimulationJob {
     private final Map<ResourceLocation, List<LootInvocationAddress>> callGroups;
     private final SimulationInput input;
     private final SimulationRequest request;
+    private final LootStackEnchantmentQueries stackEnchantments;
     private final @Nullable MeasurementFingerprint fingerprint;
     private final long storageGeneration;
     private final @Nullable SimulationMeasurement cachedMeasurement;
@@ -109,6 +110,7 @@ final class LootProbabilitySimulationJob {
         this.invocation = invocation;
         this.input = invocation.input();
         this.request = request;
+        this.stackEnchantments = new LootStackEnchantmentQueries(level.getServer());
         this.fingerprint = request.fingerprint();
         this.cachedMeasurement = cachedMeasurement;
         this.captureProbePrograms = captureProbePrograms;
@@ -118,6 +120,7 @@ final class LootProbabilitySimulationJob {
 
     boolean advance(Executor executor, long deadlineNanos, LootProbabilitySimulationWorker worker) {
         if (this.result != null) return true;
+        stackEnchantments.advance(deadlineNanos);
         try {
             boolean justSubmitted = false;
             if (this.computation == null) {
@@ -273,7 +276,7 @@ final class LootProbabilitySimulationJob {
     private Preparation planPreparation() {
         var tables = ruleInputs.tables();
         var rules = ruleInputs.modifiers();
-        var profile = input.params().applyTo(invocation.scenario().profile(), level.registryAccess());
+        var profile = invocation.scenario().profile();
         var host = invocation.host();
         var plan = LootEnvironment.plan(invocation, profile, tables, rules);
         Map<Item, List<LootResultSignature>> candidates = new HashMap<>();
@@ -307,7 +310,7 @@ final class LootProbabilitySimulationJob {
                     }
                 }
                 var compiler = new LootProgramCompiler(level, state.profile, state.host,
-                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables());
+                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables(), request.enchantments(), stackEnchantments);
                 var program = compiler.compileWithTrials(invocation, trials);
                 unreproducibleTrial |= compiler.hasUnreproducibleTrial();
                 state.programs.add(program);

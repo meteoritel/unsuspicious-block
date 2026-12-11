@@ -21,17 +21,14 @@ final class LootEnchantmentDistribution {
 
     private LootEnchantmentDistribution() {}
 
-    static List<LootProgram.Outcome> levels(ItemStack stack, List<Holder<Enchantment>> candidates,
+    static List<LootProgram.Outcome> levels(int enchantability, List<Holder<Enchantment>> candidates,
                                             Map<Integer, Double> levels) {
         var plain = new LootProgram.Outcome(1, LootEnchantmentDistribution::prepare);
-        int enchantability = stack.getItem().getEnchantmentValue();
         if (enchantability <= 0) return List.of(plain);
         var ranges = new ArrayList<PowerRange>();
         EnchantmentInstance representative = null;
-        boolean book = stack.is(Items.BOOK);
         for (var holder : candidates) {
             var enchantment = holder.value();
-            if (!book && !enchantment.isPrimaryItem(stack)) continue;
             for (int level = enchantment.getMinLevel(); level <= enchantment.getMaxLevel(); level++) {
                 int lower = Math.max(1, enchantment.getMinCost(level));
                 int upper = enchantment.getMaxCost(level);

@@ -392,7 +392,13 @@ public final class ScenarioSession {
      */
     public CommitResult applyDraft(Draft draft) {
         CommitResult result = commit(draft);
-        if (result.applied()) ensureCacheQuery(draft.table());
+        if (result.applied()) {
+            if (descriptor != null && descriptor.revalidate()) {
+                request(draft.table(), true);
+            } else {
+                ensureCacheQuery(draft.table());
+            }
+        }
         return result;
     }
 
@@ -1048,6 +1054,9 @@ public final class ScenarioSession {
 
     private void setVisibleRef(@Nullable LootInvocationRef ref) {
         if (Objects.equals(visibleRef, ref)) return;
+        if (descriptor != null && descriptor.revalidate()) {
+            state.RESULTS.keySet().removeIf(key -> key.ref().equals(visibleRef));
+        }
         if (visibleTable != null) {
             retireInputRequests(visibleTable);
             state.SELECTIONS.remove(visibleTable);
@@ -1081,7 +1090,8 @@ public final class ScenarioSession {
         var input = effectiveInput(table, current);
         String inputKey = input.key();
         Status status = calculation(table, inputKey).status();
-        if (status == Status.PENDING || status == Status.CACHED || (!manual && status == Status.FAILED)) {
+        boolean refresh = manual && descriptor != null && descriptor.revalidate();
+        if (status == Status.PENDING || status == Status.CACHED && !refresh || (!manual && status == Status.FAILED)) {
             return;
         }
         long requestId = ++sequence;
@@ -1090,6 +1100,9 @@ public final class ScenarioSession {
     }
 
     private void beginMeasurement(ResultKey key, long requestId) {
+        if (descriptor != null && descriptor.revalidate()) {
+            state.RESULTS.remove(key);
+        }
         state.PENDING.put(key, new Pending(requestId, clock.getAsLong()));
         state.FAILURES.remove(key);
         presentationChanged(key.ref().address().tableId());

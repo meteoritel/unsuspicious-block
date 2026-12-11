@@ -170,7 +170,8 @@ public final class LootProbabilitySimulationWorker {
                                     Map<ResourceLocation, List<LootInvocationAddress>> callGroups,
                                     RuleInputs rules, LootConditionTrials conditionTrials,
                                     @Nullable UUID requester, @Nullable SimulationTicket ticket, boolean baseline,
-                                    @Nullable MeasurementFingerprint fingerprint, @Nullable BlackboxLootTrial.Target probe) {
+                                    LootEnchantmentInputs enchantments, @Nullable MeasurementFingerprint fingerprint,
+                                    @Nullable BlackboxLootTrial.Target probe) {
         public SimulationRequest {
             callGroups = Map.copyOf(callGroups);
             if (!ref.address().equals(plan.address())) {
@@ -181,7 +182,7 @@ public final class LootProbabilitySimulationWorker {
         /** 把同一次绑定的持久化键交给工作项，提交时沿用该输入快照。 */
         public SimulationRequest withFingerprint(@Nullable MeasurementFingerprint value) {
             return new SimulationRequest(ref, rawTable, catalogView, plan, callGroups, rules, conditionTrials,
-                    requester, ticket, baseline, value, probe);
+                    requester, ticket, baseline, enchantments, value, probe);
         }
 
         /** 从签发地址取得分片和求值共用的表身份。 */
@@ -194,7 +195,7 @@ public final class LootProbabilitySimulationWorker {
         public SimulationInput input() { return plan.input(); }
 
         private WorkKey dedupKey() {
-            return new WorkKey(ref.generation(), ref.address(), input(), probe == null ? null : probe.key());
+            return new WorkKey(ref.generation(), ref.address(), input(), enchantments, probe == null ? null : probe.key());
         }
     }
 
@@ -202,6 +203,7 @@ public final class LootProbabilitySimulationWorker {
     public record RuleInputs(LootTableSourceSnapshot tables, LootRuleSet modifiers, LootSignaturePolicy identity) {}
 
     private record WorkKey(long generation, LootInvocationAddress address, SimulationInput input,
+                           LootEnchantmentInputs enchantments,
                            @Nullable SiteKey probe) {}
 
     /** 客户端请求与已签发调用引用的配对。 */

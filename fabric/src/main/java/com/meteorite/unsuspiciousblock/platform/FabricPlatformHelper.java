@@ -21,7 +21,12 @@ import java.util.Set;
 import java.util.List;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.fabricmc.fabric.api.item.v1.EnchantingContext;
+import net.minecraft.core.Holder;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.crafting.Ingredient;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.fabricmc.loader.api.FabricLoader;
@@ -48,6 +53,26 @@ public class FabricPlatformHelper implements IPlatformHelper {
     @Override
     public @Nullable ResourceLocation lootStackReplacementTarget(LootItemConditionalFunction function, DynamicOps<JsonElement> ops) {
         return ArtifactsLoot.ENABLED ? ArtifactsPoolFunction.target(function, ops) : null;
+    }
+
+    @Override
+    public boolean supportsLootEnchantment(ItemStack stack, Holder<Enchantment> enchantment) {
+        return stack.canBeEnchantedWith(enchantment, EnchantingContext.ACCEPTABLE);
+    }
+
+    @Override
+    public boolean isPrimaryLootEnchantmentItem(ItemStack stack, Holder<Enchantment> enchantment) {
+        return stack.canBeEnchantedWith(enchantment, EnchantingContext.PRIMARY) || stack.is(Items.BOOK);
+    }
+
+    @Override
+    public int effectiveEnchantmentLevel(ItemStack stack, Holder<Enchantment> enchantment) {
+        return EnchantmentHelper.getItemEnchantmentLevel(enchantment, stack);
+    }
+
+    @Override
+    public int lootEnchantability(ItemStack stack) {
+        return stack.getItem().getEnchantmentValue();
     }
 
     @Override

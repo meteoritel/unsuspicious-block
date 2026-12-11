@@ -56,7 +56,7 @@ NeoForge 握手阶段要求服务端具备客户端声明的必需通道；同�
 
 ### 3.1 通用协议原则
 
-- **协议版本与四层紧凑编解码**。目录与场景按四层契约传输：`CatalogIndexData`（首屏目录索引与轻量物品摘要）、`TableDetailData`（单表规范化共享池与获取路径）、`Descriptor`（共享条件池的调用说明）及 `ScenarioMeasurementDelta`（纯概率测量与运行时发现增量）。四层统一由 `CatalogStreamCodec`、`CatalogRuleCodec` 与 `CatalogComponentCodec` 以确定性紧凑格式编解码，普通物品显示名由客户端按注册表解析。当前协议版本为 `4.58`，线格式调整时同步修改读写两端、Fabric 受影响的版本化通道和 `ModPayloads.PROTOCOL_VERSION`。
+- **协议版本与四层紧凑编解码**。目录与场景按四层契约传输：`CatalogIndexData`（首屏目录索引与轻量物品摘要）、`TableDetailData`（单表规范化共享池与获取路径）、`Descriptor`（共享条件池的调用说明）及 `ScenarioMeasurementDelta`（纯概率测量与运行时发现增量）。四层统一由 `CatalogStreamCodec`、`CatalogRuleCodec` 与 `CatalogComponentCodec` 以确定性紧凑格式编解码，普通物品显示名由客户端按注册表解析。调用说明携带场景测值是否需要向服务端重新确认。线格式调整时同步更新读写两端、Fabric 受影响的版本化通道和 `ModPayloads.PROTOCOL_VERSION`。
 - **目录快照一致性与内容寻址**：首屏目录索引与按表静态详情的 SHA-256 均计算于**未压缩规范字节流**，使摘要与压缩算法解耦；`CatalogGeneration.readSnapshot()` 与单表详情冻结缓存共用同一份压缩字节，客户端本地缓存按该摘要直接校验复用（构建细节见[笔记目录构建细节](../internals/journal-catalog-build.md)）。
 - **按需概率计算的协议约束**（业务链路见[战利品表系统](../subsystems/loottable.md)）：
   - **共享选择值**。`ScenarioSelection` 携带当代签发调用、选中条件、排除来源、参数与环境口径。服务端按同一份签发域校验并规范化输入。模拟、缓存查询和辅助请求各自携带外层 `requestId`。

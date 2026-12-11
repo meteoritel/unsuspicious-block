@@ -30,6 +30,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.storage.loot.LootPool;
@@ -46,16 +47,24 @@ import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 import net.minecraft.world.level.storage.loot.entries.SequentialEntry;
 import net.minecraft.world.level.storage.loot.entries.TagEntry;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import net.minecraft.world.level.storage.loot.functions.ApplyBonusCount;
+import net.minecraft.world.level.storage.loot.functions.EnchantRandomlyFunction;
+import net.minecraft.world.level.storage.loot.functions.EnchantWithLevelsFunction;
+import net.minecraft.world.level.storage.loot.functions.FilteredFunction;
+import net.minecraft.world.level.storage.loot.functions.FunctionReference;
 import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
+import net.minecraft.world.level.storage.loot.functions.SequenceFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -83,6 +92,7 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> dimensions;
     private final Set<ResourceLocation> biomes;
     private final Map<ResourceLocation, Set<ResourceLocation>> dimensionBiomes;
+    private final Map<ResourceLocation, EnchantmentDependencies> enchantmentDependencies = new HashMap<>();
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
     private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
     private final Map<TagKey<Item>, List<Holder<Item>>> catalogTags = new HashMap<>();
@@ -388,6 +398,88 @@ public final class LootTableSourceSnapshot {
         if (type == AlternativesEntry.class) return EntryKind.ALTERNATIVES;
         return EntryKind.OPAQUE;
     }
+
+    /** 生效表体读取的工具附魔和中间栈，包含组合及具名函数。 */
+    public EnchantmentDependencies enchantmentDependencies(ResourceLocation table) {
+        return enchantmentDependencies.computeIfAbsent(table, id -> {
+            var dependencies = new EnchantmentReads();
+            collectEnchantmentReads(shape(id), dependencies, new HashSet<>());
+            return new EnchantmentDependencies(Collections.unmodifiableSet(dependencies.enchantments), dependencies.stackDependent);
+        });
+    }
+
+    /** 从同一份生效函数解析工具附魔输入，供捕获与编译共用。 */
+    public @Nullable Holder<Enchantment> bonusEnchantment(ApplyBonusCount function) {
+        return computeFunctionMeta(function, BonusEnchantment.class, codecOps -> {
+            var holder = ApplyBonusCount.CODEC.codec().encodeStart(codecOps, function).result()
+                    .flatMap(encoded -> Enchantment.CODEC.parse(codecOps, encoded.getAsJsonObject().get("enchantment"))
+                            .result());
+            return new BonusEnchantment(holder.orElse(null));
+        }).holder();
+    }
+
+    /** 生效表的场景工具附魔和平台栈判定依赖。 */
+    public record EnchantmentDependencies(Set<Holder<Enchantment>> enchantments, boolean stackDependent) {}
+
+    private static final class EnchantmentReads {
+        private final Set<Holder<Enchantment>> enchantments = new LinkedHashSet<>();
+        private boolean stackDependent;
+    }
+
+    private void collectEnchantmentReads(TableShape shape, EnchantmentReads dependencies,
+                                          Set<ResourceKey<LootItemFunction>> seen) {
+        collectEnchantmentFunctions(shape.table().functions, dependencies, seen);
+        for (var pool : shape.pools()) {
+            collectEnchantmentFunctions(pool.ordinaryFunctions(0), dependencies, seen);
+            for (var entry : pool.entries()) {
+                collectEnchantmentReads(entry, dependencies, seen);
+            }
+        }
+    }
+
+    private void collectEnchantmentReads(EntryShape shape, EnchantmentReads dependencies,
+                                          Set<ResourceKey<LootItemFunction>> seen) {
+        collectEnchantmentFunctions(shape.functions(), dependencies, seen);
+        if (shape.inline() != null) {
+            collectEnchantmentReads(shape.inline(), dependencies, seen);
+        }
+        for (var child : shape.children()) {
+            collectEnchantmentReads(child, dependencies, seen);
+        }
+    }
+
+    private void collectEnchantmentFunctions(List<LootItemFunction> functions, EnchantmentReads dependencies,
+                                       Set<ResourceKey<LootItemFunction>> seen) {
+        var pending = new ArrayDeque<>(functions);
+        while (!pending.isEmpty()) {
+            switch (pending.removeFirst()) {
+                case ApplyBonusCount bonus -> {
+                    var enchantment = bonusEnchantment(bonus);
+                    if (enchantment != null) {
+                        dependencies.enchantments.add(enchantment);
+                    }
+                }
+                case EnchantRandomlyFunction ignored -> dependencies.stackDependent = true;
+                case EnchantWithLevelsFunction ignored -> dependencies.stackDependent = true;
+                case SequenceFunction sequence -> pending.addAll(sequence.functions);
+                case FilteredFunction filtered -> pending.add(filtered.modifier);
+                case FunctionReference reference -> {
+                    if (seen.add(reference.name)) {
+                        function(reference.name).ifPresent(pending::add);
+                    }
+                }
+                default -> {}
+            }
+        }
+    }
+
+    /** 读取本资源代次的具名物品修改器。 */
+    public Optional<LootItemFunction> function(ResourceKey<LootItemFunction> key) {
+        return registries.get().lookup(Registries.ITEM_MODIFIER)
+                .flatMap(registry -> registry.get(key)).map(Holder::value);
+    }
+
+    private record BonusEnchantment(@Nullable Holder<Enchantment> holder) {}
 
     /** 概率求值沿用原版 tag 成员顺序。 */
     public List<Holder<Item>> tagMembers(TagKey<Item> tag) {

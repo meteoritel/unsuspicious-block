@@ -288,16 +288,20 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     record FunctionGroup(List<Function> steps, @Nullable ItemPredicate predicate) {}
 
     record StackEffect(Set<DataComponentType<?>> reads, Set<DataComponentType<?>> writes,
-                       Set<DataComponentType<?>> overwrites, @Nullable Item transfer) {
+                       Set<DataComponentType<?>> overwrites, @Nullable Item transfer, boolean readsEntireStack) {
         static final StackEffect NONE = new StackEffect(Set.of(), Set.of(), Set.of());
 
         StackEffect(Set<DataComponentType<?>> reads, Set<DataComponentType<?>> writes,
                     Set<DataComponentType<?>> overwrites) {
-            this(reads, writes, overwrites, null);
+            this(reads, writes, overwrites, null, false);
         }
 
         StackEffect withTransfer(Item item) {
-            return new StackEffect(reads, writes, overwrites, item);
+            return new StackEffect(reads, writes, overwrites, item, readsEntireStack);
+        }
+
+        StackEffect readingEntireStack() {
+            return new StackEffect(reads, writes, overwrites, transfer, true);
         }
 
         static StackEffect replace(DataComponentType<?> component) {

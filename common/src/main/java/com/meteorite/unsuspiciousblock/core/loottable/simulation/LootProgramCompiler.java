@@ -22,9 +22,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.advancements.critereon.ItemPredicate;
-import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.CompoundTag;
@@ -71,6 +69,8 @@ final class LootProgramCompiler {
     private final Map<TableCall, LootProgram.Table> tables = new LinkedHashMap<>();
     private final Map<LootProgram.Table, Boolean> singleStackTables = new IdentityHashMap<>();
     private LootNativeFunctions nativeFunctions;
+    private final LootEnchantmentInputs enchantmentInputs;
+    private final LootStackEnchantmentQueries stackEnchantments;
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private final Set<ResourceLocation> fullCalls = new HashSet<>();
     private @Nullable LootConditionTrials trials;
@@ -82,14 +82,10 @@ final class LootProgramCompiler {
     private boolean unreproducibleTrial;
 
     LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
-                        LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment) {
-        this(level, profile, host, sources, rules, environment, null, Set.of());
-    }
-
-    LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
                         LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment,
                         @Nullable Map<TableCall, LootProgram.Table> sharedTables,
-                        Set<ResourceLocation> sensitiveTables) {
+                        Set<ResourceLocation> sensitiveTables, LootEnchantmentInputs enchantmentInputs,
+                        LootStackEnchantmentQueries stackEnchantments) {
         this.level = level;
         this.profile = profile;
         this.tool = host.tool() ? profile.tool() : ItemStack.EMPTY;
@@ -100,7 +96,9 @@ final class LootProgramCompiler {
         this.sources = sources;
         this.predicates = sources.predicateReferences();
         this.rules = rules;
-        this.nativeFunctions = new LootNativeFunctions(level, profile, sources, host);
+        this.enchantmentInputs = enchantmentInputs;
+        this.stackEnchantments = stackEnchantments;
+        this.nativeFunctions = new LootNativeFunctions(level, profile, sources, host, enchantmentInputs, stackEnchantments);
     }
 
     LootProgram compileWithTrials(LootInvocationPlan plan, LootConditionTrials trials) {
@@ -252,7 +250,8 @@ final class LootProgramCompiler {
                 this.unboundFreshLuck = capture == FreshContext.UNBOUND;
                 this.host = LootInvocationPlan.freshHost(previousHost, capture);
                 this.tool = this.host.tool() ? profile.tool() : ItemStack.EMPTY;
-                this.nativeFunctions = new LootNativeFunctions(this.level, this.profile, this.sources, this.host);
+                this.nativeFunctions = new LootNativeFunctions(this.level, this.profile, this.sources, this.host,
+                        enchantmentInputs, stackEnchantments);
             }
             var table = namedTable(site.target(), depth);
             if (!full) return new LootProgram.Call(site, table);
@@ -483,8 +482,7 @@ final class LootProgramCompiler {
             if (function.getClass() == FunctionReference.class) {
                 var name = ((FunctionReference) function).name;
                 if (!active.add(name)) continue;
-                var referenced = level.getServer().reloadableRegistries().get().lookup(Registries.ITEM_MODIFIER)
-                        .flatMap(registry -> registry.get(name)).map(Holder::value).orElse(null);
+                var referenced = sources.function(name).orElse(null);
                 if (referenced != null) {
                     List<LootProgram.Function> steps = new ArrayList<>();
                     compileFunctions(List.of(referenced), steps, active, depth + 1);

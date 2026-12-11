@@ -80,10 +80,7 @@ public record ScenarioParams(float luck, ResourceLocation toolId,
     /**
      * 构造工具栈：基座物品 + 写入 {@code ENCHANTMENTS} 组件。
      * <p>
-     * 走真实组件而不是自造一个"等级"字段，是因为读取链路就是
-     * {@code ApplyBonusCount} → {@code EnchantmentHelper.getItemEnchantmentLevel(TOOL)} →
-     * {@code ItemEnchantments.getLevel}（纯 map 查表，vanilla 全链路不裁剪到 {@code maxLevel}）。
-     * 项目里已有的先例是 {@code SimulationScenarioPlanner} 构造满级钓竿。
+     * 附魔组件是 Loader 玩法判定的输入。场景测量另绑定经扩展点解析的有效等级。
      */
     public ItemStack createToolStack(@Nullable HolderLookup.Provider registries) {
         ItemStack tool = new ItemStack(BuiltInRegistries.ITEM.get(this.toolId));

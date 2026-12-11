@@ -5,13 +5,13 @@ import com.meteorite.unsuspiciousblock.core.enchantment.framework.effect.Enchant
 import com.meteorite.unsuspiciousblock.core.enchantment.framework.effect.EnchantmentValueEffect;
 import com.meteorite.unsuspiciousblock.core.enchantment.framework.trigger.TriggerContext;
 import com.meteorite.unsuspiciousblock.core.enchantment.framework.trigger.TriggerType;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
-import net.minecraft.world.item.enchantment.EnchantmentHelper;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -101,7 +101,7 @@ public final class EnchantmentManager {
         if (tool == null || tool.isEmpty()) {
             return 0;
         }
-        return EnchantmentHelper.getItemEnchantmentLevel(enchantment, tool);
+        return Services.PLATFORM.effectiveEnchantmentLevel(tool, enchantment);
     }
 
     // 查找触发本次效果的附魔物品——必须由触发上下文显式提供"正在使用的工具"

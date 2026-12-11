@@ -12,6 +12,7 @@ import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /** 读取调用说明，打开当前页时一并受理其场景。 */
@@ -19,7 +20,7 @@ public record RequestLootInvocationPayload(long requestId, LootInvocationRef ref
                                            @Nullable InitialScenario initialScenario) implements CustomPacketPayload {
     private static final int MAX_BYTES = 30 * 1024;
     public static final Type<RequestLootInvocationPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_loot_invocation_v2"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "request_loot_invocation_v3"));
     public static final StreamCodec<RegistryFriendlyByteBuf, RequestLootInvocationPayload> STREAM_CODEC =
             StreamCodec.of(RequestLootInvocationPayload::write, RequestLootInvocationPayload::read);
 
@@ -68,7 +69,7 @@ public record RequestLootInvocationPayload(long requestId, LootInvocationRef ref
     }
 
     @Override
-    public Type<RequestLootInvocationPayload> type() {
+    public @NotNull Type<RequestLootInvocationPayload> type() {
         return TYPE;
     }
 }

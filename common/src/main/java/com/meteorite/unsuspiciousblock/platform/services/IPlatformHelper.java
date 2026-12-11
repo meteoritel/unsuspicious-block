@@ -13,7 +13,9 @@ import java.util.List;
 import java.util.Optional;
 import net.minecraft.resources.ResourceLocation;
 import java.nio.file.Path;
+import net.minecraft.core.Holder;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
@@ -25,6 +27,18 @@ import net.minecraft.server.MinecraftServer;
 public interface IPlatformHelper {
 
     String getPlatformName();
+
+    /** 读取战利品随机附魔筛选的栈兼容性。 */
+    boolean supportsLootEnchantment(ItemStack stack, Holder<Enchantment> enchantment);
+
+    /** 读取战利品等级附魔的主物品判定。 */
+    boolean isPrimaryLootEnchantmentItem(ItemStack stack, Holder<Enchantment> enchantment);
+
+    /** 读取战利品等级附魔的栈级附魔能力。 */
+    int lootEnchantability(ItemStack stack);
+
+    /** 读取工具的玩法附魔等级，模拟器在服务端绑定该事实。 */
+    int effectiveEnchantmentLevel(ItemStack stack, Holder<Enchantment> enchantment);
 
     boolean isModLoaded(String modId);
 

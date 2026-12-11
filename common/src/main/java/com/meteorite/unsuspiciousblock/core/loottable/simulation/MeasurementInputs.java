@@ -142,6 +142,9 @@ public final class MeasurementInputs {
 
     /** 某个依赖缺少稳定语义时返回空，由当前目录代次执行求值。 */
     public static @Nullable MeasurementFingerprint capture(ServerLevel level, SimulationRequest request) {
+        if (request.enchantments().requestScoped()) {
+            return null;
+        }
         var inputs = new MeasurementInputs(level, request);
         try {
             return new MeasurementFingerprint(request.tableId(), LootCacheDigest.of(writer -> inputs.write(writer, request)));
@@ -182,7 +185,14 @@ public final class MeasurementInputs {
         optional(out, host.values().enchantmentLevel(), Writer::integer);
         optional(out, host.values().explosionRadius(), (writer, radius) ->
                 writer.integer(Float.floatToRawIntBits(radius)));
-        profile(out, plan.input().params().applyTo(plan.scenario().profile(), level.registryAccess()));
+        profile(out, plan.scenario().profile());
+        var effectiveLevels = new TreeMap<ResourceLocation, Integer>();
+        request.enchantments().levels().forEach((enchantment, enchantmentLevel) ->
+                effectiveLevels.put(enchantment.unwrapKey().orElseThrow(UncapturedInput::new).location(), enchantmentLevel));
+        list(out, effectiveLevels.entrySet(), (writer, entry) -> {
+            id(writer, entry.getKey());
+            writer.integer(entry.getValue());
+        });
         optional(out, tables.invocationContextPrior(address), (writer, prior) -> {
             optional(writer, prior.entity().orElse(null), (target, entity) -> target.text(entity.name()));
             id(writer, prior.dimension());

@@ -50,6 +50,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbability
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootConditionTrials;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.MeasurementInputs;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootEnchantmentInputs;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
@@ -107,7 +108,7 @@ public final class CatalogGeneration {
     private final LootSignaturePolicy itemIdentity;
     private final CatalogQueryIndex staticTables;
     private final NormalizedRulePool rulePool;
-    private final Map<LootInvocationAddress, LinkedHashMap<SimulationInput, CachedMeasurement>> measurements = new HashMap<>();
+    private final Map<LootInvocationAddress, LinkedHashMap<MeasurementKey, CachedMeasurement>> measurements = new HashMap<>();
     private final LinkedHashMap<ProbeScenario, BlackboxLootEvidence> blackboxEvidence = new LinkedHashMap<>(16, 0.75F, true);
     private final Map<UUID, SyncedPosition> syncedPositions = new HashMap<>();
     private final Map<ResourceLocation, Optional<String>> observationStructures = new HashMap<>();
@@ -327,7 +328,8 @@ public final class CatalogGeneration {
         for (var child : bound.children()) {
             if (targets.contains(child.tableId())) conditions.put(child.tableId(), child.conditions());
         }
-        return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()),
+        boolean revalidate = LootEnchantmentInputs.needsRefresh(bound.plan(bound.constraints().baselineInput()), ruleInputs());
+        return new Descriptor(ref, SimulationOptions.from(generation(), bound.constraints()), revalidate,
                 bound.branches().visibleBranches(targets), children,
                 Objects.requireNonNull(invocations.entries(ref.address().tableId(), visible)), conditions);
     }
@@ -514,15 +516,26 @@ public final class CatalogGeneration {
      * 返回场景请求使用的目录令牌，由已签发的表和目录代次共同校验。
      */
 
-    @Nullable SimulationMeasurement measurement(LootInvocationAddress address, SimulationInput input) {
-        var cached = cachedMeasurement(address, input);
+    @Nullable SimulationMeasurement watchedReading(UUID player) {
+        var watch = observationWatches.get(player);
+        if (watch == null) {
+            return null;
+        }
+        var cached = cachedMeasurement(watch.ref().address(), watch.input(), watch.enchantments());
         return cached == null ? null : cached.reading();
     }
 
-    @Nullable CachedMeasurement cachedMeasurement(LootInvocationAddress address, SimulationInput input) {
-        var byInput = measurements.get(address);
-        return byInput == null ? null : byInput.get(input);
+    @Nullable CachedMeasurement cachedMeasurement(SimulationRequest request) {
+        return cachedMeasurement(request.ref().address(), request.input(), request.enchantments());
     }
+
+    private @Nullable CachedMeasurement cachedMeasurement(LootInvocationAddress address, SimulationInput input,
+                                                           LootEnchantmentInputs enchantments) {
+        var byInput = measurements.get(address);
+        return byInput == null ? null : byInput.get(new MeasurementKey(input, enchantments));
+    }
+
+    private record MeasurementKey(SimulationInput input, LootEnchantmentInputs enchantments) {}
 
     record CachedMeasurement(SimulationMeasurement reading, @Nullable MeasurementFingerprint fingerprint) {}
 
@@ -593,7 +606,7 @@ public final class CatalogGeneration {
         var affected = invalidateBlackboxEvidence(modifier);
         var watchers = new LinkedHashMap<UUID, ObservationWatch>();
         observationWatches.forEach((player, watch) -> {
-            if (watch.site() != null && affected.contains(new ProbeScenario(watch.ref().address(), watch.input(), watch.site()))) {
+            if (watch.site() != null && affected.contains(new ProbeScenario(watch.ref().address(), watch.input(), watch.site(), watch.enchantments()))) {
                 watchers.put(player, watch);
             }
         });
@@ -611,14 +624,18 @@ public final class CatalogGeneration {
 
     private record SyncedPosition(LootInvocationRef ref, SimulationInput input, Position position) {}
 
-    private record ProbeScenario(LootInvocationAddress address, SimulationInput input, SiteKey site) {
+    private record ProbeScenario(LootInvocationAddress address, SimulationInput input, SiteKey site,
+                                 LootEnchantmentInputs enchantments) {
         private static ProbeScenario from(SimulationRequest request) {
-            return new ProbeScenario(request.ref().address(), request.input(), Objects.requireNonNull(request.probe()).key());
+            return new ProbeScenario(request.ref().address(), request.input(), Objects.requireNonNull(request.probe()).key(),
+                    request.enchantments());
         }
     }
 
-    void watch(UUID player, BoundInvocation bound, SimulationInput input, @Nullable SiteKey site) {
-        observationWatches.put(player, new ObservationWatch(bound.ref(), input, site));
+    void watch(UUID player, SimulationRequest request) {
+        var probe = request.probe();
+        var site = probe == null ? null : probe.key();
+        observationWatches.put(player, new ObservationWatch(request.ref(), request.input(), site, request.enchantments()));
     }
 
     Map<UUID, SimulationInput> watchers(BoundInvocation bound) {
@@ -633,7 +650,7 @@ public final class CatalogGeneration {
                                              SimulationMeasurement reading) {
         var watch = observationWatches.get(player);
         if (watch == null || watch.site() == null) return reading;
-        var evidence = blackboxEvidence.get(new ProbeScenario(bound.ref().address(), input, watch.site()));
+        var evidence = blackboxEvidence.get(new ProbeScenario(bound.ref().address(), input, watch.site(), watch.enchantments()));
         return evidence == null ? reading : evidence.apply(reading, bound.planningTable());
     }
 
@@ -647,16 +664,17 @@ public final class CatalogGeneration {
         return loggedDiagnostics.size() < MAX_DIAGNOSTIC_KEYS && loggedDiagnostics.add(key);
     }
 
-    record ObservationWatch(LootInvocationRef ref, SimulationInput input, @Nullable SiteKey site) {}
+    record ObservationWatch(LootInvocationRef ref, SimulationInput input, @Nullable SiteKey site,
+                            LootEnchantmentInputs enchantments) {}
 
     @Nullable SimulationMeasurement restoreMeasurement(MeasurementFingerprint fingerprint, BoundInvocation bound,
-                                                      SimulationInput input, boolean baseline) {
+                                                      SimulationRequest request) {
         var level = Objects.requireNonNull(invocationResources).level();
         var reading = LootMeasurementData.get(level).lookup(fingerprint);
         if (reading == null || !reading.matchesSignatures(itemIdentity, signaturePreviews.ops())) return null;
         measurementHits++;
-        if (baseline) measurementBaselineHits++;
-        return recordMeasurement(bound.ref().address(), input, reading, bound.constraints().baselineInput(), fingerprint);
+        if (request.baseline()) measurementBaselineHits++;
+        return recordMeasurement(request, reading, bound.constraints().baselineInput());
     }
 
     void registerPrewarm(ResourceLocation table, boolean priority) {
@@ -700,10 +718,13 @@ public final class CatalogGeneration {
                 admittedBaselines.size(), measurementHits, measurementBaselineHits);
     }
 
-    SimulationMeasurement recordMeasurement(LootInvocationAddress address, SimulationInput input, SimulationMeasurement measured,
-                                            SimulationInput baseline, @Nullable MeasurementFingerprint fingerprint) {
-        var byInput = measurements.computeIfAbsent(address, ignored -> new LinkedHashMap<>(16, 0.75F, true));
-        var accepted = byInput.merge(input, new CachedMeasurement(measured, fingerprint), (current, replacement) -> {
+    SimulationMeasurement recordMeasurement(SimulationRequest request, SimulationMeasurement measured,
+                                            SimulationInput baseline) {
+        var input = request.input();
+        var byInput = measurements.computeIfAbsent(request.ref().address(), ignored -> new LinkedHashMap<>(16, 0.75F, true));
+        var key = new MeasurementKey(input, request.enchantments());
+        var candidate = new CachedMeasurement(measured, request.fingerprint());
+        var accepted = byInput.merge(key, candidate, (current, replacement) -> {
             if (current.reading().isExact() && !replacement.reading().isExact()) {
                 return current;
             }
@@ -711,7 +732,10 @@ public final class CatalogGeneration {
         });
         if (byInput.size() > MAX_MEASUREMENTS_PER_TABLE) {
             var keys = byInput.keySet().iterator();
-            if (keys.next().equals(baseline)) keys.next();
+            var oldest = keys.next();
+            if (oldest.input().equals(baseline) && !oldest.enchantments().dynamic()) {
+                keys.next();
+            }
             keys.remove();
         }
         return accepted.reading();
@@ -757,11 +781,14 @@ public final class CatalogGeneration {
     }
 
     // 基准和场景 LRU 共享已接收的测量，由展示读取按需叠加。
-    synchronized void publishSimulated(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading) {
+    synchronized void publishSimulated(BoundInvocation bound, SimulationRequest request, SimulationMeasurement reading) {
+        if (request.enchantments().dynamic()) {
+            return;
+        }
         var table = bound.ref().address().tableId();
         pendingBaselines.remove(table);
         newlyUnlockedBaselines.remove(table);
-        baselines.put(table, new Baseline(bound, input, reading));
+        baselines.put(table, new Baseline(bound, request.input(), reading));
     }
 
     // 保留已有成功基准，失败时仍能从调用读取同一份静态候选。

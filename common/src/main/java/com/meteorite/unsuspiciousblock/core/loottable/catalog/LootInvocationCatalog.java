@@ -21,7 +21,7 @@ public final class LootInvocationCatalog {
     }
 
     /** 选中调用的场景选项、签发分支及可见子卡。 */
-    public record Descriptor(LootInvocationRef ref, @Nullable SimulationOptions options,
+    public record Descriptor(LootInvocationRef ref, @Nullable SimulationOptions options, boolean revalidate,
                              List<ScenarioBranch> branches, List<ChildGroup> children, Entries entries,
                              Map<ResourceLocation, List<LootConditionInfo>> childConditions) {
         public Descriptor {

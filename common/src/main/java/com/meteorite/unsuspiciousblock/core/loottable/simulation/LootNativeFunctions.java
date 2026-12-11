@@ -2,6 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.DynamicOps;
@@ -11,6 +12,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.CountOperation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.StackEffect;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootStackEnchantmentQueries.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgramCompiler.UnsupportedRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
@@ -133,16 +135,21 @@ final class LootNativeFunctions {
     private final SimulationProfile profile;
     private final LootTableSourceSnapshot sources;
     private final LootHost host;
+    private final LootEnchantmentInputs enchantmentInputs;
+    private final LootStackEnchantmentQueries stackEnchantments;
     private final RegistryOps<Tag> observationOps;
     static final String SMELTING = "smelting";
     static final String SMELTING_YIELD = "max_yield";
     private LootSmelting.Matches smelting;
 
-    LootNativeFunctions(ServerLevel level, SimulationProfile profile, LootTableSourceSnapshot sources, LootHost host) {
+    LootNativeFunctions(ServerLevel level, SimulationProfile profile, LootTableSourceSnapshot sources, LootHost host,
+                        LootEnchantmentInputs enchantmentInputs, LootStackEnchantmentQueries stackEnchantments) {
         this.level = level;
         this.profile = profile;
         this.sources = sources;
         this.host = host;
+        this.enchantmentInputs = enchantmentInputs;
+        this.stackEnchantments = stackEnchantments;
         this.observationOps = RegistryOps.create(NbtOps.INSTANCE, level.registryAccess());
     }
 
@@ -341,8 +348,11 @@ final class LootNativeFunctions {
         if (!(encode(ApplyBonusCount.CODEC.codec(), function) instanceof CompoundTag fields)) {
             return LootProgram.Function.uncertain(gate, Items.AIR);
         }
-        var enchantment = Enchantment.CODEC.parse(observationOps, fields.get("enchantment")).getOrThrow();
-        int enchantmentLevel = EnchantmentHelper.getItemEnchantmentLevel(enchantment, profile.tool());
+        var enchantment = sources.bonusEnchantment(function);
+        var enchantmentLevel = enchantment == null ? null : enchantmentInputs.levels().get(enchantment);
+        if (enchantmentLevel == null) {
+            return LootProgram.Function.uncertain(gate, Items.AIR);
+        }
         var parameters = fields.getCompound("parameters");
         var formula = ResourceLocation.parse(fields.getString("formula"));
         Map<Integer, Double> values = new LinkedHashMap<>();
@@ -693,9 +703,17 @@ final class LootNativeFunctions {
         List<Holder<Enchantment>> candidates = meta.candidates();
         if (candidates.isEmpty()) return new LootProgram.Function(gate, UNCHANGED);
         boolean onlyCompatible = meta.onlyCompatible();
+        var effect = new StackEffect(ENCHANTMENTS, ENCHANTMENTS, Set.of()).withTransfer(Items.ENCHANTED_BOOK);
+        if (onlyCompatible) {
+            effect = effect.readingEntireStack();
+        }
         return LootProgram.Function.dynamic(gate, meta.maxOutcomes(), stack -> {
-            var eligible = onlyCompatible && !stack.is(Items.BOOK)
-                    ? candidates.stream().filter(holder -> holder.value().canEnchant(stack)).toList() : candidates;
+            var eligible = candidates;
+            if (onlyCompatible && !stack.is(Items.BOOK)) {
+                eligible = stackEnchantments.resolve(enchant, stack, candidateStack -> new Selection(0,
+                        candidates.stream().filter(holder -> Services.PLATFORM.supportsLootEnchantment(candidateStack, holder))
+                                .toList())).candidates();
+            }
             if (eligible.isEmpty()) return UNCHANGED;
             List<LootProgram.Outcome> outcomes = new ArrayList<>();
             for (var holder : eligible) {
@@ -712,8 +730,7 @@ final class LootNativeFunctions {
                 }
             }
             return outcomes;
-        }).withEffect(new StackEffect(ENCHANTMENTS, ENCHANTMENTS, Set.of()).withTransfer(Items.ENCHANTED_BOOK))
-                .withInput(enchantmentInput(candidates, onlyCompatible, null));
+        }).withEffect(effect).withInput(enchantmentInput(candidates, onlyCompatible, null));
     }
 
     static DataResult<List<Holder<Enchantment>>> enchantmentOptions(ServerLevel level, JsonObject source,
@@ -743,9 +760,18 @@ final class LootNativeFunctions {
             }
             return new EnchantWithLevelsMeta(candidates, Map.copyOf(levels), reason);
         });
-        return LootProgram.Function.levelEnchantments(gate,
-                stack -> LootEnchantmentDistribution.levels(stack, meta.candidates(), meta.levels()), meta.reason())
-                .withEffect(new StackEffect(ENCHANTMENTS, ENCHANTMENTS, Set.of()).withTransfer(Items.ENCHANTED_BOOK))
+        return LootProgram.Function.levelEnchantments(gate, stack -> {
+            var selection = stackEnchantments.resolve(enchant, stack, candidateStack -> {
+                int enchantability = Services.PLATFORM.lootEnchantability(candidateStack);
+                var eligible = enchantability <= 0 ? List.<Holder<Enchantment>>of()
+                        : meta.candidates().stream()
+                        .filter(holder -> Services.PLATFORM.isPrimaryLootEnchantmentItem(candidateStack, holder)).toList();
+                return new Selection(enchantability, eligible);
+            });
+            return LootEnchantmentDistribution.levels(selection.enchantability(), selection.candidates(), meta.levels());
+        }, meta.reason())
+                .withEffect(new StackEffect(ENCHANTMENTS, ENCHANTMENTS, Set.of()).withTransfer(Items.ENCHANTED_BOOK)
+                        .readingEntireStack())
                 .withInput(enchantmentInput(meta.candidates(), true, meta.levels()));
     }
 

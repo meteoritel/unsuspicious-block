@@ -1150,6 +1150,9 @@ final class LootProgramEvaluator {
         }
         List<LootProgram.Outcome> outcomes;
         var reason = function.uncertainty();
+        if (effect.readsEntireStack() && (looseCount || !unknown.isEmpty())) {
+            return applyGate(gate, missed, uncertainStackEnchantment(stack, use, index, function));
+        }
         try {
             outcomes = function.outcomes(stack);
         } catch (CancellationException cancelled) {
@@ -1164,7 +1167,9 @@ final class LootProgramEvaluator {
             if (!(exception instanceof LootProgramCompiler.UnsupportedRule)) {
                 Constants.LOG.debug("{}Could not resolve loot function outcomes", Constants.LOG_TAG, exception);
             }
-            return applyGate(gate, missed, opaqueStack(stack, use, index, UnknownReason.UNSUPPORTED_EXECUTION));
+            var unresolved = effect.readsEntireStack() ? uncertainStackEnchantment(stack, use, index, function)
+                    : opaqueStack(stack, use, index, UnknownReason.UNSUPPORTED_EXECUTION);
+            return applyGate(gate, missed, unresolved);
         }
         for (var entry : unknown.entrySet()) {
             if (effect.reads().contains(entry.getKey())) {
@@ -1248,6 +1253,12 @@ final class LootProgramEvaluator {
         return applyGate(gate, missed, hit);
     }
 
+    private Vector uncertainStackEnchantment(ItemStack stack, TableUse use, int index, LootProgram.Function function) {
+        var unresolved = opaqueStack(stack, use, index, UnknownReason.UNSUPPORTED_EXECUTION);
+        return stack.is(Items.BOOK) && function.effect().transfer() != null
+                ? unresolved.union(affectedItem(function.effect().transfer(), use)) : unresolved;
+    }
+
     private Vector countAlternatives(ItemStack stack, TableUse use, int index,
                                      Map<DataComponentType<?>, UnknownReason> unknown, UnknownReason reason) {
         var empty = LootProgram.copyForFunction(stack);
@@ -1316,6 +1327,7 @@ final class LootProgramEvaluator {
                 }
                 if (hasUnboundedStackReads(group.steps(), reachable, retained)) return true;
             } else {
+                if (function.effect().readsEntireStack()) return true;
                 if (function.input() == null && function.effect().writes().isEmpty()
                         && function.uncertainReplacement() != Items.AIR) return true;
                 var transfer = function.effect().transfer();
@@ -1331,7 +1343,7 @@ final class LootProgramEvaluator {
         if (group != null)
             return group.predicate() != null && !group.predicate().count().isAny()
                     || group.steps().stream().anyMatch(LootProgramEvaluator::readsCount);
-        return function.input() == null && function.effect().writes().isEmpty()
+        return function.effect().readsEntireStack() || function.input() == null && function.effect().writes().isEmpty()
                 || function.outcomes().stream().anyMatch(outcome -> outcome.count().dependsOnInput() && outcome.count().value() != 0)
                 || isCountLimit(function) || componentValidationReadsCount(function)
                 || function.input() instanceof CompoundTag tag && switch (tag.getString("kind")) {

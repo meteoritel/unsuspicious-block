@@ -324,6 +324,7 @@ public final class CatalogStreamCodec {
             rules.write(out, symbols, profile);
             int start = CatalogEncodingProfile.mark(profile);
             writeOptions(out, descriptor.options(), rules, profile);
+            out.writeBoolean(descriptor.revalidate());
             out.writeVarInt(descriptor.branches().size());
             for (var branch : descriptor.branches()) {
                 out.writeUtf(branch.kind());
@@ -355,6 +356,7 @@ public final class CatalogStreamCodec {
     static Descriptor readDescriptor(RegistryFriendlyByteBuf buf, LootInvocationRef ref) {
         var rules = new CatalogRuleCodec.Reader(buf, Symbols.readHeader(buf));
         var options = readOptions(buf, rules);
+        boolean revalidate = buf.readBoolean();
         var branches = readList(buf, in -> new ScenarioBranch(in.readUtf(), in.readUtf(), rules.readConditions(in),
                 rules.readConditions(in), readLuckGate(in), in.readBoolean(), in.readUtf(), in.readUtf(),
                 in.readUtf(), in.readBoolean(), in.readUtf()));
@@ -366,7 +368,7 @@ public final class CatalogStreamCodec {
             conditions.put(id, rules.readConditions(in));
             return new ChildGroup(id, calls);
         });
-        return new Descriptor(ref, options, branches, children, entries, conditions);
+        return new Descriptor(ref, options, revalidate, branches, children, entries, conditions);
     }
 
     static void writeDelta(RegistryFriendlyByteBuf buf, ScenarioMeasurementDelta delta, LootInvocationAddress address) {

@@ -13,7 +13,9 @@ import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.core.Holder;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
@@ -129,6 +131,26 @@ public class NeoForgePlatformHelper implements IPlatformHelper {
     @Override
     public Path getGameDir() {
         return FMLPaths.GAMEDIR.get();
+    }
+
+    @Override
+    public boolean supportsLootEnchantment(ItemStack stack, Holder<Enchantment> enchantment) {
+        return stack.supportsEnchantment(enchantment);
+    }
+
+    @Override
+    public boolean isPrimaryLootEnchantmentItem(ItemStack stack, Holder<Enchantment> enchantment) {
+        return stack.isPrimaryItemFor(enchantment);
+    }
+
+    @Override
+    public int lootEnchantability(ItemStack stack) {
+        return stack.getEnchantmentValue();
+    }
+
+    @Override
+    public int effectiveEnchantmentLevel(ItemStack stack, Holder<Enchantment> enchantment) {
+        return stack.getEnchantmentLevel(enchantment);
     }
 
     @Override
