@@ -39,7 +39,7 @@ public final class BreakdownPreview {
             registration(AnvilScreen.class, AnvilScreen::getMenu,
                     AnvilMenu.RESULT_SLOT, AnvilMenu.INPUT_SLOT, AnvilMenu.ADDITIONAL_SLOT,
                     (menu, player) -> AnvilBreakdownTooltipBuilder.build(
-                            AnvilBreakdownCalculator.calculate(menu, player))),
+                            AnvilBreakdownCalculator.calculate(menu))),
             registration(GrindstoneScreen.class, GrindstoneScreen::getMenu,
                     GrindstoneMenu.RESULT_SLOT, GrindstoneMenu.INPUT_SLOT, GrindstoneMenu.ADDITIONAL_SLOT,
                     (menu, player) -> {

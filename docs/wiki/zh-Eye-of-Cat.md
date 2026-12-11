@@ -22,15 +22,9 @@
 
 ![猫之瞳揭示钓鱼竿的附魔候选与等级](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/zh-eye-of-cat-enchanting.png)
 
-### 2. 铁砧成本分解
+### 2. 铁砧结算预览
 
-在铁砧中合成或修复物品时，将鼠标悬停在结果槽或相关物品提示上，可查看详细的等级消耗分解：
-
-- 物品当前惩罚值与操作后的新惩罚值
-- 基础惩罚、附魔费用、修复费用、重命名费用与不兼容惩罚
-- 附魔变动详情（并标注互斥或不适用项）与是否触发「过于昂贵」
-
-![猫之瞳显示合并两把弓的等级成本、附魔升级和互斥项](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/zh-eye-of-cat-anvil.png)
+悬停结果槽可查看铁砧实际收取的经验等级，以及产物的附魔、惩罚值、耐久和名称变化。悬停输入槽可查看该物品的当前惩罚值。
 
 ### 3. 砂轮操作预览
 

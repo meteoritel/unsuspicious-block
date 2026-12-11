@@ -22,15 +22,9 @@ When hovering the three enchantment options in an Enchanting Table, you see the 
 
 ![The Eye of Cat reveals the fishing rod's enchantment candidates and levels](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-eye-of-cat-enchanting.png)
 
-### 2. Anvil Cost Breakdown
+### 2. Anvil Result Preview
 
-When using an Anvil, hovering shows a full breakdown of the experience level cost:
-
-- Current prior-work penalty and resulting penalty after the operation
-- Prior work, enchanting, repair, rename, and incompatibility costs
-- Enchantment changes (marking incompatible or unsupported entries) and "Too Expensive!" warnings
-
-![The Eye of Cat shows the level cost, upgrades, and conflicting enchantments when combining two bows](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-eye-of-cat-anvil.png)
+Hover the result slot to see the actual level cost and changes to enchantments, prior-work penalty, durability, and name. Hover an input slot to see that item's current prior-work penalty.
 
 ### 3. Grindstone Operation Preview
 

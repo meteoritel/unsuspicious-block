@@ -124,7 +124,7 @@ flowchart TD
 
 ## 8. 成本分解、附魔揭示与 Toast
 
-- **铁砧 / 砂轮成本分解**：`client/anvil/` 与 `client/grindstone/` 各自维护独立的计算器与行构建器；共用编排（持有检测、通用行拼接与容器槽位登记清单）集中于 [`BreakdownPreview`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/tooltip/BreakdownPreview.java)，平台在 Tooltip 事件中调用 `BreakdownPreview.appendRegistered`，仅当玩家个人携带范围内存在**猫之瞳**时追加分解说明。
+- **铁砧与砂轮预览**。铁砧显示菜单同步的总费用，以及目标物品与实际产物的附魔、惩罚值、耐久和名称差异。砂轮继续展示返还与消耗明细。平台在 Tooltip 事件中调用 `BreakdownPreview.appendRegistered`，由该入口统一判断玩家是否携带**猫之瞳**。 [容器 Tooltip 编排](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/tooltip/BreakdownPreview.java)
 - **附魔揭示展示**：客户端仅做展示，`EnchantmentRevealClientState` 接收服务端通过 `SyncEnchantmentRevealListPayload` 下发的完整候选列表，`EnchantmentScreenMixin` 反推悬停槽位后交由 `EnchantmentRevealTooltipBuilder` 绘制（机制权威见[附魔系统](enchantment.md)）。
 - **Toast 通知**。表解锁、物品解锁及完成奖励使用固定宽度的单槽 `JournalUnlockToast`。原版定位与表框绘制读取同一尺寸，条目轮换时文字在徽章和图标之外截断。`CatBondToast` 使用独立的多行尺寸，两者共用 `ToastFrame` 绘制九宫格外框、图标槽、入场微光和时间进度。
 

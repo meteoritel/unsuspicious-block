@@ -124,7 +124,7 @@ flowchart TD
 
 - **服务端权威**：完整附魔候选列表由服务端计算并通过网络包下发，客户端仅缓存渲染，防止双端 `RegistryAccess` 差异引起预测不一致。
 - **条件扩展**：[`EnchantmentRevealConditions.register`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/enchantment/reveal/EnchantmentRevealConditions.java) 默认注册“个人携带范围（含标本箱/饰品栏）存在猫之瞳”条件；外部可通过 `EnchantmentRevealManager.registerCondition` 注册更多揭示条件。
-- 猫之瞳驱动的铁砧与砂轮成本分解预览见[客户端与 GUI](client-ui.md)。
+- 猫之瞳驱动的铁砧结算和砂轮返还预览见[客户端与 GUI](client-ui.md)。
 
 ## 9. 扩展点
 

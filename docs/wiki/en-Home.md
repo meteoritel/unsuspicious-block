@@ -14,7 +14,7 @@ Unsuspicious Block expands vanilla archaeology and treasure hunting with a compl
 - **[Suspicious Reader & Archaeology Shovel](en-Reader-and-Shovel)**: Scan and highlight suspicious blocks and unopened containers, view target details on your HUD, and extract scanned loot directly.
 - **[Lost Pages and Enchantments](en-Lost-Pages-and-Enchantments)**: Smith Lost Pages into enchanted books carrying four enchantments for dredging, shearing, brushing, and fossil mining.
 - **[Fishing and Panning](en-Fishing-and-Panning)**: Dredge shipwreck finds from open water, or use Copper, Gold, and Obsidian Pans at river and Nether lava spots.
-- **[Eye of Cat](en-Eye-of-Cat)**: Carry it to reveal full enchanting table candidates, anvil cost breakdowns, and grindstone previews.
+- **[Eye of Cat](en-Eye-of-Cat)**: Carry it to reveal full enchanting table candidates, anvil results, and grindstone previews.
 - **[Specimen Box](en-Specimen-Box)**: A five-slot portable container that keeps carried utilities, compatible artifacts, and Totems of Undying active inside.
 - **[Pottery Wheel](en-Pottery-Wheel)**: Duplicate pottery sherds, craft custom four-sided pots with a 3D preview lightbox, and automate with hoppers.
 - **[Unsuspicious Blocks](en-Unsuspicious-Blocks)**: Seal any item inside sand or gravel disguised as a suspicious block.
