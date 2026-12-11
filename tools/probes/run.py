@@ -12,10 +12,17 @@ from toolslib.cli import configure_console
 from toolslib.repo import repo_root
 from probelib.autojs import ProbeError
 from probelib.cases import Case
+from probelib.environment import (
+    DEFAULT_CONFIG_PATH,
+    add_session_arguments,
+    apply_cli_overrides,
+    example_config_dict,
+    load_environment,
+)
 from probelib.report import render
-from probelib.runtime import Runtime, digest, gradle, read_artifact, read_config, validate_mod_jar, write_json
+from probelib.runtime import Runtime, digest, gradle, read_artifact, validate_mod_jar, write_json
 from probelib.selection import CASES, SUITES, describe_cases, sessions
-from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
+from probelib.workspace import resolve_run_directory
 
 
 def case_record(name, **fields):
@@ -104,10 +111,42 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
     return exit_code
 
 
+def run_env_command(argv):
+    parser = argparse.ArgumentParser(prog='run.py env', description='查看或初始化探针本地环境配置')
+    parser.add_argument('--config', type=Path, help='本地依赖配置，默认 .local/probes.json')
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--show', action='store_true', help='显示当前配置生效值与来源')
+    action.add_argument('--init', action='store_true', help='按统一模板生成本地探针配置')
+    parser.add_argument('--force', action='store_true', help='配合 --init 覆盖已存在的配置文件')
+    args = parser.parse_args(argv)
+    root = repo_root()
+    config_path = args.config or (root / DEFAULT_CONFIG_PATH)
+    if args.init:
+        if config_path.exists() and not args.force:
+            print(f'配置已存在（传入 --force 可覆盖）: {config_path}', file=sys.stderr)
+            return 2
+        write_json(config_path, example_config_dict())
+        print(f'已生成探针配置模板: {config_path}')
+        return 0
+    if not config_path.is_file():
+        print(f'配置文件不存在: {config_path}（可运行 python tools/probes/run.py env --init 创建）', file=sys.stderr)
+        return 2
+    try:
+        config, sources = load_environment(config_path, (), require_eula=False, bind_ports=False)
+    except (ProbeError, OSError, ValueError) as error:
+        print(f'[env] {error}', file=sys.stderr)
+        return 2
+    entries = {key: {'value': config[key], 'source': sources[key]} for key in config}
+    print(json.dumps(dict(configPath=str(config_path), entries=entries), ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv=None):
     configure_console()
     argv = sys.argv[1:] if argv is None else argv
     match argv[:1]:
+        case ['env']:
+            return run_env_command(argv[1:])
         case ['loot-injection']:
             from loot_injection import run
             return run.main(argv[1:])
@@ -118,10 +157,10 @@ def main(argv=None):
             from probelib import inspect_tooltips
             return inspect_tooltips.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
-        '专项命令：loot-injection（战利品数据流）、benchmark（性能基准）、inspect-tooltips（Tooltip 巡检）。'
+        '专项命令：env（环境配置）、loot-injection（战利品数据流）、benchmark（性能基准）、inspect-tooltips（Tooltip 巡检）。'
         '运行 run.py <专项命令> --help 查看参数。'
     ))
-    parser.add_argument('--config', type=Path, help='本地依赖配置，默认 .local/probes.json')
+    add_session_arguments(parser, include_heap=True)
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument('--list', action='store_true', help='列出用例、套件和启动需求')
     selection.add_argument('--only', action='append', choices=CASES, help='精确选例，可重复，保留输入顺序')
@@ -142,9 +181,6 @@ def main(argv=None):
                         help='包含经实际合成校验的 Wiki 封装配方示例')
     parser.add_argument('--recipe-card-mekanism', type=Path, help='配方联动使用的 Mekanism NeoForge JAR')
     parser.add_argument('--validate', action='store_true', help='只校验输入，不构建或启动')
-    parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
-    parser.add_argument('--artifact', type=Path, help='使用本次已构建的 artifact manifest，跳过宿主构建')
-    parser.add_argument('--background', action='store_true', help='在独立 Windows desktop 运行客户端，不抢焦点或鼠标')
     arguments = parser.parse_args(argv)
     if arguments.list:
         print(json.dumps(describe_cases(), ensure_ascii=False, indent=2))
@@ -191,9 +227,8 @@ def main(argv=None):
     try:
         directory = resolve_run_directory(root, arguments.run_dir)
         sides = tuple(dict.fromkeys(side for needs, _ in plan for side in needs.script_sides))
-        config = read_config(arguments.config or root / '.local/probes.json', sides)
-        if arguments.background:
-            config['background'] = True
+        config, _ = load_environment(arguments.config or root / DEFAULT_CONFIG_PATH, sides)
+        apply_cli_overrides(config, arguments)
         if arguments.artifact:
             read_artifact(arguments.artifact)
         if arguments.recipe_card_mekanism:

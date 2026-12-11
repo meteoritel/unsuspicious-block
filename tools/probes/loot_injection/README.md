@@ -15,7 +15,7 @@ python tools/probes/run.py loot-injection --background --fixture `
 
 默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物。会话输出遵循[运行目录与证据](../../../docs/guides/probes.md#运行目录与证据)。用多个 `--mod` 或 `--mods-dir` 装载附加模组。用 `--include-table` 将表加入隔离世界的目录。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
 
-用 `--installed-server` 选择官方安装器准备的 NeoForge 服务端。探针复用安装的 `libraries` 和启动参数，世界和配置写入隔离会话。需要 UI 断言时，开发运行器启动同版本客户端并连接该服务端。`--neoforge` 可按本次会话选择版本，例如 `21.1.268` 可搭配 Curios 9.6.1。`--offline` 使用 Gradle 本地缓存，`--language zh_cn` 指定客户端语言。大型整合包可用 `--heap-gib` 固定配对试验的 JVM 最大堆。
+用 `--installed-server` 选择官方安装器准备的 NeoForge 服务端。探针复用安装的 `libraries` 和启动参数，世界和配置写入隔离会话。需要 UI 断言时，开发运行器启动同版本客户端并连接该服务端。`--neoforge` 可按本次会话覆盖版本（不可低于根 `gradle.properties` 中的宿主版本，例如 `21.1.233` 以上版本）。`--offline` 使用 Gradle 本地缓存，`--language zh_cn` 指定客户端语言。大型整合包可用 `--heap-gib` 固定配对试验的 JVM 最大堆。
 
 ### 调用与观测
 
@@ -66,7 +66,7 @@ Archaion 用例可加 `--native-map tools/probes/loot_injection/archaion-map.jso
 
 `python tools/probes/run.py loot-injection hosts --lootr $lootrJar` 启动双端，在同一个世界核对钓鱼场景回包、真实抽取和 Lootr 开箱记账。
 
-`python tools/probes/run.py loot-injection relics-unified --background --artifact build/probes/artifact.json --neoforge 21.1.268 --language zh_cn --mod <relics/curios/octolib/architectury>` 在单次共享双端会话内串行覆盖真实开箱解锁、原生抽取对照、村庄制图师箱互斥群系单选与伪造输入拒收、跨维度硬约束置灰禁用、关闭模组与取消玩家触发退场、多原版结构箱自然生成地摘要、非常规群系 `/fillbiome` 同步自身回退，以及目录重建期间的 Spark 性能剖析。
+`python tools/probes/run.py loot-injection relics-unified --background --artifact build/probes/artifact.json --language zh_cn --mod <relics/curios/octolib/architectury>` 在单次共享双端会话内串行覆盖真实开箱解锁、原生抽取对照、村庄制图师箱互斥群系单选与伪造输入拒收、跨维度硬约束置灰禁用、关闭模组与取消玩家触发退场、多原版结构箱自然生成地摘要、非常规群系 `/fillbiome` 同步自身回退，以及目录重建期间的 Spark 性能剖析。
 
 ## 性能
 

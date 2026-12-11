@@ -4,6 +4,8 @@
   "sparkJar": "",
   "acceptEula": false,
   "background": true,
+  "java": "",
+  "heapGib": 2,
   "serverMcpPort": 25585,
   "clientMcpPort": 25586,
   "gamePort": 25575

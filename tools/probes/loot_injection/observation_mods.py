@@ -14,6 +14,7 @@ from loot_injection.observation_relics import observe_greed, sync_actor
 from loot_injection.observation_restore import TABLES as RESTORE_TABLES, observe_restoration
 from loot_injection.run import SOURCE, add_session_arguments, session
 from probelib.cases import Case
+from probelib.report import render_subcommand
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 
 
@@ -174,4 +175,22 @@ def main(argv=None):
         case.cleanup()
         record['runtimeCleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', record)
+        exit_code = 2 if record['runtimeCleanupErrors'] or record.get('cleanupErrors') else (0 if record.get('passed') else 1)
+        render_subcommand(
+            runtime.directory,
+            title='neoforge-loot-observation-mods',
+            exit_code=exit_code,
+            primary_file='result.json',
+            cases=[dict(
+                name='loot-observation-mods',
+                surface='gui',
+                status='error' if exit_code == 2 else ('pass' if record.get('passed') else 'fail'),
+                message=record.get('failure') or '; '.join(record['runtimeCleanupErrors'] + record.get('cleanupErrors', [])),
+                assertions=record.get('assertions', []),
+                actions=record.get('actions', []),
+                screenshots=record.get('screenshots', []),
+                checks=[dict(id='loot-observation-mods', basis='第三方模组兼容与原生抽取对照',
+                             source='result.json', passed=bool(record.get('passed')))],
+            )],
+        )
     return 2 if record['runtimeCleanupErrors'] or record.get('cleanupErrors') else 0

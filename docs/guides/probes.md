@@ -30,15 +30,16 @@ Agent 调用任何探针前，须遵守仓库根目录 `AGENTS.md` 中的「探�
 首次在本机运行探针前完成以下步骤：
 
 1. **构建宿主 JAR 与 Manifest**：从远程 Maven 解析固定的 UI Kit 版本，运行 `./gradlew.bat build writeProbeArtifact --no-daemon` 生成 `build/probes/artifact.json`。
-2. **本地探针配置**。复制 [`config.example.json`](../../tools/probes/config.example.json) 为 `.local/probes.json`，接受 Minecraft EULA 后设置 `"acceptEula": true`。所选用例需要 AutoJS 时，将 AutoJS 和 Rhino 的 NeoForge JAR 放入 `.local/probes/dependences/`，并在 `autojsJar` 与 `rhinoJar` 填入各自的绝对路径。
+2. **本地探针配置**。运行 `python tools/probes/run.py env --init` 生成 `.local/probes.json`（或复制 [`config.example.json`](../../tools/probes/config.example.json)），接受 Minecraft EULA 后设置 `"acceptEula": true`。配置契约见 `ProbeEnvironment`（含 `java`、`heapGib` 等键，未知键会在启动期拒绝）。所选用例需要 AutoJS 时，将 AutoJS 和 Rhino 的 NeoForge JAR 放入 `.local/probes/dependences/`，并在 `autojsJar` 与 `rhinoJar` 填入各自的绝对路径；需覆盖默认 JVM 或堆上限时设置 `java` 与 `heapGib`（或使用命令行 `--heap-gib`）。
 3. **后台客户端**：Windows 在本地配置设置 `"background": true`，或命令行传入 `--background`。客户端在独立 desktop 内渲染，主桌面与系统鼠标保持原有归属；运行结果见 `manifest.json` 的 `desktop` 字段。
-4. **检查端口与配置**。游戏服务端使用 `gamePort`，默认 25575。声明 AutoJS 的端独占对应 MCP 端口，服务端默认 25585，客户端默认 25586。选定端口须互异且空闲。
+4. **检查端口与配置**。游戏服务端使用 `gamePort`，默认 25575。声明 AutoJS 的端独占对应 MCP 端口，服务端默认 25585，客户端默认 25586。选定端口须互异且空闲。可用 `python tools/probes/run.py env --show` 查看各键的最终生效值与来源。
 
 需要 Spark 剖析时，在本地配置的 `sparkJar` 填入 NeoForge Spark JAR 的绝对路径。运行器校验模组 ID，将 Spark 装入会话声明的各端，并在 `manifest.json` 的 `profilingDependencies` 记录实际 JAR 和 SHA-256。空值适用于无需 Spark 的会话。
 
 快速干跑验证配置与产物配对（不启动游戏进程）：
 
 ```powershell
+python tools/probes/run.py env --show
 python tools/probes/run.py --list
 python tools/probes/run.py --validate --only runtime-artifact
 ```
@@ -69,7 +70,7 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 判定与输出约定：
 
 - 退出码：`0` 为选定用例全通过，`1` 为业务断言失败，`2` 为配置、MCP 协议、截图采集或环境错误。
-- 判定源为 `probe-run.json`。每个会话目录保存 `manifest.json`、运行日志与 PNG，HTML 和 JUnit 由原始记录派生。
+- 判定源为 `probe-run.json`（专项命令分别为 `result.json`、`benchmark.json` 或 `tooltip-report.json`）。每个会话目录保存 `manifest.json`、分离的标准输出 `.log` 与标准错误 `.err.log`、RPC 记录 `.jsonl` 与 PNG，统一派生 `index.html` 与 `junit.xml`。
 - 定向选跑映射表与核心用例职责见[核心探针](../../tools/probes/README.md)。
 
 运行时显式选择套件或用例。性能采样与对照的命令、范围和接入见[性能基准](../../tools/probes/README.md#性能基准)。发布用素材通过 `--suite assets` 或明确的用例 ID 获取。[命令日志与素材](../../tools/probes/README.md#命令日志与素材)

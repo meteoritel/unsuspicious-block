@@ -4,6 +4,7 @@ from json import dumps
 from pathlib import Path
 
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, observe, session
+from probelib.report import render_subcommand
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 from probelib.verdicts import Check, Verdict, wait_for
 
@@ -71,4 +72,20 @@ def main(argv):
         result['assertions'] = list(verdict.results.values())
         result['cleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', result)
+        exit_code = 2 if result['cleanupErrors'] else (0 if result.get('passed') else 1)
+        render_subcommand(
+            runtime.directory,
+            title='neoforge-loot-hosts',
+            exit_code=exit_code,
+            primary_file='result.json',
+            cases=[dict(
+                name='loot-hosts',
+                surface='gui',
+                status='error' if exit_code == 2 else ('pass' if result.get('passed') else 'fail'),
+                message='; '.join(result['cleanupErrors']),
+                assertions=[],
+                checks=result['assertions'],
+                screenshots=[],
+            )],
+        )
     return 2 if result['cleanupErrors'] else 0

@@ -15,7 +15,8 @@ from loot_injection.observation_fixture import (
 )
 from loot_injection.run import ROOT, SOURCE, add_session_arguments, expression, session
 from probelib.cases import Case, catalog_generation
-from probelib.runtime import LaunchNeeds, WITH_CLIENT, gradle, read_artifact, write_json
+from probelib.report import render_subcommand
+from probelib.runtime import LaunchNeeds, WITH_CLIENT, read_artifact, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player
 from probelib.screenshots import capture_frame
 from probelib.verdicts import wait_for
@@ -441,18 +442,14 @@ def main(argv=None):
     parser.add_argument('--mod', type=Path, action='append', default=[])
     parser.add_argument('--language', default='zh_cn')
     args = parser.parse_args(argv)
-    artifact = read_artifact(args.artifact)
-    runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, language=args.language), 'loot-observation',
-                      loot_profile='true')
+    read_artifact(args.artifact)
+    runtime = session(args, LaunchNeeds(WITH_CLIENT, own_world=True, language=args.language, loot_fixture=True),
+                      'loot-observation', loot_profile='true')
     record = dict(name='loot-observation', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     try:
-        fixture = SOURCE / 'fixture'
-        version = args.neoforge or artifact['neoforge']
-        gradle(ROOT, ['-p', str(fixture), f'-Pprobe_neoforge_version={version}', 'jar',
-                      *(['--offline'] if args.offline else [])], runtime.directory / 'fixture-build.log')
-        mods = (*args.mod, fixture / 'build/libs/loot-injection-fixture.jar')
-        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=mods, offline=args.offline)
+        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(args.mod),
+                        offline=args.offline)
         enable_observation_diagnostics(runtime)
         pack = install(runtime.directory / 'server/world')
         tracking = runtime.directory / 'server/world/serverconfig/unsuspiciousblock-loot-tracking.json'
@@ -470,4 +467,22 @@ def main(argv=None):
         case.cleanup()
         record['runtimeCleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', record)
+        exit_code = 2 if record['runtimeCleanupErrors'] or record.get('cleanupErrors') else (0 if record.get('passed') else 1)
+        render_subcommand(
+            runtime.directory,
+            title='neoforge-loot-observation',
+            exit_code=exit_code,
+            primary_file='result.json',
+            cases=[dict(
+                name='loot-observation',
+                surface='gui',
+                status='error' if exit_code == 2 else ('pass' if record.get('passed') else 'fail'),
+                message=record.get('failure') or '; '.join(record['runtimeCleanupErrors'] + record.get('cleanupErrors', [])),
+                assertions=record.get('assertions', []),
+                actions=record.get('actions', []),
+                screenshots=record.get('screenshots', []),
+                checks=[dict(id='loot-observation', basis='原生抽取、图集与重启恢复',
+                             source='result.json', passed=bool(record.get('passed')))],
+            )],
+        )
     return 2 if record['runtimeCleanupErrors'] or record.get('cleanupErrors') else 0

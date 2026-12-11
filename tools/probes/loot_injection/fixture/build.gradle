@@ -1,5 +1,11 @@
 plugins { id 'net.neoforged.moddev' version '2.0.49-beta' }
 
+def host = new Properties()
+file('../../../../gradle.properties').withInputStream { host.load(it) }
+def probeNeoForge = providers.gradleProperty('probe_neoforge_version').orElse(host.neoforge_version)
+def buildDirectory = providers.gradleProperty('probe_build_dir').map { file(it) }
+layout.buildDirectory.set(layout.dir(buildDirectory).orElse(layout.projectDirectory.dir('build')))
+
 repositories { mavenCentral() }
-java.toolchain.languageVersion = JavaLanguageVersion.of(21)
-neoForge { version = providers.gradleProperty('probe_neoforge_version').orElse('21.1.268').get() }
+java.toolchain.languageVersion = JavaLanguageVersion.of(host.java_version as int)
+neoForge { version = probeNeoForge.get() }

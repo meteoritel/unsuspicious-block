@@ -9,9 +9,10 @@ from diagnostics.loot_simulation_profile import COMPLETION, MEASUREMENT_CACHE
 from diagnostics.read_loot_probability_save import iter_buckets
 from probelib.autojs import ProbeError
 from probelib.cases import Case
-from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, Runtime, WITH_CLIENT, gradle, read_artifact, read_config, write_json
+from probelib.environment import DEFAULT_CONFIG_PATH, add_session_arguments as register_session_arguments, open_session
+from probelib.report import render_subcommand
+from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, WITH_CLIENT, read_artifact, write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
-from probelib.workspace import RUN_DIR_HELP, resolve_run_directory
 from probelib.verdicts import wait_for
 
 
@@ -388,29 +389,27 @@ def native_map(runtime, control, scenario):
     raise AssertionError('固定种子的真实开箱均未产出已填充地图')
 
 
-def add_session_arguments(parser):
-    parser.add_argument('--artifact', type=Path, default=ROOT / 'build/probes/artifact.json')
-    parser.add_argument('--config', type=Path, default=ROOT / '.local/probes.json')
-    parser.add_argument('--run-dir', '--output', dest='output', type=Path, help=RUN_DIR_HELP)
-    parser.add_argument('--background', action='store_true')
-    parser.add_argument('--neoforge')
-    parser.add_argument('--offline', action='store_true')
+def add_session_arguments(parser, *, include_heap=False):
+    register_session_arguments(
+        parser,
+        artifact_default=ROOT / 'build/probes/artifact.json',
+        config_default=ROOT / DEFAULT_CONFIG_PATH,
+        run_dir_aliases=('--run-dir', '--output'),
+        run_dir_dest='output',
+        include_neoforge=True,
+        include_offline=True,
+        include_heap=include_heap,
+    )
 
 
 def session(args, needs, kind, **options):
-    output = resolve_run_directory(ROOT, args.output, prefix=f'{kind}-')
-    config = read_config(args.config, needs.script_sides)
-    if args.background:
-        config['background'] = True
-    output.mkdir(parents=True)
-    print(f'证据目录 {output}', flush=True)
-    return Runtime(ROOT, output, config, needs, neoforge_version=args.neoforge, **options)
+    return open_session(ROOT, args, needs, f'{kind}-', **options)
 
 
 def parse(argv):
     parser = argparse.ArgumentParser(prog='run.py loot-injection', description=__doc__,
                                      epilog='钓鱼与 Lootr 宿主专项：run.py loot-injection hosts --help')
-    add_session_arguments(parser)
+    add_session_arguments(parser, include_heap=True)
     parser.add_argument('--expect', required=True, type=Path)
     parser.add_argument('--fixture', action='store_true', help='构建并加载本模块的 GLM 夹具')
     parser.add_argument('--mod', action='append', type=Path, default=[])
@@ -427,12 +426,11 @@ def parse(argv):
     parser.add_argument('--spark-cold', action='store_true')
     parser.add_argument('--native-map', type=Path)
     parser.add_argument('--structure-facts', help='对指定结构验证已加载地点事实')
-    parser.add_argument('--heap-gib', type=int, default=2)
     parser.add_argument('--language', default='en_us')
     args = parser.parse_args(argv)
     if args.spark_seconds is not None and args.spark_seconds <= 0:
         parser.error('--spark-seconds 须大于零')
-    if args.heap_gib <= 0:
+    if args.heap_gib is not None and args.heap_gib <= 0:
         parser.error('--heap-gib 须大于零')
     if args.mods_dir is not None and not args.mods_dir.is_dir():
         parser.error('--mods-dir 须指向模组目录')
@@ -500,24 +498,15 @@ def main(argv):
     if not tables:
         raise ProbeError('至少声明一个待观察的表')
     frequency_fixtures = ('data/usb_probe/function/loot_frequency/relics.mcfunction',) if frequency_specs else ()
-    needs = LaunchNeeds(WITH_CLIENT, frequency_fixtures, language=args.language) if (
-        'client' in expected or blackbox_fixture or linked_ui) else LaunchNeeds()
-    artifact = read_artifact(args.artifact)
+    needs = LaunchNeeds(WITH_CLIENT, frequency_fixtures, language=args.language, loot_fixture=bool(args.fixture)) if (
+        'client' in expected or blackbox_fixture or linked_ui) else LaunchNeeds(loot_fixture=bool(args.fixture))
+    read_artifact(args.artifact)
     runtime = session(args, needs, 'loot-injection', loot_profile='true')
-    runtime.config['heapGib'] = args.heap_gib
     result = dict(expected=expected)
     try:
         mods = [*args.mod]
         if args.mods_dir:
             mods.extend(sorted(args.mods_dir.glob('*.jar')))
-        if args.fixture:
-            fixture = SOURCE / 'fixture'
-            version = args.neoforge or artifact['neoforge']
-            build = ['-p', str(fixture), f'-Pprobe_neoforge_version={version}', 'jar']
-            if args.offline:
-                build.append('--offline')
-            gradle(ROOT, build, runtime.directory / 'fixture-build.log')
-            mods.append(fixture / 'build/libs/loot-injection-fixture.jar')
         if (args.native_map or args.structure_facts) and args.world:
             raise ProbeError('结构夹具使用全新普通世界')
         runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(mods),
@@ -558,9 +547,33 @@ def main(argv):
             result['passed'] = True
         else:
             verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result)
+    except Exception as error:
+        result['failure'] = str(error)
+        raise
     finally:
         result['cleanupErrors'] = runtime.close()
         write_json(runtime.directory / 'result.json', result)
+        exit_code = 2 if result['cleanupErrors'] else (0 if result.get('passed') else 1)
+        client_case = result.get('clientCase', {})
+        render_subcommand(
+            runtime.directory,
+            title='neoforge-loot-injection',
+            exit_code=exit_code,
+            primary_file='result.json',
+            cases=[dict(
+                name='loot-injection',
+                surface='gui' if 'client' in expected or blackbox_fixture or linked_ui else 'server',
+                status='error' if result['cleanupErrors'] else ('pass' if result.get('passed') else 'fail'),
+                message=result.get('failure') or '; '.join(result['cleanupErrors']),
+                assertions=client_case.get('assertions', []),
+                actions=client_case.get('actions', []),
+                screenshots=client_case.get('screenshots') or [
+                    dict(relative=shot) for shot in result.get('screenshots', []) if isinstance(shot, str)
+                ],
+                checks=[dict(id='loot-injection-expect', basis=str(args.expect),
+                             source='result.json', passed=bool(result.get('passed')))],
+            )],
+        )
     return 2 if result['cleanupErrors'] else 0
 
 

@@ -14,6 +14,7 @@ from probelib.loot_ui_cases import (
     _active_control, _invocation, _label, _natural_presets, _open_and_take_chest, _open_journal_screen,
     _select_table_via_ui, _settle, _snapshot,
 )
+from probelib.report import render_subcommand
 from probelib.runtime import LaunchNeeds, WITH_CLIENT, write_json
 from probelib.scenes import build_scene, load_area, move_player, require_blocks
 from probelib.spark import save_profile_evidence, start_profile
@@ -373,4 +374,21 @@ def main(argv):
         result['passed'] = exit_code == 0
         result['exitCode'] = exit_code
         write_json(runtime.directory / 'result.json', result)
+        render_subcommand(
+            runtime.directory,
+            title='neoforge-relics-unified',
+            exit_code=exit_code,
+            primary_file='result.json',
+            cases=[dict(
+                name='relics-unified',
+                surface='gui',
+                status={0: 'pass', 1: 'fail'}.get(exit_code, 'error'),
+                message=result.get('error') or '; '.join(result['runtimeCleanupErrors']),
+                assertions=result.get('assertions', []),
+                actions=result.get('actions', []),
+                screenshots=result.get('screenshots', []),
+                checks=[dict(id='relics-unified', basis='Relics 联合规则与场景交互验收',
+                             source='result.json', passed=exit_code == 0)],
+            )],
+        )
     return exit_code

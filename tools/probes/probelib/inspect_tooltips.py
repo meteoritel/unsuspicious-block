@@ -5,10 +5,12 @@ from pathlib import Path
 
 from toolslib.repo import repo_root
 from .cases import Case, wait_for
-from .runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, read_config, write_json
+from .environment import DEFAULT_CONFIG_PATH, add_session_arguments, apply_cli_overrides, load_environment
+from .report import render_subcommand
+from .runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, write_json
 from .scenes import ARENA_FIXTURES, build_scene, move_player, require_blocks, stage_arena
 from .screenshots import capture_frame
-from .workspace import RUN_DIR_HELP, resolve_run_directory
+from .workspace import resolve_run_directory
 
 DEFAULT_MAX_LINE_PX = 240
 CAT_STATES = [
@@ -157,23 +159,19 @@ def render_markdown(report: dict) -> str:
 
 def main(argv) -> int:
     parser = argparse.ArgumentParser(prog='run.py inspect-tooltips', description=__doc__)
-    parser.add_argument('--config', type=Path, help='本地依赖配置，默认 .local/probes.json')
-    parser.add_argument('--artifact', type=Path, help='宿主 artifact.json，默认 build/probes/artifact.json')
+    add_session_arguments(parser, include_heap=True)
     parser.add_argument('--lang', choices=('zh_cn', 'en_us', 'both'), default='both', help='检查语种')
     parser.add_argument('--shift', choices=('up', 'down', 'both'), default='both', help='Shift 展开模式')
     parser.add_argument('--items', help='逗号分隔的样本 ID 或前缀过滤')
     parser.add_argument('--screenshots', dest='screenshots', action='store_true', default=True, help='采集容器悬停 PNG')
     parser.add_argument('--no-screenshots', dest='screenshots', action='store_false', help='只检查文本/色值/宽度，不截 PNG')
     parser.add_argument('--max-line-px', type=int, default=DEFAULT_MAX_LINE_PX, help='单行最大像素宽度告警阈值')
-    parser.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
-    parser.add_argument('--background', action='store_true', help='在独立 Windows desktop 运行客户端')
     args = parser.parse_args(argv)
 
     root = repo_root()
     base_dir = resolve_run_directory(root, args.run_dir, prefix='tooltip-')
-    config = read_config(args.config or root / '.local/probes.json', WITH_CLIENT)
-    if args.background:
-        config['background'] = True
+    config, _ = load_environment(args.config or root / DEFAULT_CONFIG_PATH, WITH_CLIENT)
+    apply_cli_overrides(config, args)
     artifact_path = (args.artifact or root / 'build/probes/artifact.json').resolve()
     read_artifact(artifact_path)
 
@@ -199,5 +197,29 @@ def main(argv) -> int:
     )
     write_json(base_dir / 'tooltip-report.json', report)
     (base_dir / 'tooltip-report.md').write_text(render_markdown(report), encoding='utf-8')
+    exit_code = 1 if all_warnings else 0
+    cases = [
+        dict(
+            name=f'inspect-tooltips-{loc["lang"]}',
+            surface='gui',
+            session=loc['lang'],
+            status='fail' if loc['warnings'] else 'pass',
+            message='; '.join(loc['warnings'][:5]),
+            assertions=[dict(label=warning, expected=[], actual=warning, passed=False) for warning in loc['warnings']],
+            checks=[dict(id=f'tooltip-{loc["lang"]}', basis='双语文案、行宽与富组件检查',
+                         source='container-tooltip', passed=not loc['warnings'])],
+            screenshots=[dict(relative=f'../{s["screenshot"]}') for s in loc['samples'] if s.get('screenshot')],
+        )
+        for loc in locales
+    ]
+    render_subcommand(
+        base_dir,
+        title='neoforge-inspect-tooltips',
+        exit_code=exit_code,
+        primary_file='tooltip-report.json',
+        cases=cases,
+        extra_dirs=[base_dir / lang for lang in langs],
+        summary=dict(maxLinePx=args.max_line_px, warningCount=len(all_warnings)),
+    )
     print(f'Tooltip 巡检完成：{base_dir}（告警 {len(all_warnings)} 条）')
-    return 1 if all_warnings else 0
+    return exit_code

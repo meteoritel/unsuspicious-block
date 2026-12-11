@@ -1,6 +1,7 @@
 """核对 Rhino 的宿主调用边界及调用点声明的 Java 契约。"""
 import ast
 from collections import defaultdict
+import json
 from pathlib import Path
 import re
 
@@ -200,4 +201,33 @@ def check(root: Path) -> list[Finding]:
     for (path, name), purpose in sorted(remaining_exceptions.items()):
         findings.append(Finding(path.as_posix(), 'probe.java.exception',
                                 f'删除已失效的宿主类加载例外：{HOST_PREFIX}{name}（{purpose}）'))
+    findings.extend(_check_environment_schema(root))
+    return findings
+
+
+def _check_environment_schema(root: Path) -> list[Finding]:
+    env_path = root / PROBES / 'probelib/environment.py'
+    example_path = root / PROBES / 'config.example.json'
+    if not env_path.is_file() or not example_path.is_file():
+        return []
+    tree = ast.parse(env_path.read_text(encoding='utf-8-sig'))
+    declared = set()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == 'ProbeEnvironment':
+            declared = {
+                item.target.id
+                for item in node.body
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)
+            }
+            break
+    example = json.loads(example_path.read_text(encoding='utf-8-sig'))
+    findings = []
+    if set(example) != declared:
+        missing = sorted(declared - set(example))
+        extra = sorted(set(example) - declared)
+        findings.append(Finding(
+            (PROBES / 'config.example.json').as_posix(),
+            'probe.env.schema',
+            f'示例配置键与 ProbeEnvironment 不一致：缺少 {missing}，多余 {extra}',
+        ))
     return findings

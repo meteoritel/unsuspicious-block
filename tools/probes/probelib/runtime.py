@@ -1,20 +1,28 @@
 """独立启动材料与隔离存档的所有权。"""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 import time
-import tomllib
 import zipfile
 
 from .autojs import AutoJS, ProbeError
 from .console import ServerConsole
+from .environment import (
+    PORT_DEFAULTS,
+    bridge_gradle_args,
+    fixture_gradle_args,
+    mod_ids,
+    read_artifact,
+    read_config,
+    runtime_gradle_args,
+    validate_mod_jar,
+)
 from .processes import close_process, start_process
 from .workspace import resolve_session_directory
 
@@ -22,7 +30,6 @@ from .workspace import resolve_session_directory
 WITH_CLIENT = ('server', 'client')
 BRIDGE_DIR = Path('tools/probes/bridge')
 LOOT_CACHE_PATH = Path('data/unsuspiciousblock/loot_cache')
-PORT_DEFAULTS = {'serverMcpPort': 25585, 'clientMcpPort': 25586, 'gamePort': 25575}
 
 
 @dataclass(frozen=True)
@@ -38,6 +45,8 @@ class LaunchNeeds:
     wiki_desert: bool = False
     normal_world: bool = False
     tracked_tables: tuple[str, ...] = ()
+    loot_profile: bool = False
+    own_world_reason: str = field(default='', compare=False)
 
     @property
     def script_sides(self):
@@ -45,9 +54,16 @@ class LaunchNeeds:
 
     def describe(self):
         return dict(sides=self.sides, autojs=self.script_sides, fixtures=self.fixtures,
-                    recipeCards=self.recipe_cards, ownWorld=self.own_world, language=self.language,
+                    recipeCards=self.recipe_cards, ownWorld=self.own_world,
+                    ownWorldReason=self.own_world_reason, language=self.language,
                     lootDebug=self.loot_debug, lootFixture=self.loot_fixture, wikiDesert=self.wiki_desert,
-                    normalWorld=self.normal_world, trackedTables=self.tracked_tables)
+                    normalWorld=self.normal_world, trackedTables=self.tracked_tables,
+                    lootProfile=self.loot_profile)
+
+
+def _version_tuple(version: str) -> tuple[int, ...] | None:
+    parts = version.split('-', 1)[0].split('.')
+    return tuple(int(part) for part in parts) if all(part.isdigit() for part in parts) else None
 
 
 def write_json(path: Path, value):
@@ -58,52 +74,6 @@ def write_json(path: Path, value):
 def digest(path: Path) -> str:
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def validate_mod_jar(path: Path, mod_id: str) -> Path:
-    jar = path.resolve(strict=True)
-    if mod_id not in mod_ids(jar):
-        raise ProbeError(f'JAR 缺少 NeoForge 模组 {mod_id}: {jar}')
-    return jar
-
-
-def mod_ids(jar: Path) -> set[str]:
-    with zipfile.ZipFile(jar) as archive:
-        descriptor = 'META-INF/neoforge.mods.toml'
-        if descriptor not in archive.namelist():
-            return set()
-        metadata = tomllib.loads(archive.read(descriptor).decode('utf-8'))
-    return {mod['modId'] for mod in metadata['mods']}
-
-
-def read_config(path: Path, script_sides: tuple[str, ...]) -> dict:
-    config = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(config, dict):
-        raise ProbeError('探针配置须为 JSON 对象')
-    if script_sides:
-        for key, mod_id in (('autojsJar', 'autojs'), ('rhinoJar', 'rhino')):
-            config[key] = str(validate_mod_jar(Path(config[key]), mod_id))
-    if spark := config.get('sparkJar'):
-        config['sparkJar'] = str(validate_mod_jar(Path(spark), 'spark'))
-    if config.get('acceptEula') is not True:
-        raise ProbeError('首次运行需接受 Minecraft EULA，并在本地配置显式设置 acceptEula=true')
-    keys = ('gamePort', *(f'{side}McpPort' for side in script_sides))
-    ports = [config.setdefault(key, PORT_DEFAULTS[key]) for key in keys]
-    if any(type(port) is not int or not 1024 <= port <= 65535 for port in ports) or len(set(ports)) != len(ports):
-        raise ProbeError('游戏与 MCP 端口需互异且位于 1024..65535')
-    for port in ports:
-        with socket.socket() as listener:
-            listener.bind(('127.0.0.1', port))
-    return config
-
-
-def read_artifact(path: Path) -> dict:
-    host = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(host, dict) or any(not isinstance(host.get(key), str) or not host[key]
-                                        for key in ('jar', 'kit', 'minecraft', 'neoforge')):
-        raise ProbeError('产物 manifest 需要 jar、kit、minecraft、neoforge 字符串')
-    Path(host['jar']).resolve(strict=True)
-    return host
 
 
 def gradle(root: Path, arguments: list[str], log: Path):
@@ -139,6 +109,7 @@ class Runtime:
         self.needs = needs
         self.processes = {}
         self.outputs = {}
+        self.error_outputs = {}
         self.controls = {}
         self.launch = {}
         self.manifest = {}
@@ -147,7 +118,7 @@ class Runtime:
         self.console = None
         self.recipe_cards = recipe_cards
         self.compatibility_jar = compatibility_jar
-        self.loot_profile = loot_profile
+        self.loot_profile = 'true' if loot_profile is None and needs.loot_profile else loot_profile
         self.neoforge_version = neoforge_version
 
     def prepare(self, artifact: Path, *,
@@ -165,18 +136,21 @@ class Runtime:
                 raise ProbeError('宿主发布 JAR 未内嵌 kit')
         launch_dir = self.directory / 'launch'
         launch_version = self.neoforge_version or host['neoforge']
+        parsed_launch = _version_tuple(launch_version)
+        parsed_host = _version_tuple(host['neoforge'])
+        if parsed_launch is not None and parsed_host is not None and parsed_launch < parsed_host:
+            raise ProbeError(f'NeoForge 版本 {launch_version} 低于宿主最低要求 {host["neoforge"]}')
         developer_sides = tuple(side for side in self.needs.sides
                                 if side != 'server' or installed_server is None)
         if developer_sides:
-            runtime = self.root / 'tools/probes/runtime'
-            runtime_args = ['-p', str(runtime), f'-Pprobe_sides={",".join(developer_sides)}',
-                            f'-Pprobe_neoforge_version={launch_version}',
-                            f'-Pprobe_launch_dir={launch_dir}']
-            if self.needs.recipe_cards:
-                runtime_args.append('-Pinclude_recipe_cards=true')
-            if offline:
-                runtime_args.append('--offline')
-            runtime_args.append('prepareProbeRuntime')
+            runtime_args = runtime_gradle_args(
+                self.root / 'tools/probes/runtime',
+                developer_sides,
+                launch_version,
+                launch_dir,
+                recipe_cards=self.needs.recipe_cards,
+                offline=offline,
+            )
             gradle(self.root, runtime_args, self.directory / 'prepare.log')
             self.launch = json.loads((launch_dir / 'launch.json').read_text(encoding='utf-8'))
         if installed_server is not None:
@@ -196,10 +170,13 @@ class Runtime:
         if self.needs.script_sides:
             scripts = [Path(self.config['autojsJar']), Path(self.config['rhinoJar'])]
             bridge_build = self.directory / 'bridge'
-            arguments = ['-p', str(self.root / BRIDGE_DIR), f'-Pprobe_neoforge_version={launch_version}',
-                         f'-Pprobe_host_jar={host_jar}', f'-Pprobe_build_dir={bridge_build}', 'jar']
-            if offline:
-                arguments.append('--offline')
+            arguments = bridge_gradle_args(
+                self.root / BRIDGE_DIR,
+                launch_version,
+                host_jar,
+                bridge_build,
+                offline=offline,
+            )
             gradle(self.root, arguments, self.directory / 'bridge-build.log')
             bridge_jar = validate_mod_jar(bridge_build / 'libs/usb-probe-bridge.jar', 'usb_probe_bridge')
             bridge = dict(path=str(bridge_jar), sha256=digest(bridge_jar), hostSha256=host_digest)
@@ -207,11 +184,10 @@ class Runtime:
         resolved_extras = list(extra_mods)
         if self.needs.loot_fixture:
             fixture_dir = self.root / 'tools/probes/loot_injection/fixture'
-            build = ['-p', str(fixture_dir), f'-Pprobe_neoforge_version={launch_version}', 'jar']
-            if offline:
-                build.append('--offline')
+            fixture_build = self.directory / 'fixture'
+            build = fixture_gradle_args(fixture_dir, launch_version, fixture_build, offline=offline)
             gradle(self.root, build, self.directory / 'fixture-build.log')
-            resolved_extras.append(fixture_dir / 'build/libs/loot-injection-fixture.jar')
+            resolved_extras.append(fixture_build / 'libs/loot-injection-fixture.jar')
         extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]
         profiling = []
         if spark := self.config.get('sparkJar'):
@@ -344,9 +320,12 @@ class Runtime:
             if self.processes[side].poll() is None:
                 raise ProbeError(f'{side} 已在运行')
             self.stop(side)
-        output = (self.directory / f'{side}-process-{time.time_ns()}.log').open('w', encoding='utf-8')
+        stamp = time.time_ns()
+        output = (self.directory / f'{side}-process-{stamp}.log').open('w', encoding='utf-8')
+        error_output = (self.directory / f'{side}-process-{stamp}.err.log').open('w', encoding='utf-8')
         self.outputs[side] = output
-        argv = [self.config.get('java', self.launch['java']), '-Xmx' + str(self.config.get('heapGib', 2)) + 'G']
+        self.error_outputs[side] = error_output
+        argv = [self.config.get('java') or self.launch['java'], '-Xmx' + str(self.config.get('heapGib', 2)) + 'G']
         if side in self.needs.script_sides:
             argv.append(f'-Dautojs.port={self.config[f"{side}McpPort"]}')
         argv.extend(self.launch[side])
@@ -372,15 +351,17 @@ class Runtime:
                     self.desktop = BackgroundDesktop()
                 self.manifest['desktop'] = self.desktop.state()
                 desktop = self.desktop.name
-            process = start_process(argv, self.directory / side, output, environment=environment,
-                                    with_input=side == 'server', desktop=desktop)
+            process = start_process(argv, self.directory / side, output, error_output=error_output,
+                                    environment=environment, with_input=side == 'server', desktop=desktop)
         except BaseException:
             output.close()
+            error_output.close()
             self.outputs.pop(side)
+            self.error_outputs.pop(side)
             raise
         self.processes[side] = process
         self.history.append(dict(side=side, pid=process.pid, argv=argv, gameDir=str(self.directory / side),
-                                 log=Path(output.name).name, exitCode=None))
+                                 log=Path(output.name).name, errLog=Path(error_output.name).name, exitCode=None))
         write_json(self.directory / 'manifest.json', self.manifest)
         if side == 'server':
             self.console = ServerConsole(process, Path(output.name))
@@ -465,6 +446,7 @@ class Runtime:
                 entry['terminatedProcessTree'] = close_process(process)
             finally:
                 self.outputs.pop(side).close()
+                self.error_outputs.pop(side).close()
                 self.controls.pop(side, None)
                 self.processes.pop(side)
                 if side == 'server':

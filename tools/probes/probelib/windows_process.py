@@ -102,7 +102,7 @@ def _command_line(argv, environment):
 class WindowsProcess:
     """持有原生根进程与 Job 句柄，支持普通窗口与指定 desktop。"""
 
-    def __init__(self, argv, directory, output, environment, with_input, desktop):
+    def __init__(self, argv, directory, output, error_output, environment, with_input, desktop):
         self.job = _checked(_create_job(None, None))
         self.handle = None
         self.stdin = None
@@ -118,20 +118,23 @@ class WindowsProcess:
             else:
                 child_input = open(os.devnull, 'rb')
             with child_input:
-                self._start(argv, directory, child_input, output, environment, desktop)
+                self._start(argv, directory, child_input, output, error_output, environment, desktop)
         except BaseException:
             self.close()
             raise
 
-    def _start(self, argv, directory, child_input, output, environment, desktop):
+    def _start(self, argv, directory, child_input, output, error_output, environment, desktop):
         environment = dict(os.environ if environment is None else environment)
         command = ct.create_unicode_buffer(_command_line(argv, environment))
         variables = ct.create_unicode_buffer('\0'.join(f'{key}={value}' for key, value in
                                                        sorted(environment.items(), key=lambda pair: pair[0].upper())) + '\0\0')
-        handles = [msvcrt.get_osfhandle(stream.fileno()) for stream in (child_input, output)]
+        streams = (child_input, output) if error_output is None or error_output is output else (
+            child_input, output, error_output)
+        handles = [msvcrt.get_osfhandle(stream.fileno()) for stream in streams]
+        stderr_handle = handles[1] if len(handles) == 2 else handles[2]
         inherited = [os.get_handle_inheritable(handle) for handle in handles]
         startup = _StartupInfo(cb=ct.sizeof(_StartupInfo), desktop=desktop, flags=subprocess.STARTF_USESTDHANDLES,
-                               stdin=handles[0], stdout=handles[1], stderr=handles[1])
+                               stdin=handles[0], stdout=handles[1], stderr=stderr_handle)
         process = _ProcessInfo()
         try:
             for handle in handles:

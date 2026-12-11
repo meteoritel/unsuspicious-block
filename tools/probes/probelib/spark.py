@@ -62,7 +62,7 @@ def read_tps(runtime):
 def summarize(runtime, profile: Path, output: Path, thread='Server thread'):
     spark, = runtime.manifest['profilingDependencies']
     source = runtime.root / 'tools/probes/loot_injection/SparkProfileSummary.java'
-    java = runtime.config.get('java', runtime.launch['java'])
+    java = runtime.config.get('java') or runtime.launch['java']
     with output.open('w', encoding='utf-8', newline='\n') as stream:
         subprocess.run([java, '-cp', spark['path'], str(source), str(profile), thread, *HOTSPOTS],
                        stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=60)

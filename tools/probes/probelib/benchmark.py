@@ -12,8 +12,9 @@ import zipfile
 from toolslib.repo import repo_root
 from .autojs import ProbeError
 from .benchmarks import BENCHMARKS, collect
-from .runtime import Runtime, gradle, read_config, write_json
-from .workspace import RUN_DIR_HELP, resolve_run_directory
+from .environment import add_session_arguments, open_session
+from .report import render_subcommand
+from .runtime import gradle, write_json
 
 
 SCHEMA = 1
@@ -99,12 +100,8 @@ def write_comparison(result, args):
 def run(args):
     spec = BENCHMARKS[args.only]
     root = repo_root()
-    directory = resolve_run_directory(root, args.run_dir, prefix='bench-')
-    config = read_config(args.config or root / '.local/probes.json', spec.needs.sides)
-    if args.background:
-        config['background'] = True
-    directory.mkdir(parents=True)
-    runtime = Runtime(root, directory, config, spec.needs, loot_profile=args.profile)
+    runtime = open_session(root, args, spec.needs, 'bench-', loot_profile=args.profile)
+    directory = runtime.directory
     record = dict(schema=SCHEMA, status='error', cleanupErrors=[], samples=[], warmupSamples=[],
                   comparable=dict(benchmark=args.only, primary=spec.primary, inputs=spec.inputs, cache=spec.cache,
                                   workloadVersion=WORKLOAD_VERSION, profile=args.profile,
@@ -136,6 +133,23 @@ def run(args):
         if record['cleanupErrors']:
             record['status'] = 'error'
         write_json(directory / 'benchmark.json', record)
+        exit_code = 2 if record['status'] == 'error' else 0
+        render_subcommand(
+            directory,
+            title='neoforge-benchmark',
+            exit_code=exit_code,
+            primary_file='benchmark.json',
+            cases=[dict(
+                name=args.only,
+                surface='benchmark',
+                status='pass' if record['status'] == 'sampled' else 'error',
+                message=record.get('error') or '; '.join(record['cleanupErrors']),
+                assertions=[],
+                checks=[dict(id=args.only, basis=spec.primary, source='benchmark', passed=record['status'] == 'sampled')],
+                screenshots=[],
+            )],
+            summary=record.get('summary') or record.get('comparable'),
+        )
     print(directory / 'benchmark.json')
     if record['status'] == 'error':
         print(record.get('error', record['cleanupErrors']), file=sys.stderr)
@@ -149,10 +163,7 @@ def main(argv):
     commands.add_parser('list', help='列出可单独采集的负载')
     launch = commands.add_parser('run', help='用真实发布物采集指定负载')
     launch.add_argument('--only', choices=BENCHMARKS, required=True)
-    launch.add_argument('--artifact', type=Path)
-    launch.add_argument('--config', type=Path)
-    launch.add_argument('--run-dir', type=Path, help=RUN_DIR_HELP)
-    launch.add_argument('--background', action='store_true')
+    add_session_arguments(launch, include_heap=True)
     launch.add_argument('--profile', choices=('true', 'false'), default='false')
     launch.add_argument('--warmup', type=int, default=2)
     launch.add_argument('--rounds', type=int, default=5)
