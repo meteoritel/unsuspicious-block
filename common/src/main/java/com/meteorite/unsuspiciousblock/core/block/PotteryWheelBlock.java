@@ -82,8 +82,8 @@ public class PotteryWheelBlock extends Block implements EntityBlock {
     }
 
     @Override
-    protected @NotNull BlockState mirror(BlockState state, Mirror mirror) {
-        return state.rotate(mirror.getRotation(state.getValue(HorizontalDirectionalBlock.FACING)));
+    protected @NotNull BlockState mirror(BlockState state, @NotNull Mirror mirror) {
+        return rotate(state, mirror.getRotation(state.getValue(HorizontalDirectionalBlock.FACING)));
     }
 
     @Override
