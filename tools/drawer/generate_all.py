@@ -8,10 +8,8 @@ from generate_book_texture import SPEC as BOOK_SPEC
 from generate_lantern_pet_texture import SPEC as LANTERN_PET_SPEC
 from generate_log_entry_texture import SPEC as LOG_ENTRY_SPEC
 from generate_scenario_atlas import SPEC as SCENARIO_ATLAS_SPEC
-from generate_ui_atlas import SPEC as UI_ATLAS_SPEC
 
 SPECS = (
-    UI_ATLAS_SPEC,
     BOOK_SPEC,
     LOG_ENTRY_SPEC,
     SCENARIO_ATLAS_SPEC,

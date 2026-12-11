@@ -70,15 +70,13 @@ Gradle 默认使用 `python`，可通过 `-Prepository_python=<解释器路径>`
 
 | 入口 | 用途 | 产物目标 |
 |---|---|---|
-| [`generate_all.py`](drawer/generate_all.py) | 统一批量生成、输出预览图或 `--check` 校验全部贴图 | 全部已注册贴图 |
-| [`generate_ui_atlas.py`](drawer/generate_ui_atlas.py) | 汇总 [`atlas/`](drawer/atlas/) 各 UI 来源子模块生成统一图集 | `textures/gui/ui_atlas.png` (`256x128`) |
+| [`generate_all.py`](drawer/generate_all.py) | 批量生成、预览或用 `--check` 校验程序化贴图 | 批量入口已注册的贴图 |
 | [`generate_scenario_atlas.py`](drawer/generate_scenario_atlas.py) | 生成场景页、条件分区、详情卡片与合集卡片专用 9-slice 底板图集 | `textures/gui/scenario_panels.png` (`128x16`) |
-| [`atlas/`](drawer/atlas/) | 按界面来源拆分的图集子模块（`catalog` / `log` / `scenario` / `book_chrome` / `screens_hud`），支持单模块 `--preview` 调试 | 经由 `generate_ui_atlas.py` 合成 |
 | [`generate_book_texture.py`](drawer/generate_book_texture.py) | 生成考古笔记双页书本背景 | `textures/gui/archaeology_journal_book.png` (`384x256`) |
 | [`generate_log_entry_texture.py`](drawer/generate_log_entry_texture.py) | 生成考古日志条目三态圆角底纹 | `textures/gui/log_entry.png` (`148x78`) |
 | [`generate_lantern_pet_texture.py`](drawer/generate_lantern_pet_texture.py) | 生成灵魂提灯宠物实体贴图 | `textures/entity/soul_lantern_pet.png` (`64x64`) |
 
-修改任意程序化纹理前先更新对应生成器并运行 `python tools/drawer/generate_all.py` 重新产出 PNG，保证代码与图像同源；验证是否与当前资源严格同步可执行 `python tools/drawer/generate_all.py --check`。
+修改程序化纹理时先更新对应生成器，再运行 `python tools/drawer/generate_all.py` 导出 PNG。使用 `python tools/drawer/generate_all.py --check` 校验程序化贴图。UI 图标与控件皮肤图集由 Aseprite 工程导出，编辑和取样流程见 [UI 图标与控件皮肤图集](../docs/dev/internals/toolbar-icon-atlas.md)。
 
 ## 运行与存档诊断 (`diagnostics/`)
 
