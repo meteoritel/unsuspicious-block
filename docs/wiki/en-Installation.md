@@ -6,7 +6,7 @@
 
 - **Minecraft**: 1.21.1
 - **Java**: 21
-- **Mod Loader**: Fabric Loader 0.17.0+ or NeoForge 21.1.221+
+- **Mod Loader**: Fabric Loader 0.17.0+ or NeoForge 21.1.233+
 - **Dependencies**: Fabric requires Fabric API; NeoForge requires no extra mods (Meteo's UI Kit is bundled inside both JARs, so no separate download is needed)
 
 ## Single-Player Installation

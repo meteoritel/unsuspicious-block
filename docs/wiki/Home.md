@@ -24,7 +24,7 @@ Unsuspicious Block 围绕 Minecraft 考古扩展了全套探索与收集玩法�
 | Minecraft | 1.21.1 |
 | Mod Version / 模组版本 | 1.6.1 |
 | Fabric | Fabric Loader 0.17.0+, Fabric API required / 需安装 Fabric API |
-| NeoForge | NeoForge 21.1.221+ |
+| NeoForge | NeoForge 21.1.233+ |
 | Java | 21 |
 | Multiplayer / 多人游戏 | Required on both client and server / 客户端与服务端都需要安装 |
 | License / 许可协议 | MIT (Code) · CC BY 4.0 (Original Textures) / MIT（代码）· CC BY 4.0（原创纹理） |

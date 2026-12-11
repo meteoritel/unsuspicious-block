@@ -44,7 +44,7 @@ Unsuspicious Block 围绕原版考古、遗迹探索与战利品收集构建了�
 |---|---|
 | Minecraft | 1.21.1 |
 | Fabric | Fabric Loader 0.17.0 及以上，需安装 Fabric API |
-| NeoForge | NeoForge 21.1.221 及以上 |
+| NeoForge | NeoForge 21.1.233 及以上 |
 | Java | 21 |
 | 多人游戏 | 客户端与服务端都需要安装 |
 | 许可协议 | 代码采用 MIT；原创纹理及源稿采用 CC BY 4.0 |

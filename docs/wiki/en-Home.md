@@ -44,7 +44,7 @@ Unsuspicious Block expands vanilla archaeology and treasure hunting with a compl
 |---|---|
 | Minecraft | 1.21.1 |
 | Fabric | Fabric Loader 0.17.0+, Fabric API required |
-| NeoForge | NeoForge 21.1.221+ |
+| NeoForge | NeoForge 21.1.233+ |
 | Java | 21 |
 | Multiplayer | Required on both client and server |
 | License | MIT (Code) · CC BY 4.0 (Original Textures) |

@@ -6,7 +6,7 @@
 
 - **Minecraft**：1.21.1
 - **Java**：21
-- **加载器**：Fabric Loader 0.17.0 及以上，或 NeoForge 21.1.221 及以上
+- **加载器**：Fabric Loader 0.17.0 及以上，或 NeoForge 21.1.233 及以上
 - **前置依赖**：Fabric 版本需要安装 Fabric API；NeoForge 版本没有其他必需模组（界面库 Meteo's UI Kit 已内嵌在双端安装包中，无需单独下载）
 
 ## 单人游戏安装
