@@ -24,7 +24,7 @@ When hovering the three enchantment options in an Enchanting Table, you see the 
 
 ### 2. Anvil Result Preview
 
-Hover the result slot to see the actual level cost and changes to enchantments, prior-work penalty, durability, and name. Hover an input slot to see that item's current prior-work penalty.
+Hover the result slot to see the total level cost and changes to enchantments, prior-work penalty, durability, and name. For vanilla anvil operations, the line below the total shows any charges for prior work, renaming, repairing, or combining enchantments. Hover an input slot to see that item's current prior-work penalty.
 
 ### 3. Grindstone Operation Preview
 

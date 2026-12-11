@@ -10,7 +10,6 @@
     "chunk.ChunkSerializerMixin",
     "chunk.LevelChunkMixin",
     "container.AbstractFurnaceBlockEntityMixin",
-    "container.AnvilMenuMixin",
     "interaction.BlockDropResourcesMixin",
     "interaction.FarmBlockTrampleMixin",
     "interaction.SheepMixin"

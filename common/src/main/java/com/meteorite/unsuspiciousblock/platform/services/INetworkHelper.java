@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.platform.services;
 
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncAnvilCostsPayload;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -11,6 +12,9 @@ public interface INetworkHelper {
 
     /** 向指定玩家发送消息，调用方保持服务器线程约定。 */
     <T extends CustomPacketPayload> void sendToPlayer(ServerPlayer player, T payload);
+
+    /** 向支持铁砧报价频道的玩家发送当前菜单费用。 */
+    void sendAnvilCosts(ServerPlayer player, SyncAnvilCostsPayload payload);
 
     /** 向本人及支持淘洗状态频道的观察者同步会话。 */
     void broadcastPanningState(ServerPlayer player, PanningStatePayload payload);

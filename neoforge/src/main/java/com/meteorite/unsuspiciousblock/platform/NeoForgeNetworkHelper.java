@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.platform;
 
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncAnvilCostsPayload;
 import com.meteorite.unsuspiciousblock.platform.services.INetworkHelper;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
@@ -14,6 +15,13 @@ public class NeoForgeNetworkHelper implements INetworkHelper {
     @Override
     public <T extends CustomPacketPayload> void sendToPlayer(ServerPlayer player, T payload) {
         PacketDistributor.sendToPlayer(player, payload);
+    }
+
+    @Override
+    public void sendAnvilCosts(ServerPlayer player, SyncAnvilCostsPayload payload) {
+        if (player.connection.isAcceptingMessages() && player.connection.hasChannel(payload.type())) {
+            this.sendToPlayer(player, payload);
+        }
     }
 
     @Override

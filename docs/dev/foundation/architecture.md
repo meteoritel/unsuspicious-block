@@ -48,14 +48,14 @@ unsuspiciousBlock-1.21.1-multi/
 
 - 入口：[`UnsuspiciousBlockFabric`](../../../fabric/src/main/java/com/meteorite/unsuspiciousblock/UnsuspiciousBlockFabric.java)（`ModInitializer`）与 [`UnsuspiciousBlockFabricClient`](../../../fabric/src/main/java/com/meteorite/unsuspiciousblock/client/UnsuspiciousBlockFabricClient.java)（`ClientModInitializer`）。
 - 通过 `Registry.register` 与 Fabric API 事件完成注册与回调接入，注册结果**即时回写**（见[注册架构](registration.md)）。
-- 通过 Fabric 专用 Mixin 补齐原生事件缺失的能力（铁砧、刷拭、剪羊毛、骨块扫描等），见[Mixin 边界与接线](mixin.md)。
+- 通过 Fabric 专用 Mixin 补齐原生事件缺失的能力，包括刷拭、剪羊毛与骨块扫描。 [Mixin 边界与接线](mixin.md)
 - 通过 `META-INF/services/` 声明平台 SPI 实现。
 
 ### 2.3 neoforge 模块
 
 - 入口：[`UnsuspiciousBlockNeoForge`](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/UnsuspiciousBlockNeoForge.java)（`@Mod`）与 [`UnsuspiciousBlockNeoForgeClient`](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/client/UnsuspiciousBlockNeoForgeClient.java)（`@EventBusSubscriber(Dist.CLIENT)`）。
 - 通过 `DeferredRegister` 与 `@SubscribeEvent` 完成注册与事件接入，注册结果**延迟回写**。
-- 战利品注入采用 NeoForge `IGlobalLootModifier`（GLM），铁砧修复使用 `AnvilUpdateEvent`。
+- 战利品注入采用 NeoForge `IGlobalLootModifier`（GLM）。
 - 通过 `META-INF/services/` 声明平台 SPI 实现。
 
 > **关键原则**：允许两个平台采用不同的底层机制（如 GLM vs 事件/注入器、事件 vs 平台 Mixin）实现相同玩法，只要玩家可见语义一致，不强求实现代码同构。

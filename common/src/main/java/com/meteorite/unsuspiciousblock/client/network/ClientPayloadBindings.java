@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.network;
 
+import com.meteorite.unsuspiciousblock.client.anvil.AnvilBreakdownCalculator;
 import com.meteorite.unsuspiciousblock.client.enchantment.EnchantmentRevealClientState;
 import com.meteorite.unsuspiciousblock.client.pan.ClientPanningState;
 import com.meteorite.unsuspiciousblock.client.state.HandOfCatClientState;
@@ -30,6 +31,7 @@ public final class ClientPayloadBindings {
             bind(ModPayloads.SYNC_CAT_FAVOR, HandOfCatClientState::receive),
             bind(ModPayloads.SYNC_READER_SCAN_RESULT, ReaderScanHudState::receive),
             bind(ModPayloads.SYNC_ENCHANTMENT_REVEAL_LIST, EnchantmentRevealClientState::receive),
+            bind(ModPayloads.SYNC_ANVIL_COSTS, AnvilBreakdownCalculator::receiveCosts),
             bind(ModPayloads.NOTIFY_TABLE_COMPLETION_REWARD, ArchaeologyJournalClientState::receiveTableCompletionReward),
             bind(ModPayloads.SYNC_LOOT_INVOCATION, payload -> JournalClientConnection.receiveTransfer(payload.asTransfer())),
             bind(ModPayloads.SYNC_SCENARIO_CACHE, payload -> JournalClientConnection.scenario().receiveCache(payload)),

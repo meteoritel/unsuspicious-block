@@ -26,6 +26,8 @@
     "aura.TargetGoalAuraMixin",
     "aura.WalkNeighborsAuraMixin",
     "container.AbstractContainerMenuMixin",
+    "container.AnvilMenuMixin",
+    "container.AnvilCostSyncMixin",
     "container.AbstractMinecartContainerMixin",
     "container.BaseContainerBlockEntityMixin",
     "container.DecoratedPotLootStateMixin",

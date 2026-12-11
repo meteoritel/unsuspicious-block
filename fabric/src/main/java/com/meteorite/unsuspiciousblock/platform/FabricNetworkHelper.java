@@ -5,6 +5,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocationPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncAnvilCostsPayload;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -22,6 +23,13 @@ public class FabricNetworkHelper implements INetworkHelper {
     @Override
     public <T extends CustomPacketPayload> void sendToPlayer(ServerPlayer player, T payload) {
         ServerPlayNetworking.send(player, payload);
+    }
+
+    @Override
+    public void sendAnvilCosts(ServerPlayer player, SyncAnvilCostsPayload payload) {
+        if (player.connection.isAcceptingMessages() && ServerPlayNetworking.canSend(player, payload.type())) {
+            this.sendToPlayer(player, payload);
+        }
     }
 
     @Override

@@ -31,6 +31,7 @@ import com.meteorite.unsuspiciousblock.core.network.payload.c2s.UpdateTrackedLoo
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncCatalogHashPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncCatFavorPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncEnchantmentRevealListPayload;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncAnvilCostsPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.ScenarioRequestRejectedPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncReaderScanResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
@@ -58,8 +59,8 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferP
  * 公共网络声明：维护通道类型、codec 与 C2S 服务端处理函数。
  */
 public final class ModPayloads {
-    /** 同步目录与场景结果采用的网络协议版本。 */
-    public static final String PROTOCOL_VERSION = "4.59";
+    /** 公共下行声明和请求格式使用的网络协议版本。 */
+    public static final String PROTOCOL_VERSION = "4.60";
 
     private ModPayloads() {
     }
@@ -141,6 +142,8 @@ public final class ModPayloads {
             new S2C<>(SyncReaderScanResultPayload.TYPE, SyncReaderScanResultPayload.STREAM_CODEC);
     public static final S2C<SyncEnchantmentRevealListPayload> SYNC_ENCHANTMENT_REVEAL_LIST =
             new S2C<>(SyncEnchantmentRevealListPayload.TYPE, SyncEnchantmentRevealListPayload.STREAM_CODEC);
+    public static final S2C<SyncAnvilCostsPayload> SYNC_ANVIL_COSTS =
+            new S2C<>(SyncAnvilCostsPayload.TYPE, SyncAnvilCostsPayload.STREAM_CODEC);
     public static final S2C<NotifyTableCompletionRewardPayload> NOTIFY_TABLE_COMPLETION_REWARD =
             new S2C<>(NotifyTableCompletionRewardPayload.TYPE, NotifyTableCompletionRewardPayload.STREAM_CODEC);
     public static final S2C<SyncLootInvocationPayload> SYNC_LOOT_INVOCATION =
@@ -167,6 +170,7 @@ public final class ModPayloads {
             SYNC_CAT_FAVOR,
             SYNC_READER_SCAN_RESULT,
             SYNC_ENCHANTMENT_REVEAL_LIST,
+            SYNC_ANVIL_COSTS,
             NOTIFY_TABLE_COMPLETION_REWARD,
             SYNC_LOOT_INVOCATION,
             SYNC_SCENARIO_CACHE,

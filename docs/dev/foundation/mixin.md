@@ -32,7 +32,8 @@ Create 配置通过 NeoForge 的 `requiredMods` 启用，由配置插件按模�
 | 轻步机关 | 压力板实体筛选及绊线实体判断只对持有轻步的玩家附加过滤；NeoForge 耕地采用可取消事件 | [猫族关系系统](../subsystems/cat-favor.md) |
 | 区域驱避 | 接入索敌、生成玩家筛选、路径候选、AI 推进写入和原版缓存动作 | [实体与 AI](../subsystems/entities-world.md)的「区域光环」 |
 | 客户端表现 | 读取受保护界面字段，或转交附魔预览、动态语言与淘盘动画 | [客户端与 GUI](../subsystems/client-ui.md) |
-| Fabric 专用补齐 | 补齐铁砧修复、剪羊毛、耕地变化过滤、方块掉落修改与第一人称手部动画 | [实体与 AI](../subsystems/entities-world.md)、[附魔系统](../subsystems/enchantment.md)、[淘洗系统](../subsystems/panning.md)、[方块与物品](../subsystems/blocks-items.md) |
+| 铁砧 | 双平台共用的材料修复接入与原生经验等级费用采集 | [方块与物品](../subsystems/blocks-items.md) · [客户端与 GUI](../subsystems/client-ui.md) |
+| Fabric 专用补齐 | 补齐剪羊毛、耕地变化过滤、方块掉落修改与第一人称手部动画 | [实体与 AI](../subsystems/entities-world.md)、[附魔系统](../subsystems/enchantment.md)、[淘洗系统](../subsystems/panning.md)、[方块与物品](../subsystems/blocks-items.md) |
 | 淘洗生命期 | 在原版结束使用或移除玩家时释放会话，在实体管理器接纳淘洗点时登记账本 | [淘洗系统](../subsystems/panning.md) |
 | 发射器剪刀扩展 | 在原版剪刀发射器未命中蜂巢或实体时，委托 `PurrmintBlock.tryShearByDispenser` 采剪耕地上的成熟咕噜荆芥 | [方块与物品](../subsystems/blocks-items.md) |
 
@@ -43,26 +44,9 @@ Create 配置通过 NeoForge 的 `requiredMods` 启用，由配置插件按模�
 - [`PlayerDataMixin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/player/PlayerDataMixin.java) 为 `Player` 附加 `PlayerDataLifecycle`，在 `addAdditionalSaveData` 与 `readAdditionalSaveData` 返回前委托协调器执行存取；各领域（笔记进度、猫族关系、旧日志迁移源）仍各自持有状态对象与 NBT 键。
 - [`ServerPlayerDataMixin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/player/ServerPlayerDataMixin.java) 持有日志同步会话，在 `restoreFrom` 返回前统一触发玩家重生复制：持久偏好与关系随重生保留，临时喂食队列、命中记录与玩家灵体槽位按规则重置，日志镜像继续共享原状态引用。
 
-### 3.2 行为修改（仅在未处理时介入）
+### 3.2 扩展原生规则
 
-以 Fabric 专有的 [`AnvilMenuMixin`](../../../fabric/src/main/java/com/meteorite/unsuspiciousblock/platform/mixin/container/AnvilMenuMixin.java) 为例：
-
-```java
-@Mixin(AnvilMenu.class)
-public abstract class AnvilMenuMixin {
-    @Shadow private int repairItemCountCost;
-    @Final @Shadow private DataSlot cost;
-
-    @Inject(method = "createResult", at = @At("RETURN"))
-    private void ancientCoinRepair(CallbackInfo ci) {
-        // 仅当原版与其他模组均未产出结果、且右侧为古代金币时介入
-        if (!result.isEmpty()) return;
-        // 实际结果与经验消耗由 common 的 AncientCoinRepair.calculate 计算，Mixin 仅负责写回槽位
-    }
-}
-```
-
-采用 `@At("RETURN")` 覆盖全部返回路径，并在入口检查结果为空后再介入，避免覆盖原版或其他模组的合成结果；NeoForge 端通过 `AnvilUpdateEvent` 消费同一份 `AncientCoinRepair` 计算结果。
+铁砧通过 `WrapOperation` 接入材料适用性与产物惩罚值写入。菜单内部负责修复与结算，NeoForge 的 `AnvilUpdateEvent` 仍在原生流程之前运行。 [`AnvilMenuMixin`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/container/AnvilMenuMixin.java)
 
 ### 3.3 接口注入（鸭子接口）
 
@@ -85,7 +69,7 @@ public abstract class AnvilMenuMixin {
 ## 5. 约束与陷阱
 
 - **优先选择范围可控的注入点**：优先定位稳定的原版方法与调用点。需要覆盖全分支时使用 `@At("RETURN")`。
-- **兼容优先，不抢占已有结果**：如铁砧与工具交互仅在原版未处理时介入。
+- **保留宿主结算优先级**。铁砧沿用 NeoForge 事件提供的结果，进入原生材料修复分支时才应用古代金币规则。
 - **高频查询读取位掩码缓存**：轻步等猫族能力通过 `CatPassiveAbilities` 每 tick 预计算位掩码，Mixin 中禁止直接扫描玩家背包（见[猫族关系系统](../subsystems/cat-favor.md)）。
 - **组合条件读取**：`SimulationCompositeConditionMixin` 暴露组合条件的子项，供静态分析构建条件树。
 - **线程局部覆盖**：`BlackboxLootScope` 以线程局部状态承载当前试抽的群系与原点，`BlackboxLootBiomeMixin` 重定向 `LevelReader` 的标准群系查询后按该状态返回，无激活状态时原样透传。`LootContextTrialAccessMixin` 同理把参数、幸运与世界的读取转交试探守卫，仅在试探线程内生效。

@@ -21,7 +21,6 @@ import net.minecraft.world.level.levelgen.feature.Feature;
 import com.meteorite.unsuspiciousblock.core.world.NaturalBoneBlockTracker;
 import com.meteorite.unsuspiciousblock.core.journal.JournalPlayerDataService;
 import com.meteorite.unsuspiciousblock.platform.world.NeoForgeBoneBlockTracker;
-import com.meteorite.unsuspiciousblock.core.inventory.AncientCoinRepair;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.platform.loot.AddItemLootModifier;
 import com.meteorite.unsuspiciousblock.platform.loot.InjectItemLootModifier;
@@ -80,7 +79,6 @@ import net.neoforged.neoforge.common.EffectCures;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.bus.api.EventPriority;
-import net.neoforged.neoforge.event.AnvilUpdateEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.brewing.RegisterBrewingRecipesEvent;
 import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
@@ -467,24 +465,6 @@ public class UnsuspiciousBlockNeoForge {
                 new ItemStack(Items.EMERALD, 5),
                 3, 0, 0.05f
         ));
-    }
-
-    // 古代金币铁砧修复：低优先级监听，让其他 mod 先处理；仅在结果为空时介入。
-    // 每枚金币修复目标物品 25% 最大耐久（与原版同类材料修复一致），并同步原版重命名逻辑。
-    @SubscribeEvent(priority = EventPriority.LOW)
-    public void onAnvilUpdate(AnvilUpdateEvent event) {
-        if (!event.getOutput().isEmpty()) {
-            return;
-        }
-        AncientCoinRepair.Result repair = AncientCoinRepair.calculate(
-                event.getLeft(), event.getRight(), event.getName());
-        if (repair == null) {
-            return;
-        }
-        event.setOutput(repair.output());
-        event.setCost(repair.experienceCost());
-        // 默认值会消耗整堆，必须写入实际金币消耗。
-        event.setMaterialCost(repair.materialCost());
     }
 
 }

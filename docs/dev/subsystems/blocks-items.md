@@ -77,7 +77,6 @@ flowchart LR
 | `SpecimenBoxItem` / `SpecimenBoxContents` / `SpecimenBoxMenu` / `SpecimenBoxTooltip` / `SpecimenBoxTotemProxy` | 标本箱本体、读写封装、5 格菜单、悬浮预览与图腾死亡代理 |
 | `RewindDustItem` / `StructureRewindService` / `StructureRewindCooldownData` | 结构回溯入口、逐区块调度服务与维度冷却账本 |
 | `PortableContainer` / `CarriedItems` | 便携容器第一层内容暴露接口与全携带范围查询入口 |
-| `AncientCoinRepair` | 双端共用的古代金币铁砧修复计算逻辑 |
 | `ModRecipeSerializers` | 自定义配方序列化器注册清单 |
 
 ## 4. 不可疑方块与制陶系统
@@ -124,7 +123,7 @@ flowchart LR
 
 ## 8. 其他材料物品与金币修复
 
-`AncientCoinRepair.calculate` 统一计算古代金币铁砧修复（每枚恢复 `25%` 最大耐久、包含命名与 `REPAIR_COST`）：Fabric 经 `AnvilMenuMixin`、NeoForge 经 `LOW` 优先级 `AnvilUpdateEvent` 在原版未产出结果时写回。
+两平台在原版铁砧的材料适用性检查中接纳古代金币。原版规则处理耐久恢复、金币消耗、已有惩罚计费、重命名与价格上限。金币修复产物保留目标物品原有的 `REPAIR_COST`。 [铁砧接入](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/mixin/container/AnvilMenuMixin.java)
 
 | 物品 | 用途说明 |
 |---|---|
