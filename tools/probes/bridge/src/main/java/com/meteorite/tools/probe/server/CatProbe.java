@@ -1,83 +1,33 @@
 package com.meteorite.tools.probe.server;
 
 import com.meteorite.tools.probe.journal.JournalSnapshot;
-import com.meteorite.unsuspiciousblock.core.cat.CatFavorAction;
 import com.meteorite.unsuspiciousblock.core.cat.CatFavorManager;
 import com.meteorite.unsuspiciousblock.core.cat.HandOfCatBinding;
 import com.meteorite.unsuspiciousblock.core.cat.merchant.MerchantCatSpawnData;
 import com.meteorite.unsuspiciousblock.core.cat.merchant.MerchantCatTradeManager;
-import com.meteorite.unsuspiciousblock.core.cat.state.CatBondLedger;
-import com.meteorite.unsuspiciousblock.core.cat.state.CatBondLedger.Behavior;
-import com.meteorite.unsuspiciousblock.core.cat.state.CatBondLedger.Event;
-import com.meteorite.unsuspiciousblock.core.cat.state.CatBondLedger.Mutation;
-import com.meteorite.unsuspiciousblock.core.cat.state.CatBondLedger.SetBond;
-import com.meteorite.unsuspiciousblock.core.cat.state.CatFavorState;
+import com.meteorite.unsuspiciousblock.core.entity.ModEntities;
 import com.meteorite.unsuspiciousblock.core.item.HandOfCatItem;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
-import com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxContents;
-import com.meteorite.unsuspiciousblock.core.entity.ModEntities;
 import com.meteorite.unsuspiciousblock.core.pan.ShimmerLedger;
+import com.meteorite.unsuspiciousblock.core.specimen.SpecimenBoxContents;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity.RemovalReason;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemContainerContents;
 
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 猫族账本和实际玩家绑定的服务端观察与夹具。 */
+/** 猫族实际玩家绑定、商猫和旧档迁移的服务端观察与夹具。 */
 public final class CatProbe {
     private CatProbe() {}
-
-    /** 执行猫族账本的固定事件序列并返回每一步的读回。 */
-    public static String ledger() {
-        var cat = new UUID(0, 1);
-        var other = new UUID(0, 2);
-        var state = new CatFavorState();
-        var rows = new LinkedHashMap<String, List<?>>();
-        var feed = new Behavior(CatFavorAction.FEED_CAT, null);
-        var hit = new Behavior(CatFavorAction.HIT_CAT, cat);
-        var kill = new Behavior(CatFavorAction.KILL_CAT, cat);
-        record(rows, state, "unrelated", feed, 0);
-        record(rows, state, "establish", Event.ESTABLISH_RELATIONSHIP, 0);
-        record(rows, state, "feed", feed, 0);
-        record(rows, state, "cooldown", feed, 11999);
-        record(rows, state, "boundary", feed, 12000);
-        CatBondLedger.apply(state, new SetBond(19), 12001);
-        record(rows, state, "stage", new Behavior(CatFavorAction.SIT_ON_BLOCK, null), 12001);
-        CatBondLedger.apply(state, new SetBond(100), 12002);
-        record(rows, state, "initial-life", Event.GRANT_INITIAL_LIFE, 12002);
-        for (int i = 0; i < 8; i++) CatBondLedger.apply(state, Event.MESSENGER_GIFT, 12003 + i);
-        record(rows, state, "life-cap", Event.MESSENGER_GIFT, 12012);
-        record(rows, state, "hit", hit, 20000);
-        record(rows, state, "fatal-hit", kill, 20000);
-        CatBondLedger.apply(state, new SetBond(100), 20001);
-        record(rows, state, "no-second-initial-life", Event.GRANT_INITIAL_LIFE, 20001);
-        CatBondLedger.apply(state, hit, 30000);
-        record(rows, state, "other-cat", new Behavior(CatFavorAction.KILL_CAT, other), 30000);
-        CatBondLedger.apply(state, new SetBond(100), 40000);
-        CatBondLedger.apply(state, hit, 40000);
-        record(rows, state, "other-tick", kill, 40001);
-        var restored = new CatFavorState();
-        restored.readFrom(state.toTag());
-        rows.put("restored", List.of(restored.getCatBond(), restored.getNineLivesCount(), restored.isRelationshipEstablished(),
-                restored.isInitialBestFriendLifeGranted(), restored.canTrigger(CatFavorAction.FEED_CAT, 23999),
-                restored.canTrigger(CatFavorAction.FEED_CAT, 24000)));
-        return JournalSnapshot.json(rows);
-    }
-
-    private static void record(Map<String, List<?>> rows, CatFavorState state, String name, Mutation mutation, long tick) {
-        var change = CatBondLedger.apply(state, mutation, tick);
-        rows.put(name, List.of(change.bond(), change.lives(), change.relationship(), change.stage().toString(), change.applied()));
-    }
 
     /** 安装绑定夹具并返回当前状态。 */
     public static String prepareBinding(ServerPlayer player, boolean foreign) {

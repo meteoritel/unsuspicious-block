@@ -1,8 +1,3 @@
-Probe.catLedger = function() {
-    // @java static CatProbe#ledger() -> String
-    return JSON.parse(String(this.catBridge().ledger()));
-};
-
 Probe.prepareForeignToken = function() {
     // @java static CatProbe#prepareBinding(ServerPlayer,boolean) -> String
     return JSON.parse(String(this.catBridge().prepareBinding(this.player(), true)));

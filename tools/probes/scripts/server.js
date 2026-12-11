@@ -25,8 +25,8 @@ Probe.ready = function() {
 Probe.id = function(value) { return this.type('net.minecraft.resources.ResourceLocation').parse(value); };
 Probe.command = function(command) {
     var server = this.server();
-    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), command);
-    return true;
+    return Number(server.getCommands().performPrefixedCommand(
+        server.createCommandSourceStack().withSuppressedOutput(), command));
 };
 Probe.sceneChunks = function(chunks) {
     var level = this.server().overworld(), ChunkPos = this.type('net.minecraft.world.level.ChunkPos');

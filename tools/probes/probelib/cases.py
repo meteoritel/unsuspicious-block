@@ -246,11 +246,12 @@ def creative_tab(case):
     case.action('server', 'Probe.command("gamemode creative UsbProbe")')
     case.expect('玩家进入创造模式', lambda: case.client.evaluate(
         'Probe.client().gameMode.hasInfiniteItems()'), bool, expected=True)
+    case.action('client', 'Probe.closeScreen()')
+    opened = case.action('client', 'Probe.openInventory()')
+    case.expect('通过背包快捷键打开创造栏', lambda: case.client.evaluate('Probe.screenName()'),
+                lambda name: name == 'net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen',
+                expected='net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen')
     expression = """(function() {
-        var client = Probe.client();
-        var screen = new (Probe.type('net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen'))(
-            client.player, client.level.enabledFeatures(), false);
-        client.setScreen(screen);
         var tabs = Probe.type('net.minecraft.core.registries.BuiltInRegistries').CREATIVE_MODE_TAB;
         var id = Probe.id('unsuspiciousblock:main');
         var tab = tabs.get(id);
@@ -273,7 +274,8 @@ def creative_tab(case):
                'unsuspiciousblock:ancient_coin', 'unsuspiciousblock:lost_page', 'unsuspiciousblock:base_page',
                'unsuspiciousblock:spark_dust', 'unsuspiciousblock:rewind_dust', 'unsuspiciousblock:eye_of_cat',
                'unsuspiciousblock:specimen_box', 'unsuspiciousblock:hand_of_cat',
-               'unsuspiciousblock:purrmint', 'unsuspiciousblock:purrmint_seeds', 'unsuspiciousblock:purrmint_sprig']))
+               'unsuspiciousblock:purrmint', 'unsuspiciousblock:purrmint_seeds', 'unsuspiciousblock:purrmint_sprig']),
+               actions=(opened,))
     pages = case.action('client', """(function() {
         var screen = Probe.client().screen, Button = Probe.type('net.minecraft.client.gui.components.Button');
         var tabs = Probe.type('net.minecraft.core.registries.BuiltInRegistries').CREATIVE_MODE_TAB;
@@ -288,9 +290,10 @@ def creative_tab(case):
         function turn(button) {
             if (button === null) return false;
             var page = screen.getCurrentPage();
-            var x = button.getX() + button.getWidth() / 2, y = button.getY() + button.getHeight() / 2;
-            screen.mouseClicked(x, y, 0);
-            screen.mouseReleased(x, y, 0);
+            var pos = {x: button.getX() + button.getWidth() / 2, y: button.getY() + button.getHeight() / 2};
+            Probe.movePointer(pos.x, pos.y);
+            Probe.pointer('press', pos);
+            Probe.pointer('release', pos);
             return page !== screen.getCurrentPage();
         }
         while (turn(previous)) {}
@@ -333,39 +336,72 @@ def core_architecture_inventory(case):
     case.defer('server', '(Probe.player().closeContainer(), true)')
     wait_for(lambda: case.server.evaluate('Number(Probe.player().tickCount)'), lambda ticks: ticks > 60)
 
-    for hand in ('false', 'true'):
-        case.equal('打开指定手的标本箱', case.action('server', f'Probe.archOpenBox({hand})'), True)
-        case.equal('图腾消费后快速移动和同型载体替换', case.action('server', 'Probe.archConsumeBoxTotem()'),
-                   dict(alive=True, consumed=True, moved=True, invalid=True))
+    for hand_name, offhand in (('specimen-box-mainhand', 'false'), ('specimen-box-offhand', 'true')):
+        case.action('client', 'Probe.closeScreen()')
+        case.action('server', f'Probe.archPrepareBox({offhand})')
+        hand_expr = ('!Probe.client().player.getOffhandItem().isEmpty()'
+                     if offhand == 'true' else '!Probe.client().player.getMainHandItem().isEmpty()')
+        wait_for(lambda: case.client.evaluate(hand_expr), bool)
+        dispatched = case.action('client', 'Probe.use()')
+        use_action = case.last_action
+        case.expect('通过真实右键打开指定手标本箱',
+                    lambda: case.server.evaluate('Probe.player().containerMenu.getSlot(0).hasItem()'),
+                    bool, expected=True)
+        result = case.action('server', 'Probe.archConsumeBoxTotem()')
+        case.check(hand_name, result, dict(alive=True, consumed=True, moved=True, invalid=True),
+                   actions=(use_action, case.last_action))
+        wait_for(lambda: case.client.evaluate('Probe.ready().tick'),
+                 lambda tick: tick >= dispatched['tick'] + 4)
 
+    smithing_results = {}
+    smithing_actions = []
     for mode in ('QUICK_MOVE', 'PICKUP', 'SWAP'):
         case.equal('锻造配方生成预览', case.action('server', 'Probe.archOpenSmithing(false)'), True)
-        case.equal(f'{mode} 交付已鉴定的书', case.action('server', f'Probe.archTakeSmithing("{mode}")'),
-                   dict(enchanted=True, emptyInputs=True, pending=False))
+        smithing_results[mode] = case.action('server', f'Probe.archTakeSmithing("{mode}")')
+        smithing_actions.append(case.last_action)
+    case.check('smithing-delivery-modes', smithing_results,
+               {mode: dict(enchanted=True, emptyInputs=True, pending=False) for mode in ('QUICK_MOVE', 'PICKUP', 'SWAP')},
+               actions=smithing_actions)
     case.equal('满背包仍可预览配方', case.action('server', 'Probe.archOpenSmithing(true)'), True)
     case.check('full-inventory-smithing', case.action('server', 'Probe.archTakeSmithing("QUICK_MOVE")'),
                dict(enchanted=False, emptyInputs=False, pending=True), actions=(case.last_action,))
     case.action('server', '(Probe.player().closeContainer(), true)')
 
+    bone_results = {}
+    bone_actions = []
     for enchanted in ('false', 'true'):
-        expected = dict(broken=True, cleared=True, emptyTool=enchanted == 'true', bonus=enchanted == 'true')
-        case.equal('成功采掘清除自然标记', case.action('server', f'Probe.archBreakBone({enchanted})'), expected)
+        bone_results[enchanted] = case.action('server', f'Probe.archBreakBone({enchanted})')
+        bone_actions.append(case.last_action)
+    case.check('natural-bone-mining', bone_results, {
+        'false': dict(broken=True, cleared=True, emptyTool=False, bonus=False),
+        'true': dict(broken=True, cleared=True, emptyTool=True, bonus=True),
+    }, actions=bone_actions)
 
     sherd = 'unsuspiciousblock:unfired_decorated_sherd'
-    case.equal('一份黏土时的陶轮预览', case.action('server', 'Probe.archPottery()'), sherd)
-    case.expect('实际产物和预览一致，材料扣除且返还空瓶',
-                lambda: case.server.evaluate('Probe.archPotteryResult()'),
-                lambda result: result == dict(output=sherd, water='minecraft:glass_bottle', clayEmpty=True),
-                expected={'output': sherd, 'water': 'minecraft:glass_bottle', 'clayEmpty': True})
+    preview = case.action('server', 'Probe.archPottery()')
+    preview_action = case.last_action
+    settled = case.expect('实际产物和预览一致，材料扣除且返还空瓶',
+                          lambda: case.server.evaluate('Probe.archPotteryResult()'),
+                          lambda result: result == dict(output=sherd, water='minecraft:glass_bottle', clayEmpty=True),
+                          expected={'output': sherd, 'water': 'minecraft:glass_bottle', 'clayEmpty': True})
+    case.check('pottery-wheel-settlement', {'preview': preview, **settled},
+               dict(preview=sherd, output=sherd, water='minecraft:glass_bottle', clayEmpty=True),
+               actions=(preview_action,))
 
-    case.equal('未到期卸载商人仍占位', case.action('server', 'Probe.archPrepareMerchant()'),
-               dict(spawned=True, unloaded=True, occupied=True))
-    case.expect('无人加载旧商人时到期释放占位',
-                lambda: case.server.evaluate('Probe.archMerchantOccupied()'), lambda value: not value, expected=False)
+    prepared = case.action('server', 'Probe.archPrepareMerchant()')
+    merchant_action = case.last_action
+    expired = case.expect('无人加载旧商人时到期释放占位',
+                          lambda: case.server.evaluate('Probe.archMerchantOccupied()'), lambda value: not value, expected=False)
+    case.check('merchant-unload-expiry', dict(prepared=prepared, occupiedAfterExpiry=expired),
+               dict(prepared=dict(spawned=True, unloaded=True, occupied=True), occupiedAfterExpiry=False),
+               actions=(merchant_action,))
 
-    case.equal('登记了有寿命的淘洗点', case.action('server', 'Probe.archLedgerDeadline()'), True)
-    case.expect('到期点释放配额并留下标记',
-                lambda: case.server.evaluate('Probe.archLedgerExpired()'), bool, expected=True)
+    registered = case.action('server', 'Probe.archLedgerDeadline()')
+    ledger_action = case.last_action
+    ledger_expired = case.expect('到期点释放配额并留下标记',
+                                 lambda: case.server.evaluate('Probe.archLedgerExpired()'), bool, expected=True)
+    case.check('shimmer-ledger-expiry', dict(registered=registered, expired=ledger_expired),
+               dict(registered=True, expired=True), actions=(ledger_action,))
 
 
 def write_graph_fixtures(pack):

@@ -552,10 +552,11 @@ def loot_parsing_ui(case):
     _observe_section(case, 'reload', inspect_reload)
     if errors := case.record.get('sectionErrors'):
         raise AssertionError(f'有未采集完整的区段：{errors}')
-    case.equal('已声明的原版自然预设可用', all(preset and preset['naturalEnvironment']
-             for table, preset in nature['startupPresets'].items() if not table.endswith('/ruined_portal')), True)
-    case.equal('自然预设告警', nature['startupWarnings'] + nature['reloadWarnings'], [])
-    case.equal('自然预设仅绑定自身入口',
+    startup_ok = all(preset and preset['naturalEnvironment']
+                     for table, preset in nature['startupPresets'].items() if not table.endswith('/ruined_portal'))
+    case.check('natural-startup-presets', startup_ok, True, observation=nature['startupPresets'])
+    case.check('natural-preset-warnings', nature['startupWarnings'] + nature['reloadWarnings'], [])
+    case.check('natural-preset-binding',
                [nature[key]['naturalEnvironment'] for key in ('entry', 'preview', 'nested')], [True, False, False])
-    case.equal('显式 null 取消自然预设',
+    case.check('natural-preset-null-override',
                [nature[key]['naturalEnvironment'] for key in ('iglooBeforeReload', 'iglooAfterReload')], [True, False])

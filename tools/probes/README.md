@@ -10,9 +10,9 @@
 
 Agent 调用前先按根目录 `AGENTS.md` 的「探针调用授权」核对授权范围。
 
-`tools/probes/run.py` 提供回归与素材用例选择，以及 `loot-injection`、`inspect-tooltips` 和 `benchmark` 专项命令。
+`tools/probes/run.py` 提供 `env` 环境管理、回归与素材用例选择，以及 `loot-injection`、`inspect-tooltips` 和 `benchmark` 专项命令。
 
-按[环境准备](../../docs/guides/probes.md#2-环境准备与快速校验)设置本地配置和依赖。命令日志用例只需要 `acceptEula`。可指定 `java`，默认使用独立运行工程的 Java 21 Toolchain。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
+按[环境准备](../../docs/guides/probes.md#2-环境准备与快速校验)设置本地配置和依赖。可用 `python tools/probes/run.py env --init` 生成配置并用 `--show` 核对最终生效值与来源。命令日志用例只需要 `acceptEula`。可通过 `java` 与 `heapGib` 指定 JVM 路径与最大堆，默认使用独立运行工程的 Java 21 Toolchain 与 `2 GiB` 堆内存。 [Minecraft EULA](https://aka.ms/MinecraftEULA)
 
 配置 `sparkJar` 后，独立会话会在各启动端装入 Spark。专项若显式传入 Spark JAR，运行器优先选用该文件，并将实际来源与 SHA-256 写入 `profilingDependencies`。Spark 辅助函数从服务端控制台采集 TPS 和剖析文件，并使用 `SparkProfileSummary.java` 读取服务端线程热点。
 
@@ -101,7 +101,7 @@ flowchart TD
 
 UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scripts/ui_scenarios.js` 装配注册配置对应的真实 Screen。`probelib/desktop.py` 管理独立 desktop，`probelib/windows_process.py` 持有 Windows 进程树。Runtime 关闭客户端后释放 desktop。`manifest.json` 保存运行进程、退出码和 desktop 状态。
 
-`probe-run.json` 保存判定，HTML 与 JUnit 从它派生。必验项的 `actionIds` 指向实际提交，HTML 链接到对应动作。业务通过要求每个登记的必验项完成且相等，GUI 还需目标 PNG。缺项、准备、协议或清理错误归工具错误，停止后例。清理成功时，发生业务失败的运行可继续其他用例。正常重启在同一服务端存档中进行，通过空缓存客户端验证恢复。
+`probe-run.json` 保存判定，HTML 与 JUnit 从它派生。全部探针运行入口（含 `loot-injection`、`benchmark` 与 `inspect-tooltips`）均在各自运行目录生成 `index.html` 与 `junit.xml`，并将进程标准输出（`.log`）、标准错误（`.err.log`）、RPC 交换（`.jsonl`）、静态门禁及 Spark 证据收入同一文件索引。必验项的 `actionIds` 指向实际提交，HTML 链接到对应动作或会话证据。业务通过要求每个登记的必验项完成且相等，GUI 还需目标 PNG。缺项、准备、协议或清理错误归工具错误，停止后例。清理成功时，发生业务失败的运行可继续其他用例。正常重启在同一服务端存档中进行，通过空缓存客户端验证恢复。
 
 ## 核心用例与选择
 
@@ -117,12 +117,12 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 | `cat-player-journey` | core / server | 真实携带绑定、主人喂食受伤猫、食物/治疗/羁绊/镜像与冷却 |
 | `journal-viewport` | 专项 / gui | 窗口/GUI scale 矩阵、整数物理倍率、输入命中、阅读状态和 Tooltip PNG |
 | `ui-member-tree` | 专项 / gui | 双向 Tab、离焦字符、resize 旧释放、模态遮挡、活动右页与唯一业务 key |
-| `ui-form-bodies` | 专项 / gui | 专属表保留/裁剪提交、数字过滤、Tab reveal、管理语言草稿、配置失败/重置/取消及窄窗 PNG |
-| `cat-ledger` | 专项 / model | 独立状态的关系门槛、冷却边界、去重、阶段、命数和序列化 |
+| `ui-form-bodies` | 专项 / gui | 正文输入、数字过滤、Tab reveal、管理语言草稿、配置失败/重置/取消及窄窗 PNG |
 | `cat-carried-binding` | 专项 / server | 第一层标本箱绑定写回、他人身份、额外空白信物规则 |
 | `simulation-reload` | 专项 / gui | 实际场景页提交、未签发输入拒绝及重载后的场景结果 |
 | `creative-tab` | 专项 / gui | 注册标签的标题、图标与物品顺序，NeoForge 实际翻页和当前页截图 |
 | `journal-catalog-loading` | 专项 / gui | 冷缓存完整目录、未解锁子表的静态候选、基准回填与阅读位置 |
+| `journal-wire-cache` | 专项 / gui | 目录与压力表网络分片完整性、压缩编码及客户端磁盘缓存坏块重传恢复 |
 | `core-architecture-inventory` | 专项 / server | 标本箱、失落书页、自然骨块、陶轮及世界状态到期 |
 | `core-architecture-catalog` | 专项 / server | 组合条目、内联引用、目录重建与投影结果 |
 | `merchant-trade-pool` | 专项 / server | 高权重报价与无效条目过滤 |
@@ -133,7 +133,7 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 | `wiki-journal-screenshot` | assets / gui | 首页、战利品表、发掘日志、场景与浮层 PNG |
 | `recipe-card-export` | assets / gui | JEI 布局、筛选清单、串行 PNG、请求状态与来源清单 |
 
-`model` 通过独立状态和显式时间调用真实 Java 规则。模拟拒绝例用未签发工具触发真实网络回执。重载后的接收检查分别投递旧代和同代的对照负载，除代次外，两份负载的表、哈希、输入键与样本标记相同。两次分别读取客户端缓存，以验证接收或丢弃。
+模拟拒绝例用未签发工具触发真实网络回执。重载后的接收检查分别投递旧代和同代的对照负载，除代次外，两份负载的表、哈希、输入键与样本标记相同。两次分别读取客户端缓存，以验证接收或丢弃。
 
 | 改动落点 | 定向集合 |
 |---|---|
@@ -141,9 +141,9 @@ UI 场景通过 Case 执行动作、等待活动布局并采集完成帧。`scri
 | 扫描、挖取、日志结算 | `scan-take-journal`、`journal-restart` |
 | kit 视口、输入树、笔记布局 | `scan-take-journal`、`journal-viewport`、`ui-member-tree` |
 | 配置、表单正文、管理详情 | `ui-form-bodies` |
-| 猫族关系、喂食或携带扫描 | `cat-player-journey`，按改动追加 `cat-ledger`、`cat-carried-binding` |
+| 猫族关系、喂食或携带扫描 | `cat-player-journey`、`cat-carried-binding` |
 | 淘盘与淘洗点 | `panning-settlement`、`panning-generation` |
-| 模拟、目录重载、相关网络 | `journal-catalog-loading`、`simulation-reload` |
+| 模拟、目录重载、传输与磁盘缓存 | `journal-catalog-loading`、`journal-wire-cache`、`simulation-reload` |
 | wiki 配方卡片导出 | `recipe-card-export` |
 | 公共网络或玩家生命周期 | 全部受影响的同步/恢复用例 |
 

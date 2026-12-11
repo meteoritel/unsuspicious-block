@@ -60,6 +60,12 @@ Probe.openJournal = function() {
     client.player.getInventory().selected = 1;
     return this.use();
 };
+Probe.openInventory = function() {
+    var client = this.client();
+    if (client.screen !== null) throw new Error('打开背包需要关闭当前 Screen');
+    this.type('net.minecraft.client.KeyMapping').click(client.options.keyInventory.getKey());
+    return {tick: client.player.tickCount};
+};
 Probe.journal = function(table) {
     // @java static JournalClientProbe#journal(ResourceLocation) -> String
     return JSON.parse(String(this.journalBridge().journal(this.id(table))));

@@ -8,7 +8,7 @@ Probe.archItemId = function(stack) {
     return String(this.type('net.minecraft.core.registries.BuiltInRegistries').ITEM.getKey(stack.getItem()));
 };
 
-Probe.archOpenBox = function(offhand) {
+Probe.archPrepareBox = function(offhand) {
     var player = this.player();
     var hand = this.type('net.minecraft.world.InteractionHand');
     var components = this.type('net.minecraft.core.component.DataComponents');
@@ -22,12 +22,16 @@ Probe.archOpenBox = function(offhand) {
     player.closeContainer();
     player.getInventory().clearContent();
     player.getInventory().selected = 0;
-    player.setItemInHand(hand.MAIN_HAND, offhand ? this.archStack('unsuspiciousblock:specimen_box', 1) : box);
-    if (offhand) player.setItemInHand(hand.OFF_HAND, box);
-    box.getItem().use(player.serverLevel(), player, offhand ? hand.OFF_HAND : hand.MAIN_HAND);
+    if (offhand) {
+        player.setItemInHand(hand.MAIN_HAND, this.type('net.minecraft.world.item.ItemStack').EMPTY);
+        player.setItemInHand(hand.OFF_HAND, box);
+    } else {
+        player.setItemInHand(hand.MAIN_HAND, box);
+    }
+    player.inventoryMenu.broadcastChanges();
     this.archBox = box;
     this.archBoxSlot = offhand ? 40 : 0;
-    return player.containerMenu.getSlot(0).hasItem();
+    return true;
 };
 
 Probe.archConsumeBoxTotem = function() {
@@ -103,7 +107,7 @@ Probe.archCatalogTable = function(path) {
     var params = builder.create(this.type('net.minecraft.world.level.storage.loot.parameters.LootContextParamSets').ARCHAEOLOGY);
     var generated = {};
     for (var index = 0; index < 24; index++) {
-        var drops = loot.getRandomItems(params).iterator();
+        var drops = loot.getRandomItems(params, index + 1).iterator();
         while (drops.hasNext()) generated[this.archItemId(drops.next())] = true;
     }
     captured.drops = Object.keys(generated).sort();
@@ -131,8 +135,11 @@ Probe.graphProjection = function(path) {
     var roots = Set.of(id), reachable = graph.reachableFrom(roots);
     var cycles = new (this.type('java.util.HashSet'))();
     graph.nativeCyclesIn(reachable).forEach(function(component) { cycles.addAll(component); });
-    // @java new LootTableCompiler(HolderLookup.Provider,LootTableSourceSnapshot,LootConditionDescriptions)
-    var compiler = new Compiler(registries, snapshot, descriptions);
+    var bridge = this.lootCatalogBridge();
+    // @java static LootCatalogProbe#emptyRuleSet(HolderLookup.Provider,LootTableSourceSnapshot,LootConditionDescriptions) -> LootRuleSet
+    var rules = bridge.emptyRuleSet(registries, snapshot, descriptions);
+    // @java new LootTableCompiler(HolderLookup.Provider,LootTableSourceSnapshot,LootConditionDescriptions,LootRuleSet)
+    var compiler = new Compiler(registries, snapshot, descriptions, rules);
     // @java method LootTableCompiler#compile(Set) -> Batch
     var batch = compiler.compile(graph.reachableFrom(roots, cycles));
     // @java method LootTableCompiler$Batch#tables() -> Map
@@ -141,7 +148,6 @@ Probe.graphProjection = function(path) {
     var topology = Topology.build(roots, compiled.keySet(), graph, snapshot, injections);
     var exclusions = this.type('com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy');
     var Budget = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget');
-    var bridge = this.lootCatalogBridge();
     return function() {
         // @java static LootCatalogProbe#projectionRules() -> Builder
         // @java new LootTableProjector(LootTableSourceSnapshot,Map,Set,Map,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootConditionDescriptions,NormalizedRulePool.Builder)

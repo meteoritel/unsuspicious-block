@@ -1,8 +1,12 @@
 """考古笔记的进度、恢复、目录与客户端场景。"""
+import base64
+import hashlib
 import json
 import math
+import re
 
 from .cases import catalog_generation, wait_for
+from .runtime import digest, write_json
 from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, move_player, require_blocks, stage_arena
 
 
@@ -450,3 +454,129 @@ def ui_form_bodies(case):
     scan_and_take(case, FORM_TABLE)
     select_probe_table(case, FORM_TABLE)
     form_bodies(case, FORM_TABLE)
+
+
+WIRE_STRESS_TABLE = 'usb_probe:archaeology/wire_stress'
+_WIRE_LINE = re.compile(r'\[usb-journal-wire\] (request|fragment|cancel|measurement) (.+)')
+_WIRE_KV = re.compile(r'(\w+)=(\S+)')
+
+
+def _wire_transfers(log_path, kind, table=None):
+    rows = []
+    for line in log_path.read_text(encoding='utf-8', errors='replace').splitlines():
+        if (match := _WIRE_LINE.search(line)) is None:
+            continue
+        row = dict(_WIRE_KV.findall(match[2]))
+        row['event'] = match[1]
+        rows.append(row)
+    requests = [row for row in rows if row['event'] == 'request' and row.get('kind') == kind
+                and (table is None or row.get('table') == table)]
+    return [dict(request, fragments=[row for row in rows if row['event'] == 'fragment'
+                                    and row.get('kind') == kind and row.get('ticket') == request['ticket']])
+            for request in requests]
+
+
+def _fragments_complete(fragments):
+    if not fragments:
+        return False
+    offset = 0
+    totals = {int(row['total']) for row in fragments}
+    for row in fragments:
+        if int(row['offset']) != offset:
+            return False
+        offset += int(row['bytes'])
+    return totals == {offset}
+
+
+def _stage_wire_stress_pack(case):
+    pack = case.runtime.directory / 'server/world/datapacks/usb_probe/data/usb_probe'
+    pools = []
+    for index in range(300):
+        team = base64.b64encode(hashlib.shake_256(f'usb-wire-team-{index}'.encode()).digest(180)).decode('ascii')
+        lore = base64.b64encode(hashlib.shake_256(f'usb-wire-lore-{index}'.encode()).digest(120)).decode('ascii')
+        pools.append({
+            'rolls': 1,
+            'entries': [{
+                'type': 'minecraft:item',
+                'name': 'minecraft:paper',
+                'conditions': [{'condition': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'team': team}}],
+                'functions': [{'function': 'minecraft:set_name', 'name': {'text': lore}, 'target': 'item_name'}],
+            }],
+        })
+    write_json(pack / 'loot_table/archaeology/wire_stress.json', {'type': 'minecraft:archaeology', 'pools': pools})
+    write_json(pack / 'unsuspiciousblock/loot_invocation_entries/wire_stress.json',
+               {'schema_version': 1, 'table': WIRE_STRESS_TABLE, 'host': 'minecraft:chest'})
+    config = case.runtime.directory / 'server/world/serverconfig/unsuspiciousblock-loot-tracking.json'
+    settings = json.loads(config.read_text(encoding='utf-8')) if config.exists() else {'schema_version': 1}
+    rules = settings.get('additional_tracking_rules', [])
+    if WIRE_STRESS_TABLE not in rules:
+        settings['additional_tracking_rules'] = [*rules, WIRE_STRESS_TABLE]
+    write_json(config, settings)
+
+
+def journal_wire_cache(case):
+    scripts = case.runtime.root / 'tools/probes/scripts'
+    diagnostics_js = (scripts / 'journal_diagnostics.js').read_text(encoding='utf-8')
+    catalog_js = (scripts / 'catalog_loading.js').read_text(encoding='utf-8')
+    _stage_wire_stress_pack(case)
+    before_gen = catalog_generation(case.server)
+    case.action('server', 'Probe.command("reload")')
+    case.expect('压力夹具目录重载生效', lambda: catalog_generation(case.server),
+                lambda value: value > before_gen, expected={'generationGreaterThan': before_gen}, timeout=90)
+    case.runtime.install('server')
+    ensure_discovered_table(case, WIRE_STRESS_TABLE)
+    for side in ('server', 'client'):
+        case.runtime.controls[side].install(diagnostics_js + '\n' + catalog_js)
+
+    server_summary = case.server.evaluate('Probe.catalogIndexSummary()')
+    client_diag = wait_for(
+        lambda: case.client.evaluate('Probe.indexDiagnostics()'),
+        lambda value: value['ready'] and value['generation'] == server_summary['generation'],
+        timeout=90,
+    )
+    client_log = case.runtime.directory / 'client/logs/latest.log'
+    catalog_transfers = _wire_transfers(client_log, 'CATALOG')
+    case.check('wire-catalog-index',
+               dict(hashMatch=client_diag['hash'] == server_summary['hash'],
+                    hasTransfer=any(_fragments_complete(row['fragments']) for row in catalog_transfers)),
+               dict(hashMatch=True, hasTransfer=True), observation=dict(server=server_summary, client=client_diag))
+
+    select_probe_table(case, WIRE_STRESS_TABLE)
+    stress_json = json.dumps(WIRE_STRESS_TABLE)
+    wait_for(lambda: case.client.evaluate(f'Probe.tableDetailState({stress_json})'),
+             lambda value: value and value['hasDetail'] and value['measured'] == 'COMPLETE', timeout=150)
+    detail_transfers = _wire_transfers(client_log, 'TABLE_DETAIL', WIRE_STRESS_TABLE)
+    invocation_transfers = _wire_transfers(client_log, 'LOOT_INVOCATION', WIRE_STRESS_TABLE)
+    case.check('wire-fragment-integrity',
+               dict(detailMultipart=any(len(row['fragments']) >= 2 and _fragments_complete(row['fragments'])
+                                        and row['fragments'][0].get('encoding') == '1' for row in detail_transfers),
+                    invocationComplete=any(_fragments_complete(row['fragments'])
+                                           and row['fragments'][0].get('encoding') == '1' for row in invocation_transfers)),
+               dict(detailMultipart=True, invocationComplete=True))
+
+    detail_hash = client_diag['detailHashes'][WIRE_STRESS_TABLE]
+    block_path = case.runtime.directory / 'client/unsuspiciousblock_cache/catalog' / f'v1-table-{detail_hash}.bin'
+    original_digest = wait_for(lambda: digest(block_path) if block_path.is_file() else None, bool, timeout=20)
+    case.runtime.stop('client')
+    raw_bytes = block_path.read_bytes()
+    block_path.write_bytes(bytes([raw_bytes[0] ^ 255]) + raw_bytes[1:])
+    client = case.client
+    restarted_action = case.last_action
+    client.install(diagnostics_js + '\n' + catalog_js)
+    open_journal_history(case, WIRE_STRESS_TABLE)
+    wait_for(lambda: client.evaluate(f'Probe.tableDetailState({stress_json})'),
+             lambda value: value and value['hasDetail'], timeout=90)
+    case.screenshot('wire-cache-recovered')
+    restored_digest = wait_for(lambda: digest(block_path) if block_path.is_file() else None,
+                               lambda value: value == original_digest, timeout=30)
+    debug_evidence = any(
+        block_path.name in line and 'Discarding invalid' in line
+        for name in ('latest.log', 'debug.log')
+        for line in (case.runtime.directory / 'client/logs' / name).read_text(encoding='utf-8', errors='replace').splitlines()
+        if (case.runtime.directory / 'client/logs' / name).is_file()
+    )
+    recovered_transfers = [row for row in _wire_transfers(client_log, 'TABLE_DETAIL', WIRE_STRESS_TABLE)
+                           if row.get('hash') == detail_hash and _fragments_complete(row['fragments'])]
+    case.check('disk-cache-corruption-recovery',
+               dict(restored=restored_digest == original_digest, logged=debug_evidence, retransfer=bool(recovered_transfers)),
+               dict(restored=True, logged=True, retransfer=True), actions=(restarted_action,))

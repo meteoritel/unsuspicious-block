@@ -57,9 +57,13 @@ def prepare_journal(case, language):
                 expected=note)
 
     # 河流表用正式指令解锁，以固定装备门槛和宽屏条件卡片的展示输入。
-    case.action('server', f'Probe.command("execute as UsbProbe run usb journal unlock items {RIVER_TABLE}")')
+    unlocked = case.action('server', f'Probe.command("execute as UsbProbe run usb journal unlock items {RIVER_TABLE}")')
+    case.equal('解锁河流表命令生效', unlocked > 0, True)
     case.action('server', '(Probe.command("item replace entity UsbProbe weapon.mainhand with minecraft:air"), '
                 'Probe.command("item replace entity UsbProbe weapon.offhand with minecraft:air"))')
+    case.expect('截图前已清空双手物品',
+                lambda: case.server.evaluate('[Probe.player().getMainHandItem().isEmpty(), Probe.player().getOffhandItem().isEmpty()]'),
+                lambda pair: pair == [True, True], expected=[True, True])
     move_player(case, [26.5, 100.0, -3.8], [-6.0, 8.0])
     case.action('client', '(Probe.client().gui.getChat().clearMessages(false), Probe.dismissNotifications(), true)')
     case.action('client', 'Probe.openJournal()')

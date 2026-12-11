@@ -4,28 +4,6 @@ from .journal_cases import new_logs
 from .scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks, stage_arena
 
 
-def cat_ledger(case):
-    case.server.install((case.runtime.root / 'tools/probes/scripts/cat.js').read_text(encoding='utf-8'))
-    actual = case.action('server', 'Probe.catLedger()')
-    expected = {
-        'unrelated': [0, 0, False, 'ACQUAINTED', False],
-        'establish': [0, 0, True, 'ACQUAINTED', True],
-        'feed': [5, 0, True, 'ACQUAINTED', True],
-        'cooldown': [5, 0, True, 'ACQUAINTED', False],
-        'boundary': [10, 0, True, 'ACQUAINTED', True],
-        'stage': [29, 0, True, 'CLOSE', True],
-        'initial-life': [100, 1, True, 'BEST_FRIEND', True],
-        'life-cap': [100, 9, True, 'BEST_FRIEND', False],
-        'hit': [95, 0, True, 'HONORED_GUEST', True],
-        'fatal-hit': [50, 0, True, 'TRUSTED', True],
-        'no-second-initial-life': [100, 0, True, 'BEST_FRIEND', False],
-        'other-cat': [45, 0, True, 'TRUSTED', True],
-        'other-tick': [45, 0, True, 'TRUSTED', True],
-        'restored': [45, 0, True, True, False, True],
-    }
-    case.check('cat-ledger-states', actual, expected, actions=(case.last_action,))
-
-
 def cat_carried_binding(case):
     case.client
     case.own_scene()

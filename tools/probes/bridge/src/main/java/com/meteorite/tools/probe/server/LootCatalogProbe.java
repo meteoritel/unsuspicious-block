@@ -16,17 +16,22 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool.Builder;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationTicket;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.PlayerStateProbe;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -66,6 +71,12 @@ public final class LootCatalogProbe {
     /** 为独立投影样本提供新的规则池，避免基准样本间复用投影状态。 */
     public static Builder projectionRules() {
         return new Builder();
+    }
+
+    /** 为独立图投影样本创建空规则集，避免基准测试触发全局修改器捕获。 */
+    public static LootRuleSet emptyRuleSet(HolderLookup.Provider registries, LootTableSourceSnapshot sources,
+                                           LootConditionDescriptions descriptions) {
+        return new LootRuleSet(new LootRuleCapture(List.of()), registries, descriptions, sources);
     }
 
     private static EffectiveLoot effectiveLoot(MinecraftServer server, ResourceLocation table) {
