@@ -276,6 +276,17 @@ public final class LootRuleSet {
                         sources.predicateReferences(), this::resolvedCondition).getFirst());
     }
 
+    /** 使用本代引用和平台快照解释函数中重新解码的条件。 */
+    public List<LootConditionInfo> analyzeConditions(List<LootItemCondition> conditions, String position) {
+        return LootConditionHandlers.analyzeAll(conditions, ops, descriptions, position,
+                sources.predicateReferences(), this::resolvedCondition);
+    }
+
+    /** 按发布时的顺序读取已捕获规则，包含筛选后不可达的分支。 */
+    public List<LootModifierRule> capturedRules() {
+        return index.rules;
+    }
+
     /** 只为存在未量化效果的调用积累实机概率。 */
     public boolean observesBlackBox(ResourceLocation table) {
         for (var rule : forTable(table)) {
@@ -590,10 +601,15 @@ public final class LootRuleSet {
     }
 
     private List<LootConditionInfo> describeConditions(List<LootItemCondition> conditions, String position) {
-        return LootConditionHandlers.analyzeAll(conditions.stream().filter(condition -> {
-            var result = resolvedCondition(condition);
-            return result == null || result.trigger() != null || result.toolAbility() != null;
-        }).toList(), ops, descriptions, position, sources.predicateReferences(), this::resolvedCondition);
+        var analyzed = analyzeConditions(conditions, position);
+        List<LootConditionInfo> visible = new ArrayList<>();
+        for (int index = 0; index < conditions.size(); index++) {
+            var semantic = resolvedCondition(conditions.get(index));
+            if (semantic == null || semantic.residual() != LootConditionSemanticResult.Residual.PURE_SCOPE) {
+                visible.add(analyzed.get(index));
+            }
+        }
+        return List.copyOf(visible);
     }
 
     private static LootConditionInfo describeInputTest(ResourceLocation id, @Nullable Item item, boolean present) {
@@ -621,12 +637,11 @@ public final class LootRuleSet {
             if (!semantic.scope().includes(id) || trigger != null && trigger.maximum() == 0) {
                 return Truth.FALSE;
             }
-            if (trigger == null) {
-                // 表域匹配可直接确定，工具能力要等宿主绑定后求值。
-                return semantic.toolAbility() == null ? Truth.TRUE : Truth.UNKNOWN;
-            }
-            return trigger instanceof TriggerSpec.ExactChance(var chance) && chance == 1
-                    ? Truth.TRUE : Truth.UNKNOWN;
+            return switch (semantic.residual()) {
+                case PURE_SCOPE -> Truth.TRUE;
+                case TOOL, UNKNOWN -> Truth.UNKNOWN;
+                case CHANCE -> Objects.requireNonNull(trigger).maximum() == 1 ? Truth.TRUE : Truth.UNKNOWN;
+            };
         }
         return switch (condition) {
             case AllOfCondition all -> terms(all.terms, id, Truth.TRUE, Truth.FALSE);

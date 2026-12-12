@@ -635,9 +635,11 @@ final class LootProgramCompiler {
                 scope = unboundQuery ? conditionFact(condition, UnknownReason.WORLD_FACT)
                         : queriedTable != null && semantic.scope().includes(queriedTable) ? Gate.ALWAYS : Gate.NEVER;
             }
-            var ability = semantic.toolAbility();
-            if (ability != null) return scope.and(toolAbility(condition, ability));
-            return semantic.trigger() == null ? scope : scope.and(trigger(semantic.trigger()));
+            return switch (semantic.residual()) {
+                case PURE_SCOPE -> scope;
+                case TOOL -> scope.and(toolAbility(condition, semantic.toolAbility()));
+                case CHANCE, UNKNOWN -> scope.and(trigger(Objects.requireNonNull(semantic.trigger())));
+            };
         }
         Class<?> type = condition.getClass();
         if (type == AllOfCondition.class) {

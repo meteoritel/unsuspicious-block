@@ -140,7 +140,7 @@ public final class ArchaeologyJournalCatalog {
         var rulePool = new NormalizedRulePool.Builder();
         LootTableProjector projector = new LootTableProjector(sourceSnapshot, compiledTables, excluded, inputCoverage,
                 topology, registries,
-                previewContext, signatureExclusions, resources.conditionDescriptions(), rulePool);
+                previewContext, signatureExclusions, lootRules, rulePool);
 
         // 仅原生折叠且没有修改器入边的非保留子表已在宿主投影时展开，跳过重复独立投影。
         Set<ResourceLocation> injectionTargets = new LinkedHashSet<>();

@@ -166,7 +166,10 @@ public final class NeoForgeLootConditionSemantics {
                     description, null, false), List.of(), null, null);
         }
         var entries = spi.conditions().getOrDefault(id, List.of());
-        if (entries.size() > 1) diagnostics.add("Conflicting condition SPI providers for " + id);
+        if (entries.size() > 1) {
+            var providers = entries.stream().map(entry -> entry.target().sourceId()).sorted().toList();
+            return unresolved("spi_conflict", String.join(",", providers));
+        }
         if (entries.size() == 1) {
             var entry = entries.getFirst();
             var provider = entry.provider();
@@ -174,15 +177,18 @@ public final class NeoForgeLootConditionSemantics {
                 ModVersionRange.require(id.getNamespace(), entry.target().modVersionRange(), null);
                 var analysis = ops == context.ops() ? context : new AnalysisContext(context.server(), ops);
                 String reason = provider.unsupportedReason(condition, analysis);
-                if (reason != null) throw new IllegalArgumentException(reason);
-                var result = provider.resolve(condition, analysis);
+                if (reason != null) {
+                    diagnostics.add("Condition SPI unsupported " + id);
+                }
+                var result = reason == null ? provider.resolve(condition, analysis) : null;
                 if (result != null) {
                     var token = result.stateToken();
-                    return new Resolved(result, List.of(), token == null ? null : () -> provider.currentState(token), null);
+                    String origin = "spi:" + entry.target().sourceId() + "@" + entry.target().semanticVersion();
+                    return new Resolved(result.attributed(origin, "matched"), List.of(), token == null ? null : () -> provider.currentState(token), null);
                 }
                 diagnostics.add("Condition SPI declined " + id);
             } catch (RuntimeException | LinkageError | AssertionError failure) {
-                diagnostics.add("Condition SPI " + entry.target().sourceId() + " for " + id + ": " + failure);
+                return unresolved("spi_binding_failed", entry.target().sourceId());
             }
         }
         var config = configDeclarations.get(id);
@@ -195,6 +201,11 @@ public final class NeoForgeLootConditionSemantics {
             result = null;
         }
         return new Resolved(result, diagnostics, null, null);
+    }
+
+    private static Resolved unresolved(String reason, String provider) {
+        var unknown = LootConditionSemanticResult.unknown(TableScope.Unrestricted.INSTANCE, "spi:" + provider, reason);
+        return new Resolved(unknown, List.of(reason), null, null);
     }
 
     static @Nullable ResourceLocation tableId(LootItemCondition condition) {

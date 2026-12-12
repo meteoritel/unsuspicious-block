@@ -26,7 +26,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.L
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget.Stage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage.Gap;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
@@ -74,7 +74,7 @@ public final class LootTableProjector {
     private final Map<ResourceLocation, ProjectionCoverage> inputCoverage;
     private final CatalogTopology topology;
     private final DynamicOps<JsonElement> lootOps;
-    private final LootConditionDescriptions conditionDescriptions;
+    private final LootRuleSet conditionRules;
     private final LootSignaturePolicy signatureExclusions;
     @Nullable
     private final LootFunctionPreviewContext previewContext;
@@ -87,7 +87,7 @@ public final class LootTableProjector {
                               CatalogTopology topology,
                               HolderLookup.Provider registries,
                               @Nullable LootFunctionPreviewContext previewContext,
-                              LootSignaturePolicy signatureExclusions, LootConditionDescriptions conditionDescriptions,
+                              LootSignaturePolicy signatureExclusions, LootRuleSet conditionRules,
                               NormalizedRulePool.Builder rules) {
         this.rules = rules;
         this.sources = sources;
@@ -98,7 +98,7 @@ public final class LootTableProjector {
         this.lootOps = RegistryOps.create(JsonOps.INSTANCE, registries);
         this.previewContext = previewContext;
         this.signatureExclusions = signatureExclusions;
-        this.conditionDescriptions = conditionDescriptions;
+        this.conditionRules = conditionRules;
         for (CompiledLootTable table : this.compiledTables.values()) {
             for (Event event : table.events()) {
                 if (event instanceof CompiledLootTable.ReferenceSite site) {
@@ -125,7 +125,7 @@ public final class LootTableProjector {
     private StaticTableProjection project(CompiledLootTable compiled, ProjectionBudget.Table budget) {
         ProjectionWalk walk = new ProjectionWalk(compiled.id(), budget);
         LootFunctionDescriptions.withPreviewContext(this.previewContext,
-                () -> LootFunctionDescriptions.withConditionOps(this.lootOps, this.conditionDescriptions, () -> {
+                () -> LootFunctionDescriptions.withConditionOps(this.lootOps, this.conditionRules, () -> {
                     expand(compiled, walk);
                     return null;
                 }));
@@ -435,7 +435,7 @@ public final class LootTableProjector {
         if (source == null) {
             return new FunctionMetadata(null, null, rules.function(LootFunctionDescriptions.unresolved(null, null)), false);
         }
-        List<LootConditionInfo> conditions = LootParseUtil.parseConditions(source, this.lootOps, this.conditionDescriptions);
+        List<LootConditionInfo> conditions = LootParseUtil.parseConditions(source, this.lootOps, this.conditionRules);
         var decoded = LootItemFunctions.TYPED_CODEC.parse(this.lootOps, source);
         LootItemFunction function = decoded.result().orElse(null);
         if (function == null) {

@@ -114,6 +114,11 @@ public final class LootConditionDescriptions {
 
     /** 读取声明的领域输入。绑定失败时保留可证明的表域，触发降为不可缓存的未知事实。 */
     public @Nullable LootConditionSemanticResult resolve(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+        var result = bind(condition, ops);
+        return result == null ? null : result.attributed("declaration:v2", result.cacheable() ? "matched" : "binding_failed");
+    }
+
+    private @Nullable LootConditionSemanticResult bind(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         var description = descriptions.get(id);
         if (description == null || description.semantics().equals(Semantics.NONE)) return null;

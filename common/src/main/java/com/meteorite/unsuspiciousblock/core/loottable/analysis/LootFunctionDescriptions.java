@@ -3,7 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import com.google.gson.JsonElement;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.network.chat.Component;
@@ -34,7 +34,7 @@ public final class LootFunctionDescriptions {
      * 运行时捕获路径**不**安装，内层条件保持为空——运行时对象本来就没有对应的静态 JSON。
      */
     private static final ThreadLocal<ConditionContext> CONDITION_OPS = new ThreadLocal<>();
-    private record ConditionContext(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {}
+    private record ConditionContext(DynamicOps<JsonElement> ops, LootRuleSet descriptions) {}
 
     private static final ThreadLocal<LootFunctionPreviewContext> PREVIEW_CONTEXT = new ThreadLocal<>();
     private static final ThreadLocal<Integer> PREVIEW_DEPTH = ThreadLocal.withInitial(() -> 0);
@@ -113,7 +113,7 @@ public final class LootFunctionDescriptions {
     }
 
     // 在给定 ops 下执行一段描述工作；退出时恢复外层上下文，异常路径也不泄漏
-    public static <T> T withConditionOps(DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions, Supplier<T> action) {
+    public static <T> T withConditionOps(DynamicOps<JsonElement> ops, LootRuleSet descriptions, Supplier<T> action) {
         ConditionContext previous = CONDITION_OPS.get();
         CONDITION_OPS.set(new ConditionContext(ops, descriptions));
         try {

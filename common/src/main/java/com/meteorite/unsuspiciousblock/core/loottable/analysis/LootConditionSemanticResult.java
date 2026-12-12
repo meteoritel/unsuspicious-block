@@ -10,9 +10,46 @@ import java.util.Objects;
 /** 冻结条件解析结果，供表域筛选、概率门控、玩家说明和测量指纹共享。 */
 public record LootConditionSemanticResult(@Nullable TriggerSpec trigger, TableScope scope,
                                           @Nullable LootConditionInfo description,
-                                          @Nullable DynamicStateToken stateToken, boolean cacheable) {
+                                          @Nullable DynamicStateToken stateToken, boolean cacheable,
+                                          String origin, String reason) {
+    /** 外部条件 SPI 保留原构造入口，来源由捕获端绑定。 */
+    public LootConditionSemanticResult(@Nullable TriggerSpec trigger, TableScope scope,
+                                       @Nullable LootConditionInfo description,
+                                       @Nullable DynamicStateToken stateToken, boolean cacheable) {
+        this(trigger, scope, description, stateToken, cacheable, "platform", "matched");
+    }
+
+    /** 域内仍需执行的判定。 */
+    public enum Residual { PURE_SCOPE, TOOL, CHANCE, UNKNOWN }
+
+    public Residual residual() {
+        if (toolAbility() != null) {
+            return Residual.TOOL;
+        }
+        return switch (trigger) {
+            case null -> Residual.PURE_SCOPE;
+            case TriggerSpec.ExactChance ignored -> Residual.CHANCE;
+            default -> Residual.UNKNOWN;
+        };
+    }
+
+    /** 捕获来源与语义版本，不把展示文本作为测量输入。 */
+    public LootConditionSemanticResult attributed(String source, String decision) {
+        return new LootConditionSemanticResult(trigger, scope, description, stateToken, cacheable, source, decision);
+    }
+
+    /** 不能确认的残余保留必要表域。 */
+    public static LootConditionSemanticResult unknown(TableScope scope, String origin, String reason) {
+        return new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope, null, null, false, origin, reason);
+    }
+
     public LootConditionSemanticResult {
         Objects.requireNonNull(scope);
+        if (trigger != null && toolAbility(description) != null) {
+            trigger = null;
+            cacheable = false;
+            reason = "ambiguous_tool_trigger";
+        }
         if (trigger == null && scope instanceof TableScope.Unrestricted && toolAbility(description) == null) {
             throw new IllegalArgumentException("A condition result requires a trigger, table restriction or tool ability");
         }

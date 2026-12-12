@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionReport;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
@@ -471,7 +472,7 @@ public final class ArchaeologyJournalServerCatalog {
         LootRuleSet rules = new LootRuleSet(captures, server.registryAccess(), conditions, sources);
         return new ResourceAnalysis(registries, manager, sources, rules, captures,
                 new LootTableCompiler(server.registryAccess(), sources, conditions, rules),
-                JournalCategoryLoader.load(manager), conditions);
+                JournalCategoryLoader.load(manager));
     }
 
     /**
@@ -498,15 +499,13 @@ public final class ArchaeologyJournalServerCatalog {
         private final LootRuleCapture captures;
         private final LootTableCompiler compiler;
         private final JournalCategoryLoader.CategorySet categories;
-        private final LootConditionDescriptions conditionDescriptions;
         private final Set<ResourceLocation> encountered = new HashSet<>();
         private final ArrayDeque<ResourceLocation> pendingEncounters = new ArrayDeque<>();
         private @Nullable Map<ResourceLocation, LootEntryFacts.Entry> entries;
 
         private ResourceAnalysis(ReloadableServerRegistries.Holder registries, ResourceManager resourceManager,
                                  LootTableSourceSnapshot sources, LootRuleSet rules, LootRuleCapture captures,
-                                 LootTableCompiler compiler, JournalCategoryLoader.CategorySet categories,
-                                 LootConditionDescriptions conditionDescriptions) {
+                                 LootTableCompiler compiler, JournalCategoryLoader.CategorySet categories) {
             this.registries = registries;
             this.resourceManager = resourceManager;
             this.sources = sources;
@@ -514,7 +513,6 @@ public final class ArchaeologyJournalServerCatalog {
             this.captures = captures;
             this.compiler = compiler;
             this.categories = categories;
-            this.conditionDescriptions = conditionDescriptions;
         }
 
         ReloadableServerRegistries.Holder registries() {
@@ -539,10 +537,6 @@ public final class ArchaeologyJournalServerCatalog {
 
         JournalCategoryLoader.CategorySet categories() {
             return categories;
-        }
-
-        LootConditionDescriptions conditionDescriptions() {
-            return conditionDescriptions;
         }
 
         private void recordEncounter(ResourceLocation table) {
@@ -1376,6 +1370,17 @@ public final class ArchaeologyJournalServerCatalog {
          */
         PLAYER_LIMIT,
         SIMULATION_FAILED
+    }
+
+    /** 仅引用已发布目录，不为诊断重建或签发场景。 */
+    public static @Nullable ConditionReport.Snapshot conditionSnapshot(MinecraftServer server) {
+        var current = currentGeneration();
+        if (current == null || !current.matchesResources(server)) {
+            return null;
+        }
+        var identity = current.readSnapshot().identity();
+        return new ConditionReport.Snapshot(current.generation(), String.valueOf(identity.hash()),
+                current.conditionInventory);
     }
 
     /**

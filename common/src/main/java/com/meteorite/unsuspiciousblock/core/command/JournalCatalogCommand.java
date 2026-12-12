@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.command;
 
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionReport;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalServerCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
@@ -39,6 +40,7 @@ public final class JournalCatalogCommand {
                 .then(Commands.literal("list").executes(context -> list(context.getSource())))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
                 .then(Commands.literal("rebuild").executes(context -> rebuild(context.getSource())))
+                .then(ConditionReport.commands())
                 .then(glm());
     }
 

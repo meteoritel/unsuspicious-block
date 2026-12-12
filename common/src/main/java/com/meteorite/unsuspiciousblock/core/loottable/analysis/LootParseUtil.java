@@ -2,7 +2,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.google.gson.JsonElement;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.DynamicOps;
 import net.minecraft.resources.ResourceLocation;
@@ -53,7 +53,7 @@ public final class LootParseUtil {
      * 解析失败的条件记一条告警并降级为 fallback 描述，不中断整张表的解析。
      */
     public static List<LootConditionInfo> parseConditions(JsonObject object, DynamicOps<JsonElement> lootOps,
-                                                          LootConditionDescriptions descriptions) {
+                                                          LootRuleSet descriptions) {
         if (!object.has("conditions") || !object.get("conditions").isJsonArray()) {
             return List.of();
         }
@@ -66,7 +66,7 @@ public final class LootParseUtil {
             var result = LootItemCondition.DIRECT_CODEC.parse(lootOps, element);
             var condition = result.result().orElse(null);
             if (condition != null) {
-                conditions.addAll(LootConditionHandlers.analyzeAll(List.of(condition), lootOps, descriptions, position));
+                conditions.addAll(descriptions.analyzeConditions(List.of(condition), position));
                 continue;
             }
             ResourceLocation conditionId = extractTypeId(element, "condition");

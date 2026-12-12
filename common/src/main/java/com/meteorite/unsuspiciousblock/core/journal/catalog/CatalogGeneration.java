@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionInventory;
 import java.util.UUID;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -136,6 +137,7 @@ public final class CatalogGeneration {
     private Map<ResourceLocation, String> detailHashes = Map.of();
     private final LinkedHashMap<ResourceLocation, byte[]> frozenDetails = new LinkedHashMap<>(16, 0.75F, true);
     private long frozenDetailBytes;
+    final ConditionInventory conditionInventory;
     private final Set<Object> loggedDiagnostics = new HashSet<>();
 
     CatalogGeneration(LootTableAnalysisSession session, CatalogTopology topology, CatalogStructure structure,
@@ -162,6 +164,13 @@ public final class CatalogGeneration {
         }
         this.rulePool = rulePool;
         this.invocationResources = invocationResources;
+        if (invocationResources == null) {
+            conditionInventory = new ConditionInventory(List.of(), false);
+        } else {
+            var analysis = invocationResources.analysis();
+            var tables = session.compiledTables().keySet().stream().sorted().toList();
+            conditionInventory = ConditionInventory.capture(analysis.sources(), analysis.rules(), tables);
+        }
         this.conditionTrials = invocationResources == null ? null : new LootConditionTrials(invocationResources.level());
         this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
                 invocationResources == null || this.staticTables.isEmpty() ? Map.of() : invocationResources.analysis().entries());

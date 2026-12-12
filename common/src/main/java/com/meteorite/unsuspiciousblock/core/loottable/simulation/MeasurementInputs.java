@@ -588,6 +588,8 @@ public final class MeasurementInputs {
 
     private static void conditionSemantic(Writer out, LootConditionSemanticResult semantic) {
         if (!semantic.cacheable()) throw new UncapturedInput();
+        out.text(semantic.origin());
+        out.text(semantic.residual().name());
         scope(out, semantic.scope());
         optional(out, semantic.trigger(), MeasurementInputs::trigger);
         optional(out, semantic.stateToken(), MeasurementInputs::stateToken);

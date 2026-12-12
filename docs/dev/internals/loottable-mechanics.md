@@ -173,6 +173,10 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 相同的条件区间跨地点合并时保留其原因。已证明的地点分区改变概率边界时可发布地点区间。带装备要求的路径若仍取决于玩家状态，受影响目标保留对应原因。 [考古笔记概率呈现](loottable-functions-and-display.md)
 
+#### 作者条件诊断
+
+本地服务端控制台执行 `/usb journal catalog conditions report`，可追加 `table <id>` 或 `type <id>`。文件写入游戏目录的 `config/unsuspiciousblock/conditions/`。按表、结构位置与类型定位实例，摘要只用于比较稳定的条件内容。目录发布时冻结条件位置和解析来源。函数描述、引用、规则筛选与场景编译共用本代条件解释，纯表匹配、工具能力、独立概率和未知残余分别求值。导出只读取已发布快照，重载换代时丢弃未提交的文件。报告覆盖已编译表，截断由 `truncated` 标识。
+
 ### 3.6 参考基线与按需黑箱试抽
 
 有效修改器链含未建模不透明修改器并把可求解目标拉低为未知时，求值同步计算排除这些修改器后的已知规则结果，发布为参考基线并记录被隔离的修改器标识。基线保留底层证据是精确值还是条件估算，供两端区分展示。发现候选和补充实机观测时保留已有数值及参考基线。 [参考基线](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootReferenceBaseline.java)

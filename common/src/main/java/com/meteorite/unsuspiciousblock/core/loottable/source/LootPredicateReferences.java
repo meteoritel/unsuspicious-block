@@ -32,6 +32,17 @@ public final class LootPredicateReferences {
         }
     }
 
+    /** 诊断遍历保留当前路径上的失败原因，菱形引用的兄弟路径独立。 */
+    public String inspect(ResourceLocation id, Consumer<LootItemCondition> visitor) {
+        if (active.contains(id)) {
+            return "cycle";
+        }
+        if (active.size() == MAX_REFERENCE_DEPTH) {
+            return "depth_limit";
+        }
+        return visit(id, visitor) ? "resolved" : "missing";
+    }
+
     /** 在当前引用路径中遍历目标，返回引用是否可达。 */
     public boolean visit(ResourceLocation id, Consumer<LootItemCondition> visit) {
         return expand(id, target -> {
