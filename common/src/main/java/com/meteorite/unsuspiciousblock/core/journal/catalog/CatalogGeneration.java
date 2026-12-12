@@ -165,7 +165,7 @@ public final class CatalogGeneration {
         this.rulePool = rulePool;
         this.invocationResources = invocationResources;
         if (invocationResources == null) {
-            conditionInventory = new ConditionInventory(List.of(), false);
+            conditionInventory = new ConditionInventory(List.of(), List.of(), false);
         } else {
             var analysis = invocationResources.analysis();
             var tables = session.compiledTables().keySet().stream().sorted().toList();

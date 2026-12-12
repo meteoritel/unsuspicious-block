@@ -43,7 +43,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativeInjection;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
@@ -473,7 +472,7 @@ public final class ArchaeologyJournalServerCatalog {
         var registries = server.reloadableRegistries();
         ResourceManager manager = server.getResourceManager();
         LootTableSourceSnapshot sources = LootTableSourceSnapshot.capture(server);
-        var conditions = LootConditionDescriptions.load(manager);
+        var conditions = captures.descriptions(manager);
         LootRuleSet rules = new LootRuleSet(captures, server.registryAccess(), conditions, sources);
         return new ResourceAnalysis(registries, manager, sources, rules, captures,
                 new LootTableCompiler(server.registryAccess(), sources, conditions, rules),

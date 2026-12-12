@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import net.minecraft.server.packs.resources.ResourceManager;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
@@ -29,6 +31,11 @@ public final class LootRuleCapture {
         /** 解析本资源代的生效条件，并按需记录外部状态依赖。 */
         default @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
             return Services.PLATFORM.resolveLootCondition(condition, ops);
+        }
+
+        /** 与平台共用同一份生效条件声明。 */
+        default LootConditionDescriptions descriptions(ResourceManager manager) {
+            return LootConditionDescriptions.load(manager);
         }
 
         /** 由当前资源代的提供方判定试探许可。 */
@@ -95,6 +102,11 @@ public final class LootRuleCapture {
     /** 返回本代的平台条件语义，缺省时由公共条件声明解释。 */
     public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         return provider.resolveCondition(condition, ops);
+    }
+
+    /** 当前捕获代的条件声明。 */
+    public LootConditionDescriptions descriptions(ResourceManager manager) {
+        return provider.descriptions(manager);
     }
 
     ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {

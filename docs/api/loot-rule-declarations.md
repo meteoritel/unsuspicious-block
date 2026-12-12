@@ -6,7 +6,7 @@
 
 ## 自定义条件说明
 
-Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/<path>.json`，目标为已注册的 `LootItemCondition` 类型。Java 描述器与平台 SPI 条件提供方优先于数据包声明。当前支持 `schema_version` 为 `1` 和 `2`。
+Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/<path>.json`，目标为已注册的 `LootItemCondition` 类型。Java 描述器与平台 SPI 条件提供方优先于数据包声明。v1、v2 包含说明，v3 单独声明静态语义。平台模型及 SPI 自带的说明优先。
 
 ```json
 {
@@ -34,6 +34,28 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
   - `chance_from_codec`：填写 Codec 路径字符串（或 `{"codec_path": "..."}`），读取 0 到 1 的数值概率生成精确触发（与 `config_binding` 互斥）。
   - `table_id_from_codec` / `table_prefix_from_codec`：从条件 Codec 输出收窄适用表域（精确表 ID 或表路径前缀）。
   - `config_binding`：通过 NeoForge 官方 `ModConfigs` / `ModConfigSpec` 只读读取配置值，字段包含 `mod_id`、`config_type`（`COMMON`、`SERVER`、`CLIENT`、`STARTUP`）、`path`（点分字符串或路径段数组）、可选 `invert`（布尔，取补概率）与可选 `default`（数值或布尔），并自动生成 `DynamicStateToken` 参与缓存指纹与配置热刷新。
+
+### v3 静态语义
+
+v3 仅提供静态条件语义。示例限定表 ID，同时保留表内未知的天气等依赖。
+
+```json
+{
+  "schema_version": 3,
+  "condition_type": "example:rain_in_table",
+  "necessary_scope": {"table_id_from_codec": "$.table"},
+  "residual": {"kind": "unknown"}
+}
+```
+
+- `necessary_scope` 可省略，表示所有表。声明时必须包含 `table_id_from_codec` 或 `table_prefix_from_codec`，同时出现取交集。路径字符串读取唯一合法表 ID 或路径前缀。
+- `residual.kind` 必填。`pure_scope` 要求有表域且域内恒真。`unknown` 保留域内未知，取反仍未知。`independent_chance` 要求在 residual 内另填 `chance_from_codec` 路径，例如 `$.chance`。路径必须读出唯一有限数值，范围为闭区间 [0, 1]。独立性由作者确认，判定次数遵循原调用位置。
+- 多值、缺字段或概率字符串（例如 `"0.25"`）使该实例降为未知，保留其余可证的必要域。重复或未知字段、非法版本、空域对象以及同包同目标冲突使目标声明失效。v3 不接受显示、配置、脚本或授权字段。
+- 各版本按包序整份覆盖。同资源 ID 仅能看到生效资源。删除高位包后重载恢复低位包。v2 仅声明表域时仍解释为纯表匹配。依赖配置或原有说明的声明应保留对应版本。
+
+### 服务端兼容检查
+
+在本地服务器控制台执行 `/usb journal catalog conditions report` 或 `/usb journal catalog conditions preview`，可追加 `table <id>` 或 `type <id>`。查看 `config/unsuspiciousblock/conditions/` 中的 JSON。preview 只读列出迁移动作和字段路径，替换 v2 时须检查说明损失。先核对 `truncated` 及过滤范围，再按 table、position、type 比较重载前后的行，digest 变化表示实例内容变化。按 declarations 中的 target 查包序与可见来源。配置和原始参数值不写入报告。
 
 ## NeoForge 修改器类型模板
 

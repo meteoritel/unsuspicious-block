@@ -1,21 +1,17 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.ToolAbility;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.common.loot.CanItemPerformAbility;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.CodecPath;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
-import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
 import com.mojang.serialization.DynamicOps;
@@ -42,8 +38,6 @@ import java.util.function.Supplier;
 
 /** 在同一资源代内绑定平台条件语义，并保留可独立核对的配置依赖。 */
 public final class NeoForgeLootConditionSemantics {
-    private static final String DIRECTORY = "loot_condition_descriptions";
-    private static final String CONFIG_BINDING = "config_binding";
     private static final String TABLE_ID = "loot_table_id";
     private static final AtomicLong CONFIG_REVISION = new AtomicLong();
 
@@ -51,18 +45,16 @@ public final class NeoForgeLootConditionSemantics {
     private final ConditionTrust trust = ConditionTrust.load();
     private final LootSemanticsRegistry.Snapshot spi;
     private final LootConditionDescriptions descriptions;
-    private final Map<ResourceLocation, JsonObject> configDeclarations;
     private final Map<LootItemCondition, Resolved> resolved = Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<ConfigBinding, Optional<LootConditionSemanticResult>> configValues = new ConcurrentHashMap<>();
     private final Map<ConfigBinding, Resolved> observedConfigs = new ConcurrentHashMap<>();
     private final Map<DynamicStateToken, Resolved> observedTokens = new ConcurrentHashMap<>();
 
     private NeoForgeLootConditionSemantics(AnalysisContext context, LootSemanticsRegistry.Snapshot spi,
-                                          LootConditionDescriptions descriptions, Map<ResourceLocation, JsonObject> configDeclarations) {
+                                          LootConditionDescriptions descriptions) {
         this.context = context;
         this.spi = spi;
         this.descriptions = descriptions;
-        this.configDeclarations = configDeclarations;
     }
 
     /** 捕获本轮数据包及 SPI，供平台绑定器在同一服务端资源代复用。 */
@@ -74,9 +66,11 @@ public final class NeoForgeLootConditionSemantics {
     @SuppressWarnings("resource") // 配置读取借用当前服务端的资源管理器。
     static NeoForgeLootConditionSemantics capture(AnalysisContext context, LootSemanticsRegistry.Snapshot spi) {
         var manager = context.server().getResourceManager();
-        return new NeoForgeLootConditionSemantics(context, spi, LootConditionDescriptions.load(manager),
-                RuleDataPacks.load(manager, DIRECTORY, "condition_type", false, Set.of(1, 2),
-                        (file, json) -> json.get("schema_version").getAsInt() == 2 && json.has(CONFIG_BINDING) ? json : null));
+        return new NeoForgeLootConditionSemantics(context, spi, LootConditionDescriptions.load(manager));
+    }
+
+    LootConditionDescriptions descriptions() {
+        return descriptions;
     }
 
     /** 供 NeoForge 配置事件标记重读边界，实际读取由服务端解析时完成。 */
@@ -151,7 +145,7 @@ public final class NeoForgeLootConditionSemantics {
     }
 
     NeoForgeLootConditionSemantics freshSnapshot() {
-        return new NeoForgeLootConditionSemantics(context, spi, descriptions, configDeclarations);
+        return new NeoForgeLootConditionSemantics(context, spi, descriptions);
     }
 
     Resolved resolve(LootItemCondition condition, DynamicOps<JsonElement> ops) {
@@ -211,14 +205,11 @@ public final class NeoForgeLootConditionSemantics {
                 return unresolved("spi_binding_failed", entry.target().sourceId());
             }
         }
-        var config = configDeclarations.get(id);
-        if (config != null && descriptions.contains(id)) return bindConfig(condition, ops, id, config, diagnostics);
-        LootConditionSemanticResult result;
-        try {
-            result = descriptions.resolve(condition, ops);
-        } catch (RuntimeException | LinkageError | AssertionError failure) {
-            diagnostics.add("Condition declaration for " + id + ": " + failure);
-            result = null;
+        var binding = descriptions.config(id);
+        var result = descriptions.resolve(condition, ops, config ->
+                configValues.computeIfAbsent(config, key -> Optional.ofNullable(resolveConfig(key))).orElse(null));
+        if (binding != null && result != null && !result.reason().startsWith("binding_failed")) {
+            return new Resolved(result, diagnostics, () -> state(binding), binding);
         }
         return new Resolved(result, diagnostics, null, null);
     }
@@ -234,69 +225,9 @@ public final class NeoForgeLootConditionSemantics {
         return LootRuleJson.id(json.getAsJsonObject().get(TABLE_ID));
     }
 
-    private Resolved bindConfig(LootItemCondition condition, DynamicOps<JsonElement> ops, ResourceLocation id,
-                                JsonObject declaration, List<String> diagnostics) {
-        TableScope scope = TableScope.Unrestricted.INSTANCE;
-        try {
-            scope = declaredScope(condition, ops, declaration);
-            if (declaration.has("chance_from_codec")) throw new IllegalArgumentException("Use only one condition probability source");
-            var binding = configBinding(LootRuleJson.object(declaration.get(CONFIG_BINDING)));
-            var config = configValues.computeIfAbsent(binding, key -> Optional.ofNullable(resolveConfig(key)))
-                    .orElse(null);
-            if (config == null) {
-                diagnostics.add("Unresolved config_binding for " + id + ": " + binding.path());
-                return new Resolved(new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope,
-                        descriptions.describe(condition, ops), null, false), diagnostics,
-                        () -> state(binding), binding);
-            }
-            return new Resolved(new LootConditionSemanticResult(config.trigger(), scope,
-                    descriptions.describe(condition, ops), config.stateToken(), config.cacheable()),
-                    diagnostics, () -> state(binding), binding);
-        } catch (RuntimeException | LinkageError | AssertionError failure) {
-            diagnostics.add("Invalid config_binding for " + id + ": " + failure);
-            return new Resolved(new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope,
-                    descriptions.describe(condition, ops), null, false), diagnostics, null, null);
-        }
-    }
-
     private static @Nullable DynamicStateToken state(ConfigBinding binding) {
         var result = resolveConfig(binding);
         return result == null ? null : result.stateToken();
-    }
-
-    // 公共描述层的配置查找通过平台主入口。这里直接绑定配置，以便独立捕获同一声明的表约束。
-    private static TableScope declaredScope(LootItemCondition condition, DynamicOps<JsonElement> ops, JsonObject row) {
-        TableScope scope = TableScope.Unrestricted.INSTANCE;
-        if (!row.has("table_id_from_codec") && !row.has("table_prefix_from_codec")) return scope;
-        var encoded = LootItemCondition.DIRECT_CODEC.encodeStart(ops, condition).getOrThrow();
-        if (row.has("table_id_from_codec")) {
-            var path = declaredPath(row.get("table_id_from_codec"));
-            scope = new TableScope.ExactTables(Set.of(LootRuleJson.id(path.single(encoded))));
-        }
-        if (row.has("table_prefix_from_codec")) {
-            var path = declaredPath(row.get("table_prefix_from_codec"));
-            var prefix = TableScope.Prefix.parse(LootRuleJson.string(path.single(encoded)));
-            scope = scope.intersect(new TableScope.PrefixTables(Set.of(prefix)));
-        }
-        return scope;
-    }
-
-    private static CodecPath declaredPath(JsonElement value) {
-        return new CodecPath(LootRuleJson.string(value instanceof JsonObject row ? row.get("codec_path") : value));
-    }
-
-    private static ConfigBinding configBinding(JsonObject row) {
-        var path = LootRuleJson.required(row, "path");
-        var segments = path.isJsonArray() ? LootRuleJson.array(path).stream().map(LootRuleJson::string).toList()
-                : List.of(LootRuleJson.string(path).split("\\.", -1));
-        Double fallback = null;
-        if (row.has("default")) {
-            var value = row.get("default");
-            fallback = value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()
-                    ? (value.getAsBoolean() ? 1.0 : 0.0) : LootRuleJson.probability(value);
-        }
-        return new ConfigBinding(LootRuleJson.string(row, "mod_id"), LootRuleJson.string(row, "config_type"), segments,
-                LootRuleJson.flag(row, "invert", false), fallback);
     }
 
     record Resolved(@Nullable LootConditionSemanticResult result, List<String> diagnostics,

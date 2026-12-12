@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions.Declaration;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
@@ -26,7 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** 发布目录时记录不可变的结构位置。导出阶段不再访问原生条件。 */
-public record ConditionInventory(List<Entry> entries, boolean truncated) {
+public record ConditionInventory(List<Entry> entries, List<Declaration> declarations, boolean truncated) {
     private static final int MAX_ENTRIES = 100_000;
     private static final int MAX_NESTING = 48;
 
@@ -54,7 +55,7 @@ public record ConditionInventory(List<Entry> entries, boolean truncated) {
                 break;
             }
         }
-        return new ConditionInventory(List.copyOf(entries), truncated);
+        return new ConditionInventory(List.copyOf(entries), rules.declarations(), truncated);
     }
 
     private record Scan(LootTableSourceSnapshot sources, LootRuleSet rules, LootPredicateReferences predicates,

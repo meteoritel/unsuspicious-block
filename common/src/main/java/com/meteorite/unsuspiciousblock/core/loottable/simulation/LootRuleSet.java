@@ -264,9 +264,12 @@ public final class LootRuleSet {
             }
             var semantic = resolvedCondition(key);
             if (semantic != null) {
+                if (semantic.reason().startsWith("binding_failed:")) {
+                    return ConditionAdmission.Blocked.FAILED;
+                }
                 return switch (semantic.reason()) {
-                    case "spi_conflict" -> ConditionAdmission.Blocked.CONFLICT;
-                    case "spi_binding_failed", "binding_failed" -> ConditionAdmission.Blocked.FAILED;
+                    case "spi_conflict", "declaration_conflict" -> ConditionAdmission.Blocked.CONFLICT;
+                    case "spi_binding_failed", "codec_failed", "invalid_declaration", "unsupported_version" -> ConditionAdmission.Blocked.FAILED;
                     default -> ConditionAdmission.Blocked.STATIC;
                 };
             }
@@ -288,6 +291,11 @@ public final class LootRuleSet {
     public List<LootConditionInfo> analyzeConditions(List<LootItemCondition> conditions, String position) {
         return LootConditionHandlers.analyzeAll(conditions, ops, descriptions, position,
                 sources.predicateReferences(), this::resolvedCondition);
+    }
+
+    /** 已加载的声明来源与迁移所需的字段路径。 */
+    public List<LootConditionDescriptions.Declaration> declarations() {
+        return descriptions.declarations();
     }
 
     /** 按发布时的顺序读取已捕获规则，包含筛选后不可达的分支。 */

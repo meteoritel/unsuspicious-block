@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import net.minecraft.server.packs.resources.ResourceManager;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
@@ -160,6 +162,11 @@ public final class NeoForgeLootPipeline {
         @Override
         public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
             return conditions.resolveCondition(condition, ops);
+        }
+
+        @Override
+        public LootConditionDescriptions descriptions(ResourceManager manager) {
+            return conditions.descriptions();
         }
 
         @Override

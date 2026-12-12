@@ -1,5 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions.Declaration;
+import java.util.HashSet;
+import java.util.HashMap;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -45,17 +48,22 @@ public final class ConditionReport {
     public static LiteralArgumentBuilder<CommandSourceStack> commands() {
         return Commands.literal("conditions")
                 .requires(source -> source.withSource(source.getServer()) == source && source.getEntity() == null)
-                .then(Commands.literal("report")
-                        .executes(context -> export(context.getSource(), new Filter(null, null)))
-                        .then(Commands.literal("table").then(Commands.argument("id", ResourceLocationArgument.id())
-                                .executes(context -> export(context.getSource(),
-                                        new Filter(ResourceLocationArgument.getId(context, "id"), null)))))
-                        .then(Commands.literal("type").then(Commands.argument("id", ResourceLocationArgument.id())
-                                .executes(context -> export(context.getSource(),
-                                        new Filter(null, ResourceLocationArgument.getId(context, "id")))))));
+                .then(command("report"))
+                .then(command("preview"));
     }
 
-    private static int export(CommandSourceStack source, Filter filter) {
+    private static LiteralArgumentBuilder<CommandSourceStack> command(String mode) {
+        return Commands.literal(mode)
+                .executes(context -> export(context.getSource(), mode, new Filter(null, null)))
+                .then(Commands.literal("table").then(Commands.argument("id", ResourceLocationArgument.id())
+                        .executes(context -> export(context.getSource(), mode,
+                                new Filter(ResourceLocationArgument.getId(context, "id"), null)))))
+                .then(Commands.literal("type").then(Commands.argument("id", ResourceLocationArgument.id())
+                        .executes(context -> export(context.getSource(), mode,
+                                new Filter(null, ResourceLocationArgument.getId(context, "id"))))));
+    }
+
+    private static int export(CommandSourceStack source, String mode, Filter filter) {
         var server = source.getServer();
         var snapshot = ArchaeologyJournalServerCatalog.conditionSnapshot(server);
         if (snapshot == null) {
@@ -64,7 +72,7 @@ public final class ConditionReport {
         }
         var directory = Services.PLATFORM.getGameDir().resolve("config").resolve(Constants.MOD_ID).resolve("conditions");
         String loader = Services.PLATFORM.getPlatformName();
-        CompletableFuture.supplyAsync(() -> encode(snapshot, filter, loader))
+        CompletableFuture.supplyAsync(() -> encode(snapshot, filter, loader, mode))
                 .thenAccept(report -> stage(server, source, snapshot, directory, report))
                 .exceptionally(failure -> {
                     server.execute(() -> source.sendFailure(Component.literal("conditions: encoding_failed")));
@@ -73,10 +81,10 @@ public final class ConditionReport {
         return 1;
     }
 
-    private static JsonObject encode(Snapshot snapshot, Filter filter, String loader) {
+    private static JsonObject encode(Snapshot snapshot, Filter filter, String loader, String mode) {
         var report = new JsonObject();
         report.addProperty("report_version", 1);
-        report.addProperty("mode", "report");
+        report.addProperty("mode", mode);
         report.addProperty("loader", loader);
         report.addProperty("generation", snapshot.generation());
         report.addProperty("resource_digest", snapshot.resourceDigest());
@@ -88,9 +96,38 @@ public final class ConditionReport {
                 .sorted(Comparator.comparing(ConditionInventory.Entry::table)
                         .thenComparing(ConditionInventory.Entry::position)
                         .thenComparing(ConditionInventory.Entry::type)).toList();
+        var declarations = new JsonArray();
+        var visibleTypes = new HashSet<String>();
+        var selected = new HashMap<String, Declaration>();
+        for (var entry : sorted) {
+            visibleTypes.add(entry.type());
+        }
+        for (var declaration : snapshot.inventory().declarations()) {
+            if (filter.table() != null && !visibleTypes.contains(declaration.target())) {
+                continue;
+            }
+            if (filter.type() != null && !filter.type().toString().equals(declaration.target())) {
+                continue;
+            }
+            if (declaration.selected()) {
+                selected.put(declaration.target(), declaration);
+            }
+            var document = JSON.toJsonTree(declaration);
+            bytes += JSON.toJson(document).getBytes(StandardCharsets.UTF_8).length + 1;
+            if (bytes > MAX_BYTES) {
+                truncated = true;
+                break;
+            }
+            declarations.add(document);
+        }
+        report.add("declarations", declarations);
         for (var entry : sorted) {
             var row = JSON.toJsonTree(entry).getAsJsonObject();
             row.addProperty("evidence", "not_collected");
+            var declaration = selected.get(entry.type());
+            if (declaration != null && mode.equals("preview")) {
+                row.add("migration", migration(entry, declaration));
+            }
             bytes += JSON.toJson(row).getBytes(StandardCharsets.UTF_8).length + 1;
             if (bytes > MAX_BYTES) {
                 truncated = true;
@@ -105,6 +142,35 @@ public final class ConditionReport {
             report.addProperty("action", "narrow_filter");
         }
         return report;
+    }
+
+    private static JsonObject migration(ConditionInventory.Entry entry, Declaration declaration) {
+        var preview = new JsonObject();
+        String action;
+        if (!declaration.status().equals("selected") || entry.reason().startsWith("binding_failed")
+                || entry.reason().equals("codec_failed")) {
+            action = "repair_binding";
+        } else if (declaration.version() == 3) {
+            action = "keep_v3";
+        } else if (entry.reason().equals("config_binding") || entry.reason().equals("config_unresolved")) {
+            action = "keep_v2_config";
+        } else if (entry.reason().equals("legacy_scope_only")) {
+            action = "confirm_pure_scope_or_unknown";
+            preview.addProperty("inside", "true_to_unknown_unless_pure");
+            preview.addProperty("outside", "false");
+        } else if (entry.origin().equals("declaration:v2") && entry.residual().equals("CHANCE")) {
+            action = "confirm_independent_chance";
+            preview.addProperty("inside", "unchanged_if_independent");
+            preview.addProperty("outside", "unchanged");
+        } else if (declaration.paths().isEmpty()) {
+            action = "keep_description";
+        } else {
+            action = "review_stronger_model";
+        }
+        preview.addProperty("action", action);
+        preview.addProperty("loses_description_on_replacement", declaration.version() < 3);
+        preview.add("paths", JSON.toJsonTree(declaration.paths()));
+        return preview;
     }
 
     private static void stage(MinecraftServer server, CommandSourceStack source, Snapshot snapshot,
