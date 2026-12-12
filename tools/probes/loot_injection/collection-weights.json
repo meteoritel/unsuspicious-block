@@ -1,4 +1,5 @@
 {
+  "fixtureDatapackGlms": true,
   "tables": {
     "usb_loot_probe:archaeology/disabled": {
       "rules": [],
@@ -8,7 +9,8 @@
     "usb_loot_probe:archaeology/declaration_b": {
       "rules": [{"id": "usb_loot_probe:declaration_scope", "tier": "DATAPACK_INSTANCE", "operation": "OPAQUE_APPEND_ONLY"}],
       "itemIds": ["minecraft:apple", "minecraft:stone"],
-      "signatures": {"minecraft:apple": ["usb_sig|PLAIN|minecraft:apple|"]},
+      "signatures": {"minecraft:apple": ["usb_sig|SIMILAR_INJECTION|minecraft:apple|dXNiX2xvb3RfcHJvYmU"]},
+      "evidence": {"minecraft:apple": {"kind": "NeedsCondition"}},
       "completionItems": ["minecraft:stone"]
     },
     "usb_loot_probe:archaeology/declaration_c": {

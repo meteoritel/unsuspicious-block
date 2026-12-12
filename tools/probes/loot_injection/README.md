@@ -13,7 +13,7 @@ python tools/probes/run.py loot-injection --background --fixture `
   --expect tools/probes/loot_injection/joint-input.json
 ```
 
-条件兼容验收使用 `loot-injection --fixture --expect tools/probes/loot_injection/condition-compat.json`。运行器在同一个全新专服世界依次采集初始目录、导出报告与预览、加载覆盖包、撤销覆盖并核对独立确认批。`result.json` 按阶段保存动作、计数窗口、断言和报告路径。阶段清单管理数据包与重载，运行时省略 `--datapack` 和 `--rebuild-tables`。
+条件兼容验收使用 `loot-injection --fixture --expect tools/probes/loot_injection/condition-compat.json`。运行器在同一个全新专服世界依次采集初始目录、导出报告与预览、加载覆盖包、撤销覆盖并核对独立确认批。`result.json` 按阶段保存动作、计数窗口、断言和报告路径。阶段清单管理数据包与重载，运行时省略 `--datapack` 和 `--rebuild-tables`。 实机验收可附 `--compatibility-live-only`，保留原有真实初始目录、原生抽取、报告、覆盖和撤销断言；反射驱动的计数器组件诊断单列在 `excludedPhases`，不计入端到端覆盖。专服未连接真实玩家时，玩家场景发布标为未覆盖，不提交无法发布的 FakePlayer 请求；报告和重载仍按正式路径检查。
 
 默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物。会话输出遵循[运行目录与证据](../../../docs/guides/probes.md#运行目录与证据)。用多个 `--mod` 或 `--mods-dir` 装载附加模组。用 `--include-table` 将表加入隔离世界的目录。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
 
@@ -54,6 +54,8 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 | `item-identity.json` | `--datapack tools/probes/loot_injection/item-identity --include-table usb_loot_probe:archaeology/item_identity` | 两个独立的 50% 掉落池各产一种命名变体，目录只收录一个签名，概率为 75% |
 | `direct-items.json` | Nautec、GeckoLib、Curios、Flame Chase Artifacts、`--datapack tools/probes/loot_injection/independent-drops` | 二次条件判定、容器组件、同签名逐件抽签 |
 | `pack-check.json` | 同口径整包模组、配置和世界副本 | 队列收敛，以及远古城、冷水废墟和沙漠水井各自的规则与概率 |
+
+专项清单的 `fixtureDatapackGlms` 使用数据包自带的 GLM 清单，夹具 JAR 仍加载真实 Codec 和游戏资源，但不再同时启用共享 GLM；默认夹具的加载行为不变。对顺序敏感的专项可以声明 `loaderOrderedRules` 和 `loaderOrderedDraws`：只用 Loader 活跃顺序装配独立声明的精确预期，不重排实际掉落，也不放宽规则成员或掉落数量。
 
 断言 JSON 用 `tables` 声明待观察的表及预期字段。每个表会校验调用位点身份唯一且带有位置。规则断言读取 `RuleProvenance`、表域、分支效果与 `MODIFIER_FULL` 等调用方式。`orderedTables` 可按 Loader 活跃顺序选用事先编写的对照结果。`draws` 通过 loot API 按固定种子获取返回列表，`worldDraws` 经 mcfunction 执行服务端 `/loot` 并读取真实掉落实体。`configuration` 可替换隔离配置或更新夹具实例的集合，对照下一代次的规则、概率和缓存摘要。`client` 启用客户端观察。`search` 定位考古页并截图，`gridSources` 核对活动网格上以 0 为起点的实际格位，以及点击来源组能否进入成员页。
 

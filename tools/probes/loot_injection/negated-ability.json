@@ -1,4 +1,6 @@
 {
+  "fixtureDatapackGlms": true,
+  "loaderOrderedRules": true,
   "tables": {
     "usb_loot_probe:archaeology/ability_outer_only": {
       "status": "COMPLETE",
@@ -284,17 +286,18 @@
   },
   "draws": {
     "usb_loot_probe:archaeology/ability_outer_only": ["minecraft:stone:1", "minecraft:diamond:1"],
-    "usb_loot_probe:archaeology/ability_absent": [
-      "minecraft:stone:1",
-      "minecraft:diamond:1",
-      "minecraft:emerald:1",
-      "minecraft:lapis_lazuli:1",
-      "minecraft:redstone:1",
-      "minecraft:quartz:1",
-      "minecraft:amethyst_shard:1"
-    ],
+    "usb_loot_probe:archaeology/ability_absent": ["minecraft:stone:1"],
     "usb_loot_probe:archaeology/ability_control": ["minecraft:stone:1"],
     "usb_loot_probe:archaeology/ability_fresh": ["minecraft:stone:1", "minecraft:clay_ball:1"]
+  },
+  "loaderOrderedDraws": {
+    "usb_loot_probe:archaeology/ability_absent": {
+      "usb_loot_probe:ability_outer": ["minecraft:diamond:1"],
+      "usb_loot_probe:ability_rewards": [
+        "minecraft:emerald:1", "minecraft:lapis_lazuli:1", "minecraft:redstone:1", "minecraft:quartz:1"
+      ],
+      "usb_loot_probe:ability_scope": ["minecraft:amethyst_shard:1"]
+    }
   },
   "drawSamples": {
     "usb_loot_probe:archaeology/ability_shears": {

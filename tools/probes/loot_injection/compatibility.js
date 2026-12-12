@@ -13,6 +13,27 @@ Probe.compatibilityStale = function (table, generation) {
     return String(this.lootCatalogBridge().staleRequest(lootProbePlayer(), this.id(table), generation));
 };
 
+function compatibilityOnlinePlayer() {
+    return Probe.server().getPlayerList().getPlayerByName('UsbProbe');
+}
+
+Probe.compatibilityHasOnlinePlayer = function () {
+    return compatibilityOnlinePlayer() !== null;
+};
+
+Probe.compatibilityOnlineScenario = function (table, luck, request) {
+    var player = compatibilityOnlinePlayer();
+    if (player === null) return null;
+    var bridge = this.lootCatalogBridge(), id = this.id(table);
+    if (request) {
+        this.lootInjectionUnlock([table], player, true);
+        // @java static LootCatalogProbe#requestLuck(ServerPlayer,ResourceLocation,float) -> String
+        return String(bridge.requestLuck(player, id, luck));
+    }
+    // @java static LootCatalogProbe#inspectLuck(ServerPlayer,ResourceLocation,float) -> String
+    return JSON.parse(String(bridge.inspectLuck(player, id, luck)));
+};
+
 Probe.compatibilityState = function (tables) {
     var ids = new (Probe.type('java.util.ArrayList'))();
     tables.forEach(function (table) { ids.add(Probe.id(table)); });
