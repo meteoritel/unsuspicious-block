@@ -1,0 +1,172 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [{"type": "minecraft:item", "name": "minecraft:amethyst_shard"}],
+      "conditions": [{"condition": "usb_loot_probe:compat_config", "mode": "probe-secret-sentinel", "table": "usb_loot_probe:archaeology/compat_model", "chance": 0.25}]
+    },
+    {
+      "rolls": 1,
+      "entries": [{"type": "minecraft:item", "name": "minecraft:paper"}],
+      "conditions": [{"condition": "usb_loot_probe:compat_unknown", "mode": "probe-secret-sentinel", "table": "usb_loot_probe:archaeology/compat_model"}]
+    },
+    {
+      "rolls": 1,
+      "entries": [{"type": "minecraft:item", "name": "minecraft:book"}],
+      "conditions": [{"condition": "minecraft:inverted", "term": {"condition": "usb_loot_probe:compat_unknown", "mode": "probe-secret-sentinel", "table": "usb_loot_probe:archaeology/compat_model"}}]
+    },
+    {
+      "rolls": 1,
+      "entries": [{"type": "minecraft:loot_table", "value": {"pools": [
+        {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:feather"}]},
+        {"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:bone"}]}
+      ]}}],
+      "conditions": [{"condition": "usb_loot_probe:compat_chance", "mode": "probe-secret-sentinel", "table": "usb_loot_probe:archaeology/compat_model", "chance": 0.25}]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:emerald"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_chance",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model",
+          "chance": 0.25
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:diamond"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_scope",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:lapis_lazuli",
+          "conditions": [
+            {
+              "condition": "usb_loot_probe:compat_chance",
+              "mode": "probe-secret-sentinel",
+              "table": "usb_loot_probe:archaeology/compat_model",
+              "chance": 0.25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:iron_ingot",
+          "functions": [
+            {
+              "function": "minecraft:set_count",
+              "count": 2,
+              "conditions": [
+                {
+                  "condition": "usb_loot_probe:compat_chance",
+                  "mode": "probe-secret-sentinel",
+                  "table": "usb_loot_probe:archaeology/compat_model",
+                  "chance": 0.25
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:copper_ingot"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_chance",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model",
+          "chance": 1
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:coal"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_chance",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model",
+          "chance": 0
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:gold_ingot"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:inverted",
+          "term": {
+            "condition": "usb_loot_probe:compat_unknown",
+            "mode": "probe-secret-sentinel",
+            "table": "usb_loot_probe:archaeology/compat_foreign"
+          }
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:apple"
+        }
+      ]
+    }
+  ]
+}

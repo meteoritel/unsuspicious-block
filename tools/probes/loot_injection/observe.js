@@ -43,7 +43,7 @@ Probe.lootInjectionChestSeeds = function (tableId, seeds) {
     return lootBestChestSeeds(tableId, this.player(), [0.5, 100.5, 1.5], seeds, true);
 };
 
-Probe.lootInjectionUnlock = function (tableIds, player) {
+Probe.lootInjectionUnlock = function (tableIds, player, deferWarm) {
     if (player === undefined) player = lootProbePlayer();
     var catalog = Probe.lootCatalogBridge();
     var level = Probe.server().overworld();
@@ -68,7 +68,7 @@ Probe.lootInjectionUnlock = function (tableIds, player) {
         if (catalog.unlocked(player, id)) tables.add(id);
     });
     // @java static LootCatalogProbe#registerPrewarm(ServerPlayer,List) -> void
-    catalog.registerPrewarm(player, tables);
+    if (!deferWarm) catalog.registerPrewarm(player, tables);
 };
 
 Probe.lootInjectionScenario = function (tableId, luck, request) {

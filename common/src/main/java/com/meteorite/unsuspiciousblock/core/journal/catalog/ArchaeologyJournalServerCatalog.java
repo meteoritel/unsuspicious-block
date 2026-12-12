@@ -1388,7 +1388,8 @@ public final class ArchaeologyJournalServerCatalog {
         }
         var identity = current.readSnapshot().identity();
         return new ConditionReport.Snapshot(current.generation(), String.valueOf(identity.hash()),
-                current.conditionInventory, current.conditionMeasurements(), current.conditionConfirmations());
+                current.conditionInventory, current.boundAddresses(), current.trialOutcomes(),
+                current.conditionMeasurements(), current.conditionConfirmations());
     }
 
     /**

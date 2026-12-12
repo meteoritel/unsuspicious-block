@@ -129,6 +129,8 @@ public final class LootConditionHandlers {
 
     private static final Map<ResourceLocation, ConditionTypeDescriptor> REGISTRY = new LinkedHashMap<>();
 
+    private static final Set<ResourceLocation> NATIVE_TYPES;
+
     static {
         // 类别 A：概率型条件
         register("random_chance", descriptor(new RandomChanceHandler(), RANDOM, SECONDARY));
@@ -159,6 +161,13 @@ public final class LootConditionHandlers {
 
         // 类别 E：引用
         register("reference", new ReferenceHandler());
+        NATIVE_TYPES = Set.copyOf(REGISTRY.keySet());
+    }
+
+    /** 原版专用模型与逻辑节点沿用各自的上下文判定，扩展注册仍可独立覆盖说明。 */
+    public static boolean nativeModel(LootItemCondition condition) {
+        var type = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
+        return type != null && NATIVE_TYPES.contains(type);
     }
 
     private LootConditionHandlers() {
@@ -336,6 +345,7 @@ public final class LootConditionHandlers {
      */
     public static @Nullable LootConditionSemanticResult resolveSemantic(LootItemCondition condition,
             DynamicOps<JsonElement> ops, LootConditionDescriptions descriptions) {
+        if (nativeModel(condition)) return null;
         var platform = Services.PLATFORM.resolveLootCondition(condition, ops);
         if (platform != null) return platform;
         return descriptions.resolve(condition, ops);

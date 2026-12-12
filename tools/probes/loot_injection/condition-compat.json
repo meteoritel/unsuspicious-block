@@ -1,0 +1,51 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/compat_model": {
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/compat_invalid": {
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/compat_trial": {
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/compat_brush": {
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/compat_fishing": {
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/compat_references": {
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/compat_glm": {
+      "status": "COMPLETE"
+    }
+  },
+  "phases": [
+    "initial",
+    "reports",
+    "overlay",
+    "restore",
+    "confirmation"
+  ],
+  "include": [
+    "negated-ability",
+    "scoped-unknown"
+  ],
+  "overlay": "condition-overlay",
+  "estimatedTrial": {
+    "table": "usb_loot_probe:archaeology/compat_trial",
+    "positionSuffix": "/pools/1/conditions/0"
+  },
+  "trust": {
+    "schema_version": 1,
+    "allow": [
+      {
+        "condition_type": "usb_loot_probe:compat_trial",
+        "source_id": "probe",
+        "semantic_version": "1"
+      }
+    ]
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:diamond"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "permit",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:emerald"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "deny",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:coal"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "none",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:gold_ingot"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "broken",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:quartz"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "undeclared",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:iron_ingot"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "exception",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:copper_ingot"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "missing",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:flint"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_conflict",
+          "mode": "conflict",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stick"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:inverted",
+          "term": {
+            "condition": "usb_loot_probe:compat_trial",
+            "mode": "deny",
+            "table": "usb_loot_probe:archaeology/compat_trial"
+          }
+        }
+      ]
+    }
+  ]
+}

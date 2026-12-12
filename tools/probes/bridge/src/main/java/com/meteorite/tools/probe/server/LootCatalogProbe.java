@@ -18,6 +18,9 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool.Builder;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootObservationSamples;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ContextRequirement;
@@ -54,6 +57,53 @@ public final class LootCatalogProbe {
     private static final Gson JSON = new GsonBuilder().serializeNulls().create();
 
     private LootCatalogProbe() {}
+
+    /** 以玩家身份解析控制台专用命令，检查权限门槛，不发起导出。 */
+    public static boolean canExport(ServerPlayer player) {
+        var dispatcher = player.serverLevel().getServer().getCommands().getDispatcher();
+        var parse = dispatcher.parse("usb journal catalog conditions report", player.createCommandSourceStack().withPermission(4));
+        return !parse.getReader().canRead() && parse.getContext().getCommand() != null;
+    }
+
+    /** 专服主线程只读遍历已载入的真实观测桶，不触发存储的按键读取、淘汰或失效。 */
+    public static String observationDraws(MinecraftServer server, ResourceLocation table) throws ReflectiveOperationException {
+        var field = LootRuntimeObservationStore.class.getDeclaredField("entries");
+        field.setAccessible(true);
+        var buckets = (Map<?, ?>) field.get(LootRuntimeObservationStore.get(server));
+        var draws = LootObservationSamples.class.getDeclaredField("draws");
+        draws.setAccessible(true);
+        var result = new LinkedHashMap<String, Integer>();
+        for (var entry : buckets.entrySet()) {
+            if (entry.getKey() instanceof LootRuntimeObservationStore.Key(var id, var bucket) && id.equals(table)) {
+                var samples = entry.getValue().getClass().getDeclaredMethod("samples");
+                samples.setAccessible(true);
+                result.put(bucket, draws.getInt(samples.invoke(entry.getValue())));
+            }
+        }
+        return JSON.toJson(result);
+    }
+
+    /** 恢复代用相同地址及覆盖代票据提交场景，返回正式入口的受理决定。 */
+    public static String staleRequest(ServerPlayer player, ResourceLocation id, String generation) {
+        var context = requireInvocation(player, id);
+        var old = LootInvocationRef.forGeneration(Long.parseLong(generation), context.ref().address());
+        var input = context.constraints().baselineInput();
+        return ArchaeologyJournalServerCatalog.requestSimulation(player, old, input.enabledConditions(),
+                input.disabledMods(), input.params(), input.environment(), new SimulationTicket(2, old)).outcome().name();
+    }
+
+    /** 专服主线程只读检查发布版本、包序与夹具玩家状态。未解锁的表保留 false。 */
+    public static String compatibilityState(ServerPlayer player, List<ResourceLocation> ids) {
+        var identity = ArchaeologyJournalServerCatalog.readSnapshot().identity();
+        var unlocked = new LinkedHashMap<String, Boolean>();
+        for (var id : ids) unlocked.put(id.toString(), unlocked(player, id));
+        var server = player.serverLevel().getServer();
+        return JSON.toJson(Map.of("generation", Long.toString(identity.generation()),
+                "revision", Long.toString(identity.revision()), "hash", String.valueOf(identity.hash()),
+                "packs", server.getPackRepository().getSelectedIds(), "unlocked", unlocked,
+                "busy", simulationBusy(), "ready", ArchaeologyJournalServerCatalog.canExecute(server),
+                "health", player.getHealth(), "hand", player.getMainHandItem().toString()));
+    }
 
     /** 读取当前冻结索引的身份及同代目录成员，详情摘要由客户端提交的索引提供。 */
     public static String catalogIndexSummary() {
@@ -283,11 +333,15 @@ public final class LootCatalogProbe {
         var context = requireInvocation(player, id);
         var input = context.constraints().baselineInput();
         var params = new ScenarioParams(luck, input.params().toolId(), input.params().toolEnchantments());
-        var cached = ArchaeologyJournalServerCatalog.cachedStatus(player, context.ref(), input.enabledConditions(),
-                input.disabledMods(), params, input.environment(), true).selected();
+        var status = ArchaeologyJournalServerCatalog.cachedStatus(player, context.ref(), input.enabledConditions(),
+                input.disabledMods(), params, input.environment(), true);
+        var cached = status.selected();
         if (cached == null) return "null";
         var apple = ResourceLocation.withDefaultNamespace("apple");
-        return JSON.toJson(Map.of("luck", luck, "apple", cached.delta().identities().get(apple).lowerBound()));
+        var probability = cached.delta().identities().get(apple);
+        return JSON.toJson(Map.of("luck", luck, "apple", probability.lowerBound(),
+                "generation", Long.toString(context.ref().generation()), "table", id.toString(),
+                "inputKey", String.valueOf(status.inputKey())));
     }
 
     /** 读取玩家实际场景的测量，或按夹具要求在缓存缺失时发起计算。 */

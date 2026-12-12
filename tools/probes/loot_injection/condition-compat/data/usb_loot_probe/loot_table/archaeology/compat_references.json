@@ -1,0 +1,74 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [{"type": "minecraft:item", "name": "minecraft:paper"}],
+      "conditions": [
+        {"condition": "minecraft:random_chance", "chance": 0},
+        {"condition": "minecraft:reference", "name": "usb_loot_probe:compat_missing"},
+        {"condition": "minecraft:reference", "name": "usb_loot_probe:compat_depth_a"},
+        {"condition": "minecraft:reference", "name": "usb_loot_probe:compat_denied"},
+        {"condition": "usb_loot_probe:compat_trial", "mode": "short", "table": "usb_loot_probe:archaeology/compat_references"}
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:diamond"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:reference",
+          "name": "usb_loot_probe:compat_left"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:emerald"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:reference",
+          "name": "usb_loot_probe:compat_right"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:coal"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:random_chance",
+          "chance": 0
+        },
+        {
+          "condition": "minecraft:reference",
+          "name": "usb_loot_probe:compat_cycle"
+        }
+      ]
+    }
+  ]
+}

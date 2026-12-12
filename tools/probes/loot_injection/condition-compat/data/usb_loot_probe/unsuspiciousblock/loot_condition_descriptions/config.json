@@ -1,0 +1,7 @@
+{
+  "schema_version": 2,
+  "condition_type": "usb_loot_probe:compat_config",
+  "category": "custom",
+  "label_key": "probe.config",
+  "config_binding": {"mod_id": "usb_loot_probe", "config_type": "common", "path": "compatChance"}
+}

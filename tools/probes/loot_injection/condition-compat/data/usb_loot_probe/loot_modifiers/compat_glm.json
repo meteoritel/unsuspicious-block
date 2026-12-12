@@ -1,0 +1,15 @@
+{
+  "type": "usb_loot_probe:unknown_append",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/compat_glm"
+    },
+    {
+      "condition": "usb_loot_probe:compat_scope",
+      "mode": "probe-secret-sentinel",
+      "table": "usb_loot_probe:archaeology/compat_glm"
+    }
+  ],
+  "item": "minecraft:amethyst_shard"
+}

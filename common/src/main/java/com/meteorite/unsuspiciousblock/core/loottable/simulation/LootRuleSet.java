@@ -262,6 +262,7 @@ public final class LootRuleSet {
                     || key instanceof ConditionReference) {
                 return ConditionAdmission.Blocked.COMPOSITE;
             }
+            if (LootConditionHandlers.nativeModel(key)) return ConditionAdmission.Blocked.STATIC;
             var semantic = resolvedCondition(key);
             if (semantic != null) {
                 if (semantic.reason().startsWith("binding_failed:")) {
@@ -363,6 +364,7 @@ public final class LootRuleSet {
      */
     public @Nullable LootConditionSemanticResult resolvedCondition(LootItemCondition condition) {
         return resolvedConditions.computeIfAbsent(condition, key -> {
+            if (LootConditionHandlers.nativeModel(key)) return Optional.empty();
             var platform = capture.resolveCondition(key, ops);
             return Optional.ofNullable(platform == null ? descriptions.resolve(key, ops) : platform);
         }).orElse(null);

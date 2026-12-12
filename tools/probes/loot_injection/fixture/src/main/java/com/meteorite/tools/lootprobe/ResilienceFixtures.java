@@ -34,6 +34,9 @@ final class ResilienceFixtures {
 
         @Override
         protected ObjectArrayList<ItemStack> doApply(ObjectArrayList<ItemStack> drops, LootContext context) {
+            if (CompatibilityCondition.TABLE.equals(context.getQueriedLootTableId())) {
+                CompatibilityCondition.count("apply");
+            }
             ObjectArrayList<ItemStack> alias = drops;
             if (context.getLevel().getGameTime() >= 0) append(alias);
             return drops;

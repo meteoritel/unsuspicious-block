@@ -14,6 +14,9 @@ import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import net.neoforged.neoforge.event.LootTableLoadEvent;
@@ -27,7 +30,10 @@ import java.util.List;
 public final class LootProbe {
     static final String ID = "usb_loot_probe";
 
-    public LootProbe(IEventBus bus) {
+    public LootProbe(IEventBus bus, ModContainer container) {
+        var config = new ModConfigSpec.Builder();
+        config.defineInRange("compatChance", 0.25, 0.0, 1.0);
+        container.registerConfig(ModConfig.Type.COMMON, config.build());
         var components = DeferredRegister.create(Registries.DATA_COMPONENT_TYPE, ID);
         components.register("field_mark", () -> DataComponentType.<String>builder()
                 .persistent(Codec.STRING)
@@ -61,6 +67,7 @@ public final class LootProbe {
         modifiers.register(bus);
         var conditions = DeferredRegister.create(Registries.LOOT_CONDITION_TYPE, ID);
         conditions.register("guarded_trial", () -> GuardedTrialCondition.TYPE);
+        CompatibilityCondition.register(conditions);
         conditions.register(bus);
         var opaque = DeferredRegister.<MapCodec<? extends IGlobalLootModifier>>create(
                 NeoForgeRegistries.Keys.GLOBAL_LOOT_MODIFIER_SERIALIZERS, OpaqueDraw.ID);

@@ -4,6 +4,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddres
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootConditionTrials;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import java.util.List;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions.Declaration;
@@ -42,6 +44,7 @@ public final class ConditionReport {
 
     /** 已脱离游戏对象的目录代次。 */
     public record Snapshot(long generation, String resourceDigest, ConditionInventory inventory,
+                           List<LootInvocationAddress> boundAddresses, List<LootConditionTrials.Outcome> trials,
                            List<Measurement> measurements, List<Confirmation> confirmations) {}
 
     /** 已完成的场景测量，导出时只取宿主事实和证据类别。 */
@@ -136,6 +139,22 @@ public final class ConditionReport {
             declarations.add(document);
         }
         report.add("declarations", declarations);
+        var bound = new HashSet<String>();
+        for (var address : snapshot.boundAddresses()) bound.add(address.tableId().toString());
+        var digests = new HashSet<String>();
+        for (var entry : sorted) if (entry.stable()) digests.add(entry.digest());
+        var trials = new JsonArray();
+        for (var trial : snapshot.trials()) {
+            if (!digests.contains(trial.digest()) || !trial.query().isEmpty() && !tables.contains(trial.query())) continue;
+            var row = JSON.toJsonTree(trial);
+            bytes += JSON.toJson(row).getBytes(StandardCharsets.UTF_8).length + 1;
+            if (bytes > MAX_BYTES) {
+                truncated = true;
+                break;
+            }
+            trials.add(row);
+        }
+        report.add("trials", trials);
         var measured = new HashSet<String>();
         var readings = new JsonArray();
         for (var measurement : snapshot.measurements()) {
@@ -148,6 +167,8 @@ public final class ConditionReport {
             reading.addProperty("table", table);
             reading.addProperty("address", address.toString());
             reading.addProperty("actor", measurement.host().actor().name());
+            reading.addProperty("this_entity", measurement.host().fact(LootContextParams.THIS_ENTITY).name());
+            reading.addProperty("attacking_entity", measurement.host().fact(LootContextParams.ATTACKING_ENTITY).name());
             reading.addProperty("tool", measurement.host().toolFact().name());
             reading.addProperty("origin", measurement.host().originFact().name());
             var kinds = measurement.reading().identityProbabilities().values().stream()
@@ -178,7 +199,8 @@ public final class ConditionReport {
         report.add("confirmations", confirmations);
         for (var entry : sorted) {
             var row = JSON.toJsonTree(entry).getAsJsonObject();
-            row.addProperty("evidence", measured.contains(entry.table()) ? "table_measured" : "not_collected");
+            row.addProperty("evidence", measured.contains(entry.table()) ? "table_measured"
+                    : bound.contains(entry.table()) ? "not_measured" : "not_collected");
             var declaration = selected.get(entry.type());
             if (declaration != null && mode.equals("preview")) {
                 row.add("migration", migration(entry, declaration));

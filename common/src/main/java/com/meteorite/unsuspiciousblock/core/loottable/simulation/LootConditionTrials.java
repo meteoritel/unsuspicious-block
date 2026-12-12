@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
@@ -56,6 +57,25 @@ public final class LootConditionTrials {
         this.level = level;
     }
 
+    /** 按已有的语义摘要与查询表关联完成结果，省略未稳定编码的实例和进行中的试探。 */
+    public List<Outcome> outcomes(LootTableSourceSnapshot sources) {
+        var outcomes = new ArrayList<Outcome>();
+        readings.forEach((condition, values) -> {
+            var identity = sources.cachedConditionIdentity(condition);
+            if (identity == null || !identity.semantic()) return;
+            values.forEach((input, trial) -> {
+                if (trial instanceof Resolved resolved) {
+                    String query = input.query() == null ? "" : input.query().toString();
+                    outcomes.add(new Outcome(identity.key(), query, resolved.status(), resolved.draws()));
+                }
+            });
+        });
+        return List.copyOf(outcomes);
+    }
+
+    /** 有效样本只统计形成估计的抽取，失败的中间读数不参与分母。 */
+    public record Outcome(String digest, String query, String status, int draws) {}
+
     private record Request(LootItemCondition condition, ConditionSampling contract,
                            Inputs inputs) {}
 
@@ -102,9 +122,9 @@ public final class LootConditionTrials {
             ItemStack tool = provided.contains(LootContextParams.TOOL) ? stack : null;
             var inputs = new Inputs(host, Set.copyOf(provided), tool, query, unboundQuery, luck, unboundLuck);
             var candidates = readings.get(condition);
-            if (candidates != null && candidates.get(inputs) instanceof Resolved(var gate, var stable)) {
-                reproducible &= stable;
-                return gate == null ? unresolved : gate;
+            if (candidates != null && candidates.get(inputs) instanceof Resolved resolved) {
+                reproducible &= resolved.reproducible();
+                return resolved.gate() == null ? unresolved : resolved.gate();
             }
             requests.add(new Request(condition, contract, inputs.freezeTool()));
             return unresolved;
@@ -185,9 +205,9 @@ public final class LootConditionTrials {
         }
         if (!reading.deterministic && reading.draws < MIN_DRAWS) {
             unavailable(condition, query, "insufficient_samples:" + reading.draws);
-            return Resolved.UNREPRODUCIBLE;
+            return Resolved.INSUFFICIENT;
         }
-        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, false), true);
+        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, false), true, "estimated", reading.draws);
     }
 
     private void unavailable(LootItemCondition condition, @Nullable ResourceLocation query, String reason) {
@@ -294,9 +314,10 @@ public final class LootConditionTrials {
 
     private sealed interface Trial permits Reading, Resolved {}
 
-    private record Resolved(@Nullable Gate gate, boolean reproducible) implements Trial {
-        private static final Resolved MISSING_INPUT = new Resolved(new Gate(1, UnknownReason.MISSING_INPUT), false);
-        private static final Resolved UNREPRODUCIBLE = new Resolved(null, false);
+    private record Resolved(@Nullable Gate gate, boolean reproducible, String status, int draws) implements Trial {
+        private static final Resolved MISSING_INPUT = new Resolved(new Gate(1, UnknownReason.MISSING_INPUT), false, "missing_input", 0);
+        private static final Resolved UNREPRODUCIBLE = new Resolved(null, false, "execution_failed", 0);
+        private static final Resolved INSUFFICIENT = new Resolved(null, false, "insufficient_samples", 0);
     }
 
     private static final class Reading implements Trial {

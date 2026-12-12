@@ -509,6 +509,9 @@ def main(argv):
         return hosts.main(argv[1:])
     args = parse(argv)
     expected = json.loads(args.expect.read_text(encoding='utf-8'))
+    if 'phases' in expected:
+        from loot_injection.compatibility import prepare_compatibility
+        prepare_compatibility(args, expected)
     blackbox_fixture = expected.get('blackboxFixture', False)
     linked_ui = 'linkedModUi' in expected
     if blackbox_fixture and (not args.fixture or args.world or args.native_map or args.structure_facts):
@@ -522,6 +525,8 @@ def main(argv):
         'client' in expected or blackbox_fixture or linked_ui) else LaunchNeeds(loot_fixture=bool(args.fixture))
     read_artifact(args.artifact)
     runtime = session(args, needs, 'loot-injection', loot_profile='true')
+    if 'phases' in expected:
+        runtime.config = {**runtime.config, 'sparkJar': None}
     result = dict(expected=expected)
     try:
         mods = [*args.mod]
@@ -560,7 +565,10 @@ def main(argv):
         for change in expected.get('configuration', []):
             declared.update(change['expect']['tables'])
         declare_fixture_invocations(server, sorted(declared))
-        if blackbox_fixture or linked_ui:
+        if 'phases' in expected:
+            from loot_injection.compatibility import verify_compatibility
+            verify_compatibility(runtime, server, expected, result)
+        elif blackbox_fixture or linked_ui:
             result['clientCase'] = verify_blackbox_client(runtime, server, expected, fixture=blackbox_fixture)
             if result['clientCase']['cleanupErrors']:
                 raise ProbeError('黑箱掉落场景清理失败，见 client-assertions.json')

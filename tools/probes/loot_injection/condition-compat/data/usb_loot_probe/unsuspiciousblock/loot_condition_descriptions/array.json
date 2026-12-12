@@ -1,0 +1,8 @@
+{
+  "schema_version": 3,
+  "condition_type": "usb_loot_probe:compat_array",
+  "residual": {
+    "kind": "independent_chance",
+    "chance_from_codec": "$.values[]"
+  }
+}

@@ -11,7 +11,7 @@ public interface LootConditionSemanticsProvider {
     /** 返回匹配的 LootItemConditionType 注册 ID 及提供方版本信息。 */
     LootSemanticsRegistry.Target target();
 
-    /** 公开能力不足时返回原因，条件管线随后尝试 Schema v2 声明。 */
+    /** 公开能力不足时返回原因，条件管线随后尝试 静态语义声明。 */
     @SuppressWarnings("unused") // 由需要核对公开能力的提供方消费。
     default @Nullable String unsupportedReason(LootItemCondition condition, LootSemanticsRegistry.AnalysisContext context) {
         return null;

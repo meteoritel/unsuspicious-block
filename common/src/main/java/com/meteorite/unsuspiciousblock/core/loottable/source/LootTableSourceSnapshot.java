@@ -301,6 +301,11 @@ public final class LootTableSourceSnapshot {
         return shapes.computeIfAbsent(tableId, id -> shape(id, table(id), "", 0));
     }
 
+    /** 导出只读证据时只接受已经捕获的身份，不触发额外编码。 */
+    public @Nullable ConditionIdentity cachedConditionIdentity(LootItemCondition condition) {
+        return conditionIdentities.get(condition);
+    }
+
     /** 缓存同代次条件对象的语义身份，避免多区域编译重复执行 Codec 编码与摘要计算。 */
     public ConditionIdentity conditionIdentity(LootItemCondition condition) {
         synchronized (this.conditionIdentities) {

@@ -1,0 +1,1 @@
+{"condition": "usb_loot_probe:compat_trial", "mode": "deny", "table": "usb_loot_probe:archaeology/compat_references"}

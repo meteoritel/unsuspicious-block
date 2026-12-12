@@ -221,6 +221,7 @@ def bridge_gradle_args(
 def fixture_gradle_args(
     fixture_dir: Path,
     neoforge_version: str,
+    host_jar: Path,
     build_dir: Path,
     *,
     offline: bool = False,
@@ -228,6 +229,7 @@ def fixture_gradle_args(
     """构建战利品注入夹具工程的 Gradle 参数。"""
     args = [
         '-p', str(fixture_dir),
+        f'-Pprobe_host_jar={host_jar}',
         f'-Pprobe_neoforge_version={neoforge_version}',
         f'-Pprobe_build_dir={build_dir}',
         'jar',

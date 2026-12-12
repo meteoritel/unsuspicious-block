@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "table": "usb_loot_probe:archaeology/compat_model",
+  "host": "minecraft:chest"
+}

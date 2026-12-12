@@ -115,6 +115,9 @@ public final class NeoForgeLootConditionSemantics {
         try {
             ModVersionRange.require(id.getNamespace(), target.modVersionRange(), null);
             var analysis = new AnalysisContext(context.server(), ops);
+            if (entry.provider().unsupportedReason(condition, analysis) != null) {
+                return ConditionAdmission.Blocked.UNDECLARED;
+            }
             if (entry.provider().deniesSampling(condition, analysis)) {
                 return ConditionAdmission.Blocked.DENIED;
             }

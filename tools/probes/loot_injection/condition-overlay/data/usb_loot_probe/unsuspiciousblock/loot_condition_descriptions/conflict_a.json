@@ -1,0 +1,7 @@
+{
+  "schema_version": 3,
+  "condition_type": "usb_loot_probe:compat_invalid",
+  "residual": {
+    "kind": "unknown"
+  }
+}

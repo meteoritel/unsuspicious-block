@@ -586,6 +586,15 @@ public final class CatalogGeneration {
     record CachedMeasurement(SimulationMeasurement reading, @Nullable MeasurementFingerprint fingerprint,
                              LootHost host) {}
 
+    List<LootConditionTrials.Outcome> trialOutcomes() {
+        return invocationResources == null ? List.of()
+                : conditionTrials().outcomes(invocationResources.analysis().sources());
+    }
+
+    List<LootInvocationAddress> boundAddresses() {
+        return List.copyOf(invocationBindings.keySet());
+    }
+
     List<ConditionReport.Measurement> conditionMeasurements() {
         var captured = new ArrayList<ConditionReport.Measurement>();
         measurements.forEach((address, byInput) -> byInput.forEach((key, cached) ->

@@ -1,0 +1,132 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:flint"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_chance",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_invalid"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:quartz"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_chance",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_invalid",
+          "chance": -0.1
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stick"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_chance",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_invalid",
+          "chance": 1.2
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:sand"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_array",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model",
+          "values": [
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:gravel"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_invalid",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:clay_ball"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_version",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:brick"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_legacy",
+          "mode": "probe-secret-sentinel",
+          "table": "usb_loot_probe:archaeology/compat_model"
+        }
+      ]
+    }
+  ]
+}

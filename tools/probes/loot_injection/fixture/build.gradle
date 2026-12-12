@@ -9,3 +9,6 @@ layout.buildDirectory.set(layout.dir(buildDirectory).orElse(layout.projectDirect
 repositories { mavenCentral() }
 java.toolchain.languageVersion = JavaLanguageVersion.of(host.java_version as int)
 neoForge { version = probeNeoForge.get() }
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+dependencies { compileOnly files(providers.gradleProperty('probe_host_jar').map { file(it) }) }

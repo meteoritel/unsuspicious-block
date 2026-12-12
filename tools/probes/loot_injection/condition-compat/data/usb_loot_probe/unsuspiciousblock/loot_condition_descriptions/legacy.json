@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "condition_type": "usb_loot_probe:compat_legacy",
+  "category": "custom",
+  "label_key": "probe.compat"
+}

@@ -127,7 +127,7 @@ Probe.graphProjection = function(path) {
     var Map = this.type('java.util.Map');
     var Set = this.type('java.util.Set');
     var id = this.id(path);
-    var snapshot = Snapshot.capture(server.getResourceManager(), server.reloadableRegistries());
+    var snapshot = Snapshot.capture(server);
     var injections = List.of();
     var descriptions = Descriptions.load(server.getResourceManager());
     // @java static LootTableReferenceGraph#build(LootTableSourceSnapshot,List) -> LootTableReferenceGraph
@@ -150,9 +150,9 @@ Probe.graphProjection = function(path) {
     var Budget = this.type('com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionBudget');
     return function() {
         // @java static LootCatalogProbe#projectionRules() -> Builder
-        // @java new LootTableProjector(LootTableSourceSnapshot,Map,Set,Map,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootConditionDescriptions,NormalizedRulePool.Builder)
+        // @java new LootTableProjector(LootTableSourceSnapshot,Map,Set,Map,CatalogTopology,HolderLookup.Provider,LootFunctionPreviewContext,LootSignaturePolicy,LootRuleSet,NormalizedRulePool.Builder)
         var projector = new Projector(snapshot, compiled, cycles, Map.of(), topology, registries, null,
-            exclusions.EMPTY, descriptions, bridge.projectionRules());
+            exclusions.EMPTY, rules, bridge.projectionRules());
         // @java method LootTableProjector#project(ResourceLocation,ProjectionBudget.Table) -> StaticTableProjection
         return projector.project(id, new Budget(Budget.DEFAULT).startTable());
     };

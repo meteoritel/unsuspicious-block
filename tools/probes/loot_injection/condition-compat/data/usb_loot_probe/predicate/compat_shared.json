@@ -1,0 +1,6 @@
+{
+  "condition": "usb_loot_probe:compat_chance",
+  "mode": "probe-secret-sentinel",
+  "table": "usb_loot_probe:archaeology/compat_references",
+  "chance": 0.25
+}

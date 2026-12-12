@@ -185,7 +185,7 @@ class Runtime:
         if self.needs.loot_fixture:
             fixture_dir = self.root / 'tools/probes/loot_injection/fixture'
             fixture_build = self.directory / 'fixture'
-            build = fixture_gradle_args(fixture_dir, launch_version, fixture_build, offline=offline)
+            build = fixture_gradle_args(fixture_dir, launch_version, host_jar, fixture_build, offline=offline)
             gradle(self.root, build, self.directory / 'fixture-build.log')
             resolved_extras.append(fixture_build / 'libs/loot-injection-fixture.jar')
         extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]
