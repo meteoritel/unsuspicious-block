@@ -42,6 +42,7 @@ class LaunchNeeds:
     language: str = 'en_us'
     loot_debug: bool = False
     loot_fixture: bool = False
+    loot_fixture_datapack_glms: bool = False
     wiki_desert: bool = False
     normal_world: bool = False
     tracked_tables: tuple[str, ...] = ()
@@ -57,6 +58,7 @@ class LaunchNeeds:
                     recipeCards=self.recipe_cards, ownWorld=self.own_world,
                     ownWorldReason=self.own_world_reason, language=self.language,
                     lootDebug=self.loot_debug, lootFixture=self.loot_fixture, wikiDesert=self.wiki_desert,
+                    lootFixtureDatapackGlms=self.loot_fixture_datapack_glms,
                     normalWorld=self.normal_world, trackedTables=self.tracked_tables,
                     lootProfile=self.loot_profile)
 
@@ -185,7 +187,10 @@ class Runtime:
         if self.needs.loot_fixture:
             fixture_dir = self.root / 'tools/probes/loot_injection/fixture'
             fixture_build = self.directory / 'fixture'
-            build = fixture_gradle_args(fixture_dir, launch_version, host_jar, fixture_build, offline=offline)
+            build = fixture_gradle_args(
+                fixture_dir, launch_version, host_jar, fixture_build, offline=offline,
+                datapack_glms=self.needs.loot_fixture_datapack_glms,
+            )
             gradle(self.root, build, self.directory / 'fixture-build.log')
             resolved_extras.append(fixture_build / 'libs/loot-injection-fixture.jar')
         extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]

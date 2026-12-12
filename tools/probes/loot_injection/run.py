@@ -39,9 +39,31 @@ def contains(actual, expected):
 
 def bind_order_expectations(control, expected):
     variants = expected.pop('orderedTables', {})
-    if not variants:
+    ordered_draws = expected.pop('loaderOrderedDraws', {})
+    ordered_rules = expected.pop('loaderOrderedRules', False)
+    if not (variants or ordered_draws or ordered_rules):
         return None
     active = control.evaluate('Probe.lootInjectionActiveOrder()')
+    positions = {rule: index for index, rule in enumerate(active)}
+
+    def by_active_order(ids):
+        missing = ids - positions.keys()
+        if missing:
+            raise AssertionError(f'Loader 未加载预期修改器: {sorted(missing)}')
+        return sorted(ids, key=positions.__getitem__)
+
+    if ordered_rules:
+        for wanted in expected['tables'].values():
+            if 'rules' not in wanted:
+                continue
+            rules = {rule['id']: rule for rule in wanted['rules']}
+            if len(rules) != len(wanted['rules']):
+                raise ProbeError('同一张表的预期修改器 ID 重复')
+            wanted['rules'] = [rules[rule] for rule in by_active_order(rules.keys())]
+    for table, contributions in ordered_draws.items():
+        draws = expected['draws'][table]
+        expected['draws'][table] = [*draws, *(item for rule in by_active_order(contributions.keys())
+                                            for item in contributions[rule])]
     for table, orders in variants.items():
         ids = {rule['id'] for rule in orders[0]['rules']}
         ordered = [rule for rule in active if rule in ids]
@@ -441,6 +463,8 @@ def parse(argv):
     parser.add_argument('--probability-cache', type=Path, help='将包含有效测量或黑箱试抽分桶的 loot_cache 目录复制到隔离世界')
     parser.add_argument('--record-draws', action='store_true', help='记录观察表的固定种子掉落')
     parser.add_argument('--rebuild-tables', action='store_true', help='观察数据包重载与手动重建后的目录')
+    parser.add_argument('--compatibility-live-only', action='store_true',
+                        help='只运行兼容专项的真实游戏阶段；单列未运行的计数器组件诊断')
     parser.add_argument('--installed-server', type=Path)
     parser.add_argument('--spark-seconds', type=int)
     parser.add_argument('--spark-cold', action='store_true')
@@ -509,9 +533,20 @@ def main(argv):
         return hosts.main(argv[1:])
     args = parse(argv)
     expected = json.loads(args.expect.read_text(encoding='utf-8'))
+    if args.compatibility_live_only and 'phases' not in expected:
+        raise ProbeError('--compatibility-live-only 只支持条件兼容专项')
+    excluded_phases = []
     if 'phases' in expected:
-        from loot_injection.compatibility import prepare_compatibility
+        from loot_injection.compatibility import COMPONENT_PHASE, prepare_compatibility
         prepare_compatibility(args, expected)
+        if args.compatibility_live_only:
+            expected['phases'].remove(COMPONENT_PHASE)
+            excluded_phases.append(dict(phase=COMPONENT_PHASE, reason='component_only'))
+    datapack_glms = expected.pop('fixtureDatapackGlms', False)
+    if datapack_glms and (not args.fixture or not any(
+            (source / 'data/neoforge/loot_modifiers/global_loot_modifiers.json').is_file()
+            for source in args.datapack)):
+        raise ProbeError('专项目录需要 --fixture 以及显式声明活跃 GLM 的数据包')
     blackbox_fixture = expected.get('blackboxFixture', False)
     linked_ui = 'linkedModUi' in expected
     if blackbox_fixture and (not args.fixture or args.world or args.native_map or args.structure_facts):
@@ -521,13 +556,16 @@ def main(argv):
     if not tables:
         raise ProbeError('至少声明一个待观察的表')
     frequency_fixtures = ('data/usb_probe/function/loot_frequency/relics.mcfunction',) if frequency_specs else ()
-    needs = LaunchNeeds(WITH_CLIENT, frequency_fixtures, language=args.language, loot_fixture=bool(args.fixture)) if (
-        'client' in expected or blackbox_fixture or linked_ui) else LaunchNeeds(loot_fixture=bool(args.fixture))
+    sides = WITH_CLIENT if 'client' in expected or blackbox_fixture or linked_ui else ('server',)
+    needs = LaunchNeeds(sides, frequency_fixtures, language=args.language, loot_fixture=args.fixture,
+                        loot_fixture_datapack_glms=datapack_glms)
     read_artifact(args.artifact)
     runtime = session(args, needs, 'loot-injection', loot_profile='true')
     if 'phases' in expected:
         runtime.config = {**runtime.config, 'sparkJar': None}
     result = dict(expected=expected)
+    if excluded_phases:
+        result['excludedPhases'] = excluded_phases
     try:
         mods = [*args.mod]
         if args.mods_dir:

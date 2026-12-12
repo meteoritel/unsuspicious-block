@@ -4,7 +4,7 @@ import re
 import shutil
 from time import monotonic
 
-from loot_injection.run import SOURCE, contains, expression, record_baseline_runs
+from loot_injection.run import SOURCE, bind_order_expectations, contains, expression, record_baseline_runs
 from probelib.autojs import ProbeError
 from probelib.cases import catalog_generation
 from probelib.runtime import digest, write_json
@@ -13,7 +13,8 @@ from probelib.verdicts import wait_for
 
 PREFIX = 'usb_loot_probe:archaeology/compat_'
 TYPE = 'usb_loot_probe:compat_'
-PHASES = ['initial', 'reports', 'overlay', 'restore', 'confirmation']
+COMPONENT_PHASE = 'confirmation'
+PHASES = ['initial', 'reports', 'overlay', 'restore', COMPONENT_PHASE]
 PAGE = 4
 
 
@@ -28,11 +29,14 @@ def prepare_compatibility(args, expected):
         if not re.fullmatch(r'[a-z0-9-]+', name):
             raise ProbeError(f'无效夹具目录名 {name}')
     args.datapack.append(SOURCE / 'condition-compat')
+    expected['fixtureDatapackGlms'] = True
+    expected['loaderOrderedRules'] = True
+    expected['loaderOrderedDraws'] = {}
     expected['draws'] = {}
     expected['drawSamples'] = {}
     for name in expected['include']:
         fixture = json.loads((SOURCE / f'{name}.json').read_text(encoding='utf-8'))
-        for key in ('tables', 'draws', 'drawSamples'):
+        for key in ('tables', 'draws', 'drawSamples', 'loaderOrderedDraws'):
             if key not in fixture:
                 continue
             collisions = expected[key].keys() & fixture[key].keys()
@@ -169,6 +173,7 @@ def verify_compatibility(runtime, server, expected, result):
     started = monotonic()
     control = runtime.start('server', wait_for_tick=True)
     install(control)
+    result['activeOrder'] = bind_order_expectations(control, expected)
     current = wait_for(lambda: catalog_generation(control), lambda value: value > 0, timeout=150)
     result['startupSeconds'] = monotonic() - started
     records = result['phases'] = {}
@@ -255,6 +260,8 @@ def verify_compatibility(runtime, server, expected, result):
             check('C4/result', 'minecraft:amethyst_shard:1' in stage['real'], True)
             shared = action('shared-pool', expression('lootInjectionDrawSamples', PREFIX + 'model', 0, 64))
             stage['shared'] = shared
+            stage['referenceDraws'] = action(
+                'reference-draws', expression('lootInjectionDrawSamples', PREFIX + 'references', 0, 64))
             both = sum(count for drops, count in shared.items() if 'minecraft:feather:' in drops)
             check('D4/joint', 0 < both < 64 and all(('minecraft:feather:' in drops) == ('minecraft:bone:' in drops)
                                                      for drops in shared), True, PREFIX + 'model')
@@ -301,7 +308,7 @@ def verify_compatibility(runtime, server, expected, result):
             stage['afterReload'] = counters(control)
             stage['loading'] = changes(stage['beforeReload'], stage['afterReload'])
             quiet('C3/load', stage['loading'], [key for key in stage['loading'] if key.startswith('params/')])
-        else:
+        elif phase == COMPONENT_PHASE:
             before = counters(control)
             captured = action('confirmation', 'Probe.compatibilityConfirmation()')
             stage['events'] = captured
@@ -343,16 +350,22 @@ def verify_compatibility(runtime, server, expected, result):
             check_model(check, rows)
             before = counters(control)
             table = PREFIX + 'model'
-            requested = monotonic()
-            outcome = stage['request'] = action('request-' + phase, expression('lootInjectionScenario', table, 2, True))
-            accepted = outcome in ('QUEUED', 'CACHE_HIT')
-            check('C1/request', accepted, True, table)
-            if accepted:
-                stage['scenario'] = wait_for(lambda: control.evaluate(expression('lootInjectionScenario', table, 2, False)),
-                                             lambda reading: reading is not None, timeout=120)
-            stage['requestSeconds'] = monotonic() - requested
-            check('C1/scene', stage.get('scenario'), dict(apple=1, luck=2, generation=str(current), table=table),
-                  table, blocked=None if accepted else outcome)
+            if control.evaluate('Probe.compatibilityHasOnlinePlayer()'):
+                requested = monotonic()
+                outcome = stage['request'] = action(
+                    'request-' + phase, expression('compatibilityOnlineScenario', table, 2, True))
+                accepted = outcome in ('QUEUED', 'CACHE_HIT')
+                check('C1/request', accepted, True, table)
+                if accepted:
+                    stage['scenario'] = wait_for(
+                        lambda: control.evaluate(expression('compatibilityOnlineScenario', table, 2, False)),
+                        lambda reading: reading is not None, timeout=120)
+                    stage['requestSeconds'] = monotonic() - requested
+                check('C1/scene', stage.get('scenario'), dict(apple=1, luck=2, generation=str(current), table=table),
+                      table, blocked=None if accepted else str(outcome))
+            else:
+                check('C1/scene', None, dict(apple=1, luck=2, generation=str(current), table=table),
+                      table, blocked='需要服务端玩家列表中真实连接的 UsbProbe；FakePlayer 不具备发布资格')
             stage['requestWindow'] = changes(before, counters(control))
             quiet('C3/no_replay', stage['requestWindow'])
             after = state(control, targets)
@@ -372,9 +385,15 @@ def verify_compatibility(runtime, server, expected, result):
         stage['elapsed'] = monotonic() - started
         write_json(runtime.directory / 'result.json', result)
 
-    failed = [entry['id'] for entry in assertions if not entry['passed']]
+    failed = [entry['id'] for entry in assertions if entry['status'] == 'fail']
+    blocked = [dict(id=entry['id'], phase=entry['phase'], reason=entry['reason'])
+               for entry in assertions if entry['status'] == 'blocked']
+    if blocked:
+        result['incompleteCoverage'] = blocked
     if failed:
         raise AssertionError(f'条件兼容断言失败 {failed}')
+    if blocked:
+        raise ProbeError('条件兼容存在未覆盖项，见 result.json 的 incompleteCoverage')
     result['passed'] = True
 
 
@@ -411,7 +430,8 @@ def check_initial(check, entries, preview, measurements):
                if entry['table'].startswith(PREFIX) and 'migration' in entry}
     for action in ('keep_description', 'keep_v2_config', 'confirm_pure_scope_or_unknown', 'confirm_independent_chance', 'repair_binding'):
         check('R3/' + action, action in actions, True)
-    for table, actor, tool, entity, attacker in [('model', 'PLAYER', 'ABSENT', 'UNBOUND', 'ABSENT'),
+    # 模型表先用真实箱体向探针玩家展开，已记录的宿主事实绑定了 THIS_ENTITY。
+    for table, actor, tool, entity, attacker in [('model', 'PLAYER', 'ABSENT', 'PRESENT', 'ABSENT'),
                                                 ('fishing', 'FISHING_HOOK', 'PRESENT', 'PRESENT', 'PRESENT'),
                                                 ('brush', 'PLAYER', 'ABSENT', 'PRESENT', 'ABSENT')]:
         match = [row for row in measurements if row['table'] == PREFIX + table]

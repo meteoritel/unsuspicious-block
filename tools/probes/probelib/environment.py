@@ -225,6 +225,7 @@ def fixture_gradle_args(
     build_dir: Path,
     *,
     offline: bool = False,
+    datapack_glms: bool = False,
 ) -> list[str]:
     """构建战利品注入夹具工程的 Gradle 参数。"""
     args = [
@@ -234,6 +235,8 @@ def fixture_gradle_args(
         f'-Pprobe_build_dir={build_dir}',
         'jar',
     ]
+    if datapack_glms:
+        args.insert(-1, '-Pprobe_datapack_glms=true')
     if offline:
         args.append('--offline')
     return args

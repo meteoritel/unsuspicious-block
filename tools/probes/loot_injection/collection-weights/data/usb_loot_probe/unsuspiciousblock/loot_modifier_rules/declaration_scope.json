@@ -1,7 +1,19 @@
 {
   "schema_version": 5,
   "target_modifier": "usb_loot_probe:declaration_scope",
-  "mode": "overlay",
+  "mode": "standalone",
+  "tables": {"unrestricted": true},
+  "branches": [
+    {
+      "id": "unknown_append",
+      "tables": {"ids": [
+        "usb_loot_probe:archaeology/declaration_a",
+        "usb_loot_probe:archaeology/declaration_b",
+        "usb_loot_probe:archaeology/declaration_d"
+      ]},
+      "effect": {"kind": "opaque_append"}
+    }
+  ],
   "candidates": [
     {
       "id": "overworld_rewards",
