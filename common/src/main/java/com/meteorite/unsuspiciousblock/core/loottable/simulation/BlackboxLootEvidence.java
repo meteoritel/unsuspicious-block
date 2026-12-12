@@ -1,8 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.LinkedHashMap;
@@ -11,41 +11,57 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** 单个同代试抽场景的新增产物、来源并集概率和实际执行的修改器。 */
-public record BlackboxLootEvidence(Map<LootResultSignature, Probability.Sampled> items,
-                                  Map<String, Probability.Sampled> groups, Set<ResourceLocation> modifiers) {
+/** 一次场景试抽中观察到的当步新增候选。后续修改器仍可能移除或替换产物。 */
+public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<ResourceLocation> modifiers,
+                                   Map<String, List<Probability.Layer>> experiments) {
+    private static final Probability.Unknown STEP_ONLY = Probability.unknown(UnknownReason.STEP_ONLY);
+
     public BlackboxLootEvidence {
-        items = Map.copyOf(items);
-        groups = Map.copyOf(groups);
+        discoveries = Set.copyOf(discoveries);
         modifiers = Set.copyOf(modifiers);
+        var layers = new LinkedHashMap<String, List<Probability.Layer>>();
+        experiments.forEach((key, readings) -> layers.put(key, List.copyOf(readings)));
+        experiments = Map.copyOf(layers);
     }
 
-    /** 将试抽发现加入测量，保留已建模概率及其参考基线。 */
-    public SimulationMeasurement apply(SimulationMeasurement base, TableDefinition table) {
-        if (items.isEmpty()) return base;
-        var probabilities = new LinkedHashMap<>(base.itemProbabilities());
-        var discoveries = new LinkedHashMap<>(base.discoveredSignatures());
+    /** 将候选投影到本次查阅，保留已建模的终点读数和参考基线。 */
+    public SimulationMeasurement apply(SimulationMeasurement base) {
+        if (discoveries.isEmpty() && experiments.isEmpty()) {
+            return base;
+        }
+
+        var items = new LinkedHashMap<>(base.itemProbabilities());
+        var groups = new LinkedHashMap<>(base.groupProbabilities());
+        var signatures = new LinkedHashMap<>(base.discoveredSignatures());
         var sources = new LinkedHashMap<>(base.discoveredInlineSources());
-        items.forEach((signature, probability) -> {
+        for (var signature : discoveries) {
+            String owner = Objects.requireNonNull(signature.similarInjectionSource());
             String key = signature.toStoredKey();
-            probabilities.merge(key, probability, BlackboxLootEvidence::fillUnknown);
-            discoveries.putIfAbsent(key, signature);
-            sources.putIfAbsent(key, List.of(Objects.requireNonNull(signature.similarInjectionSource())));
-        });
-        var groupProbabilities = new LinkedHashMap<>(base.groupProbabilities());
-        groups.forEach((source, probability) -> {
-            boolean modeledMembers = table.items().stream().anyMatch(item -> item.signature().similarInjectionSource() == null
-                    && item.acquisitionPaths().stream().anyMatch(path -> source.equals(path.inlineSource())));
-            if (!modeledMembers) {
-                groupProbabilities.merge(source, probability, BlackboxLootEvidence::fillUnknown);
+            signatures.putIfAbsent(key, signature);
+            sources.putIfAbsent(key, List.of(owner));
+            items.merge(key, STEP_ONLY, BlackboxLootEvidence::keepReading);
+            groups.merge(owner, STEP_ONLY, BlackboxLootEvidence::keepReading);
+        }
+        var identities = new LinkedHashMap<>(base.identityProbabilities());
+        for (var signature : discoveries) {
+            if (experiments.containsKey("identity:" + signature.itemId())) {
+                identities.putIfAbsent(signature.itemId(), STEP_ONLY);
             }
-        });
-        return new SimulationMeasurement(probabilities, base.childProbabilities(), groupProbabilities, discoveries,
+        }
+        items.replaceAll((key, model) -> combine("item:" + key, model));
+        groups.replaceAll((key, model) -> combine("group:" + key, model));
+        identities.replaceAll((id, model) -> combine("identity:" + id, model));
+        return new SimulationMeasurement(items, base.childProbabilities(), groups, signatures,
                 base.discoveredDirectly(), base.discoveredChildSources(), sources, base.possibleUnlisted(),
-                base.identityProbabilities(), base.callProbabilities(), base.causes(), base.excludedEntries());
+                identities, base.callProbabilities(), base.causes(), base.excludedEntries());
     }
 
-    private static Probability.Evidence fillUnknown(Probability.Evidence current, Probability.Evidence sample) {
-        return current instanceof Probability.Unknown ? sample : current;
+    private Probability.Evidence combine(String key, Probability.Evidence model) {
+        var layers = experiments.get(key);
+        return layers == null ? model : new Probability.Joint(model, layers, null);
+    }
+
+    private static Probability.Evidence keepReading(Probability.Evidence current, Probability.Evidence candidate) {
+        return current instanceof Probability.Unknown ? candidate : current;
     }
 }

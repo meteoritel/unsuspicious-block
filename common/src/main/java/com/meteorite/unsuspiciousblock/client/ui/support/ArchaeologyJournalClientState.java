@@ -2,14 +2,12 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 
 
 import com.meteorite.unsuspiciousblock.Constants;
-import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireNbt;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalPersonalCodec;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogIdentity;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot;
 import net.minecraft.core.RegistryAccess;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
-import net.minecraft.nbt.CompoundTag;
-import java.io.IOException;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
@@ -175,14 +173,14 @@ public final class ArchaeologyJournalClientState {
                         similarItems.add(signature);
                     }
                 }
-                if (stored == projected && signature.type() == LootResultSignature.SignatureType.PLAIN) {
+                if (stored == projected && (signature.type() == LootResultSignature.SignatureType.PLAIN || signature.isDisplayReference())) {
                     historical.put(signature, progress.getCount());
                 }
             }
             if (stored != projected) {
                 for (var signature : stored.getItemSignatures()) {
                     var progress = Objects.requireNonNull(stored.getItemProgress(signature));
-                    if (signature.type() == LootResultSignature.SignatureType.PLAIN && progress.isUnlocked()) {
+                    if ((signature.type() == LootResultSignature.SignatureType.PLAIN || signature.isDisplayReference()) && progress.isUnlocked()) {
                         historical.put(signature, progress.getCount());
                     }
                 }
@@ -226,7 +224,7 @@ public final class ArchaeologyJournalClientState {
             return collectedSimilarItems;
         }
 
-        /** 介绍页仍能展示从当前目录移除的历史普通物品。 */
+        /** 介绍页保留目录外普通物品和已获变体的历史计数。 */
         public Map<LootResultSignature, Integer> historicalItems() {
             return historicalItems;
         }
@@ -450,8 +448,8 @@ public final class ArchaeologyJournalClientState {
         try {
             byte[] bytes = state.progress.accept(piece, JournalClientConnection.transferTime());
             if (bytes == null) return;
-            CompoundTag tag = JournalWireNbt.decode(bytes, piece.kind().maxBytes(), piece.kind().maxBytes() * 2L);
-            Map<ResourceLocation, TableProgress> previous = state.journalState.applyPublication(tag, baseline);
+            var tables = JournalPersonalCodec.decode(bytes, piece.kind(), JournalPersonalCodec::readProgress);
+            Map<ResourceLocation, TableProgress> previous = state.journalState.applyPublication(tables, baseline);
             if (baseline) {
                 state.baselineProgressRevision = piece.revision();
                 state.tableProgressRevisions.clear();
@@ -498,7 +496,7 @@ public final class ArchaeologyJournalClientState {
                 }
                 flushUnlocks(state);
             }
-        } catch (IOException | RuntimeException exception) {
+        } catch (RuntimeException exception) {
             Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply the archaeology progress transaction", exception);
             recoverProgress(state);
         }

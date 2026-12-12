@@ -73,19 +73,20 @@ final class LootProgramCompiler {
     private final LootStackEnchantmentQueries stackEnchantments;
     private final Set<ResourceLocation> visiting = new HashSet<>();
     private final Set<ResourceLocation> fullCalls = new HashSet<>();
-    private @Nullable LootConditionTrials trials;
+    private final LootConditionTrials.Plan trials;
+    private final List<Integer> modifierTrialStarts = new ArrayList<>();
     private int nodes;
     private @Nullable ResourceLocation queriedTable;
     private @Nullable LootCallSite freshScope;
     private boolean unboundFreshLuck;
     private boolean unboundQuery;
-    private boolean unreproducibleTrial;
 
     LootProgramCompiler(ServerLevel level, SimulationProfile profile, LootHost host,
                         LootTableSourceSnapshot sources, LootRuleSet rules, LootEnvironment environment,
                         @Nullable Map<TableCall, LootProgram.Table> sharedTables,
                         Set<ResourceLocation> sensitiveTables, LootEnchantmentInputs enchantmentInputs,
-                        LootStackEnchantmentQueries stackEnchantments) {
+                        LootStackEnchantmentQueries stackEnchantments, LootConditionTrials.Plan trials) {
+        this.trials = trials;
         this.level = level;
         this.profile = profile;
         this.tool = host.tool() ? profile.tool() : ItemStack.EMPTY;
@@ -101,16 +102,7 @@ final class LootProgramCompiler {
         this.nativeFunctions = new LootNativeFunctions(level, profile, sources, host, enchantmentInputs, stackEnchantments);
     }
 
-    LootProgram compileWithTrials(LootInvocationPlan plan, LootConditionTrials trials) {
-        this.trials = trials;
-        return compile(plan);
-    }
-
-    boolean hasUnreproducibleTrial() {
-        return unreproducibleTrial;
-    }
-
-    LootProgram compile(LootInvocationPlan plan) {
+    LootProgram compile(LootInvocationPlan plan, boolean observeHistory) {
         var mode = plan.address().mode();
         this.freshScope = plan.scope().randomRoot();
         this.unboundFreshLuck = plan.scope().freshContext() == FreshContext.UNBOUND;
@@ -123,6 +115,14 @@ final class LootProgramCompiler {
         var query = plan.modifierTable();
         this.queriedTable = query;
         var modifiers = modifiers(id, query, plan.input(), plan.applicableModifiers(rules), 0);
+        if (!observeHistory) {
+            int first = LootListProjection.firstOutputModifier(modifiers);
+            if (first >= 0) {
+                trials.discardBefore(modifierTrialStarts.get(first));
+                root = LootProgram.Table.EMPTY;
+                modifiers = List.copyOf(modifiers.subList(first, modifiers.size()));
+            }
+        }
         return new LootProgram(root, modifiers, mode.splitsRawOutput());
     }
 
@@ -131,10 +131,16 @@ final class LootProgramCompiler {
         List<LootProgram.Modifier> modifiers = new ArrayList<>();
         for (var rule : selectedRules) {
             if (input.disabledMods().contains(rule.owner())) continue;
+            int mark = trials.mark();
             Gate outer = all(rule.conditions());
             if (outer.impossible()) continue;
             var modifier = compileDomain(id, query, input, rule, outer, depth);
-            if (modifier != null) modifiers.add(modifier);
+            if (modifier == null) {
+                trials.discardSince(mark);
+            } else {
+                if (depth == 0) modifierTrialStarts.add(mark);
+                modifiers.add(modifier);
+            }
         }
         return List.copyOf(modifiers);
     }
@@ -148,6 +154,7 @@ final class LootProgramCompiler {
         for (var indexed : rules.matchingBranches(rule, query)) {
             checkBudget(depth);
             var branch = indexed.branch();
+            int mark = trials.mark();
             Gate conditions = all(branch.conditions());
             Gate gate = conditions.and(trigger(branch.trigger()));
             for (var requirement : branch.requirements()) {
@@ -168,7 +175,10 @@ final class LootProgramCompiler {
                     gate = gate.and(Gate.fact(note.identity(), reason));
                 } else if (!outcome) gate = Gate.NEVER;
             }
-            if (gate.impossible()) continue;
+            if (gate.impossible()) {
+                trials.discardSince(mark);
+                continue;
+            }
             String owner = rule.owner();
             boolean unreadable = outer.unreadableCondition() || conditions.unreadableCondition();
             var tests = branch.inputTests();
@@ -275,14 +285,23 @@ final class LootProgramCompiler {
     private LootProgram.Table namedTable(ResourceLocation id, int depth) {
         var key = new TableCall(id, this.queriedTable, this.unboundQuery, this.freshScope);
         boolean shareable = this.sharedTables != null && !this.sensitiveTables.contains(id);
-        LootProgram.Table cached = shareable ? this.sharedTables.get(key) : this.tables.get(key);
-        if (cached != null) return cached;
+        LootProgram.Table cached = tables.get(key);
+        if (cached == null && shareable) {
+            cached = sharedTables.get(key);
+        }
+        if (cached != null) {
+            return cached;
+        }
         if (!this.visiting.add(id)) return LootProgram.Table.EMPTY;
         LootProgram.Table body = table(sources.shape(id), depth);
         var compiled = new LootProgram.Table(body.pools(), body.functions(), key);
         this.visiting.remove(id);
-        if (shareable) this.sharedTables.put(key, compiled);
-        else this.tables.put(key, compiled);
+        // 未绑定的表仅在本次遍历内复用，不能进入跨区域的冻结表缓存。
+        if (shareable && !trials.pending()) {
+            sharedTables.put(key, compiled);
+        } else {
+            tables.put(key, compiled);
+        }
         return compiled;
     }
 
@@ -297,13 +316,15 @@ final class LootProgramCompiler {
                     List.of(), List.of(), true)), List.of());
         }
         checkBudget(depth);
-        return new LootProgram.Table(shape.pools().stream().map(pool -> pool(pool, depth + 1)).toList(),
-                functions(table.functions));
+        var pools = shape.pools().stream().map(pool -> pool(pool, depth + 1)).toList();
+        boolean empty = pools.stream().allMatch(pool -> pool.gate().impossible());
+        return new LootProgram.Table(pools, empty ? List.of() : functions(table.functions));
     }
 
     private LootProgram.Pool pool(PoolShape shape, int depth) {
         checkBudget(depth);
         LootPool pool = shape.pool();
+        int mark = trials.mark();
         Gate gate = all(pool.conditions);
         if (gate.impossible()) return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         if (pool.getClass() != LootPool.class) {
@@ -314,17 +335,20 @@ final class LootProgramCompiler {
             return new LootProgram.Pool(gate, Map.of(1, 1.0), List.of(), List.of(), true);
         }
         Map<Integer, Double> rolls;
+        boolean opaque = false;
         try {
             rolls = LootNumberDistribution.rolls(pool.rolls, pool.bonusRolls, this.profile.luck(), host.values().enchantmentLevel());
         } catch (UnsupportedRule exception) {
-            return new LootProgram.Pool(gate, Map.of(1, 1.0),
-                    shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), poolFunctions(shape, depth), true);
+            rolls = Map.of(1, 1.0);
+            opaque = true;
         }
-        if (rolls.keySet().stream().allMatch(count -> count == 0)) {
+        var entries = rolls.keySet().stream().anyMatch(count -> count > 0)
+                ? entries(shape, depth) : List.<LootProgram.Entry>of();
+        if (entries.isEmpty()) {
+            trials.discardSince(mark);
             return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         }
-        return new LootProgram.Pool(gate, rolls,
-                shape.entries().stream().map(entry -> entry(entry, depth + 1)).toList(), poolFunctions(shape, depth));
+        return new LootProgram.Pool(gate, rolls, entries, poolFunctions(shape, depth), opaque);
     }
 
     private List<LootProgram.Function> poolFunctions(PoolShape shape, int depth) {
@@ -386,6 +410,21 @@ final class LootProgramCompiler {
         return entry.children().stream().allMatch(this::emitsAtMostOneStack);
     }
 
+    private List<LootProgram.Entry> entries(PoolShape pool, int depth) {
+        List<LootProgram.Entry> entries = new ArrayList<>();
+        for (var shape : pool.entries()) {
+            int mark = trials.mark();
+            var entry = entry(shape, depth + 1);
+            // 顶层展开结果只通过票参与竞争。组合内部的空票列仍有短路意义。
+            if (entry.mode() == LootExpansion.LEAF && entry.tickets().isEmpty()) {
+                trials.discardSince(mark);
+            } else {
+                entries.add(entry);
+            }
+        }
+        return List.copyOf(entries);
+    }
+
     private LootProgram.Entry entry(EntryShape shape, int depth) {
         checkBudget(depth);
         Gate gate = all(shape.entry().conditions);
@@ -400,8 +439,19 @@ final class LootProgramCompiler {
             return new LootProgram.Entry(gate.and(new Gate(1, reason)), expansion, List.of(), List.of());
         }
         if (expansion != LootExpansion.LEAF) {
-            return new LootProgram.Entry(gate, expansion,
-                    shape.children().stream().map(child -> entry(child, depth + 1)).toList(), List.of());
+            List<LootProgram.Entry> children = new ArrayList<>();
+            for (var child : shape.children()) {
+                var compiled = entry(child, depth + 1);
+                children.add(compiled);
+                if (expansion == LootExpansion.SEQUENCE && compiled.gate().impossible()) {
+                    break;
+                }
+                if (expansion == LootExpansion.ALTERNATIVES && compiled.mode() == LootExpansion.LEAF
+                        && compiled.gate().equals(Gate.ALWAYS)) {
+                    break;
+                }
+            }
+            return new LootProgram.Entry(gate, expansion, List.copyOf(children), List.of());
         }
 
         var leaf = (LootPoolSingletonContainer) shape.entry();
@@ -469,19 +519,28 @@ final class LootProgramCompiler {
                 compileFunctions(((SequenceFunction) function).functions, compiled, active, depth + 1);
                 continue;
             }
+            int mark = trials.mark();
             var gate = function instanceof LootItemConditionalFunction conditional ? all(conditional.predicates) : Gate.ALWAYS;
             if (gate.impossible()) continue;
             if (function.getClass() == FilteredFunction.class) {
                 var filtered = (FilteredFunction) function;
                 List<LootProgram.Function> steps = new ArrayList<>();
                 compileFunctions(List.of(filtered.modifier), steps, active, depth + 1);
-                if (!steps.isEmpty()) compiled.add(LootProgram.Function.group(gate, List.copyOf(steps), filtered.filter,
-                        nativeFunctions.encode(ItemPredicate.CODEC, filtered.filter)));
+                if (steps.isEmpty()) {
+                    trials.discardSince(mark);
+                } else {
+                    compiled.add(LootProgram.Function.group(gate, List.copyOf(steps), filtered.filter,
+                            nativeFunctions.encode(ItemPredicate.CODEC, filtered.filter)));
+                }
                 continue;
             }
             if (function.getClass() == FunctionReference.class) {
                 var name = ((FunctionReference) function).name;
-                if (!active.add(name)) continue;
+                if (!active.add(name)) {
+                    trials.discardSince(mark);
+                    continue;
+                }
+                int before = compiled.size();
                 var referenced = sources.function(name).orElse(null);
                 if (referenced != null) {
                     List<LootProgram.Function> steps = new ArrayList<>();
@@ -491,6 +550,7 @@ final class LootProgramCompiler {
                             StringTag.valueOf(name.location().toString())));
                 }
                 active.remove(name);
+                if (before == compiled.size()) trials.discardSince(mark);
                 continue;
             }
             compiled.add(nativeFunctions.compile(function, gate));
@@ -498,29 +558,42 @@ final class LootProgramCompiler {
     }
 
     private Gate all(List<LootItemCondition> conditions) {
+        int mark = trials.mark();
         Gate result = Gate.ALWAYS;
-        for (LootItemCondition condition : conditions) {
-            if (result.impossible()) return result;
+        for (var condition : conditions) {
             result = result.and(condition(condition));
+            if (result.impossible()) {
+                trials.discardSince(mark);
+                return Gate.NEVER;
+            }
         }
         return result.withUnreadableCondition(rules.hasUnreadableConditions(conditions));
     }
 
+    private Gate any(List<LootItemCondition> conditions) {
+        int mark = trials.mark();
+        Gate result = Gate.NEVER;
+        for (var condition : conditions) {
+            result = result.or(condition(condition));
+            if (result.equals(Gate.ALWAYS)) {
+                trials.discardSince(mark);
+                return Gate.ALWAYS;
+            }
+        }
+        return result;
+    }
+
     private Gate condition(LootItemCondition condition) {
         var mathematical = conditionByModel(condition);
-        if (trials == null || mathematical.known()) {
+        if (mathematical.known()) {
             return mathematical;
         }
         var contract = rules.conditionSampling(condition);
         if (contract == null && !rules.allowsAutomaticConditionTrial(condition)) {
             return mathematical;
         }
-        var binding = trials.bind(condition, contract, predicates, host, tool, queriedTable, unboundQuery,
+        return trials.request(condition, contract, predicates, host, tool, queriedTable, unboundQuery,
                 profile.luck(), unboundFreshLuck, mathematical);
-        if (!binding.reproducible()) {
-            unreproducibleTrial = true;
-        }
-        return binding.gate();
     }
 
     private Gate conditionByModel(LootItemCondition condition) {
@@ -571,12 +644,7 @@ final class LootProgramCompiler {
             return all(((AllOfCondition) condition).terms);
         }
         if (type == AnyOfCondition.class) {
-            Gate result = Gate.NEVER;
-            for (LootItemCondition term : ((CompositeLootItemCondition) condition).terms) {
-                if (result.equals(Gate.ALWAYS)) return result;
-                result = result.or(condition(term));
-            }
-            return result;
+            return any(((AnyOfCondition) condition).terms);
         }
         if (type == InvertedLootItemCondition.class) {
             return condition(((InvertedLootItemCondition) condition).term()).not();

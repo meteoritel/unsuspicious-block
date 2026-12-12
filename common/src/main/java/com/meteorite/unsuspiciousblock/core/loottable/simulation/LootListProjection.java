@@ -499,6 +499,19 @@ final class LootListProjection {
         return new Bounds(low, high, reason, proof);
     }
 
+    /** 仅查询终表时，无条件整体替换切断前缀。未知读写和嵌套调用保留完整链。 */
+    static int firstOutputModifier(List<LootProgram.Modifier> modifiers) {
+        int first = -1;
+        for (int index = modifiers.size() - 1; index >= 0; index--) {
+            var modifier = modifiers.get(index);
+            for (var path : modifier.paths()) {
+                if (path.opaqueEffect() != null || !path.draws().isEmpty()) return -1;
+            }
+            if (first < 0 && overwrites(modifier)) first = index;
+        }
+        return first;
+    }
+
     private static boolean overwrites(LootProgram.Modifier step) {
         if (step.paths().size() != 1 || step.noOpMass() != 0 || step.readsList()
                 || !step.outer().equals(LootProgram.Gate.ALWAYS)) return false;

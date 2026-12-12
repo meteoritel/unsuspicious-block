@@ -31,7 +31,11 @@ public enum UnknownReason {
     /** 已建模的装备路径仍取决于玩家状态或技能触发率。 */
     PLAYER_STATE,
     /** 可达的未建模修改器可能改变当前目标。 */
-    UNMODELED_MODIFIER;
+    UNMODELED_MODIFIER,
+    /** 只观察到了修改器当步新增，尚无终点证据。 */
+    STEP_ONLY,
+    /** 条件试探需要未绑定的输入或受限世界访问。 */
+    MISSING_INPUT;
 
     private boolean isRandomCause() {
         return this == ENCHANTMENT_LEVELS || this == BOUNDED_TRIGGER;

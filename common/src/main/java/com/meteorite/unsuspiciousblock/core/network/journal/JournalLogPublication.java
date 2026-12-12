@@ -6,18 +6,18 @@ import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.Cha
 import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.TableChange;
 import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.TableRemoved;
 import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.ClearHistories;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalPersonalCodec.Delta;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtUtils;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
+import java.util.function.Consumer;
 
 /** 日志会话的权威发送顺序，查询快照与变更共用有界队列。 */
 public final class JournalLogPublication {
@@ -37,18 +37,10 @@ public final class JournalLogPublication {
         outbox.clear();
         selectedTable = null;
         summaries.clear();
-        CompoundTag tables = new CompoundTag();
-        state.getTables().forEach((id, history) -> {
-            var projection = JournalLogSummary.project(id, history);
-            summaries.put(id, projection);
-            tables.put(id.toString(), projection.summary().toTag());
-        });
+        state.getTables().forEach((id, history) -> summaries.put(id, JournalLogSummary.project(id, history)));
         limit = TableLogHistory.getGlobalMaxEntries();
-        CompoundTag document = new CompoundTag();
-        document.put("tables", tables);
-        document.put("totals", JournalLogSummary.totals(summaries, limit).toTag());
         started = true;
-        offer(Kind.LOG_SUMMARY, ticket, document);
+        offer(Kind.LOG_SUMMARY, ticket, buf -> JournalPersonalCodec.writeSummary(buf, summaries, limit));
     }
 
     /** 冻结表历史和当前修订。切表后队列不再发送旧详情。 */
@@ -58,10 +50,8 @@ public final class JournalLogPublication {
         query = ticket;
         selectedTable = tableId;
         TableLogHistory history = state.getTable(tableId);
-        CompoundTag document = new CompoundTag();
-        document.putString("table", tableId.toString());
-        if (history != null) document.put("history", history.toTag());
-        offer(Kind.LOG_HISTORY, ticket, document);
+        offer(Kind.LOG_HISTORY, ticket, buf -> JournalPersonalCodec.writeHistory(buf, tableId,
+                history == null ? List.of() : history.getEntries()));
     }
 
     /** 取消指定查询，保留已排队的摘要事务。 */
@@ -76,34 +66,28 @@ public final class JournalLogPublication {
     public long publish(ArchaeologyJournalLogState state, Change change) {
         revision++;
         if (!started) return revision;
-        CompoundTag document = new CompoundTag();
+        ResourceLocation id = null;
+        TableChange detail = null;
+        ClearHistories scope = null;
         switch (change) {
             case TableChange table -> {
                 var projection = JournalLogSummary.project(table.tableId(), Objects.requireNonNull(state.getTable(table.tableId())));
                 summaries.put(table.tableId(), projection);
-                document.putString("table", table.tableId().toString());
-                document.put("summary", projection.summary().toTag());
-                if (table.tableId().equals(selectedTable)) {
-                    document.putBoolean("clear", table.clearEntries());
-                    if (table.entry() != null) document.put("entry", table.entry().toTag());
-                    ListTag removed = new ListTag();
-                    for (UUID id : table.removedEntryIds()) removed.add(NbtUtils.createUUID(id));
-                    if (!removed.isEmpty()) document.put("removed", removed);
-                }
+                id = table.tableId();
+                if (id.equals(selectedTable)) detail = table;
             }
             case TableRemoved removed -> {
                 summaries.remove(removed.tableId());
-                document.putString("table", removed.tableId().toString());
+                id = removed.tableId();
             }
             case ClearHistories clear -> {
-                document.putBoolean("all", true);
-                document.putBoolean("clear_tables", clear == ClearHistories.ALL_TABLES);
+                scope = clear;
                 if (clear == ClearHistories.ALL_TABLES) summaries.clear();
-                else summaries.replaceAll((id, table) -> new JournalLogSummary.Projection(
+                else summaries.replaceAll((key, table) -> new JournalLogSummary.Projection(
                         table.summary().emptyEntries(), table.archaeology(), table.containers(), null));
             }
         }
-        sendChange(document);
+        sendChange(scope, id, detail);
         return revision;
     }
 
@@ -112,18 +96,20 @@ public final class JournalLogPublication {
         if (!started) return;
         if (limit != TableLogHistory.getGlobalMaxEntries()) {
             revision++;
-            sendChange(new CompoundTag());
+            sendChange(null, null, null);
         }
         outbox.tick(player);
     }
 
-    private void sendChange(CompoundTag document) {
+    private void sendChange(@Nullable ClearHistories scope, @Nullable ResourceLocation id, @Nullable TableChange detail) {
         limit = TableLogHistory.getGlobalMaxEntries();
-        document.put("totals", JournalLogSummary.totals(summaries, limit).toTag());
-        offer(Kind.LOG_CHANGE, query, document);
+        var projection = id == null ? null : summaries.get(id);
+        var delta = new Delta(JournalLogSummary.totals(summaries, limit), scope, id,
+                projection == null ? null : projection.summary(), detail);
+        offer(Kind.LOG_CHANGE, query, buf -> JournalPersonalCodec.writeDelta(buf, delta));
     }
 
-    private void offer(Kind kind, long ticket, CompoundTag document) {
-        outbox.offer(kind, revision, ticket, JournalWireNbt.encode(document, kind, revision, ticket));
+    private void offer(Kind kind, long ticket, Consumer<FriendlyByteBuf> writer) {
+        outbox.offer(kind, revision, ticket, JournalPersonalCodec.encode(kind, revision, ticket, writer));
     }
 }

@@ -8,8 +8,8 @@ import java.util.Objects;
 
 /** 常规黑箱试抽的持久身份，复用已捕获的调用、场景和测量规则输入。 */
 public record BlackboxProbeFingerprint(ResourceLocation table, LootCacheDigest digest) {
-    static final int FORMAT_VERSION = 1;
-    private static final int ALGORITHM_VERSION = 1;
+    static final int FORMAT_VERSION = 4;
+    private static final int ALGORITHM_VERSION = 3;
 
     /** 稳定输入与可编码修改器齐备时签发键，目标群系按规范顺序参与摘要。 */
     public static @Nullable BlackboxProbeFingerprint capture(@Nullable MeasurementFingerprint measurement, Target target) {
@@ -20,6 +20,11 @@ public record BlackboxProbeFingerprint(ResourceLocation table, LootCacheDigest d
         var digest = LootCacheDigest.of(writer -> {
             writer.integer(FORMAT_VERSION);
             writer.integer(ALGORITHM_VERSION);
+            writer.text("ordered_final:identity:signature:source:prefix_v1");
+            writer.integer(target.replayBiomes().size());
+            for (var biome : target.replayBiomes()) {
+                writer.text(biome.unwrapKey().orElseThrow().location().toString());
+            }
             writer.digest(measurement.digest());
             writer.text(target.key().dimension().location().toString());
             writer.integer(target.key().biomes().size());

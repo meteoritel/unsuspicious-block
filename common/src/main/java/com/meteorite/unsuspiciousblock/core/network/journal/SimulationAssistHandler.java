@@ -54,14 +54,16 @@ public final class SimulationAssistHandler {
                     var params = new ScenarioParams(selected.luck(), selected.toolId(),
                             selected.toolEnchantments());
                     var previous = catalog.resolve(selected.enabledConditions(), selected.disabledMods(), params, selected.environment());
+                    String itemKey = request.target().kind() == SimulationAssistTarget.Kind.ITEM
+                            ? ArchaeologyJournalServerCatalog.resolveTarget(bound, request.target().value()) : null;
                     boolean validTarget = switch (request.target().kind()) {
                         case PLAYER_STATE -> request.target().value().isEmpty();
-                        case ITEM ->
-                                raw.items().stream().anyMatch(item -> item.signature().toStoredKey().equals(request.target().value()));
+                        case ITEM -> itemKey != null;
                         case BRANCH -> branches.branches().stream().anyMatch(branch -> branch.recommendable()
                                 && branch.reference().equals(request.target().value()));
                         case CHILD_TABLE -> raw.childTables().stream()
-                                .anyMatch(child -> child.toString().equals(request.target().value()));
+                                .anyMatch(child -> child.toString().equals(request.target().value())
+                                        && ArchaeologyJournalServerCatalog.canReadProbability(player, child));
                     };
                     if (previous.isPresent() && validTarget) {
                         SimulationInput result = null;
@@ -77,7 +79,7 @@ public final class SimulationAssistHandler {
                                             || entry.getKey().equals(request.target().value()))
                                     .flatMap(entry -> entry.getValue().stream())
                                     .filter(candidate -> switch (request.target().kind()) {
-                                        case ITEM -> candidate.itemSignature().equals(request.target().value());
+                                        case ITEM -> candidate.itemSignature().equals(itemKey);
                                         case CHILD_TABLE ->
                                                 candidate.kind().equals("table") && candidate.target().equals(request.target().value());
                                         case BRANCH -> true;

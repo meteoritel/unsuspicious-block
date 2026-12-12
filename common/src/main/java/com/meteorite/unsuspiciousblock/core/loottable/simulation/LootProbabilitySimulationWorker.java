@@ -490,6 +490,7 @@ public final class LootProbabilitySimulationWorker {
                 if (!allowProbe) return false;
                 if (item.probe == null) {
                     item.probe = new BlackboxLootProbe(item.request, target, item.job.probePrograms(),
+                            completedResult.measurement(), item.job.completeCapture(),
                             slowProbeCalls, fusedModifiers, id -> {
                         fusedModifiers.add(id);
                         ArchaeologyJournalServerCatalog.invalidateBlackboxEvidence(server, item.request.generation(), id);

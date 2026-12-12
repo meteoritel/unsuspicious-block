@@ -30,7 +30,7 @@ public final class JournalWireCompression {
 
     private JournalWireCompression() {}
 
-    /** NBT 与目录 codec 共用流式输出，避免为了判断压缩阈值先物化整个正文。 */
+    /** 个人流与目录共用流式输出，避免为了判断压缩阈值先物化整个正文。 */
     @FunctionalInterface
     public interface Encoder {
         /** 编码器可以顺序写出规范正文，容量由目标流统一约束。 */

@@ -80,16 +80,16 @@ public final class JournalTooltipBuilder {
 
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
         spec.line(title.copy().withStyle(TooltipBuilder.BODY));
+        if (data.signature() != null && data.signature().isDisplayReference()) {
+            var variant = data.signature().variantLabel();
+            spec.line(Component.translatable(KEY_PREFIX + "target_variant", variant).withStyle(TooltipBuilder.HINT));
+        }
         if (data.signature() != null && data.signature().similarInjectionSource() != null) {
             var signature = data.signature();
             spec.line(Component.literal(signature.itemId().toString()).withStyle(TooltipBuilder.HINT));
             List<Chip> stats = new ArrayList<>();
             if (data.probability() != null) {
                 var value = JournalProbability.tooltipValue(data.probability());
-                if (data.probability() instanceof Probability.Sampled(var hits, var draws)) {
-                    value.append(" (").append(Integer.toString(hits)).append("/")
-                            .append(Integer.toString(draws)).append(")");
-                }
                 stats.add(new Chip(UiAtlas.TT_CHANCE, value, true));
             }
             if (data.count() >= 0) {
@@ -97,6 +97,9 @@ public final class JournalTooltipBuilder {
             }
             if (!stats.isEmpty()) {
                 spec.statStrip(stats, 0);
+            }
+            if (data.probability() != null) {
+                JournalProbability.appendDetails(spec, data.probability());
             }
             spec.line(Component.translatable(KEY_PREFIX + "item_hint.similar_injection_source",
                     LootReadableFormat.modDisplayName(signature.similarInjectionSource())).withStyle(TooltipBuilder.LABEL));

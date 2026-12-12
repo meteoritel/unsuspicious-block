@@ -7,7 +7,6 @@ import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStat
 import com.meteorite.unsuspiciousblock.core.journal.sync.ArchaeologyJournalLogSyncSessionHolder;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalStateFullPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
-import net.minecraft.nbt.CompoundTag;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -31,7 +30,8 @@ public final class JournalStateHandler {
         Kind kind = Kind.PROGRESS_CHANGE;
         long revision = state.getRevision();
         long ticket = session.progressTickets().latest();
-        byte[] wire = JournalWireNbt.encode(state.writeDirtyTablesToTag(dirty), kind, revision, ticket);
+        byte[] wire = JournalPersonalCodec.encode(kind, revision, ticket,
+                buf -> JournalPersonalCodec.writeProgress(buf, state, dirty));
         session.progress().offer(kind, revision, ticket, wire);
         logPrepared(kind, player, revision, ticket, dirty.size(), wire, dirty);
     }
@@ -44,12 +44,12 @@ public final class JournalStateHandler {
         var session = sessions.unsuspiciousblock$getArchaeologyJournalLogSyncSession();
         state.drainDirtyTables();
         ArchaeologyJournalServerCatalog.registerPrewarm(player, state.getTables().keySet(), false);
-        CompoundTag document = state.writeDirtyTablesToTag(state.getTables().keySet());
         Kind kind = Kind.PROGRESS_BASELINE;
         long revision = state.getRevision();
         long ticket = session.progressTickets().latest();
         session.progress().clear();
-        byte[] wire = JournalWireNbt.encode(document, kind, revision, ticket);
+        byte[] wire = JournalPersonalCodec.encode(kind, revision, ticket,
+                buf -> JournalPersonalCodec.writeProgress(buf, state, state.getTables().keySet()));
         session.progress().offer(kind, revision, ticket, wire);
         logPrepared(kind, player, revision, ticket, state.getTables().size(), wire, null);
     }

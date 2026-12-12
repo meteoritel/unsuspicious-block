@@ -3,6 +3,7 @@ package com.meteorite.unsuspiciousblock.core.loottable.signature;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootCodecCanonicalizer;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
 import net.minecraft.core.component.DataComponentPatch;
@@ -23,6 +24,7 @@ import java.util.Locale;
  */
 public record LootResultSignature(ResourceLocation itemId, SignatureType type, @Nullable String data) {
     private static final String STORED_KEY_PREFIX = "usb_sig";
+    private static final int SHORT_DIGEST_LENGTH = 8;
 
     public LootResultSignature {
         data = normalizeData(data);
@@ -87,7 +89,24 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
         return type == SignatureType.SIMILAR_INJECTION ? data : null;
     }
 
-    // 返回用于 NBT / 网络 / Map 键的稳定字符串
+    /** 公共引用只保留注册名、身份类型和不可逆的组件身份摘要。 */
+    public LootResultSignature displayReference() {
+        if (type != SignatureType.COMPONENT_EXACT || isDisplayReference()) return this;
+        var digest = LootCacheDigest.of(writer -> writer.text(toStoredKey()));
+        return new LootResultSignature(itemId, type, "#" + digest);
+    }
+
+    /** 仅供展示的变体标识不会交给物品组件解码器。 */
+    public boolean isDisplayReference() {
+        return type == SignatureType.COMPONENT_EXACT && data != null && data.startsWith("#") && data.length() == 65;
+    }
+
+    /** 短码仅供搜索和展示，定位仍使用完整摘要。 */
+    public String variantLabel() {
+        return data != null && isDisplayReference() ? data.substring(1, 1 + SHORT_DIGEST_LENGTH) : "";
+    }
+
+    /** 存档与本地索引键。 */
     public String toStoredKey() {
         return STORED_KEY_PREFIX + "|" + this.type.name() + "|" + this.itemId + "|" + encodeData(this.data);
     }
@@ -166,6 +185,7 @@ public record LootResultSignature(ResourceLocation itemId, SignatureType type, @
             return ItemStack.EMPTY;
         }
 
+        if (isDisplayReference()) return stack;
         if (this.type == SignatureType.COMPONENT_EXACT) {
             DataComponentPatch patch = decodeComponentPatch(this.data, ops);
             if (patch == null) return ItemStack.EMPTY;

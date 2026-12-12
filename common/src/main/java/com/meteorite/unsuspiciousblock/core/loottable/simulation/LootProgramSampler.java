@@ -8,6 +8,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gat
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -15,7 +16,6 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
@@ -29,19 +29,18 @@ final class LootProgramSampler {
     private final LootProgram program;
     private final Predicate<ItemStack> enabled;
     private final CatalogTopology.View catalogView;
-    private final Random random;
+    private final RandomSource random;
     private final Set<ResourceLocation> children = new HashSet<>();
     private final Set<List<LootCallSite>> calls = new HashSet<>();
     private final ReplayBudget budget;
     private @Nullable String unavailableReason;
-    private boolean probing;
 
     LootProgramSampler(LootProgram program, Predicate<ItemStack> enabled, CatalogTopology.View catalogView, long seed,
                        ReplayBudget budget) {
         this.program = program;
         this.enabled = enabled;
         this.catalogView = catalogView;
-        this.random = new Random(seed);
+        this.random = RandomSource.create(seed);
         this.budget = budget;
     }
 
@@ -76,11 +75,17 @@ final class LootProgramSampler {
         return items;
     }
 
-    List<Drop> startProbeDraw() {
-        probing = true;
+    List<Drop> startProbeDraw(long seed) {
+        random.setSeed(seed);
+        calls.clear();
+        children.clear();
         var items = new ArrayList<Drop>();
         table(program.root(), drop -> append(items, drop, program.splitRoot()), Route.ROOT, List.of());
         return items;
+    }
+
+    RandomSource drawRandom() {
+        return random;
     }
 
     void applyProbeModifier(LootProgram.Modifier modifier, List<Drop> items) {
@@ -90,7 +95,9 @@ final class LootProgramSampler {
     private void applyModifier(LootProgram.Modifier modifier, List<Drop> items,
                                Route<LootCallSite> route, List<LootCallSite> invocation) {
         charge();
-        if (probing && modifier.provenance().tier() == RuleProvenance.Tier.OPAQUE_FALLBACK) return;
+        if (modifier.provenance().tier() == RuleProvenance.Tier.OPAQUE_FALLBACK) {
+            throw new Unavailable("unbound_nested_modifier:" + modifier.id());
+        }
         if (!modifier.outer().known()) {
             throw new Unavailable("unbound_gate:" + modifier.id());
         }

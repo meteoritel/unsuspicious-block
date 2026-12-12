@@ -16,7 +16,7 @@ public record JournalTransferPayload(Kind kind, long revision, long ticket,
     public static final int HEADER_BYTES = 96;
     public static final int PIECE_BYTES = MAX_PAYLOAD_BYTES - HEADER_BYTES;
     public static final Type<JournalTransferPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "journal_transfer_v22"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "journal_transfer_v23"));
     public static final StreamCodec<RegistryFriendlyByteBuf, JournalTransferPayload> STREAM_CODEC = StreamCodec.of(
             (buffer, payload) -> {
                 buffer.writeEnum(payload.kind());
@@ -66,7 +66,7 @@ public record JournalTransferPayload(Kind kind, long revision, long ticket,
         public @NotNull Type<Cancel> type() { return TYPE; }
     }
 
-    /** 总预算与解码端共享。历史预算覆盖服务端分片存档的 NBT 读取配额。 */
+    /** 各业务流与解码端共享解压预算。 */
     public enum Kind {
         LOG_SUMMARY(Stream.LOG, 64),
         LOG_CHANGE(Stream.LOG, 64),

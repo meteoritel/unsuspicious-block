@@ -4,10 +4,8 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootSco
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootProbeAttachmentAccess;
 import com.mojang.authlib.GameProfile;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.util.RandomSource;
 import net.minecraft.world.food.FoodData;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.storage.loot.LootContext;
@@ -20,9 +18,7 @@ import net.neoforged.neoforge.common.util.FakePlayer;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -36,8 +32,6 @@ public final class NeoForgeBlackboxLootProbe {
             .required(LootContextParams.TOOL)
             .build();
 
-    private final Map<ServerLevel, ProbePlayer> players = new HashMap<>();
-
     /** 将专用假人的构造坐标绑定到本次已加载的试抽原点。 */
     public static @Nullable BlockPos constructionOrigin(ServerLevel level, GameProfile profile) {
         return profile == PROFILE ? BlackboxLootScope.origin(level) : null;
@@ -46,9 +40,19 @@ public final class NeoForgeBlackboxLootProbe {
     Optional<List<ItemStack>> apply(IGlobalLootModifier modifier, BlackboxLootTrial trial) {
         var site = trial.site();
         if (!site.loaded()) return Optional.empty();
+        var session = trial.session();
+        var context = session.context(() -> createContext(trial));
+        var result = BlackboxLootScope.run(site, site.biome(trial.draw()),
+                () -> modifier.apply(session.items(), context));
+        session.accept(result);
+        return Optional.of(result);
+    }
+
+    private static LootContext createContext(BlackboxLootTrial trial) {
+        var site = trial.site();
         var level = site.level();
-        var player = players.computeIfAbsent(level,
-                world -> BlackboxLootScope.run(site, null, () -> new ProbePlayer(world)));
+        var player = (ProbePlayer) trial.session().actor(() ->
+                BlackboxLootScope.run(site, null, () -> new ProbePlayer(level)));
         player.prepare(site.origin());
         var params = new LootParams.Builder(level)
                 .withParameter(LootContextParams.ORIGIN, site.origin())
@@ -56,14 +60,10 @@ public final class NeoForgeBlackboxLootProbe {
                 .withParameter(LootContextParams.TOOL, trial.tool().copy())
                 .withLuck(trial.luck())
                 .create(PARAMETERS);
-        var context = new LootContext.Builder(params)
-                .withOptionalRandomSource(RandomSource.create(trial.seed()))
+        return new LootContext.Builder(params)
+                .withOptionalRandomSource(trial.random())
                 .withQueriedLootTableId(trial.query())
                 .create(Optional.empty());
-        var copy = new ObjectArrayList<ItemStack>(trial.input().size());
-        for (var stack : trial.input()) copy.add(stack.copy());
-        var result = BlackboxLootScope.run(site, site.biome(trial.draw()), () -> modifier.apply(copy, context));
-        return Optional.of(result.stream().map(ItemStack::copy).toList());
     }
 
     private static final class ProbePlayer extends FakePlayer {

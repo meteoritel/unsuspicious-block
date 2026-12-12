@@ -59,6 +59,7 @@ public final class JournalProbability {
     /** 卡片所用的简短概率文本（基线使用紧凑星标并以冷石青色区分，避免满屏重复前缀）。 */
     public static Component card(Probability probability) {
         return switch (probability) {
+            case Probability.Joint joint -> card(joint.primary());
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
             case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
             case Probability.Baseline baseline -> text("probability_baseline_card", baselineNumeric(baseline));
@@ -68,6 +69,15 @@ public final class JournalProbability {
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? text("probability_miss")
                     : text("probability_approximate", percent(sampled.fraction(), RoundingMode.HALF_UP));
+            case Probability.Observed observed -> {
+                if (observed.isZeroHit()) {
+                    yield text("probability_miss");
+                }
+                String value = observed.confirmed() == observed.possible()
+                        ? percent(observed.lowerBound(), RoundingMode.HALF_UP)
+                        : range(observed.lowerBound(), observed.upperBound());
+                yield text("probability_approximate", value);
+            }
             case Probability.Unknown ignored -> text("probability_question");
             case Probability.Excluded ignored -> text("simulation.scope.excluded_card");
             case Probability.NeedsCondition needed -> text(ProbabilityFormat.hasUnresolvedConditions(needed.hints())
@@ -82,6 +92,7 @@ public final class JournalProbability {
 
     /** 是否有可呈现的数值、区间、参考值或样本。 */
     public static boolean hasNumericValue(Probability probability) {
+        if (probability instanceof Probability.Joint joint) return hasNumericValue(joint.primary());
         return probability.upperBound() >= 0 || probability instanceof Probability.Baseline
                 || probability instanceof Probability.Sampled;
     }
@@ -89,7 +100,9 @@ public final class JournalProbability {
     /** 羊皮纸浅底卡片的文字颜色，随概率类型区分。 */
     public static int color(Probability probability) {
         return switch (probability) {
+            case Probability.Joint joint -> color(joint.primary());
             case Probability.Exact ignored -> JournalTextColors.PROB_DEFAULT;
+            case Probability.Observed ignored -> JournalTextColors.PROB_RUNTIME;
             case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
             case Probability.Baseline baseline -> baseline.referenceReason() == null
                     ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_RUNTIME;
@@ -106,6 +119,7 @@ public final class JournalProbability {
     /** 暗底 Tooltip 中按概率类型着色的数值文本（以颜色与样式区分精确、估算、区间、参考基线与状态）。 */
     public static MutableComponent tooltipValue(Probability probability) {
         return switch (probability) {
+            case Probability.Joint joint -> tooltipValue(joint.primary());
             case Probability.Exact ignored -> card(probability).copy().withStyle(TooltipBuilder.TITLE);
             case Probability.Interval ignored -> card(probability).copy().withStyle(TooltipBuilder.NAME);
             case Probability.Baseline baseline -> text("probability_baseline_value", baselineNumeric(baseline)).copy()
@@ -115,6 +129,7 @@ public final class JournalProbability {
             case Probability.Sampled sampled -> sampled.hits() == 0
                     ? card(probability).copy().withStyle(TooltipBuilder.LABEL)
                     : card(probability).copy().withStyle(TooltipBuilder.ACCENT, ChatFormatting.ITALIC);
+            case Probability.Observed observed -> card(observed).copy().withStyle(TooltipBuilder.ACCENT);
             case Probability.Unknown ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
             case Probability.Excluded ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
             case Probability.NeedsCondition ignored -> card(probability).copy().withStyle(TooltipBuilder.LABEL);
@@ -155,9 +170,11 @@ public final class JournalProbability {
             return UiAtlas.icon(UiAtlas.Icon.HELP);
         }
         return switch (probability) {
+            case Probability.Joint ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Exact ignored -> UiAtlas.icon(UiAtlas.Icon.CHECK);
             case Probability.Interval ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Baseline ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
+            case Probability.Observed ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Sampled ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Estimated ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
             case Probability.Unknown ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
@@ -170,6 +187,33 @@ public final class JournalProbability {
         boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
         List<Detail> out = new ArrayList<>();
         switch (probability) {
+            case Probability.Joint joint -> {
+                if (!(joint.model() instanceof Probability.Unknown)) {
+                    out.addAll(details(joint.model()));
+                }
+                for (var layer : joint.layers()) {
+                    String value = layer.lower() == layer.upper()
+                            ? percent(layer.lower(), RoundingMode.HALF_UP) : range(layer.lower(), layer.upper());
+                    Component estimate = layer.possible() == 0 ? text("probability_miss") : text("probability_approximate", value);
+                    out.add(new Detail(text("joint_layer", layer.biome().toString(), layer.region() + 1, estimate,
+                            layer.confirmed(), layer.possible(), layer.draws(), layer.quantity()), TooltipBuilder.HINT));
+                    if (layer.stratified()) {
+                        out.add(new Detail(text("joint_weights", percent(layer.prefixMass(), RoundingMode.HALF_UP),
+                                layer.retained(), layer.prefix(), layer.confirmed() - layer.retained(),
+                                layer.draws() - layer.prefix()), TooltipBuilder.HINT));
+                    }
+                    var bounds = layer.confidence();
+                    if (bounds == null) {
+                        out.add(new Detail(text("sample_descriptive"), TooltipBuilder.HINT));
+                    } else {
+                        boolean precise = layer.confirmed() == layer.possible() && bounds.precise(layer.lower());
+                        out.add(new Detail(text(precise ? "joint_precise" : "joint_interval",
+                                range(bounds.lower(), bounds.upper())), TooltipBuilder.HINT));
+                    }
+                }
+                out.add(new Detail(text("joint_budget"), TooltipBuilder.HINT));
+                if (joint.observation() != null) out.addAll(details(joint.observation()));
+            }
             case Probability.Exact ignored -> {
             }
             case Probability.Interval interval -> {
@@ -195,10 +239,25 @@ public final class JournalProbability {
                 }
                 out.add(new Detail(text("probability_samples_detail", sampled.hits(), sampled.draws()),
                         TooltipBuilder.HINT));
+                var confidence = sampled.confidence();
+                if (confidence == null) {
+                    out.add(new Detail(text("sample_descriptive"), TooltipBuilder.HINT));
+                } else {
+                    String reason = confidence.precise(sampled.fraction()) ? "sample_precise" : "sample_budget";
+                    out.add(new Detail(text(reason, range(confidence.lower(), confidence.upper())), TooltipBuilder.HINT));
+                }
             }
-            case Probability.Estimated ignored -> {
+            case Probability.Estimated ignored -> out.add(new Detail(text("condition_estimate"), TooltipBuilder.HINT));
+            case Probability.Observed(var confirmed, var possible, var draws) -> {
+                Component counts = confirmed == possible
+                        ? text("probability_observed", confirmed, draws)
+                        : text("probability_observed_range", confirmed, possible, draws);
+                out.add(new Detail(counts, TooltipBuilder.HINT));
             }
-            case Probability.Unknown ignored -> {
+            case Probability.Unknown(var reason) -> {
+                if (reason == UnknownReason.STEP_ONLY || reason == UnknownReason.MISSING_INPUT) {
+                    out.add(new Detail(playerReason(reason), TooltipBuilder.HINT));
+                }
             }
             case Probability.Excluded ignored ->
                     out.add(new Detail(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT));
@@ -291,6 +350,8 @@ public final class JournalProbability {
 
     private static Component playerReason(UnknownReason reason) {
         return text(switch (reason) {
+            case STEP_ONLY -> "unknown_reason.step_only";
+            case MISSING_INPUT -> "unknown_reason.missing_input";
             case NOT_SIMULATED -> "unknown_reason.not_simulated";
             case WORLD_FACT -> "unknown_reason.world_fact";
             case ENVIRONMENT_RANGE -> "probability_environment_range";
@@ -310,6 +371,8 @@ public final class JournalProbability {
             case UNCOVERED -> "unknown_reason.uncovered";
             case NO_REACHABLE_ENVIRONMENT -> "unknown_reason.no_reachable_environment";
             case UNPARSED -> "unknown_reason.unparsed";
+            case STEP_ONLY -> "unknown_reason.step_only";
+            case MISSING_INPUT -> "unknown_reason.missing_input";
             case NOT_SIMULATED -> "unknown_reason.not_simulated";
             case SIMULATION_FAILED -> "unknown_reason.simulation_failed";
             case UNSUPPORTED_EXECUTION, UNMODELED_MODIFIER -> "unknown_reason.unsupported_execution";

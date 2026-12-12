@@ -84,6 +84,11 @@ public final class ArchaeologyJournalState {
         return this.revision;
     }
 
+    /** 身份策略改变时以新修订发布进度，即使玩家未发生新收集。 */
+    public void invalidateProjection() {
+        dirtyTables.addAll(tables.keySet());
+    }
+
     // 收集并清空脏表集合，用于增量同步
     // 若存在脏表，递增 revision，保证一次增量同步只 +1
     // 这样一次业务操作内多次 markDirty 不会让 revision 跳跃，
@@ -97,26 +102,8 @@ public final class ArchaeologyJournalState {
         return dirty;
     }
 
-    // 将变更的表数据写入 NBT（仅包含脏表的进度）
-    public CompoundTag writeDirtyTablesToTag(Set<ResourceLocation> dirty) {
-        CompoundTag tag = new CompoundTag();
-        for (ResourceLocation tableId : dirty) {
-            TableProgress progress = this.tables.get(tableId);
-            if (progress != null) {
-                tag.put(tableId.toString(), progress.toTag());
-            }
-        }
-        return tag;
-    }
-
     /** 完整解析后再替换线路所列的表，返回旧表用于解锁通知。 */
-    public Map<ResourceLocation, TableProgress> applyPublication(CompoundTag tablesTag, boolean baseline) {
-        Map<ResourceLocation, TableProgress> incoming = new LinkedHashMap<>();
-        for (String key : tablesTag.getAllKeys()) {
-            ResourceLocation tableId = ResourceLocation.parse(key);
-            if (!tablesTag.contains(key, Tag.TAG_COMPOUND)) throw new IllegalArgumentException("Invalid archaeology progress table");
-            incoming.put(tableId, TableProgress.fromTag(tablesTag.getCompound(key)));
-        }
+    public Map<ResourceLocation, TableProgress> applyPublication(Map<ResourceLocation, TableProgress> incoming, boolean baseline) {
         Map<ResourceLocation, TableProgress> previous = new LinkedHashMap<>();
         if (baseline) {
             previous.putAll(this.tables);
@@ -356,6 +343,17 @@ public final class ArchaeologyJournalState {
 
     /** 一张表的揭示状态与逐签名收集进度。 */
     public static final class TableProgress {
+        /** 从完整的个人同步视图恢复，保留手动解锁但尚未获得的零计数。 */
+        public static TableProgress published(boolean unlocked, boolean all, boolean claimed,
+                                              Map<LootResultSignature, ItemProgress> items) {
+            var table = new TableProgress();
+            table.unlocked = unlocked || all;
+            table.allItemsUnlocked = all;
+            table.completionRewardClaimed = claimed;
+            items.forEach((signature, progress) -> table.items.put(signature.toStoredKey(), progress));
+            return table;
+        }
+
         private boolean unlocked;
         private boolean allItemsUnlocked;
         // 该表的 100% 完成奖励是否已发放；clear/removeTable 会移除整个 TableProgress 从而重置此标记
@@ -583,6 +581,15 @@ public final class ArchaeologyJournalState {
     }
 
     public static final class ItemProgress {
+        /** 解锁标志独立于累计次数。 */
+        public static ItemProgress published(boolean unlocked, int count) {
+            if (count < 0) throw new IllegalArgumentException("Negative item count");
+            var item = new ItemProgress();
+            item.unlocked = unlocked;
+            item.count = count;
+            return item;
+        }
+
         private boolean unlocked;
         private int count;
 

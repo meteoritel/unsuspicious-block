@@ -55,7 +55,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
     }
 
     record Gate(double lower, double chance, UnknownReason reason, boolean conditionRange,
-                @Nullable FactExpression fact, boolean estimated, boolean unreadableCondition) {
+                @Nullable FactExpression fact, boolean estimated, boolean unreadableCondition, boolean marginal) {
         static final Gate NEVER = probability(0);
         static final Gate ALWAYS = probability(1);
         static final Gate OPAQUE = new Gate(1, UnknownReason.UNSUPPORTED_EXECUTION);
@@ -65,11 +65,11 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
         }
 
         Gate(double lower, double chance, UnknownReason reason, boolean conditionRange) {
-            this(lower, chance, reason, conditionRange, null, false, false);
+            this(lower, chance, reason, conditionRange, null, false, false, false);
         }
 
         static Gate fact(ConditionIdentity name, UnknownReason reason) {
-            return new Gate(0, 1, reason, false, new FactValue(name, reason), false, false);
+            return new Gate(0, 1, reason, false, new FactValue(name, reason), false, false, false);
         }
 
         Gate resolve(Map<ConditionIdentity, Boolean> known) {
@@ -85,7 +85,7 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
         private Gate constrain(Gate fallback, FactExpression expression) {
             return new Gate(fallback.lower, fallback.chance, fallback.reason, fallback.conditionRange, expression,
-                    fallback.estimated, fallback.unreadableCondition);
+                    fallback.estimated, fallback.unreadableCondition, fallback.marginal);
         }
 
         static Gate probability(double chance) {
@@ -96,18 +96,26 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
             return lower == upper ? probability(lower) : new Gate(lower, upper, UnknownReason.BOUNDED_TRIGGER, true);
         }
 
-        static Gate estimate(double chance) {
-            return probability(chance).withEstimate(true);
+        static Gate estimate(double chance, boolean marginal) {
+            return new Gate(chance, chance, null, false, null, true, false, marginal);
+        }
+
+        private Gate derived(Gate other, Gate result) {
+            if (marginal || other.marginal) {
+                return new Gate(result.lower, result.chance, result.reason, result.conditionRange,
+                        result.fact, true, result.unreadableCondition, true);
+            }
+            return result.withEstimate(estimated || other.estimated);
         }
 
         Gate withEstimate(boolean dependency) {
             return dependency && !estimated
-                    ? new Gate(lower, chance, reason, conditionRange, fact, true, unreadableCondition) : this;
+                    ? new Gate(lower, chance, reason, conditionRange, fact, true, unreadableCondition, marginal) : this;
         }
 
         Gate withUnreadableCondition(boolean unreadable) {
             return unreadable && !unreadableCondition && !impossible()
-                    ? new Gate(lower, chance, reason, conditionRange, fact, estimated, true) : this;
+                    ? new Gate(lower, chance, reason, conditionRange, fact, estimated, true, marginal) : this;
         }
 
         boolean impossible() {
@@ -119,9 +127,13 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
         Gate and(Gate other) {
             if (impossible() || other.impossible()) return NEVER;
-            if (known() && other.known()) return probability(chance * other.chance).withEstimate(estimated || other.estimated);
-            if (independent() && other.independent()) return randomCondition(lower * other.lower, chance * other.chance)
-                    .withEstimate(estimated || other.estimated);
+            if (opposites(other)) return NEVER;
+            if (marginal && other.marginal) {
+                return derived(other, randomCondition(Math.max(0, lower + other.lower - 1), Math.min(chance, other.chance)));
+            }
+            if (independent() && other.independent()) {
+                return derived(other, randomCondition(lower * other.lower, chance * other.chance));
+            }
             var unknown = new Gate(Math.min(chance, other.chance), UnknownReason.limitingCause(reason, other.reason))
                     .withEstimate(estimated || other.estimated);
             return fact == null && other.fact == null ? unknown : constrain(unknown, new FactBinary(this, other, true));
@@ -129,21 +141,28 @@ record LootProgram(Table root, List<Modifier> modifiers, boolean splitRoot) {
 
         Gate or(Gate other) {
             if (equals(ALWAYS) || other.equals(ALWAYS)) return ALWAYS;
-            if (known() && other.known()) return probability(LootProbabilityMath.union(chance, other.chance))
-                    .withEstimate(estimated || other.estimated);
+            if (opposites(other)) return ALWAYS;
+            if (marginal && other.marginal) {
+                return derived(other, randomCondition(Math.max(lower, other.lower), Math.min(1, chance + other.chance)));
+            }
             if (independent() && other.independent()) {
-                return randomCondition(LootProbabilityMath.union(lower, other.lower),
-                        LootProbabilityMath.union(chance, other.chance)).withEstimate(estimated || other.estimated);
+                return derived(other, randomCondition(LootProbabilityMath.union(lower, other.lower),
+                        LootProbabilityMath.union(chance, other.chance)));
             }
             var unknown = new Gate(1, UnknownReason.limitingCause(reason, other.reason))
                     .withEstimate(estimated || other.estimated);
             return fact == null && other.fact == null ? unknown : constrain(unknown, new FactBinary(this, other, false));
         }
 
+        private boolean opposites(Gate other) {
+            // 只有环境事实共享一次取值。参数相同的随机判定仍各自掷骰。
+            return fact instanceof FactValue && other.fact instanceof FactNot(var negated) && fact.equals(negated.fact)
+                    || other.fact instanceof FactValue && fact instanceof FactNot(var input) && other.fact.equals(input.fact);
+        }
+
         Gate not() {
-            if (known()) return probability(1 - chance).withEstimate(estimated);
-            if (conditionRange) return randomCondition(1 - chance, 1 - lower).withEstimate(estimated);
-            var unknown = new Gate(1, reason).withEstimate(estimated);
+            if (independent()) return derived(this, randomCondition(1 - chance, 1 - lower));
+            var unknown = new Gate(1 - chance, 1 - lower, reason, false).withEstimate(estimated);
             return fact == null ? unknown : constrain(unknown, new FactNot(this));
         }
     }

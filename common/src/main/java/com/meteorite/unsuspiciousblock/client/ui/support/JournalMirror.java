@@ -2,23 +2,18 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.client.network.ClientNetwork;
-import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalLogState.TableLogHistory;
+import com.meteorite.unsuspiciousblock.core.journal.state.JournalLogMutation.ClearHistories;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogSummary.Table;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogSummary.Totals;
-import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireNbt;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalPersonalCodec;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalLogPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.c2s.RequestJournalLogPayload.Action;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.NbtUtils;
-import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,15 +107,13 @@ public final class JournalMirror {
         try {
             byte[] bytes = assembly.accept(piece, JournalClientConnection.transferTime());
             if (bytes == null) return;
-            long nbtBudget = kind == Kind.LOG_HISTORY ? kind.maxBytes() + 1024L * 1024 : kind.maxBytes() * 2L;
-            CompoundTag tag = JournalWireNbt.decode(bytes, kind.maxBytes(), nbtBudget);
             switch (kind) {
-                case LOG_SUMMARY -> applyBaseline(piece.revision(), tag);
-                case LOG_HISTORY -> applyHistory(tag);
-                case LOG_CHANGE -> applyChange(piece, tag);
+                case LOG_SUMMARY -> applyBaseline(piece.revision(), JournalPersonalCodec.decode(bytes, kind, JournalPersonalCodec::readSummary));
+                case LOG_HISTORY -> applyHistory(JournalPersonalCodec.decode(bytes, kind, JournalPersonalCodec::readHistory));
+                case LOG_CHANGE -> applyChange(piece, JournalPersonalCodec.decode(bytes, kind, JournalPersonalCodec::readDelta));
                 default -> throw new IllegalArgumentException("Expected a journal log transaction");
             }
-        } catch (IOException | RuntimeException exception) {
+        } catch (RuntimeException exception) {
             Constants.LOG.warn(Constants.LOG_TAG + "Failed to apply the archaeology log transaction", exception);
             recover();
         }
@@ -140,14 +133,9 @@ public final class JournalMirror {
         }
     }
 
-    private void applyBaseline(long revision, CompoundTag tag) {
-        Totals next = Totals.fromTag(tag.getCompound("totals"));
-        CompoundTag tables = tag.getCompound("tables");
-        Map<ResourceLocation, Table> nextSummaries = new LinkedHashMap<>();
-        for (String key : tables.getAllKeys()) {
-            nextSummaries.put(ResourceLocation.parse(key), Table.fromTag(tables.getCompound(key)));
-        }
-        summaries = nextSummaries;
+    private void applyBaseline(long revision, JournalPersonalCodec.Summary baseline) {
+        Totals next = baseline.totals();
+        summaries = baseline.tables();
         sortRevision++;
         commitTotals(next, revision);
         waitingSummary = false;
@@ -155,12 +143,11 @@ public final class JournalMirror {
         else recovered = false;
     }
 
-    private void applyHistory(CompoundTag tag) {
-        if (!ResourceLocation.parse(tag.getString("table")).equals(selected)) {
+    private void applyHistory(JournalPersonalCodec.History snapshot) {
+        if (!snapshot.table().equals(selected)) {
             throw new IllegalArgumentException("The received archaeology log history does not match the requested table");
         }
-        List<ExcavationLogEntry> next = tag.contains("history", Tag.TAG_COMPOUND)
-                ? TableLogHistory.fromTag(tag.getCompound("history")).getEntries() : List.of();
+        var next = snapshot.entries();
         entries.clear();
         next.forEach(entry -> entries.put(entry.entryId(), entry));
         publishHistory();
@@ -168,37 +155,32 @@ public final class JournalMirror {
         recovered = false;
     }
 
-    private void applyChange(JournalTransferPayload piece, CompoundTag tag) {
-        Totals next = Totals.fromTag(tag.getCompound("totals"));
-        if (tag.getBoolean("all")) {
-            if (tag.getBoolean("clear_tables")) summaries.clear();
+    private void applyChange(JournalTransferPayload piece, JournalPersonalCodec.Delta delta) {
+        Totals next = delta.totals();
+        if (delta.clear() != null) {
+            if (delta.clear() == ClearHistories.ALL_TABLES) summaries.clear();
             else summaries.replaceAll((id, summary) -> summary.emptyEntries());
             sortRevision++;
             if (status == Status.READY && !entries.isEmpty()) {
                 entries.clear();
                 publishHistory();
             }
-        } else if (tag.contains("table", Tag.TAG_STRING)) {
-            ResourceLocation tableId = ResourceLocation.parse(tag.getString("table"));
-            Table summary = tag.contains("summary", Tag.TAG_COMPOUND) ? Table.fromTag(tag.getCompound("summary")) : null;
+        } else if (delta.table() != null) {
+            ResourceLocation tableId = delta.table();
+            Table summary = delta.summary();
             boolean detail = piece.ticket() == historyTicket && tableId.equals(selected) && status == Status.READY;
-            ExcavationLogEntry updated = detail && tag.contains("entry", Tag.TAG_COMPOUND)
-                    ? ExcavationLogEntry.fromTag(tag.getCompound("entry")) : null;
-            if (detail && tag.contains("entry", Tag.TAG_COMPOUND) && updated == null) {
-                throw new IllegalArgumentException("Invalid archaeology log entry");
-            }
-            List<UUID> removed = new ArrayList<>();
-            if (detail) {
-                for (Tag id : tag.getList("removed", Tag.TAG_INT_ARRAY)) removed.add(NbtUtils.loadUUID(id));
-            }
+            var change = delta.detail();
             Table previous = summary == null ? summaries.remove(tableId) : summaries.put(tableId, summary);
             if (!Objects.equals(previous == null ? null : previous.latest(), summary == null ? null : summary.latest())) {
                 sortRevision++;
             }
-            if (detail && (summary == null || tag.getBoolean("clear") || updated != null || !removed.isEmpty())) {
-                if (summary == null || tag.getBoolean("clear")) entries.clear();
-                removed.forEach(entries::remove);
-                if (updated != null) entries.put(updated.entryId(), updated);
+            if (detail && (summary == null || change != null)) {
+                if (summary == null || change.clearEntries()) entries.clear();
+                if (change != null) {
+                    change.removedEntryIds().forEach(entries::remove);
+                    var updated = change.entry();
+                    if (updated != null) entries.put(updated.entryId(), updated);
+                }
                 publishHistory();
             }
         }

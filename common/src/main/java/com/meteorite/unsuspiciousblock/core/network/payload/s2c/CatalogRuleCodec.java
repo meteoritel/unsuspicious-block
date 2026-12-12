@@ -123,7 +123,7 @@ final class CatalogRuleCodec {
                 }
                 depths.put(info, depth);
                 symbols.writeId(buf, info.functionType());
-                CatalogComponentCodec.write(buf, info.description());
+                JournalTextCodec.write(buf, info.description());
                 buf.writeEnum(info.fidelity());
                 buf.writeEnum(info.effect());
                 writeConditions(buf, pool.functionLinks(id).conditions(), profile);
@@ -144,7 +144,7 @@ final class CatalogRuleCodec {
                                     @Nullable CatalogEncodingProfile profile) {
             var info = pool.condition(id);
             symbols.writeId(buf, info.conditionType());
-            CatalogComponentCodec.write(buf, info.description());
+            JournalTextCodec.write(buf, info.description());
             var probability = info.probability();
             buf.writeBoolean(probability != null);
             if (probability != null) buf.writeFloat(probability);
@@ -195,7 +195,7 @@ final class CatalogRuleCodec {
             int conditionCount = readCount(buf);
             for (int i = 0; i < conditionCount; i++) {
                 ResourceLocation type = symbols.readId(buf);
-                Component description = CatalogComponentCodec.read(buf);
+                Component description = JournalTextCodec.read(buf);
                 Float probability = buf.readNullable(FriendlyByteBuf::readFloat);
                 ConditionIdentity identity = new ConditionIdentity(symbols.read(buf), buf.readBoolean());
                 ConditionTree.Kind kind = buf.readEnum(ConditionTree.Kind.class);
@@ -210,7 +210,7 @@ final class CatalogRuleCodec {
             int functionCount = readCount(buf);
             for (int i = 0; i < functionCount; i++) {
                 ResourceLocation type = symbols.readId(buf);
-                Component description = CatalogComponentCodec.read(buf);
+                Component description = JournalTextCodec.read(buf);
                 var fidelity = buf.readEnum(FunctionFidelity.class);
                 var effect = buf.readEnum(FunctionEffectKind.class);
                 var tests = readConditions(buf);
@@ -329,7 +329,7 @@ final class CatalogRuleCodec {
         buf.writeVarInt(entries.size());
         for (var entry : entries) {
             symbols.write(buf, entry.getKey());
-            symbols.write(buf, entry.getValue());
+            symbols.write(buf, JournalTextCodec.plain(entry.getValue()));
         }
     }
 
@@ -458,7 +458,7 @@ final class CatalogRuleCodec {
         buf.writeVarInt(rows.size());
         for (ConditionDisplayRow row : rows) {
             symbols.writeId(buf, row.conditionType());
-            CatalogComponentCodec.write(buf, row.description());
+            JournalTextCodec.write(buf, row.description());
             buf.writeBoolean(row.probability() != null);
             if (row.probability() != null) buf.writeFloat(row.probability());
             writeDisplayRows(buf, symbols, row.displayChildren());
@@ -472,7 +472,7 @@ final class CatalogRuleCodec {
         List<ConditionDisplayRow> rows = new ArrayList<>(count);
         for (int index = 0; index < count; index++) {
             ResourceLocation type = symbols.readId(buf);
-            Component description = CatalogComponentCodec.read(buf);
+            Component description = JournalTextCodec.read(buf);
             Float probability = buf.readBoolean() ? buf.readFloat() : null;
             rows.add(new ConditionDisplayRow(type, description, probability, readDisplayRows(buf, symbols, depth + 1),
                     readConditionMetadata(buf, symbols)));
@@ -484,7 +484,7 @@ final class CatalogRuleCodec {
         buf.writeVarInt(metadata.size());
         metadata.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             symbols.write(buf, entry.getKey());
-            symbols.write(buf, entry.getValue());
+            symbols.write(buf, JournalTextCodec.plain(entry.getValue()));
         });
     }
 

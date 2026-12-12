@@ -405,6 +405,9 @@ final class LootProgramEvaluator {
         }
 
         var fixed = guaranteed.finish();
+        if (options.stream().filter(option -> option.gate().marginal()).limit(2).count() > 1) {
+            unknown = UnknownReason.BOUNDED_TRIGGER;
+        }
         if (unknown != null) {
             var possible = fixed;
             for (var option : options) possible = possible.unionConservative(option.output());
@@ -510,6 +513,11 @@ final class LootProgramEvaluator {
             local.addAll(modifier.outer().facts());
             for (var effect : modifier.paths()) {
                 local.addAll(effect.gate().facts());
+                for (var draw : effect.weightedDraws()) {
+                    for (var choice : draw.choices()) {
+                        local.addAll(choice.gate().facts());
+                    }
+                }
                 for (var draw : effect.draws()) {
                     collectShared(tableFacts(draw.table()).reads(), seen, shared);
                 }
@@ -734,33 +742,58 @@ final class LootProgramEvaluator {
 
     private Vector pool(LootProgram.Pool pool, TableUse use) {
         var bounded = new IdentityHashMap<LootProgram.Entry, Integer>();
-        for (var entry : pool.entries()) collectRanges(entry, bounded);
-        if (bounded.isEmpty() || bounded.size() > MAX_POOL_CONDITION_RANGES) return poolAt(pool, use);
+        var marginals = new ArrayList<LootProgram.Entry>();
+        for (var entry : pool.entries()) {
+            collectRanges(entry, bounded, marginals);
+        }
+        // 同池多个未知资格的联合分布未给定。枚举可达的开关组合，保留分母竞争。
+        boolean dependent = marginals.size() > 1;
+        if (dependent) {
+            for (var entry : marginals) {
+                bounded.computeIfAbsent(entry, ignored -> bounded.size());
+            }
+        }
+        if (bounded.isEmpty()) return poolAt(pool, use);
+        if (bounded.size() > MAX_POOL_CONDITION_RANGES) {
+            if (dependent) throw new WeightWorkLimit();
+            return poolAt(pool, use);
+        }
 
         Vector result = null;
         for (int choices = 0; choices < 1 << bounded.size(); choices++) {
             int mask = choices;
-            var entries = pool.entries().stream().map(entry -> bindRanges(entry, bounded, mask)).toList();
+            var entries = pool.entries().stream().map(entry -> bindRanges(entry, bounded, mask, dependent)).toList();
             var endpoints = poolAt(new LootProgram.Pool(pool.gate(), pool.rolls(), entries, pool.functions(), pool.opaque()), use);
             result = result == null ? endpoints : result.combine(endpoints, Bounds::acrossCondition);
         }
         return Objects.requireNonNull(result);
     }
 
-    private void collectRanges(LootProgram.Entry entry, Map<LootProgram.Entry, Integer> bounded) {
-        if (gate(entry.gate()).conditionRange()) bounded.computeIfAbsent(entry, ignored -> bounded.size());
-        entry.children().forEach(child -> collectRanges(child, bounded));
+    private void collectRanges(LootProgram.Entry entry, Map<LootProgram.Entry, Integer> bounded,
+                               List<LootProgram.Entry> marginals) {
+        var eligibility = gate(entry.gate());
+        if (eligibility.marginal()) marginals.add(entry);
+        if (eligibility.conditionRange()) bounded.put(entry, bounded.size());
+        for (var child : entry.children()) {
+            collectRanges(child, bounded, marginals);
+        }
     }
 
-    private LootProgram.Entry bindRanges(LootProgram.Entry entry, Map<LootProgram.Entry, Integer> bounded, int mask) {
+    private LootProgram.Entry bindRanges(LootProgram.Entry entry, Map<LootProgram.Entry, Integer> bounded,
+                                         int mask, boolean dependent) {
         Integer index = bounded.get(entry);
         Gate gate = gate(entry.gate());
         if (index != null) {
-            gate = Gate.probability((mask & 1 << index) == 0 ? gate.lower() : gate.chance())
-                    .withEstimate(gate.estimated()).withUnreadableCondition(gate.unreadableCondition());
+            boolean high = (mask & 1 << index) != 0;
+            double chance = high ? gate.chance() : gate.lower();
+            if (dependent && gate.marginal()) {
+                chance = high ? 1 : 0;
+            }
+            gate = Gate.probability(chance).withEstimate(gate.estimated())
+                    .withUnreadableCondition(gate.unreadableCondition());
         }
         return new LootProgram.Entry(gate, entry.mode(),
-                entry.children().stream().map(child -> bindRanges(child, bounded, mask)).toList(), entry.tickets());
+                entry.children().stream().map(child -> bindRanges(child, bounded, mask, dependent)).toList(), entry.tickets());
     }
 
     private Vector poolAt(LootProgram.Pool pool, TableUse use) {

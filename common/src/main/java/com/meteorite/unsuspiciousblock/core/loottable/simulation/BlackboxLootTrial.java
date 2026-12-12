@@ -13,8 +13,12 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.RandomSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.LootContext;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
@@ -23,10 +27,46 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /** 平台单步试抽使用的场景快照、合成工具与输入栈。 */
 public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, Site site, int draw,
-                               ItemStack tool, float luck, long seed, List<ItemStack> input) {
+                               ItemStack tool, float luck, RandomSource random, Session session) {
+    /** 每个任务独占隔离角色，每抽独占上下文与原生修改器返回的列表。 */
+    public static final class Session {
+        private @Nullable ServerPlayer actor;
+        private @Nullable LootContext context;
+        private ObjectArrayList<ItemStack> items = new ObjectArrayList<>();
+
+        void begin() {
+            context = null;
+            items = new ObjectArrayList<>();
+        }
+
+        /** 只允许平台提供独立于真实玩家的试抽角色。 */
+        public ServerPlayer actor(Supplier<ServerPlayer> factory) {
+            if (actor == null) actor = factory.get();
+            return actor;
+        }
+
+        /** 仅首次进入本抽的原生槽时创建。 */
+        public LootContext context(Supplier<LootContext> factory) {
+            if (context == null) context = factory.get();
+            return context;
+        }
+
+        /** 供当前槽读取的原生列表。 */
+        public ObjectArrayList<ItemStack> items() {
+            return items;
+        }
+
+        /** 继续使用修改器交还的对象，包括栈身份和有序列表。 */
+        public void accept(ObjectArrayList<ItemStack> returned) {
+            items = returned;
+        }
+    }
+
+
     /** 请求位置只携带维度与坐标。同步状态在服务端捕获时签发。 */
     public record Position(ResourceKey<Level> dimension, Vec3 coordinates) {}
 
@@ -90,8 +130,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         }
         var replayBiomes = site.biomes().isEmpty()
                 ? List.of(site.level.getBiome(BlockPos.containing(site.origin()))) : site.biomes();
-        var keyBiomes = synced == null ? site.biomes() : replayBiomes;
-        var biomeIds = keyBiomes.stream().map(biome -> biome.unwrapKey().orElseThrow().location()).distinct().sorted().toList();
+        var biomeIds = replayBiomes.stream().map(biome -> biome.unwrapKey().orElseThrow().location()).distinct().sorted().toList();
         var ids = modifiers.stream().map(LootModifierRule::id).toList();
         var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids);
         return new Target(site, modifiers, key, replayBiomes);

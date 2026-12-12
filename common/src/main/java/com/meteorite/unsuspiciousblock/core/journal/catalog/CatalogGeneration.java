@@ -39,6 +39,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativePathReadability;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultPreviewCache;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Position;
@@ -129,6 +130,7 @@ public final class CatalogGeneration {
     private final Map<String, String> sourceNames;
     private final RegistryAccess registries;
     private final LootResultPreviewCache signaturePreviews;
+    private final Map<LootResultSignature, LootResultSignature> targets = new HashMap<>();
     private final @Nullable ReloadableServerRegistries.Holder runtimeRegistries;
     private CatalogReadSnapshot readSnapshot;
     private Map<ResourceLocation, String> detailHashes = Map.of();
@@ -155,6 +157,9 @@ public final class CatalogGeneration {
         this.parents = Map.copyOf(parents);
         this.itemIdentity = itemIdentity;
         this.staticTables = new CatalogQueryIndex(staticTables);
+        for (var table : staticTables.values()) {
+            for (var item : table.items()) registerTarget(item.signature());
+        }
         this.rulePool = rulePool;
         this.invocationResources = invocationResources;
         this.conditionTrials = invocationResources == null ? null : new LootConditionTrials(invocationResources.level());
@@ -199,8 +204,32 @@ public final class CatalogGeneration {
     }
 
     ScenarioMeasurementDelta delta(BoundInvocation bound, SimulationInput input, SimulationMeasurement reading, EvaluationStatus status) {
+        reading.discoveredSignatures().values().forEach(this::registerTarget);
         return CatalogDisplayDerivation.delta(bound.staticProjection().table(), bound.planningTable(),
                 bound.constraints(), input, withObservations(bound, input, reading), status, signaturePreviews.ops());
+    }
+
+    private void registerTarget(LootResultSignature signature) {
+        if (signature.type() != LootResultSignature.SignatureType.COMPONENT_EXACT) return;
+        var reference = signature.displayReference();
+        var registered = targets.putIfAbsent(reference, signature);
+        if (registered != null && !registered.equals(signature)) {
+            throw new IllegalStateException("Ambiguous journal target for " + reference.itemId());
+        }
+    }
+
+    @Nullable String resolveTarget(BoundInvocation bound, String key) {
+        if (bound.ref().generation() != generation()) return null;
+        var reference = LootResultSignature.fromStoredKey(key);
+        if (reference == null || !reference.toStoredKey().equals(key)) return null;
+        var original = reference.isDisplayReference() ? targets.get(reference) : reference;
+        if (original == null) return null;
+        for (var item : bound.planningTable().items()) {
+            if (item.signature().equals(original) && original.displayReference().equals(reference)) {
+                return original.toStoredKey();
+            }
+        }
+        return null;
     }
 
     private SimulationMeasurement withObservations(BoundInvocation bound, SimulationInput input,
@@ -212,7 +241,7 @@ public final class CatalogGeneration {
         var key = observationKey(bound, input);
         if (key == null) return reading;
         var samples = observationStore().read(key, structure);
-        return samples == null ? reading : samples.apply(reading, bound.planningTable(), input.disabledMods());
+        return samples == null ? reading : samples.apply(reading, bound.planningTable());
     }
 
     private @Nullable LootInvocationAddress observationAddress(ResourceLocation table) {
@@ -253,6 +282,12 @@ public final class CatalogGeneration {
     }
 
     @Nullable LootRuntimeObservationStore.Key observationKey(BoundInvocation bound, SimulationInput input) {
+        // 真实抽取没有排除来源，也未按自选地点和额外条件分层。
+        if (!input.disabledMods().isEmpty()) return null;
+        var defaults = bound.constraints().baselineInput();
+        boolean aggregate = input.environment() == SimulationInput.Environment.ALL && input.enabledConditions().isEmpty();
+        if (!aggregate && (input.environment() != defaults.environment()
+                || !input.enabledConditions().equals(defaults.enabledConditions()))) return null;
         var plan = bound.plan(input);
         var params = input.params();
         return observationKey(bound, plan.host().fact(LootContextParams.THIS_ENTITY) == LootHost.Fact.PRESENT,
@@ -651,7 +686,7 @@ public final class CatalogGeneration {
         var watch = observationWatches.get(player);
         if (watch == null || watch.site() == null) return reading;
         var evidence = blackboxEvidence.get(new ProbeScenario(bound.ref().address(), input, watch.site(), watch.enchantments()));
-        return evidence == null ? reading : evidence.apply(reading, bound.planningTable());
+        return evidence == null ? reading : evidence.apply(reading);
     }
 
     void forgetWatcher(UUID player) {

@@ -57,7 +57,7 @@ import java.util.function.Predicate;
  */
 final class LootProbabilitySimulationJob {
     // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
-    static final int MEASUREMENT_ALGORITHM_VERSION = 8;
+    static final int MEASUREMENT_ALGORITHM_VERSION = 10;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     /** 后台提交后在当前 tick 剩余预算内的短时等待上限，消除轻量表的整 tick 空等。 */
@@ -293,7 +293,6 @@ final class LootProbabilitySimulationJob {
     private boolean compileRegions(Preparation state, long deadlineNanos) {
         var regions = state.plan.regions();
         var trials = request.conditionTrials();
-        trials.startSlice(deadlineNanos);
         boolean compiledAny = false;
         while (state.nextRegion < regions.size()) {
             if (compiledAny && System.nanoTime() >= deadlineNanos) {
@@ -302,24 +301,27 @@ final class LootProbabilitySimulationJob {
             var region = regions.get(state.nextRegion);
             compiledAny = true;
             try {
-                if (state.pendingTrial != null) {
-                    trials.resume(state.pendingTrial);
-                    state.pendingTrial = null;
-                    if (System.nanoTime() >= deadlineNanos) {
+                if (state.pendingTrials != null) {
+                    if (!state.pendingTrials.advance(deadlineNanos) || System.nanoTime() >= deadlineNanos) {
                         return false;
                     }
+                    state.pendingTrials = null;
                 }
+                var plan = trials.new Plan();
                 var compiler = new LootProgramCompiler(level, state.profile, state.host,
-                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables(), request.enchantments(), stackEnchantments);
-                var program = compiler.compileWithTrials(invocation, trials);
-                unreproducibleTrial |= compiler.hasUnreproducibleTrial();
+                        state.tables, state.rules, region, state.sharedTables, state.plan.sensitiveTables(),
+                        request.enchantments(), stackEnchantments, plan);
+                boolean observeHistory = captureProbePrograms || !callGroups.isEmpty() || !rawTable.childTables().isEmpty();
+                var program = compiler.compile(invocation, observeHistory);
+                if (plan.pending()) {
+                    state.pendingTrials = plan;
+                    continue;
+                }
+                unreproducibleTrial |= !plan.reproducible();
                 state.programs.add(program);
                 if (captureProbePrograms) {
                     probePrograms.add(new BlackboxLootProbe.Region(region, program));
                 }
-            } catch (LootConditionTrials.Yield pending) {
-                state.pendingTrial = pending;
-                return false;
             } catch (LootProgramCompiler.UnsupportedRule failure) {
                 state.complete = false;
             }
@@ -348,7 +350,7 @@ final class LootProbabilitySimulationJob {
         private final DynamicOps<JsonElement> signatureOps;
         private final Map<LootProgramCompiler.TableCall, LootProgram.Table> sharedTables = new LinkedHashMap<>();
         private final List<LootProgram> programs = new ArrayList<>();
-        private @Nullable LootConditionTrials.Yield pendingTrial;
+        private @Nullable LootConditionTrials.Plan pendingTrials;
         private int nextRegion;
         private boolean complete;
 
@@ -523,6 +525,11 @@ final class LootProbabilitySimulationJob {
             this.samplingStatus = "no_replayable_target";
             return new Evaluation(exact, null);
         }
+        int units = items.size() + identities.size() + groups.size() + children.size();
+        for (var readings : calls.values()) {
+            units += readings.size();
+        }
+        var confirmation = new SamplingPlan(Math.max(1, units));
         long seed = fingerprint == null ? ThreadLocalRandom.current().nextLong() : fingerprint.digest().first();
         return new Evaluation(exact, limit -> {
             var partial = exact;
@@ -532,14 +539,14 @@ final class LootProbabilitySimulationJob {
             for (var batch : batches.entrySet()) {
                 var targets = batch.getValue();
                 var sampler = new LootProgramSampler(batch.getKey(), enabled, this.catalogView, seed, budget);
-                int draws = sampler.batchSize(Math.min(requested, limit - this.samples));
+                int draws = SamplingPlan.checkpoint(sampler.batchSize(Math.min(requested, limit - this.samples)));
                 if (draws == 0) samplingUnavailable(sampler.unavailableReason());
-                else partial = sample(sampler, draws, partial, classify, targets);
+                else partial = sample(sampler, draws, partial, classify, targets, confirmation);
             }
             for (var batch : childBatches.entrySet()) {
                 var sampler = new LootProgramSampler(batch.getKey(), enabled, this.catalogView, seed, budget);
-                int draws = sampler.batchSize(Math.min(requested, limit - this.samples));
-                partial = sampleCalls(sampler, partial, parentDepth, batch.getValue(), draws);
+                int draws = SamplingPlan.checkpoint(sampler.batchSize(Math.min(requested, limit - this.samples)));
+                partial = sampleCalls(sampler, partial, parentDepth, batch.getValue(), draws, confirmation);
             }
             return partial;
         });
@@ -547,7 +554,7 @@ final class LootProbabilitySimulationJob {
 
     private static boolean replayable(@Nullable Probability evidence) {
         return evidence instanceof Probability.Unknown(var reason) && switch (reason) {
-            case UNMODELED_MODIFIER, WORLD_FACT, PLAYER_STATE, NO_REACHABLE_ENVIRONMENT -> false;
+            case UNMODELED_MODIFIER, WORLD_FACT, PLAYER_STATE, NO_REACHABLE_ENVIRONMENT, MISSING_INPUT, STEP_ONLY -> false;
             default -> true;
         };
     }
@@ -566,7 +573,8 @@ final class LootProbabilitySimulationJob {
     }
 
     private SimulationMeasurement sample(LootProgramSampler sampler, int draws, SimulationMeasurement partial,
-                                         Function<ItemStack, LootResultSignature> match, ReplayTargets targets) {
+                                         Function<ItemStack, LootResultSignature> match, ReplayTargets targets,
+                                         SamplingPlan confirmation) {
         Map<String, Integer> hits = new HashMap<>();
         Map<String, Integer> groupHits = new HashMap<>();
         Map<ResourceLocation, Integer> identityHits = new HashMap<>();
@@ -623,15 +631,15 @@ final class LootProbabilitySimulationJob {
         this.samples += draws;
         Map<String, Evidence> items = new LinkedHashMap<>(partial.itemProbabilities());
         items.replaceAll((key, value) -> targets.items.contains(key)
-                ? new Probability.Sampled(hits.getOrDefault(key, 0), draws) : value);
-        discovered.forEach((key, signature) -> items.putIfAbsent(key,
-                new Probability.Sampled(hits.getOrDefault(key, 0), draws)));
+                ? confirmation.reading(hits.getOrDefault(key, 0), draws) : value);
+        discovered.forEach((key, signature) -> items.computeIfAbsent(key,
+                ignored -> new Probability.Sampled(hits.getOrDefault(key, 0), draws, null)));
         Map<String, Evidence> groups = new LinkedHashMap<>(partial.groupProbabilities());
         groups.replaceAll((source, value) -> targets.groups.contains(source)
-                ? new Probability.Sampled(groupHits.getOrDefault(source, 0), draws) : value);
+                ? confirmation.reading(groupHits.getOrDefault(source, 0), draws) : value);
         Map<ResourceLocation, Evidence> identities = new LinkedHashMap<>(partial.identityProbabilities());
         identities.replaceAll((id, evidence) -> targets.identities.contains(id)
-                ? new Probability.Sampled(identityHits.getOrDefault(id, 0), draws) : evidence);
+                ? confirmation.reading(identityHits.getOrDefault(id, 0), draws) : evidence);
         Map<String, List<String>> discoveredSources = new LinkedHashMap<>();
         inline.forEach((key, sources) -> discoveredSources.put(key, sources.stream().sorted().toList()));
         Map<String, List<ResourceLocation>> discoveredChildren = new LinkedHashMap<>();
@@ -642,7 +650,8 @@ final class LootProbabilitySimulationJob {
     }
 
     private SimulationMeasurement sampleCalls(LootProgramSampler sampler, SimulationMeasurement partial, int parentDepth,
-                                              Set<ResourceLocation> targetsToRead, int draws) {
+                                              Set<ResourceLocation> targetsToRead, int draws,
+                                              SamplingPlan confirmation) {
         if (draws == 0) {
             samplingUnavailable(sampler.unavailableReason());
             return partial;
@@ -678,13 +687,13 @@ final class LootProbabilitySimulationJob {
         partial.callProbabilities().forEach((target, values) -> {
             var readings = new LinkedHashMap<>(values);
             readings.replaceAll((address, value) -> targetsToRead.contains(target) && replayable(value)
-                    ? new Probability.Sampled(hits.getOrDefault(address.path().subList(parentDepth, address.path().size()), 0), draws)
+                    ? confirmation.reading(hits.getOrDefault(address.path().subList(parentDepth, address.path().size()), 0), draws)
                     : value);
             calls.put(target, Map.copyOf(readings));
         });
         var children = new LinkedHashMap<>(partial.childProbabilities());
         children.replaceAll((target, value) -> targetsToRead.contains(target) && replayable(value) && calls.containsKey(target)
-                ? new Probability.Sampled(groupHits.getOrDefault(target, 0), draws) : value);
+                ? confirmation.reading(groupHits.getOrDefault(target, 0), draws) : value);
         return new SimulationMeasurement(partial.itemProbabilities(), children, partial.groupProbabilities(),
                 partial.discoveredSignatures(), partial.discoveredDirectly(), partial.discoveredChildSources(),
                 partial.discoveredInlineSources(), partial.possibleUnlisted(), partial.identityProbabilities(),

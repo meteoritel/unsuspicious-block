@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.c2s;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.JournalTargetCodec;
 import com.meteorite.unsuspiciousblock.core.network.payload.ScenarioSelection;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
@@ -19,10 +20,10 @@ public record RequestSimulationAssistPayload(long requestId, SimulationAssistTar
             StreamCodec.of((buf, p) -> {
                 buf.writeVarLong(p.requestId());
                 buf.writeEnum(p.target().kind());
-                buf.writeUtf(p.target().value());
+                JournalTargetCodec.writeKey(buf, p.target().value());
                 ScenarioSelection.STREAM_CODEC.encode(buf, p.selection());
             }, buf -> new RequestSimulationAssistPayload(buf.readVarLong(),
-                    new SimulationAssistTarget(buf.readEnum(SimulationAssistTarget.Kind.class), buf.readUtf()),
+                    new SimulationAssistTarget(buf.readEnum(SimulationAssistTarget.Kind.class), JournalTargetCodec.readKey(buf)),
                     ScenarioSelection.STREAM_CODEC.decode(buf)));
 
     @Override

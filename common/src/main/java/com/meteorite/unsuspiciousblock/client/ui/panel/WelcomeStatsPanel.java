@@ -353,9 +353,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
                 LootResultSignature signature = LootResultSignature.fromStoredKey(loot.getKey());
                 int count = loot.getValue();
                 if (signature == null || count <= 0) continue;
-                ItemStack stack = JournalClientConnection.previewSignature(signature);
-                if (stack.isEmpty()) continue;
-                items.add(new LatestItem(signature, stack.copyWithCount(Math.min(count, stack.getMaxStackSize()))));
+                items.add(new LatestItem(signature, JournalFormatHelper.historyStack(signature, count)));
             }
             this.latestItems = List.copyOf(items);
         }

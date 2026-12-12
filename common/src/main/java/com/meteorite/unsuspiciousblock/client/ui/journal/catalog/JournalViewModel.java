@@ -690,6 +690,9 @@ public class JournalViewModel {
                 && runtimeCandidates.directByItem().values().stream().anyMatch(items -> matchesItems(items, progress))) {
             return true;
         }
+        for (var signature : progress.historicalItems().keySet()) {
+            if (signature.isDisplayReference() && currentSearch.matchesItem(signature.itemId(), signature.variantLabel())) return true;
+        }
         for (var itemId : progress.collectedItemIds()) {
             var text = collectedItemSearchTexts.computeIfAbsent(itemId,
                     id -> LowercaseItem.of(id, CatalogIndexData.displayName(id, null).getString()));
@@ -700,13 +703,17 @@ public class JournalViewModel {
         return false;
     }
 
+    private static String searchName(LootResultSignature signature, Component name) {
+        return signature.isDisplayReference() ? name.getString() + " " + signature.variantLabel() : name.getString();
+    }
+
     private boolean matchesItems(List<ItemSummary> items, ProgressView progress) {
         for (var item : items) {
             if (!progress.isItemUnlocked(item.signature())) {
                 continue;
             }
             var text = itemSearchTexts.computeIfAbsent(item, candidate -> LowercaseItem.of(
-                    candidate.itemId(), CatalogIndexData.displayName(candidate.itemId(), candidate.customName()).getString()));
+                    candidate.itemId(), searchName(candidate.signature(), CatalogIndexData.displayName(candidate.itemId(), candidate.customName()))));
             if (currentSearch.matchesItemLowercase(text)) return true;
         }
         return false;
@@ -941,7 +948,7 @@ public class JournalViewModel {
             int count = progress == null ? 0 : progress.getItemCountExact(signature);
             boolean unlocked = progress != null && progress.isItemUnlockedExact(signature);
             boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                    || currentSearch.matchesItem(itemId, name.getString());
+                    || currentSearch.matchesItem(itemId, searchName(signature, name));
             result.add(new DetailOverlayPanel.IntroItem(itemId, name, signature, unlocked, count, highlighted));
         });
         if (progress != null) {
@@ -950,9 +957,12 @@ public class JournalViewModel {
                     return;
                 }
                 ResourceLocation itemId = signature.itemId();
-                Component name = CatalogIndexData.displayName(itemId, null);
-                Component history = Component.translatable("screen.unsuspiciousblock.archaeology_journal.item_history", name);
-                boolean highlighted = currentSearch.matchesItem(itemId, name.getString());
+                Component name = BuiltInRegistries.ITEM.containsKey(itemId) ? CatalogIndexData.displayName(itemId, null)
+                        : Component.literal(itemId.toString());
+                Component history = signature.isDisplayReference()
+                        ? Component.translatable("screen.unsuspiciousblock.archaeology_journal.variant_history", name, signature.variantLabel())
+                        : Component.translatable("screen.unsuspiciousblock.archaeology_journal.item_history", name);
+                boolean highlighted = currentSearch.matchesItem(itemId, searchName(signature, name));
                 result.add(new DetailOverlayPanel.IntroItem(itemId, history, signature, true, count, highlighted));
             });
         }
@@ -966,7 +976,7 @@ public class JournalViewModel {
         }
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || unlocked && currentSearch.matchesItem(item.id(), item.displayName().getString());
+                || unlocked && currentSearch.matchesItem(item.id(), searchName(item.signature(), item.displayName()));
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
                 item.probability(), identityProbability, unlocked, count, item.signature(), highlighted,
@@ -982,7 +992,7 @@ public class JournalViewModel {
         }
         boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || unlocked && currentSearch.matchesItem(item.itemId(), name.getString());
+                || unlocked && currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.itemId(), name, null, probability, null,
                 unlocked, count, item.signature(), highlighted, List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),

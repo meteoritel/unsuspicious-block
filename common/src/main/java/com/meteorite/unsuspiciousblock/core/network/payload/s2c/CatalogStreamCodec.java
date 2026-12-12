@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.JournalTargetCodec;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootMeasurementCodec;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
@@ -14,7 +16,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasuremen
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.Discovery;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.ItemReading;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature.SignatureType;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.Section;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogRuleCodec.Symbols;
 import io.netty.buffer.Unpooled;
@@ -103,13 +104,13 @@ public final class CatalogStreamCodec {
             start = CatalogEncodingProfile.mark(profile);
             buf.writeVarInt(table.items().size());
             for (var item : table.items()) {
-                writeSignature(buf, item.signature());
+                JournalTargetCodec.write(buf, item.signature());
                 int flags = originsMask(item.origins()) << ORIGIN_SHIFT;
                 if (item.hasDirectSource()) flags |= DIRECT;
                 if (item.countsForCompletion()) flags |= COMPLETION;
                 if (item.customName() != null) flags |= CUSTOM_NAME;
                 buf.writeByte(flags);
-                if (item.customName() != null) CatalogComponentCodec.write(buf, item.customName());
+                if (item.customName() != null) JournalTextCodec.write(buf, item.customName());
             }
             section(profile, Section.ITEMS, start);
         }
@@ -136,10 +137,10 @@ public final class CatalogStreamCodec {
             var initialEntry = in.readNullable(FriendlyByteBuf::readResourceLocation);
             var digest = readDigest(in);
             var items = readList(in, item -> {
-                var signature = readSignature(item);
+                var signature = JournalTargetCodec.read(item);
                 int flags = item.readUnsignedByte();
                 return new ItemSummary(signature, (flags & DIRECT) != 0, (flags & COMPLETION) != 0,
-                        originsFromMask(flags >> ORIGIN_SHIFT), (flags & CUSTOM_NAME) == 0 ? null : CatalogComponentCodec.read(item));
+                        originsFromMask(flags >> ORIGIN_SHIFT), (flags & CUSTOM_NAME) == 0 ? null : JournalTextCodec.read(item));
             });
             return new TableSummary(id, type, coverage, (coverageFlags & 1) != 0, (coverageFlags & 2) != 0,
                     children, initialEntry, digest, items);
@@ -170,7 +171,7 @@ public final class CatalogStreamCodec {
             int start = CatalogEncodingProfile.mark(profile);
             symbols.writeId(out, table.id());
             symbols.write(out, table.type());
-            CatalogComponentCodec.write(out, table.displayName());
+            JournalTextCodec.write(out, table.displayName());
             out.writeBoolean(table.possibleUnlisted());
             out.writeCollection(table.childTables(), symbols::writeId);
             out.writeVarInt(table.items().size());
@@ -181,17 +182,15 @@ public final class CatalogStreamCodec {
             for (int i = 0; i < table.items().size(); i++) {
                 var item = table.items().get(i);
                 start = CatalogEncodingProfile.mark(profile);
-                symbols.writeId(out, item.id());
-                out.writeEnum(item.signature().type());
-                out.writeNullable(item.signature().data(), symbols::write);
+                JournalTargetCodec.write(out, item.signature());
                 out.writeVarInt(originsMask(item.origins()));
-                CatalogComponentCodec.writeOptional(out, CatalogIndexData.customName(item.id(), item.displayName()));
+                JournalTextCodec.writeOptional(out, CatalogIndexData.customName(item.id(), item.displayName()));
                 int nativeCount = detail.nativePathCounts().get(i);
                 out.writeVarInt(nativeCount + 1);
                 out.writeVarInt(item.acquisitionPaths().size());
                 section(profile, Section.ITEMS, start);
                 start = CatalogEncodingProfile.mark(profile);
-                CatalogComponentCodec.writeOptional(out, item.tooltipHint());
+                JournalTextCodec.writeOptional(out, item.tooltipHint());
                 section(profile, Section.HINTS, start);
                 for (int j = 0; j < item.acquisitionPaths().size(); j++) {
                     if (writePath(out, symbols, rules, item.acquisitionPaths().get(j), profile)) {
@@ -212,10 +211,10 @@ public final class CatalogStreamCodec {
             out.writeVarInt(table.modifierNotices().notices().size());
             for (var notice : table.modifierNotices().notices()) {
                 symbols.writeId(out, notice.id());
-                CatalogComponentCodec.write(out, notice.source());
+                JournalTextCodec.write(out, notice.source());
                 out.writeEnum(notice.impact());
                 out.writeBoolean(notice.worldDependent());
-                symbols.write(out, notice.diagnostic());
+                symbols.write(out, JournalTextCodec.plain(notice.diagnostic()));
                 rules.writeConditions(out, notice.conditions(), profile);
             }
             section(profile, Section.CHILDREN, start);
@@ -236,22 +235,22 @@ public final class CatalogStreamCodec {
         var rules = new CatalogRuleCodec.Reader(buf, symbols);
         var id = symbols.readId(buf);
         var type = symbols.read(buf);
-        var name = CatalogComponentCodec.read(buf);
+        var name = JournalTextCodec.read(buf);
         boolean possibleUnlisted = buf.readBoolean();
         var children = readList(buf, symbols::readId);
         int itemCount = readCount(buf);
         var items = new ArrayList<ItemDefinition>(itemCount);
         var nativePathCounts = new ArrayList<Integer>(itemCount);
         for (int i = 0; i < itemCount; i++) {
-            var item = symbols.readId(buf);
-            var signature = new LootResultSignature(item, buf.readEnum(SignatureType.class), buf.readNullable(symbols::read));
+            var signature = JournalTargetCodec.read(buf);
+            var item = signature.itemId();
             var origins = originsFromMask(buf.readVarInt());
-            var customName = CatalogComponentCodec.readOptional(buf);
+            var customName = JournalTextCodec.readOptional(buf);
             int nativePaths = buf.readVarInt() - 1;
             int pathCount = readCount(buf);
             if (nativePaths < -1 || nativePaths > pathCount) throw new DecoderException("Invalid native path range");
             nativePathCounts.add(nativePaths);
-            var hint = CatalogComponentCodec.readOptional(buf);
+            var hint = JournalTextCodec.readOptional(buf);
             var paths = new ArrayList<LootAcquisitionPath>(pathCount);
             for (int j = 0; j < pathCount; j++) paths.add(readPath(buf, symbols, rules));
             items.add(new ItemDefinition(item, CatalogIndexData.displayName(item, customName), hint, PENDING, signature, paths, origins));
@@ -264,7 +263,7 @@ public final class CatalogStreamCodec {
         int omitted = buf.readVarInt();
         var notices = readList(buf, in -> {
             var rule = symbols.readId(in);
-            var source = CatalogComponentCodec.read(in);
+            var source = JournalTextCodec.read(in);
             var impact = in.readEnum(ModifierNotice.Impact.class);
             boolean worldDependent = in.readBoolean();
             var diagnostic = symbols.read(in);
@@ -328,7 +327,7 @@ public final class CatalogStreamCodec {
             out.writeVarInt(descriptor.branches().size());
             for (var branch : descriptor.branches()) {
                 out.writeUtf(branch.kind());
-                out.writeUtf(branch.target());
+                JournalTargetCodec.writeKey(out, branch.target());
                 rules.writeConditions(out, branch.conditions(), profile);
                 rules.writeConditions(out, branch.requirements(), profile);
                 writeLuckGate(out, branch.luck());
@@ -357,7 +356,7 @@ public final class CatalogStreamCodec {
         var rules = new CatalogRuleCodec.Reader(buf, Symbols.readHeader(buf));
         var options = readOptions(buf, rules);
         boolean revalidate = buf.readBoolean();
-        var branches = readList(buf, in -> new ScenarioBranch(in.readUtf(), in.readUtf(), rules.readConditions(in),
+        var branches = readList(buf, in -> new ScenarioBranch(in.readUtf(), JournalTargetCodec.readKey(in), rules.readConditions(in),
                 rules.readConditions(in), readLuckGate(in), in.readBoolean(), in.readUtf(), in.readUtf(),
                 in.readUtf(), in.readBoolean(), in.readUtf()));
         var entries = readInvocations(buf);
@@ -382,7 +381,7 @@ public final class CatalogStreamCodec {
         buf.writeVarInt(delta.items().size());
         delta.items().entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.comparing(LootResultSignature::toStoredKey)))
                 .forEach(entry -> {
-                    writeSignature(buf, entry.getKey());
+                    JournalTargetCodec.write(buf, entry.getKey());
                     var reading = entry.getValue();
                     writeProbability(buf, reading.probability());
                     writePathHints(buf, reading.hints());
@@ -391,8 +390,8 @@ public final class CatalogStreamCodec {
                     buf.writeCollection(reading.inlineSources(), FriendlyByteBuf::writeUtf);
                     buf.writeBoolean(reading.discovery() != null);
                     if (reading.discovery() != null) {
-                        CatalogComponentCodec.writeOptional(buf, reading.discovery().customName());
-                        CatalogComponentCodec.writeOptional(buf, reading.discovery().tooltipHint());
+                        JournalTextCodec.writeOptional(buf, reading.discovery().customName());
+                        JournalTextCodec.writeOptional(buf, reading.discovery().tooltipHint());
                     }
                 });
         section(profile, Section.ITEMS, start);
@@ -424,14 +423,14 @@ public final class CatalogStreamCodec {
         });
         buf.writeVarInt(delta.causes().size());
         delta.causes().keySet().stream().sorted().forEach(key -> {
-            buf.writeUtf(key);
+            JournalTargetCodec.writeKey(buf, key);
             var causes = delta.causes().get(key);
             buf.writeVarInt(causes.size());
             for (var cause : causes) {
                 buf.writeEnum(cause.reason());
                 buf.writeUtf(cause.stage());
                 LootInvocationCodec.writePath(buf, cause.path());
-                buf.writeUtf(cause.operation());
+                buf.writeUtf(JournalTextCodec.plain(cause.operation()));
             }
         });
         section(profile, Section.MEASUREMENTS, start);
@@ -445,14 +444,14 @@ public final class CatalogStreamCodec {
         var items = new LinkedHashMap<LootResultSignature, ItemReading>();
         int count = readCount(buf);
         for (int i = 0; i < count; i++) {
-            var signature = readSignature(buf);
+            var signature = JournalTargetCodec.read(buf);
             var probability = readProbability(buf);
             var hints = readPathHints(buf);
             boolean direct = buf.readBoolean();
             var children = readList(buf, FriendlyByteBuf::readResourceLocation);
             var inline = readList(buf, FriendlyByteBuf::readUtf);
             var discovery = buf.readBoolean()
-                    ? new Discovery(CatalogComponentCodec.readOptional(buf), CatalogComponentCodec.readOptional(buf)) : null;
+                    ? new Discovery(JournalTextCodec.readOptional(buf), JournalTextCodec.readOptional(buf)) : null;
             items.put(signature, new ItemReading(probability, hints, direct, children, inline, discovery));
         }
         var children = new LinkedHashMap<ResourceLocation, ChildReading>();
@@ -488,18 +487,6 @@ public final class CatalogStreamCodec {
         return HexFormat.of().formatHex(digest);
     }
 
-    private static void writeSignature(RegistryFriendlyByteBuf buf, LootResultSignature signature) {
-        buf.writeResourceLocation(signature.itemId());
-        buf.writeEnum(signature.type());
-        var data = signature.data();
-        buf.writeBoolean(data != null);
-        if (data != null) buf.writeUtf(data);
-    }
-
-    private static LootResultSignature readSignature(RegistryFriendlyByteBuf buf) {
-        return new LootResultSignature(buf.readResourceLocation(), buf.readEnum(SignatureType.class), buf.readNullable(FriendlyByteBuf::readUtf));
-    }
-
     private static void writeCoverage(RegistryFriendlyByteBuf buf, ProjectionCoverage coverage) {
         int mask = 0;
         for (var gap : coverage.gaps()) mask |= 1 << gap.ordinal();
@@ -532,7 +519,7 @@ public final class CatalogStreamCodec {
 
     private static void writeLabels(RegistryFriendlyByteBuf buf, List<Component> labels) {
         buf.writeVarInt(labels.size());
-        for (var label : labels) CatalogComponentCodec.write(buf, label);
+        for (var label : labels) JournalTextCodec.write(buf, label);
     }
 
     @FunctionalInterface
@@ -562,7 +549,7 @@ public final class CatalogStreamCodec {
         int count = readCount(buf);
         var observations = new LinkedHashMap<String, List<ObservationCause>>(count);
         for (int i = 0; i < count; i++) {
-            String key = buf.readUtf();
+            String key = JournalTargetCodec.readKey(buf);
             int causeCount = readCount(buf);
             var causes = new ArrayList<ObservationCause>(causeCount);
             for (int j = 0; j < causeCount; j++) {
@@ -601,7 +588,7 @@ public final class CatalogStreamCodec {
         buf.writeVarInt(mods.size());
         mods.keySet().stream().sorted().forEach(namespace -> {
             buf.writeUtf(namespace);
-            CatalogComponentCodec.write(buf, mods.get(namespace));
+            JournalTextCodec.write(buf, mods.get(namespace));
         });
         buf.writeVarInt(options.conditions().size());
         for (var option : options.conditions()) {
@@ -633,8 +620,8 @@ public final class CatalogStreamCodec {
         buf.writeVarInt(options.tools().size());
         for (var tool : options.tools()) {
             buf.writeResourceLocation(tool.id());
-            CatalogComponentCodec.write(buf, tool.displayName());
-            CatalogComponentCodec.writeOptional(buf, tool.predicateText());
+            JournalTextCodec.writeOptional(buf, CatalogIndexData.customName(tool.id(), tool.displayName()));
+            JournalTextCodec.writeOptional(buf, tool.predicateText());
         }
         buf.writeVarInt(options.enchantments().size());
         options.enchantments().entrySet().stream()
@@ -654,7 +641,7 @@ public final class CatalogStreamCodec {
         int count = SimulationInputCodec.count(buf, ScenarioControls.MAX_MODS);
         Map<String, Component> mods = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) {
-            mods.put(buf.readUtf(), CatalogComponentCodec.read(buf));
+            mods.put(buf.readUtf(), JournalTextCodec.read(buf));
         }
         count = SimulationInputCodec.count(buf, SimulationScenarioPlanner.MAX_CONDITIONS);
         List<ConditionOption> conditions = new ArrayList<>(count);
@@ -689,8 +676,8 @@ public final class CatalogStreamCodec {
         List<ToolOption> tools = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             ResourceLocation id = buf.readResourceLocation();
-            Component name = CatalogComponentCodec.read(buf);
-            Component predicate = CatalogComponentCodec.readOptional(buf);
+            Component name = CatalogIndexData.displayName(id, JournalTextCodec.readOptional(buf));
+            Component predicate = JournalTextCodec.readOptional(buf);
             tools.add(new ToolOption(id, name, predicate));
         }
         count = SimulationInputCodec.count(buf, 256);
@@ -711,6 +698,8 @@ public final class CatalogStreamCodec {
     private static final int PROB_BASELINE = 5;
     private static final int PROB_EXCLUDED = 6;
     private static final int PROB_ESTIMATED = 7;
+    private static final int PROB_OBSERVED = 8;
+    private static final int PROB_JOINT = 9;
 
     private static void writeProbability(RegistryFriendlyByteBuf buf, Probability probability) {
         switch (probability) {
@@ -727,10 +716,29 @@ public final class CatalogStreamCodec {
                 buf.writeDouble(lower);
                 buf.writeDouble(upper);
             }
+            case Probability.Joint(var model, var layers, var observation) -> {
+                buf.writeByte(PROB_JOINT);
+                writeProbability(buf, model);
+                buf.writeCollection(layers, LootMeasurementCodec::writeLayer);
+                buf.writeNullable(observation, (out, counts) -> {
+                    out.writeVarInt(counts.confirmed());
+                    out.writeVarInt(counts.possible());
+                    out.writeVarInt(counts.draws());
+                });
+            }
+            case Probability.Observed(var confirmed, var possible, var draws) -> {
+                buf.writeByte(PROB_OBSERVED);
+                buf.writeVarInt(confirmed);
+                buf.writeVarInt(possible);
+                buf.writeVarInt(draws);
+            }
             case Probability.Sampled sampled -> {
                 buf.writeByte(PROB_SAMPLED);
                 buf.writeVarInt(sampled.hits());
                 buf.writeVarInt(sampled.draws());
+                var confidence = sampled.confidence();
+                buf.writeBoolean(confidence != null);
+                if (confidence != null) buf.writeDouble(confidence.lower()).writeDouble(confidence.upper());
             }
             case Probability.Interval interval -> {
                 buf.writeByte(PROB_INTERVAL);
@@ -769,11 +777,25 @@ public final class CatalogStreamCodec {
 
     static Probability readProbability(RegistryFriendlyByteBuf buf) {
         int kind = buf.readByte();
+        if (kind != PROB_JOINT) return readSimpleProbability(buf, kind);
+        if (!(readSimpleProbability(buf, buf.readByte()) instanceof Probability.Evidence model)) {
+            throw new DecoderException("Invalid experiment model");
+        }
+        int count = readCount(buf);
+        var layers = new ArrayList<Probability.Layer>(count);
+        for (int index = 0; index < count; index++) layers.add(LootMeasurementCodec.readLayer(buf));
+        var observed = buf.readNullable(in -> new Probability.Observed(in.readVarInt(), in.readVarInt(), in.readVarInt()));
+        return new Probability.Joint(model, layers, observed);
+    }
+
+    private static Probability readSimpleProbability(RegistryFriendlyByteBuf buf, int kind) {
         return switch (kind) {
             case PROB_UNKNOWN -> Probability.unknown(buf.readEnum(UnknownReason.class));
             case PROB_EXACT -> new Probability.Exact(buf.readDouble());
             case PROB_ESTIMATED -> new Probability.Estimated(buf.readDouble(), buf.readDouble());
-            case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt());
+            case PROB_OBSERVED -> new Probability.Observed(buf.readVarInt(), buf.readVarInt(), buf.readVarInt());
+            case PROB_SAMPLED -> new Probability.Sampled(buf.readVarInt(), buf.readVarInt(),
+                    buf.readNullable(in -> new Probability.Confidence(in.readDouble(), in.readDouble())));
             case PROB_NEEDS_CONDITION -> Probability.needsCondition(readPathHints(buf));
             case PROB_INTERVAL ->
                     new Probability.Interval(buf.readDouble(), buf.readDouble(), buf.readEnum(UnknownReason.class));
@@ -802,7 +824,7 @@ public final class CatalogStreamCodec {
                 case PathHint.ReferencesParameter parameter -> {
                     buf.writeByte(0);
                     buf.writeEnum(parameter.kind());
-                    CatalogComponentCodec.writeOptional(buf, parameter.detail());
+                    JournalTextCodec.writeOptional(buf, parameter.detail());
                 }
                 case PathHint.ReferencesScenario scenario -> {
                     buf.writeByte(1);
@@ -828,14 +850,14 @@ public final class CatalogStreamCodec {
             byte kind = buf.readByte();
             if (kind == 0) {
                 ParameterKind parameterKind = buf.readEnum(ParameterKind.class);
-                Component detail = CatalogComponentCodec.readOptional(buf);
+                Component detail = JournalTextCodec.readOptional(buf);
                 hints.add(new PathHint.ReferencesParameter(parameterKind, detail));
                 continue;
             }
             if (kind == 1) {
-                hints.add(new PathHint.ReferencesScenario(readList(buf, CatalogComponentCodec::read)));
+                hints.add(new PathHint.ReferencesScenario(readList(buf, JournalTextCodec::read)));
             } else if (kind == 2) {
-                hints.add(new PathHint.UnresolvedConditions(readList(buf, CatalogComponentCodec::read)));
+                hints.add(new PathHint.UnresolvedConditions(readList(buf, JournalTextCodec::read)));
             } else if (kind == 3) {
                 hints.add(new PathHint.LuckThreshold(buf.readEnum(PathHint.LuckThreshold.Kind.class), buf.readDouble()));
             } else {

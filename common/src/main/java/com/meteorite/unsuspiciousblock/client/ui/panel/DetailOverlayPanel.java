@@ -28,6 +28,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
@@ -377,7 +378,8 @@ public final class DetailOverlayPanel implements PagePanel, UiInteractionSession
         /** 介绍与子表预览使用相同的签名图标。 */
         public static ItemStack previewStack(ResourceLocation id, LootResultSignature signature) {
             ItemStack preview = JournalClientConnection.previewSignature(signature);
-            return preview.isEmpty() ? new ItemStack(BuiltInRegistries.ITEM.get(id)) : preview;
+            if (!preview.isEmpty()) return preview;
+            return new ItemStack(BuiltInRegistries.ITEM.getOptional(id).orElse(Items.BARRIER));
         }
     }
 }

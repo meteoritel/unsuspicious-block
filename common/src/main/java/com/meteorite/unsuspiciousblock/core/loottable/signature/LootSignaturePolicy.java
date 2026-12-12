@@ -119,7 +119,7 @@ public final class LootSignaturePolicy {
         }
         var itemId = signature.itemId();
         if (components(itemId).isEmpty() || signature.isEnchantedVariant()) return LootResultSignature.plain(itemId);
-        if (signature.type() != LootResultSignature.SignatureType.COMPONENT_EXACT) return signature;
+        if (signature.type() != LootResultSignature.SignatureType.COMPONENT_EXACT || signature.isDisplayReference()) return signature;
         var patch = LootResultSignature.decodeComponentPatch(signature.data(), ops);
         if (patch == null) return signature;
         return LootResultSignature.ofIdentity(itemId, identityPatch(itemId, patch), ops);

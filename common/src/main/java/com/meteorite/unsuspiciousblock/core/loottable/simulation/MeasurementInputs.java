@@ -542,15 +542,7 @@ public final class MeasurementInputs {
     }
 
     private void conditionInputs(Writer out, LootItemCondition condition, JsonObject encoded) {
-        if (usesConditionTrial(condition)) {
-            out.integer(2);
-            trialCondition(out, condition);
-            return;
-        }
-        var semantic = rules.resolvedCondition(condition);
-        if (semantic != null) {
-            out.integer(1);
-            conditionSemantic(out, semantic);
+        if (writeConditionBinding(out, condition)) {
             return;
         }
         out.integer(0);
@@ -561,8 +553,26 @@ public final class MeasurementInputs {
         }
     }
 
-    private boolean usesConditionTrial(LootItemCondition condition) {
-        return rules.conditionSampling(condition) != null || rules.allowsAutomaticConditionTrial(condition);
+    private boolean writeConditionBinding(Writer out, LootItemCondition condition) {
+        var semantic = rules.resolvedCondition(condition);
+        var contract = rules.conditionSampling(condition);
+        if (contract == null && rules.allowsAutomaticConditionTrial(condition)) {
+            throw new UncapturedInput("automatic_condition_trial");
+        }
+        if (semantic == null && contract == null) {
+            return false;
+        }
+        out.integer(1);
+        optional(out, semantic, MeasurementInputs::conditionSemantic);
+        bool(out, contract != null);
+        if (contract != null) {
+            trialCondition(out, condition);
+            bool(out, contract.readsLuck());
+            bool(out, contract.readsQuery());
+            var parameters = contract.additionalParams().stream().map(Object::toString).sorted().toList();
+            list(out, parameters, Writer::text);
+        }
+        return true;
     }
 
     private static void trialCondition(Writer out, LootItemCondition condition) {
@@ -756,13 +766,7 @@ public final class MeasurementInputs {
         if (external(id)) {
             if (structureOnly) return;
             var decoded = LootItemCondition.DIRECT_CODEC.parse(lootOps, object).result().orElseThrow(UncapturedInput::new);
-            var semantic = rules.resolvedCondition(decoded);
-            if (semantic != null) {
-                conditionSemantic(out, semantic);
-                return;
-            }
-            if (usesConditionTrial(decoded)) {
-                trialCondition(out, decoded);
+            if (writeConditionBinding(out, decoded)) {
                 return;
             }
             if (decoded instanceof LootWorldCondition) {

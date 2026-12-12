@@ -2,7 +2,6 @@ package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -58,42 +57,50 @@ public final class LootObservationSamples {
     }
 
     private static <T> void increment(Map<T, Integer> counts, T target) {
-        if (counts.size() < MAX_TARGETS || counts.containsKey(target)) counts.merge(target, 1, Integer::sum);
+        if (canCount(counts, target)) {
+            counts.merge(target, 1, Integer::sum);
+        }
     }
 
     /** 用实际样本补充未知的类似物品和来源组，既有数值维持其原口径。 */
-    public SimulationMeasurement apply(SimulationMeasurement base, TableDefinition table, List<String> disabled) {
+    public SimulationMeasurement apply(SimulationMeasurement base, TableDefinition table) {
         var items = new LinkedHashMap<>(base.itemProbabilities());
         var signatures = new LinkedHashMap<>(base.discoveredSignatures());
         var inline = new LinkedHashMap<>(base.discoveredInlineSources());
         var groupProbabilities = new LinkedHashMap<>(base.groupProbabilities());
         var sources = new LinkedHashSet<String>();
+        var candidates = new LinkedHashSet<>(injections.keySet());
         for (var item : table.items()) {
-            var signature = item.signature();
-            if (signature.similarInjectionSource() != null && !disabled.contains(signature.similarInjectionSource())) {
-                String key = signature.toStoredKey();
-                if (items.get(key) instanceof Probability.Unknown && !injections.containsKey(signature)
-                        && ambiguousItems.containsKey(item.id())) {
-                    items.put(key, evidence(0, ambiguousItems.get(item.id())));
-                }
-                sources.add(signature.similarInjectionSource());
+            if (item.signature().similarInjectionSource() != null) {
+                candidates.add(item.signature());
             }
         }
-        injections.forEach((signature, hits) -> {
+        for (var signature : signatures.values()) {
+            if (signature.similarInjectionSource() != null) {
+                candidates.add(signature);
+            }
+        }
+
+        for (var signature : candidates) {
             String owner = Objects.requireNonNull(signature.similarInjectionSource());
-            if (disabled.contains(owner)) return;
-            String key = signature.toStoredKey();
-            signatures.putIfAbsent(key, signature);
-            inline.putIfAbsent(key, List.of(owner));
             sources.add(owner);
-            int possible = ambiguousItems.getOrDefault(signature.itemId(), 0) - overlap.getOrDefault(signature, 0);
-            items.merge(key, evidence(hits, possible), LootObservationSamples::fillUnknown);
-        });
+            String key = signature.toStoredKey();
+            if (injections.containsKey(signature)) {
+                signatures.putIfAbsent(key, signature);
+                inline.putIfAbsent(key, List.of(owner));
+            }
+            // 目标表饱和后，未记录的物品可能已命中，不能推得零次。
+            if (canCount(injections, signature) && canCount(ambiguousItems, signature.itemId())) {
+                int hits = injections.getOrDefault(signature, 0);
+                int ambiguous = ambiguousItems.getOrDefault(signature.itemId(), 0) - overlap.getOrDefault(signature, 0);
+                items.merge(key, evidence(hits, ambiguous), LootObservationSamples::fillUnknown);
+            }
+        }
         for (var owner : sources) {
-            int hits = groups.getOrDefault(owner, 0);
-            int possible = ambiguousDraws - groupOverlap.getOrDefault(owner, 0);
-            if (hits > 0 || possible > 0) {
-                groupProbabilities.merge(owner, evidence(hits, possible), LootObservationSamples::fillUnknown);
+            if (canCount(groups, owner)) {
+                int hits = groups.getOrDefault(owner, 0);
+                int ambiguous = ambiguousDraws - groupOverlap.getOrDefault(owner, 0);
+                groupProbabilities.merge(owner, evidence(hits, ambiguous), LootObservationSamples::fillUnknown);
             }
         }
         return new SimulationMeasurement(items, base.childProbabilities(), groupProbabilities, signatures,
@@ -101,15 +108,20 @@ public final class LootObservationSamples {
                 base.identityProbabilities(), base.callProbabilities(), base.causes(), base.excludedEntries());
     }
 
+    private static <T> boolean canCount(Map<T, Integer> counts, T target) {
+        return counts.size() < MAX_TARGETS || counts.containsKey(target);
+    }
+
     private static Probability.Evidence fillUnknown(Probability.Evidence current, Probability.Evidence reading) {
+        if (current instanceof Probability.Joint joint && reading instanceof Probability.Observed observed) {
+            return new Probability.Joint(joint.model(), joint.layers(), observed);
+        }
         return current instanceof Probability.Unknown ? reading : current;
     }
 
     private Probability.Evidence evidence(int confirmed, int ambiguous) {
         int possible = Math.min(draws, confirmed + Math.max(0, ambiguous));
-        return confirmed == possible ? new Probability.Sampled(confirmed, draws)
-                : new Probability.Interval((double) confirmed / draws, (double) possible / draws,
-                UnknownReason.UNMODELED_MODIFIER);
+        return new Probability.Observed(confirmed, possible, draws);
     }
 
     CompoundTag save() {

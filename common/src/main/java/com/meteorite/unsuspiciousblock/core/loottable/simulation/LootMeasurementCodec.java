@@ -124,6 +124,28 @@ public final class LootMeasurementCodec {
                 LootInvocationCodec.readPath(in), readText(in));
     }
 
+    /** 缓存和场景正文共享相同的分层统计字段。 */
+    public static void writeLayer(FriendlyByteBuf out, Probability.Layer layer) {
+        out.writeResourceLocation(layer.biome());
+        out.writeVarInt(layer.region());
+        out.writeVarInt(layer.confirmed());
+        out.writeVarInt(layer.possible());
+        out.writeVarInt(layer.draws());
+        out.writeVarLong(layer.quantity());
+        out.writeVarInt(layer.prefix());
+        out.writeVarInt(layer.retained());
+        out.writeDouble(layer.prefixMass());
+        out.writeBoolean(layer.confidence() != null);
+        if (layer.confidence() != null) out.writeDouble(layer.confidence().lower()).writeDouble(layer.confidence().upper());
+    }
+
+    /** 恢复独立确认批的计数，交由领域类型校验。 */
+    public static Probability.Layer readLayer(FriendlyByteBuf in) {
+        return new Probability.Layer(in.readResourceLocation(), in.readVarInt(), in.readVarInt(), in.readVarInt(),
+                in.readVarInt(), in.readVarLong(), in.readVarInt(), in.readVarInt(), in.readDouble(),
+                in.readBoolean() ? new Probability.Confidence(in.readDouble(), in.readDouble()) : null);
+    }
+
     private static void writeProbability(FriendlyByteBuf out, Probability value) {
         switch (value) {
             case Probability.Exact(var fraction) -> out.writeByte(EXACT).writeDouble(fraction);
@@ -140,16 +162,19 @@ public final class LootMeasurementCodec {
                 out.writeBoolean(estimated);
             }
             case Probability.Estimated(var lower, var upper) -> out.writeByte(ESTIMATED).writeDouble(lower).writeDouble(upper);
-            case Probability.Sampled(var hits, var draws) -> {
+            case Probability.Sampled(var hits, var draws, var confidence) -> {
                 out.writeByte(SAMPLED);
                 out.writeVarInt(hits);
                 out.writeVarInt(draws);
+                out.writeNullable(confidence, (buf, range) -> buf.writeDouble(range.lower()).writeDouble(range.upper()));
             }
             case Probability.Unknown(var reason) -> {
                 out.writeByte(UNKNOWN);
                 out.writeEnum(reason);
             }
             case Probability.Excluded ignored -> out.writeByte(EXCLUDED);
+            case Probability.Joint ignored -> throw new IllegalArgumentException("Experiments use the blackbox store");
+            case Probability.Observed ignored -> throw new IllegalArgumentException("Runtime observations belong to the observation store");
             case Probability.NeedsCondition ignored -> throw new IllegalArgumentException("Display hints belong to the current catalog");
         }
     }
@@ -163,7 +188,8 @@ public final class LootMeasurementCodec {
                     readList(in, FriendlyByteBuf::readResourceLocation), in.readNullable(LootMeasurementCodec::readInterval),
                     in.readBoolean());
             case ESTIMATED -> new Probability.Estimated(in.readDouble(), in.readDouble());
-            case SAMPLED -> new Probability.Sampled(in.readVarInt(), in.readVarInt());
+            case SAMPLED -> new Probability.Sampled(in.readVarInt(), in.readVarInt(),
+                    in.readNullable(buf -> new Probability.Confidence(buf.readDouble(), buf.readDouble())));
             case UNKNOWN -> new Probability.Unknown(in.readEnum(UnknownReason.class));
             case EXCLUDED -> new Probability.Excluded();
             default -> throw new DecoderException("Invalid measured probability kind");

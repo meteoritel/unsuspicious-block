@@ -3,10 +3,12 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 import com.meteorite.unsuspiciousblock.core.world.GameTimeFormatHelper;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableNames;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -79,12 +81,24 @@ public final class JournalFormatHelper {
         if (signature == null || count <= 0) {
             return null;
         }
-        ItemStack stack = JournalClientConnection.previewSignature(signature);
-        if (stack.isEmpty()) {
-            return null;
+        return historyStack(signature, count);
+    }
+
+    /** 仅装饰本地预览副本，缺失注册项时保留历史 ID 和可定位的变体短码。 */
+    public static ItemStack historyStack(LootResultSignature signature, int count) {
+        var stack = JournalClientConnection.previewSignature(signature);
+        boolean missing = stack.isEmpty();
+        if (missing) stack = new ItemStack(Items.BARRIER);
+        Component name = missing ? Component.literal(signature.itemId().toString()) : stack.getHoverName();
+        if (signature.isDisplayReference()) {
+            name = name.copy().append(" ").append(signature.variantLabel());
+        } else if (signature.similarInjectionSource() != null) {
+            name = name.copy().append(" · ").append(signature.similarInjectionSource());
         }
-        stack = stack.copy();
-        stack.setCount(Math.max(1, Math.min(count, stack.getMaxStackSize())));
+        if (missing || signature.isDisplayReference() || signature.similarInjectionSource() != null) {
+            stack.set(DataComponents.CUSTOM_NAME, name);
+        }
+        stack.setCount(Math.clamp(count, 1, stack.getMaxStackSize()));
         return stack;
     }
 

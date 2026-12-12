@@ -19,7 +19,7 @@
 | 上层组装 | `core/journal/catalog/`：`ArchaeologyJournalCatalog`、`LootTableAnalysisSession`、`CatalogGeneration` |
 | 声明注入展开 | `core/loottable/injection/DeclaredInjectionExpansion` 按宿主链接注入物品和子表，并保留原有路径归属。 |
 | 数据资源 | `data/unsuspiciousblock/loot_table/`；补充表名位于 `config/unsuspiciousblock/loot_table_lang/<language>.json` |
-| 网络 | `CatalogIndexData`、`TableDetailData`、`Descriptor` 与 `ScenarioMeasurementDelta` 经 `CatalogStreamCodec` / `CatalogRuleCodec` / `CatalogComponentCodec` 紧凑编解码（见[网络与同步](../foundation/network.md)） |
+| 网络 | `CatalogIndexData`、`TableDetailData`、`Descriptor` 与 `ScenarioMeasurementDelta` 经 `CatalogStreamCodec` / `CatalogRuleCodec` / `JournalTargetCodec` / `JournalTextCodec` 紧凑编解码（见[网络与同步](../foundation/network.md)） |
 | Mixin | `NestedLootTableMixin` 记录原生嵌套表来源，`SimulationCompositeConditionMixin` 读取组合条件子项；NeoForge 平台经访问器读取活跃 GLM 与外层条件，并以 `CommonHooksLootModifierTrackingMixin`、`LootTableModifierTrackingMixin` 协同捕获 GLM 调度与子表调用 |
 | 平台差异 | 注入器：Fabric 显式调用 `maybeReplace`，NeoForge 空实现（由 GLM 在 `getRandomItems` 内完成）；重载监听：`ResourceManagerHelper` vs `AddReloadListenerEvent` |
 
@@ -185,7 +185,7 @@ NeoForge 端由 `NeoForgeLootPipeline` 按 Loader 活跃实例顺序接管全部
 5. **Tier 3（实例声明与叠加层）**：`LootRuleDeclarations`（协同 `LootRuleV5Parser`、`LootRuleDocument`、`LootConditionCombiner` 与 `LootDeclaredEffects`）单次扫描 `loot_modifier_rules` Schema v5，`standalone` 独立定义完整领域语义，`overlay` 叠加补充外层条件绑定、场景假设或开放候选。
 6. **Tier 4（最小爆炸半径回退）**：其余活跃修改器落为保留外层表域的 `OpaqueEffect`，将不确定性收束至命中表域内。
 
-保留外层表域的 `OpaqueEffect` 在玩家打开受影响表时按需进入**黑箱试抽**：平台在隔离假人上分片调用该修改器，差分调用前后列表的栈级产物，把新增物品按物品与修改器来源登记为**类似物品**并统计抽样概率。试抽结果与被动**实机观测**只填充仍为未知的目标，已发布的**参考基线概率**保持不变。服务端配置提供总开关与修改器／模组命名空间黑名单，触发熔断的修改器在当前资源代内降级为基线与实机观测。 [预算与熔断](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽)
+保留外层表域的 `OpaqueEffect` 在玩家打开受影响表时按需进入**黑箱试抽**：平台在隔离假人上分片调用该修改器，差分调用前后列表的栈级产物，把当步新增按物品与修改器来源登记为**类似物品**候选。完整有序回放用独立确认批估计终点，可比的**实机观测**按最终存活份额另列真实抽数，已发布的**参考基线概率**保持不变。服务端配置提供总开关与修改器／模组命名空间黑名单，触发熔断的修改器在当前资源代内降级为基线与实机观测。 [预算与熔断](../internals/loottable-mechanics.md#36-参考基线与按需黑箱试抽)
 
 配置刷新采用事件驱动：NeoForge 入口在全部已加载模组的 Mod Event Bus 订阅 `ModConfigEvent.Loading` 与 `ModConfigEvent.Reloading` 推进配置修订号，并结合 `DynamicStateToken` 在影响已发布目录的输入实际变化时触发新代次。 [五层管线](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootPipeline.java) · [条件语义](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/NeoForgeLootConditionSemantics.java) · [实例声明](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/LootRuleDeclarations.java) · [公开 SPI](../../../neoforge/src/main/java/com/meteorite/unsuspiciousblock/platform/loot/spi/LootSemanticsRegistry.java)
 

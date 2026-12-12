@@ -65,6 +65,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScena
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.network.journal.CatalogSimulationDelivery;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalCatalogHandler;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalStateHandler;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioCachePayload.CacheOutcome;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncUntrackedCatalogNoticePayload.Entry;
@@ -394,6 +395,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
 
         if (discardMeasurements) LootCacheStorage.clear(server);
+        boolean reproject = !signatureExclusions().declarations().equals(signatureExclusions.declarations());
         applied = new Applied(settings, signatureExclusions, generation, preview);
         generation.observationStore().revalidate(generation::observationStructure);
         rebuildFailed = false;
@@ -405,7 +407,10 @@ public final class ArchaeologyJournalServerCatalog {
         JournalCatalogHandler.broadcast(server, generation.generation());
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             var state = ArchaeologyJournalStateHolder.getState(player);
-            if (state != null) registerPrewarm(player, state.getTables().keySet(), false);
+            if (state != null && reproject) {
+                state.invalidateProjection();
+                JournalStateHandler.syncStateFull(player);
+            } else if (state != null) registerPrewarm(player, state.getTables().keySet(), false);
             if (replacingCatalog) JournalCompletionRewardChecker.checkAndRewardAll(player);
         }
         return true;
@@ -908,6 +913,12 @@ public final class ArchaeologyJournalServerCatalog {
         return resolveInvocation(currentGeneration(), player, ref);
     }
 
+    /** 仅在调用已通过可见性校验后解析签发给该调用的物品引用。 */
+    public static @Nullable String resolveTarget(CatalogGeneration.BoundInvocation bound, String key) {
+        var generation = currentGeneration();
+        return generation == null ? null : generation.resolveTarget(bound, key);
+    }
+
     @Contract("null, _, _ -> null")
     private static CatalogGeneration.@Nullable BoundInvocation resolveInvocation(
             @Nullable CatalogGeneration generation, ServerPlayer player, LootInvocationRef ref) {
@@ -1131,7 +1142,7 @@ public final class ArchaeologyJournalServerCatalog {
         if (request.probe() != null) {
             var evidence = generation.blackboxEvidence(player.server, request);
             if (evidence == null) return new CachedStatus(CacheOutcome.MISS, input.key(), null);
-            reading = evidence.apply(reading, bound.planningTable());
+            reading = evidence.apply(reading);
         }
         var selected = fetchSelected ? scenarioResult(generation, bound, input, reading, EvaluationStatus.COMPLETE) : null;
         return new CachedStatus(CacheOutcome.HIT, input.key(), selected);
@@ -1169,7 +1180,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
         var blackbox = generation.blackboxEvidence(player.server, request);
         if (reading != null && (request.probe() == null || blackbox != null)) {
-            var display = blackbox == null ? reading : blackbox.apply(reading, bound.planningTable());
+            var display = blackbox == null ? reading : blackbox.apply(reading);
             return cacheHit(generation, bound, input, display);
         }
         var worker = LootProbabilitySimulationWorker.get();
@@ -1425,7 +1436,7 @@ public final class ArchaeologyJournalServerCatalog {
         if (submission.publishesBaseline()) generation.publishSimulated(bound, request, reading);
         if (blackbox != null) {
             generation.recordBlackboxEvidence(server, request, blackbox, converged);
-            reading = blackbox.apply(reading, bound.planningTable());
+            reading = blackbox.apply(reading);
         }
         if (submission.requesters().isEmpty()) return submissionResult(SubmissionOutcome.NO_WAITERS, submission, null);
         return submissionResult(SubmissionOutcome.COMMITTED, submission,

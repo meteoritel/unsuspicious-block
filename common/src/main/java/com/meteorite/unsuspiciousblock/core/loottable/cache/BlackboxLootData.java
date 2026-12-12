@@ -3,9 +3,10 @@ package com.meteorite.unsuspiciousblock.core.loottable.cache;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.Area;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.ShardFormat;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Sampled;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootMeasurementCodec;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
@@ -25,6 +26,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.ArrayList;
+import java.util.List;
 
 /** 保存常规场景已收敛的黑箱试抽证据，服务端线程按需读写。 */
 public final class BlackboxLootData {
@@ -160,7 +164,7 @@ public final class BlackboxLootData {
     }
 
     private static byte @Nullable [] encode(BlackboxLootEvidence evidence) {
-        if (evidence.items().size() > MAX_EVIDENCE_ENTRIES || evidence.groups().size() > MAX_EVIDENCE_ENTRIES
+        if (evidence.discoveries().size() > MAX_EVIDENCE_ENTRIES
                 || evidence.modifiers().size() > MAX_EVIDENCE_ENTRIES) {
             return null;
         }
@@ -170,15 +174,13 @@ public final class BlackboxLootData {
             for (var modifier : evidence.modifiers().stream().sorted().toList()) {
                 buffer.writeUtf(modifier.toString(), MAX_TEXT_LENGTH);
             }
-            buffer.writeVarInt(evidence.items().size());
-            for (var item : evidence.items().entrySet()) {
-                buffer.writeUtf(item.getKey().toStoredKey(), MAX_TEXT_LENGTH);
-                writeSample(buffer, item.getValue());
-            }
-            buffer.writeVarInt(evidence.groups().size());
-            for (var group : evidence.groups().entrySet()) {
-                buffer.writeUtf(group.getKey(), MAX_TEXT_LENGTH);
-                writeSample(buffer, group.getValue());
+            buffer.writeVarInt(evidence.discoveries().size());
+            evidence.discoveries().stream().map(LootResultSignature::toStoredKey).sorted()
+                    .forEach(key -> buffer.writeUtf(key, MAX_TEXT_LENGTH));
+            buffer.writeVarInt(evidence.experiments().size());
+            for (var entry : new TreeMap<>(evidence.experiments()).entrySet()) {
+                buffer.writeUtf(entry.getKey(), MAX_TEXT_LENGTH);
+                buffer.writeCollection(entry.getValue(), LootMeasurementCodec::writeLayer);
             }
             var bytes = new byte[buffer.readableBytes()];
             buffer.readBytes(bytes);
@@ -200,28 +202,31 @@ public final class BlackboxLootData {
                     throw new DecoderException("Duplicate blackbox modifier");
                 }
             }
-            var items = new LinkedHashMap<LootResultSignature, Sampled>();
+            var discoveries = new LinkedHashSet<LootResultSignature>();
             for (int index = 0, count = readCount(buffer); index < count; index++) {
                 String key = buffer.readUtf(MAX_TEXT_LENGTH);
                 var signature = LootResultSignature.fromStoredKey(key);
                 if (signature == null || !key.equals(signature.toStoredKey())
                         || invalidSource(signature.similarInjectionSource())
                         || !BuiltInRegistries.ITEM.containsKey(signature.itemId())
-                        || items.putIfAbsent(signature, readSample(buffer)) != null) {
+                        || !discoveries.add(signature)) {
                     throw new DecoderException("Invalid blackbox item signature");
                 }
             }
-            var groups = new LinkedHashMap<String, Sampled>();
+            var experiments = new LinkedHashMap<String, List<Probability.Layer>>();
             for (int index = 0, count = readCount(buffer); index < count; index++) {
-                String source = buffer.readUtf(MAX_TEXT_LENGTH);
-                if (invalidSource(source) || groups.putIfAbsent(source, readSample(buffer)) != null) {
-                    throw new DecoderException("Invalid blackbox source group");
+                String key = buffer.readUtf(MAX_TEXT_LENGTH);
+                int size = readCount(buffer);
+                var layers = new ArrayList<Probability.Layer>(size);
+                for (int layer = 0; layer < size; layer++) layers.add(LootMeasurementCodec.readLayer(buffer));
+                if (size == 0 || experiments.putIfAbsent(key, layers) != null) {
+                    throw new DecoderException("Invalid experiment layers");
                 }
             }
             if (buffer.isReadable() || modifiers.isEmpty()) {
                 throw new DecoderException("Invalid blackbox evidence");
             }
-            return new BlackboxLootEvidence(items, groups, modifiers);
+            return new BlackboxLootEvidence(discoveries, modifiers, experiments);
         } finally {
             buffer.release();
         }
@@ -246,15 +251,6 @@ public final class BlackboxLootData {
 
     private static boolean invalidSource(@Nullable String source) {
         return source == null || source.isEmpty() || ResourceLocation.tryBuild(source, "source") == null;
-    }
-
-    private static void writeSample(FriendlyByteBuf buffer, Sampled sample) {
-        buffer.writeVarInt(sample.hits());
-        buffer.writeVarInt(sample.draws());
-    }
-
-    private static Sampled readSample(FriendlyByteBuf buffer) {
-        return new Sampled(buffer.readVarInt(), buffer.readVarInt());
     }
 
     private static long entryBytes(BlackboxProbeFingerprint fingerprint, int length) {

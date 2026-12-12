@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
+import com.meteorite.unsuspiciousblock.core.network.payload.JournalTargetCodec;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Recommendation.Witness;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RecommendationSolver.Outcome;
@@ -29,7 +30,7 @@ public record SyncSimulationAssistPayload(long requestId, SimulationAssistTarget
             StreamCodec.of((buf, p) -> {
                 buf.writeVarLong(p.requestId());
                 buf.writeEnum(p.target().kind());
-                buf.writeUtf(p.target().value());
+                JournalTargetCodec.writeKey(buf, p.target().value());
                 buf.writeBoolean(p.found());
                 ScenarioSelection.STREAM_CODEC.encode(buf, p.selection());
                 buf.writeBoolean(p.outcome() != null);
@@ -39,23 +40,24 @@ public record SyncSimulationAssistPayload(long requestId, SimulationAssistTarget
                     Witness w = p.witness();
                     buf.writeUtf(w.branchReference());
                     buf.writeUtf(w.targetKind());
-                    buf.writeUtf(w.target());
-                    buf.writeUtf(w.itemSignature());
+                    JournalTargetCodec.writeKey(buf, w.target());
+                    JournalTargetCodec.writeKey(buf, w.itemSignature());
                     buf.writeUtf(w.pathId());
                 }
                 buf.writeVarInt(p.notes().size());
-                for (Component note : p.notes()) buf.writeUtf(Component.Serializer.toJson(note, buf.registryAccess()));
+                for (Component note : p.notes()) JournalTextCodec.write(buf, note);
             }, buf -> {
                 long id = buf.readVarLong();
-                var target = new SimulationAssistTarget(buf.readEnum(SimulationAssistTarget.Kind.class), buf.readUtf());
+                var target = new SimulationAssistTarget(buf.readEnum(SimulationAssistTarget.Kind.class), JournalTargetCodec.readKey(buf));
                 boolean found = buf.readBoolean();
                 var input = ScenarioSelection.STREAM_CODEC.decode(buf);
                 Outcome outcome = buf.readBoolean() ? buf.readEnum(Outcome.class) : null;
-                Witness witness = buf.readBoolean() ? new Witness(buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readUtf(), buf.readUtf()) : null;
+                Witness witness = buf.readBoolean() ? new Witness(buf.readUtf(), buf.readUtf(), JournalTargetCodec.readKey(buf),
+                        JournalTargetCodec.readKey(buf), buf.readUtf()) : null;
                 int count = SimulationInputCodec.count(buf, 4096);
                 List<Component> notes = new ArrayList<>();
                 for (int i = 0; i < count; i++)
-                    notes.add(Component.Serializer.fromJson(buf.readUtf(), buf.registryAccess()));
+                    notes.add(JournalTextCodec.read(buf));
                 return new SyncSimulationAssistPayload(id, target, found, input, outcome, witness, List.copyOf(notes));
             });
 
