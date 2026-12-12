@@ -142,6 +142,7 @@ public final class MeasurementInputs {
 
     /** 某个依赖缺少稳定语义时返回空，由当前目录代次执行求值。 */
     public static @Nullable MeasurementFingerprint capture(ServerLevel level, SimulationRequest request) {
+        // 中间栈的附魔能力只在请求内求值，注册原型无法代表这些输入。
         if (request.enchantments().requestScoped()) {
             return null;
         }
@@ -230,9 +231,7 @@ public final class MeasurementInputs {
         world(out, plan);
         if (readsSmelting) smelting(out);
         list(out, List.copyOf(items), (writer, itemId) -> {
-            var item = BuiltInRegistries.ITEM.get(itemId);
             id(writer, itemId);
-            writer.integer(item.getEnchantmentValue());
             var prototypeComponents = tables.itemPrototypeComponentsDigest(itemId, nbtOps);
             if (prototypeComponents == null) {
                 throw new UncapturedInput("item_components:" + itemId);
