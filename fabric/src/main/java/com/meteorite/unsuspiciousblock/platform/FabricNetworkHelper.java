@@ -6,12 +6,25 @@ import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncLootInvocati
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncScenarioResultPayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncAnvilCostsPayload;
+import io.netty.buffer.ByteBuf;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
 public class FabricNetworkHelper implements INetworkHelper {
+
+    @Override
+    public RegistryFriendlyByteBuf canonicalBuffer(ByteBuf source, RegistryAccess registries) {
+        return new RegistryFriendlyByteBuf(source, registries);
+    }
+
+    @Override
+    public RegistryFriendlyByteBuf childBuffer(ByteBuf source, RegistryFriendlyByteBuf parent) {
+        return new RegistryFriendlyByteBuf(source, parent.registryAccess());
+    }
 
     @Override
     public boolean supportsJournal(ServerPlayer player) {

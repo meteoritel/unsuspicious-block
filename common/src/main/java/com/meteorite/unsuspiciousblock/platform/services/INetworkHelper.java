@@ -2,11 +2,20 @@ package com.meteorite.unsuspiciousblock.platform.services;
 
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncAnvilCostsPayload;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 
-/** 服务端向玩家发送下行消息的平台能力。 */
+/** 注册表缓冲区上下文和服务端下行消息的平台能力。 */
 public interface INetworkHelper {
+    /** 包装跨连接复用的规范正文，由调用方释放。 */
+    RegistryFriendlyByteBuf canonicalBuffer(ByteBuf source, RegistryAccess registries);
+
+    /** 以父缓冲区的注册表和连接上下文包装独立正文，由调用方释放。 */
+    RegistryFriendlyByteBuf childBuffer(ByteBuf source, RegistryFriendlyByteBuf parent);
+
     /** 玩家是否通告当前笔记下行通道。 */
     boolean supportsJournal(ServerPlayer player);
 

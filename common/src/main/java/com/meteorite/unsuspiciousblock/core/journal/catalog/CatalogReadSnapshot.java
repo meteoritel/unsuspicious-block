@@ -7,10 +7,8 @@ import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompressi
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.SizeLimitException;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalCatalogData;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
-import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.network.RegistryFriendlyByteBuf;
 import org.jetbrains.annotations.Nullable;
 
 import java.security.DigestOutputStream;
@@ -89,13 +87,7 @@ public final class CatalogReadSnapshot {
         if (digestVerified != null) {
             digestVerified.run();
         }
-        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(body), registries);
-        try {
-            var data = JournalCatalogData.STREAM_CODEC.decode(buffer);
-            if (buffer.isReadable()) throw new DecoderException("Unexpected trailing bytes in the archaeology catalog");
-            return data;
-        } finally {
-            buffer.release();
-        }
+        return JournalWireCompression.readRegistry(body, registries, JournalCatalogData.STREAM_CODEC::decode,
+                "Unexpected trailing bytes in the archaeology catalog");
     }
 }

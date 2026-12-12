@@ -27,6 +27,8 @@ public class BarelyGluedCarrotItem extends Item {
     private static final String ALWAYS_EDIBLE_KEY = "item.unsuspiciousblock.barely_glued_carrot.tooltip.always_edible";
 
     /** 6 饥饿 / 7.2 饱和，满饱食度可食用，附带幸运 I 1 分钟。 */
+    // 固定效果使用双端共有的模板入口，NeoForge 读取效果时会复制模板。
+    @SuppressWarnings({"deprecation", "RedundantSuppression"})
     public static final FoodProperties FOOD_PROPERTIES = new FoodProperties.Builder()
             .nutrition(NUTRITION)
             .saturationModifier(SATURATION_MODIFIER)

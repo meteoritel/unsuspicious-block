@@ -470,6 +470,8 @@ public abstract class ShimmerEntity extends Entity {
         return false;
     }
 
+    // 原版直接查询，NeoForge 的分介质判定也先检查此开关；所有淘洗点都固定在锚点。
+    @SuppressWarnings({"deprecation", "RedundantSuppression"})
     @Override
     public boolean isPushedByFluid() {
         return false;

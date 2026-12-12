@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.network.journal;
 
+import com.meteorite.unsuspiciousblock.platform.Services;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
@@ -15,6 +16,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -52,6 +54,21 @@ public final class JournalWireCompression {
             return output.finish();
         } catch (IOException exception) {
             throw new UncheckedIOException("Failed to encode archaeology journal content", exception);
+        }
+    }
+
+    /** 从已解压的规范正文读取一个完整对象，拒绝尾字节并释放缓冲区。 */
+    public static <T> T readRegistry(byte[] body, RegistryAccess registries,
+                                     Function<RegistryFriendlyByteBuf, T> decoder, String trailingError) {
+        var buffer = Services.NETWORK.canonicalBuffer(Unpooled.wrappedBuffer(body), registries);
+        try {
+            T decoded = decoder.apply(buffer);
+            if (buffer.isReadable()) {
+                throw new DecoderException(trailingError);
+            }
+            return decoded;
+        } finally {
+            buffer.release();
         }
     }
 
@@ -187,6 +204,8 @@ public final class JournalWireCompression {
         private final OutputStream output;
         private int written;
 
+        // 双端共享的父类构造器在 NeoForge 使用 OTHER，与规范正文解码一致。
+        @SuppressWarnings({"deprecation", "RedundantSuppression"})
         private StreamingRegistryBuffer(ByteBuf scratch, RegistryAccess registries, OutputStream output) {
             super(scratch, registries);
             this.scratch = scratch;

@@ -3,11 +3,25 @@ package com.meteorite.unsuspiciousblock.platform;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.PanningStatePayload;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.SyncAnvilCostsPayload;
 import com.meteorite.unsuspiciousblock.platform.services.INetworkHelper;
+import io.netty.buffer.ByteBuf;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.connection.ConnectionType;
 
 public class NeoForgeNetworkHelper implements INetworkHelper {
+
+    @Override
+    public RegistryFriendlyByteBuf canonicalBuffer(ByteBuf source, RegistryAccess registries) {
+        return new RegistryFriendlyByteBuf(source, registries, ConnectionType.OTHER);
+    }
+
+    @Override
+    public RegistryFriendlyByteBuf childBuffer(ByteBuf source, RegistryFriendlyByteBuf parent) {
+        return new RegistryFriendlyByteBuf(source, parent.registryAccess(), parent.getConnectionType());
+    }
 
     @Override
     public boolean supportsJournal(ServerPlayer player) { return true; }

@@ -41,6 +41,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.client.resources.model.ModelManager;
 
 public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
@@ -63,7 +64,7 @@ public class UnsuspiciousBlockFabricClient implements ClientModInitializer {
 
         // 遍历渲染器清单，统一注册实体渲染器
         ModEntityRenderers.forEach(EntityRendererRegistry::register);
-        ModBlockEntityRenderers.forEach(BlockEntityRenderers::register);
+        ModBlockEntityRenderers.forEach(BlockEntityRenderers::register, BakedModel::getParticleIcon);
 
         // 遍历模型层清单，统一注册 LayerDefinition
         // fabric 用 TexturedModelDataProvider 函数式接口，通过 supplier::get 桥接

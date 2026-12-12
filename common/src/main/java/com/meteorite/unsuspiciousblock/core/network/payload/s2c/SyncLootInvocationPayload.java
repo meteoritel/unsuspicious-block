@@ -7,7 +7,6 @@ import com.meteorite.unsuspiciousblock.core.network.payload.LootInvocationCodec;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.Encoded;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind;
-import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.FriendlyByteBuf;
@@ -60,14 +59,8 @@ public record SyncLootInvocationPayload(long requestId, long generation, byte[] 
     /** 在客户端当前连接的注册表中读取完整说明，尾部字节会使事务失效。 */
     public static Reply decode(byte[] wire, RegistryAccess registries) {
         byte[] content = JournalWireCompression.decode(wire, Kind.LOOT_INVOCATION.maxBytes());
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(content), registries);
-        try {
-            var reply = read(buffer);
-            if (buffer.isReadable()) throw new DecoderException("Unexpected trailing bytes in archaeology invocation");
-            return reply;
-        } finally {
-            buffer.release();
-        }
+        return JournalWireCompression.readRegistry(content, registries, SyncLootInvocationPayload::read,
+                "Unexpected trailing bytes in archaeology invocation");
     }
 
     private static void write(RegistryFriendlyByteBuf buffer, Reply payload) {

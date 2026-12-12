@@ -40,6 +40,7 @@ import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent;
 import net.minecraft.client.resources.model.ModelResourceLocation;
@@ -152,7 +153,7 @@ public final class UnsuspiciousBlockNeoForgeClient {
     public static void registerEntityRenderers(EntityRenderersEvent.RegisterRenderers event) {
         // 实体类型 Supplier 已在 mod 构造器静态块中回写，此处直接遍历渲染器清单注册
         ModEntityRenderers.forEach(event::registerEntityRenderer);
-        ModBlockEntityRenderers.forEach(event::registerBlockEntityRenderer);
+        ModBlockEntityRenderers.forEach(event::registerBlockEntityRenderer, model -> model.getParticleIcon(ModelData.EMPTY));
     }
 
     @SubscribeEvent

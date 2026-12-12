@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasuremen
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.Section;
 import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogRuleCodec.Symbols;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import io.netty.buffer.Unpooled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
@@ -530,10 +531,10 @@ public final class CatalogStreamCodec {
     // 符号按实际出现顺序分配。先收集引用，写出字典后再拼接载荷体。
     private static void writeWithSymbols(RegistryFriendlyByteBuf buf, String layer, Object scope,
                                          boolean recordProfile, PooledEncoder encoder) {
-        var body = new RegistryFriendlyByteBuf(Unpooled.buffer(), buf.registryAccess());
-        var profile = recordProfile ? CatalogEncodingProfile.start(body) : null;
-        var symbols = new Symbols();
+        var body = Services.NETWORK.childBuffer(Unpooled.buffer(), buf);
         try {
+            var profile = recordProfile ? CatalogEncodingProfile.start(body) : null;
+            var symbols = new Symbols();
             encoder.write(body, symbols, profile);
             int start = profile == null ? 0 : buf.writerIndex();
             symbols.writeHeader(buf);

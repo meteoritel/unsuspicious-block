@@ -5,7 +5,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasuremen
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.network.payload.LootInvocationCodec;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
-import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -76,13 +75,7 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
     /** 票据有效后在客户端连接的注册表上下文中解码完整测量。 */
     public ScenarioMeasurementDelta decodeMeasurement(RegistryAccess registries) {
         byte[] content = JournalWireCompression.decode(wire, MAX_BODY_BYTES);
-        var buffer = new RegistryFriendlyByteBuf(Unpooled.wrappedBuffer(content), registries);
-        try {
-            var delta = CatalogStreamCodec.readDelta(buffer);
-            if (buffer.isReadable()) throw new DecoderException("Unexpected trailing bytes in archaeology scenario measurement");
-            return delta;
-        } finally {
-            buffer.release();
-        }
+        return JournalWireCompression.readRegistry(content, registries, CatalogStreamCodec::readDelta,
+                "Unexpected trailing bytes in archaeology scenario measurement");
     }
 }

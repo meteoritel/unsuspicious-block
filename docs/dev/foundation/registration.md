@@ -38,7 +38,7 @@ private void syncCommonItemRefs(FMLCommonSetupEvent event) {
 | `ModPayloads` | 网络 Payload 声明（C2S / S2C） | 平台遍历 `C2S_PAYLOADS` / `S2C_PAYLOADS`；客户端遍历 `ClientPayloadBindings`（见[网络与同步](network.md)） |
 | `ModEntityRenderers` | 实体渲染器注册清单 | `forEach(EntityRendererRegistrar)`（见[客户端与 GUI](../subsystems/client-ui.md)） |
 | `ModModelLayers` | 模型层注册清单 | `forEach(LayerRegistrar)` |
-| `ModBlockEntityRenderers` | 方块实体渲染器清单 | `forEach(RendererRegistrar)` |
+| `ModBlockEntityRenderers` | 方块实体渲染器清单 | `forEach` 接收注册器和平台提供的模型粒子纹理读取函数 |
 | `ModMenuScreens` | 菜单与 Screen 绑定清单 | `forEach(ScreenRegistrar)` |
 | `ModTooltipComponents` | 客户端富 Tooltip 工厂清单 | 平台在 Tooltip 注册事件中遍历 |
 | `ModKeyBindings` | 客户端按键清单 | 平台遍历 `MANIFEST` |

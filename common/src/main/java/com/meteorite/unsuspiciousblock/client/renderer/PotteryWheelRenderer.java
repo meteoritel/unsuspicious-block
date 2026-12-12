@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
@@ -23,6 +24,8 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HorizontalDirectionalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.NotNull;
+
+import java.util.function.Function;
 
 /** 渲染陶轮台的转盘、湿黏土和槽内水面。 */
 public final class PotteryWheelRenderer implements BlockEntityRenderer<PotteryWheelBlockEntity> {
@@ -43,8 +46,12 @@ public final class PotteryWheelRenderer implements BlockEntityRenderer<PotteryWh
 
     private final ModelPart turntable;
     private final ModelPart clay;
+    private final Function<BakedModel, TextureAtlasSprite> particleIcon;
 
-    public PotteryWheelRenderer(BlockEntityRendererProvider.Context context) {
+    /** 使用平台提供的模型纹理读取方式渲染水槽。 */
+    public PotteryWheelRenderer(BlockEntityRendererProvider.Context context,
+                                Function<BakedModel, TextureAtlasSprite> particleIcon) {
+        this.particleIcon = particleIcon;
         this.turntable = PotteryWheelModel.turntable(context.bakeLayer(PotteryWheelModel.TURNTABLE_LAYER));
         this.clay = PotteryWheelModel.clay(context.bakeLayer(PotteryWheelModel.CLAY_LAYER));
     }
@@ -80,8 +87,9 @@ public final class PotteryWheelRenderer implements BlockEntityRenderer<PotteryWh
     private void renderBasinWater(Level level, BlockPos pos, Direction facing, PoseStack poseStack,
                                  MultiBufferSource buffers, int light) {
         // 从原版水方块模型取得随资源包重载的静水动画精灵。
-        TextureAtlasSprite stillWater = Minecraft.getInstance().getModelManager().getBlockModelShaper()
-                .getBlockModel(Blocks.WATER.defaultBlockState()).getParticleIcon();
+        BakedModel waterModel = Minecraft.getInstance().getModelManager().getBlockModelShaper()
+                .getBlockModel(Blocks.WATER.defaultBlockState());
+        TextureAtlasSprite stillWater = particleIcon.apply(waterModel);
         float uMin = stillWater.getU(WATER_UV_MIN);
         float uMax = stillWater.getU(WATER_UV_MAX);
         float vMin = stillWater.getV(WATER_UV_MIN);
