@@ -13,7 +13,22 @@ import java.util.Set;
 
 /** 一次场景试抽中观察到的当步新增候选。后续修改器仍可能移除或替换产物。 */
 public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<ResourceLocation> modifiers,
-                                   Map<String, List<Probability.Layer>> experiments) {
+                                   Map<String, List<Probability.Layer>> experiments, Batch batch) {
+    /** 后到目标只在下一次独立确认中登记，缺层读数只供服务端诊断。 */
+    public record Batch(int index, String status, Set<LootResultSignature> late) {
+        public Batch {
+            late = Set.copyOf(late);
+        }
+
+        public boolean complete() {
+            return status.equals(BlackboxConfirmation.Coverage.COMPLETE.name());
+        }
+
+        public boolean reusable() {
+            return complete() && late.isEmpty();
+        }
+    }
+
     private static final Probability.Unknown STEP_ONLY = Probability.unknown(UnknownReason.STEP_ONLY);
 
     public BlackboxLootEvidence {
@@ -44,7 +59,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
         }
         var identities = new LinkedHashMap<>(base.identityProbabilities());
         for (var signature : discoveries) {
-            if (experiments.containsKey("identity:" + signature.itemId())) {
+            if (batch.complete() && experiments.containsKey("identity:" + signature.itemId())) {
                 identities.putIfAbsent(signature.itemId(), STEP_ONLY);
             }
         }
@@ -58,7 +73,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
 
     private Probability.Evidence combine(String key, Probability.Evidence model) {
         var layers = experiments.get(key);
-        return layers == null ? model : new Probability.Joint(model, layers, null);
+        return !batch.complete() || layers == null ? model : new Probability.Joint(model, layers, null);
     }
 
     private static Probability.Evidence keepReading(Probability.Evidence current, Probability.Evidence candidate) {

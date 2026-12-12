@@ -1214,9 +1214,13 @@ public final class ArchaeologyJournalServerCatalog {
         var probe = requester == null || worker == null ? null : BlackboxLootTrial.target(requester.server, bound.constraints(), plan,
                 ruleInputs.modifiers(), ServerLootTableConfigManager.effectiveSettings(), requestPosition(requester),
                 generation.syncedPosition(requester.getUUID(), ref, input), worker::isFused);
+        var enchantments = LootEnchantmentInputs.capture(plan, ruleInputs);
+        if (probe != null) {
+            probe = generation.prepareBatch(probe, ref.address(), input, enchantments);
+        }
         return new SimulationRequest(ref, bound.planningTable(), generation.topology().view(ref.address().tableId()),
                 plan, groups, ruleInputs, generation.conditionTrials(), player, ticket, generation.isDefaultBaseline(bound, input),
-                LootEnchantmentInputs.capture(plan, ruleInputs), null, probe);
+                enchantments, null, probe);
     }
 
     private static SimulationRequest captureMeasurementKey(CatalogGeneration generation, SimulationRequest request) {
@@ -1384,7 +1388,7 @@ public final class ArchaeologyJournalServerCatalog {
         }
         var identity = current.readSnapshot().identity();
         return new ConditionReport.Snapshot(current.generation(), String.valueOf(identity.hash()),
-                current.conditionInventory);
+                current.conditionInventory, current.conditionMeasurements(), current.conditionConfirmations());
     }
 
     /**

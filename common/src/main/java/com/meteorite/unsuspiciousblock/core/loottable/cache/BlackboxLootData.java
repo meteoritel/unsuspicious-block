@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.cache;
 
+import java.util.Set;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.Area;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheStorage.ShardFormat;
@@ -226,7 +227,8 @@ public final class BlackboxLootData {
             if (buffer.isReadable() || modifiers.isEmpty()) {
                 throw new DecoderException("Invalid blackbox evidence");
             }
-            return new BlackboxLootEvidence(discoveries, modifiers, experiments);
+            return new BlackboxLootEvidence(discoveries, modifiers, experiments,
+                    new BlackboxLootEvidence.Batch(0, "COMPLETE", Set.of()));
         } finally {
             buffer.release();
         }

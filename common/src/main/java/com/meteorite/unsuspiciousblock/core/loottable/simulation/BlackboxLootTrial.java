@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import java.util.Set;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingSettings;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
@@ -47,11 +49,24 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     /** 请求位置只携带维度与坐标。同步状态在服务端捕获时签发。 */
     public record Position(ResourceKey<Level> dimension, Vec3 coordinates) {}
 
+    /** 同代后续请求只预登记候选，独立分配分母和随机流。 */
+    public record Batch(int index, Set<LootResultSignature> candidates) {
+        public Batch {
+            candidates = Set.copyOf(candidates);
+        }
+    }
+
     /** 当前场景允许执行的有序修改器、试抽原点与回放群系。 */
-    public record Target(Site site, List<LootModifierRule> modifiers, SiteKey key, List<Holder<Biome>> replayBiomes) {
+    public record Target(Site site, List<LootModifierRule> modifiers, SiteKey key, List<Holder<Biome>> replayBiomes, Batch batch) {
         public Target {
             modifiers = List.copyOf(modifiers);
             replayBiomes = List.copyOf(replayBiomes);
+        }
+
+        /** 使用上批发现初始化一次独立确认。 */
+        public Target nextBatch(BlackboxLootEvidence previous) {
+            var next = new Batch(previous.batch().index() + 1, previous.discoveries());
+            return new Target(site, modifiers, key, replayBiomes, next);
         }
 
         /** 玩家主动绑定了实时位置时，本次试抽只使用当代内存。 */
@@ -110,7 +125,7 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
         var biomeIds = replayBiomes.stream().map(biome -> biome.unwrapKey().orElseThrow().location()).distinct().sorted().toList();
         var ids = modifiers.stream().map(LootModifierRule::id).toList();
         var key = new SiteKey(site.level.dimension(), synced == null ? null : synced.coordinates(), biomeIds, ids);
-        return new Target(site, modifiers, key, replayBiomes);
+        return new Target(site, modifiers, key, replayBiomes, new Batch(0, Set.of()));
     }
 
     private static @Nullable Site resolveSite(MinecraftServer server, SimulationConstraintCatalog catalog,

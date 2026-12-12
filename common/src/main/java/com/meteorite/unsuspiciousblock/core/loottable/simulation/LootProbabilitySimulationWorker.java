@@ -545,7 +545,7 @@ public final class LootProbabilitySimulationWorker {
         if (blackbox != null && blackbox.modifiers().stream().anyMatch(fusedModifiers::contains)) {
             blackbox = null;
         }
-        boolean converged = item.probe != null && item.probe.converged() && item.job.completeCapture();
+        boolean converged = item.probe != null && blackbox != null && blackbox.batch().reusable() && item.job.completeCapture();
         var published = ArchaeologyJournalServerCatalog.commitSimulated(result, submission, server, blackbox, converged);
         CatalogSimulationDelivery.deliver(server, published, item.deliveredPreviews);
         long finishedNanos = Constants.LOOT_PROFILE_ENABLED ? System.nanoTime() : 0L;

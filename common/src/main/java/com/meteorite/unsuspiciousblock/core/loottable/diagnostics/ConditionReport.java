@@ -1,5 +1,11 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import java.util.List;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions.Declaration;
 import java.util.HashSet;
 import java.util.HashMap;
@@ -35,7 +41,14 @@ public final class ConditionReport {
     private ConditionReport() {}
 
     /** 已脱离游戏对象的目录代次。 */
-    public record Snapshot(long generation, String resourceDigest, ConditionInventory inventory) {}
+    public record Snapshot(long generation, String resourceDigest, ConditionInventory inventory,
+                           List<Measurement> measurements, List<Confirmation> confirmations) {}
+
+    /** 已完成的场景测量，导出时只取宿主事实和证据类别。 */
+    public record Measurement(LootInvocationAddress address, LootHost host, SimulationMeasurement reading) {}
+
+    /** 当前代次的分层读数，含尚未覆盖的批次。 */
+    public record Confirmation(LootInvocationAddress address, BlackboxLootEvidence evidence) {}
 
     private record Filter(@Nullable ResourceLocation table, @Nullable ResourceLocation type) {
         boolean matches(ConditionInventory.Entry entry) {
@@ -98,9 +111,11 @@ public final class ConditionReport {
                         .thenComparing(ConditionInventory.Entry::type)).toList();
         var declarations = new JsonArray();
         var visibleTypes = new HashSet<String>();
+        var tables = new HashSet<String>();
         var selected = new HashMap<String, Declaration>();
         for (var entry : sorted) {
             visibleTypes.add(entry.type());
+            tables.add(entry.table());
         }
         for (var declaration : snapshot.inventory().declarations()) {
             if (filter.table() != null && !visibleTypes.contains(declaration.target())) {
@@ -121,9 +136,49 @@ public final class ConditionReport {
             declarations.add(document);
         }
         report.add("declarations", declarations);
+        var measured = new HashSet<String>();
+        var readings = new JsonArray();
+        for (var measurement : snapshot.measurements()) {
+            var address = measurement.address();
+            String table = address.tableId().toString();
+            if (!tables.contains(table)) {
+                continue;
+            }
+            var reading = new JsonObject();
+            reading.addProperty("table", table);
+            reading.addProperty("address", address.toString());
+            reading.addProperty("actor", measurement.host().actor().name());
+            reading.addProperty("tool", measurement.host().toolFact().name());
+            reading.addProperty("origin", measurement.host().originFact().name());
+            var kinds = measurement.reading().identityProbabilities().values().stream()
+                    .map(value -> value.getClass().getSimpleName()).distinct().sorted().toList();
+            reading.add("identity_evidence", JSON.toJsonTree(kinds));
+            bytes += JSON.toJson(reading).getBytes(StandardCharsets.UTF_8).length + 1;
+            if (bytes > MAX_BYTES) {
+                truncated = true;
+                break;
+            }
+            readings.add(reading);
+            measured.add(table);
+        }
+        report.add("measurements", readings);
+        var confirmations = new JsonArray();
+        for (var confirmation : snapshot.confirmations()) {
+            if (!tables.contains(confirmation.address().tableId().toString())) {
+                continue;
+            }
+            var row = confirmation(confirmation);
+            bytes += JSON.toJson(row).getBytes(StandardCharsets.UTF_8).length + 1;
+            if (bytes > MAX_BYTES) {
+                truncated = true;
+                break;
+            }
+            confirmations.add(row);
+        }
+        report.add("confirmations", confirmations);
         for (var entry : sorted) {
             var row = JSON.toJsonTree(entry).getAsJsonObject();
-            row.addProperty("evidence", "not_collected");
+            row.addProperty("evidence", measured.contains(entry.table()) ? "table_measured" : "not_collected");
             var declaration = selected.get(entry.type());
             if (declaration != null && mode.equals("preview")) {
                 row.add("migration", migration(entry, declaration));
@@ -142,6 +197,25 @@ public final class ConditionReport {
             report.addProperty("action", "narrow_filter");
         }
         return report;
+    }
+
+    private static JsonObject confirmation(Confirmation confirmation) {
+        var evidence = confirmation.evidence();
+        var row = new JsonObject();
+        row.addProperty("address", confirmation.address().toString());
+        row.addProperty("batch", evidence.batch().index());
+        row.addProperty("coverage", evidence.batch().status());
+        row.addProperty("late_candidates", evidence.batch().late().size());
+        var targets = new JsonObject();
+        evidence.experiments().forEach((target, layers) -> {
+            String id = target;
+            if (target.startsWith("item:")) {
+                id = "signature:" + LootCacheDigest.of(writer -> writer.text(target));
+            }
+            targets.add(id, JSON.toJsonTree(layers));
+        });
+        row.add("layers", targets);
+        return row;
     }
 
     private static JsonObject migration(ConditionInventory.Entry entry, Declaration declaration) {

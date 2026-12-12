@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionReport;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Target;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionInventory;
 import java.util.UUID;
 import com.meteorite.unsuspiciousblock.Constants;
@@ -581,7 +583,31 @@ public final class CatalogGeneration {
 
     private record MeasurementKey(SimulationInput input, LootEnchantmentInputs enchantments) {}
 
-    record CachedMeasurement(SimulationMeasurement reading, @Nullable MeasurementFingerprint fingerprint) {}
+    record CachedMeasurement(SimulationMeasurement reading, @Nullable MeasurementFingerprint fingerprint,
+                             LootHost host) {}
+
+    List<ConditionReport.Measurement> conditionMeasurements() {
+        var captured = new ArrayList<ConditionReport.Measurement>();
+        measurements.forEach((address, byInput) -> byInput.forEach((key, cached) ->
+                captured.add(new ConditionReport.Measurement(address, cached.host(), cached.reading()))));
+        return List.copyOf(captured);
+    }
+
+    List<ConditionReport.Confirmation> conditionConfirmations() {
+        var captured = new ArrayList<ConditionReport.Confirmation>();
+        blackboxEvidence.forEach((scenario, evidence) ->
+                captured.add(new ConditionReport.Confirmation(scenario.address(), evidence)));
+        return List.copyOf(captured);
+    }
+
+    Target prepareBatch(Target target, LootInvocationAddress address, SimulationInput input,
+                        LootEnchantmentInputs enchantments) {
+        var previous = blackboxEvidence.get(new ProbeScenario(address, input, target.key(), enchantments));
+        if (previous == null || previous.batch().reusable()) {
+            return target;
+        }
+        return target.nextBatch(previous);
+    }
 
     @Nullable BlackboxLootEvidence blackboxEvidence(MinecraftServer server, SimulationRequest request) {
         var target = request.probe();
@@ -591,7 +617,7 @@ public final class CatalogGeneration {
         var scenario = ProbeScenario.from(request);
         var remembered = blackboxEvidence.get(scenario);
         if (remembered != null) {
-            return remembered;
+            return remembered.batch().reusable() ? remembered : null;
         }
         var fingerprint = BlackboxProbeFingerprint.capture(request.fingerprint(), target);
         if (fingerprint == null) {
@@ -767,7 +793,7 @@ public final class CatalogGeneration {
         var input = request.input();
         var byInput = measurements.computeIfAbsent(request.ref().address(), ignored -> new LinkedHashMap<>(16, 0.75F, true));
         var key = new MeasurementKey(input, request.enchantments());
-        var candidate = new CachedMeasurement(measured, request.fingerprint());
+        var candidate = new CachedMeasurement(measured, request.fingerprint(), request.plan().host());
         var accepted = byInput.merge(key, candidate, (current, replacement) -> {
             if (current.reading().isExact() && !replacement.reading().isExact()) {
                 return current;

@@ -1,8 +1,8 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Target;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
@@ -28,7 +28,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -63,7 +62,7 @@ final class BlackboxLootProbe {
     private final Map<ResourceLocation, Step> steps = new LinkedHashMap<>();
     private final ItemStack tool;
     private final ResourceLocation query;
-    private final Random seeds;
+    private final long batchSeed;
     private int calls;
     private int draws;
     private int nextModifier;
@@ -78,23 +77,29 @@ final class BlackboxLootProbe {
         this.request = request;
         this.base = base;
         this.completeCapture = completeCapture;
-        confirmation = new BlackboxConfirmation(request, target.site().level().registryAccess());
+        confirmation = BlackboxConfirmation.forRequest(request, target.site().level().registryAccess());
         this.target = target;
         this.slowCalls = slowCalls;
         this.fused = fused;
         this.trip = trip;
         query = request.plan().modifierTable();
         tool = request.input().params().createToolStack(target.site().level().registryAccess());
-        seeds = new Random(31L * request.tableId().hashCode() + request.input().hashCode());
+        discoveries.addAll(target.batch().candidates());
+        batchSeed = LootCacheDigest.of(writer -> {
+            writer.text(request.ref().address().toString());
+            writer.text(request.input().key());
+            writer.text(target.key().dimension().location().toString());
+            writer.integer(target.batch().index());
+        }).first();
         var budget = new LootProgramSampler.ReplayBudget();
         var features = target.site().level().enabledFeatures();
         var owners = new HashMap<ResourceLocation, String>();
         target.modifiers().forEach(rule -> owners.put(rule.id(), rule.owner()));
         var compiled = new LinkedHashMap<Region, Replay>();
-        for (var region : programs) {
+        for (var region : programs.stream().sorted(Comparator.comparing(Region::stableKey)).toList()) {
             var program = region.program();
             var sampler = new LootProgramSampler(program, stack -> stack.isItemEnabled(features),
-                    request.catalogView(), seeds.nextLong(), budget);
+                    request.catalogView(), batchSeed ^ region.stableKey().hashCode(), budget);
             int slots = 0;
             for (int index = 0; index < program.modifiers().size(); index++) {
                 var modifier = program.modifiers().get(index);
@@ -158,6 +163,16 @@ final class BlackboxLootProbe {
                 && SamplingPlan.checkpoint(perLayer) == perLayer;
     }
 
+    static long drawSeed(long batchSeed, BlackboxConfirmation.Stratum stratum, boolean confirming, int ordinal) {
+        return LootCacheDigest.of(writer -> {
+            writer.text(Long.toString(batchSeed));
+            writer.text(confirming ? "confirmation" : "exploration");
+            writer.text(stratum.biome().toString());
+            writer.integer(stratum.region());
+            writer.integer(ordinal);
+        }).first();
+    }
+
     private void advanceStep() {
         if (!target.site().loaded()) throw new Unavailable("site_unloaded");
         if (output == null) {
@@ -172,7 +187,8 @@ final class BlackboxLootProbe {
             activeScenario = selected;
             session.begin();
             uncertain.clear();
-            output = selected.replay().sampler().startProbeDraw(seeds.nextLong());
+            long seed = drawSeed(batchSeed, selected.stratum(), confirming, index / scenarios.size());
+            output = selected.replay().sampler().startProbeDraw(seed);
             if (confirming) prefix = confirmation.prefix(output);
         }
         var scenario = Objects.requireNonNull(activeScenario);
@@ -288,14 +304,16 @@ final class BlackboxLootProbe {
     BlackboxLootEvidence evidence() {
         var covered = new HashSet<>(target.key().modifiers());
         covered.removeAll(fused);
-        var experiments = confirming && !unavailable && covered.size() == target.key().modifiers().size()
-                ? confirmation.results() : Map.<String, List<Probability.Layer>>of();
-        return new BlackboxLootEvidence(discoveries, covered, experiments);
-    }
-
-    boolean converged() {
-        return finished() && confirming && !unavailable && draws - explorationDraws >= (long) scenarios.size() * SamplingPlan.FIRST
-                && target.key().modifiers().stream().noneMatch(fused::contains);
+        String status = confirmation.coverage().name();
+        if (unavailable || covered.size() != target.key().modifiers().size()) {
+            status = "INCOMPLETE_CHAIN";
+        } else if (!completeCapture) {
+            status = "INCOMPLETE_CAPTURE";
+        }
+        var late = new HashSet<>(discoveries);
+        late.removeIf(confirmation::registered);
+        var batch = new BlackboxLootEvidence.Batch(target.batch().index(), status, late);
+        return new BlackboxLootEvidence(discoveries, covered, confirmation.results(), batch);
     }
 
     void logFinished() {
@@ -341,6 +359,12 @@ final class BlackboxLootProbe {
     }
 
     record Region(LootEnvironment environment, LootProgram program) {
+        String stableKey() {
+            return environment.domains().entrySet().stream()
+                    .map(entry -> entry.getKey() + "=" + entry.getValue().stream().sorted().toList())
+                    .sorted().toList().toString();
+        }
+
         boolean matches(Axis axis, ResourceLocation value) {
             return environment.domains().entrySet().stream().noneMatch(entry -> {
                 var read = entry.getKey();

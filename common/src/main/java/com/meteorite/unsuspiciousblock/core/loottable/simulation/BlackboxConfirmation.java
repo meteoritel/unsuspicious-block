@@ -30,13 +30,18 @@ final class BlackboxConfirmation {
     private final Function<ItemStack, LootResultSignature> classify;
     private final Map<String, Double> masses = new HashMap<>();
 
-    BlackboxConfirmation(SimulationRequest request, RegistryAccess registries) {
+    BlackboxConfirmation(Function<ItemStack, LootResultSignature> classify) {
+        this.classify = classify;
+    }
+
+    static BlackboxConfirmation forRequest(SimulationRequest request, RegistryAccess registries) {
         var ops = RegistryOps.create(JsonOps.INSTANCE, registries);
-        classify = stack -> request.rules().identity().identify(stack, ops);
+        var batch = new BlackboxConfirmation(stack -> request.rules().identity().identify(stack, ops));
         for (var item : request.rawTable().items()) {
-            register(item.signature());
+            batch.register(item.signature());
         }
-        groups.addAll(request.rawTable().sourceGroups().keySet());
+        batch.groups.addAll(request.rawTable().sourceGroups().keySet());
+        return batch;
     }
 
     private void register(LootResultSignature signature) {
@@ -46,8 +51,19 @@ final class BlackboxConfirmation {
         }
     }
 
+    enum Coverage { EMPTY_PLAN, DUPLICATE_LAYER, CELL_LIMIT, MISSING_LAYER, SHORT_BATCH, COMPLETE }
+
+    private Coverage coverage = Coverage.EMPTY_PLAN;
+
     boolean freeze(Set<LootResultSignature> discoveries, List<Stratum> strata,
                    SimulationMeasurement base, boolean exactPrefix) {
+        if (strata.isEmpty()) {
+            return false;
+        }
+        if (new HashSet<>(strata).size() != strata.size()) {
+            coverage = Coverage.DUPLICATE_LAYER;
+            return false;
+        }
         discoveries.forEach(this::register);
         var targets = new HashSet<String>();
         for (var entry : signatures.entrySet()) {
@@ -55,7 +71,11 @@ final class BlackboxConfirmation {
             targets.add("identity:" + entry.getValue());
         }
         for (var group : groups) targets.add("group:" + group);
-        if ((long) targets.size() * strata.size() > MAX_CELLS) return false;
+        if ((long) targets.size() * strata.size() > MAX_CELLS) {
+            coverage = Coverage.CELL_LIMIT;
+            return false;
+        }
+        coverage = Coverage.MISSING_LAYER;
         if (exactPrefix) {
             base.identityProbabilities().forEach((id, evidence) -> {
                 if (evidence instanceof Probability.Baseline baseline && !baseline.estimated()
@@ -117,6 +137,28 @@ final class BlackboxConfirmation {
         return new Events(confirmed, ambiguous);
     }
 
+    Coverage coverage() {
+        if (layers.isEmpty()) {
+            return coverage;
+        }
+        boolean ready = true;
+        for (var layer : layers.values()) {
+            if (layer.isEmpty()) {
+                continue;
+            }
+            int draws = layer.values().iterator().next().draws;
+            if (draws == 0) {
+                return Coverage.MISSING_LAYER;
+            }
+            ready &= draws >= SamplingPlan.FIRST && SamplingPlan.checkpoint(draws) == draws;
+        }
+        return ready ? Coverage.COMPLETE : Coverage.SHORT_BATCH;
+    }
+
+    boolean registered(LootResultSignature signature) {
+        return signatures.containsKey(signature.toStoredKey());
+    }
+
     Map<String, List<Probability.Layer>> results() {
         var output = new LinkedHashMap<String, List<Probability.Layer>>();
         int cells = layers.values().stream().mapToInt(Map::size).sum();
@@ -126,7 +168,9 @@ final class BlackboxConfirmation {
             var stratum = layer.getKey();
             for (var target : layer.getValue().entrySet()) {
                 var counts = target.getValue();
-                if (counts.draws == 0) return Map.of();
+                if (counts.draws == 0) {
+                    continue;
+                }
                 var key = target.getKey();
                 double mass = masses.getOrDefault(key, -1.0);
                 var interval = counts.draws >= SamplingPlan.FIRST && SamplingPlan.checkpoint(counts.draws) == counts.draws
