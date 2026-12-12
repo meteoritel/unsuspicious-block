@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
@@ -31,7 +33,7 @@ public record ConditionInventory(List<Entry> entries, boolean truncated) {
     /** 只保存结构和诊断，不携带组件、实参或玩家状态。 */
     public record Entry(String table, String position, String type, String digest, boolean stable,
                         String origin, String residual, String scope, String reason, String description,
-                        boolean cacheable, boolean dynamic) {}
+                        boolean cacheable, boolean dynamic, String admission, String replay) {}
 
     /** 冻结表内位置及修改器位置，原始索引在任何分支过滤之前确定。 */
     public static ConditionInventory capture(LootTableSourceSnapshot sources, LootRuleSet rules,
@@ -109,6 +111,11 @@ public record ConditionInventory(List<Entry> entries, boolean truncated) {
 
         private void modifier(LootModifierRule rule) {
             String root = "modifier:" + rule.id();
+            if (rule.domain().provenance().tier() == RuleProvenance.Tier.OPAQUE_FALLBACK) {
+                entries.add(new Entry(table.toString(), root, "glm", "", false, rule.owner(),
+                        "opaque", rule.domain().scope().toString(), "passive_only", "none", false, false,
+                        "not_applicable", "no_isolation"));
+            }
             conditions(rule.conditions(), root);
             var branches = rule.domain().branches().branches();
             for (int i = 0; i < branches.size(); i++) {
@@ -162,7 +169,14 @@ public record ConditionInventory(List<Entry> entries, boolean truncated) {
                     semantic == null ? reason : semantic.residual().name(),
                     semantic == null ? "unrestricted" : semantic.scope().toString(),
                     reason, description, semantic != null && semantic.cacheable(),
-                    semantic != null && semantic.stateToken() != null));
+                    semantic != null && semantic.stateToken() != null, admission(condition), "not_applicable"));
+        }
+
+        private String admission(LootItemCondition condition) {
+            return switch (rules.admission(condition)) {
+                case ConditionAdmission.Blocked reason -> reason.name();
+                case ConditionAdmission.Allowed allowed -> "trusted:" + allowed.source() + "@" + allowed.version();
+            };
         }
     }
 }

@@ -140,7 +140,8 @@ public final class PlayerStateProbe {
 
     private static @Nullable Boolean readCondition(LootConditionInfo info, String type, LootContext context) {
         var source = info.source();
-        if (!READABLE_SCENARIO_TYPES.contains(type) || source == null
+        if (!info.conditionType().getNamespace().equals(ResourceLocation.DEFAULT_NAMESPACE)
+                || !READABLE_SCENARIO_TYPES.contains(type) || source == null
                 || !source.getReferencedContextParams().stream().allMatch(context::hasParam)) return null;
         try {
             return source.test(context);

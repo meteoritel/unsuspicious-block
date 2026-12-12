@@ -18,17 +18,19 @@ public final class LootTrialAccess {
 
     private final LootHost host;
     private final Set<LootContextParam<?>> provided;
+    private final Set<LootContextParam<?>> declared;
     private final boolean unboundLuck;
     private final boolean unboundQuery;
     private final Set<LootContextParam<?>> parametersRead = new HashSet<>();
     private final Set<Input> inputsRead = EnumSet.noneOf(Input.class);
     private @Nullable String missing;
 
-    LootTrialAccess(LootHost host, Set<LootContextParam<?>> provided, boolean unboundLuck, boolean unboundQuery) {
+    LootTrialAccess(LootHost host, Set<LootContextParam<?>> provided, Set<LootContextParam<?>> declared, ConditionSampling contract) {
         this.host = host;
         this.provided = provided;
-        this.unboundLuck = unboundLuck;
-        this.unboundQuery = unboundQuery;
+        this.declared = declared;
+        this.unboundLuck = !contract.readsLuck();
+        this.unboundQuery = !contract.readsQuery();
     }
 
     boolean test(LootItemCondition condition, LootContext context) {
@@ -52,8 +54,13 @@ public final class LootTrialAccess {
     /** 记录条件对参数的读取，包括只检查参数是否存在的调用。 */
     public static void readParameter(LootContextParam<?> parameter) {
         var trial = current();
-        if (trial != null && trial.parametersRead.add(parameter)
-                && !trial.provided.contains(parameter) && trial.host.fact(parameter) != Fact.ABSENT) {
+        if (trial == null || !trial.parametersRead.add(parameter)) {
+            return;
+        }
+        if (!trial.declared.contains(parameter)) {
+            trial.reject("undeclared_parameter:" + parameter);
+        }
+        if (!trial.provided.contains(parameter) && trial.host.fact(parameter) != Fact.ABSENT) {
             trial.reject("unbound_parameter:" + parameter);
         }
     }

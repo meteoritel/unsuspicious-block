@@ -588,11 +588,10 @@ final class LootProgramCompiler {
         if (mathematical.known()) {
             return mathematical;
         }
-        var contract = rules.conditionSampling(condition);
-        if (contract == null && !rules.allowsAutomaticConditionTrial(condition)) {
+        if (!(rules.admission(condition) instanceof ConditionAdmission.Allowed admitted)) {
             return mathematical;
         }
-        return trials.request(condition, contract, predicates, host, tool, queriedTable, unboundQuery,
+        return trials.request(condition, admitted.contract(), host, tool, queriedTable, unboundQuery,
                 profile.luck(), unboundFreshLuck, mathematical);
     }
 

@@ -5,7 +5,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Values;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -17,10 +16,6 @@ import net.minecraft.world.level.storage.loot.LootParams;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParam;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSet;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
-import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
-import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
-import net.minecraft.world.level.storage.loot.predicates.ConditionReference;
-import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
@@ -39,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 /** 主线程分批运行已准入的原生条件，编译后向数学求值器交付经验门控。 */
 public final class LootConditionTrials {
     /** 试探随机源、样本预算或判定逻辑变化时递增，以隔离持久化测量指纹。 */
-    static final int ALGORITHM_VERSION = 2;
+    static final int ALGORITHM_VERSION = 3;
     private static final int MAX_DRAWS = 2048;
     private static final int MIN_DRAWS = 16;
     private static final int FAST_PATH_DRAWS = 2;
@@ -61,8 +56,8 @@ public final class LootConditionTrials {
         this.level = level;
     }
 
-    private record Request(LootItemCondition condition, @Nullable ConditionSampling contract,
-                           LootPredicateReferences predicates, Inputs inputs) {}
+    private record Request(LootItemCondition condition, ConditionSampling contract,
+                           Inputs inputs) {}
 
     /** 编译只登记待解条件。常量折叠可撤销子树的请求，已完成的输入由同代场景共用。 */
     final class Plan {
@@ -90,8 +85,8 @@ public final class LootConditionTrials {
             return reproducible;
         }
 
-        Gate request(LootItemCondition condition, @Nullable ConditionSampling contract,
-                     LootPredicateReferences predicates, LootHost host, ItemStack stack,
+        Gate request(LootItemCondition condition, ConditionSampling contract,
+                     LootHost host, ItemStack stack,
                      @Nullable ResourceLocation query, boolean unboundQuery, float luck,
                      boolean unboundLuck, Gate unresolved) {
             if (failed.contains(condition)) {
@@ -108,10 +103,10 @@ public final class LootConditionTrials {
             var inputs = new Inputs(host, Set.copyOf(provided), tool, query, unboundQuery, luck, unboundLuck);
             var candidates = readings.get(condition);
             if (candidates != null && candidates.get(inputs) instanceof Resolved(var gate, var stable)) {
-                reproducible &= contract != null && stable;
+                reproducible &= stable;
                 return gate == null ? unresolved : gate;
             }
-            requests.add(new Request(condition, contract, predicates, inputs.freezeTool()));
+            requests.add(new Request(condition, contract, inputs.freezeTool()));
             return unresolved;
         }
 
@@ -138,7 +133,7 @@ public final class LootConditionTrials {
         var inputs = request.inputs();
         var candidates = readings.computeIfAbsent(condition, ignored -> new HashMap<>());
         var trial = candidates.computeIfAbsent(inputs,
-                key -> start(condition, request.contract(), request.predicates(), key));
+                key -> start(condition, request.contract(), key));
         if (!(trial instanceof Reading reading)) {
             return true;
         }
@@ -149,23 +144,17 @@ public final class LootConditionTrials {
         return true;
     }
 
-    private Trial start(LootItemCondition condition, @Nullable ConditionSampling contract,
-                        LootPredicateReferences predicates, Inputs inputs) {
+    private Trial start(LootItemCondition condition, ConditionSampling contract,
+                        Inputs inputs) {
         var query = inputs.query();
-        if (contract != null && (contract.readsQuery() && inputs.unboundQuery()
-                || contract.readsLuck() && inputs.unboundLuck())) {
+        if (contract.readsQuery() && inputs.unboundQuery()
+                || contract.readsLuck() && inputs.unboundLuck()) {
             unavailable(condition, query, "unbound_query_or_luck");
             return Resolved.MISSING_INPUT;
         }
-        var references = new LinkedHashSet<LootContextParam<?>>();
-        if (contract != null) {
-            references.addAll(contract.additionalParams());
-        }
+        var references = new LinkedHashSet<>(contract.additionalParams());
         try {
-            if (!collectParams(condition, predicates, references)) {
-                unavailable(condition, query, "missing_predicate");
-                return Resolved.UNAVAILABLE;
-            }
+            references.addAll(condition.getReferencedContextParams());
         } catch (RuntimeException | LinkageError | AssertionError failure) {
             fail(condition, query, failure);
             return Resolved.UNREPRODUCIBLE;
@@ -173,33 +162,18 @@ public final class LootConditionTrials {
 
         for (var parameter : references) {
             Fact fact = inputs.host().fact(parameter);
-            boolean needsUnavailableValue = fact != Fact.ABSENT
-                    || contract == null && !SAFE_PARAMETERS.contains(parameter);
-            if (!inputs.provided().contains(parameter) && needsUnavailableValue) {
+            if (!inputs.provided().contains(parameter) && fact != Fact.ABSENT) {
                 unavailable(condition, query, "unbound_parameter:" + parameter);
                 return Resolved.MISSING_INPUT;
             }
         }
-        return new Reading(inputs);
+        return new Reading(inputs, contract, Set.copyOf(references));
     }
 
     private static LootContextParamSet trialParameters() {
         var parameters = LootContextParamSet.builder();
         SAFE_PARAMETERS.forEach(parameters::optional);
         return parameters.build();
-    }
-
-    private static boolean collectParams(LootItemCondition condition, LootPredicateReferences predicates,
-                                         Set<LootContextParam<?>> output) {
-        output.addAll(condition.getReferencedContextParams());
-        return switch (condition) {
-            case AllOfCondition all -> all.terms.stream().allMatch(term -> collectParams(term, predicates, output));
-            case AnyOfCondition any -> any.terms.stream().allMatch(term -> collectParams(term, predicates, output));
-            case InvertedLootItemCondition(var term) -> collectParams(term, predicates, output);
-            case ConditionReference(var id) -> predicates.expand(id.location(),
-                    target -> collectParams(target, predicates, output), false);
-            default -> true;
-        };
     }
 
     private Resolved finish(Request request, Reading reading) {
@@ -213,7 +187,7 @@ public final class LootConditionTrials {
             unavailable(condition, query, "insufficient_samples:" + reading.draws);
             return Resolved.UNREPRODUCIBLE;
         }
-        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, request.contract() == null), true);
+        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, false), true);
     }
 
     private void unavailable(LootItemCondition condition, @Nullable ResourceLocation query, String reason) {
@@ -322,7 +296,6 @@ public final class LootConditionTrials {
 
     private record Resolved(@Nullable Gate gate, boolean reproducible) implements Trial {
         private static final Resolved MISSING_INPUT = new Resolved(new Gate(1, UnknownReason.MISSING_INPUT), false);
-        private static final Resolved UNAVAILABLE = new Resolved(null, true);
         private static final Resolved UNREPRODUCIBLE = new Resolved(null, false);
     }
 
@@ -337,9 +310,9 @@ public final class LootConditionTrials {
         private boolean deterministic;
         private boolean failed;
 
-        private Reading(Inputs inputs) {
+        private Reading(Inputs inputs, ConditionSampling contract, Set<LootContextParam<?>> declared) {
             this.inputs = inputs;
-            this.access = new LootTrialAccess(inputs.host(), inputs.provided(), inputs.unboundLuck(), inputs.unboundQuery());
+            this.access = new LootTrialAccess(inputs.host(), inputs.provided(), declared, contract);
         }
     }
 

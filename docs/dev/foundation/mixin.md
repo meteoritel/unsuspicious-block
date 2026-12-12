@@ -72,7 +72,7 @@ Create 配置通过 NeoForge 的 `requiredMods` 启用，由配置插件按模�
 - **保留宿主结算优先级**。铁砧沿用 NeoForge 事件提供的结果，进入原生材料修复分支时才应用古代金币规则。
 - **高频查询读取位掩码缓存**：轻步等猫族能力通过 `CatPassiveAbilities` 每 tick 预计算位掩码，Mixin 中禁止直接扫描玩家背包（见[猫族关系系统](../subsystems/cat-favor.md)）。
 - **组合条件读取**：`SimulationCompositeConditionMixin` 暴露组合条件的子项，供静态分析构建条件树。
-- **线程局部覆盖**：`BlackboxLootScope` 以线程局部状态承载当前试抽的群系与原点，`BlackboxLootBiomeMixin` 重定向 `LevelReader` 的标准群系查询后按该状态返回，无激活状态时原样透传。`LootContextTrialAccessMixin` 同理把参数、幸运与世界的读取转交试探守卫，仅在试探线程内生效。
+- **试探访问守卫**：`LootContextTrialAccessMixin` 仅在试探线程内核对参数、幸运与世界读取。
 - **查找完整 Mixin 类清单**：以各 `.mixins.json` 配置及其插件为准。
 
 ## 6. AccessTransformer / AccessWidener

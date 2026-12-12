@@ -555,17 +555,16 @@ public final class MeasurementInputs {
 
     private boolean writeConditionBinding(Writer out, LootItemCondition condition) {
         var semantic = rules.resolvedCondition(condition);
-        var contract = rules.conditionSampling(condition);
-        if (contract == null && rules.allowsAutomaticConditionTrial(condition)) {
-            throw new UncapturedInput("automatic_condition_trial");
-        }
-        if (semantic == null && contract == null) {
+        var admission = rules.admission(condition);
+        if (semantic == null && !(admission instanceof ConditionAdmission.Allowed)) {
             return false;
         }
         out.integer(1);
         optional(out, semantic, MeasurementInputs::conditionSemantic);
-        bool(out, contract != null);
-        if (contract != null) {
+        bool(out, admission instanceof ConditionAdmission.Allowed);
+        if (admission instanceof ConditionAdmission.Allowed(var source, var version, var contract)) {
+            out.text(source);
+            out.text(version);
             trialCondition(out, condition);
             bool(out, contract.readsLuck());
             bool(out, contract.readsQuery());

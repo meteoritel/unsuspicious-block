@@ -13,7 +13,7 @@ import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
@@ -48,6 +48,7 @@ public final class NeoForgeLootConditionSemantics {
     private static final AtomicLong CONFIG_REVISION = new AtomicLong();
 
     private final AnalysisContext context;
+    private final ConditionTrust trust = ConditionTrust.load();
     private final LootSemanticsRegistry.Snapshot spi;
     private final LootConditionDescriptions descriptions;
     private final Map<ResourceLocation, JsonObject> configDeclarations;
@@ -100,18 +101,37 @@ public final class NeoForgeLootConditionSemantics {
     }
 
     /** 匹配当前代次唯一且版本相容的试验提供方。 */
-    public @Nullable ConditionSampling sampling(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+    ConditionAdmission sampling(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        if (id == null) return null;
+        if (id == null) {
+            return ConditionAdmission.Blocked.FAILED;
+        }
         var entries = spi.conditions().getOrDefault(id, List.of());
-        if (entries.size() != 1) return null;
+        if (entries.isEmpty()) {
+            return ConditionAdmission.Blocked.UNDECLARED;
+        }
+        if (entries.size() > 1) {
+            return ConditionAdmission.Blocked.CONFLICT;
+        }
         var entry = entries.getFirst();
+        var target = entry.target();
+        if (!trust.permits(target)) {
+            return ConditionAdmission.Blocked.UNTRUSTED;
+        }
         try {
-            ModVersionRange.require(id.getNamespace(), entry.target().modVersionRange(), null);
-            return entry.provider().sampling(condition, new AnalysisContext(context.server(), ops));
+            ModVersionRange.require(id.getNamespace(), target.modVersionRange(), null);
+            var analysis = new AnalysisContext(context.server(), ops);
+            if (entry.provider().deniesSampling(condition, analysis)) {
+                return ConditionAdmission.Blocked.DENIED;
+            }
+            var contract = entry.provider().sampling(condition, analysis);
+            if (contract == null) {
+                return ConditionAdmission.Blocked.UNDECLARED;
+            }
+            return new ConditionAdmission.Allowed(target.sourceId(), target.semanticVersion(), contract);
         } catch (RuntimeException | LinkageError | AssertionError failure) {
             Constants.LOG.debug("{}Cannot bind loot condition trial for {}", Constants.LOG_TAG, id, failure);
-            return null;
+            return ConditionAdmission.Blocked.FAILED;
         }
     }
 

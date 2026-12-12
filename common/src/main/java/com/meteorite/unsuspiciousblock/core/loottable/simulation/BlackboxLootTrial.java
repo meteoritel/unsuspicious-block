@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
+import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.core.loottable.LootTrackingSettings;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance.Tier;
@@ -13,11 +14,9 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.storage.loot.LootContext;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -27,45 +26,23 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 
 /** 平台单步试抽使用的场景快照、合成工具与输入栈。 */
 public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation query, Site site, int draw,
                                ItemStack tool, float luck, RandomSource random, Session session) {
-    /** 每个任务独占隔离角色，每抽独占上下文与原生修改器返回的列表。 */
+    /** 每抽独占工作列表，供有序槽位复用。 */
     public static final class Session {
-        private @Nullable ServerPlayer actor;
-        private @Nullable LootContext context;
-        private ObjectArrayList<ItemStack> items = new ObjectArrayList<>();
+        private final ObjectArrayList<ItemStack> items = new ObjectArrayList<>();
 
         void begin() {
-            context = null;
-            items = new ObjectArrayList<>();
+            items.clear();
         }
 
-        /** 只允许平台提供独立于真实玩家的试抽角色。 */
-        public ServerPlayer actor(Supplier<ServerPlayer> factory) {
-            if (actor == null) actor = factory.get();
-            return actor;
-        }
-
-        /** 仅首次进入本抽的原生槽时创建。 */
-        public LootContext context(Supplier<LootContext> factory) {
-            if (context == null) context = factory.get();
-            return context;
-        }
-
-        /** 供当前槽读取的原生列表。 */
+        /** 供当前槽读取的列表。 */
         public ObjectArrayList<ItemStack> items() {
             return items;
         }
-
-        /** 继续使用修改器交还的对象，包括栈身份和有序列表。 */
-        public void accept(ObjectArrayList<ItemStack> returned) {
-            items = returned;
-        }
     }
-
 
     /** 请求位置只携带维度与坐标。同步状态在服务端捕获时签发。 */
     public record Position(ResourceKey<Level> dimension, Vec3 coordinates) {}
@@ -113,15 +90,15 @@ public record BlackboxLootTrial(ResourceLocation modifier, ResourceLocation quer
     public static @Nullable Target target(MinecraftServer server, SimulationConstraintCatalog catalog,
                                           LootInvocationPlan plan, LootRuleSet rules, LootTrackingSettings settings,
                                           Position request, @Nullable Position synced, Predicate<ResourceLocation> fused) {
-        if (!settings.blackboxProbingEnabled()) {
+        if (!settings.blackboxProbingEnabled() || Services.PLATFORM.isolatedLootReplay().isEmpty()) {
             return null;
         }
         var modifiers = plan.applicableModifiers(rules).stream()
                 .filter(rule -> rule.domain().provenance().tier() == Tier.OPAQUE_FALLBACK)
                 .filter(rule -> !plan.input().disabledMods().contains(rule.owner()))
-                .filter(rule -> settings.allowsBlackboxProbe(rule.id()) && !fused.test(rule.id()))
                 .toList();
-        if (modifiers.isEmpty()) {
+        if (modifiers.isEmpty() || modifiers.stream().anyMatch(rule ->
+                !settings.allowsBlackboxProbe(rule.id()) || fused.test(rule.id()))) {
             return null;
         }
         var site = resolveSite(server, catalog, plan.input(), request, synced);

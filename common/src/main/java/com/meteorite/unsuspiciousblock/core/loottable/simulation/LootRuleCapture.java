@@ -31,6 +31,11 @@ public final class LootRuleCapture {
             return Services.PLATFORM.resolveLootCondition(condition, ops);
         }
 
+        /** 由当前资源代的提供方判定试探许可。 */
+        default ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+            return ConditionAdmission.Blocked.UNDECLARED;
+        }
+
         /** 仅检查影响指定活跃表集合的已编译修改器是否存在输入变动。 */
         default boolean inputsChanged(Set<ResourceLocation> activeTables) {
             return false;
@@ -90,6 +95,10 @@ public final class LootRuleCapture {
     /** 返回本代的平台条件语义，缺省时由公共条件声明解释。 */
     public @Nullable LootConditionSemanticResult resolveCondition(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         return provider.resolveCondition(condition, ops);
+    }
+
+    ConditionAdmission admission(LootItemCondition condition, DynamicOps<JsonElement> ops) {
+        return provider.admission(condition, ops);
     }
 
     /** 仅在服务端线程调用：仅刷新影响指定活跃表集合且输入变动的修改器。 */

@@ -404,6 +404,11 @@ public final class ArchaeologyJournalServerCatalog {
         Constants.LOG.info("{}Server catalog published: generation={} revision={} tables={} hash={}",
                 Constants.LOG_TAG, identity.generation(), identity.revision(), generation.staticTables().size(),
                 identity.hash());
+        if (generation.conditionInventory.entries().stream().anyMatch(entry ->
+                entry.replay().equals("no_isolation") || entry.reason().equals("unmodeled"))) {
+            Constants.LOG.info("{}Loot compatibility: untrusted conditions and opaque modifiers use passive evidence. "
+                    + "Inspect with /usb journal catalog conditions report", Constants.LOG_TAG);
+        }
         retireSimulations(server);
         JournalCatalogHandler.broadcast(server, generation.generation());
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {

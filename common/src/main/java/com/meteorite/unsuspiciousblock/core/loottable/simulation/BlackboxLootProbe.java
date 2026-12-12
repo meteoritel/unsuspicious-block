@@ -218,7 +218,7 @@ final class BlackboxLootProbe {
         long start = System.nanoTime();
         List<ItemStack> result;
         try {
-            var reading = Services.PLATFORM.probeBlackboxLoot(trial);
+            var reading = Services.PLATFORM.isolatedLootReplay().flatMap(replay -> replay.apply(trial));
             if (reading.isEmpty()) {
                 unavailable = true;
                 Constants.LOG.debug("{}Blackbox loot probe unavailable: table={} modifier={}",

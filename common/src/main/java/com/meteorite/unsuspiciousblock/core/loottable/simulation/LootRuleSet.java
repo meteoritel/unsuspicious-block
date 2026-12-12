@@ -45,7 +45,7 @@ public final class LootRuleSet {
     private final DynamicOps<JsonElement> ops;
     private final LootConditionDescriptions descriptions;
     private final LootTableSourceSnapshot sources;
-    private final Map<LootItemCondition, Optional<ConditionSampling>> conditionSampling =
+    private final Map<LootItemCondition, ConditionAdmission> admissions =
             Collections.synchronizedMap(new IdentityHashMap<>());
     private final Map<LootItemCondition, Optional<LootConditionSemanticResult>> resolvedConditions =
             Collections.synchronizedMap(new IdentityHashMap<>());
@@ -255,15 +255,23 @@ public final class LootRuleSet {
         };
     }
 
-    @Nullable ConditionSampling conditionSampling(LootItemCondition condition) {
-        return conditionSampling.computeIfAbsent(condition, key ->
-                Optional.ofNullable(Services.PLATFORM.lootConditionSampling(key, ops))).orElse(null);
-    }
-
-    boolean allowsAutomaticConditionTrial(LootItemCondition condition) {
-        var id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
-        return id != null && !ResourceLocation.DEFAULT_NAMESPACE.equals(id.getNamespace())
-                && resolvedCondition(condition) == null && conditionSemantics(condition) instanceof ConditionSemantics.Unknown;
+    /** 组合和引用只展开子项，禁止以父条件整体调用绕过叶子准入。 */
+    public ConditionAdmission admission(LootItemCondition condition) {
+        return admissions.computeIfAbsent(condition, key -> {
+            if (key instanceof CompositeLootItemCondition || key instanceof InvertedLootItemCondition
+                    || key instanceof ConditionReference) {
+                return ConditionAdmission.Blocked.COMPOSITE;
+            }
+            var semantic = resolvedCondition(key);
+            if (semantic != null) {
+                return switch (semantic.reason()) {
+                    case "spi_conflict" -> ConditionAdmission.Blocked.CONFLICT;
+                    case "spi_binding_failed", "binding_failed" -> ConditionAdmission.Blocked.FAILED;
+                    default -> ConditionAdmission.Blocked.STATIC;
+                };
+            }
+            return capture.admission(key, ops);
+        });
     }
 
     ConditionSemantics conditionSemantics(LootItemCondition condition) {

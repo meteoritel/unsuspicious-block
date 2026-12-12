@@ -55,7 +55,6 @@
     "container.RandomizableContainerBlockEntityMixin",
     "container.RandomizableContainerMixin",
     "player.ServerPlayerDataMixin",
-    "loottable.BlackboxLootBiomeMixin",
     "loottable.LoadedLootChunkAccess",
     "loottable.LootContextTrialAccessMixin",
     "loottable.SimulationCompositeConditionMixin",

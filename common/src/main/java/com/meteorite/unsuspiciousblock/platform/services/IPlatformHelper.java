@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.platform.services;
 
+import java.util.function.Function;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
@@ -7,7 +8,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDi
 import com.meteorite.unsuspiciousblock.core.loottable.rules.ConfigBinding;
 import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionSampling;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial;
 import java.util.List;
 import java.util.Optional;
@@ -90,9 +90,8 @@ public interface IPlatformHelper {
         return new LootRuleCapture(List.of());
     }
 
-    /** 执行单步隔离试抽。空 Optional 表示当前平台、资源代或位置无法执行该调用。 */
-    @SuppressWarnings("unused") // 由拥有不透明修改器的 Loader 实现。
-    default Optional<List<ItemStack>> probeBlackboxLoot(BlackboxLootTrial trial) {
+    /** 只有隔离后端才能提供执行器。未提供时不签发试抽目标或读取主动证据。 */
+    default Optional<Function<BlackboxLootTrial, Optional<List<ItemStack>>>> isolatedLootReplay() {
         return Optional.empty();
     }
 
@@ -116,12 +115,6 @@ public interface IPlatformHelper {
      */
     @SuppressWarnings("unused") // 参数由平台覆盖实现消费。
     default @Nullable LootConditionSemanticResult resolveLootConfig(ConfigBinding binding) {
-        return null;
-    }
-
-    /** 只返回扩展提供方显式准入的条件试验。 */
-    @SuppressWarnings("unused")
-    default @Nullable ConditionSampling lootConditionSampling(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         return null;
     }
 

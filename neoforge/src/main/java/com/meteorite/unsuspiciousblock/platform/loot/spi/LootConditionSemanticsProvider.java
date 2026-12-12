@@ -20,6 +20,12 @@ public interface LootConditionSemanticsProvider {
     /** 只读取公开数据。返回空值时由数据包和公共条件层继续处理。 */
     @Nullable LootConditionSemanticResult resolve(LootItemCondition condition, LootSemanticsRegistry.AnalysisContext context);
 
+    /** 显式拒绝本实例的额外调用。拒绝优先于试验契约。 */
+    @SuppressWarnings("unused") // 由提供方按实例决定。
+    default boolean deniesSampling(LootItemCondition condition, LootSemanticsRegistry.AnalysisContext context) {
+        return false;
+    }
+
     /** 静态解析缺失时，可为已确认独立、有界的条件绑定试验契约。 */
     @SuppressWarnings("unused")
     default @Nullable ConditionSampling sampling(LootItemCondition condition, LootSemanticsRegistry.AnalysisContext context) {

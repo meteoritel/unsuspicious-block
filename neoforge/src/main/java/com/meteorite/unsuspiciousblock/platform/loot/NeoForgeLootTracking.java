@@ -13,7 +13,6 @@ import com.meteorite.unsuspiciousblock.core.journal.tracking.LootStackLedger.Sou
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootTrackingContext;
 import com.meteorite.unsuspiciousblock.core.journal.tracking.LootTrackingContextHolder;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativeInjection;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootScope;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.ActiveLootModifierAccess;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -44,7 +43,6 @@ public final class NeoForgeLootTracking {
     /** 在 raw 之前建立完整抽取帧，避免将它自身的 raw 误判为 GLM 子表调用。 */
     public static ObjectArrayList<ItemStack> drawFull(@Nullable ResourceLocation table, LootContextParamSet parameters,
                                                       LootContext context, Operation<ObjectArrayList<ItemStack>> original) {
-        if (BlackboxLootScope.active()) return original.call(context);
         boolean newDiscoveryScope = DISCOVER_TABLES.get() == null && supportedHost(parameters, context);
         if (!newDiscoveryScope) {
             return trackFull(table, context, original);
