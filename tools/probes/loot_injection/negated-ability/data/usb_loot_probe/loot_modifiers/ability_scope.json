@@ -1,0 +1,26 @@
+{
+  "type": "usb_loot_probe:unknown_append",
+  "conditions": [
+    {
+      "condition": "minecraft:any_of",
+      "terms": [
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/ability_control"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/ability_absent"
+        }
+      ]
+    },
+    {
+      "condition": "minecraft:inverted",
+      "term": {
+        "condition": "neoforge:loot_table_id",
+        "loot_table_id": "usb_loot_probe:archaeology/ability_control"
+      }
+    }
+  ],
+  "item": "minecraft:amethyst_shard"
+}

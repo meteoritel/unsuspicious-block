@@ -618,8 +618,14 @@ public final class LootRuleSet {
         var semantic = resolvedCondition(condition);
         if (semantic != null) {
             var trigger = semantic.trigger();
-            if (!semantic.scope().includes(id) || trigger != null && trigger.maximum() == 0) return Truth.FALSE;
-            return trigger == null || trigger instanceof TriggerSpec.ExactChance(var chance) && chance == 1
+            if (!semantic.scope().includes(id) || trigger != null && trigger.maximum() == 0) {
+                return Truth.FALSE;
+            }
+            if (trigger == null) {
+                // 表域匹配可直接确定，工具能力要等宿主绑定后求值。
+                return semantic.toolAbility() == null ? Truth.TRUE : Truth.UNKNOWN;
+            }
+            return trigger instanceof TriggerSpec.ExactChance(var chance) && chance == 1
                     ? Truth.TRUE : Truth.UNKNOWN;
         }
         return switch (condition) {

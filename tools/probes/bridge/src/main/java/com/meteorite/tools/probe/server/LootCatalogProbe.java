@@ -9,6 +9,8 @@ import com.meteorite.unsuspiciousblock.core.journal.catalog.ArchaeologyJournalSe
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogGeneration.BoundInvocation;
 import com.meteorite.unsuspiciousblock.core.journal.catalog.CatalogReadSnapshot;
 import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalStateHolder;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.ToolAbility;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
@@ -45,6 +47,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 
 /** 在服务端主线程采集目录和战利品的诊断数据。 */
 public final class LootCatalogProbe {
@@ -397,6 +400,41 @@ public final class LootCatalogProbe {
         result.put("calls", effective.calls());
         result.put("rules", effective.rules());
         return JSON.toJson(result);
+    }
+
+    /** 服务端目录就绪后对照场景规则与静态获取路径。无能力时集合为空，缺少默认调用时报告错误。 */
+    public static String toolBindings(ServerPlayer player, ResourceLocation id) throws ReflectiveOperationException {
+        var invocation = requireInvocation(player, id);
+        var host = invocation.context().host();
+        var constraints = invocation.constraints();
+
+        // 签发工具会合并路径和规则两路能力，单独读取生效规则才能发现其中一路漏收。
+        var analysisField = ArchaeologyJournalServerCatalog.class.getDeclaredField("resourceAnalysis");
+        analysisField.setAccessible(true);
+        var analysis = analysisField.get(null);
+        var rulesField = analysis.getClass().getDeclaredField("rules");
+        rulesField.setAccessible(true);
+        var rules = (LootRuleSet) rulesField.get(analysis);
+        var abilities = rules.toolAbilities(id, host).stream().map(ToolAbility::name).sorted().toList();
+
+        var paths = new LinkedHashMap<String, List<String>>();
+        for (var item : invocation.planningTable().items()) {
+            var names = new TreeSet<String>();
+            for (var path : item.acquisitionPaths()) {
+                for (var condition : path.allConditions()) {
+                    ConditionTree.walkLogic(condition, node -> {
+                        if (node.semantics() instanceof ToolAbility ability) {
+                            names.add(ability.name());
+                        }
+                    });
+                }
+            }
+            if (!names.isEmpty()) {
+                paths.put(item.id().toString(), List.copyOf(names));
+            }
+        }
+        return JSON.toJson(Map.of("fact", host.toolFact().name(), "tool", constraints.baselineParams().toolId().toString(),
+                "selectable", constraints.toolSelectionAllowed(), "abilities", abilities, "paths", paths));
     }
 
     private static boolean hasBaselineExclusions(ServerPlayer player, @Nullable BoundInvocation context) {

@@ -1,0 +1,10 @@
+{
+  "replace": false,
+  "entries": [
+    "usb_loot_probe:ability_outer",
+    "usb_loot_probe:ability_rewards",
+    "usb_loot_probe:ability_choice",
+    "usb_loot_probe:ability_scope",
+    "usb_loot_probe:ability_fresh"
+  ]
+}

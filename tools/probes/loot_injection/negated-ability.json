@@ -1,0 +1,314 @@
+{
+  "tables": {
+    "usb_loot_probe:archaeology/ability_outer_only": {
+      "status": "COMPLETE",
+      "baselineRun": {"computed": true, "cacheLookups": []},
+      "rules": [
+        {
+          "id": "usb_loot_probe:ability_outer",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS",
+          "cacheable": false
+        }
+      ],
+      "toolBindings": {
+        "fact": "ABSENT",
+        "abilities": ["shears_dig"],
+        "paths": {"minecraft:diamond": ["shears_dig"]}
+      },
+      "itemIds": ["minecraft:diamond", "minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1], "minecraft:diamond": [1, 1]},
+      "evidence": {"minecraft:diamond": {"kind": "Exact"}}
+    },
+    "usb_loot_probe:archaeology/ability_absent": {
+      "status": "COMPLETE",
+      "rules": [
+        {
+          "id": "usb_loot_probe:ability_outer",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS",
+          "cacheable": false
+        },
+        {
+          "id": "usb_loot_probe:ability_rewards",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS",
+          "cacheable": false
+        },
+        {
+          "id": "usb_loot_probe:ability_scope",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS"
+        }
+      ],
+      "toolBindings": {
+        "fact": "ABSENT",
+        "tool": "minecraft:air",
+        "selectable": false,
+        "abilities": ["shears_dig"],
+        "paths": {
+          "minecraft:diamond": ["shears_dig"],
+          "minecraft:gold_ingot": ["shears_dig"],
+          "minecraft:emerald": ["shears_dig"],
+          "minecraft:lapis_lazuli": ["shears_dig"],
+          "minecraft:redstone": ["shears_dig"]
+        }
+      },
+      "itemIds": [
+        "minecraft:amethyst_shard",
+        "minecraft:diamond",
+        "minecraft:emerald",
+        "minecraft:gold_ingot",
+        "minecraft:lapis_lazuli",
+        "minecraft:quartz",
+        "minecraft:redstone",
+        "minecraft:stone"
+      ],
+      "items": {
+        "minecraft:stone": [1, 1],
+        "minecraft:diamond": [1, 1],
+        "minecraft:gold_ingot": [0, 0],
+        "minecraft:emerald": [1, 1],
+        "minecraft:lapis_lazuli": [1, 1],
+        "minecraft:redstone": [1, 1],
+        "minecraft:quartz": [1, 1],
+        "minecraft:amethyst_shard": [1, 1]
+      },
+      "evidence": {
+        "minecraft:stone": {"kind": "Exact"},
+        "minecraft:diamond": {"kind": "Exact"},
+        "minecraft:gold_ingot": {"kind": "Exact"},
+        "minecraft:emerald": {"kind": "Exact"},
+        "minecraft:lapis_lazuli": {"kind": "Exact"},
+        "minecraft:redstone": {"kind": "Exact"},
+        "minecraft:quartz": {"kind": "Exact"},
+        "minecraft:amethyst_shard": {"kind": "Exact"}
+      }
+    },
+    "usb_loot_probe:archaeology/ability_stick": {
+      "status": "COMPLETE",
+      "rules": [
+        {
+          "id": "usb_loot_probe:ability_outer",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS",
+          "cacheable": false
+        },
+        {
+          "id": "usb_loot_probe:ability_rewards",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS",
+          "cacheable": false
+        },
+        {
+          "id": "usb_loot_probe:ability_choice",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "WEIGHTED_SELECT",
+          "cacheable": false
+        }
+      ],
+      "toolBindings": {
+        "fact": "PRESENT",
+        "tool": "minecraft:stick",
+        "selectable": true,
+        "abilities": ["shears_dig"],
+        "paths": {
+          "minecraft:diamond": ["shears_dig"],
+          "minecraft:gold_ingot": ["shears_dig"],
+          "minecraft:emerald": ["shears_dig"],
+          "minecraft:lapis_lazuli": ["shears_dig"],
+          "minecraft:redstone": ["shears_dig"],
+          "minecraft:copper_ingot": ["shears_dig"]
+        }
+      },
+      "itemIds": [
+        "minecraft:copper_ingot",
+        "minecraft:diamond",
+        "minecraft:emerald",
+        "minecraft:gold_ingot",
+        "minecraft:iron_ingot",
+        "minecraft:lapis_lazuli",
+        "minecraft:quartz",
+        "minecraft:redstone",
+        "minecraft:stone"
+      ],
+      "items": {
+        "minecraft:stone": [1, 1],
+        "minecraft:diamond": [1, 1],
+        "minecraft:gold_ingot": [0, 0],
+        "minecraft:emerald": [1, 1],
+        "minecraft:lapis_lazuli": [1, 1],
+        "minecraft:redstone": [1, 1],
+        "minecraft:quartz": [1, 1],
+        "minecraft:copper_ingot": [0.25, 0.25],
+        "minecraft:iron_ingot": [0.75, 0.75]
+      },
+      "evidence": {
+        "minecraft:stone": {"kind": "Exact"},
+        "minecraft:diamond": {"kind": "Exact"},
+        "minecraft:gold_ingot": {"kind": "Exact"},
+        "minecraft:emerald": {"kind": "Exact"},
+        "minecraft:lapis_lazuli": {"kind": "Exact"},
+        "minecraft:redstone": {"kind": "Exact"},
+        "minecraft:quartz": {"kind": "Exact"},
+        "minecraft:copper_ingot": {"kind": "Exact"},
+        "minecraft:iron_ingot": {"kind": "Exact"}
+      }
+    },
+    "usb_loot_probe:archaeology/ability_shears": {
+      "status": "COMPLETE",
+      "rules": [
+        {
+          "id": "usb_loot_probe:ability_outer",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS",
+          "cacheable": false
+        },
+        {
+          "id": "usb_loot_probe:ability_rewards",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "APPEND_ITEMS",
+          "cacheable": false
+        },
+        {
+          "id": "usb_loot_probe:ability_choice",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "WEIGHTED_SELECT",
+          "cacheable": false
+        }
+      ],
+      "toolBindings": {
+        "fact": "PRESENT",
+        "tool": "minecraft:shears",
+        "selectable": true,
+        "abilities": ["shears_dig"],
+        "paths": {
+          "minecraft:diamond": ["shears_dig"],
+          "minecraft:gold_ingot": ["shears_dig"],
+          "minecraft:emerald": ["shears_dig"],
+          "minecraft:lapis_lazuli": ["shears_dig"],
+          "minecraft:redstone": ["shears_dig"],
+          "minecraft:copper_ingot": ["shears_dig"]
+        }
+      },
+      "itemIds": [
+        "minecraft:copper_ingot",
+        "minecraft:diamond",
+        "minecraft:emerald",
+        "minecraft:gold_ingot",
+        "minecraft:iron_ingot",
+        "minecraft:lapis_lazuli",
+        "minecraft:quartz",
+        "minecraft:redstone",
+        "minecraft:stone"
+      ],
+      "items": {
+        "minecraft:stone": [1, 1],
+        "minecraft:diamond": [0, 0],
+        "minecraft:gold_ingot": [1, 1],
+        "minecraft:emerald": [0, 0],
+        "minecraft:lapis_lazuli": [0, 0],
+        "minecraft:redstone": [0, 0],
+        "minecraft:quartz": [1, 1],
+        "minecraft:copper_ingot": [0, 0],
+        "minecraft:iron_ingot": [1, 1]
+      },
+      "evidence": {
+        "minecraft:stone": {"kind": "Exact"},
+        "minecraft:diamond": {"kind": "Exact"},
+        "minecraft:gold_ingot": {"kind": "Exact"},
+        "minecraft:emerald": {"kind": "Exact"},
+        "minecraft:lapis_lazuli": {"kind": "Exact"},
+        "minecraft:redstone": {"kind": "Exact"},
+        "minecraft:quartz": {"kind": "Exact"},
+        "minecraft:copper_ingot": {"kind": "Exact"},
+        "minecraft:iron_ingot": {"kind": "Exact"}
+      }
+    },
+    "usb_loot_probe:archaeology/ability_choice": {
+      "status": "COMPLETE",
+      "baselineRun": {"computed": true, "cacheLookups": []},
+      "rules": [
+        {
+          "id": "usb_loot_probe:ability_choice",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "WEIGHTED_SELECT",
+          "cacheable": false
+        }
+      ],
+      "toolBindings": {
+        "fact": "ABSENT",
+        "tool": "minecraft:air",
+        "selectable": false,
+        "abilities": ["shears_dig"],
+        "paths": {"minecraft:copper_ingot": ["shears_dig"]}
+      },
+      "itemIds": ["minecraft:copper_ingot", "minecraft:iron_ingot", "minecraft:stone"],
+      "items": {
+        "minecraft:stone": [1, 1],
+        "minecraft:copper_ingot": [0.25, 0.25],
+        "minecraft:iron_ingot": [0.75, 0.75]
+      },
+      "evidence": {
+        "minecraft:stone": {"kind": "Exact"},
+        "minecraft:copper_ingot": {"kind": "Exact"},
+        "minecraft:iron_ingot": {"kind": "Exact"}
+      }
+    },
+    "usb_loot_probe:archaeology/ability_control": {
+      "status": "COMPLETE",
+      "rules": [],
+      "toolBindings": {"fact": "ABSENT", "tool": "minecraft:air", "selectable": false, "abilities": [], "paths": {}},
+      "itemIds": ["minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1]},
+      "evidence": {"minecraft:stone": {"kind": "Exact"}}
+    },
+    "usb_loot_probe:archaeology/ability_fresh": {
+      "status": "COMPLETE",
+      "rules": [
+        {
+          "id": "usb_loot_probe:ability_fresh",
+          "tier": "DATAPACK_INSTANCE",
+          "operation": "INVOKE_TABLE"
+        }
+      ],
+      "itemIds": ["minecraft:clay_ball", "minecraft:slime_ball", "minecraft:stone"],
+      "items": {"minecraft:stone": [1, 1], "minecraft:slime_ball": [-1, -1], "minecraft:clay_ball": [-1, -1]},
+      "evidence": {
+        "minecraft:stone": {"kind": "Exact"},
+        "minecraft:slime_ball": {"kind": "Unknown", "reason": "WORLD_FACT"},
+        "minecraft:clay_ball": {"kind": "Unknown", "reason": "WORLD_FACT"}
+      },
+      "calls": [{"target": "usb_loot_probe:extra/ability_unbound", "kind": "MODIFIER_FRESH_RAW"}]
+    }
+  },
+  "draws": {
+    "usb_loot_probe:archaeology/ability_outer_only": ["minecraft:stone:1", "minecraft:diamond:1"],
+    "usb_loot_probe:archaeology/ability_absent": [
+      "minecraft:stone:1",
+      "minecraft:diamond:1",
+      "minecraft:emerald:1",
+      "minecraft:lapis_lazuli:1",
+      "minecraft:redstone:1",
+      "minecraft:quartz:1",
+      "minecraft:amethyst_shard:1"
+    ],
+    "usb_loot_probe:archaeology/ability_control": ["minecraft:stone:1"],
+    "usb_loot_probe:archaeology/ability_fresh": ["minecraft:stone:1", "minecraft:clay_ball:1"]
+  },
+  "drawSamples": {
+    "usb_loot_probe:archaeology/ability_shears": {
+      "tool": "minecraft:shears",
+      "draws": 1,
+      "counts": {"minecraft:gold_ingot:1 minecraft:iron_ingot:1 minecraft:quartz:1 minecraft:stone:1": [1, 1]}
+    },
+    "usb_loot_probe:archaeology/ability_stick": {
+      "tool": "minecraft:stick",
+      "draws": 32,
+      "counts": {
+        "minecraft:copper_ingot:1 minecraft:diamond:1 minecraft:emerald:1 minecraft:lapis_lazuli:1 minecraft:quartz:1 minecraft:redstone:1 minecraft:stone:1": [1, 31],
+        "minecraft:diamond:1 minecraft:emerald:1 minecraft:iron_ingot:1 minecraft:lapis_lazuli:1 minecraft:quartz:1 minecraft:redstone:1 minecraft:stone:1": [1, 31]
+      }
+    }
+  }
+}

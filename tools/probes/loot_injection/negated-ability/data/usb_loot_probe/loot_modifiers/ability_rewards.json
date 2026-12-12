@@ -1,0 +1,22 @@
+{
+  "type": "usb_loot_probe:ability_rewards",
+  "conditions": [
+    {
+      "condition": "minecraft:any_of",
+      "terms": [
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/ability_absent"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/ability_shears"
+        },
+        {
+          "condition": "neoforge:loot_table_id",
+          "loot_table_id": "usb_loot_probe:archaeology/ability_stick"
+        }
+      ]
+    }
+  ]
+}

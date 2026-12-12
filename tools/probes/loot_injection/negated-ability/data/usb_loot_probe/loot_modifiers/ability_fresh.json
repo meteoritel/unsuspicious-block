@@ -1,0 +1,10 @@
+{
+  "type": "usb_loot_probe:fresh_draw",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/ability_fresh"
+    }
+  ],
+  "source": "usb_loot_probe:extra/ability_unbound"
+}

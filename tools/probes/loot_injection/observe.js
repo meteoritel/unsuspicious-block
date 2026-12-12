@@ -84,6 +84,11 @@ Probe.lootInjection = function (tableId) {
     return JSON.parse(String(this.lootCatalogBridge().inspectLoot(lootProbePlayer(), this.id(tableId))));
 };
 
+Probe.lootToolBindings = function (tableId) {
+    // @java static LootCatalogProbe#toolBindings(ServerPlayer,ResourceLocation) -> String
+    return JSON.parse(String(this.lootCatalogBridge().toolBindings(lootProbePlayer(), this.id(tableId))));
+};
+
 Probe.lootInjectionDrawReady = function () {
     return Probe.server().overworld().getChunkSource().getChunkNow(0, 0) !== null;
 };
@@ -182,16 +187,24 @@ Probe.lootLocationFacts = function (structureId, x, z) {
     return null;
 };
 
-Probe.lootInjectionDraw = function (tableId, seed) {
+Probe.lootInjectionDraw = function (tableId, seed, toolId) {
     var id = Probe.id(tableId), loot = Probe.server().reloadableRegistries();
     var registries = Probe.type('net.minecraft.core.registries.Registries');
     var key = Probe.type('net.minecraft.resources.ResourceKey').create(registries.LOOT_TABLE, id);
-    var origin = Probe.type('net.minecraft.world.level.storage.loot.parameters.LootContextParams').ORIGIN;
-    var chest = Probe.type('net.minecraft.world.level.storage.loot.parameters.LootContextParamSets').CHEST;
+    var keys = Probe.type('net.minecraft.world.level.storage.loot.parameters.LootContextParams');
+    var sets = Probe.type('net.minecraft.world.level.storage.loot.parameters.LootContextParamSets');
     var position = new (Probe.type('net.minecraft.world.phys.Vec3'))(0, 100, 0);
-    var params = new (Probe.type('net.minecraft.world.level.storage.loot.LootParams$Builder'))(Probe.server().overworld())
-        .withParameter(origin, position).create(chest);
+    var level = Probe.server().overworld();
+    var builder = new (Probe.type('net.minecraft.world.level.storage.loot.LootParams$Builder'))(level)
+        .withParameter(keys.ORIGIN, position);
     var items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
+    if (toolId) {
+        var block = new (Probe.type('net.minecraft.core.BlockPos'))(0, 100, 0);
+        builder.withParameter(keys.TOOL, items.get(Probe.id(toolId)).getDefaultInstance())
+            .withParameter(keys.BLOCK_STATE, level.getBlockState(block))
+            .withParameter(keys.THIS_ENTITY, lootProbePlayer());
+    }
+    var params = builder.create(toolId ? sets.BLOCK : sets.CHEST);
     var result = [];
     loot.getLootTable(key).getRandomItems(params, seed === undefined ? 1 : seed).forEach(function (stack) {
         if (!stack.isEmpty()) result.push(String(items.getKey(stack.getItem())) + ':' + stack.getCount());
@@ -199,10 +212,10 @@ Probe.lootInjectionDraw = function (tableId, seed) {
     return result;
 };
 
-Probe.lootInjectionDrawSamples = function (tableId, start, end) {
+Probe.lootInjectionDrawSamples = function (tableId, start, end, toolId) {
     var counts = {};
     for (var index = start; index < end; index++) {
-        var drops = Probe.lootInjectionDraw(tableId, (index + 1) * 2654435761);
+        var drops = Probe.lootInjectionDraw(tableId, (index + 1) * 2654435761, toolId);
         var result = drops.sort().join(' ');
         counts[result] = (counts[result] || 0) + 1;
     }

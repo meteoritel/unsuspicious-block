@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:generic",
+  "pools": [
+    {
+      "rolls": 1,
+      "conditions": [{"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}],
+      "entries": [{"type": "minecraft:item", "name": "minecraft:slime_ball"}]
+    },
+    {
+      "rolls": 1,
+      "conditions": [
+        {
+          "condition": "minecraft:inverted",
+          "term": {"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}
+        }
+      ],
+      "entries": [{"type": "minecraft:item", "name": "minecraft:clay_ball"}]
+    }
+  ]
+}

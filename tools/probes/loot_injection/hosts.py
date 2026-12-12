@@ -46,7 +46,7 @@ def main(argv):
                        + (SOURCE / 'hosts-client.js').read_text(encoding='utf-8'))
         wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
         server.evaluate(f'Probe.lootInjectionUnlock([{dumps(FISHING)}], Probe.player())')
-        result['fishingDefault'] = observe(server, (FISHING,))[FISHING]
+        result['fishingDefault'] = observe(server, {FISHING: {}})[FISHING]
         result['fishingNativeDefault'] = server.evaluate(expression('nativeFishing', FISHING, 8, 0))
         verdict.check('default', (result['fishingDefault']['children'][MUD], MARKER in result['fishingNativeDefault']), ([0, 0], False))
 

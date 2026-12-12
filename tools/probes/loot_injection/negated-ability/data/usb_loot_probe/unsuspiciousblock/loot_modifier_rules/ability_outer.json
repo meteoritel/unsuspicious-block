@@ -1,0 +1,6 @@
+{
+  "schema_version": 5,
+  "mode": "standalone",
+  "target_modifier": "usb_loot_probe:ability_outer",
+  "branches": [{"id": "outer", "effect": {"kind": "append", "items": ["minecraft:diamond"]}}]
+}

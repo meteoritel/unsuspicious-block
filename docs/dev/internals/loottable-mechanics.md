@@ -167,6 +167,8 @@ NeoForge 管线输出的每条 `LootModifierRule` 均封装为平台无关的领
 
 场景绑定后，外层随机条件与 `BoundedChance` 对单次修改器调用提供保守触发上界：已证无动作或与可达效果互斥的质量保留原列表；只追加的 `OpaqueEffect`（`APPEND_ONLY`）保留已有掉落的出现下界；可能破坏列表的路径（`REPLACE_OR_CLEAR` 或 `ARBITRARY`）按触发上界扣除保守概率质量；封闭替换候选可收紧原有产物的上界。修改器分支的触发、操作或权重无法确定时，求值隔离受影响目标并保留携带修改器 ID 与解析阶段的未知证据，其余分支继续按活跃顺序计算。 [考古笔记概率呈现](loottable-functions-and-display.md)
 
+`LootRuleSet` 按表筛选外层条件、分支和加权选项时，只排除已确定为假的路径。纯表匹配由表域直接决定。工具能力在域内保持未知，取反后也保留候选。`LootProgramCompiler` 根据宿主求值，工具存在时读取工具栈，明确缺席时能力为假，尚未绑定时保留世界事实。加权选项按可用项的权重归一化。
+
 概率依据原版表、已建模的有序修改器、可重放抽样与各自的覆盖缺口求值。声明补充的量化分支、开放候选与外层条件绑定在匹配的表域内参与目录展开与概率传播。抽样消费已绑定的场景与冻结规则，只保留目标依赖能够完整重放的程序。一次抽取按最终列表是否保留目标计一次命中，完整批次发布命中数和抽取次数；缺失场景事实、相关操作不可重放或抽样预算耗尽时保留已有区间或未知。 [规则声明](../../api/loot-rule-declarations.md) · [列表投影](../../../common/src/main/java/com/meteorite/unsuspiciousblock/core/loottable/simulation/LootListProjection.java)
 
 相同的条件区间跨地点合并时保留其原因。已证明的地点分区改变概率边界时可发布地点区间。带装备要求的路径若仍取决于玩家状态，受影响目标保留对应原因。 [考古笔记概率呈现](loottable-functions-and-display.md)

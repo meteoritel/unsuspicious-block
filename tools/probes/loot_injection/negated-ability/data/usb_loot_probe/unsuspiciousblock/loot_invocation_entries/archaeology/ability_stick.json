@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "table": "usb_loot_probe:archaeology/ability_stick",
+  "host": "minecraft:panning",
+  "tool": "minecraft:stick"
+}

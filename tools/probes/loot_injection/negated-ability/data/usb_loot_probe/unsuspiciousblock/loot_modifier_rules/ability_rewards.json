@@ -1,0 +1,80 @@
+{
+  "schema_version": 5,
+  "mode": "standalone",
+  "target_modifier": "usb_loot_probe:ability_rewards",
+  "branches": [
+    {
+      "id": "positive",
+      "conditions": [{"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}],
+      "effect": {"kind": "append", "items": ["minecraft:gold_ingot"]}
+    },
+    {
+      "id": "negative",
+      "conditions": [
+        {
+          "condition": "minecraft:inverted",
+          "term": {"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}
+        }
+      ],
+      "effect": {"kind": "append", "items": ["minecraft:emerald"]}
+    },
+    {
+      "id": "true_and_not",
+      "conditions": [
+        {
+          "condition": "minecraft:all_of",
+          "terms": [
+            {"condition": "minecraft:random_chance", "chance": 1},
+            {
+              "condition": "minecraft:inverted",
+              "term": {"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}
+            }
+          ]
+        }
+      ],
+      "effect": {"kind": "append", "items": ["minecraft:lapis_lazuli"]}
+    },
+    {
+      "id": "false_or_not",
+      "conditions": [
+        {
+          "condition": "minecraft:any_of",
+          "terms": [
+            {"condition": "minecraft:random_chance", "chance": 0},
+            {
+              "condition": "minecraft:inverted",
+              "term": {"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}
+            }
+          ]
+        }
+      ],
+      "effect": {"kind": "append", "items": ["minecraft:redstone"]}
+    },
+    {
+      "id": "false_and",
+      "conditions": [
+        {
+          "condition": "minecraft:all_of",
+          "terms": [
+            {"condition": "minecraft:random_chance", "chance": 0},
+            {"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}
+          ]
+        }
+      ],
+      "effect": {"kind": "append", "items": ["minecraft:coal"]}
+    },
+    {
+      "id": "true_or",
+      "conditions": [
+        {
+          "condition": "minecraft:any_of",
+          "terms": [
+            {"condition": "minecraft:random_chance", "chance": 1},
+            {"condition": "neoforge:can_item_perform_ability", "ability": "shears_dig"}
+          ]
+        }
+      ],
+      "effect": {"kind": "append", "items": ["minecraft:quartz"]}
+    }
+  ]
+}

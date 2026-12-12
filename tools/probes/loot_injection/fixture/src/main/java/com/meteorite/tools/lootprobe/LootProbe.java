@@ -48,6 +48,9 @@ public final class LootProbe {
         modifiers.register("random_branches", () -> RandomBranches.CODEC);
         modifiers.register("seeded_selection", () -> SeededSelection.CODEC);
         modifiers.register("scope_recovery", () -> ScopeRecovery.CODEC);
+        modifiers.register("ability_rewards", () -> AbilityRewards.CODEC);
+        modifiers.register("ability_choice", () -> AbilityChoice.CODEC);
+        modifiers.register("fresh_draw", () -> FreshDraw.CODEC);
         modifiers.register("unknown_append", () -> ResilienceFixtures.Append.CODEC);
         modifiers.register("unknown_rewrite", () -> ResilienceFixtures.Rewrite.CODEC);
         modifiers.register("world_replacement", () -> ResilienceFixtures.WorldReplacement.CODEC);

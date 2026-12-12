@@ -40,6 +40,7 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 | `collection-weights.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/collection-weights` | Schema v5 自包含声明、候选开放范围、表域交集和完成度资格 |
 | `resilience.json` | `--fixture --datapack tools/probes/loot_injection/resilience` | 未知修改器隔离、默认天气下的条件替换及真实掉落、未知来源组的首格与下钻 |
 | `scoped-unknown.json` | `--fixture --datapack tools/probes/loot_injection/scoped-unknown` | 表范围、缺失工具关闭原生门控、可达的未知列表变换、固定种子真实掉落 |
+| `negated-ability.json` | `--fixture --rebuild-tables --datapack tools/probes/loot_injection/negated-ability` | 对照工具能力正反条件在外层、分支和加权选项的场景收集、目录路径、概率与固定种子掉落。独立上下文子表核对工具未绑定时的证据。`baselineRun` 按代次记录基准重算和缓存查询，传入 `--probability-cache <loot_cache 目录>` 可核对已有缓存 |
 | `glm-fallback.json` | `--fixture --datapack tools/probes/loot_injection/glm-fallback --include-table usb_loot_probe:chests/glm_fallback` | 同一张表的通用解析、数据包条件、抽样和未知。对照真实开箱、批量开奖及笔记首屏 |
 | `relics-frequency.json` | Relics、Curios、OctoLib、Architectury | 远古城市开箱与角色缺席对照。比较实际掉落频率、给定场景下的概率及客户端卡片 |
 | `projected-sampling.json` | `--fixture --datapack tools/probes/loot_injection/projected-sampling --include-table usb_loot_probe:extra/apple` | 预算耗尽后补算独立物品和子表入口，保留可能受追加影响的候选证据 |

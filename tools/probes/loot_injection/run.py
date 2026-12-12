@@ -76,7 +76,7 @@ def declare_fixture_invocations(server, tables):
 
 def observe(control, tables):
     observations = {}
-    for table in tables:
+    for table, expected in tables.items():
         row = wait_for(lambda: control.evaluate(expression('lootInjection', table)),
                        lambda value: not value['busy'] and value['status'] != 'PENDING', timeout=150)
         sites = row['calls']
@@ -85,8 +85,28 @@ def observe(control, tables):
             raise AssertionError(f'{table} 的生效调用位点身份重复: {identities}')
         if any(not site['position'] or not site['target'] for site in sites):
             raise AssertionError(f'{table} 存在不完整的生效调用位点: {sites}')
+        if 'toolBindings' in expected:
+            row['toolBindings'] = control.evaluate(expression('lootToolBindings', table))
         observations[table] = row
     return observations
+
+
+def record_baseline_runs(server, expectations, observations):
+    if not any('baselineRun' in spec for spec in expectations.values()):
+        return
+
+    log = (server / 'logs/latest.log').read_text(encoding='utf-8')
+    completed = {(match['table'], int(match['generation'])) for match in COMPLETION.finditer(log)
+                 if match['publication'] == 'BASELINE'}
+    lookups = {}
+    for match in MEASUREMENT_CACHE.finditer(log):
+        if match['baseline'] == 'true':
+            identity = (match['table'], int(match['generation']))
+            lookups.setdefault(identity, []).append(match['status'])
+
+    for table, observation in observations.items():
+        identity = (table, observation['generation'])
+        observation['baselineRun'] = {'computed': identity in completed, 'cacheLookups': lookups.get(identity, [])}
 
 
 def draw_samples(control, specs, output):
@@ -95,7 +115,7 @@ def draw_samples(control, specs, output):
         output[table] = counts
         for start in range(0, spec['draws'], 64):
             end = min(start + 64, spec['draws'])
-            batch = control.evaluate(expression('lootInjectionDrawSamples', table, start, end))
+            batch = control.evaluate(expression('lootInjectionDrawSamples', table, start, end, spec.get('tool')))
             for drops, count in batch.items():
                 counts[drops] = counts.get(drops, 0) + count
         intervals = spec['counts']
@@ -595,6 +615,7 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
                 raise AssertionError(f'未解锁表接受了场景请求 {table}: {outcome}')
     control.evaluate(expression('lootInjectionUnlock', list(tables)))
     result['tables'] = observe(control, tables)
+    record_baseline_runs(server, tables, result['tables'])
     if 'sampleCounts' in expected:
         server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
         samples = {match['table']: 0 for match in MEASUREMENT_CACHE.finditer(server_log)
@@ -651,6 +672,7 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
         for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
             current = rebuild_tables(runtime, control, command, tables, previous)
             result[key] = current
+            record_baseline_runs(server, tables, current)
             previous = max(row['generation'] for row in current.values())
             if not contains(current, tables):
                 raise AssertionError(f'{command} 后目录断言失败，见 result.json')

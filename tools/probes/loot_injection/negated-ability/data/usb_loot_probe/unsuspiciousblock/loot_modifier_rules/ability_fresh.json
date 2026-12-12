@@ -1,0 +1,16 @@
+{
+  "schema_version": 5,
+  "mode": "standalone",
+  "target_modifier": "usb_loot_probe:ability_fresh",
+  "branches": [
+    {
+      "id": "new_context",
+      "effect": {
+        "kind": "invoke_table",
+        "table": "usb_loot_probe:extra/ability_unbound",
+        "call_kind": "modifier_fresh_raw",
+        "fresh_context": "unbound"
+      }
+    }
+  ]
+}
