@@ -11,10 +11,11 @@ class ProbeError(RuntimeError):
 
 
 class AutoJS:
-    def __init__(self, port: int, side: str, trace):
+    def __init__(self, port: int, side: str, trace, metrics=None):
         self.url = f'http://127.0.0.1:{port}/mcp'
         self.side = side
         self.trace = trace
+        self.metrics = metrics
         self.sequence = 0
         self.diagnostics = []
         self.recoveries = []
@@ -25,15 +26,18 @@ class AutoJS:
         request = Request(self.url, json.dumps(payload).encode(), {'Content-Type': 'application/json'})
         started = time.monotonic()
         exchange = dict(id=self.sequence, side=self.side, method=method)
+        raw = b''
         try:
             with urlopen(request, timeout=8) as response:
                 exchange.update(status=response.status, headers=list(response.headers.items()))
-                body = response.read().decode('utf-8', errors='replace')
+                raw = response.read()
+                body = raw.decode('utf-8', errors='replace')
                 exchange['body'] = body
                 envelope = json.loads(body)
         except HTTPError as error:
             with error:
-                body = error.read().decode('utf-8', errors='replace')
+                raw = error.read()
+                body = raw.decode('utf-8', errors='replace')
                 exchange.update(status=error.code, headers=list(error.headers.items()), body=body)
             raise ProbeError(f'{self.side} HTTP {error.code}: {body}') from error
         except (URLError, TimeoutError, socket.timeout, ValueError) as error:
@@ -41,6 +45,9 @@ class AutoJS:
             raise ProbeError(f'{self.side} HTTP/JSON: {error}') from error
         finally:
             exchange['elapsedMs'] = round((time.monotonic() - started) * 1000, 3)
+            exchange.update(requestBytes=len(request.data), responseBytes=len(raw))
+            if self.metrics is not None:
+                self.metrics.record_rpc(self.side, len(request.data), len(raw), exchange['elapsedMs'])
             with self.trace.open('a', encoding='utf-8') as stream:
                 stream.write(json.dumps(exchange, ensure_ascii=False) + '\n')
         if not isinstance(envelope, dict) or envelope.get('jsonrpc') != '2.0' or envelope.get('id') != self.sequence or 'error' in envelope or 'result' not in envelope:

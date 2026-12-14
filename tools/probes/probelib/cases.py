@@ -40,8 +40,10 @@ class Case:
         if 'client' not in self.runtime.controls:
             entry = self._record_action('client', 'start client')
             self.runtime.start('client')
-            server = wait_for(lambda: self.server.evaluate('Probe.ready()'), lambda value: value['player'])
-            client = wait_for(lambda: self.runtime.controls['client'].evaluate('Probe.ready()'), lambda value: value['player'])
+            with self.runtime.metrics.measure('client.playerReady'):
+                server = wait_for(lambda: self.server.evaluate('Probe.ready()'), lambda value: value['player'])
+                client = wait_for(lambda: self.runtime.controls['client'].evaluate('Probe.ready()'),
+                                  lambda value: value['player'])
             self.equal('两端玩家身份', client['uuid'], server['uuid'])
             entry['result'] = client
             self.runtime.manifest.setdefault('clientEnvironments', []).append(self.runtime.controls['client'].evaluate('Probe.environment()'))

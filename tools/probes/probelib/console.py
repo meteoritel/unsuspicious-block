@@ -6,14 +6,18 @@ from .autojs import ProbeError
 
 
 class ServerConsole:
-    def __init__(self, process, log):
+    def __init__(self, process, log, metrics=None):
         self.process, self.log = process, log
+        self.metrics = metrics
         self.offset = 0
 
     def command(self, *commands):
         pipe = self.process.stdin
         pipe.write('\n'.join(commands) + '\n')
         pipe.flush()
+        if self.metrics is not None:
+            self.metrics.reloads += sum(command.strip() == 'reload' or command.startswith(
+                ('datapack enable ', 'datapack disable ')) for command in commands)
 
     def wait(self, observe, *, timeout, description):
         deadline = time.monotonic() + timeout

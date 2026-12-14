@@ -10,9 +10,10 @@ from .verdicts import wait_for
 
 def capture_frame(case, path, *, timeout=45):
     client = case.client
-    case.action('client', f'Probe.capture({json.dumps(str(path))})')
-    result = wait_for(lambda: client.evaluate('Probe.captureResult()'), lambda value: value is not None, timeout)
-    verify_png(path, result)
+    with case.runtime.metrics.measure('client.screenshot'):
+        case.action('client', f'Probe.capture({json.dumps(str(path))})')
+        result = wait_for(lambda: client.evaluate('Probe.captureResult()'), lambda value: value is not None, timeout)
+        verify_png(path, result)
     return dict(result, source='ui-kit')
 
 

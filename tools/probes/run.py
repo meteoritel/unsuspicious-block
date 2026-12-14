@@ -19,8 +19,10 @@ from probelib.environment import (
     example_config_dict,
     load_environment,
 )
+from probelib.metrics import Metrics
+from probelib.preparation import PreparationBatch, gradle
 from probelib.report import render
-from probelib.runtime import Runtime, digest, gradle, read_artifact, validate_mod_jar, write_json
+from probelib.runtime import Runtime, digest, read_artifact, validate_mod_jar, write_json
 from probelib.selection import CASES, SUITES, describe_cases, sessions
 from probelib.workspace import resolve_run_directory
 
@@ -67,11 +69,14 @@ def run_case(name, runtime):
     return evidence | record
 
 
-def execute_plan(root, directory, plan, config, arguments, record, recipe_cards):
+def execute_plan(root, directory, plan, config, arguments, record, recipe_cards, metrics):
+    batch = PreparationBatch(directory / 'prepared') if len(plan) > 1 else None
     artifact = arguments.artifact
     if artifact is None:
         record['phase'] = 'build'
-        gradle(root, ['build', 'writeProbeArtifact'], directory / 'build.log')
+        with metrics.measure('gradle.host'):
+            metrics.gradle_calls += 1
+            gradle(root, ['build', 'writeProbeArtifact'], directory / 'build.log')
         artifact = root / 'build/probes/artifact.json'
     release_hash = digest(Path(read_artifact(artifact)['jar']))
     exit_code = 0
@@ -81,7 +86,7 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
         session = dict(name=session_dir.name, selected=names, **needs.describe())
         record['sessions'].append(session)
         session_config = config | {'background': False} if CASES[names[0]].manual else config
-        runtime = Runtime(root, session_dir, session_config, needs,
+        runtime = Runtime(root, session_dir, session_config, needs, batch=batch,
                           recipe_cards=recipe_cards if needs.recipe_cards else None,
                           compatibility_jar=arguments.recipe_card_mekanism if needs.recipe_cards else None)
         try:
@@ -93,7 +98,8 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
             runtime.start('server')
             record['phase'] = 'cases'
             for name in names:
-                result = run_case(name, runtime)
+                with runtime.metrics.measure('case.' + name):
+                    result = run_case(name, runtime)
                 record['cases'].append(result)
                 write_json(directory / 'probe-run.json', record)
                 print(f'{name} [{needs.language}]: {result["status"]}', flush=True)
@@ -102,6 +108,8 @@ def execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
                     break
         finally:
             errors = runtime.close()
+            session['metrics'] = runtime.manifest['metrics']
+            metrics.include(runtime.metrics)
             record['cleanupErrors'].extend(f'{session_dir.name}: {message}' for message in errors)
             session['manifest'] = f'{session_dir.name}/manifest.json' if runtime.manifest else None
             if errors:
@@ -224,6 +232,7 @@ def main(argv=None):
     record = dict(selection=source, selected=selected, sessions=[], cases=[], phase='validate', cleanupErrors=[])
     exit_code = 0
     owns_directory = False
+    metrics = Metrics()
     try:
         directory = resolve_run_directory(root, arguments.run_dir)
         sides = tuple(dict.fromkeys(side for needs, _ in plan for side in needs.script_sides))
@@ -240,7 +249,7 @@ def main(argv=None):
             return 0
         directory.mkdir(parents=True)
         owns_directory = True
-        exit_code = execute_plan(root, directory, plan, config, arguments, record, recipe_cards)
+        exit_code = execute_plan(root, directory, plan, config, arguments, record, recipe_cards, metrics)
     except (ProbeError, OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
         record.update(error=str(error), traceback=traceback.format_exc())
         print(f'[{record["phase"]}] {error}', file=sys.stderr)
@@ -255,6 +264,7 @@ def main(argv=None):
                     skipped['language'] = needs.language
                 record['cases'].append(skipped)
             record['exitCode'] = exit_code
+            record['metrics'] = metrics.summary()
             write_json(directory / 'probe-run.json', record)
             try:
                 render(directory)

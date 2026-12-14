@@ -23,6 +23,8 @@ from .environment import (
     runtime_gradle_args,
     validate_mod_jar,
 )
+from .metrics import Metrics
+from .preparation import PreparationBatch, digest, gradle, materialize_launch, read_launch
 from .processes import close_process, start_process
 from .workspace import resolve_session_directory
 
@@ -73,25 +75,6 @@ def write_json(path: Path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
-def digest(path: Path) -> str:
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def gradle(root: Path, arguments: list[str], log: Path):
-    wrapper = root / ('gradlew.bat' if os.name == 'nt' else 'gradlew')
-    command = [str(wrapper), '--no-daemon', '--console=plain', *arguments]
-    with log.open('w', encoding='utf-8') as output:
-        process = start_process(command, root, output)
-        try:
-            code = process.wait()
-        finally:
-            if close_process(process):
-                output.write('\n探针已回收 Gradle 进程树中的剩余进程。\n')
-    if code:
-        raise ProbeError(f'Gradle 退出 {code}: {log}')
-
-
 @cache
 def check_script_contracts(root: Path):
     checker = root / 'tools/checks/check-probes.py'
@@ -105,7 +88,7 @@ def check_script_contracts(root: Path):
 
 class Runtime:
     def __init__(self, root: Path, directory: Path, config: dict, needs: LaunchNeeds, *, recipe_cards=None,
-                 loot_profile=None, compatibility_jar=None, neoforge_version=None):
+                 loot_profile=None, compatibility_jar=None, neoforge_version=None, batch=None):
         self.root, self.config = root, config
         self.directory = resolve_session_directory(root, directory)
         self.needs = needs
@@ -114,6 +97,8 @@ class Runtime:
         self.error_outputs = {}
         self.controls = {}
         self.launch = {}
+        self.metrics = Metrics()
+        self.batch = batch or PreparationBatch()
         self.manifest = {}
         self.history = []
         self.desktop = None
@@ -126,6 +111,10 @@ class Runtime:
     def prepare(self, artifact: Path, *,
                 installed_server: Path | None = None, extra_mods: tuple[Path, ...] = (),
                 offline: bool = False, world: Path | None = None):
+        with self.metrics.measure('prepare'):
+            self._prepare(artifact, installed_server, extra_mods, offline, world)
+
+    def _prepare(self, artifact, installed_server, extra_mods, offline, world):
         if self.needs.script_sides:
             stdout, stderr = check_script_contracts(self.root)
             write_json(self.directory / 'probe-contracts.json', dict(stdout=stdout, stderr=stderr))
@@ -136,6 +125,7 @@ class Runtime:
                       for name in archive.namelist() if name.endswith('.jar')}
             if not any('meteos-ui-kit' in name for name in nested):
                 raise ProbeError('宿主发布 JAR 未内嵌 kit')
+        host_digest = digest(host_jar)
         launch_dir = self.directory / 'launch'
         launch_version = self.neoforge_version or host['neoforge']
         parsed_launch = _version_tuple(launch_version)
@@ -144,55 +134,57 @@ class Runtime:
             raise ProbeError(f'NeoForge 版本 {launch_version} 低于宿主最低要求 {host["neoforge"]}')
         developer_sides = tuple(side for side in self.needs.sides
                                 if side != 'server' or installed_server is None)
+        # 官方安装参数会改写 launch.json，固定在会话目录内。
+        batch = self.batch if installed_server is None else PreparationBatch()
         if developer_sides:
-            runtime_args = runtime_gradle_args(
-                self.root / 'tools/probes/runtime',
-                developer_sides,
-                launch_version,
-                launch_dir,
-                recipe_cards=self.needs.recipe_cards,
-                offline=offline,
-            )
-            gradle(self.root, runtime_args, self.directory / 'prepare.log')
-            self.launch = json.loads((launch_dir / 'launch.json').read_text(encoding='utf-8'))
+            def launch_args(output):
+                return runtime_gradle_args(self.root / 'tools/probes/runtime', developer_sides, launch_version,
+                                           output, recipe_cards=self.needs.recipe_cards, offline=offline)
+
+            def launch_files(output):
+                launch = read_launch(output, developer_sides, host['minecraft'], launch_version, self.needs.recipe_cards)
+                files = [path for path in output.iterdir() if path.is_file()]
+                files.append(Path(launch['java']))
+                if self.needs.recipe_cards:
+                    files.append(Path(launch['jeiJar']))
+                return files
+
+            source = batch.obtain(self, 'launch', launch_args, 'prepare.log', launch_files, host_digest)
+            if source != launch_dir:
+                materialize_launch(source, launch_dir)
+            self.launch = read_launch(launch_dir, developer_sides, host['minecraft'], launch_version,
+                                      self.needs.recipe_cards)
         if installed_server is not None:
             installed = self.installed_launch(installed_server, launch_dir, host['minecraft'], launch_version)
             self.launch = installed | self.launch
             write_json(launch_dir / 'launch.json', self.launch)
-        if (host['minecraft'], launch_version) != (self.launch['minecraft'], self.launch['neoforge']):
-            raise ProbeError('当前探针启动材料的 Minecraft 或 NeoForge 版本不符')
-        # 独立工程无需宿主输出；意外接入源码时提前拒绝。
-        for path in launch_dir.glob('*Classpath.txt'):
-            text = path.read_text(encoding='utf-8').replace('\\\\', '/').replace('\\', '/')
-            if '/classes/java/main' in text or '/resources/main' in text or 'unsuspiciousBlock-1.21.1-multi/neoforge/build' in text:
-                raise ProbeError(f'运行面混入宿主源码: {path}')
         scripts = []
         bridge = None
-        host_digest = digest(host_jar)
         if self.needs.script_sides:
             scripts = [Path(self.config['autojsJar']), Path(self.config['rhinoJar'])]
-            bridge_build = self.directory / 'bridge'
-            arguments = bridge_gradle_args(
-                self.root / BRIDGE_DIR,
-                launch_version,
-                host_jar,
-                bridge_build,
-                offline=offline,
-            )
-            gradle(self.root, arguments, self.directory / 'bridge-build.log')
-            bridge_jar = validate_mod_jar(bridge_build / 'libs/usb-probe-bridge.jar', 'usb_probe_bridge')
+
+            def bridge_args(output):
+                return bridge_gradle_args(self.root / BRIDGE_DIR, launch_version, host_jar, output, offline=offline)
+
+            bridge_path = 'libs/usb-probe-bridge.jar'
+            bridge_build = batch.obtain(self, 'bridge', bridge_args, 'bridge-build.log',
+                                        lambda path: [validate_mod_jar(path / bridge_path, 'usb_probe_bridge')],
+                                        host_digest)
+            bridge_jar = bridge_build / bridge_path
             bridge = dict(path=str(bridge_jar), sha256=digest(bridge_jar), hostSha256=host_digest)
         jars = [host_jar, *scripts]
         resolved_extras = list(extra_mods)
         if self.needs.loot_fixture:
-            fixture_dir = self.root / 'tools/probes/loot_injection/fixture'
-            fixture_build = self.directory / 'fixture'
-            build = fixture_gradle_args(
-                fixture_dir, launch_version, host_jar, fixture_build, offline=offline,
-                datapack_glms=self.needs.loot_fixture_datapack_glms,
-            )
-            gradle(self.root, build, self.directory / 'fixture-build.log')
-            resolved_extras.append(fixture_build / 'libs/loot-injection-fixture.jar')
+            def fixture_args(output):
+                return fixture_gradle_args(self.root / 'tools/probes/loot_injection/fixture', launch_version,
+                                           host_jar, output, offline=offline,
+                                           datapack_glms=self.needs.loot_fixture_datapack_glms)
+
+            fixture_path = 'libs/loot-injection-fixture.jar'
+            fixture_build = batch.obtain(self, 'fixture', fixture_args, 'fixture-build.log',
+                                         lambda path: [validate_mod_jar(path / fixture_path, 'usb_loot_probe')],
+                                         host_digest)
+            resolved_extras.append(fixture_build / fixture_path)
         extras = [dict(path=str(jar.resolve(strict=True)), sha256=digest(jar)) for jar in resolved_extras]
         profiling = []
         if spark := self.config.get('sparkJar'):
@@ -319,6 +311,10 @@ class Runtime:
                     server=['@' + str(args), 'nogui'])
 
     def start(self, side: str, *, wait_for_tick: bool = False, singleplayer_world: str | None = None):
+        with self.metrics.measure(side + '.start'):
+            return self._start(side, wait_for_tick, singleplayer_world)
+
+    def _start(self, side, wait_for_tick, singleplayer_world):
         if side not in self.needs.sides:
             raise ProbeError(f'会话未声明 {side}')
         if side in self.processes:
@@ -364,24 +360,29 @@ class Runtime:
             self.outputs.pop(side)
             self.error_outputs.pop(side)
             raise
+        self.metrics.game_jvms += 1
         self.processes[side] = process
         self.history.append(dict(side=side, pid=process.pid, argv=argv, gameDir=str(self.directory / side),
                                  log=Path(output.name).name, errLog=Path(error_output.name).name, exitCode=None))
         write_json(self.directory / 'manifest.json', self.manifest)
         if side == 'server':
-            self.console = ServerConsole(process, Path(output.name))
-            self.console.wait_ready()
+            self.console = ServerConsole(process, Path(output.name), self.metrics)
+            with self.metrics.measure('server.ready'):
+                self.console.wait_ready()
             if wait_for_tick:
                 marker = f'usb-probe-ready-{process.pid}'
                 self.console.command('say ' + marker)
-                self.console.wait(lambda line, _: line.endswith('[Server] ' + marker) or None,
-                                  timeout=150, description='等待首个可用的服务端 tick')
+                with self.metrics.measure('server.firstTick'):
+                    self.console.wait(lambda line, _: line.endswith('[Server] ' + marker) or None,
+                                      timeout=150, description='等待首个可用的服务端 tick')
         if side not in self.needs.script_sides:
             return
-        control = AutoJS(self.config[f'{side}McpPort'], side, self.directory / f'{side}-rpc-{process.pid}.jsonl')
+        control = AutoJS(self.config[f'{side}McpPort'], side, self.directory / f'{side}-rpc-{process.pid}.jsonl',
+                         self.metrics)
         self.controls[side] = control
-        control.connect(process)
-        self.install(side)
+        with self.metrics.measure(side + '.autojs'):
+            control.connect(process)
+            self.install(side)
         return control
 
     def install(self, side: str):
@@ -478,6 +479,16 @@ class Runtime:
         write_json(self.directory / 'manifest.json', self.manifest)
 
     def close(self):
+        with self.metrics.measure('cleanup'):
+            errors = self._close()
+        self.manifest['metrics'] = self.metrics.summary()
+        try:
+            write_json(self.directory / 'manifest.json', self.manifest)
+        except OSError as error:
+            errors.append(str(error))
+        return errors
+
+    def _close(self):
         errors = []
         for side in ('client', 'server'):
             try:

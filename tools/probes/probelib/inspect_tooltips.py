@@ -6,6 +6,7 @@ from pathlib import Path
 from toolslib.repo import repo_root
 from .cases import Case, wait_for
 from .environment import DEFAULT_CONFIG_PATH, add_session_arguments, apply_cli_overrides, load_environment
+from .preparation import PreparationBatch
 from .report import render_subcommand
 from .runtime import LaunchNeeds, Runtime, WITH_CLIENT, read_artifact, write_json
 from .scenes import ARENA_FIXTURES, build_scene, move_player, require_blocks, stage_arena
@@ -35,12 +36,13 @@ def check_sample_issues(sample_id: str, shift: bool, cat_tag: str | None, data: 
 
 def run_locale(root: Path, config: dict, artifact: Path, base_dir: Path, lang: str,
                items_filter: set[str] | None, shift_modes: list[bool],
-               take_screenshots: bool, max_line_px: int) -> dict:
+               take_screenshots: bool, max_line_px: int, batch) -> dict:
     """在独立全新目录运行单一语种的 Tooltip 全量检查。"""
     run_dir = (base_dir / lang).resolve()
     run_dir.mkdir(parents=True)
     fixtures = (*ARENA_FIXTURES, 'data/usb_probe/function/arena/tooltip.mcfunction')
-    runtime = Runtime(root, run_dir, config, LaunchNeeds(WITH_CLIENT, fixtures, own_world=True, language=lang))
+    runtime = Runtime(root, run_dir, config, LaunchNeeds(WITH_CLIENT, fixtures, own_world=True, language=lang),
+                      batch=batch)
     record = dict(name=f'tooltip-{lang}', phase='prepare', actions=[], assertions=[], screenshots=[])
     case = Case(runtime, record)
     results = []
@@ -182,10 +184,11 @@ def main(argv) -> int:
     items_filter = {s.strip() for s in args.items.split(',') if s.strip()} if args.items else None
 
     locales = []
+    batch = PreparationBatch(base_dir / 'prepared') if len(langs) > 1 else None
     all_warnings = []
     for lang in langs:
         loc_result = run_locale(root, config, artifact_path, base_dir, lang, items_filter,
-                                shift_modes, args.screenshots, args.max_line_px)
+                                shift_modes, args.screenshots, args.max_line_px, batch)
         locales.append(loc_result)
         all_warnings.extend(loc_result['warnings'])
 
