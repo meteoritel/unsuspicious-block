@@ -53,6 +53,20 @@ public final class JournalMirror {
     public long committed() { return committed; }
     public Status status() { return status; }
 
+    /** 首次摘要与空摘要的统计值相同，欢迎页按提交状态区分两者。 */
+    public Status summaryStatus() {
+        if (unavailable || failed && waitingSummary) return Status.FAILED;
+        return waitingSummary ? Status.LOADING : Status.READY;
+    }
+
+    /** 从日志页重新请求失败的会话，沿用原票据校验与超时恢复。 */
+    public void retryHistory() {
+        if (!unavailable && failed && selected != null) {
+            recovered = false;
+            recover();
+        }
+    }
+
     /** 当前查询已提交的历史，按服务端插入顺序读取。 */
     public List<ExcavationLogEntry> history() { return history; }
 

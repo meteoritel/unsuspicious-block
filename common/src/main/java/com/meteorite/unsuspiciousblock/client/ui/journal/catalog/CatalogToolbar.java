@@ -1,6 +1,5 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
-import java.util.Locale;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
@@ -25,6 +24,7 @@ import java.util.List;
  * 目录查询、排序与 kit 控件装配；搜索草稿按防抖窗口提交。
  */
 public class CatalogToolbar {
+    private static final int RANGE_WIDTH = 34;
     private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
 
     // 搜索输入防抖窗口：逐字符提交会重建整份目录投影，200ms 内连打只提交一次
@@ -87,9 +87,8 @@ public class CatalogToolbar {
 
     public void setCurrentSearch(JournalSearchQuery search) {
         this.currentSearch = search;
-        syncSearchMode();
-        // 从快照/外部恢复状态时丢弃尚未提交的草稿，避免旧输入在新状态下迟到生效
         this.pendingSearchText = null;
+        syncSearchMode();
         if (searchField != null) {
             searchField.setOnValueChanged(null);
             searchField.setValue(search.rawQuery());
@@ -176,6 +175,7 @@ public class CatalogToolbar {
     public void onSearchChanged(String text) {
         this.pendingSearchText = text;
         this.pendingSearchChangedAt = System.currentTimeMillis();
+        syncSearchMode();
     }
 
     /**
@@ -278,15 +278,6 @@ public class CatalogToolbar {
         this.expandedSearchFieldWidth = Math.max(1, expandedSearchFieldWidth);
     }
 
-    public void setCategoryHomeMode(boolean categoryHome) {
-        setSortingEnabled(!categoryHome);
-        if (this.hideLockedButton != null) {
-            boolean visible = !categoryHome || searchExpanded;
-            this.hideLockedButton.setEnabled(visible);
-            this.hideLockedButton.setVisible(visible);
-        }
-    }
-
     // —— Widget 创建 ——
 
     /**
@@ -296,17 +287,18 @@ public class CatalogToolbar {
      * @param bookLayout 书页布局
      * @param font       字体
      */
-    public void createWidgets(ArchaeologyJournalScreen screen, JournalBookBackground.BookLayout bookLayout, Font font) {
+    public void createWidgets(ArchaeologyJournalScreen screen, JournalBookBackground.BookLayout bookLayout, Font font, boolean categoryHome) {
         int toolbarY = bookLayout.leftPageY() + JournalLayout.TOOLBAR_Y;
         int toolbarX = bookLayout.leftPageX()
                 + (bookLayout.leftPageWidth() - JournalLayout.CATALOG_TEXTURE_WIDTH) / 2
                 + JournalLayout.CATALOG_X_OFFSET + this.horizontalOffset;
 
-        String tooltipBase = "screen.unsuspiciousblock.archaeology_journal.search_tooltip";
+        var searchAction = Component.translatable(KEY_PREFIX + (searchExpanded ? "search_close" : "search_tooltip"));
         UiControl searchToggleButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
                 new UiRect(toolbarX, toolbarY, JournalLayout.SEARCH_ICON_SIZE, JournalLayout.SEARCH_ICON_SIZE),
                 font, UiAtlas.icon(this.searchExpanded ? UiAtlas.Icon.CLOSE : UiAtlas.Icon.SEARCH),
-                searchTooltipLines(tooltipBase), this::toggleSearch);
+                List.of(searchAction), this::toggleSearch);
+        searchToggleButton.setAccessibleName(searchAction);
         searchToggleButton.setLayoutKey("journal/search-toggle");
         screen.registerWidget(searchToggleButton);
 
@@ -332,7 +324,9 @@ public class CatalogToolbar {
         int iconSize = JournalLayout.SORT_ICON_SIZE;
         int step = iconSize + JournalLayout.TOOLBAR_GAP;
         int searchEnd = toolbarX + JournalLayout.SEARCH_ICON_SIZE + expandedSearchFieldWidth;
-        int hideLockedX = searchExpanded ? searchEnd - iconSize : sortDirectionX + step;
+        int hideLockedX = searchExpanded ? searchEnd - iconSize
+                : categoryHome ? toolbarX + step : sortDirectionX + step;
+        int rangeX = hideLockedX - JournalLayout.TOOLBAR_GAP - RANGE_WIDTH;
         this.hideLockedButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
                 new UiRect(hideLockedX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
                 font, UiAtlas.icon(hideLockedIcon(this.hideLocked)),
@@ -346,11 +340,11 @@ public class CatalogToolbar {
         }
         searchField.setVisible(searchExpanded);
         searchField.setBounds(toolbarX + JournalLayout.SEARCH_ICON_SIZE, toolbarY,
-                Math.max(0, expandedSearchFieldWidth - 2 * step), JournalLayout.SEARCH_BAR_HEIGHT);
+                Math.max(0, rangeX - toolbarX - JournalLayout.SEARCH_ICON_SIZE - JournalLayout.TOOLBAR_GAP), JournalLayout.SEARCH_BAR_HEIGHT);
         searchField.setLayoutKey("journal/search");
         screen.registerWidget(searchField);
-        modeButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
-                new UiRect(hideLockedX - step, toolbarY, iconSize, iconSize), font, null, List.of(), this::cycleRange);
+        modeButton = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(rangeX, toolbarY, RANGE_WIDTH, iconSize), font, Component.empty(), this::cycleRange);
         modeButton.setLayoutKey("journal/search-mode");
         modeButton.setVisible(searchExpanded);
         syncSearchMode();
@@ -358,13 +352,16 @@ public class CatalogToolbar {
         hideLockedButton.setLayoutKey("journal/hide-locked");
         hideLockedButton.setAccessibleName(hideLockedTooltip(hideLocked));
         screen.registerWidget(hideLockedButton);
+        setSortingEnabled(!categoryHome);
         searchFocusRequested = focusSearchOnCreate;
         focusSearchOnCreate = false;
     }
 
     private void cycleRange() {
         var query = effectiveSearch();
-        setCurrentSearch(JournalSearchQuery.parse(query.rawQuery(), query.range().next()));
+        setCurrentSearch(query.hasPrefix()
+                ? JournalSearchQuery.parse(query.withoutPrefix(), query.range())
+                : JournalSearchQuery.parse(query.rawQuery(), query.range().next()));
         onContentChanged.run();
     }
 
@@ -378,31 +375,26 @@ public class CatalogToolbar {
         if (modeButton == null) {
             return;
         }
-        var icon = switch (currentSearch.range()) {
-            case COMBINED -> UiAtlas.Icon.SEARCH;
-            case TABLE -> UiAtlas.Icon.SORT_DEFAULT;
-            case ITEM -> UiAtlas.Icon.SORT_ITEM_COUNT;
+        var query = effectiveSearch();
+        String mode = switch (query.mode()) {
+            case COMBINED -> "combined";
+            case TABLE_NAME -> "table";
+            case ITEM_NAME -> query.searchesTags() ? "tag" : "item";
+            case NAMESPACE -> "mod";
+            case TYPE -> "type";
         };
-        String prefix = "screen.unsuspiciousblock.archaeology_journal.search_mode.";
-        var name = Component.translatable(prefix + currentSearch.range().name().toLowerCase(Locale.ROOT));
-        var hint = Component.translatable(prefix + "hint").withStyle(TooltipBuilder.HINT);
-        UiControls.configureIcon(modeButton, Minecraft.getInstance().font, UiAtlas.icon(icon),
-                List.of(name, hint), this::cycleRange);
-        modeButton.setAccessibleName(name);
+        var name = Component.translatable(KEY_PREFIX + "search_mode." + mode);
+        var hint = Component.translatable(KEY_PREFIX + (query.hasPrefix() ? "search_mode.remove" : "search_mode.hint"));
+        modeButton.configure(Minecraft.getInstance().font, name, null,
+                List.of(name, hint.copy().withStyle(TooltipBuilder.HINT)), this::cycleRange);
+        modeButton.setAccessibleName(name.copy().append(" · ").append(hint));
     }
 
-    private static List<Component> searchTooltipLines(String tooltipBase) {
-        return List.of(
-                Component.translatable(tooltipBase).withStyle(TooltipBuilder.TITLE),
-                Component.empty(),
-                searchRuleLine(tooltipBase, "rule_table"),
-                searchRuleLine(tooltipBase, "rule_mod"),
-                searchRuleLine(tooltipBase, "rule_type"),
-                searchRuleLine(tooltipBase, "rule_item"),
-                searchRuleLine(tooltipBase, "rule_tag"),
-                Component.empty(),
-                Component.translatable(tooltipBase + ".toggle").withStyle(TooltipBuilder.HINT)
-        );
+    /** 高级语法放在侧签帮助中，输入时留出目录视野。 */
+    public static List<Component> searchHelp() {
+        String base = KEY_PREFIX + "search_tooltip";
+        return List.of(searchRuleLine(base, "rule_mod"), searchRuleLine(base, "rule_type"),
+                searchRuleLine(base, "rule_item"), searchRuleLine(base, "rule_tag"));
     }
 
     private static Component searchRuleLine(String tooltipBase, String ruleKey) {

@@ -22,6 +22,7 @@ import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
+import com.meteorite.unsuspiciousblock.core.world.GameTimeFormatHelper;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -33,7 +34,6 @@ import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,9 +66,9 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         }
         copyButton.setLayoutKey("log/coordinates/" + entry.entryId());
         int pad = JournalLayout.LOG_DETAIL_CARD_PAD;
-        int width = layout.rightPageWidth() - 20;
+        int width = cardWidth();
         copyButton.setBounds(layout.rightPageX() + 8 + width - pad - CopyCoordinateButton.WIDTH,
-                spacetimeTop() + pad + (JournalLayout.LOG_DETAIL_META_ROWS - 1)
+                spacetimeTop() + pad + (metaRows.size() - 1)
                         * (font.lineHeight + JournalLayout.LOG_DETAIL_META_LINE_GAP),
                 CopyCoordinateButton.WIDTH, CopyCoordinateButton.HEIGHT);
         CopyCoordinateButton.configure(copyButton, entry);
@@ -142,11 +142,19 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
     private UiControl deleteButton;
     // 元信息行悬停追踪：用于文字超宽滚动
     private int hoveredMetaRow = -1;
-    private final int[] metaRowScrollTicks = new int[JournalLayout.LOG_DETAIL_META_ROWS];
+    private int metaRowScrollTicks;
+    private List<MetaRow> metaRows = List.of();
+    private int metaLabelWidth;
+
+    private record MetaRow(String label, String value, int color) {
+        private MetaRow(String labelKey, String value) {
+            this(Component.translatable(labelKey).getString(), value, JournalLayout.LOG_DETAIL_VALUE_COLOR);
+        }
+    }
 
     public void applyLayout(JournalBookBackground.BookLayout layout) {
         this.layout = layout;
-        contentDirty = true;
+        invalidateResources();
     }
 
     public LogDetailPanel(JournalBookBackground.BookLayout layout) {
@@ -174,9 +182,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
             double progress = cachedLoot.isEmpty() ? 0.0 : (double) obtainedLootCount / cachedLoot.size();
             lootProgress.reset(progress, Util.getMillis());
         }
-        contentDirty = true;
-        this.hoveredMetaRow = -1;
-        Arrays.fill(this.metaRowScrollTicks, 0);
+        invalidateResources();
         if (sameEntry) this.pagination.pageCount();
         else this.pagination.reset();
     }
@@ -251,7 +257,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
     public void render(GuiGraphics guiGraphics, Font font, UiPointer pointer) {
 
         int leftX = this.layout.rightPageX() + 8;
-        int contentWidth = this.layout.rightPageWidth() - 20;
+        int contentWidth = cardWidth();
         // 返回按钮由 UiControl widget 渲染，这里仅占位
         int y = spacetimeTop();
 
@@ -264,7 +270,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         }
 
         // 1. Spacetime 卡片：时间/结构/群系/坐标
-        y += renderSpacetimeCard(guiGraphics, font, leftX, y, contentWidth, entry, pointer)
+        y += renderSpacetimeCard(guiGraphics, font, leftX, y, contentWidth, pointer)
                 + JournalLayout.LOG_DETAIL_CARD_GAP;
 
         // 2. Loot 卡片：合并收集清单
@@ -305,89 +311,78 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         contentDirty = true;
     }
 
-    // —— Spacetime 卡片：标签+值文字布局，6 行 ——
-    private int renderSpacetimeCard(GuiGraphics g, Font font, int x, int y, int w,
-                                  ExcavationLogEntry entry, UiPointer pointer) {
-        int pad = JournalLayout.LOG_DETAIL_CARD_PAD;
-        int lineHeight = font.lineHeight;
-        int lineGap = JournalLayout.LOG_DETAIL_META_LINE_GAP;
-        int cardH = spacetimeHeight(lineHeight);
+    /** 按当前语言、字体与页宽重建元信息行，坐标按钮与战利品分页共用行布局。 */
+    public void invalidateResources() {
+        contentDirty = true;
+        hoveredMetaRow = -1;
+        if (entry == null) {
+            metaRows = List.of();
+            return;
+        }
+        Font font = Minecraft.getInstance().font;
+        var rows = new ArrayList<MetaRow>();
+        var created = GameTimeFormatHelper.fromTime(entry.createdGameTime(), entry.createdDayTime());
+        var updated = GameTimeFormatHelper.fromTime(entry.lastUpdatedGameTime(), entry.lastUpdatedDayTime());
+        rows.add(new MetaRow("screen.unsuspiciousblock.archaeology_journal.log_detail_created_label",
+                displayTime(created)));
+        if (!created.equals(updated)) {
+            rows.add(new MetaRow("screen.unsuspiciousblock.archaeology_journal.log_detail_updated_label",
+                    displayTime(updated)));
+        }
 
-        drawCardBackground(g, x, y, w, cardH);
-
-        // 预解析各行标签与值
-        Component createdLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_created_label");
-        Component updatedLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_updated_label");
-        Component biomeLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_biome_label");
-        Component dimensionLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_dimension_label");
-        Component coordsLabel = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_coords_label");
-
-        // 结构信息三级降级：structure → feature(table) → unknown
-        JournalFormatHelper.StructureInfo structInfo =
-                JournalFormatHelper.formatStructureOrFeature(entry.structureId(), this.tableId);
-        Component structLabel = structInfo.isFeature()
-                ? Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_feature_label")
-                : Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_structure_label");
-
-        String createdValue = JournalFormatHelper.formatGameTime(
-                "screen.unsuspiciousblock.archaeology_journal.log_time_short",
-                entry.createdGameTime(), entry.createdDayTime()).getString();
-        String updatedValue = JournalFormatHelper.formatGameTime(
-                "screen.unsuspiciousblock.archaeology_journal.log_time_short",
-                entry.lastUpdatedGameTime(), entry.lastUpdatedDayTime()).getString();
-        String biomeValue = JournalFormatHelper.formatBiomeName(entry.biomeId());
-        String dimValue = JournalFormatHelper.formatDimensionName(entry.dimensionId());
+        var structure = JournalFormatHelper.formatStructureOrFeature(entry.structureId(), tableId);
+        String dimension = JournalFormatHelper.formatDimensionName(entry.dimensionId());
+        var place = new MetaRow("screen.unsuspiciousblock.archaeology_journal.log_detail_place_label",
+                Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_detail_place",
+                        dimension, structure.displayName()).getString());
+        int placeIndex = rows.size();
+        rows.add(place);
+        rows.add(new MetaRow("screen.unsuspiciousblock.archaeology_journal.log_detail_biome_label",
+                JournalFormatHelper.formatBiomeName(entry.biomeId())));
         var pos = entry.pos();
-        // 坐标显示统一走 CopyCoordinateButton 的格式化入口（与日志列表页同一写法，I-11）
-        String coordsValue = CopyCoordinateButton.formatCoordinates(pos.getX(), pos.getY(), pos.getZ());
+        rows.add(new MetaRow("screen.unsuspiciousblock.archaeology_journal.log_detail_coords_label",
+                CopyCoordinateButton.formatCoordinates(pos.getX(), pos.getY(), pos.getZ())));
 
-        // 动态计算标签列宽度：取所有标签的最大宽度，保证值列对齐
-        int labelWidth = maxWidth(font, createdLabel, updatedLabel, structLabel, biomeLabel, dimensionLabel, coordsLabel);
-        int valueX = x + pad + labelWidth + LABEL_GAP;
-        int copyBtnW = CopyCoordinateButton.WIDTH;
-        // 最后一行需为复制按钮预留空间
-        int valueW = w - pad * 2 - labelWidth - LABEL_GAP;
-        int lastRowValueW = valueW - copyBtnW - LABEL_GAP;
+        metaLabelWidth = labelWidth(font, rows);
+        int valueWidth = cardWidth() - JournalLayout.LOG_DETAIL_CARD_PAD * 2 - metaLabelWidth - LABEL_GAP;
+        if (structure.isUnknown() || structure.isFeature() || font.width(place.value()) > valueWidth) {
+            rows.set(placeIndex, new MetaRow("screen.unsuspiciousblock.archaeology_journal.log_detail_dimension_label", dimension));
+            String label = Component.translatable(structure.isFeature()
+                    ? "screen.unsuspiciousblock.archaeology_journal.log_detail_feature_label"
+                    : "screen.unsuspiciousblock.archaeology_journal.log_detail_structure_label").getString();
+            rows.add(placeIndex + 1, new MetaRow(label, structure.displayName(),
+                    structure.isUnknown() ? JournalLayout.LOG_DETAIL_UNKNOWN_COLOR : JournalLayout.LOG_DETAIL_VALUE_COLOR));
+            metaLabelWidth = labelWidth(font, rows);
+        }
+        metaRows = List.copyOf(rows);
+    }
 
+    private static String displayTime(GameTimeFormatHelper.GameTimeParts parts) {
+        return Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_time_short",
+                parts.day(), parts.formattedClock()).getString();
+    }
+
+    private static int labelWidth(Font font, List<MetaRow> rows) {
+        int width = 0;
+        for (var row : rows) width = Math.max(width, font.width(row.label()));
+        return width;
+    }
+
+    private int renderSpacetimeCard(GuiGraphics g, Font font, int x, int y, int w, UiPointer pointer) {
+        int pad = JournalLayout.LOG_DETAIL_CARD_PAD;
+        int cardH = spacetimeHeight(font.lineHeight);
+        drawCardBackground(g, x, y, w, cardH);
+        int valueX = x + pad + metaLabelWidth + LABEL_GAP;
+        int valueWidth = w - pad * 2 - metaLabelWidth - LABEL_GAP;
         int ty = y + pad;
-        int rowFullWidth = w - pad * 2;
-
-        // 重置悬停追踪（每帧重新检测）
-        int prevHovered = this.hoveredMetaRow;
-        this.hoveredMetaRow = -1;
-
-        // 行1：创建时间
-        ty += drawMetaRow(g, font, 0, createdLabel.getString(), createdValue,
-                x + pad, ty, valueX, valueW, rowFullWidth,
-                JournalLayout.LOG_DETAIL_VALUE_COLOR, pointer, prevHovered) + lineGap;
-
-        // 行2：更新时间
-        ty += drawMetaRow(g, font, 1, updatedLabel.getString(), updatedValue,
-                x + pad, ty, valueX, valueW, rowFullWidth,
-                JournalLayout.LOG_DETAIL_VALUE_COLOR, pointer, prevHovered) + lineGap;
-
-        // 行3：结构/特征/未知（未知时降低视觉权重）
-        int structColor = structInfo.isUnknown()
-                ? JournalLayout.LOG_DETAIL_UNKNOWN_COLOR
-                : JournalLayout.LOG_DETAIL_VALUE_COLOR;
-        ty += drawMetaRow(g, font, 2, structLabel.getString(), structInfo.displayName(),
-                x + pad, ty, valueX, valueW, rowFullWidth,
-                structColor, pointer, prevHovered) + lineGap;
-
-        // 行4：群系
-        ty += drawMetaRow(g, font, 3, biomeLabel.getString(), biomeValue,
-                x + pad, ty, valueX, valueW, rowFullWidth,
-                JournalLayout.LOG_DETAIL_VALUE_COLOR, pointer, prevHovered) + lineGap;
-
-        // 行5：维度
-        ty += drawMetaRow(g, font, 4, dimensionLabel.getString(), dimValue,
-                x + pad, ty, valueX, valueW, rowFullWidth,
-                JournalLayout.LOG_DETAIL_VALUE_COLOR, pointer, prevHovered) + lineGap;
-
-        // 行6：坐标 + 复制按钮（放在坐标行最右侧）
-        drawMetaRow(g, font, 5, coordsLabel.getString(), coordsValue,
-                x + pad, ty, valueX, lastRowValueW, rowFullWidth,
-                JournalLayout.LOG_DETAIL_VALUE_COLOR, pointer, prevHovered);
+        int prevHovered = hoveredMetaRow;
+        hoveredMetaRow = -1;
+        for (int i = 0; i < metaRows.size(); i++) {
+            var row = metaRows.get(i);
+            int width = i == metaRows.size() - 1 ? valueWidth - CopyCoordinateButton.WIDTH - LABEL_GAP : valueWidth;
+            ty += drawMetaRow(g, font, i, row.label(), row.value(), x + pad, ty, valueX, width, w - pad * 2,
+                    row.color(), pointer, prevHovered) + JournalLayout.LOG_DETAIL_META_LINE_GAP;
+        }
         return cardH;
     }
 
@@ -402,26 +397,17 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         if (hovered) {
             this.hoveredMetaRow = rowIndex;
             if (prevHovered != rowIndex) {
-                this.metaRowScrollTicks[rowIndex] = 0;
+                metaRowScrollTicks = 0;
             }
-            this.metaRowScrollTicks[rowIndex]++;
+            metaRowScrollTicks++;
         }
 
         // 标签：次要色，左对齐于标签列
         g.drawString(font, label, rowX, rowY, JournalLayout.LOG_DETAIL_LABEL_COLOR, false);
         // 值：主要色，超宽时悬停滚动
         TextScroll.drawWithEllipsis(g, font, value, valueX, rowY, valueW, valueColor,
-                hovered, this.metaRowScrollTicks[rowIndex], false);
+                hovered, metaRowScrollTicks, false);
         return rowH;
-    }
-
-    // 计算多个 Component 的最大文字宽度
-    private static int maxWidth(Font font, Component... components) {
-        int max = 0;
-        for (Component c : components) {
-            max = Math.max(max, font.width(c));
-        }
-        return max;
     }
 
     // —— Loot 卡片：增强型图标网格（角标）+ 底部总进度条 ——
@@ -580,7 +566,7 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
             return 1;
         }
         Font font = Minecraft.getInstance().font;
-        int contentWidth = this.layout.rightPageWidth() - 20;
+        int contentWidth = cardWidth();
         LootGrid grid = lootGrid(font.lineHeight, contentWidth);
         if (grid.availableHeight() == 0) {
             return 1;
@@ -592,10 +578,14 @@ public final class LogDetailPanel implements PagePanel, UiInputContainer {
         return layout.rightPageY() + JournalLayout.LOG_TOP + JournalLayout.LOG_DETAIL_BACK_BTN_SIZE + 4;
     }
 
-    private static int spacetimeHeight(int lineHeight) {
+    private int cardWidth() {
+        return layout.rightPageWidth() - 20;
+    }
+
+    private int spacetimeHeight(int lineHeight) {
         return JournalLayout.LOG_DETAIL_CARD_PAD * 2
-                + lineHeight * JournalLayout.LOG_DETAIL_META_ROWS
-                + JournalLayout.LOG_DETAIL_META_LINE_GAP * (JournalLayout.LOG_DETAIL_META_ROWS - 1);
+                + lineHeight * metaRows.size()
+                + JournalLayout.LOG_DETAIL_META_LINE_GAP * (metaRows.size() - 1);
     }
 
     // —— 卡片背景（统一消费羊皮纸柔和圆角底板） ——

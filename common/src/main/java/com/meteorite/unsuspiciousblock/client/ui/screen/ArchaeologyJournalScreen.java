@@ -23,6 +23,7 @@ import com.meteorite.meteosuikit.api.render.UiLayer;
 import com.meteorite.meteosuikit.api.render.UiLayers;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
+import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.DetailStatus;
 import com.meteorite.unsuspiciousblock.client.state.SimulationPreferenceStore;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
@@ -114,8 +115,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     }
 
     private static final int WELCOME_LINK_BUTTON_SIZE = 20;
-    // tooltip 逐条列出的表数量上限，超出部分折叠为「另有 N 张」。
-    private static final int UNTRACKED_NOTICE_TOOLTIP_TABLES = 8;
+    private static final String PAGE_KEY = "screen.unsuspiciousblock.archaeology_journal.";
     private static final int WELCOME_LINK_BUTTON_GAP = 4;
 
     private final JournalViewModel viewModel;
@@ -126,12 +126,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private CatalogPanel catalogPanel;
     private boolean arrangedCatalogHome;
     private RightPageContainer rightPage;
-    // 未收录提示行的只读热点：只提供 tooltip，点击不触发任何写入。
     private final UiControl emptyAction;
     private UiControl managementTab;
-    private List<?> noticeEntries;
     private int noticeTotal;
-    private final UiControl logNoticeControl;
     // 笔记业务浮层位于确认对话框下方。
     private final JournalOverlays overlays = new JournalOverlays();
     private WelcomeStatsPanel welcomeStatsPanel;
@@ -208,9 +205,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 unlaid, font, Component.empty(), catalogToolbar::clearSearch);
         emptyAction.setLayoutKey("journal/empty-action");
         emptyAction.setVisible(false);
-        logNoticeControl = UiControls.hotspot(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
-                unlaid, font, null, List.of(), null);
-        logNoticeControl.setFocusable(false);
         installModalStack(confirmations);
     }
 
@@ -223,7 +217,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         this.bookLayout = currentBookLayout();
         this.overlays.setBounds(viewport().logicalWidth(), viewport().logicalHeight());
         this.rightPage = new RightPageContainer(this.bookLayout, this.overlays, scope, inputRouter());
-        this.welcomeStatsPanel = new WelcomeStatsPanel(this.bookLayout, this.viewModel::hasCatalogTable,
+        this.welcomeStatsPanel = new WelcomeStatsPanel(this.bookLayout, this.viewModel::canOpenFromWelcome,
                 this::openWelcomeRecord, this::locateWelcomeItem);
 
         // 恢复上次关闭时持久化的 UI 状态
@@ -492,6 +486,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
             this.catalogPanel.setScrollOffset(snapshot.catalogScrollOffset());
         }
         this.syncButtonState();
+        if (snapshot.gridFocus() != null && hasSelectedTable() && Objects.equals(snapshot.table(), viewModel.selectedTableId())) {
+            rightPage.restoreGridFocus(snapshot.gridFocus());
+        }
     }
 
     @Override
@@ -509,19 +506,18 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private void renderBook(GuiGraphics guiGraphics, UiPointer pointer) {
         JournalBookBackground.render(guiGraphics, this.bookLayout);
         renderCatalogArea(guiGraphics, pointer);
-        if (this.viewModel.isCategoryHome()) this.welcomeStatsPanel.render(
-                guiGraphics, this.font, pointer);
-        else if (this.viewModel.selectedTable() == null) renderEmptyCategoryPage(guiGraphics);
-        else this.rightPage.render(guiGraphics, this.font, pointer);
-        boolean supported = JournalClientConnection.supportsJournal();
-        if (!supported || ArchaeologyJournalClientState.readingFailed()) {
-            String key = !supported ? "screen.unsuspiciousblock.archaeology_journal.incompatible"
-                    : ArchaeologyJournalClientState.catalogCapacityExceeded()
-                        ? "screen.unsuspiciousblock.archaeology_journal.catalog_capacity"
-                        : "screen.unsuspiciousblock.archaeology_journal.data_unavailable";
-            guiGraphics.drawCenteredString(font, Component.translatable(key),
-                    this.bookLayout.rightPageX() + this.bookLayout.rightPageWidth() / 2,
-                    this.bookLayout.rightPageY() + 4, UnsuspiciousUiTheme.PARCHMENT.textScheme().label());
+        if (!directoryReady()) {
+            String key = !JournalClientConnection.supportsJournal() ? "incompatible"
+                    : ArchaeologyJournalClientState.catalogCapacityExceeded() ? "catalog_capacity"
+                    : ArchaeologyJournalClientState.readingFailed() ? "data_unavailable" : "welcome.loading";
+            renderPageText(guiGraphics, Component.translatable(PAGE_KEY + key), bookLayout.rightPageX(),
+                    bookLayout.rightPageY() + 90, bookLayout.rightPageWidth());
+        } else if (viewModel.isCategoryHome()) {
+            welcomeStatsPanel.render(guiGraphics, font, pointer);
+        } else if (!hasSelectedTable()) {
+            renderEmptyCategoryPage(guiGraphics);
+        } else {
+            rightPage.render(guiGraphics, font, pointer);
         }
         if (hasSelectedTable()) rightPage.renderControls(guiGraphics, font, pointer);
         for (UiWidget widget : widgets) if (widget.isVisible()) widget.render(guiGraphics, font, pointer);
@@ -558,7 +554,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     private void refreshLogHistory() {
         JournalMirror mirror = JournalClientConnection.log();
-        ResourceLocation table = !viewModel.isCategoryHome() && rightPage.getActiveTab() == RightPageContainer.Tab.LOG
+        ResourceLocation table = hasSelectedTable() && rightPage.getActiveTab() == RightPageContainer.Tab.LOG
                 ? viewModel.selectedTableId() : null;
         mirror.select(table);
         long epoch = JournalClientConnection.epoch();
@@ -576,30 +572,42 @@ public class ArchaeologyJournalScreen extends UiScreen {
             this.catalogPanel.render(guiGraphics, this.font, this.viewModel.selectedIndex(), pointer);
         }
 
-        if (this.viewModel.totalTableCount() > 0) {
+        if (!directoryReady()) return;
+        if (viewModel.totalTableCount() > 0 || viewModel.showingSearchResults()) {
             renderCatalogProgress(guiGraphics);
         }
-
-        if (!this.viewModel.isCategoryHome() && this.viewModel.isEmpty()) {
-            var message = emptyMessage(false);
-            int x = bookLayout.leftPageX() + (bookLayout.leftPageWidth() - JournalLayout.CATALOG_TEXTURE_WIDTH) / 2
-                    + JournalLayout.CATALOG_X_OFFSET + JournalLayout.CATALOG_LEFT_PAD;
-            int y = bookLayout.leftPageY() + JournalLayout.CATALOG_LIST_TOP;
-            int width = JournalLayout.CATALOG_TEXTURE_WIDTH - 2 * JournalLayout.CATALOG_LEFT_PAD;
-            for (var line : font.split(message, width)) {
-                guiGraphics.drawString(font, line, x, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
-                y += font.lineHeight + 2;
+        if (emptyCatalog()) {
+            var reason = viewModel.emptyReason();
+            String key = switch (reason) {
+                case NO_MATCH -> "empty.no_match";
+                case FILTERED -> "empty.filtered";
+                case CATEGORY -> "category.no_discovered_entries";
+            };
+            int y = bookLayout.leftPageY() + 88;
+            if (reason == JournalViewModel.EmptyReason.CATEGORY) {
+                UiAtlas.UNKNOWN_ITEM.render(guiGraphics, bookLayout.leftPageX() + bookLayout.leftPageWidth() / 2 - 8, y - 24);
             }
+            renderPageText(guiGraphics, Component.translatable(PAGE_KEY + key),
+                    bookLayout.leftPageX(), y, bookLayout.leftPageWidth());
         }
     }
 
-    private Component emptyMessage(boolean hint) {
-        String key = switch (viewModel.emptyReason()) {
-            case NO_MATCH -> hint ? "empty.no_match_hint" : "empty.no_match";
-            case FILTERED -> hint ? "empty.filtered_hint" : "empty.filtered";
-            case CATEGORY -> "category.no_discovered_entries";
-        };
-        return Component.translatable("screen.unsuspiciousblock.archaeology_journal." + key);
+    private static boolean directoryReady() {
+        return JournalClientConnection.supportsJournal() && !ArchaeologyJournalClientState.readingFailed()
+                && ArchaeologyJournalClientState.isReadingReady();
+    }
+
+    private boolean emptyCatalog() {
+        return viewModel.isCategoryHome() ? viewModel.categoriesFilteredOut() : viewModel.isEmpty();
+    }
+
+    private void renderPageText(GuiGraphics graphics, Component message, int x, int y, int width) {
+        for (var line : font.split(message, width - 24)) {
+            if (y + font.lineHeight > bookLayout.rightPageBottom() - 14) break;
+            graphics.drawString(font, line, x + (width - font.width(line)) / 2, y,
+                    UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
+            y += font.lineHeight + 2;
+        }
     }
 
     private void renderCatalogProgress(GuiGraphics graphics) {
@@ -610,8 +618,13 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 + JournalLayout.CATALOG_X_OFFSET;
         int y = this.bookLayout.leftPageY() + JournalLayout.CATALOG_SUMMARY_Y - 1;
         int width = JournalLayout.CATALOG_TEXTURE_WIDTH;
-        Component label = Component.translatable(
-                "screen.unsuspiciousblock.archaeology_journal.unlocked_tables", unlocked, total);
+        if (viewModel.showingSearchResults()) {
+            var matched = Component.translatable(PAGE_KEY + "search_matches", viewModel.tableViews().size());
+            graphics.drawString(font, matched, x + (width - font.width(matched)) / 2, y + 1,
+                    JournalPalette.PROGRESS_TEXT, false);
+            return;
+        }
+        Component label = Component.translatable(PAGE_KEY + "unlocked_tables", unlocked, total);
         double progress = total > 0 ? (double) unlocked / total : 0.0;
         catalogProgress.render(graphics, new UiRect(x, y, width, CATALOG_PROGRESS_HEIGHT),
                 progress, false, Util.getMillis(), font, label, JournalPalette.PROGRESS_TEXT,
@@ -619,14 +632,25 @@ public class ArchaeologyJournalScreen extends UiScreen {
     }
 
     private void renderEmptyCategoryPage(GuiGraphics graphics) {
-        Component message = emptyMessage(true);
-        int width = this.bookLayout.rightPageWidth() - 32;
-        int x = this.bookLayout.rightPageX() + 16;
-        int y = this.bookLayout.rightPageY() + 72;
-        for (var line : this.font.split(message, width)) {
-            graphics.drawString(this.font, line, x, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
-            y += this.font.lineHeight + 2;
+        if (viewModel.isEmpty() && viewModel.emptyReason() != JournalViewModel.EmptyReason.CATEGORY) return;
+        int x = bookLayout.rightPageX();
+        int width = bookLayout.rightPageWidth();
+        var category = viewModel.showingSearchResults() ? null : viewModel.selectedCategoryView();
+        if (category == null) {
+            renderPageText(graphics, Component.translatable(PAGE_KEY + "category.locked"),
+                    x, bookLayout.rightPageY() + 88, width);
+            return;
         }
+        int top = bookLayout.rightPageY() + 50;
+        new UiIcon.Item(category.icon()).render(graphics, x + width / 2 - 8, top);
+        var name = TextScroll.trimToWidth(font, category.name().getString(), width - 24, TextScroll.DEFAULT_ELLIPSIS);
+        graphics.drawString(font, name, x + (width - font.width(name)) / 2, top + 24,
+                UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
+        int ruleY = top + 32 + font.lineHeight;
+        graphics.fill(x + 24, ruleY, x + width - 24, ruleY + 1, JournalPalette.SEPARATOR);
+        var hint = category.description().getString().isBlank()
+                ? Component.translatable(PAGE_KEY + "category.locked") : category.description();
+        renderPageText(graphics, hint, x, ruleY + 10, width);
     }
 
     private UiPointerHit catalogTooltip(UiPointerHit hit) {
@@ -639,6 +663,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             );
             return hit.withTextTooltip(lines, catalogPanel.bounds());
         }
+        if (index < 0 || index >= viewModel.tableViews().size() || !viewModel.tableViews().get(index).unlocked()) return hit;
         if (!viewModel.rowIsChild(index)) return hit;
         List<Component> parents = viewModel.rowReferencingParentNames(index);
         List<Component> lines = new ArrayList<>();
@@ -742,7 +767,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         private void syncMembers() {
             List<UiInputTarget> next = new ArrayList<>();
             if (catalogPanel != null) next.add(catalogPanel);
-            if (viewModel.isCategoryHome() && welcomeStatsPanel != null) next.add(welcomeStatsPanel);
+            if (directoryReady() && viewModel.isCategoryHome() && welcomeStatsPanel != null) next.add(welcomeStatsPanel);
             else if (hasSelectedTable()) next.add(rightPage);
             next.add(widgets);
             inputRouter().replaceChildren(scope, members, next);
@@ -835,8 +860,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 : JournalLayout.CATALOG_TEXTURE_WIDTH - toolbarOffset;
         this.catalogToolbar.setHorizontalOffset(toolbarOffset);
         this.catalogToolbar.setExpandedSearchFieldWidth(searchRightEdge - JournalLayout.SEARCH_ICON_SIZE);
-        this.catalogToolbar.createWidgets(this, this.bookLayout, this.font);
-        this.catalogToolbar.setCategoryHomeMode(categoryHomeMode);
+        this.catalogToolbar.createWidgets(this, this.bookLayout, this.font, categoryHomeMode);
 
         if (showDirectoryBack) {
             int backX = this.bookLayout.leftPageX()
@@ -899,7 +923,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 JournalLayout.SIDE_TAB_WIDTH, JournalLayout.SIDE_TAB_HEIGHT,
                 UiAtlas.SideTabKind.MANAGEMENT, UiAtlas.Icon.GEAR, List.of(managementLabel), this::openManagement);
         managementTab.setLayoutKey("journal/management");
-        noticeEntries = null;
+        noticeTotal = -1;
         this.registerWidget(managementTab);
         syncUntrackedNotice();
         int helpY = managementY + JournalLayout.SIDE_TAB_HEIGHT + JournalLayout.SIDE_TAB_GAP;
@@ -914,7 +938,6 @@ public class ArchaeologyJournalScreen extends UiScreen {
         createExternalLinkButtons();
 
         registerWidget(emptyAction);
-        registerWidget(this.logNoticeControl);
 
         // 日志列表页备注图标点击回调：直接打开备注编辑界面，无需进入详情页
         this.rightPage.getLogPanel().setNoteClickHandler(this::openNoteEditorForEntry);
@@ -956,7 +979,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         String tooltipBase = "screen.unsuspiciousblock.archaeology_journal.help_tooltip";
         Component separator = Component.translatable("screen.unsuspiciousblock.archaeology_journal.help_tooltip.separator")
                 .withStyle(TooltipBuilder.HINT);
-        return List.of(
+        var lines = new ArrayList<Component>(List.of(
                 Component.translatable(tooltipBase + ".title").withStyle(TooltipBuilder.TITLE),
                 Component.empty(),
                 Component.translatable(tooltipBase + ".favorite.label").withStyle(TooltipBuilder.ACCENT)
@@ -971,9 +994,11 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 Component.translatable(tooltipBase + ".sort.label").withStyle(TooltipBuilder.ACCENT)
                         .append(separator.copy())
                         .append(Component.translatable(tooltipBase + ".sort").withStyle(TooltipBuilder.BODY)),
-                Component.empty(),
-                Component.translatable(tooltipBase + ".wiki").withStyle(TooltipBuilder.HINT)
-        );
+                Component.empty()));
+        lines.addAll(CatalogToolbar.searchHelp());
+        lines.add(Component.translatable(tooltipBase + ".lookup").withStyle(TooltipBuilder.LABEL));
+        lines.add(Component.translatable(tooltipBase + ".wiki").withStyle(TooltipBuilder.HINT));
+        return lines;
     }
 
     private void rebuildViewModels() {
@@ -1090,10 +1115,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
     }
 
     private boolean openWelcomeTable(ResourceLocation tableId) {
-        if (!viewModel.hasCatalogTable(tableId) || !viewModel.prepareNavigationTo(tableId)) return false;
+        if (!viewModel.canOpenFromWelcome(tableId) || !viewModel.prepareNavigationTo(tableId)) return false;
         catalogToolbar.setCurrentSearch(JournalSearchQuery.EMPTY);
         catalogToolbar.setSearchExpanded(false);
-        catalogToolbar.setHideLocked(false);
         viewModel.applyCatalogState(catalogToolbar.queryState());
         viewModel.rebuildViewModels();
         int row = viewModel.findNavigationRow(tableId);
@@ -1111,7 +1135,9 @@ public class ArchaeologyJournalScreen extends UiScreen {
         RowLocation target = viewModel.prepareNavigationToChild(tableId);
         if (target == null) return;
         this.catalogToolbar.setCurrentSearch(JournalSearchQuery.EMPTY);
-        this.catalogToolbar.setHideLocked(false);
+        if (catalogToolbar.hideLocked() && target.parentPath().stream().anyMatch(id -> !viewModel.isNavigationTargetValid(id))) {
+            catalogToolbar.setHideLocked(false);
+        }
         this.catalogToolbar.setSearchExpanded(false);
         this.rebuildWidgets();
         int targetRow = this.viewModel.findRow(target);
@@ -1164,7 +1190,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
     }
 
     private void syncButtonState() {
-        boolean empty = !viewModel.isCategoryHome() && viewModel.isEmpty();
+        boolean empty = directoryReady() && emptyCatalog();
         var reason = empty ? viewModel.emptyReason() : JournalViewModel.EmptyReason.CATEGORY;
         boolean actionable = reason != JournalViewModel.EmptyReason.CATEGORY;
         applyButtonState(emptyAction, actionable, actionable);
@@ -1172,8 +1198,10 @@ public class ArchaeologyJournalScreen extends UiScreen {
             boolean filtered = reason == JournalViewModel.EmptyReason.FILTERED;
             String key = filtered ? "empty.show" : "empty.clear";
             var label = Component.translatable("screen.unsuspiciousblock.archaeology_journal." + key);
-            emptyAction.setBounds(bookLayout.rightPageX() + 16, bookLayout.rightPageY() + 124,
-                    bookLayout.rightPageWidth() - 32, 18);
+            boolean home = viewModel.isCategoryHome();
+            int x = home ? bookLayout.leftPageX() : bookLayout.rightPageX();
+            int width = home ? bookLayout.leftPageWidth() : bookLayout.rightPageWidth();
+            emptyAction.setBounds(x + 16, bookLayout.rightPageY() + (home ? 120 : 94), width - 32, 18);
             emptyAction.configure(font, label, null, List.of(), filtered
                     ? catalogToolbar::toggleHideLocked : catalogToolbar::clearSearch);
             emptyAction.setAccessibleName(label);
@@ -1182,7 +1210,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
         boolean showRightPageTabs = hasSelectedTable();
         this.rightPage.setChromeAvailable(showRightPageTabs);
 
-        boolean showExternalLinks = this.viewModel.isCategoryHome();
+        boolean showExternalLinks = directoryReady() && viewModel.isCategoryHome();
         for (UiControl button : this.externalLinkButtons) {
             applyButtonState(button, showExternalLinks, showExternalLinks);
         }
@@ -1215,39 +1243,18 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     private void syncUntrackedNotice() {
         boolean present = !UntrackedCatalogNoticeClientState.isEmpty();
-        if (managementTab != null && (noticeEntries != UntrackedCatalogNoticeClientState.entries()
-                || noticeTotal != UntrackedCatalogNoticeClientState.total())) {
-            noticeEntries = UntrackedCatalogNoticeClientState.entries();
+        if (managementTab != null && noticeTotal != UntrackedCatalogNoticeClientState.total()) {
             noticeTotal = UntrackedCatalogNoticeClientState.total();
             var name = Component.translatable("screen.unsuspiciousblock.loot_table_management.open");
             List<Component> lines = new ArrayList<>();
             lines.add(name.copy().withStyle(TooltipBuilder.BODY));
             if (present) {
-                lines.addAll(UntrackedCatalogNoticeClientState.tooltipLines(UNTRACKED_NOTICE_TOOLTIP_TABLES));
+                lines.add(UntrackedCatalogNoticeClientState.line().copy().withStyle(TooltipBuilder.HINT));
                 name.append(" · ").append(UntrackedCatalogNoticeClientState.line());
             }
             UiControls.configureIcon(managementTab, font, null, lines, this::openManagement);
             managementTab.setAccessibleName(name);
         }
-
-        int reserved = present ? JournalLayout.UNTRACKED_NOTICE_LINE_HEIGHT : 0;
-        if (this.rightPage != null) this.rightPage.getLogPanel().setNoticeReserved(reserved);
-        syncNoticeControl(this.logNoticeControl, present && isLogListMode(),
-                this.rightPage == null ? null : this.rightPage.getLogPanel().noticeBounds());
-    }
-
-    private static void syncNoticeControl(UiControl control, boolean present, @Nullable UiRect bounds) {
-        if (!present || bounds == null) {
-            control.setVisible(false);
-            control.setEnabled(false);
-            return;
-        }
-        control.setBounds(bounds.x(), bounds.y(), bounds.width(), bounds.height());
-        UiControls.configureIcon(control, Minecraft.getInstance().font, null,
-                UntrackedCatalogNoticeClientState.tooltipLines(UNTRACKED_NOTICE_TOOLTIP_TABLES), () -> { });
-        control.setAccessibleName(UntrackedCatalogNoticeClientState.line());
-        control.setVisible(true);
-        control.setEnabled(true);
     }
 
     private static void applyButtonState(@Nullable UiControl btn, boolean visible, boolean active) {
@@ -1259,7 +1266,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
     // 日志控件统一使用这组状态判断，避免创建、同步和 tooltip 各自维护显示条件。
     private boolean hasSelectedTable() {
-        return !this.viewModel.isCategoryHome() && this.viewModel.selectedTable() != null;
+        var table = viewModel.selectedTable();
+        return directoryReady() && !viewModel.isCategoryHome() && table != null && table.unlocked();
     }
 
     private boolean isLogListMode() {
@@ -1400,6 +1408,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 this.viewModel.isCategoryHomeMode(),
                 this.viewModel.selectedCategory(),
                 this.viewModel.expandedRoots(),
+                rightPage == null ? null : rightPage.focusedGridKey(),
                 this.categoryFocusIndex
         );
     }
@@ -1455,6 +1464,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
             boolean home,
             @Nullable ResourceLocation category,
             Set<ResourceLocation> expanded,
+            @Nullable String gridFocus,
             int categoryFocusIndex
     ) {
         private @Nullable ResourceLocation table() {

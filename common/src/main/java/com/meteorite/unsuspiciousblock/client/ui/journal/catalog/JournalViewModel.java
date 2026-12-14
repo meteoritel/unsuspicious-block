@@ -89,6 +89,8 @@ public class JournalViewModel {
     private CatalogSorter.SortOrder currentSortOrder = CatalogSorter.SortOrder.DEFAULT;
     private boolean sortDescending;
     private boolean hideLocked;
+    private boolean filteredCategories;
+    private boolean filteredSearch;
     private long lastConnectionEpoch;
     private long lastScenarioRevision;
     private long lastNameRevision = -1;
@@ -150,6 +152,13 @@ public class JournalViewModel {
     public boolean isNavigationTargetValid(ResourceLocation table) {
         var entry = allViews.get(table);
         return entry != null && entry.unlocked();
+    }
+
+    /** 欢迎页的定位入口仅指向已发现且在本次筛选下路径可见的目录项。 */
+    public boolean canOpenFromWelcome(ResourceLocation table) {
+        if (!isNavigationTargetValid(table)) return false;
+        var parents = firstPathsByTable().get(table);
+        return parents != null && (!hideLocked || parents.stream().allMatch(this::isNavigationTargetValid));
     }
 
     public List<CategoryEntryData> categoryViews() {
@@ -390,8 +399,9 @@ public class JournalViewModel {
         return category != null ? category.total() : this.totalTableCount;
     }
 
+    /** 仅返回当前浏览分类的公开信息。 */
     @Nullable
-    private CategoryEntryData selectedCategoryView() {
+    public CategoryEntryData selectedCategoryView() {
         if (this.categoryHome || this.selectedCategory == null) return null;
         return this.categoryViews.stream()
                 .filter(category -> category.id().equals(this.selectedCategory))
@@ -535,12 +545,16 @@ public class JournalViewModel {
 
     private void rebuildCategories() {
         this.categoryViews.clear();
+        filteredCategories = false;
         for (CatalogCategoryDefinition definition : this.structure.categories()) {
             Set<ResourceLocation> members = membersByCategory.getOrDefault(definition.id(), Set.of());
             if (members.isEmpty()) continue;
             int unlocked = (int) members.stream().map(this.allViews::get)
                     .filter(view -> view != null && view.unlocked()).count();
-            if (this.hideLocked && unlocked == 0) continue;
+            if (this.hideLocked && unlocked == 0) {
+                filteredCategories = true;
+                continue;
+            }
             Item iconItem = BuiltInRegistries.ITEM.get(definition.iconItem());
             if (iconItem == Items.AIR) iconItem = Items.BOOK;
             Component name = definition.translationKey().isBlank()
@@ -562,7 +576,9 @@ public class JournalViewModel {
             rebuildSearchRows();
             return;
         }
-        if (this.selectedCategory == null) return;
+        // 整个分类尚未发现时以分类说明代替重复的锁。已有发现的子表仍可沿父路径浏览。
+        var category = selectedCategoryView();
+        if (category == null || category.unlocked() == 0) return;
         List<ArchaeologyJournalEntry> roots = this.structure.rootCategories().entrySet().stream()
                 .filter(entry -> entry.getValue().equals(this.selectedCategory))
                 .map(Map.Entry::getKey).map(this.allViews::get).filter(Objects::nonNull)
@@ -577,18 +593,28 @@ public class JournalViewModel {
         }
     }
 
+    /** 首页只有筛选确实遮住整个分类列表时才需要恢复入口。 */
+    public boolean categoriesFilteredOut() {
+        return isCategoryHome() && filteredCategories && categoryViews.isEmpty();
+    }
+
+    /** 计数与当前已发布的结果使用同一查询，避开未提交的输入草稿。 */
+    public boolean showingSearchResults() {
+        return !currentSearch.isEmpty();
+    }
+
     /** 空页只区分当前查询和筛选能否恢复，不披露隐藏内容数量。 */
     public enum EmptyReason { NO_MATCH, FILTERED, CATEGORY }
 
     /** 仅在目录无可选条目时读取。 */
     public EmptyReason emptyReason() {
         if (!currentSearch.isEmpty()) {
-            if (hideLocked && allViews.keySet().stream().anyMatch(currentSearch::matchesLockedTableId)) {
+            if (filteredSearch) {
                 return EmptyReason.FILTERED;
             }
             return EmptyReason.NO_MATCH;
         }
-        if (hideLocked && selectedCategory != null && structure.rootCategories().containsValue(selectedCategory)) {
+        if (categoriesFilteredOut() || hideLocked && selectedCategory != null && structure.rootCategories().containsValue(selectedCategory)) {
             return EmptyReason.FILTERED;
         }
         return EmptyReason.CATEGORY;
@@ -601,6 +627,8 @@ public class JournalViewModel {
                 .filter(this::matchesCurrentSearch)
                 .sorted(sorter())
                 .toList();
+        filteredSearch = matches.isEmpty() && hideLocked
+                && allViews.keySet().stream().anyMatch(currentSearch::matchesLockedTableId);
         for (ArchaeologyJournalEntry view : matches) {
             List<ResourceLocation> parentPath = firstPaths.getOrDefault(view.id(), List.of());
             addRow(view, 0, !parentPath.isEmpty(), parentPath,
@@ -827,7 +855,7 @@ public class JournalViewModel {
     /** 右页只投影当前表的场景定义及其直接子表的发现进度。 */
     public @Nullable BuildGridResult buildGridItems() {
         ResourceLocation table = selectedTableId();
-        if (table == null) {
+        if (table == null || !isNavigationTargetValid(table)) {
             gridDefinition = null;
             gridCacheKey = null;
             gridCacheResult = null;

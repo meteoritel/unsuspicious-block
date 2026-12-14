@@ -103,6 +103,23 @@ public final class JournalSearchQuery {
         return parse(Mode.ITEM_NAME.prefix() + itemId, Range.COMBINED);
     }
 
+    /** 显式前缀暂时覆盖范围，清空或移除前缀后恢复玩家的选择。 */
+    public boolean hasPrefix() {
+        return !mode.prefix().isEmpty() && rawQuery.stripLeading().startsWith(mode.prefix());
+    }
+
+    /** 保留大小写和查询内容，仅去掉范围前缀。 */
+    public String withoutPrefix() {
+        if (!hasPrefix()) return rawQuery;
+        String term = rawQuery.stripLeading().substring(mode.prefix().length()).stripLeading();
+        return mode == Mode.ITEM_NAME && term.startsWith("#") ? term.substring(1) : term;
+    }
+
+    /** 标签查询同样支持物品范围中直接输入井号。 */
+    public boolean searchesTags() {
+        return mode == Mode.ITEM_NAME && normalizedQuery.startsWith("#");
+    }
+
     public Mode mode() {
         return this.mode;
     }
@@ -142,7 +159,7 @@ public final class JournalSearchQuery {
         if (!searchesItems()) {
             return false;
         }
-        if (mode == Mode.ITEM_NAME && normalizedQuery.startsWith("#")) {
+        if (searchesTags()) {
             return matchesByTag(item.id(), normalizedQuery.substring(1));
         }
         return item.lowercaseId().equals(normalizedQuery)

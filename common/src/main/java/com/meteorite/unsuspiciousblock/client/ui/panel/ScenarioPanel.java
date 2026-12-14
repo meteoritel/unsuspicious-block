@@ -12,13 +12,11 @@ import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
 import com.meteorite.meteosuikit.api.text.TextScroll;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
@@ -161,9 +159,17 @@ public final class ScenarioPanel implements UiInputContainer {
         String coverage = result == null ? "" : result.coverage(projectionCoverage.candidatesComplete());
         boolean showStatus = !ready || sources.hasBaseline() || !"full".equals(coverage) || !projectionHints.isEmpty();
         boolean canCalculate = status.canCalculate();
-        Component action = text(status == Status.UNCOMPUTED ? "calculate" : "retry");
-        Component mods = text("mods_short");
+        Component action = text(status.actionKey());
+        var owners = new LinkedHashSet<>(controlMods.keySet());
+        owners.addAll(sources.summaries().keySet());
+        Component mods = text("mods_count", owners.size());
+        var baseline = text(sources.hasBaseline() && allConditionalAssumptions(modifiers, sources.excludedRules())
+                ? "modifiers.conditional_baseline_hint" : "modifiers.baseline_hint");
         int statusWidth = canCalculate ? font.width(action) + BUTTON_PADDING : STATUS_WIDTH;
+        int available = width - (showStatus ? statusWidth + CONTROL_GAP : 0);
+        if (available - font.width(mods) - BUTTON_PADDING < SCENE_LABEL_RESERVED + STATUS_WIDTH) {
+            mods = text("mods_short");
+        }
         int modsWidth = font.width(mods) + BUTTON_PADDING;
         int sceneWidth = width;
         if (showStatus) {
@@ -193,17 +199,13 @@ public final class ScenarioPanel implements UiInputContainer {
         if (showStatus) {
             var role = canCalculate ? UiControlRole.PRIMARY : UiControlRole.SECONDARY;
             var slot = place("calculate", role, x + sceneWidth + CONTROL_GAP, y + 6, statusWidth);
-            var tooltip = new ArrayList<>(buildCalculateTooltipLines(presentation.calculation(), canCalculate));
-            if (!coverage.isEmpty()) {
+            var tooltip = new ArrayList<Component>();
+            if (!ready) tooltip.addAll(ScenarioControlsView.calculationTooltip(presentation.calculation()));
+            if (!coverage.isEmpty() && !"full".equals(coverage)) {
                 tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
             }
             if (sources.hasBaseline()) {
-                tooltip.add(text("modifiers.baseline_hint").copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
-                for (var source : sources.summaries().values()) {
-                    if (source.hasExcludedBaseline()) {
-                        tooltip.add(source.displayName().copy().withStyle(TooltipBuilder.LABEL));
-                    }
-                }
+                tooltip.add(baseline.copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
             }
             tooltip.addAll(projectionHints);
             if (canCalculate) {
@@ -214,7 +216,7 @@ public final class ScenarioPanel implements UiInputContainer {
                 UiControls.configureIcon(slot, font, icon, tooltip, null);
                 Component statusLabel = text("results.status." + status.key());
                 if (ready && sources.hasBaseline()) {
-                    statusLabel = text("modifiers.baseline_hint");
+                    statusLabel = baseline;
                 } else if (ready && !coverage.isEmpty() && !"full".equals(coverage)) {
                     statusLabel = text("results.coverage." + coverage + ".hint");
                 } else if (ready && !projectionHints.isEmpty()) {
@@ -228,13 +230,11 @@ public final class ScenarioPanel implements UiInputContainer {
         }
 
         if (showMods) {
-            var rules = sources.excludedRules();
-            boolean conditional = sources.hasBaseline() && allConditionalAssumptions(modifiers, rules);
-            var description = buildModifierTooltipSpec(sources.summaries(), controlMods,
-                    choice.disabledMods(), sources.hasBaseline(), conditional, rules, advanced);
+            var description = List.<Component>of(text("mods_count", owners.size()).copy().withStyle(TooltipBuilder.TITLE),
+                    text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
             var button = place("modifiers", UiControlRole.SECONDARY, x + width - modsWidth, y + 6, modsWidth);
-            button.configure(font, mods, null, description.lines(), openModifiers);
-            button.setAccessibleName(text("scope.heading"));
+            button.configure(font, mods, null, description, openModifiers);
+            button.setAccessibleName(text("mods_count", owners.size()).copy().append(" · ").append(text("modifiers.open_hint")));
         }
 
         controls.endUpdate();
@@ -264,86 +264,6 @@ public final class ScenarioPanel implements UiInputContainer {
             if (hasHypotheticalCondition(condition.logicChildren())) return true;
         }
         return false;
-    }
-
-    private static UiRichTooltipSpec buildModifierTooltipSpec(Map<String, ModSummary> summaries,
-                                                               Map<String, Component> controlMods,
-                                                               List<String> disabledMods,
-                                                               boolean hasBaseline,
-                                                               boolean conditionalOnly,
-                                                               Set<ResourceLocation> excludedRules,
-                                                               boolean advanced) {
-        UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
-        spec.line(text("scope.heading").copy().withStyle(TooltipBuilder.TITLE));
-        if (hasBaseline) {
-            String baselineHint = conditionalOnly ? "modifiers.conditional_baseline_hint" : "modifiers.baseline_hint";
-            spec.iconLine(UiAtlas.TT_SPECIAL,
-                    text(baselineHint).copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC), 0, false);
-        } else if (!disabledMods.isEmpty()) {
-            spec.line(text("modifiers.excluded_hint").copy().withStyle(TooltipBuilder.LABEL));
-        }
-
-        Set<String> disabledSet = Set.copyOf(disabledMods);
-        Set<String> shownMods = new LinkedHashSet<>();
-        for (var entry : controlMods.entrySet()) {
-            String modId = entry.getKey();
-            shownMods.add(modId);
-            boolean excluded = disabledSet.contains(modId);
-            ModSummary summary = summaries.get(modId);
-            Component impact = excluded
-                    ? text("scope.state_excluded").copy().withStyle(TooltipBuilder.HINT)
-                    : (summary != null ? summary.baselineImpactText() : text("modifiers.impact_short.may_change"))
-                            .copy().withStyle(TooltipBuilder.LABEL);
-            spec.iconLine(UiAtlas.TT_MOD, entry.getValue().copy()
-                    .withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.ACCENT)
-                    .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                    .append(impact), 0, false);
-        }
-        for (ModSummary summary : summaries.values()) {
-            if (!shownMods.add(summary.modId())) continue;
-            spec.iconLine(UiAtlas.TT_MOD, summary.displayName().copy().withStyle(TooltipBuilder.BODY)
-                    .append(Component.literal(" · ").withStyle(TooltipBuilder.HINT))
-                    .append(summary.baselineImpactText().copy().withStyle(TooltipBuilder.LABEL)), 0, false);
-        }
-
-        if (advanced) {
-            if (!excludedRules.isEmpty()) {
-                spec.divider();
-                String header = conditionalOnly ? "modifiers.excluded_assumptions_header" : "modifiers.unmodeled_header";
-                spec.line(text(header).copy().withStyle(TooltipBuilder.HINT));
-                spec.line(Component.literal(String.join(", ", excludedRules.stream()
-                        .map(ResourceLocation::toString).toList())).copy().withStyle(TooltipBuilder.HINT));
-            }
-            Set<ResourceLocation> modeledIds = new LinkedHashSet<>();
-            for (ModSummary summary : summaries.values()) {
-                modeledIds.addAll(summary.modeledRuleIds());
-            }
-            if (!modeledIds.isEmpty()) {
-                if (excludedRules.isEmpty()) {
-                    spec.divider();
-                }
-                spec.line(text("modifiers.modeled_header").copy().withStyle(TooltipBuilder.HINT));
-                spec.line(Component.literal(String.join(", ", modeledIds.stream()
-                        .map(ResourceLocation::toString).toList())).copy().withStyle(TooltipBuilder.HINT));
-            }
-        }
-        spec.divider();
-        spec.line(text("modifiers.open_hint").copy().withStyle(TooltipBuilder.HINT));
-        return spec.build();
-    }
-
-    private static List<Component> buildCalculateTooltipLines(ScenarioSession.CalculationState state,
-                                                            boolean canCalculate) {
-        List<Component> lines = new ArrayList<>();
-        if (state instanceof ScenarioSession.Failed(var reason)) {
-            lines.add(text("failure." + reason).copy().withStyle(TooltipBuilder.NEGATIVE));
-        } else {
-            lines.add(text(state.status().key()).copy().withStyle(TooltipBuilder.LABEL));
-        }
-        if (canCalculate) {
-            lines.add(text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
-        }
-        return List.copyOf(lines);
     }
 
     /**

@@ -719,7 +719,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
             List<Component> tooltip = ScenarioControlsView.modToggleTooltip(
                     modName, included, conflict, modSummaries.get(modId), advanced);
             control.configure(font, modName, textColor, icon, tooltip, () -> toggleMod(modId));
-            control.setAccessibleName(modName);
+            control.setAccessibleName(modName.copy().append(" · ").append(tooltip.get(1)));
             control.setEnabled(!conflict && cancelProbe == null);
             modButtons.put(modId, control);
         }

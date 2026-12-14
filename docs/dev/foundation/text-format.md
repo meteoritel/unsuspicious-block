@@ -138,7 +138,7 @@ GUI 内文本提示的新增 / 修改流程见「GUI 内文本规范」的「新
 
 浅色羊皮纸（约 `#E8DCBC`）无阴影文字要求至少达到 WCAG AA（≥ 4.5:1）：次要提示与辅助标签统一取 `UiTextScheme.PARCHMENT.label()`（5.03:1），概率语义色与合集绿色已按浅底亮度校准，新增自绘文本需按实际底色核对对比度。
 
-> **概率文字**。浅底网格从 `JournalTextColors.PROB_*` 取色。单点基线使用 `PROB_BASELINE`，区间基线和普通区间使用 `PROB_RUNTIME`。暗底 Tooltip 由 `JournalProbability.tooltipValue` 赋色，基线数字使用 `ACCENT`，区间基线加斜体。「需要条件」、「已排除」及「未命中」使用状态语义色。概率值与解释规则见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md#11-当前场景的概率)。
+> **概率文字**。浅底网格从 `JournalTextColors.PROB_*` 取色。单点基线使用 `PROB_BASELINE`，区间基线和普通区间使用 `PROB_RUNTIME`。暗底 Tooltip 由 `JournalProbability.tooltipValue` 赋色，基线数字使用 `ACCENT`，区间基线加斜体。「条件未满足」、「未计入」及「本次未抽到」使用状态语义色。概率值与解释规则见[战利品表函数与展示规则](../internals/loottable-functions-and-display.md#11-当前场景的概率)。
 
 ### 8.3 归并与边界规则
 

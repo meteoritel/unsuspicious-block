@@ -27,6 +27,7 @@ import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioPageBuilder.Heading;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
@@ -261,7 +262,13 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     /** 网格徽标只定位联动行，保持玩家的场景选择。 */
-    public void focusModifier(String owner) {
+    public void focusModifier(@Nullable String owner) {
+        if (owner == null || owner.isBlank()) {
+            locatedModifier = null;
+            sync(Minecraft.getInstance().font);
+            ensureConditionView(Minecraft.getInstance().font).setOffset(0);
+            return;
+        }
         var target = new ModifierRowKey(owner);
         locatedModifier = revealRow(target) ? target : null;
     }
@@ -496,18 +503,10 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         var status = snapshot.status();
         boolean cached = status == ScenarioSession.Status.CACHED;
         boolean canCalculate = status.canCalculate();
-        String label = cached ? "view_drops_ready" : canCalculate ? "calculate" : "results.status." + status.key();
-        List<Component> tooltip = new ArrayList<>();
-        if (snapshot.calculation() instanceof ScenarioSession.Failed(var reason)) {
-            tooltip.add(ScenarioSession.text("failure." + reason).copy().withStyle(TooltipBuilder.NEGATIVE));
-        } else {
-            tooltip.add(ScenarioSession.text(cached ? "cached_hint" : status.key()).copy().withStyle(TooltipBuilder.LABEL));
-        }
-        if (canCalculate) tooltip.add(ScenarioSession.text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
+        var tooltip = ScenarioControlsView.calculationTooltip(snapshot.calculation());
         UiAction action = cached ? () -> viewDrops.run()
                 : () -> JournalClientConnection.scenario().request(snapshot.structure().id(), true);
-        calculateButton.configure(font, ScenarioSession.text(label), UiAtlas.statusBadge(status),
-                List.copyOf(tooltip), action);
+        calculateButton.configure(font, ScenarioSession.text(status.actionKey()), UiAtlas.statusBadge(status), tooltip, action);
         calculateButton.setEnabled(cached || canCalculate);
     }
 

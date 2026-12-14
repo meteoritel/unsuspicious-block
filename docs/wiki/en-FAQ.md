@@ -16,11 +16,11 @@ This is intentional protection against accidental destruction: normal left-click
 
 Scan ownership is tracked per player. Each player must scan a suspicious block with their own Suspicious Reader before extracting it with the Archaeological Shovel.
 
-## Why do some items in the Archaeology Journal show `?`, "Condition needed", or `*`?
+## How do “No result”, “No hits” and 0% differ in the Archaeology Journal?
 
-- **`?` (Not computed yet)**: After joining a world, the journal displays categories and candidate items immediately while computing probabilities in the background, prioritizing whichever table you have open. Wait a moment for the calculation to finish.
-- **`Condition needed` / `Condition unresolved` / `No hit`**: That drop depends on specific world conditions (such as biome, open water, or weather), a tool or enchantment, or higher luck. Open the **Scenario** bar above the grid, switch to the **Scenario** tab (or open the **Widescreen Workbench**) to adjust conditions and **Simulated Loadout**, use **Sync self**, or click **Solve / Recommended setup**.
-- **Values with `≈` or `*`**: `≈` indicates a sampled or conditional estimate, while `*` indicates a reference value that omits special world-state or player-state rules; open the **Scenario** tab to inspect which rules were skipped, or click a discovered item card to open **Item Acquisition Details** in the lightbox.
+- **No result** means the calculation has yet to return a result. Wait for the current table to finish. If you see “Failed”, retry from the Scenarios tab.
+- **No hits** means the sample contained no drops. The item may still drop. **0%** means the chance is zero under the current rules and scenario. For “Unmet”, hover to see the missing conditions or adjust your location and gear. For “Uncertain”, check which conditions are still unknown.
+- `≈` marks an estimate. A reference value marked with `*` omits some rules. Hover for the reason. Turn on advanced tooltips with `F3+H` for sampling details.
 
 ## Where do I find each special mod item?
 

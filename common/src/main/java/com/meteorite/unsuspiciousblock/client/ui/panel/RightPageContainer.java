@@ -181,7 +181,6 @@ public final class RightPageContainer implements UiInputContainer {
                     setActiveTab(Tab.SCENARIO);
                     scenarioDetailPanel.focusModifier(owner);
                 },
-                () -> JournalClientConnection.scenario().resetControls(currentTableId),
                 itemData -> {
                     if (currentTableId == null) return;
                     var dto = JournalClientConnection.scenario().table(currentTableId);
@@ -221,6 +220,7 @@ public final class RightPageContainer implements UiInputContainer {
         gridPanel.invalidateResources();
         detailPanel.invalidateResources();
         logPanel.invalidateResources();
+        logDetailPanel.invalidateResources();
     }
 
     public void applyLayout(JournalBookBackground.BookLayout layout) {
@@ -512,6 +512,19 @@ public final class RightPageContainer implements UiInputContainer {
     public void setPage(int page) {
         activePanel().setPage(page);
         syncPageChrome();
+    }
+
+    /** 会话内返回栈仅保存网格操作键，避开对控件和旧表对象的持有。 */
+    public @Nullable String focusedGridKey() {
+        return activeTab == Tab.ARCHAEOLOGY ? gridPanel.focusedKey() : null;
+    }
+
+    /** 阅读位置恢复后按当前可见格子重新绑定键盘焦点。 */
+    public void restoreGridFocus(String key) {
+        if (activeTab != Tab.ARCHAEOLOGY || detailPageBlocked()) return;
+        gridPanel.prepareUi();
+        scope.refreshFocus();
+        gridPanel.restoreFocus(key);
     }
 
     /** 定位已发现物品或可见入口所在的网格页。 */

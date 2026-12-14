@@ -99,13 +99,6 @@ public final class ScenarioControlsView {
             return !excludedRuleIds.isEmpty();
         }
 
-        /** 显示外部规则对掉落的影响，以及它在当前参考基线中的状态。 */
-        public Component baselineImpactText() {
-            return hasExcludedBaseline()
-                    ? ScenarioSession.text("modifiers.reference_excluded_impact", impactText())
-                    : impactText();
-        }
-
         /** 合并后的单句玩家可读影响描述（如「可能增减掉落」）。 */
         public Component impactText() {
             if (impacts.size() == 1) {
@@ -315,9 +308,12 @@ public final class ScenarioControlsView {
                                                    @Nullable ModSummary summary, boolean advanced) {
         List<Component> lines = new ArrayList<>();
         lines.add(modName.copy().withStyle(TooltipBuilder.TITLE));
-        lines.add(ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
-                .copy().withStyle(included ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL));
-        if (conflict) lines.add(ScenarioSession.text("scope.location_conflict").copy().withStyle(TooltipBuilder.NEGATIVE));
+        if (conflict) {
+            lines.add(ScenarioSession.text("scope.mod_conflict").copy().withStyle(TooltipBuilder.NEGATIVE));
+        } else {
+            lines.add(ScenarioSession.text(included ? "scope.mod_tooltip_included" : "scope.mod_tooltip_excluded")
+                    .copy().withStyle(included ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL));
+        }
         if (summary != null) {
             lines.add(summary.impactText().copy().withStyle(TooltipBuilder.LABEL));
             if (summary.hasExcludedBaseline()) {
@@ -345,8 +341,8 @@ public final class ScenarioControlsView {
     }
 
     private static void appendRuleDetails(List<Component> lines, ModSummary summary, boolean advanced) {
-        summary.declarations().forEach(detail -> lines.add(detail.copy().withStyle(TooltipBuilder.LABEL)));
         if (!advanced) return;
+        summary.declarations().forEach(detail -> lines.add(detail.copy().withStyle(TooltipBuilder.LABEL)));
 
         if (!summary.excludedRuleIds().isEmpty()) {
             lines.add(ScenarioSession.text("modifiers.excluded_assumptions_header").copy().withStyle(TooltipBuilder.HINT));
@@ -362,12 +358,33 @@ public final class ScenarioControlsView {
         }
     }
 
+    /** 计算失败展示实际原因；查询失败仍可直接发起计算。 */
+    public static List<Component> calculationTooltip(ScenarioSession.CalculationState state) {
+        var status = state.status();
+        if (state instanceof ScenarioSession.Failed(var reason)) {
+            return List.of(ScenarioSession.text("failure." + reason).copy().withStyle(TooltipBuilder.NEGATIVE),
+                    ScenarioSession.text(status.actionKey()).copy().withStyle(TooltipBuilder.HINT));
+        }
+        var message = ScenarioSession.text(status == ScenarioSession.Status.CACHED ? "cached_hint" : status.key())
+                .copy().withStyle(TooltipBuilder.LABEL);
+        return status.canCalculate() ? List.of(message,
+                ScenarioSession.text(status.actionKey()).copy().withStyle(TooltipBuilder.HINT)) : List.of(message);
+    }
+
     /** 来源键由调用归属决定，与本地化名称无关。 */
     public record ModifierRowKey(String ownerId) {}
 
+    /** 书页与宽屏按同一权限决定开关、冲突标记和来源入口。 */
+    public enum ModifierAccess { TOGGLE, CONFLICT, READ_ONLY }
+
     /** 同一来源只占一行。只读来源和冲突开关均可查阅归因。 */
     public record ModifierRow(ModifierRowKey key, Component label, UiIcon icon, int color,
-                              boolean canToggle, List<Component> tooltip, List<String> removed, List<Row> conditions) {}
+                              ModifierAccess access, List<Component> tooltip, List<String> removed, List<Row> conditions) {
+        /** 只有当前选择允许更改的模拟来源才提供开关。 */
+        public boolean canToggle() {
+            return access == ModifierAccess.TOGGLE;
+        }
+    }
 
     /** 模组行和分支卡片共用同一套控制权限。 */
     public static boolean canToggleMod(ScenarioTableSnapshot snapshot, SimulationOptions options, String owner) {
@@ -397,14 +414,15 @@ public final class ScenarioControlsView {
             int color = active && allowed ? TEXT_COLORS.title() : TEXT_COLORS.hint();
             var label = entry.getValue().copy();
             if (!allowed || !active) {
-                appendSuffix(label, ScenarioSession.text(!allowed ? "scope.location_conflict_short" : "scope.state_excluded"),
+                appendSuffix(label, ScenarioSession.text(!allowed ? "scope.mod_conflict_short" : "scope.state_excluded"),
                         TEXT_COLORS.hint());
             } else if (summary != null && summary.hasExcludedBaseline()) {
                 appendSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
             } else if (summary != null) {
                 appendSuffix(label, summary.impactText(), TEXT_COLORS.label());
             }
-            result.add(new ModifierRow(new ModifierRowKey(owner), label, icon, color, allowed,
+            result.add(new ModifierRow(new ModifierRowKey(owner), label, icon, color,
+                    allowed ? ModifierAccess.TOGGLE : ModifierAccess.CONFLICT,
                     modToggleTooltip(entry.getValue(), active, !allowed, summary, advanced),
                     sources.removedItems().getOrDefault(owner, List.of()),
                     active ? List.copyOf(conditions.getOrDefault(owner, List.of())) : List.of()));
@@ -418,7 +436,7 @@ public final class ScenarioControlsView {
                 appendSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
             }
             result.add(new ModifierRow(new ModifierRowKey(owner), label, UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE),
-                    TEXT_COLORS.body(), false, modNoticeTooltip(summary, advanced),
+                    TEXT_COLORS.body(), ModifierAccess.READ_ONLY, modNoticeTooltip(summary, advanced),
                     sources.removedItems().getOrDefault(owner, List.of()), List.of()));
         }
         return List.copyOf(result);

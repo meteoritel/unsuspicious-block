@@ -60,7 +60,6 @@ final class ScenarioPageBuilder {
     private static final int INDENT_STEP = 6;
     private static final int ITEM_INDENT = 8;
     private static final int ICONS_PER_ROW = 6;
-    private static final String KEY_PREFIX = "screen.unsuspiciousblock.archaeology_journal.";
 
     enum Heading {
         SECTION_NEUTRAL,
@@ -119,7 +118,8 @@ final class ScenarioPageBuilder {
         boolean hasCustom = ScenarioControlsView.hasCustomSelection(options, choice.input());
         List<UiNode.InlineIcon> resetIcons = hasCustom ? List.of(
                 new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.RESET),
-                        List.of(text("scope.reset_default").withStyle(TooltipBuilder.BODY)),
+                        List.of(text("scope.reset_default").withStyle(TooltipBuilder.BODY),
+                                text("scope.reset_default_hint").withStyle(TooltipBuilder.HINT)),
                         null, clearConditions::run)) : List.of();
 
         if (ScenarioControlsView.hasEnvironmentSelector(options)) {
@@ -244,14 +244,16 @@ final class ScenarioPageBuilder {
             content.add(new UiNode.Gap(6));
         }
         content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), resetIcons,
-                List.of(text("scope.heading_hint").withStyle(TooltipBuilder.LABEL))));
+                List.of(text("modifiers.heading_hint").withStyle(TooltipBuilder.LABEL))));
 
-        content.add(new UiNode.Row(text("params.simulation_only"), TEXT_COLORS.hint()));
+        if (mods.stream().anyMatch(ScenarioControlsView.ModifierRow::canToggle)) {
+            content.add(new UiNode.Row(text("params.simulation_only"), TEXT_COLORS.hint()));
+        }
         for (var mod : mods) {
             var key = mod.key();
             UiAction action = mod.canToggle() ? () -> toggleMod.accept(key.ownerId()) : () -> inspectSource.accept(key);
             var sourceTip = new ArrayList<>(mod.tooltip());
-            if (!mod.canToggle()) sourceTip.add(text("frame.expand_hint").withStyle(TooltipBuilder.HINT));
+            if (!mod.canToggle()) sourceTip.add(text("scope.view_source").withStyle(TooltipBuilder.HINT));
             content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(mod.icon(), sourceTip, null, action),
                     mod.label(), mod.color(), List.of(), sourceTip, key, action));
@@ -345,9 +347,13 @@ final class ScenarioPageBuilder {
         boolean singleCondition = ScenarioBranches.isSingleCollapsibleBranch(group, constraints);
         SimulationAssistTarget solveTarget = appearance == BranchKind.BLOCKED
                 ? ScenarioBranchCondition.recommendableTarget(snapshot, branches) : null;
-        if (appearance != BranchKind.UNCERTAIN && appearance != BranchKind.EXCLUDED
-                && solveTarget == null && singleCondition) {
-            addCollapsedBranchHeader(nodes, group, context);
+        List<UiNode.InlineIcon> actions = solveTarget == null ? List.of() : List.of(
+                new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.RECOMMEND),
+                        List.of(text("recommend.branch_tooltip").withStyle(TooltipBuilder.HINT)),
+                        null, () -> context.recommendTarget().accept(solveTarget)));
+        if (appearance != BranchKind.UNCERTAIN && appearance != BranchKind.EXCLUDED && singleCondition
+                && (solveTarget == null || !group.conditions().isEmpty() || !group.extras().isEmpty())) {
+            addCollapsedBranchHeader(nodes, group, context, actions);
         } else {
             Component badgeText = text(appearance.labelKey);
             UiIcon headIcon = appearance == BranchKind.UNCERTAIN
@@ -364,11 +370,6 @@ final class ScenarioPageBuilder {
             }
             List<Component> immutableBranchTooltip = List.copyOf(branchTooltip);
 
-            List<UiNode.InlineIcon> actions = solveTarget == null ? List.of() : List.of(
-                    new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.RECOMMEND),
-                            List.of(Component.translatable(KEY_PREFIX + "lightbox.card_solve_hint")
-                                    .withStyle(TooltipBuilder.HINT)),
-                            null, () -> context.recommendTarget().accept(solveTarget)));
             nodes.add(new UiNode.Row(4, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(headIcon, immutableBranchTooltip, status, null),
                     title, TEXT_COLORS.title(), actions, immutableBranchTooltip,
@@ -376,11 +377,11 @@ final class ScenarioPageBuilder {
 
             for (IndexedCondition condition : ScenarioBranchCondition.sortByTruth(group.conditions(), context.input(), context.world())) {
                 addConditionNode(nodes, condition.condition(), context, ITEM_INDENT, parent,
-                        evaluated.editable(), false, null);
+                        evaluated.editable(), false, null, List.of());
             }
             for (IndexedCondition extra : ScenarioBranchCondition.sortByTruth(group.extras(), context.input(), context.world())) {
                 addConditionNode(nodes, extra.condition(), context, ITEM_INDENT, parent,
-                        evaluated.editable(), true, null);
+                        evaluated.editable(), true, null, List.of());
             }
             addLuckRows(nodes, group.luck(), context.input().params(), ITEM_INDENT, parent, null);
         }
@@ -413,13 +414,14 @@ final class ScenarioPageBuilder {
         }
     }
 
-    private static void addCollapsedBranchHeader(List<UiNode> nodes, Group group, BranchContext context) {
+    private static void addCollapsedBranchHeader(List<UiNode> nodes, Group group, BranchContext context,
+                                                 List<UiNode.InlineIcon> actions) {
         if (!group.conditions().isEmpty()) {
             addConditionNode(nodes, group.conditions().getFirst(), context, 4, UiNode.NO_PARENT,
-                    true, false, Heading.ENTRY);
+                    true, false, Heading.ENTRY, actions);
         } else if (!group.extras().isEmpty()) {
             addConditionNode(nodes, group.extras().getFirst(), context, 4, UiNode.NO_PARENT,
-                    true, false, Heading.ENTRY);
+                    true, false, Heading.ENTRY, actions);
         } else {
             addLuckRows(nodes, group.luck(), context.input().params(), 4, UiNode.NO_PARENT, Heading.ENTRY);
         }
@@ -476,7 +478,7 @@ final class ScenarioPageBuilder {
 
     private static void addConditionNode(List<UiNode> nodes, ConditionPresentation condition, BranchContext context,
                                          int indent, int parent, boolean editable, boolean secondary,
-                                         @Nullable Object payload) {
+                                         @Nullable Object payload, List<UiNode.InlineIcon> actions) {
         int self = nodes.size();
         ScenarioBranchCondition row = ScenarioBranchCondition.evaluate(condition, context.input(), context.world());
         ConditionOption option = editable ? row.editableOption(context.options(), context.input().disabledMods()) : null;
@@ -493,9 +495,9 @@ final class ScenarioPageBuilder {
 
         nodes.add(new UiNode.Row(indent, parent,
                 new UiNode.InlineIcon(row.icon(option, threeState), tooltip, null, action), label, row.textColor(secondary),
-                List.of(), tooltip, payload, action));
+                actions, tooltip, payload, action));
         for (ConditionPresentation child : row.detail().displayChildren()) {
-            addConditionNode(nodes, child, context, indent + INDENT_STEP, self, editable, secondary, null);
+            addConditionNode(nodes, child, context, indent + INDENT_STEP, self, editable, secondary, null, List.of());
         }
     }
 

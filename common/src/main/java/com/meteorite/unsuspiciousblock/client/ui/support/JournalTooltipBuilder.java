@@ -3,7 +3,6 @@ package com.meteorite.unsuspiciousblock.client.ui.support;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec.Chip;
 import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.DisplayCondition;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.DisplayPath;
@@ -73,50 +72,38 @@ public final class JournalTooltipBuilder {
         UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
         if (!data.discovered()) {
             spec.line(Component.translatable(KEY_PREFIX + "undiscovered").withStyle(TooltipBuilder.LABEL));
-            spec.line(Component.translatable(KEY_PREFIX + "tooltip.undiscovered_hint").withStyle(TooltipBuilder.HINT));
             return spec.build();
         }
 
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
         spec.line(title.copy().withStyle(TooltipBuilder.BODY));
-        JournalProbability.appendItemEvidence(spec, data.signature(), data.probability(), data.identityProbability());
+        if (data.removal() != null) {
+            var owner = LootReadableFormat.modDisplayName(data.removal().ownerModId());
+            spec.iconLine(UiAtlas.TT_MOD, Component.translatable(KEY_PREFIX + "removed_by", owner)
+                    .withStyle(TooltipBuilder.ACCENT), 0, false);
+        }
+        for (var reading : JournalProbability.itemReadings(data.signature(), data.probability(), data.identityProbability())) {
+            spec.line(reading.label().copy().withStyle(TooltipBuilder.LABEL));
+            reading.appendNotes(spec);
+        }
         if (data.signature() != null && data.signature().isDisplayReference()) {
             var variant = data.signature().variantLabel();
             spec.line(Component.translatable(KEY_PREFIX + "target_variant", variant).withStyle(TooltipBuilder.HINT));
         }
         if (data.signature() != null && data.signature().similarInjectionSource() != null) {
-            var signature = data.signature();
-            spec.line(Component.literal(signature.itemId().toString()).withStyle(TooltipBuilder.HINT));
-            List<Chip> stats = new ArrayList<>();
-            if (data.probability() != null) {
-                var value = JournalProbability.tooltipValue(data.probability());
-                stats.add(new Chip(UiAtlas.TT_CHANCE, value, true));
+            var source = data.signature().similarInjectionSource();
+            if (!source.equals(data.activeSourceGroup())) {
+                spec.line(Component.translatable(KEY_PREFIX + "item_hint.similar_injection_source",
+                        LootReadableFormat.modDisplayName(source)).withStyle(TooltipBuilder.LABEL));
             }
-            if (data.count() >= 0) {
-                stats.add(new Chip(UiAtlas.TT_COUNT, Component.literal(Integer.toString(data.count())), true));
-            }
-            if (!stats.isEmpty()) {
-                spec.statStrip(stats, 0);
-            }
-            spec.line(Component.translatable(KEY_PREFIX + "item_hint.similar_injection_source",
-                    LootReadableFormat.modDisplayName(signature.similarInjectionSource())).withStyle(TooltipBuilder.LABEL));
-            return spec.build();
-        }
-
-        if (data.removal() != null) {
-            var name = LootReadableFormat.modDisplayName(data.removal().ownerModId());
-            spec.iconLine(UiAtlas.TT_MOD, Component.translatable(KEY_PREFIX + "removed_by", name)
-                    .withStyle(TooltipBuilder.ACCENT), 0, false);
-            spec.line(Component.translatable(KEY_PREFIX + "removal_locate").withStyle(TooltipBuilder.HINT));
         }
         if (Minecraft.getInstance().options.advancedItemTooltips) {
-            var invocation = JournalClientConnection.scenario().visibleInvocation();
-            if (invocation != null) {
-                spec.line(Component.literal("/usb journal catalog explain table " + invocation.address().tableId())
+            if (data.signature() != null && data.signature().similarInjectionSource() != null) {
+                spec.line(Component.literal(data.signature().itemId() + " · " + data.signature().similarInjectionSource())
                         .withStyle(TooltipBuilder.HINT));
             }
             if (data.removal() != null) {
-                spec.line(Component.literal("remove_item · " + data.removal().modifierId()).withStyle(TooltipBuilder.HINT));
+                spec.line(Component.literal(data.removal().modifierId().toString()).withStyle(TooltipBuilder.HINT));
             }
         }
 
@@ -126,11 +113,7 @@ public final class JournalTooltipBuilder {
             spec.line(detail);
         }
 
-        // 顶部紧凑指标芯片条：将产出概率、累计获得、单次数量与幸运方向合并呈现，取代冗长标签堆叠。
         List<Chip> stats = new ArrayList<>();
-        if (data.probability() != null && data.identityProbability() == null) {
-            stats.add(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(data.probability()), true));
-        }
         if (data.count() >= 0) {
             ChatFormatting countColor = data.count() > 0 ? TooltipBuilder.POSITIVE : TooltipBuilder.LABEL;
             stats.add(new Chip(UiAtlas.TT_COUNT, Component.literal(Integer.toString(data.count())).withStyle(countColor), true));
@@ -167,7 +150,8 @@ public final class JournalTooltipBuilder {
                     Component.translatable(KEY_PREFIX + "injected_source", LootReadableFormat.modDisplayName(source))
                             .withStyle(TooltipBuilder.ACCENT), 0, false);
         }
-        if (data.injected() && sources.isEmpty() && data.activeSourceGroup() == null) {
+        if (data.injected() && sources.isEmpty() && data.activeSourceGroup() == null
+                && (data.signature() == null || data.signature().similarInjectionSource() == null)) {
             spec.iconLine(UiAtlas.TT_MOD,
                     Component.translatable(KEY_PREFIX + "injected_loot").withStyle(TooltipBuilder.ACCENT), 0, false);
         }
@@ -234,14 +218,12 @@ public final class JournalTooltipBuilder {
             spec.line(Component.literal(tableId.toString()).copy().withStyle(TooltipBuilder.HINT));
         }
         List<Chip> stats = new ArrayList<>();
-        stats.add(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(probability), true));
         if (luckAffected) {
             stats.add(new Chip(UiAtlas.TT_LUCK_UP,
                     Component.translatable(KEY_PREFIX + "luck_chip.affected").withStyle(TooltipBuilder.ACCENT), true));
         }
-        spec.statStrip(stats, 0);
-        JournalProbability.appendValue(spec, CHILD, probability);
-        JournalProbability.appendDetails(spec, probability);
+        JournalProbability.appendSummary(spec, CHILD, probability);
+        if (!stats.isEmpty()) spec.statStrip(stats, 0);
         JournalProbability.appendCauses(spec, probability, tableId.toString());
 
         List<DisplayCondition> visibleConditions = AcquisitionPathSimplifier.describeConditions(conditions);
@@ -293,17 +275,11 @@ public final class JournalTooltipBuilder {
             spec.line(Component.literal(advancedId).copy().withStyle(TooltipBuilder.HINT));
         }
         if (probability != null || progress != null) {
-            List<Chip> chips = new ArrayList<>();
-            if (probability != null) {
-                chips.add(new Chip(UiAtlas.TT_CHANCE, JournalProbability.tooltipValue(probability), true));
-            }
             if (progress != null) {
-                chips.add(new Chip(UiAtlas.TT_COUNT, progress.copy().withStyle(TooltipBuilder.LABEL), true));
+                spec.line(progress.copy().withStyle(TooltipBuilder.LABEL));
             }
-            spec.statStrip(chips, 0);
             if (probability != null) {
-                JournalProbability.appendValue(spec, JournalProbability.outputScope(), probability);
-                JournalProbability.appendDetails(spec, probability);
+                JournalProbability.appendSummary(spec, JournalProbability.outputScope(), probability);
                 if (advancedId != null) JournalProbability.appendCauses(spec, probability, advancedId);
             }
             spec.divider();
@@ -316,7 +292,6 @@ public final class JournalTooltipBuilder {
     public static UiRichTooltipSpec buildRecommendRich(Component targetName) {
         UiRichTooltipSpec.Builder spec = UiRichTooltipSpec.builder();
         spec.line(Component.translatable(KEY_PREFIX + "tooltip.recommend_desc", targetName).withStyle(TooltipBuilder.TITLE));
-        spec.line(ScenarioSession.text("recommend.branch_tooltip").copy().withStyle(TooltipBuilder.HINT));
         return spec.build();
     }
 

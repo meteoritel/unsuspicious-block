@@ -18,6 +18,7 @@ import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClien
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
@@ -50,23 +51,24 @@ public final class WelcomeStatsPanel implements UiInputContainer {
     private static final int LABEL_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
     private static final int VALUE_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
     private static final int SEPARATOR_COLOR = JournalPalette.SEPARATOR;
-    private static final int COLUMN_GAP = 8;
+    private static final int FOOTER_HEIGHT = 44;
     private static final int ITEM_SIZE = 16;
     private static final int ITEM_GAP = 4;
     private static final int SLOT_BORDER = 1;
-    private static final int SEPARATOR_BOTTOM_OFFSET = 38;
     private static final int SEPARATOR_CLEARANCE = 2;
 
-    private final Predicate<ResourceLocation> hasCatalogTable;
+    private final Predicate<ResourceLocation> canOpenTable;
     private final Consumer<Preview> openRecord;
     private final BiConsumer<ResourceLocation, LootResultSignature> locateItem;
     private JournalBookBackground.BookLayout layout;
     private long lastConnectionEpoch = Long.MIN_VALUE;
     private long lastLogRevision = Long.MIN_VALUE;
     private long lastNameRevision = Long.MIN_VALUE;
-    private long lifetimeEntries;
-    private int currentEntries;
-    private int notedEntries;
+    private Component totalsText = Component.empty();
+    private Component latestTime = Component.empty();
+    private boolean searchable;
+    private JournalMirror.Status summaryStatus;
+    private long lastProjectionRevision = Long.MIN_VALUE;
     private @Nullable Preview latest;
     private Component latestRecordText = Component.translatable(
             "screen.unsuspiciousblock.archaeology_journal.welcome.none");
@@ -86,10 +88,10 @@ public final class WelcomeStatsPanel implements UiInputContainer {
     private record LatestItem(LootResultSignature signature, ItemStack stack) {}
 
     /** 目录决定入口是否可用，根界面负责提交记录和物品导航。 */
-    public WelcomeStatsPanel(JournalBookBackground.BookLayout layout, Predicate<ResourceLocation> hasCatalogTable,
+    public WelcomeStatsPanel(JournalBookBackground.BookLayout layout, Predicate<ResourceLocation> canOpenTable,
                              Consumer<Preview> openRecord, BiConsumer<ResourceLocation, LootResultSignature> locateItem) {
         this.layout = layout;
-        this.hasCatalogTable = hasCatalogTable;
+        this.canOpenTable = canOpenTable;
         this.openRecord = openRecord;
         this.locateItem = locateItem;
         controls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT_HOTSPOTS);
@@ -164,37 +166,43 @@ public final class WelcomeStatsPanel implements UiInputContainer {
 
         int contentX = pageX + 12;
         int contentWidth = this.layout.rightPageWidth() - 24;
+        if (summaryStatus != JournalMirror.Status.READY) {
+            drawCenteredTrimmed(graphics, font, Component.translatable(summaryStatus == JournalMirror.Status.FAILED
+                    ? "screen.unsuspiciousblock.archaeology_journal.log_load_failed" : WELCOME + "loading"),
+                    contentX, firstSeparatorY + 40, contentWidth);
+            return;
+        }
         if (firstVisit) {
             renderGuide(graphics, font, firstSeparatorY, contentX, contentWidth);
             return;
         }
-        int columnWidth = (contentWidth - COLUMN_GAP) / 2;
-        int rightColumnX = contentX + columnWidth + COLUMN_GAP;
-        int firstRowY = firstSeparatorY + 10;
-
-        drawMetricCard(graphics, font, contentX, firstRowY, columnWidth,
-                "screen.unsuspiciousblock.archaeology_journal.welcome.stat.lifetime_entries",
-                Long.toString(this.lifetimeEntries));
-        drawMetricCard(graphics, font, rightColumnX, firstRowY, columnWidth,
-                "screen.unsuspiciousblock.archaeology_journal.welcome.stat.chest_opens",
-                Long.toString(JournalClientConnection.log().totals().containers()));
-        drawMetricCard(graphics, font, contentX, firstRowY + 20, columnWidth,
-                "screen.unsuspiciousblock.archaeology_journal.welcome.stat.current_entries",
-                Integer.toString(this.currentEntries));
-        drawMetricCard(graphics, font, rightColumnX, firstRowY + 20, columnWidth,
-                "screen.unsuspiciousblock.archaeology_journal.welcome.stat.noted_entries",
-                Integer.toString(this.notedEntries));
+        int footerY = secondSeparatorY();
+        graphics.fill(separatorLeft, footerY, separatorRight, footerY + 1, SEPARATOR_COLOR);
+        drawCenteredLines(graphics, font, totalsText, contentX, footerY + 5, contentWidth);
+        if (searchable && !ModKeyBindings.JOURNAL_OPEN.isUnbound()) {
+            var hint = Component.translatable(WELCOME + "lookup", ModKeyBindings.JOURNAL_OPEN.getTranslatedKeyMessage());
+            if (font.width(hint) <= contentWidth && font.width(totalsText) <= contentWidth) {
+                drawCenteredLines(graphics, font, hint, contentX, footerY + font.lineHeight + 8, contentWidth);
+            }
+        }
+        if (latest == null) {
+            drawCenteredLines(graphics, font, latestRecordText, contentX, firstSeparatorY + 40, contentWidth);
+            return;
+        }
 
         UiRect recent = recentBounds(font);
         if (canNavigate && pagePointer.contains(recent)) {
             graphics.fill(recent.x(), recent.y(), recent.right(), recent.bottom(), JournalPalette.CARD_SUBTLE_HOVER);
         }
-        Component recentLabel = Component.translatable(
-                "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record");
-        graphics.drawString(font, recentLabel.getString(), contentX, recent.y(), LABEL_COLOR, false);
-        int recordValY = recent.y() + font.lineHeight + 2;
-        String valText = TextScroll.trimToWidth(font, this.latestRecordText.getString(), contentWidth, TextScroll.DEFAULT_ELLIPSIS);
-        graphics.drawString(font, valText, contentX, recordValY, VALUE_COLOR, false);
+        graphics.drawString(font, Component.translatable(WELCOME + "latest_record"),
+                contentX, firstSeparatorY + 10, LABEL_COLOR, false);
+        String name = TextScroll.trimToWidth(font, latestRecordText.getString(), contentWidth, TextScroll.DEFAULT_ELLIPSIS);
+        graphics.drawString(font, name, contentX, recent.y() + 1, VALUE_COLOR, false);
+        graphics.drawString(font, latestTime, contentX, recent.y() + font.lineHeight + 4, LABEL_COLOR, false);
+        if (latestItems.isEmpty()) {
+            controls.render(graphics, font, pointer);
+            return;
+        }
 
         int discoveryY = discoveryY(font);
         Component discoveryLabel = Component.translatable(
@@ -215,42 +223,30 @@ public final class WelcomeStatsPanel implements UiInputContainer {
             graphics.drawString(font, moreItemsText(hiddenCount), overflow.x() + 2, discoveryY,
                     overflowHovered ? UnsuspiciousUiTheme.PARCHMENT.textScheme().title() : LABEL_COLOR, false);
         }
-        int itemsY = discoveryY + 14;
-        if (this.latestItems.isEmpty()) {
-            graphics.drawString(font,
-                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.welcome.none"),
-                    contentX, itemsY + 4, VALUE_COLOR, false);
-        } else {
-            for (int index = 0; index < visibleCount; index++) {
-                UiRect cell = itemBounds(grid, index, font);
-                JournalPalette.drawSlot(graphics, cell.x() - 1, cell.y() - 1, ITEM_SIZE + 2,
-                        canNavigate && pagePointer.contains(cell));
-                new UiIcon.Item(latestItems.get(index).stack()).render(graphics, cell.x(), cell.y());
-            }
+        for (int index = 0; index < visibleCount; index++) {
+            UiRect cell = itemBounds(grid, index, font);
+            JournalPalette.drawSlot(graphics, cell.x() - 1, cell.y() - 1, ITEM_SIZE + 2,
+                    canNavigate && pagePointer.contains(cell));
+            new UiIcon.Item(latestItems.get(index).stack()).render(graphics, cell.x(), cell.y());
         }
-
-        int secondSeparatorY = secondSeparatorY();
-        graphics.fill(separatorLeft, secondSeparatorY, separatorRight, secondSeparatorY + 1, SEPARATOR_COLOR);
         controls.render(graphics, font, pointer);
     }
 
     private void renderGuide(GuiGraphics graphics, Font font, int top, int left, int width) {
         FIRST_VISIT.render(graphics, left + (width - ART_WIDTH) / 2, top + 6);
         int y = top + ART_HEIGHT + 12;
-        var key = ModKeyBindings.JOURNAL_OPEN.getTranslatedKeyMessage();
-        var guidance = List.of(Component.translatable(WELCOME + "explore"),
-                Component.translatable(WELCOME + "lookup", key));
-        for (var message : guidance) {
-            for (var line : font.split(message, width)) {
-                graphics.drawString(font, line, left + (width - font.width(line)) / 2, y, LABEL_COLOR, false);
-                y += font.lineHeight + 2;
-            }
-            y += 5;
+        drawCenteredLines(graphics, font, Component.translatable(WELCOME + "explore"), left, y, width);
+    }
+
+    private static void drawCenteredLines(GuiGraphics graphics, Font font, Component text, int x, int y, int width) {
+        for (var line : font.split(text, width)) {
+            graphics.drawString(font, line, x + (width - font.width(line)) / 2, y, LABEL_COLOR, false);
+            y += font.lineHeight + 2;
         }
     }
 
     private int recentY(Font font) {
-        return layout.rightPageY() + 85 + font.lineHeight;
+        return layout.rightPageY() + 40 + 2 * font.lineHeight;
     }
 
     private UiRect recentBounds(Font font) {
@@ -262,7 +258,7 @@ public final class WelcomeStatsPanel implements UiInputContainer {
     }
 
     private int secondSeparatorY() {
-        return this.layout.rightPageBottom() - SEPARATOR_BOTTOM_OFFSET;
+        return this.layout.rightPageBottom() - FOOTER_HEIGHT - 20;
     }
 
     private UiGridMetrics itemGrid() {
@@ -304,7 +300,7 @@ public final class WelcomeStatsPanel implements UiInputContainer {
      */
     @Override
     public UiPointerHit hitTest(double x, double y) {
-        if (firstVisit) {
+        if (latest == null || summaryStatus != JournalMirror.Status.READY) {
             return null;
         }
         UiPointerHit hit = UiInputContainer.super.hitTest(x, y);
@@ -344,12 +340,12 @@ public final class WelcomeStatsPanel implements UiInputContainer {
         Component title = latestRecordText.copy().withStyle(TooltipBuilder.BODY);
         List<Component> lines = canNavigate() ? List.of(title, Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.welcome.open_record").withStyle(TooltipBuilder.HINT))
-                : List.of(title);
+                : List.of(title, Component.translatable(WELCOME + "source_unavailable").withStyle(TooltipBuilder.HINT));
         return JournalRichTooltip.attachText(hit.withTextTooltip(lines, recent), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private boolean canNavigate() {
-        return latest != null && hasCatalogTable.test(latest.tableId());
+        return summaryStatus == JournalMirror.Status.READY && latest != null && canOpenTable.test(latest.tableId());
     }
 
     private void refreshSnapshot() {
@@ -357,31 +353,34 @@ public final class WelcomeStatsPanel implements UiInputContainer {
         long logRevision = JournalClientConnection.log().summaryRevision();
         long nameRevision = ClientLootTableLanguageStore.revision();
         long progress = ArchaeologyJournalClientState.getStateRevision();
-        if (epoch == lastConnectionEpoch && logRevision == lastLogRevision && nameRevision == lastNameRevision
+        var status = JournalClientConnection.log().summaryStatus();
+        long projectionRevision = JournalClientConnection.scenario().projectionRevision();
+        if (status == summaryStatus && projectionRevision == lastProjectionRevision && epoch == lastConnectionEpoch
+                && logRevision == lastLogRevision && nameRevision == lastNameRevision
                 && progress == lastProgressRevision && language == Language.getInstance()) {
             return;
         }
 
         var totals = JournalClientConnection.log().totals();
-        this.lifetimeEntries = totals.archaeology();
-        this.currentEntries = totals.count();
-        this.notedEntries = totals.noted();
+        summaryStatus = status;
+        lastProjectionRevision = projectionRevision;
+        totalsText = Component.translatable(WELCOME + "totals", totals.archaeology(), totals.containers());
         this.latest = totals.latest();
         language = Language.getInstance();
         lastProgressRevision = progress;
-        firstVisit = lifetimeEntries == 0 && totals.containers() == 0 && currentEntries == 0 && latest == null
+        firstVisit = totals.archaeology() == 0 && totals.containers() == 0 && totals.count() == 0 && latest == null
                 && ArchaeologyJournalClientState.getState().getTables().values().stream().allMatch(TableProgress::isEmpty);
+        searchable = !firstVisit && ArchaeologyJournalClientState.hasSearchableItem();
         controlsDirty = true;
         if (latest == null) {
             this.latestRecordText = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.welcome.none");
             this.latestItems = List.of();
         } else {
-            int day = GameTimeFormatHelper.fromTime(
-                    latest.updated().gameTime(), latest.updated().dayTime()).day();
-            Component tableName = ClientLootTableLanguageStore.displayName(latest.tableId());
-            this.latestRecordText = Component.translatable(
-                    "screen.unsuspiciousblock.archaeology_journal.welcome.latest_record_value", day, tableName);
+            var time = GameTimeFormatHelper.fromTime(latest.updated().gameTime(), latest.updated().dayTime());
+            latestTime = Component.translatable("screen.unsuspiciousblock.archaeology_journal.log_time_short",
+                    time.day(), time.formattedClock());
+            latestRecordText = ClientLootTableLanguageStore.displayName(latest.tableId());
             List<LatestItem> items = new ArrayList<>();
             for (var loot : JournalFormatHelper.sortedLootEntries(latest.loot())) {
                 LootResultSignature signature = LootResultSignature.fromStoredKey(loot.getKey());
@@ -395,17 +394,6 @@ public final class WelcomeStatsPanel implements UiInputContainer {
         this.lastConnectionEpoch = epoch;
         this.lastLogRevision = logRevision;
         this.lastNameRevision = nameRevision;
-    }
-
-    private static void drawMetricCard(GuiGraphics graphics, Font font, int x, int y, int width,
-                                       String labelKey, String value) {
-        JournalPalette.drawStatPill(graphics, x - 2, y - 3, width + 4, font.lineHeight + 6, false);
-        Component label = Component.translatable(labelKey);
-        int valueWidth = font.width(value);
-        int labelWidth = Math.max(0, width - valueWidth - 4);
-        String labelText = TextScroll.trimToWidth(font, label.getString(), labelWidth, TextScroll.DEFAULT_ELLIPSIS);
-        graphics.drawString(font, labelText, x + 1, y, LABEL_COLOR, false);
-        graphics.drawString(font, value, x + width - valueWidth - 1, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
     }
 
     private static void drawCenteredTrimmed(GuiGraphics graphics, Font font, Component text,

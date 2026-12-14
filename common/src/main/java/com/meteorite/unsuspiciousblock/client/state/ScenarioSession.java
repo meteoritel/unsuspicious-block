@@ -95,6 +95,17 @@ public final class ScenarioSession {
         /** 语言键对应的状态标识。 */
         public String key() { return name().toLowerCase(Locale.ROOT); }
 
+        /** 顶栏、场景页和工作台共享同一动作或等待状态。 */
+        public String actionKey() {
+            return switch (this) {
+                case CACHED -> "view_drops_ready";
+                case UNCOMPUTED -> "calculate";
+                case FAILED -> "retry";
+                case QUERY_FAILED -> "calculate_direct";
+                default -> "results.status." + key();
+            };
+        }
+
         /** 当前输入可以开始一次显式计算。 */
         public boolean canCalculate() {
             return this == UNCOMPUTED || this == FAILED || this == QUERY_FAILED;

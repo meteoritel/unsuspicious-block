@@ -129,7 +129,7 @@ final class ScenarioExpandedOverlay {
                     ? () -> locateTarget.accept("item", storedKey)
                     : null;
             lightbox.setContent(itemDetail(tableId, itemData, itemLookup, recommendTarget, this::back, locateAction));
-            lightbox.setText(itemLightboxTitle(tableDisplayName, itemData), null);
+            lightbox.setText(itemLightboxTitle(tableDisplayName), null);
             lightbox.inputScope().invalidateFocus();
             inspectingItem = true;
         }
@@ -161,7 +161,7 @@ final class ScenarioExpandedOverlay {
                                Function<String, @Nullable TooltipData> itemLookup) {
         ItemDetailLightboxContent detail = itemDetail(tableId, initialData, itemLookup,
                 target -> ScenarioRecommendationOverlay.push(overlays, tableId, target), null, null);
-        overlays.open(createLightbox(overlays, detail, itemLightboxTitle(tableDisplayName, initialData)));
+        overlays.open(createLightbox(overlays, detail, itemLightboxTitle(tableDisplayName)));
     }
 
     private static ItemDetailLightboxContent itemDetail(ResourceLocation tableId, TooltipData initialData,
@@ -186,9 +186,8 @@ final class ScenarioExpandedOverlay {
         return lightbox;
     }
 
-    private static Component itemLightboxTitle(Component tableDisplayName, TooltipData data) {
-        Component itemName = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
-        return Component.translatable(KEY_PREFIX + "lightbox.item_detail.title", itemName, tableDisplayName);
+    private static Component itemLightboxTitle(Component tableDisplayName) {
+        return Component.translatable(KEY_PREFIX + "lightbox.item_detail.title", tableDisplayName);
     }
 
     private static Component text(String key, Object... args) {

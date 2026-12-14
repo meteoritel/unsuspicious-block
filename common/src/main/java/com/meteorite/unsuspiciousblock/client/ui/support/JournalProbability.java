@@ -21,11 +21,9 @@ import java.math.MathContext;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 
 /** 考古笔记卡片、提示和排序共用的概率呈现规则。 */
 public final class JournalProbability {
@@ -45,7 +43,7 @@ public final class JournalProbability {
     public record ChanceReading(Scope scope, Probability evidence, boolean allVariants) {
         /** 签名暂无数值时才借用全部变体的汇总。 */
         public static ChanceReading item(Probability signature, @Nullable Probability identity) {
-            boolean aggregate = signature instanceof Probability.Unknown && identity != null && hasNumericValue(identity);
+            boolean aggregate = signature.primaryReading() instanceof Probability.Unknown && identity != null && hasNumericValue(identity);
             return new ChanceReading(outputScope(), aggregate ? identity : signature, aggregate);
         }
 
@@ -110,7 +108,12 @@ public final class JournalProbability {
                         : range(observed.lowerBound(), observed.upperBound());
                 yield text("probability_approximate", value);
             }
-            case Probability.Unknown ignored -> text("probability_question");
+            case Probability.Unknown(var reason) -> text(switch (reason) {
+                case NOT_SIMULATED -> "probability_waiting";
+                case SIMULATION_FAILED -> "probability_failed";
+                case STEP_ONLY -> "probability_unconfirmed";
+                default -> "probability_unknown_group";
+            });
             case Probability.Excluded ignored -> text("simulation.scope.excluded_card");
             case Probability.NeedsCondition needed -> text(ProbabilityFormat.hasUnresolvedConditions(needed.hints())
                     ? "probability_unresolved_condition" : "probability_needs_condition");
@@ -168,39 +171,22 @@ public final class JournalProbability {
         spec.line(new ChanceReading(scope, probability, false).summary());
     }
 
-    /**
-     * 追加概率的必要简短附注（参考值原因、区间说明、未命中提示或 F3+H 诊断）。
-     * <p>
-     * 同一段附注内、以及身份与签名两段证据之间，文本完全相同的行只输出一次。
-     */
+    /** 按证据类型生成玩家说明，额外运算证据仅在高级提示中展示。 */
     public static void appendDetails(UiRichTooltipSpec.Builder spec, Probability probability) {
-        appendDetails(spec, probability, new LinkedHashSet<>());
-    }
-
-    private static void appendDetails(UiRichTooltipSpec.Builder spec, Probability probability, Set<String> emitted) {
         for (Detail detail : details(probability)) {
-            if (emitted.add(detail.text().getString())) {
-                spec.line(detail.text().copy().withStyle(detail.color()));
-            }
+            spec.line(detail.text().copy().withStyle(detail.color()));
         }
     }
 
-    /** 附注框图标：未知或需条件用问号，精确值用对勾，区间、参考基线与抽样估算用信息徽章。 */
+    /** 标记不确定性与排除状态，精确度与条件满足分开呈现。 */
     public static UiIcon noteIcon(@Nullable Probability probability) {
-        if (probability == null) {
-            return UiAtlas.icon(UiAtlas.Icon.HELP);
-        }
-        return switch (probability) {
-            case Probability.Joint ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
-            case Probability.Exact ignored -> UiAtlas.icon(UiAtlas.Icon.CHECK);
-            case Probability.Interval ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
-            case Probability.Baseline ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
-            case Probability.Observed ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
-            case Probability.Sampled ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
-            case Probability.Estimated ignored -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
-            case Probability.Unknown ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
-            case Probability.Excluded ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
+        if (probability == null) return UiAtlas.icon(UiAtlas.Icon.HELP);
+        return switch (probability.primaryReading()) {
+            case Probability.Unknown(var reason) -> UiAtlas.icon(
+                    reason == UnknownReason.NOT_SIMULATED ? UiAtlas.Icon.CLOCK : UiAtlas.Icon.HELP);
             case Probability.NeedsCondition ignored -> UiAtlas.icon(UiAtlas.Icon.HELP);
+            case Probability.Excluded ignored -> UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED);
+            default -> UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE);
         };
     }
 
@@ -209,6 +195,7 @@ public final class JournalProbability {
         List<Detail> out = new ArrayList<>();
         switch (probability) {
             case Probability.Joint joint -> {
+                if (!advanced) return details(joint.primary());
                 if (!(joint.model() instanceof Probability.Unknown)) {
                     out.addAll(details(joint.model()));
                 }
@@ -240,7 +227,6 @@ public final class JournalProbability {
             case Probability.Interval interval -> {
                 if (readableReason(interval.reason())) {
                     out.add(new Detail(intervalDescription(interval.reason()), TooltipBuilder.CONDITION_PROBABILISTIC));
-                    if (advanced) out.add(new Detail(advancedReason(interval.reason()), TooltipBuilder.HINT));
                 }
             }
             case Probability.Baseline baseline -> {
@@ -255,9 +241,8 @@ public final class JournalProbability {
                 }
             }
             case Probability.Sampled sampled -> {
-                if (sampled.hits() == 0) {
-                    out.add(new Detail(text("probability_miss_hint"), TooltipBuilder.HINT));
-                }
+                out.add(new Detail(text(sampled.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
+                if (!advanced) return out;
                 out.add(new Detail(text("probability_samples_detail", sampled.hits(), sampled.draws()),
                         TooltipBuilder.HINT));
                 var confidence = sampled.confidence();
@@ -268,16 +253,27 @@ public final class JournalProbability {
                     out.add(new Detail(text(reason, range(confidence.lower(), confidence.upper())), TooltipBuilder.HINT));
                 }
             }
-            case Probability.Estimated ignored -> out.add(new Detail(text("condition_estimate"), TooltipBuilder.HINT));
+            case Probability.Estimated estimated -> out.add(new Detail(
+                    text(estimated.isZeroHit() ? "probability_miss_hint" : "condition_estimate"), TooltipBuilder.HINT));
             case Probability.Observed(var confirmed, var possible, var draws) -> {
+                if (!advanced) {
+                    out.add(new Detail(text(possible == 0 ? "probability_miss_hint"
+                            : confirmed == possible ? "observed_hint" : "observed_range_hint"), TooltipBuilder.HINT));
+                    return out;
+                }
                 Component counts = confirmed == possible
                         ? text("probability_observed", confirmed, draws)
                         : text("probability_observed_range", confirmed, possible, draws);
                 out.add(new Detail(counts, TooltipBuilder.HINT));
             }
             case Probability.Unknown(var reason) -> {
-                out.add(new Detail(playerReason(reason), TooltipBuilder.HINT));
-                if (advanced) out.add(new Detail(advancedReason(reason), TooltipBuilder.HINT));
+                if (reason != UnknownReason.NOT_SIMULATED && reason != UnknownReason.SIMULATION_FAILED) {
+                    out.add(new Detail(playerReason(reason), TooltipBuilder.HINT));
+                }
+                if (advanced && switch (reason) {
+                    case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED -> true;
+                    default -> false;
+                }) out.add(new Detail(advancedReason(reason), TooltipBuilder.HINT));
             }
             case Probability.Excluded ignored ->
                     out.add(new Detail(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT));
@@ -291,28 +287,34 @@ public final class JournalProbability {
     private record Detail(Component text, ChatFormatting color) {
     }
 
-    /** 显示同一调用中的物品与有效签名证据，并按各自目标附上原因。 */
-    public static void appendItemEvidence(UiRichTooltipSpec.Builder spec, @Nullable LootResultSignature signature,
-                                          @Nullable Probability signatureProbability,
-                                          @Nullable Probability identityProbability) {
-        if (signature == null) return;
-        if (Objects.equals(signatureProbability, identityProbability)) identityProbability = null;
-        Set<String> emitted = new LinkedHashSet<>();
-        if (identityProbability != null) {
-            Scope scope = outputScope();
-            if (scope != Scope.ITEM) {
-                spec.line(text("probability_output." + scope.name().toLowerCase(Locale.ROOT)).copy().withStyle(TooltipBuilder.LABEL));
-            }
-            spec.line(Component.translatable(KEY + "probability_identity", tooltipValue(identityProbability)).withStyle(TooltipBuilder.LABEL));
-            appendDetails(spec, identityProbability, emitted);
-            appendCauses(spec, identityProbability, "identity:" + signature.itemId());
+    /** 对同一目标保留口径、变体身份和运算证据，供 Tooltip 与详情头卡共用。 */
+    public record ItemReading(Component label, Probability evidence, String target) {
+        /** 在主读数之外只附加影响理解的说明和主动开启的高级证据。 */
+        public void appendNotes(UiRichTooltipSpec.Builder spec) {
+            appendDetails(spec, evidence);
+            appendCauses(spec, evidence, target);
         }
-        if (signatureProbability != null) {
-            if (identityProbability == null) appendValue(spec, outputScope(), signatureProbability);
-            else spec.line(Component.translatable(KEY + "probability_signature", tooltipValue(signatureProbability)).withStyle(TooltipBuilder.LABEL));
-            appendDetails(spec, signatureProbability, emitted);
-            appendCauses(spec, signatureProbability, signature.toStoredKey());
+    }
+
+    /** 以网格主读数为首项。证据对象相等时合并，格式化后碰巧相同的值仍分别展示。 */
+    public static List<ItemReading> itemReadings(@Nullable LootResultSignature signature,
+                                                 @Nullable Probability probability, @Nullable Probability identity) {
+        if (signature == null || probability == null) return List.of();
+        var primary = ChanceReading.item(probability, identity);
+        if (identity == null || Objects.equals(probability, identity)) {
+            return List.of(new ItemReading(primary.summary(), probability, signature.toStoredKey()));
         }
+        var variant = new ItemReading(text("probability_signature", tooltipValue(probability)), probability,
+                signature.toStoredKey());
+        var any = new ItemReading(text("probability_identity", tooltipValue(identity)), identity,
+                "identity:" + signature.itemId());
+        var first = primary.allVariants() ? any : variant;
+        var second = primary.allVariants() ? variant : any;
+        if (primary.scope() != Scope.ITEM) {
+            var scope = text("probability_output." + primary.scope().name().toLowerCase(Locale.ROOT));
+            first = new ItemReading(text("probability_scoped", scope, first.label()), first.evidence(), first.target());
+        }
+        return List.of(first, second);
     }
 
     private static List<ObservationCause> causes(String target) {

@@ -32,13 +32,9 @@ public final class JournalLayout {
     // 左页取消分页后，解锁进度条下移到页底，并将腾出的空间交给滚动列表。
     public static final int CATALOG_SUMMARY_Y = 207;
     public static final int CATALOG_LIST_BOTTOM = CATALOG_SUMMARY_Y - 4;
-    public static final int CATALOG_LEFT_PAD = 4;
     public static final int CATALOG_X_OFFSET = 4;
     public static final int CATALOG_TEXTURE_WIDTH = 152;
     public static final int CATALOG_TEXTURE_HEIGHT = 76;
-    // 目录页与日志页共用的未收录提示行高度：容纳一行字体并留出 2px 下沿。
-    public static final int UNTRACKED_NOTICE_LINE_HEIGHT = 11;
-
     // —— 右侧网格 ——
     public static final int GRID_CELLS_PER_ROW = 2;
     public static final int GRID_ROWS_PER_PAGE = 3;
@@ -114,7 +110,6 @@ public final class JournalLayout {
     // Spacetime 卡片文字布局（无图标，标签+值两列）
     public static final int LOG_DETAIL_META_LABEL_GAP = 4;        // 标签与值间距
     public static final int LOG_DETAIL_META_LINE_GAP = 3;         // 元信息行间距
-    public static final int LOG_DETAIL_META_ROWS = 6;             // 元信息行数（创建时间/更新时间/结构/群系/维度/坐标）
 
     // 文字配色：区分信息权重
     public static final int LOG_DETAIL_LABEL_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();

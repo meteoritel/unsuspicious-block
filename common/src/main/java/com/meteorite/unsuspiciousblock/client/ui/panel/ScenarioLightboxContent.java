@@ -436,19 +436,12 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         ScenarioSession.Status status = snapshot.status();
         boolean cached = status == ScenarioSession.Status.CACHED;
         boolean canCalc = status.canCalculate();
-        String calcKey = cached ? "view_drops_ready" : canCalc ? "calculate" : "results.status." + status.key();
         UiRect calcRect = new UiRect(innerX, curY, innerW, 17);
         sidebarButtons.add(new MiniButton("sb_calc", calcRect, UiAtlas.statusBadge(status),
-                ScenarioSession.text(calcKey), true, cached || canCalc, false,
+                ScenarioSession.text(status.actionKey()), true, cached || canCalc, false,
                 cached || canCalc ? TEXT_COLORS.title() : TEXT_COLORS.hint(),
                 STRIPE_AVAILABLE, null));
-        List<Component> calcTip = new ArrayList<>();
-        if (snapshot.calculation() instanceof ScenarioSession.Failed(var reason)) {
-            calcTip.add(ScenarioSession.text("failure." + reason).copy().withStyle(TooltipBuilder.NEGATIVE));
-        } else {
-            calcTip.add(ScenarioSession.text(cached ? "cached_hint" : status.key()).copy().withStyle(TooltipBuilder.LABEL));
-        }
-        if (canCalc) calcTip.add(ScenarioSession.text("calculate_action").copy().withStyle(TooltipBuilder.HINT));
+        var calcTip = ScenarioControlsView.calculationTooltip(snapshot.calculation());
         UiAction calcAction = cached
                 ? () -> {
                     overlays.close();

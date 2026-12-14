@@ -152,23 +152,16 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
                 kind = branch.kind();
                 value = branch.target();
             }
-            if (advanced) {
-                content.add(text("recommend.branch_scope", target.value()));
-            }
         }
         if (snapshot != null) {
             var display = snapshot.target(kind, value);
             content.add(text("recommend.target", display.visible() ? display.name() : text("conditions.undiscovered")));
         }
         var witness = recommendation == null ? null : session.recommendationWitness(table);
-        if (witness != null) {
-            if (advanced) {
-                content.add(text("recommend.path", witness.branchReference(), witness.pathId()));
-            }
-            if (!witness.itemSignature().isEmpty() && snapshot != null) {
-                var display = snapshot.target("item", witness.itemSignature());
-                content.add(text("recommend.actual_item", display.visible() ? display.name() : text("conditions.undiscovered")));
-            }
+        if (witness != null && snapshot != null && !witness.itemSignature().isEmpty()
+                && !("item".equals(kind) && value.equals(witness.itemSignature()))) {
+            var display = snapshot.target("item", witness.itemSignature());
+            if (display.visible()) content.add(text("recommend.actual_item", display.name()));
         }
         if (error != null) {
             content.add(error);
@@ -184,6 +177,9 @@ public final class ScenarioRecommendationOverlay implements JournalOverlays.Surf
         }
         if (!pending && !stale) {
             content.addAll(notes);
+        }
+        if (advanced && witness != null) {
+            content.add(text("recommend.path", witness.branchReference(), witness.pathId()));
         }
         document.setContent(content.stream()
                 .<UiNode>map(line -> new UiNode.Row(line, UnsuspiciousUiTheme.PARCHMENT.textScheme().body()))

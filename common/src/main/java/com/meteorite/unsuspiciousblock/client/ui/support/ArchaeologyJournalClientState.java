@@ -554,6 +554,21 @@ public final class ArchaeologyJournalClientState {
         }
     }
 
+    /** 首页在目录或进度变化时检查可查来源，包含历史物品和当前模拟候选。 */
+    public static boolean hasSearchableItem() {
+        var runtime = JournalClientConnection.scenario().runtimeCandidates();
+        for (var table : connectionState.journalState.getTables().entrySet()) {
+            var id = table.getKey();
+            if (!table.getValue().isUnlocked() || !connectionState.index.tables().containsKey(id)) continue;
+            var progress = Objects.requireNonNull(projectProgress(id));
+            if (!progress.collectedItemIds().isEmpty()
+                    || directItems(id).stream().anyMatch(item -> progress.isItemUnlocked(item.signature()))
+                    || runtime != null && id.equals(runtime.table()) && runtime.directByItem().values().stream()
+                            .flatMap(List::stream).anyMatch(item -> progress.isItemUnlocked(item.signature()))) return true;
+        }
+        return false;
+    }
+
     /** 快捷搜索检查当前目录中的可见候选与玩家跨表的实际获得记录。 */
     public static boolean hasItemSearchResult(ResourceLocation itemId) {
         for (var candidate : connectionState.index.itemTables(itemId).entrySet()) {
