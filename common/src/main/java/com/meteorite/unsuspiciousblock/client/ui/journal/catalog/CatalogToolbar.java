@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
+import java.util.Locale;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiTextInput;
@@ -49,6 +50,7 @@ public class CatalogToolbar {
     // widget 引用
     private UiControl sortButton;
     private UiControl sortOrderButton;
+    private UiControl modeButton;
     private UiControl hideLockedButton;
     private UiTextInput searchField;
 
@@ -85,6 +87,7 @@ public class CatalogToolbar {
 
     public void setCurrentSearch(JournalSearchQuery search) {
         this.currentSearch = search;
+        syncSearchMode();
         // 从快照/外部恢复状态时丢弃尚未提交的草稿，避免旧输入在新状态下迟到生效
         this.pendingSearchText = null;
         if (searchField != null) {
@@ -125,14 +128,14 @@ public class CatalogToolbar {
      */
     public JournalSearchQuery effectiveSearch() {
         return this.pendingSearchText == null
-                ? this.currentSearch : JournalSearchQuery.parse(this.pendingSearchText);
+                ? this.currentSearch : JournalSearchQuery.parse(this.pendingSearchText, currentSearch.range());
     }
 
     /**
      * 返回模型重建所需的同批查询输入，包含防抖中的有效草稿。
      */
     public CatalogQueryState queryState() {
-        return new CatalogQueryState(this.effectiveSearch().rawQuery(), this.currentSortOrder,
+        return new CatalogQueryState(this.effectiveSearch(), this.currentSortOrder,
                 this.sortDescending, this.hideLocked);
     }
 
@@ -144,14 +147,10 @@ public class CatalogToolbar {
                 || System.currentTimeMillis() - this.pendingSearchChangedAt < SEARCH_DEBOUNCE_MILLIS) {
             return;
         }
-        commitPendingSearch();
-    }
-
-    // 提交草稿：先落定查询再重建，保证重建读到的就是同一份输入
-    private void commitPendingSearch() {
-        String text = this.pendingSearchText;
+        String text = pendingSearchText;
         this.pendingSearchText = null;
-        this.currentSearch = JournalSearchQuery.parse(text);
+        this.currentSearch = JournalSearchQuery.parse(text, currentSearch.range());
+        syncSearchMode();
         this.onContentChanged.run();
     }
 
@@ -226,6 +225,7 @@ public class CatalogToolbar {
         if (this.hideLockedButton != null) {
             UiControls.configureIcon(hideLockedButton, Minecraft.getInstance().font,
                     UiAtlas.icon(hideLockedIcon(hideLocked)), hideLockedTooltipLines(hideLocked), this::toggleHideLocked);
+            hideLockedButton.setAccessibleName(hideLockedTooltip(hideLocked));
         }
         this.onContentChanged.run();
     }
@@ -281,7 +281,7 @@ public class CatalogToolbar {
     public void setCategoryHomeMode(boolean categoryHome) {
         setSortingEnabled(!categoryHome);
         if (this.hideLockedButton != null) {
-            boolean visible = !categoryHome && !this.searchExpanded;
+            boolean visible = !categoryHome || searchExpanded;
             this.hideLockedButton.setEnabled(visible);
             this.hideLockedButton.setVisible(visible);
         }
@@ -329,12 +329,14 @@ public class CatalogToolbar {
         screen.registerWidget(this.sortOrderButton);
 
         // 隐藏未解锁条目按钮
-        int hideLockedX = sortDirectionX + JournalLayout.SORT_ICON_SIZE + JournalLayout.TOOLBAR_GAP;
+        int iconSize = JournalLayout.SORT_ICON_SIZE;
+        int step = iconSize + JournalLayout.TOOLBAR_GAP;
+        int searchEnd = toolbarX + JournalLayout.SEARCH_ICON_SIZE + expandedSearchFieldWidth;
+        int hideLockedX = searchExpanded ? searchEnd - iconSize : sortDirectionX + step;
         this.hideLockedButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
                 new UiRect(hideLockedX, toolbarY, JournalLayout.SORT_ICON_SIZE, JournalLayout.SORT_ICON_SIZE),
                 font, UiAtlas.icon(hideLockedIcon(this.hideLocked)),
                 hideLockedTooltipLines(this.hideLocked), this::toggleHideLocked);
-        screen.registerWidget(this.hideLockedButton);
 
         if (searchField == null) {
             searchField = new UiTextInput(() -> UnsuspiciousUiTheme.PARCHMENT, font,
@@ -344,11 +346,49 @@ public class CatalogToolbar {
         }
         searchField.setVisible(searchExpanded);
         searchField.setBounds(toolbarX + JournalLayout.SEARCH_ICON_SIZE, toolbarY,
-                Math.max(0, expandedSearchFieldWidth), JournalLayout.SEARCH_BAR_HEIGHT);
+                Math.max(0, expandedSearchFieldWidth - 2 * step), JournalLayout.SEARCH_BAR_HEIGHT);
         searchField.setLayoutKey("journal/search");
         screen.registerWidget(searchField);
+        modeButton = UiControls.iconButton(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                new UiRect(hideLockedX - step, toolbarY, iconSize, iconSize), font, null, List.of(), this::cycleRange);
+        modeButton.setLayoutKey("journal/search-mode");
+        modeButton.setVisible(searchExpanded);
+        syncSearchMode();
+        screen.registerWidget(modeButton);
+        hideLockedButton.setLayoutKey("journal/hide-locked");
+        hideLockedButton.setAccessibleName(hideLockedTooltip(hideLocked));
+        screen.registerWidget(hideLockedButton);
         searchFocusRequested = focusSearchOnCreate;
         focusSearchOnCreate = false;
+    }
+
+    private void cycleRange() {
+        var query = effectiveSearch();
+        setCurrentSearch(JournalSearchQuery.parse(query.rawQuery(), query.range().next()));
+        onContentChanged.run();
+    }
+
+    /** 清空查询时保留玩家选择的输入范围。 */
+    public void clearSearch() {
+        setCurrentSearch(JournalSearchQuery.parse("", currentSearch.range()));
+        onContentChanged.run();
+    }
+
+    private void syncSearchMode() {
+        if (modeButton == null) {
+            return;
+        }
+        var icon = switch (currentSearch.range()) {
+            case COMBINED -> UiAtlas.Icon.SEARCH;
+            case TABLE -> UiAtlas.Icon.SORT_DEFAULT;
+            case ITEM -> UiAtlas.Icon.SORT_ITEM_COUNT;
+        };
+        String prefix = "screen.unsuspiciousblock.archaeology_journal.search_mode.";
+        var name = Component.translatable(prefix + currentSearch.range().name().toLowerCase(Locale.ROOT));
+        var hint = Component.translatable(prefix + "hint").withStyle(TooltipBuilder.HINT);
+        UiControls.configureIcon(modeButton, Minecraft.getInstance().font, UiAtlas.icon(icon),
+                List.of(name, hint), this::cycleRange);
+        modeButton.setAccessibleName(name);
     }
 
     private static List<Component> searchTooltipLines(String tooltipBase) {

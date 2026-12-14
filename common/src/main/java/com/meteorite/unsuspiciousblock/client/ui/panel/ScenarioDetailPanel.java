@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioPageBuilder.Heading;
+import java.util.EnumSet;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControls;
@@ -83,6 +85,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private String viewKey;
     private boolean documentDirty = true;
     private Language language;
+    private final EnumSet<Heading> folded = EnumSet.of(Heading.SECTION_AVAILABLE, Heading.SECTION_UNCERTAIN);
     private @Nullable ModifierRowKey locatedModifier;
     private List<UiNode> conditionTree = List.of();
     private @Nullable ScenarioTableSnapshot renderedSnapshot;
@@ -149,6 +152,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         }
         saveCurrentPosition();
         table = value;
+        folded.clear();
+        folded.add(Heading.SECTION_AVAILABLE);
+        folded.add(Heading.SECTION_UNCERTAIN);
         viewKey = null;
         documentDirty = true;
     }
@@ -378,6 +384,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
             control.setVisible(true);
         }
 
+        UiAction expand = () -> ScenarioExpandedOverlay.openScenario(
+                overlays, currentTable, structure.displayName(), locateTarget, viewDrops, itemLookup);
+        var sections = new ScenarioPageBuilder.Sections(folded, this::toggleSection, expand);
         conditionTree = ScenarioPageBuilder.buildConditions(snapshot, options,
                 () -> JournalClientConnection.scenario().clearNotes(),
                 () -> JournalClientConnection.scenario().resetControls(currentTable),
@@ -385,7 +394,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 source -> JournalClientConnection.scenario().toggleMod(currentTable, source),
                 environment -> JournalClientConnection.scenario().selectEnvironment(currentTable, environment),
                 (group, option) -> JournalClientConnection.scenario().selectGroup(currentTable, group, option),
-                locateTarget, recommendTarget);
+                locateTarget, recommendTarget, sections);
         conditionView.setContent(conditionTree);
 
         UiAction openParams = () -> overlays.open(new ScenarioParamsOverlay(overlays, currentTable, choice.conditions(),
@@ -458,11 +467,15 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
                 ScenarioSession.text("frame.expand_hint").copy().withStyle(TooltipBuilder.LABEL)
         );
         UiControls.configureIcon(expandButton, font, UiAtlas.icon(UiAtlas.Icon.EXPAND),
-                expandTooltip,
-                () -> ScenarioExpandedOverlay.openScenario(
-                        overlays, currentTable, structure.displayName(),
-                        locateTarget, viewDrops, itemLookup));
+                expandTooltip, expand);
         expandButton.setAccessibleName(ScenarioSession.text("frame.expand"));
+    }
+
+    private void toggleSection(Heading section) {
+        if (!folded.remove(section)) {
+            folded.add(section);
+        }
+        documentDirty = true;
     }
 
     private void configureCalculateButton(Font font, ScenarioTableSnapshot snapshot) {

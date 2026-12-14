@@ -91,7 +91,7 @@ final class ScenarioPageBuilder {
 
     private record BranchContext(ScenarioTableSnapshot snapshot, SimulationOptions options,
                                  SimulationInput input, Selection world,
-                                 Consumer<SimulationAssistTarget> recommendTarget) {
+                                 Consumer<SimulationAssistTarget> recommendTarget, Sections sections) {
     }
 
     private enum BranchAppearance {
@@ -125,6 +125,9 @@ final class ScenarioPageBuilder {
         }
     }
 
+    /** 普通书页的折叠偏好不改变场景真值与宽屏布局。 */
+    record Sections(Set<Heading> folded, Consumer<Heading> toggle, UiAction expand) {}
+
     private ScenarioPageBuilder() {
     }
 
@@ -137,7 +140,7 @@ final class ScenarioPageBuilder {
                                         Consumer<Environment> selectEnvironment,
                                         BiConsumer<String, String> selectGroup,
                                         BiConsumer<String, String> locate,
-                                        Consumer<SimulationAssistTarget> recommendTarget) {
+                                        Consumer<SimulationAssistTarget> recommendTarget, Sections sections) {
         var choice = snapshot.choice();
         ScenarioParams params = choice.params();
         List<Component> notes = snapshot.notes();
@@ -254,7 +257,7 @@ final class ScenarioPageBuilder {
             List<EvaluatedGroup> blocked = new ArrayList<>();
             List<EvaluatedGroup> uncertain = new ArrayList<>();
             List<EvaluatedGroup> excluded = new ArrayList<>();
-            BranchContext context = new BranchContext(snapshot, options, input, world, recommendTarget);
+            BranchContext context = new BranchContext(snapshot, options, input, world, recommendTarget, sections);
             int ordinal = 0;
             for (GroupEntry entry : groups.values()) {
                 Group group = entry.group();
@@ -328,6 +331,7 @@ final class ScenarioPageBuilder {
         content.add(sectionHeading(Heading.SECTION_MODIFIERS, text("scope.heading"), resetIcons,
                 List.of(text("scope.heading_hint").withStyle(TooltipBuilder.LABEL))));
 
+        content.add(new UiNode.Row(text("params.simulation_only"), TEXT_COLORS.hint()));
         boolean advanced = Minecraft.getInstance().options.advancedItemTooltips;
         Map<String, List<Row>> conditionsByMod = new LinkedHashMap<>();
         for (Row row : rows) {
@@ -439,7 +443,22 @@ final class ScenarioPageBuilder {
         if (!content.isEmpty() && !(content.getLast() instanceof UiNode.Gap)) {
             content.add(new UiNode.Gap(6));
         }
-        content.add(sectionHeading(headingKind, title, List.of(), tooltip));
+        var sections = context.sections();
+        boolean folded = sections.folded().contains(headingKind);
+        var toggle = text(folded ? "branch.expand" : "branch.collapse");
+        UiAction fold = () -> sections.toggle().accept(headingKind);
+        var icon = UiAtlas.icon(folded ? UiAtlas.Icon.TREE_COLLAPSED : UiAtlas.Icon.TREE_EXPANDED);
+        var wide = new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.EXPAND),
+                List.of(text("frame.expand")), null, sections.expand());
+        var lines = new ArrayList<>(tooltip);
+        lines.add(toggle.withStyle(TooltipBuilder.HINT));
+        var heading = sectionHeading(headingKind, title, List.of(wide), lines);
+        content.add(new UiNode.Row(heading.indent(), UiNode.NO_PARENT,
+                new UiNode.InlineIcon(icon, lines, null, null), heading.text(), heading.color(),
+                heading.icons(), lines, headingKind, fold));
+        if (folded) {
+            return;
+        }
         for (EvaluatedGroup evaluated : bucket) {
             addBranch(content, context, evaluated, locate);
         }
@@ -469,8 +488,7 @@ final class ScenarioPageBuilder {
             Component badgeText = appearance == BranchAppearance.NEUTRAL ? Component.empty() : text(appearance.labelKey);
             UiIcon headIcon = appearance == BranchAppearance.UNCERTAIN || appearance == BranchAppearance.NEUTRAL
                     ? ScenarioBranchCondition.sourceIcon(group.source()) : appearance.icon;
-            MutableComponent title = (singleCondition && appearance == BranchAppearance.BLOCKED
-                    ? badgeText.copy() : summarizeGroup(group, evaluated.ordinal(), constraints)).withStyle(ChatFormatting.BOLD);
+            MutableComponent title = summarizeGroup(group, evaluated.ordinal(), constraints).withStyle(ChatFormatting.BOLD);
             if (appearance == BranchAppearance.TRIGGERABLE || appearance == BranchAppearance.EXCLUDED) {
                 title.append(Component.literal(" · ").withStyle(style -> style.withColor(TEXT_COLORS.hint())))
                         .append(badgeText.copy().withStyle(style -> style.withBold(false).withColor(appearance.color)));

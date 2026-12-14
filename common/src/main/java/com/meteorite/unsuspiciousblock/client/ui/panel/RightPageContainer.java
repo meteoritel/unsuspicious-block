@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
@@ -179,6 +181,7 @@ public final class RightPageContainer implements UiInputContainer {
                     setActiveTab(Tab.SCENARIO);
                     scenarioDetailPanel.focusModifier(owner);
                 },
+                () -> JournalClientConnection.scenario().resetControls(currentTableId),
                 itemData -> {
                     if (currentTableId == null) return;
                     var dto = JournalClientConnection.scenario().table(currentTableId);
@@ -365,9 +368,11 @@ public final class RightPageContainer implements UiInputContainer {
         if (detailPageBlocked()) {
             String key = detailStatus == DetailStatus.LOADING ? "detail_loading" : "detail_unavailable";
             Component message = Component.translatable("screen.unsuspiciousblock.archaeology_journal." + key);
-            guiGraphics.drawCenteredString(font, message, layout.rightPageX() + layout.rightPageWidth() / 2,
-                    (layout.rightPageY() + layout.rightPageBottom() - font.lineHeight) / 2,
-                    UnsuspiciousUiTheme.PARCHMENT.textScheme().label());
+            int start = layout.rightPageX() + (layout.rightPageWidth() - font.width(message) - 16) / 2;
+            int y = layout.rightPageY() + 14;
+            var status = detailStatus == DetailStatus.LOADING ? Status.PENDING : Status.FAILED;
+            UiAtlas.statusBadge(status).render(guiGraphics, start, y - 2);
+            guiGraphics.drawString(font, message, start + 16, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
             return;
         }
         PagePanel panel = activePanel();

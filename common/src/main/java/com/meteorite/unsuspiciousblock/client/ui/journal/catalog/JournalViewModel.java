@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.Focus;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.Placement;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
 import java.util.Objects;
@@ -16,7 +18,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.T
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.RuntimeCandidates;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState.ProgressView;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery.LowercaseItem;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
@@ -468,7 +469,7 @@ public class JournalViewModel {
         if (nextTable != null) changed |= refreshCandidateCount(nextTable);
         var previousDirect = previous == null ? Map.of() : previous.directByItem();
         var nextDirect = next == null ? Map.of() : next.directByItem();
-        boolean searchChanged = currentSearch.mode() == JournalSearchQuery.Mode.ITEM_NAME && !currentSearch.isEmpty()
+        boolean searchChanged = currentSearch.searchesItems()
                 && (!previousDirect.equals(nextDirect) || moved && !nextDirect.isEmpty());
         return searchChanged || changed && currentSortOrder == CatalogSorter.SortOrder.ITEM_COUNT;
     }
@@ -578,6 +579,23 @@ public class JournalViewModel {
         }
     }
 
+    /** 空页只区分当前查询和筛选能否恢复，不披露隐藏内容数量。 */
+    public enum EmptyReason { NO_MATCH, FILTERED, CATEGORY }
+
+    /** 仅在目录无可选条目时读取。 */
+    public EmptyReason emptyReason() {
+        if (!currentSearch.isEmpty()) {
+            if (hideLocked && allViews.keySet().stream().anyMatch(currentSearch::matchesLockedTableId)) {
+                return EmptyReason.FILTERED;
+            }
+            return EmptyReason.NO_MATCH;
+        }
+        if (hideLocked && structure.rootCategories().containsValue(selectedCategory)) {
+            return EmptyReason.FILTERED;
+        }
+        return EmptyReason.CATEGORY;
+    }
+
     private void rebuildSearchRows() {
         Map<ResourceLocation, List<ResourceLocation>> firstPaths = firstPathsByTable();
         List<ArchaeologyJournalEntry> matches = this.allViews.values().stream()
@@ -665,7 +683,7 @@ public class JournalViewModel {
                 id -> displayNameText(id).toLowerCase(Locale.ROOT));
     }
 
-    // 表级搜索匹配：锁定表只按完整 id 命中；物品级模式才构建物品文本缓存
+    // 先匹配地点，再按需访问已发现物品索引。
     private boolean matchesCurrentSearch(ArchaeologyJournalEntry view) {
         if (!view.unlocked()) {
             return this.currentSearch.matchesLockedTableId(view.id());
@@ -673,10 +691,10 @@ public class JournalViewModel {
         if (this.currentSearch.isEmpty()) {
             return true;
         }
-        if (this.currentSearch.mode() == JournalSearchQuery.Mode.ITEM_NAME) {
-            return matchesItemSearch(view.id());
+        if (currentSearch.matchesTableLowercase(view.id(), lowercaseTableName(view.id()), view.type())) {
+            return true;
         }
-        return this.currentSearch.matchesTableLowercase(view.id(), lowercaseTableName(view.id()), view.type());
+        return currentSearch.searchesItems() && matchesItemSearch(view.id());
     }
 
     private boolean matchesItemSearch(ResourceLocation tableId) {
@@ -711,7 +729,7 @@ public class JournalViewModel {
 
     private boolean matchesItems(List<ItemSummary> items, ProgressView progress) {
         for (var item : items) {
-            if (!progress.isItemUnlocked(item.signature())) {
+            if (!discovered(progress, item.signature())) {
                 continue;
             }
             var text = itemSearchTexts.computeIfAbsent(item, candidate -> LowercaseItem.of(
@@ -825,12 +843,12 @@ public class JournalViewModel {
         var children = definition == null ? summary.childTables() : definition.childTables();
         var childProgress = children.stream().map(state::getTable).toList();
         GridCacheKey key = new GridCacheKey(table, progress, childProgress, lastNameRevision, lastLanguage,
-                currentSearch.rawQuery(), session.projectionRevision());
+                currentSearch.rawQuery(), currentSearch.mode(), session.projectionRevision());
         if (definition == gridDefinition && key.equals(gridCacheKey)) return gridCacheResult;
 
         var snapshot = session.snapshot(table);
         gridCacheResult = rebuildGridItems(summary, definition, progress, descriptor,
-                snapshot == null ? null : snapshot.measurement());
+                snapshot);
         gridCacheKey = key;
         gridDefinition = definition;
         return gridCacheResult;
@@ -838,7 +856,9 @@ public class JournalViewModel {
 
     private BuildGridResult rebuildGridItems(TableSummary summary, @Nullable TableDefinition definition,
                                              @Nullable ProgressView progress, @Nullable LootInvocationCatalog.Descriptor descriptor,
-                                             @Nullable ScenarioMeasurementDelta measurement) {
+                                             @Nullable ScenarioTableSnapshot snapshot) {
+        var measurement = snapshot == null ? null : snapshot.measurement();
+        var excludedOwners = excludedOwners(snapshot);
         ResourceLocation table = summary.id();
         Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
         List<ItemGridPanel.Discovery> gridItems = new ArrayList<>();
@@ -872,7 +892,8 @@ public class JournalViewModel {
                         continue;
                     }
                     var identityProbability = splitIdentities.contains(item.id()) ? null : identities.get(item.id());
-                    gridItems.add(buildDirectGridItem(item, progress, identityProbability, placement));
+                    String excludedOwner = excludedOwners.get(item.signature());
+                    gridItems.add(buildDirectGridItem(item, progress, identityProbability, placement, excludedOwner));
                 }
             }
         }
@@ -963,8 +984,7 @@ public class JournalViewModel {
                 return;
             }
             int count = progress.getItemCountExact(signature);
-            boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                    || currentSearch.matchesItem(itemId, searchName(signature, name));
+            boolean highlighted = !currentSearch.searchesItems() || currentSearch.matchesItem(itemId, searchName(signature, name));
             result.add(new DetailOverlayPanel.IntroItem(itemId, name, signature, true, count, highlighted));
         });
         if (progress != null) {
@@ -983,6 +1003,24 @@ public class JournalViewModel {
             });
         }
         return List.copyOf(result);
+    }
+
+    // 测量投影已过滤停用路径，开关归属从当前调用的静态路径读取。
+    private static Map<LootResultSignature, String> excludedOwners(@Nullable ScenarioTableSnapshot snapshot) {
+        if (snapshot == null || snapshot.choice().disabledMods().isEmpty()) {
+            return Map.of();
+        }
+        var disabled = snapshot.choice().disabledMods();
+        Map<LootResultSignature, String> owners = new HashMap<>();
+        for (var candidate : snapshot.structure().items()) {
+            for (var path : candidate.acquisitionPaths()) {
+                if (!path.active(disabled)) {
+                    owners.putIfAbsent(candidate.signature(), path.modifierSource());
+                    break;
+                }
+            }
+        }
+        return owners;
     }
 
     private static boolean discovered(@Nullable ProgressView progress, LootResultSignature signature) {
@@ -1017,42 +1055,39 @@ public class JournalViewModel {
     }
 
     private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
-            ProgressView progress, @Nullable Probability identityProbability, Placement placement) {
+            ProgressView progress, @Nullable Probability identityProbability, Placement placement, @Nullable String excludedOwner) {
         if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), item.probability(), progress, placement);
+            return buildSimilarGridItem(item.signature(), item.probability(), progress, placement, excludedOwner);
         }
-        boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || currentSearch.matchesItem(item.id(), searchName(item.signature(), item.displayName()));
+        boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(item.id(), searchName(item.signature(), item.displayName()));
         int count = progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
-                item.probability(), identityProbability, placement, count, item.signature(), highlighted,
+                item.probability(), identityProbability, placement, count, item.signature(), Focus.of(highlighted),
                 item.acquisitionPaths(), item.injected(),
-                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(), item.removal());
+                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(), item.removal(), excludedOwner);
     }
 
     private ItemGridPanel.GridItem buildPendingGridItem(ItemSummary item, ProgressView progress, Placement placement) {
         var name = CatalogIndexData.displayName(item.itemId(), item.customName());
         var probability = Probability.unknown(UnknownReason.NOT_SIMULATED);
         if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), probability, progress, placement);
+            return buildSimilarGridItem(item.signature(), probability, progress, placement, null);
         }
-        boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
+        boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
         int count = progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.itemId(), name, null, probability, null,
-                placement, count, item.signature(), highlighted, List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
-                List.of(), List.of(), null);
+                placement, count, item.signature(), Focus.of(highlighted), List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
+                List.of(), List.of(), null, null);
     }
 
     private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Probability probability,
-                                                        ProgressView progress, Placement placement) {
+                                                        ProgressView progress, Placement placement, @Nullable String excludedOwner) {
         var itemId = signature.itemId();
         var name = BuiltInRegistries.ITEM.get(itemId).getDescription();
         int count = progress.getItemCountExact(signature);
-        boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || currentSearch.matchesItem(itemId, name.getString());
+        boolean highlighted = currentSearch.searchesItems() && currentSearch.matchesItem(itemId, name.getString());
         return new ItemGridPanel.GridItem(itemId, name, null, probability, null,
-                placement, count, signature, highlighted, List.of(), true, List.of(), List.of(), null);
+                placement, count, signature, Focus.of(highlighted), List.of(), true, List.of(), List.of(), null, excludedOwner);
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {
@@ -1085,7 +1120,7 @@ public class JournalViewModel {
 
     private record GridCacheKey(ResourceLocation table, @Nullable ProgressView progress,
                                 List<ArchaeologyJournalState.TableProgress> childProgress,
-                                long nameRevision, Language language, String search, long callRevision) {
+                                long nameRevision, Language language, String search, JournalSearchQuery.Mode mode, long callRevision) {
     }
 
     /** 右页共享已提交的表级展示，分页和控件可据此同步刷新。 */

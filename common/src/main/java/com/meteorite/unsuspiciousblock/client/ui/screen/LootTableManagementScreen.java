@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.UntrackedCatalogNoticeClientState;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.render.UiTooltipPresenter;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
@@ -445,6 +446,12 @@ public final class LootTableManagementScreen extends UiThemedScreen {
                     next.add(new DetailLine(Component.literal(String.join(", ", selected.selectors())),
                             theme().get().textScheme().hint()));
                 }
+            }
+            if (!UntrackedCatalogNoticeClientState.isEmpty()) {
+                next.add(new DetailLine(UntrackedCatalogNoticeClientState.line(), theme().get().textScheme().accent()));
+                next.add(new DetailLine(Component.translatable(
+                        "screen.unsuspiciousblock.archaeology_journal.untracked_notice.tooltip_command"),
+                        theme().get().textScheme().label()));
             }
             if (namesOpen) next.addAll(names.summary());
             var config = LootTableManagementClientState.configuration();

@@ -14,7 +14,7 @@ import java.util.Locale;
  * <p>
  * 支持的前缀：
  * <ul>
- *   <li>无前缀 — 按战利品表名称搜索（默认）</li>
+ *   <li>无前缀 — 按地点与已发现物品联合搜索</li>
  *   <li>{@code @} — 按命名空间/模组来源搜索战利品表</li>
  *   <li>{@code %} — 按战利品表类型搜索（如 {@code %archaeology} 匹配 {@code minecraft:archaeology}）</li>
  *   <li>{@code $} — 按物品名称搜索（{@code $#} 开头则按物品标签搜索）</li>
@@ -22,8 +22,30 @@ import java.util.Locale;
  */
 public final class JournalSearchQuery {
 
+    /** 无前缀输入的锁定范围，显式前缀优先。 */
+    public enum Range {
+        COMBINED(Mode.COMBINED), TABLE(Mode.TABLE_NAME), ITEM(Mode.ITEM_NAME);
+
+        private final Mode mode;
+
+        Range(Mode mode) {
+            this.mode = mode;
+        }
+
+        /** 按工具栏的可见顺序循环。 */
+        public Range next() {
+            return switch (this) {
+                case COMBINED -> TABLE;
+                case TABLE -> ITEM;
+                case ITEM -> COMBINED;
+            };
+        }
+    }
+
+    /** 解析前缀后的实际查询模式。 */
     public enum Mode {
-        TABLE_NAME(""),      // 无前缀：按名称搜索战利品表
+        COMBINED(""),
+        TABLE_NAME(""),
         NAMESPACE("@"),      // @ 前缀：按命名空间搜索战利品表
         TYPE("%"),           // % 前缀：按战利品表类型搜索
         ITEM_NAME("$");      // $ 前缀：按物品搜索（# 开头则为标签搜索）
@@ -39,50 +61,46 @@ public final class JournalSearchQuery {
         }
     }
 
+    private final Range range;
     private final Mode mode;
     private final String rawQuery;
     private final String normalizedQuery;
 
-    private JournalSearchQuery(Mode mode, String rawQuery, String normalizedQuery) {
+    private JournalSearchQuery(Range range, Mode mode, String rawQuery, String normalizedQuery) {
+        this.range = range;
         this.mode = mode;
         this.rawQuery = rawQuery;
         this.normalizedQuery = normalizedQuery;
     }
 
-    // 空查询——匹配全部
-    public static final JournalSearchQuery EMPTY = new JournalSearchQuery(Mode.TABLE_NAME, "", "");
+    public static final JournalSearchQuery EMPTY = parse("", Range.COMBINED);
 
-    // 从输入文本解析搜索查询
-    public static JournalSearchQuery parse(String input) {
-        if (input == null || input.isBlank()) {
-            return EMPTY;
-        }
-        String trimmed = input.trim();
-        if (trimmed.isEmpty()) {
-            return EMPTY;
-        }
-
-        // 尝试匹配单字符前缀
-        Mode mode = Mode.TABLE_NAME;
-        char first = trimmed.charAt(0);
-        for (Mode m : Mode.values()) {
-            if (!m.prefix().isEmpty() && m.prefix().charAt(0) == first) {
-                mode = m;
-                trimmed = trimmed.substring(1).trim();
+    /** 搜索框保留原文与锁定范围，切换历史和窗口时按同一查询恢复。 */
+    public static JournalSearchQuery parse(String input, Range range) {
+        String term = input.strip();
+        Mode mode = range.mode;
+        for (Mode candidate : Mode.values()) {
+            if (!candidate.prefix().isEmpty() && term.startsWith(candidate.prefix())) {
+                mode = candidate;
+                term = term.substring(candidate.prefix().length()).strip();
                 break;
             }
         }
+        return new JournalSearchQuery(range, mode, input, term.toLowerCase(Locale.ROOT));
+    }
 
-        // 仅前缀无内容时仍匹配全部，但保留原始输入供搜索框显示与状态恢复。
-        if (trimmed.isEmpty()) {
-            return new JournalSearchQuery(mode, input, "");
-        }
-        return new JournalSearchQuery(mode, input, trimmed.toLowerCase(Locale.ROOT));
+    public Range range() {
+        return range;
+    }
+
+    /** 空查询和仅地点查询均不产生物品聚焦。 */
+    public boolean searchesItems() {
+        return !isEmpty() && (mode == Mode.COMBINED || mode == Mode.ITEM_NAME);
     }
 
     // 使用完整物品注册名构造物品搜索，供 JEI/背包悬停快捷查询复用。
     public static JournalSearchQuery forItemId(ResourceLocation itemId) {
-        return parse(Mode.ITEM_NAME.prefix() + itemId);
+        return parse(Mode.ITEM_NAME.prefix() + itemId, Range.COMBINED);
     }
 
     public Mode mode() {
@@ -99,19 +117,18 @@ public final class JournalSearchQuery {
 
     // 锁定条目只允许通过完整战利品表 ID 精确命中，避免搜索泄露名称或物品。
     public boolean matchesLockedTableId(ResourceLocation id) {
-        return this.mode == Mode.TABLE_NAME && id.toString().equals(this.normalizedQuery);
+        return (mode == Mode.TABLE_NAME || mode == Mode.COMBINED) && id.toString().equals(this.normalizedQuery);
     }
 
     // 表级匹配读取已归一化的显示名。
     public boolean matchesTableLowercase(ResourceLocation id, String lowercaseDisplayName, String type) {
         if (this.isEmpty()) return true;
         return switch (this.mode) {
-            case TABLE_NAME -> lowercaseDisplayName.contains(this.normalizedQuery)
+            case TABLE_NAME, COMBINED -> matchesLockedTableId(id) || lowercaseDisplayName.contains(this.normalizedQuery)
                     || id.getPath().toLowerCase(Locale.ROOT).contains(this.normalizedQuery);
             case NAMESPACE -> id.getNamespace().toLowerCase(Locale.ROOT).contains(this.normalizedQuery);
             case TYPE -> type.toLowerCase(Locale.ROOT).contains(this.normalizedQuery);
-            // 物品级搜索模式需要在条目级遍历物品，目录级先全部保留
-            case ITEM_NAME -> true;
+            case ITEM_NAME -> false;
         };
     }
 
@@ -122,30 +139,15 @@ public final class JournalSearchQuery {
 
     // 物品级匹配：名称与 id 文本已小写化（调用方可按目录 revision 预建，避免逐次 getString()+toLowerCase）
     public boolean matchesItemLowercase(LowercaseItem item) {
-        if (this.isEmpty()) return true;
-        return switch (this.mode) {
-            case TABLE_NAME -> item.lowercaseDisplayName().contains(this.normalizedQuery)
-                    || item.lowercasePath().contains(this.normalizedQuery);
-            case NAMESPACE -> item.lowercaseNamespace().contains(this.normalizedQuery);
-            case TYPE -> true;
-            case ITEM_NAME -> {
-                // # 开头 → 标签搜索
-                if (this.normalizedQuery.startsWith("#")) {
-                    yield matchesByTag(item.id(), this.normalizedQuery.substring(1));
-                }
-                yield item.lowercaseId().equals(this.normalizedQuery)
-                        || item.lowercaseDisplayName().contains(this.normalizedQuery)
-                        || item.lowercasePath().contains(this.normalizedQuery);
-            }
-        };
-    }
-
-    /** 用已归一化的直属候选执行物品搜索。 */
-    public boolean matchesAnyItem(Iterable<LowercaseItem> items) {
-        for (LowercaseItem item : items) {
-            if (matchesItemLowercase(item)) return true;
+        if (!searchesItems()) {
+            return false;
         }
-        return false;
+        if (mode == Mode.ITEM_NAME && normalizedQuery.startsWith("#")) {
+            return matchesByTag(item.id(), normalizedQuery.substring(1));
+        }
+        return item.lowercaseId().equals(normalizedQuery)
+                || item.lowercaseDisplayName().contains(normalizedQuery)
+                || item.lowercasePath().contains(normalizedQuery);
     }
 
     /**
@@ -175,12 +177,9 @@ public final class JournalSearchQuery {
 
         // 尝试将查询解析为完整 ResourceLocation（ns:path）
         if (tagQuery.contains(":")) {
-            try {
-                ResourceLocation tagId = ResourceLocation.parse(tagQuery);
-                TagKey<Item> tagKey = TagKey.create(Registries.ITEM, tagId);
-                return holder.is(tagKey);
-            } catch (Exception e) {
-                // 解析失败，回退到部分匹配
+            ResourceLocation tagId = ResourceLocation.tryParse(tagQuery);
+            if (tagId != null) {
+                return holder.is(TagKey.create(Registries.ITEM, tagId));
             }
         }
 

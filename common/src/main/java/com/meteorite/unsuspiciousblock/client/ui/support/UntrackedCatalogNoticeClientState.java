@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * 当前连接内命中收录规则但未进入目录的表清单。
  *
- * <p>状态只被目录页与日志页读取，用于展示只读提示；不持有任何可写入口。</p>
+ * <p>管理侧签、管理页与日志页共用只读诊断；不持有任何可写入口。</p>
  */
 public final class UntrackedCatalogNoticeClientState {
     private static int total;
@@ -47,7 +47,7 @@ public final class UntrackedCatalogNoticeClientState {
         return total == 0;
     }
 
-    /** 目录页与日志页共用同一行只读提示，保证两处口径一致。 */
+    /** 诊断摘要与侧签可访问名称共用数量口径。 */
     public static Component line() {
         return Component.translatable("screen.unsuspiciousblock.archaeology_journal.untracked_notice.line", total);
     }

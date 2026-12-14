@@ -5,7 +5,6 @@ import com.meteorite.meteosuikit.api.control.UiActions;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiProgressBar;
 import com.meteorite.meteosuikit.api.style.UiControlRole;
-import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
 import java.util.Map;
 
@@ -128,16 +127,17 @@ public class ArchaeologyJournalScreen extends UiScreen {
     private boolean arrangedCatalogHome;
     private RightPageContainer rightPage;
     // 未收录提示行的只读热点：只提供 tooltip，点击不触发任何写入。
-    private final UiControl catalogNoticeControl;
+    private final UiControl emptyAction;
+    private UiControl managementTab;
+    private List<?> noticeEntries;
+    private int noticeTotal;
     private final UiControl logNoticeControl;
-    private int catalogNoticeScrollTicks;
     // 笔记业务浮层位于确认对话框下方。
     private final JournalOverlays overlays = new JournalOverlays();
     private WelcomeStatsPanel welcomeStatsPanel;
     private List<UiControl> externalLinkButtons = List.of();
     private int categoryFocusIndex;
     private int restoredCatalogScrollOffset;
-    private int emptyCatalogScrollTicks;
     private long displayedLogRevision = -1;
     private long displayedLogEpoch = -1;
     private static final int CATALOG_PROGRESS_HEIGHT = 11;
@@ -204,11 +204,12 @@ public class ArchaeologyJournalScreen extends UiScreen {
         scope.setNavigationBack(this::goBack);
         Font font = Minecraft.getInstance().font;
         UiRect unlaid = new UiRect(0, 0, 0, 0);
-        catalogNoticeControl = UiControls.hotspot(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
-                unlaid, font, null, List.of(), null);
+        emptyAction = UiControls.button(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
+                unlaid, font, Component.empty(), catalogToolbar::clearSearch);
+        emptyAction.setLayoutKey("journal/empty-action");
+        emptyAction.setVisible(false);
         logNoticeControl = UiControls.hotspot(() -> UnsuspiciousUiTheme.PARCHMENT, UiControlRole.SECONDARY,
                 unlaid, font, null, List.of(), null);
-        catalogNoticeControl.setFocusable(false);
         logNoticeControl.setFocusable(false);
         installModalStack(confirmations);
     }
@@ -521,6 +522,10 @@ public class ArchaeologyJournalScreen extends UiScreen {
         }
         if (hasSelectedTable()) rightPage.renderControls(guiGraphics, font, pointer);
         for (UiWidget widget : widgets) if (widget.isVisible()) widget.render(guiGraphics, font, pointer);
+        if (!UntrackedCatalogNoticeClientState.isEmpty()) {
+            UiRect tab = managementTab.bounds();
+            UiAtlas.icon(UiAtlas.Icon.NOTE_BADGE_HOVER).render(guiGraphics, tab.x(), tab.y());
+        }
         UiTooltipPresenter.renderActive(guiGraphics, font, scope, pointer.x(), pointer.y(),
                 UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
@@ -568,37 +573,30 @@ public class ArchaeologyJournalScreen extends UiScreen {
             this.catalogPanel.render(guiGraphics, this.font, this.viewModel.selectedIndex(), pointer);
         }
 
-        renderUntrackedCatalogNotice(guiGraphics, pointer);
-
         if (this.viewModel.totalTableCount() > 0) {
             renderCatalogProgress(guiGraphics);
         }
 
         if (!this.viewModel.isCategoryHome() && this.viewModel.isEmpty()) {
-            int x = this.bookLayout.leftPageX()
-                    + (this.bookLayout.leftPageWidth() - JournalLayout.CATALOG_TEXTURE_WIDTH) / 2
+            var message = emptyMessage(false);
+            int x = bookLayout.leftPageX() + (bookLayout.leftPageWidth() - JournalLayout.CATALOG_TEXTURE_WIDTH) / 2
                     + JournalLayout.CATALOG_X_OFFSET + JournalLayout.CATALOG_LEFT_PAD;
-            int y = this.bookLayout.leftPageY() + JournalLayout.CATALOG_LIST_TOP;
-            int width = JournalLayout.CATALOG_TEXTURE_WIDTH - JournalLayout.CATALOG_LEFT_PAD * 2;
-            boolean hovered = isTextHovered(pointer, x, y, width);
-            this.emptyCatalogScrollTicks = hovered ? this.emptyCatalogScrollTicks + 1 : 0;
-            TextScroll.drawWithEllipsis(guiGraphics, this.font,
-                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.empty_catalog").getString(),
-                    x, y, width, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), hovered, this.emptyCatalogScrollTicks, false);
-        } else {
-            this.emptyCatalogScrollTicks = 0;
+            int y = bookLayout.leftPageY() + JournalLayout.CATALOG_LIST_TOP;
+            int width = JournalLayout.CATALOG_TEXTURE_WIDTH - 2 * JournalLayout.CATALOG_LEFT_PAD;
+            for (var line : font.split(message, width)) {
+                guiGraphics.drawString(font, line, x, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().label(), false);
+                y += font.lineHeight + 2;
+            }
         }
     }
 
-    // 提示行落在目录列表与解锁进度条之间的预留带内，列表视口已按该高度收缩。
-    private void renderUntrackedCatalogNotice(GuiGraphics graphics, UiPointer pointer) {
-        UiRect bounds = this.catalogPanel == null ? null : this.catalogPanel.noticeBounds();
-        if (bounds == null) return;
-        boolean hovered = isTextHovered(pointer, bounds.x(), bounds.y(), bounds.width());
-        this.catalogNoticeScrollTicks = hovered ? this.catalogNoticeScrollTicks + 1 : 0;
-        TextScroll.drawWithEllipsis(graphics, this.font, UntrackedCatalogNoticeClientState.line().getString(),
-                bounds.x(), bounds.y(), bounds.width(), UnsuspiciousUiTheme.PARCHMENT.textScheme().label(),
-                hovered, this.catalogNoticeScrollTicks, false);
+    private Component emptyMessage(boolean hint) {
+        String key = switch (viewModel.emptyReason()) {
+            case NO_MATCH -> hint ? "empty.no_match_hint" : "empty.no_match";
+            case FILTERED -> hint ? "empty.filtered_hint" : "empty.filtered";
+            case CATEGORY -> "category.no_discovered_entries";
+        };
+        return Component.translatable("screen.unsuspiciousblock.archaeology_journal." + key);
     }
 
     private void renderCatalogProgress(GuiGraphics graphics) {
@@ -617,17 +615,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 total > 0 && unlocked >= total);
     }
 
-    private boolean isTextHovered(UiPointer pointer, int x, int y, int width) {
-        if (!pointer.allowed()) return false;
-        double mouseX = pointer.x();
-        double mouseY = pointer.y();
-        return mouseX >= x && mouseX < x + width
-                && mouseY >= y && mouseY < y + this.font.lineHeight + 1;
-    }
-
     private void renderEmptyCategoryPage(GuiGraphics graphics) {
-        Component message = Component.translatable(
-                "screen.unsuspiciousblock.archaeology_journal.category.no_discovered_entries");
+        Component message = emptyMessage(true);
         int width = this.bookLayout.rightPageWidth() - 32;
         int x = this.bookLayout.rightPageX() + 16;
         int y = this.bookLayout.rightPageY() + 72;
@@ -903,13 +892,13 @@ public class ArchaeologyJournalScreen extends UiScreen {
                 - JournalLayout.SIDE_TAB_WIDTH + JournalLayout.SIDE_TAB_OVERLAP);
         int managementY = this.bookLayout.bookY() + JournalLayout.SIDE_TAB_Y_OFFSET;
         Component managementLabel = Component.translatable("screen.unsuspiciousblock.loot_table_management.open");
-        this.registerWidget(JournalControls.sideTab(
-                sideTabX, managementY,
+        managementTab = JournalControls.sideTab(sideTabX, managementY,
                 JournalLayout.SIDE_TAB_WIDTH, JournalLayout.SIDE_TAB_HEIGHT,
-                UiAtlas.SideTabKind.MANAGEMENT, UiAtlas.Icon.GEAR,
-                managementLabel.copy().withStyle(TooltipBuilder.BODY),
-                () -> Objects.requireNonNull(this.minecraft).setScreen(new LootTableManagementScreen(this))
-        ));
+                UiAtlas.SideTabKind.MANAGEMENT, UiAtlas.Icon.GEAR, List.of(managementLabel), this::openManagement);
+        managementTab.setLayoutKey("journal/management");
+        noticeEntries = null;
+        this.registerWidget(managementTab);
+        syncUntrackedNotice();
         int helpY = managementY + JournalLayout.SIDE_TAB_HEIGHT + JournalLayout.SIDE_TAB_GAP;
         this.registerWidget(JournalControls.sideTab(
                 sideTabX, helpY,
@@ -921,7 +910,7 @@ public class ArchaeologyJournalScreen extends UiScreen {
 
         createExternalLinkButtons();
 
-        registerWidget(this.catalogNoticeControl);
+        registerWidget(emptyAction);
         registerWidget(this.logNoticeControl);
 
         // 日志列表页备注图标点击回调：直接打开备注编辑界面，无需进入详情页
@@ -1172,7 +1161,22 @@ public class ArchaeologyJournalScreen extends UiScreen {
     }
 
     private void syncButtonState() {
-        boolean showRightPageTabs = !this.viewModel.isCategoryHome();
+        boolean empty = !viewModel.isCategoryHome() && viewModel.isEmpty();
+        var reason = empty ? viewModel.emptyReason() : JournalViewModel.EmptyReason.CATEGORY;
+        boolean actionable = reason != JournalViewModel.EmptyReason.CATEGORY;
+        applyButtonState(emptyAction, actionable, actionable);
+        if (actionable) {
+            boolean filtered = reason == JournalViewModel.EmptyReason.FILTERED;
+            String key = filtered ? "empty.show" : "empty.clear";
+            var label = Component.translatable("screen.unsuspiciousblock.archaeology_journal." + key);
+            emptyAction.setBounds(bookLayout.rightPageX() + 16, bookLayout.rightPageY() + 124,
+                    bookLayout.rightPageWidth() - 32, 18);
+            emptyAction.configure(font, label, null, List.of(), filtered
+                    ? catalogToolbar::toggleHideLocked : catalogToolbar::clearSearch);
+            emptyAction.setAccessibleName(label);
+        }
+
+        boolean showRightPageTabs = hasSelectedTable();
         this.rightPage.setChromeAvailable(showRightPageTabs);
 
         boolean showExternalLinks = this.viewModel.isCategoryHome();
@@ -1202,19 +1206,29 @@ public class ArchaeologyJournalScreen extends UiScreen {
         content.syncMembers();
     }
 
-    /**
-     * 同步未收录提示行：预留列表高度、摆放热点并刷新只读 tooltip。
-     *
-     * <p>诊断清单随目录公告变化，目录页与日志页必须在同一轮布局里同步收缩，
-     * 否则提示行会压住末行或让日志分页错位。</p>
-     */
+    private void openManagement() {
+        Objects.requireNonNull(minecraft).setScreen(new LootTableManagementScreen(this));
+    }
+
     private void syncUntrackedNotice() {
         boolean present = !UntrackedCatalogNoticeClientState.isEmpty();
+        if (managementTab != null && (noticeEntries != UntrackedCatalogNoticeClientState.entries()
+                || noticeTotal != UntrackedCatalogNoticeClientState.total())) {
+            noticeEntries = UntrackedCatalogNoticeClientState.entries();
+            noticeTotal = UntrackedCatalogNoticeClientState.total();
+            var name = Component.translatable("screen.unsuspiciousblock.loot_table_management.open");
+            List<Component> lines = new ArrayList<>();
+            lines.add(name.copy().withStyle(TooltipBuilder.BODY));
+            if (present) {
+                lines.addAll(UntrackedCatalogNoticeClientState.tooltipLines(UNTRACKED_NOTICE_TOOLTIP_TABLES));
+                name.append(" · ").append(UntrackedCatalogNoticeClientState.line());
+            }
+            UiControls.configureIcon(managementTab, font, null, lines, this::openManagement);
+            managementTab.setAccessibleName(name);
+        }
+
         int reserved = present ? JournalLayout.UNTRACKED_NOTICE_LINE_HEIGHT : 0;
-        if (this.catalogPanel != null) this.catalogPanel.setNoticeReserved(reserved);
         if (this.rightPage != null) this.rightPage.getLogPanel().setNoticeReserved(reserved);
-        syncNoticeControl(this.catalogNoticeControl, present,
-                this.catalogPanel == null ? null : this.catalogPanel.noticeBounds());
         syncNoticeControl(this.logNoticeControl, present && isLogListMode(),
                 this.rightPage == null ? null : this.rightPage.getLogPanel().noticeBounds());
     }

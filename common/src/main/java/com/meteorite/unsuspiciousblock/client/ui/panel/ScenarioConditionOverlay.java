@@ -442,6 +442,8 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         graphics.drawString(font, ScenarioSession.text(hasMods ? "scope.overlay_title" : "conditions.overlay_title"),
                 bounds.x() + 8, bounds.y() + 9, TEXT_COLORS.title(), false);
 
+        graphics.drawString(font, ScenarioSession.text("params.simulation_only"),
+                bounds.x() + 8, bounds.y() + 20, TEXT_COLORS.hint(), false);
         Status status = calculation.status();
         Component statusLabel = statusLabel();
         JournalPalette.drawStatPill(graphics, statusPillBounds.x(), statusPillBounds.y(),
@@ -450,7 +452,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         graphics.drawString(font, statusLabel, statusPillBounds.x() + 5,
                 statusPillBounds.y() + 3, statusPillColor(status), false);
 
-        graphics.fill(bounds.x() + 8, bounds.y() + 23, bounds.right() - 8, bounds.y() + 24, JournalPalette.SEPARATOR);
+        graphics.fill(bounds.x() + 8, bounds.y() + 32, bounds.right() - 8, bounds.y() + 33, JournalPalette.SEPARATOR);
         for (UiControl action : actions) action.render(graphics, font, pointer);
         if (showEnvironmentSelector) {
             environmentRow.render(graphics, font, pointer);
@@ -638,7 +640,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         }
         int modSectionHeight = modWrap == null ? 0 : modWrap.height() + 5;
         int errorReserve = error != null || !probeNotes.isEmpty() ? font.lineHeight + 4 : 0;
-        int listOffsetFromTop = 49 + envSectionHeight + (envCaption != null ? captionHeight : 0) + modSectionHeight;
+        int listOffsetFromTop = 58 + envSectionHeight + (envCaption != null ? captionHeight : 0) + modSectionHeight;
         int chromeHeight = listOffsetFromTop + 39 + errorReserve;
         int sizingRows = rows.size();
         int desiredHeight = sizingRows == 0
@@ -652,7 +654,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         clear.setVisible(showClear);
         clear.setEnabled(!syncing && ScenarioControlsView.hasCustomSelection(options, rowInput));
 
-        int utilY = bounds.y() + 27;
+        int utilY = bounds.y() + 36;
         if (!showClear) {
             int twoWidth = Math.max(0, (innerWidth - 4) / 2);
             probe.setBounds(left, utilY, twoWidth, 18);

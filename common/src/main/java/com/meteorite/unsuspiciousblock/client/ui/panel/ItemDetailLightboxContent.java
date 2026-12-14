@@ -33,7 +33,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableForma
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
@@ -243,7 +242,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
         // 右上角动作按钮组
         int btnCursorX = x + width - CARD_PAD;
-        if (onRecommend != null && (!data.adjustmentHints().isEmpty() || data.probability() instanceof Probability.Excluded)) {
+        if (onRecommend != null && data.removal() == null && !data.adjustmentHints().isEmpty()) {
             Component label = ScenarioSession.text("recommend.title");
             int btnW = font.width(label) + 22;
             btnCursorX -= btnW;

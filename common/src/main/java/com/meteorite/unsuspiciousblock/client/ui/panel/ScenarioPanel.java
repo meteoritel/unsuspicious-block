@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.meteosuikit.api.control.UiControls;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
 import com.meteorite.meteosuikit.api.input.UiAction;
@@ -50,7 +52,9 @@ import static com.meteorite.unsuspiciousblock.client.state.ScenarioSession.text;
 public final class ScenarioPanel implements UiInputContainer {
     /** 场景选择器文本带之外的固定占用：左右内边距、下拉图标与图标间隔。 */
     private static final int SCENE_LABEL_RESERVED = 2 + UiAtlas.ICON_SIZE + 3 + 2;
-    private static final int ACTION_WIDTH = 64;
+    private static final int STATUS_WIDTH = 18;
+    private static final int CONTROL_GAP = 2;
+    private static final int BUTTON_PADDING = 10;
 
     private final UiControlGroup controls = new UiControlGroup();
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
@@ -138,26 +142,9 @@ public final class ScenarioPanel implements UiInputContainer {
         boolean ready = status == Status.CACHED;
         var modifiers = presentation.modifierNotices();
 
-        UiControl scene = place("scene", UiControlRole.SECONDARY, x, y + 6, width - ACTION_WIDTH - 2);
-        scene.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
-        Component summary = fitSceneSummary(font, ScenarioLabel.selectionSummary(options, choice.input()),
-                width - ACTION_WIDTH - 2);
-        sceneTooltip = ScenarioLabel.selectionTooltipSpec(options, choice.input());
-        scene.configure(font, summary, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(),
-                UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
-                sceneTooltip.lines(),
-                () -> {
-                    if (openConditions != null) {
-                        openConditions.run();
-                    }
-                });
-        sceneControl = scene;
-
-        boolean canCalculate = status.canCalculate();
         var sources = ScenarioControlsView.Modifiers.current(presentation);
-        Set<ResourceLocation> excludedRules = sources.excludedRules();
-        boolean showModifierAction = ready && (!sources.summaries().isEmpty() || !modifiers.isEmpty() || !options.controls().mods().isEmpty()
-                || !excludedRules.isEmpty());
+        var controlMods = options.controls().mods();
+        boolean showMods = !modifiers.isEmpty() || !controlMods.isEmpty() || !sources.summaries().isEmpty();
         var projectionCoverage = presentation.projectionCoverage();
         List<Component> projectionHints = new ArrayList<>();
         if (presentation.possibleUnlisted()) {
@@ -171,44 +158,76 @@ public final class ScenarioPanel implements UiInputContainer {
                             .copy().withStyle(TooltipBuilder.HINT)));
         }
 
-        UiControlRole actionRole = showModifierAction ? UiControlRole.SECONDARY : UiControlRole.PRIMARY;
-        UiControl calculate = place("calculate", actionRole, x + width - ACTION_WIDTH, y + 6, ACTION_WIDTH);
-        calculate.setFocusable(true);
-        if (showModifierAction) {
-            boolean hasBaseline = sources.hasBaseline();
-            boolean conditionalOnly = hasBaseline && allConditionalAssumptions(modifiers, excludedRules);
-            Component scope;
-            if (!choice.disabledMods().isEmpty()) {
-                scope = text("scope.excluded_count", choice.disabledMods().size());
-            } else {
-                scope = text("modifiers.affected_button");
-            }
-            var modifierTooltip = buildModifierTooltipSpec(sources.summaries(), options.controls().mods(),
-                    choice.disabledMods(), hasBaseline, conditionalOnly, excludedRules, advanced);
-            List<Component> tooltip = new ArrayList<>(modifierTooltip.lines());
-            tooltip.addAll(projectionHints);
-            actionTooltip = UiRichTooltipSpec.of(tooltip);
-            calculate.configure(font, scope, null, actionTooltip.lines(), openModifiers);
-            calculate.setAccessibleName(scope);
-            calculate.setEnabled(true);
-        } else {
-            String labelKey = canCalculate ? "calculate" : "results.status." + status.key();
-            String coverage = result == null ? "" : result.coverage(projectionCoverage.candidatesComplete());
-            List<Component> tooltip = new ArrayList<>(buildCalculateTooltipLines(presentation.calculation(), canCalculate));
+        String coverage = result == null ? "" : result.coverage(projectionCoverage.candidatesComplete());
+        boolean showStatus = !ready || sources.hasBaseline() || !"full".equals(coverage) || !projectionHints.isEmpty();
+        boolean canCalculate = status.canCalculate();
+        Component action = text(status == Status.UNCOMPUTED ? "calculate" : "retry");
+        Component mods = text("mods_short");
+        int statusWidth = canCalculate ? font.width(action) + BUTTON_PADDING : STATUS_WIDTH;
+        int modsWidth = font.width(mods) + BUTTON_PADDING;
+        int sceneWidth = width;
+        if (showStatus) {
+            sceneWidth -= statusWidth + CONTROL_GAP;
+        }
+        if (showMods) {
+            sceneWidth -= modsWidth + CONTROL_GAP;
+        }
+
+        UiControl scene = place("scene", UiControlRole.SECONDARY, x, y + 6, sceneWidth);
+        scene.setSkin(UnsuspiciousUiTheme.QUIET_BUTTON_SKIN);
+        var selection = ScenarioLabel.selectionSummary(options, choice.input());
+        Component summary = switch (JournalProbability.outputScope()) {
+            case WITHIN_CALL -> text("within_call").copy().append(" · ").append(selection);
+            case PREVIEW -> text("preview").copy().append(" · ").append(selection);
+            case ITEM, FINAL, CHILD -> selection;
+        };
+        sceneTooltip = ScenarioLabel.selectionTooltipSpec(options, choice.input());
+        scene.configure(font, fitSceneSummary(font, summary, sceneWidth),
+                UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), UiAtlas.icon(UiAtlas.Icon.CHEVRON_DOWN),
+                sceneTooltip.lines(), openConditions == null ? null : openConditions::run);
+        scene.setAccessibleName(summary);
+        sceneControl = scene;
+
+        actionControl = null;
+        actionTooltip = UiRichTooltipSpec.EMPTY;
+        if (showStatus) {
+            var role = canCalculate ? UiControlRole.PRIMARY : UiControlRole.SECONDARY;
+            var slot = place("calculate", role, x + sceneWidth + CONTROL_GAP, y + 6, statusWidth);
+            var tooltip = new ArrayList<>(buildCalculateTooltipLines(presentation.calculation(), canCalculate));
             if (!coverage.isEmpty()) {
                 tooltip.add(text("results.coverage." + coverage + ".hint").copy().withStyle(TooltipBuilder.HINT));
             }
+            if (sources.hasBaseline()) {
+                tooltip.add(text("modifiers.baseline_hint").copy().withStyle(TooltipBuilder.CONDITION_PROBABILISTIC));
+                for (var source : sources.summaries().values()) {
+                    if (source.hasExcludedBaseline()) {
+                        tooltip.add(source.displayName().copy().withStyle(TooltipBuilder.LABEL));
+                    }
+                }
+            }
             tooltip.addAll(projectionHints);
-            Component displayStatus = coverage.isEmpty() || "full".equals(coverage)
-                    ? text(labelKey) : text("results.coverage." + coverage);
+            if (canCalculate) {
+                slot.configure(font, action, null, tooltip, () -> JournalClientConnection.scenario().request(table, true));
+                slot.setAccessibleName(action);
+            } else {
+                var icon = ready ? UiAtlas.icon(UiAtlas.Icon.HELP) : UiAtlas.statusBadge(status);
+                UiControls.configureIcon(slot, font, icon, tooltip, null);
+                slot.setAccessibleName(ready ? tooltip.getLast() : text("results.status." + status.key()));
+            }
+            slot.setEnabled(true);
+            actionControl = slot;
             actionTooltip = UiRichTooltipSpec.of(tooltip);
-            calculate.configure(font, displayStatus,
-                    null, List.copyOf(tooltip),
-                    () -> JournalClientConnection.scenario().request(table, true));
-            calculate.setAccessibleName(displayStatus);
-            calculate.setEnabled(canCalculate);
         }
-        actionControl = calculate;
+
+        if (showMods) {
+            var rules = sources.excludedRules();
+            boolean conditional = sources.hasBaseline() && allConditionalAssumptions(modifiers, rules);
+            var description = buildModifierTooltipSpec(sources.summaries(), controlMods,
+                    choice.disabledMods(), sources.hasBaseline(), conditional, rules, advanced);
+            var button = place("modifiers", UiControlRole.SECONDARY, x + width - modsWidth, y + 6, modsWidth);
+            button.configure(font, mods, null, description.lines(), openModifiers);
+            button.setAccessibleName(text("scope.heading"));
+        }
 
         controls.endUpdate();
     }
@@ -335,6 +354,7 @@ public final class ScenarioPanel implements UiInputContainer {
 
     private UiControl place(String key, UiControlRole role, int left, int top, int controlWidth) {
         UiControl control = controls.obtain(key, role);
+        control.setLayoutKey("journal/scenario/" + key);
         control.setBounds(left, top, controlWidth, 16);
         return control;
     }
