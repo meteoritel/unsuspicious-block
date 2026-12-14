@@ -5,6 +5,7 @@ from json import loads
 from math import sqrt
 from random import Random
 
+from probelib.cases import catalog_generation
 from loot_injection.run import SOURCE, expression, rebuild_tables
 from probelib.autojs import ProbeError
 from probelib.runtime import write_json
@@ -135,8 +136,9 @@ def verify_reload(case, table, spec, record):
         write_json(path, data | variant['fields'])
         if commands := variant.get('commands'):
             case.commands(*commands)
-        generation = control.evaluate(expression('lootInjection', table))['generation']
+        generation = catalog_generation(control)
         rebuild_tables(runtime, control, 'reload', {table: {}}, generation)
+        control.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
         assumptions = spec.get('assumptions', {})
         row = {'variant': variant['name']}
         measurements.append(row)

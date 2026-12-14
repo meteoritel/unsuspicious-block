@@ -4,7 +4,9 @@ import re
 import shutil
 from time import monotonic
 
-from loot_injection.run import SOURCE, bind_order_expectations, contains, expression, record_baseline_runs
+from loot_injection.packages import SOURCE, pack_files
+from loot_injection.catalog_readback import BaselineLog, PAGE, collect_pages, expression
+from loot_injection.run import bind_order_expectations, contains
 from probelib.autojs import ProbeError
 from probelib.cases import catalog_generation
 from probelib.runtime import digest, write_json
@@ -15,7 +17,6 @@ PREFIX = 'usb_loot_probe:archaeology/compat_'
 TYPE = 'usb_loot_probe:compat_'
 COMPONENT_PHASE = 'confirmation'
 PHASES = ['initial', 'reports', 'overlay', 'restore', COMPONENT_PHASE]
-PAGE = 4
 
 
 def prepare_compatibility(args, expected):
@@ -47,10 +48,10 @@ def prepare_compatibility(args, expected):
     resources = set()
     modifiers = []
     for pack in [*args.datapack, SOURCE / expected['overlay']]:
-        if not (pack / 'pack.mcmeta').is_file():
-            raise ProbeError(f'缺少包元数据 {pack.name}')
-        for path in sorted((pack / 'data').rglob('*.json')):
-            key = path.relative_to(pack / 'data').as_posix()
+        for relative, path in pack_files(pack).items():
+            if not relative.startswith('data/') or not relative.endswith('.json'):
+                continue
+            key = relative.removeprefix('data/')
             data = json.loads(path.read_text(encoding='utf-8'))
             if key == 'neoforge/loot_modifiers/global_loot_modifiers.json':
                 if data['replace'] or set(modifiers).intersection(data['entries']):
@@ -59,6 +60,18 @@ def prepare_compatibility(args, expected):
             elif key in resources:
                 raise ProbeError(f'夹具资源冲突 {key}')
             resources.add(key)
+    descriptions = 'data/usb_loot_probe/unsuspiciousblock/loot_condition_descriptions'
+    overlay = SOURCE / expected['overlay'] / descriptions
+    conflicts = [json.loads((overlay / f'conflict_{suffix}.json').read_bytes()) for suffix in ('a', 'b')]
+    invalid = json.loads((overlay / 'bad_version.json').read_bytes())
+    unknown = json.loads((SOURCE / 'condition-compat' / descriptions / 'unknown.json').read_bytes())
+    if conflicts[0] != conflicts[1] or not contains(conflicts[0], dict(
+            schema_version=3, condition_type=TYPE + 'invalid', residual=dict(kind='unknown'))):
+        raise ProbeError('覆盖包需保留针对同一条件的重复声明冲突')
+    if invalid != dict(schema_version=99, condition_type=TYPE + 'version'):
+        raise ProbeError('覆盖包需保留不支持的版本 99 声明')
+    if not contains(unknown, dict(schema_version=3, condition_type=TYPE + 'unknown', residual=dict(kind='unknown'))):
+        raise ProbeError('基础包需保留未知残余条件')
     expected['modifiers'] = modifiers
     for table in expected['tables']:
         namespace, path = table.split(':', 1)
@@ -95,26 +108,6 @@ def state(control, tables=()):
 def pack_snapshot(server):
     packs = server / 'world/datapacks'
     return {file.relative_to(packs).as_posix(): digest(file) for file in packs.rglob('*') if file.is_file()}
-
-
-def tables_at(control, specs, generation, stage):
-    pending = list(specs)
-    rows = {}
-    bindings = [table for table in specs if 'toolBindings' in specs[table]]
-    while pending:
-        page = pending[:PAGE]
-        batch = wait_for(lambda: control.evaluate(expression('compatibilityTables', page, bindings)),
-                         lambda value: value and value['rows'], timeout=150)
-        snapshot = batch['state']
-        if int(snapshot['generation']) != generation or stage.setdefault('snapshot', snapshot) != snapshot:
-            stage['invalidated'] = snapshot
-            raise ProbeError('采集期间目录发生变化，已丢弃旧页')
-        for table, row in batch['rows'].items():
-            if row['generation'] != generation:
-                raise ProbeError(f'{table} 在读回时换代')
-            pending.remove(table)
-            rows[table] = row
-    return rows
 
 
 def report(runtime, server, command, generation, action):
@@ -165,16 +158,15 @@ def compare_positions(before, after):
     return differences
 
 
-def verify_compatibility(runtime, server, expected, result):
+def verify_compatibility(runtime, server, expected, result, overlay_input):
     settings = server / 'config/unsuspiciousblock/condition-trust.json'
-    write_json(settings, dict(schema_version=1, allow=[]))
-    write_json(server / 'world/serverconfig/unsuspiciousblock-loot-tracking.json',
-               dict(schema_version=1, blackbox_probing_enabled=True, blackbox_probing_blacklist=[]))
+    log = BaselineLog(server)
     started = monotonic()
     control = runtime.start('server', wait_for_tick=True)
     install(control)
     client = runtime.start('client')
-    wait_for(lambda: client.evaluate('Probe.ready()'), lambda row: row['player'], timeout=100)
+    with runtime.metrics.measure('client.playerReady'):
+        wait_for(lambda: client.evaluate('Probe.ready()'), lambda row: row['player'], timeout=100)
     result['activeOrder'] = bind_order_expectations(control, expected)
     current = wait_for(lambda: catalog_generation(control), lambda value: value > 0, timeout=150)
     result['startupSeconds'] = monotonic() - started
@@ -295,6 +287,10 @@ def verify_compatibility(runtime, server, expected, result):
                 overlay = expected['overlay']
                 prepared = runtime.directory / overlay
                 shutil.copytree(SOURCE / overlay, prepared)
+                stage['overlayFiles'] = {file.relative_to(prepared).as_posix(): digest(file)
+                                         for file in prepared.rglob('*') if file.is_file()}
+                if stage['overlayFiles'] != overlay_input['files']:
+                    raise ProbeError('覆盖包与启动计划不一致')
                 prepared.rename(server / 'world/datapacks' / overlay)
                 command = 'reload'
             else:
@@ -337,9 +333,9 @@ def verify_compatibility(runtime, server, expected, result):
                   sorted(expected['modifiers']), critical=True)
             action('warm-' + phase, expression('compatibilityWarm', list(targets)))
             collecting = monotonic()
-            rows = stage['tables'] = tables_at(control, targets, current, stage)
+            rows = stage['tables'] = collect_pages(control, targets, stage, mode='compatibility', generation=current)
             stage['collectionSeconds'] = monotonic() - collecting
-            record_baseline_runs(server, targets, rows)
+            log.collect(targets, rows)
             stage['window'] = changes(baseline, counters(control))
             permitted = {'params/missing'} if phase == 'overlay' else set()
             if phase == 'overlay':

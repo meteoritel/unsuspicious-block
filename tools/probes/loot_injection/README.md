@@ -6,14 +6,25 @@
 
 ## 启动
 
-准备 `build/probes/artifact.json` 和[本地探针配置](../../../docs/guides/probes.md#2-环境准备与快速校验)。以下命令构建并加载本模块的夹具，启动双端核对联合概率与 UI。
+查看仓内断言场景时可直接运行纯静态预览。省略 `--scenario` 会列出全部命名场景。预览只读取输入并向标准输出写 JSON，跳过环境连接、Gradle、会话创建和游戏启动。独立子命令（如 `fabric-nodes`、`hosts` 和 `observation`）使用各自的入口。
 
 ```powershell
-python tools/probes/run.py loot-injection --background --fixture `
-  --expect tools/probes/loot_injection/joint-input.json
+python tools/probes/run.py loot-injection --plan --scenario negated-ability
+python tools/probes/run.py loot-injection --plan --scenario condition-compat --compatibility-live-only
+python tools/probes/run.py loot-injection --plan --fixture --expect tools/probes/loot_injection/joint-input.json
 ```
 
-条件兼容验收使用 `loot-injection --fixture --expect tools/probes/loot_injection/condition-compat.json`。运行器在同一个全新专服世界依次采集初始目录、导出报告与预览、加载覆盖包、撤销覆盖并核对独立确认批。`result.json` 按阶段保存动作、计数窗口、断言和报告路径。阶段清单管理数据包与重载，运行时省略 `--datapack` 和 `--rebuild-tables`。 实机验收可附 `--compatibility-live-only`，保留原有真实初始目录、原生抽取、报告、覆盖和撤销断言；反射驱动的计数器组件诊断单列在 `excludedPhases`，不计入端到端覆盖。专服未连接真实玩家时，玩家场景发布标为未覆盖，不提交无法发布的 FakePlayer 请求；报告和重载仍按正式路径检查。
+`--scenario` 按断言文件名去掉扩展名选择场景，自动装配仓内夹具、数据包、收录规则、默认语言和重建选项。`--expect` 使用显式参数。两种入口共用装配与断言。预览中的 `requiredMods` 列出需要自行提供的模组，`missingInputs` 提示缺少的参数。模组清单需自行核对版本与依赖。`evolution-ui` 需要用 `--probability-cache` 指定同输入的热缓存。
+
+实机执行前准备 `build/probes/artifact.json` 和[本地探针配置](../../../docs/guides/probes.md#2-环境准备与快速校验)。以下命令启动双端核对联合概率与 UI。
+
+```powershell
+python tools/probes/run.py loot-injection --background --scenario joint-input
+```
+
+会话的 `plan.json` 保存源断言摘要、夹具模式、启动包与阶段变化。`inputOrder` 表示输入顺序。模板底表在复制到隔离世界时展开，`pli` 仅补充目录包中缺失的调用入口。`manifest.json` 的 `scenarioInputs` 记录部署文件和配置摘要。普通场景从 `result.json` 的 `snapshot.packs` 和 `activeOrder` 查看实际激活包和 GLM 顺序，兼容专项按阶段记录。分页观测校验目录代次、修订、哈希和启用包，基准日志按代次和表索引。
+
+条件兼容验收使用 `loot-injection --scenario condition-compat`。运行器在同一个全新专服世界依次采集初始目录、导出报告与预览、加载覆盖包、撤销覆盖并核对独立确认批。`result.json` 按阶段保存动作、计数窗口、断言和报告路径。阶段清单管理数据包与重载，运行时省略 `--datapack` 和 `--rebuild-tables`。 实机验收可附 `--compatibility-live-only`，保留原有真实初始目录、原生抽取、报告、覆盖和撤销断言；反射驱动的计数器组件诊断单列在 `excludedPhases`，不计入端到端覆盖。专服未连接真实玩家时，玩家场景发布标为未覆盖，不提交无法发布的 FakePlayer 请求；报告和重载仍按正式路径检查。
 
 默认从 `.local/probes.json` 读取配置，从 `build/probes/artifact.json` 读取宿主产物。会话输出遵循[运行目录与证据](../../../docs/guides/probes.md#运行目录与证据)。用多个 `--mod` 或 `--mods-dir` 装载附加模组。用 `--include-table` 将表加入隔离世界的目录。使用 `--world` 与 `--server-config` 显式指定复制源。`manifest.json` 记录输入路径、NeoForge 启动参数和模组摘要。
 
@@ -33,7 +44,9 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 
 两个命令各产生一份 `result.json`、真实客户端 PNG 和服务端日志。`observation` 还生成 `observation-*-server.json`，按首次计算、重载和重启记录诊断。
 
-| 断言文件 | 附加输入 | 观察 |
+### 断言场景
+
+| 断言文件 | 使用 `--expect` 时的附加输入 | 观察 |
 | --- | --- | --- |
 | `fixture.json` | `--fixture` | 加载期列表变化、opaque fallback、外部 Mixin 共存、活跃顺序与真实抽取 |
 | `joint-input.json` | `--fixture` | 同边际不同联合分布、前序列表与上下文参数条件、子表非空替换、调用位点、真实 `/loot` 抽取及考古笔记显示 |
@@ -53,6 +66,11 @@ python tools/probes/run.py loot-injection observation --background --artifact bu
 | `relics-artifacts-ui.json` | Relics、Artifacts、Curios、OctoLib、Architectury、`--language zh_cn` | 埋藏宝藏的参考值、遗物候选和单一物品签名、来源组顺序及下钻 |
 | `item-identity.json` | `--datapack tools/probes/loot_injection/item-identity --include-table usb_loot_probe:archaeology/item_identity` | 两个独立的 50% 掉落池各产一种命名变体，目录只收录一个签名，概率为 75% |
 | `direct-items.json` | Nautec、GeckoLib、Curios、Flame Chase Artifacts、`--datapack tools/probes/loot_injection/independent-drops` | 二次条件判定、容器组件、同签名逐件抽签 |
+| `evolution.json` | `--fixture --datapack tools/probes/loot_injection/evolution` | 移除和恢复规则、掉落与解释 |
+| `evolution-binding.json` | `--fixture --datapack tools/probes/loot_injection/evolution-binding` | 绑定与稀疏输入 |
+| `evolution-ui.json` | 同 `evolution.json`，另加 `--probability-cache` | 基准缓存读回及客户端卡片 |
+| `resilience-blackbox.json` | `--fixture` | 黑箱试抽、重启与重载 |
+| `condition-compat.json` | `--fixture` | 条件准入、覆盖与撤销 |
 | `pack-check.json` | 同口径整包模组、配置和世界副本 | 队列收敛，以及远古城、冷水废墟和沙漠水井各自的规则与概率 |
 
 专项清单的 `fixtureDatapackGlms` 使用数据包自带的 GLM 清单，夹具 JAR 仍加载真实 Codec 和游戏资源，但不再同时启用共享 GLM；默认夹具的加载行为不变。对顺序敏感的专项可以声明 `loaderOrderedRules` 和 `loaderOrderedDraws`：只用 Loader 活跃顺序装配独立声明的精确预期，不重排实际掉落，也不放宽规则成员或掉落数量。

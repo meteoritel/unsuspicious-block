@@ -33,7 +33,8 @@ python tools/probes/run.py --background --artifact build/probes/artifact.json --
 python tools/probes/run.py --background --artifact build/probes/artifact.json --suite assets --recipe-card-sealing-previews
 python tools/probes/run.py --artifact build/probes/artifact.json --only cat-bond-command
 python tools/probes/run.py --background --artifact build/probes/artifact.json --only wiki-reader-screenshot --language zh_cn
-python tools/probes/run.py loot-injection --background --fixture --expect tools/probes/loot_injection/joint-input.json
+python tools/probes/run.py loot-injection --plan --scenario joint-input
+python tools/probes/run.py loot-injection --background --scenario joint-input
 python tools/probes/run.py inspect-tooltips --background --artifact build/probes/artifact.json --lang both --shift both
 ```
 
@@ -91,7 +92,9 @@ flowchart TD
     Record --> Report["JUnit XML、HTML 与日志链接"]
 ```
 
-`probelib/selection.py` 登记用例及启动需求。启动需求匹配的相邻用例可以共享会话，改写世界的用例使用独立会话。每个会话单独暂存所需端的启动参数、Mod 和数据包夹具。独立 ModDevGradle 工程提供 Minecraft 与 NeoForge 运行材料，宿主使用指定 JAR。会话的 `manifest.json` 记录产物、夹具摘要、进程与图形环境。
+`probelib/selection.py` 登记用例及启动需求。启动需求匹配的相邻用例可以共享会话，改写世界的用例使用独立会话。核心回归的多会话批次和多语言 Tooltip 巡检在批次内按输入指纹复用启动材料及桥接、夹具 JAR。命中时重新核对产物摘要，启动参数重定位到各自的会话目录。各会话独立保存模组副本、配置、世界、缓存和日志。独立 ModDevGradle 工程提供 Minecraft 与 NeoForge 运行材料，宿主使用指定 JAR。会话的 `manifest.json` 记录产物、夹具摘要、进程与图形环境。
+
+会话结束后，`metrics` 记录阶段耗时、Gradle 调用、游戏 JVM 启动、重载命令和分端 RPC 请求及响应字节。`preparations` 标记独立准备、首次构建、复用或失效。核心入口的 `probe-run.json` 汇总整批数据。阶段耗时存在嵌套，比较总耗时使用最外层 `elapsedMs`。
 
 `datapack/` 保存世界搭建函数和固定夹具，控制台或 JS 可调用同一函数。`scripts/` 负责读取游戏状态、操作真实客户端和检查双端同步。Python 场景复用 Case 编排动作和等待，`probelib/screenshots.py` 统一采集和校验 PNG。UI 从活动布局按业务 key 或语义选择器解析命中，经 Screen 和 NeoForge Hook 派发。
 

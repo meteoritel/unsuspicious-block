@@ -3,26 +3,22 @@ import argparse
 import json
 from pathlib import Path
 import re
-import shutil
+import sys
 
-from diagnostics.loot_simulation_profile import COMPLETION, MEASUREMENT_CACHE
+from loot_injection.catalog_readback import BaselineLog, collect_pages, expression
 from diagnostics.read_loot_probability_save import iter_buckets
 from probelib.autojs import ProbeError
-from probelib.cases import Case
+from probelib.cases import Case, catalog_generation
 from probelib.environment import DEFAULT_CONFIG_PATH, add_session_arguments as register_session_arguments, open_session
 from probelib.report import render_subcommand
-from probelib.runtime import LOOT_CACHE_PATH, LaunchNeeds, WITH_CLIENT, read_artifact, write_json
+from probelib.runtime import write_json
 from probelib.scenes import ARENA_POSITION, ARENA_ROTATION, build_scene, load_area, move_player, require_blocks
 from probelib.verdicts import wait_for
+from loot_injection.scenarios import SCENARIOS, assemble, render_plan
 
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[2]
-
-
-def expression(name, *args):
-    arguments = ', '.join(json.dumps(value) for value in args)
-    return f'Probe.{name}({arguments})'
 
 
 def contains(actual, expected):
@@ -41,8 +37,6 @@ def bind_order_expectations(control, expected):
     variants = expected.pop('orderedTables', {})
     ordered_draws = expected.pop('loaderOrderedDraws', {})
     ordered_rules = expected.pop('loaderOrderedRules', False)
-    if not (variants or ordered_draws or ordered_rules):
-        return None
     active = control.evaluate('Probe.lootInjectionActiveOrder()')
     positions = {rule: index for index, rule in enumerate(active)}
 
@@ -77,58 +71,16 @@ def bind_order_expectations(control, expected):
     return active
 
 
-def declare_fixture_invocations(server, tables):
-    fixtures = [
-        table for table in tables
-        if table.startswith(('usb_loot_probe:', 'usb_probability:'))
-    ]
-    if not fixtures:
-        return
-    datapacks = server / 'world/datapacks'
-    pack = datapacks / 'pli'
-    for table in fixtures:
-        namespace, path = table.split(':', 1)
-        rel = Path('data') / namespace / 'unsuspiciousblock' / 'loot_invocation_entries' / f'{path}.json'
-        if datapacks.exists() and any((existing / rel).exists() for existing in datapacks.iterdir() if existing.is_dir()):
-            continue
-        if not (pack / 'pack.mcmeta').exists():
-            write_json(pack / 'pack.mcmeta', {'pack': {'pack_format': 48, 'description': 'Probe chest invocations'}})
-        write_json(pack / rel, {'schema_version': 1, 'table': table, 'host': 'minecraft:chest'})
-
-
-def observe(control, tables):
-    observations = {}
-    for table, expected in tables.items():
-        row = wait_for(lambda: control.evaluate(expression('lootInjection', table)),
-                       lambda value: not value['busy'] and value['status'] != 'PENDING', timeout=150)
+def observe(control, tables, stage=None, generation=None):
+    observations = collect_pages(control, tables, stage if stage is not None else {}, generation=generation)
+    for table, row in observations.items():
         sites = row['calls']
         identities = [(site['source'], site['position']) for site in sites]
         if len(identities) != len(set(identities)):
             raise AssertionError(f'{table} 的生效调用位点身份重复: {identities}')
         if any(not site['position'] or not site['target'] for site in sites):
             raise AssertionError(f'{table} 存在不完整的生效调用位点: {sites}')
-        if 'toolBindings' in expected:
-            row['toolBindings'] = control.evaluate(expression('lootToolBindings', table))
-        observations[table] = row
     return observations
-
-
-def record_baseline_runs(server, expectations, observations):
-    if not any('baselineRun' in spec for spec in expectations.values()):
-        return
-
-    log = (server / 'logs/latest.log').read_text(encoding='utf-8')
-    completed = {(match['table'], int(match['generation'])) for match in COMPLETION.finditer(log)
-                 if match['publication'] == 'BASELINE'}
-    lookups = {}
-    for match in MEASUREMENT_CACHE.finditer(log):
-        if match['baseline'] == 'true':
-            identity = (match['table'], int(match['generation']))
-            lookups.setdefault(identity, []).append(match['status'])
-
-    for table, observation in observations.items():
-        identity = (table, observation['generation'])
-        observation['baselineRun'] = {'computed': identity in completed, 'cacheLookups': lookups.get(identity, [])}
 
 
 def draw_samples(control, specs, output):
@@ -163,11 +115,9 @@ def update_configuration(runtime, control, changes, baseline):
                 raise ProbeError(f'配置夹具未找到待替换文本: {path}')
             path.write_text(updated, encoding='utf-8')
         tables = change['expect']['tables']
-        first = next(iter(tables))
-        wait_for(lambda: control.evaluate(expression('lootInjection', first)),
-                 lambda row: row['generation'] > previous, timeout=75)
+        generation = wait_for(lambda: catalog_generation(control), lambda value: value > previous, timeout=75)
         control.evaluate(expression('lootInjectionUnlock', list(tables)))
-        current = observe(control, tables)
+        current = observe(control, tables, generation=generation)
         observed = {'tables': current}
         results.append(observed)
         if 'drawSamples' in change:
@@ -178,12 +128,14 @@ def update_configuration(runtime, control, changes, baseline):
 
 
 def rebuild_tables(runtime, control, command, tables, previous):
-    runtime.console.command(command)
-    first = next(iter(tables))
-    wait_for(lambda: control.evaluate(expression('lootInjection', first)),
-             lambda row: row['generation'] > previous, timeout=150)
-    control.evaluate(expression('lootInjectionUnlock', list(tables)))
-    return observe(control, tables)
+    with runtime.metrics.measure('catalog.' + ('reload' if command == 'reload' else 'rebuild')):
+        runtime.console.command(command)
+        generation = wait_for(lambda: catalog_generation(control), lambda value: value > previous, timeout=150)
+        if command == 'reload':
+            runtime.install('server')
+            control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
+        control.evaluate(expression('lootInjectionUnlock', list(tables)))
+        return observe(control, tables, generation=generation)
 
 
 def discover_client_tables(case, expected):
@@ -228,7 +180,8 @@ def observe_client(runtime, expected, result, frequency_specs):
     if frequency_specs:
         client.install((ROOT / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8'))
         client.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
-    wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
+    with runtime.metrics.measure('client.playerReady'):
+        wait_for(lambda: client.evaluate('Probe.ready()'), lambda state: state['player'], timeout=90)
     runtime.console.command(
         'gamerule doDaylightCycle false',
         'gamerule doWeatherCycle false',
@@ -377,12 +330,7 @@ def profile(runtime, control, tables, seconds):
     runtime.console.wait(lambda line, _: 'profiler is now running' in line.lower() or None,
                          timeout=20, description='启动 spark profiler')
     old = max(row['generation'] for row in tables.values())
-    runtime.console.command('usb journal catalog rebuild')
-    table = next(iter(tables))
-    wait_for(lambda: control.evaluate(expression('lootInjection', table)),
-             lambda row: row['generation'] > old, timeout=150)
-    control.evaluate(expression('lootInjectionUnlock', list(tables)))
-    observe(control, tables)
+    rebuild_tables(runtime, control, 'usb journal catalog rebuild', tables, old)
     saved = wait_for(lambda: set(directory.glob('*.sparkprofile')) - existing, bool, timeout=seconds + 30)
     after = control.evaluate(expression('lootInjectionTicks'))
     runtime.console.command('spark tps')
@@ -483,7 +431,10 @@ def parse(argv):
     parser = argparse.ArgumentParser(prog='run.py loot-injection', description=__doc__,
                                      epilog='钓鱼与 Lootr 宿主专项：run.py loot-injection hosts --help')
     add_session_arguments(parser, include_heap=True)
-    parser.add_argument('--expect', required=True, type=Path)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--expect', type=Path)
+    selection.add_argument('--scenario', choices=sorted(SCENARIOS), help='按仓内场景名装配常用夹具与专项参数')
+    parser.add_argument('--plan', action='store_true', help='输出纯静态输入清单与预期摘要，不启动游戏')
     parser.add_argument('--fixture', action='store_true', help='构建并加载本模块的 GLM 夹具')
     parser.add_argument('--mod', action='append', type=Path, default=[])
     parser.add_argument('--mods-dir', type=Path)
@@ -501,7 +452,7 @@ def parse(argv):
     parser.add_argument('--spark-cold', action='store_true')
     parser.add_argument('--native-map', type=Path)
     parser.add_argument('--structure-facts', help='对指定结构验证已加载地点事实')
-    parser.add_argument('--language', default='en_us')
+    parser.add_argument('--language')
     args = parser.parse_args(argv)
     if args.spark_seconds is not None and args.spark_seconds <= 0:
         parser.error('--spark-seconds 须大于零')
@@ -515,6 +466,11 @@ def parse(argv):
                 raise ValueError('目录中没有测量或黑箱试抽分桶')
         except ValueError as error:
             parser.error(f'--probability-cache: {error}')
+    if not (args.expect or args.scenario):
+        if not args.plan:
+            parser.error('执行场景需要 --scenario 或 --expect')
+        if argv != ['--plan']:
+            parser.error('预览附加参数时请指定 --scenario 或 --expect')
     return args
 
 
@@ -524,9 +480,7 @@ def verify_blackbox_client(runtime, server, expected, *, fixture):
     enable_observation_diagnostics(runtime)
     if fixture:
         from loot_injection.blackbox_fixture import run
-        from loot_injection.observation_fixture import install_blackbox
-
-        pack = install_blackbox(server / 'world')
+        pack = server / 'world/datapacks/loot-blackbox'
         execute = lambda case, record: run(case, pack, record)
     else:
         from loot_injection.linked_mod_ui import run
@@ -566,92 +520,45 @@ def main(argv):
         from loot_injection import hosts
         return hosts.main(argv[1:])
     args = parse(argv)
-    expected = json.loads(args.expect.read_text(encoding='utf-8'))
-    if args.compatibility_live_only and 'phases' not in expected:
-        raise ProbeError('--compatibility-live-only 只支持条件兼容专项')
-    excluded_phases = []
-    if 'phases' in expected:
-        from loot_injection.compatibility import COMPONENT_PHASE, prepare_compatibility
-        prepare_compatibility(args, expected)
-        if args.compatibility_live_only:
-            expected['phases'].remove(COMPONENT_PHASE)
-            excluded_phases.append(dict(phase=COMPONENT_PHASE, reason='component_only'))
-    datapack_glms = expected.pop('fixtureDatapackGlms', False)
-    if datapack_glms and (not args.fixture or not any(
-            (source / 'data/neoforge/loot_modifiers/global_loot_modifiers.json').is_file()
-            for source in args.datapack)):
-        raise ProbeError('专项目录需要 --fixture 以及显式声明活跃 GLM 的数据包')
+    try:
+        if args.plan:
+            return render_plan(args)
+        scenario = assemble(args)
+    except (ProbeError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f'场景装配失败: {error}', file=sys.stderr)
+        return 2
+    expected = scenario.expected
     blackbox_fixture = expected.get('blackboxFixture', False)
     linked_ui = 'linkedModUi' in expected
-    if blackbox_fixture and (not args.fixture or args.world or args.native_map or args.structure_facts):
-        raise ProbeError('黑箱断言使用 --fixture 和全新超平坦世界')
-    frequency_specs = expected.pop('frequency', {})
-    tables = expected['tables']
-    if not tables:
-        raise ProbeError('至少声明一个待观察的表')
-    frequency_fixtures = ('data/usb_probe/function/loot_frequency/relics.mcfunction',) if frequency_specs else ()
-    sides = WITH_CLIENT if 'client' in expected or blackbox_fixture or linked_ui or 'phases' in expected else ('server',)
-    needs = LaunchNeeds(sides, frequency_fixtures, language=args.language, loot_fixture=args.fixture,
-                        loot_fixture_datapack_glms=datapack_glms)
-    read_artifact(args.artifact)
-    runtime = session(args, needs, 'loot-injection', loot_profile='true')
+    runtime = session(args, scenario.needs, 'loot-injection', loot_profile='true')
     if 'phases' in expected:
         runtime.config = {**runtime.config, 'sparkJar': None}
     result = dict(expected=expected)
-    if excluded_phases:
-        result['excludedPhases'] = excluded_phases
+    if excluded := scenario.plan['excludedPhases']:
+        result['excludedPhases'] = excluded
     try:
-        mods = [*args.mod]
-        if args.mods_dir:
-            mods.extend(sorted(args.mods_dir.glob('*.jar')))
-        if (args.native_map or args.structure_facts) and args.world:
-            raise ProbeError('结构夹具使用全新普通世界')
-        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=tuple(mods),
+        write_json(runtime.directory / 'plan.json', scenario.plan)
+        runtime.prepare(args.artifact, installed_server=args.installed_server, extra_mods=scenario.mods,
                         offline=args.offline, world=args.world)
-        runtime.manifest['scenarioInputs'] = dict(
-            world=str(args.world.resolve()) if args.world else None,
-            serverConfig=str(args.server_config.resolve()) if args.server_config else None,
-            probabilityCache=str(args.probability_cache.resolve()) if args.probability_cache else None,
-            datapacks=[str(source.resolve()) for source in args.datapack],
-            assertions=str(args.expect.resolve()))
+        with runtime.metrics.measure('scenario.install'):
+            scenario.install(args, runtime)
         server = runtime.directory / 'server'
-        if args.native_map or args.structure_facts:
-            properties = server / 'server.properties'
-            settings = properties.read_text(encoding='utf-8').replace('level-type=minecraft:flat', 'level-type=minecraft:normal')
-            properties.write_text(settings, encoding='utf-8')
-        if args.server_config:
-            shutil.copytree(args.server_config, server / 'config', dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns('autojs.json'))
-        if args.include_table:
-            config = server / 'world/serverconfig/unsuspiciousblock-loot-tracking.json'
-            config.parent.mkdir(parents=True, exist_ok=True)
-            settings = json.loads(config.read_text(encoding='utf-8')) if config.exists() else {'schema_version': 1}
-            current = settings.get('additional_tracking_rules', [])
-            settings['additional_tracking_rules'] = list(dict.fromkeys([*current, *args.include_table]))
-            write_json(config, settings)
-        if args.probability_cache:
-            shutil.copytree(args.probability_cache, server / 'world' / LOOT_CACHE_PATH)
-        for source in args.datapack:
-            shutil.copytree(source, server / 'world/datapacks' / source.name)
-        declared = set(tables) | expected.get('worldDraws', {}).keys()
-        for change in expected.get('configuration', []):
-            declared.update(change['expect']['tables'])
-        declare_fixture_invocations(server, sorted(declared))
         if 'phases' in expected:
             from loot_injection.compatibility import verify_compatibility
-            verify_compatibility(runtime, server, expected, result)
+            verify_compatibility(runtime, server, expected, result, scenario.plan['phasePackages'][0]['enable'])
         elif blackbox_fixture or linked_ui:
             result['clientCase'] = verify_blackbox_client(runtime, server, expected, fixture=blackbox_fixture)
             if result['clientCase']['cleanupErrors']:
                 raise ProbeError('黑箱掉落场景清理失败，见 client-assertions.json')
             result['passed'] = True
         else:
-            verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result)
+            verify_existing_expectations(args, expected, scenario.frequency, runtime, server, expected['tables'], result)
     except Exception as error:
         result['failure'] = str(error)
         raise
     finally:
         result['cleanupErrors'] = runtime.close()
+        result['metrics'] = runtime.manifest['metrics']
         write_json(runtime.directory / 'result.json', result)
         exit_code = 2 if result['cleanupErrors'] else (0 if result.get('passed') else 1)
         client_case = result.get('clientCase', {})
@@ -714,12 +621,12 @@ def inspect_explanations(runtime, server, result, expectations):
 def verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result):
     control = runtime.start('server', wait_for_tick=True)
     control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
-    active_order = bind_order_expectations(control, expected)
-    if active_order is not None:
-        result['activeOrder'] = active_order
+    result['activeOrder'] = bind_order_expectations(control, expected)
+    log = BaselineLog(server)
     if args.spark_cold:
         result['sparkCold'] = save_cold_profile(runtime)
-    result['beforeUnlock'] = {table: control.evaluate(expression('lootInjection', table)) for table in tables}
+    with runtime.metrics.measure('catalog.beforeUnlock'):
+        result['beforeUnlock'] = collect_pages(control, tables, {}, mode='beforeUnlock')
     if any(row['busy'] for row in result['beforeUnlock'].values()):
         raise AssertionError('已有未解锁表的基准求值任务，见 result.json')
     if 'scenarios' in expected:
@@ -728,17 +635,11 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
             if outcome != 'UNKNOWN_TABLE':
                 raise AssertionError(f'未解锁表接受了场景请求 {table}: {outcome}')
     control.evaluate(expression('lootInjectionUnlock', list(tables)))
-    result['tables'] = observe(control, tables)
-    record_baseline_runs(server, tables, result['tables'])
+    with runtime.metrics.measure('catalog.collect'):
+        result['tables'] = observe(control, tables, result)
+    log.collect(tables, result['tables'], samples='sampleCounts' in expected)
     if 'sampleCounts' in expected:
-        server_log = (server / 'logs/latest.log').read_text(encoding='utf-8')
-        samples = {match['table']: 0 for match in MEASUREMENT_CACHE.finditer(server_log)
-                   if match['status'] == 'hit' and match['baseline'] == 'true'}
-        samples.update({
-            match['table']: int(match['samples']) for match in COMPLETION.finditer(server_log)
-            if match['publication'] == 'BASELINE'
-        })
-        result['sampleCounts'] = samples
+        result['sampleCounts'] = log.samples.copy()
     if 'scenarios' in expected:
         result['scenarios'] = {}
         for table, wanted in expected['scenarios'].items():
@@ -755,7 +656,8 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
         result['draws'] = {table: control.evaluate(expression('lootInjectionDraw', table)) for table in draw_tables}
     if 'drawSamples' in expected:
         result['drawSamples'] = {}
-        draw_samples(control, expected['drawSamples'], result['drawSamples'])
+        with runtime.metrics.measure('catalog.drawSamples'):
+            draw_samples(control, expected['drawSamples'], result['drawSamples'])
     if 'worldDraws' in expected:
         runtime.console.command('forceload add -16 -16 15 15')
         wait_for(lambda: control.evaluate('Probe.lootInjectionDrawReady()'), bool, timeout=30)
@@ -774,7 +676,8 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
     if 'explain' in expected:
         inspect_explanations(runtime, server, result, expected['explain'])
     if 'client' in expected:
-        observe_client(runtime, expected['client'], result, frequency_specs)
+        with runtime.metrics.measure('client.observe'):
+            observe_client(runtime, expected['client'], result, frequency_specs)
     verdict = {key: value for key, value in expected.items() if key not in ('configuration', 'drawSamples', 'explain')}
     if 'client' in verdict:
         verdict['client'] = {table: {key: value for key, value in wanted.items()
@@ -788,18 +691,20 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
         for key, command in (('afterReload', 'reload'), ('afterRebuild', 'usb journal catalog rebuild')):
             current = rebuild_tables(runtime, control, command, tables, previous)
             result[key] = current
-            record_baseline_runs(server, tables, current)
+            log.collect(tables, current)
             previous = max(row['generation'] for row in current.values())
             if not contains(current, tables):
                 raise AssertionError(f'{command} 后目录断言失败，见 result.json')
     if 'configuration' in expected:
         result['configuration'] = update_configuration(runtime, control, expected['configuration'], current)
+        if result['configuration']:
+            current = result['configuration'][-1]['tables']
         if not contains(result['configuration'], [change['expect'] for change in expected['configuration']]):
             raise AssertionError('配置生效后的概率不匹配，见 result.json')
     if args.spark_seconds:
-        result['spark'] = profile(runtime, control, result['tables'], args.spark_seconds)
+        result['spark'] = profile(runtime, control, current, args.spark_seconds)
     if args.native_map:
-        result['nativeMap'] = native_map(runtime, control, json.loads(args.native_map.read_text(encoding='utf-8')))
+        result['nativeMap'] = native_map(runtime, control, args.native_map_data)
     if args.structure_facts:
         result['locationFacts'] = location_facts(runtime, control, args.structure_facts)
     result['passed'] = True

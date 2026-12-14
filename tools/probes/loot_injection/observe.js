@@ -89,6 +89,34 @@ Probe.lootToolBindings = function (tableId) {
     return JSON.parse(String(this.lootCatalogBridge().toolBindings(lootProbePlayer(), this.id(tableId))));
 };
 
+Probe.compatibilityState = function (tables) {
+    var ids = new (Probe.type('java.util.ArrayList'))();
+    tables.forEach(function (table) { ids.add(Probe.id(table)); });
+    // @java static LootCatalogProbe#compatibilityState(ServerPlayer,List) -> String
+    return JSON.parse(String(this.lootCatalogBridge().compatibilityState(lootProbePlayer(), ids)));
+};
+
+// 每次只读一小页。解锁前必须立即返回 busy，常规断言允许未收录表。
+Probe.lootInjectionPage = function (tables, bindings, mode) {
+    var started = Date.now(), state = this.compatibilityState([]);
+    var strict = mode === 'compatibility', immediate = mode === 'beforeUnlock';
+    if (!immediate && (state.busy || (strict && !state.ready))) return null;
+    var page = {state: state, rows: {}}, used = JSON.stringify(page).length;
+    for (var i = 0; i < tables.length; i++) {
+        var table = tables[i], row = this.lootInjection(table);
+        if (!immediate && (row.busy || row.status === 'PENDING' || (strict && row.status === null))) continue;
+        if (bindings.indexOf(table) >= 0) row.toolBindings = this.lootToolBindings(table);
+        used += JSON.stringify(row).length + table.length + 4;
+        if (used > 99000) {
+            if (Object.keys(page.rows).length === 0) throw new Error('观测结果超过单页限制 ' + table);
+            break;
+        }
+        page.rows[table] = row;
+        if (Date.now() - started >= 1500) break;
+    }
+    return page;
+};
+
 Probe.lootInjectionDrawReady = function () {
     return Probe.server().overworld().getChunkSource().getChunkNow(0, 0) !== null;
 };
@@ -187,7 +215,7 @@ Probe.lootLocationFacts = function (structureId, x, z) {
     return null;
 };
 
-Probe.lootInjectionDraw = function (tableId, seed, toolId) {
+function lootSampler(tableId, toolId) {
     var id = Probe.id(tableId), loot = Probe.server().reloadableRegistries();
     var registries = Probe.type('net.minecraft.core.registries.Registries');
     var key = Probe.type('net.minecraft.resources.ResourceKey').create(registries.LOOT_TABLE, id);
@@ -195,27 +223,35 @@ Probe.lootInjectionDraw = function (tableId, seed, toolId) {
     var sets = Probe.type('net.minecraft.world.level.storage.loot.parameters.LootContextParamSets');
     var position = new (Probe.type('net.minecraft.world.phys.Vec3'))(0, 100, 0);
     var level = Probe.server().overworld();
-    var builder = new (Probe.type('net.minecraft.world.level.storage.loot.LootParams$Builder'))(level)
-        .withParameter(keys.ORIGIN, position);
+    var Builder = Probe.type('net.minecraft.world.level.storage.loot.LootParams$Builder');
     var items = Probe.type('net.minecraft.core.registries.BuiltInRegistries').ITEM;
-    if (toolId) {
-        var block = new (Probe.type('net.minecraft.core.BlockPos'))(0, 100, 0);
-        builder.withParameter(keys.TOOL, items.get(Probe.id(toolId)).getDefaultInstance())
-            .withParameter(keys.BLOCK_STATE, level.getBlockState(block))
-            .withParameter(keys.THIS_ENTITY, lootProbePlayer());
-    }
-    var params = builder.create(toolId ? sets.BLOCK : sets.CHEST);
-    var result = [];
-    loot.getLootTable(key).getRandomItems(params, seed === undefined ? 1 : seed).forEach(function (stack) {
-        if (!stack.isEmpty()) result.push(String(items.getKey(stack.getItem())) + ':' + stack.getCount());
-    });
-    return result;
+    var table = loot.getLootTable(key);
+    var block = toolId ? new (Probe.type('net.minecraft.core.BlockPos'))(0, 100, 0) : null;
+    var tool = toolId ? items.get(Probe.id(toolId)) : null;
+    return function (seed) {
+        var builder = new Builder(level).withParameter(keys.ORIGIN, position);
+        if (toolId) {
+            builder.withParameter(keys.TOOL, tool.getDefaultInstance())
+                .withParameter(keys.BLOCK_STATE, level.getBlockState(block))
+                .withParameter(keys.THIS_ENTITY, lootProbePlayer());
+        }
+        var params = builder.create(toolId ? sets.BLOCK : sets.CHEST);
+        var result = [];
+        table.getRandomItems(params, seed).forEach(function (stack) {
+            if (!stack.isEmpty()) result.push(String(items.getKey(stack.getItem())) + ':' + stack.getCount());
+        });
+        return result;
+    };
+}
+
+Probe.lootInjectionDraw = function (tableId, seed, toolId) {
+    return lootSampler(tableId, toolId)(seed === undefined ? 1 : seed);
 };
 
 Probe.lootInjectionDrawSamples = function (tableId, start, end, toolId) {
-    var counts = {};
+    var counts = {}, draw = lootSampler(tableId, toolId);
     for (var index = start; index < end; index++) {
-        var drops = Probe.lootInjectionDraw(tableId, (index + 1) * 2654435761, toolId);
+        var drops = draw((index + 1) * 2654435761);
         var result = drops.sort().join(' ');
         counts[result] = (counts[result] || 0) + 1;
     }

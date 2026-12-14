@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from probelib.runtime import ProbeError, digest, gradle, write_json
+from loot_injection.packages import install_pack, invocation_files, pack_files, write_files
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[2]
@@ -30,7 +31,7 @@ def main(argv):
                                            'online-mode=false\nspawn-protection=0\nview-distance=3\n', encoding='utf-8')
     pack = run / 'world/datapacks/nodes'
     shared = SOURCE / 'evolution'
-    shutil.copytree(shared, pack, ignore=shutil.ignore_patterns('neoforge', 'loot_modifiers', 'loot_modifier_rules'))
+    install_pack(shared, pack, ignore=shutil.ignore_patterns('neoforge', 'loot_modifiers', 'loot_modifier_rules'))
     table = pack / 'data/usb_loot_probe/loot_table/archaeology'
     write_json(table / 'evolution_artifacts.json', {
         'type': 'minecraft:chest', 'pools': [
@@ -39,8 +40,8 @@ def main(argv):
     ids = ['nodes', 'artifacts', 'target', 'unknown']
     write_json(run / 'world/serverconfig/unsuspiciousblock-loot-tracking.json',
                dict(schema_version=1, additional_tracking_rules=[PREFIX + name for name in ids]))
-    from loot_injection.run import declare_fixture_invocations
-    declare_fixture_invocations(run, [PREFIX + name for name in ids])
+    entries = invocation_files([PREFIX + name for name in ids], pack_files(pack))
+    write_files(pack.parent / 'pli', entries)
     gradle(ROOT, ['--no-parallel', '-I', str(SOURCE / 'fabric/probe.gradle'), f'-PlootProbeDirectory={run}',
                   ':fabric:runServer'], run / 'server.log')
     return verify(run, shared)
