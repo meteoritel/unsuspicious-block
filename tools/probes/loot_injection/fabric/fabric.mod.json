@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "usb_loot_probe",
+  "version": "1.0.0",
+  "environment": "server",
+  "entrypoints": {
+    "main": [
+      "com.meteorite.tools.lootprobe.FabricLootProbe"
+    ]
+  }
+}

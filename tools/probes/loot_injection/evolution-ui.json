@@ -1,0 +1,44 @@
+{
+  "fixtureDatapackGlms": true,
+  "tables": {
+    "usb_loot_probe:archaeology/evolution_remove": {
+      "baselineRun": {
+        "computed": false,
+        "cacheLookups": [
+          "hit"
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/evolution_restore": {
+      "baselineRun": {
+        "computed": false,
+        "cacheLookups": [
+          "hit"
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/evolution_fixed": {},
+    "usb_loot_probe:archaeology/evolution_equal": {},
+    "usb_loot_probe:archaeology/evolution_nodes": {},
+    "usb_loot_probe:archaeology/evolution_unknown": {}
+  },
+  "client": {
+    "usb_loot_probe:archaeology/evolution_remove": {
+      "search": "Evolution",
+      "items": {
+        "minecraft:apple": {
+          "removedBy": "usb_loot_probe"
+        }
+      },
+      "revealRemoval": "minecraft:apple"
+    },
+    "usb_loot_probe:archaeology/evolution_restore": {
+      "search": "Evolution",
+      "items": {
+        "minecraft:apple": {
+          "removedBy": ""
+        }
+      }
+    }
+  }
+}

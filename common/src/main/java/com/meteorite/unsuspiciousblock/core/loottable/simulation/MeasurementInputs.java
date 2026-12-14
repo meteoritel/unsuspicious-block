@@ -589,6 +589,7 @@ public final class MeasurementInputs {
         out.text(semantic.origin());
         out.text(semantic.residual().name());
         scope(out, semantic.scope());
+        out.text(semantic.basis().name());
         optional(out, semantic.trigger(), MeasurementInputs::trigger);
         optional(out, semantic.stateToken(), MeasurementInputs::stateToken);
         var description = semantic.description();
@@ -673,6 +674,7 @@ public final class MeasurementInputs {
             var function = resource(object, "function");
             var condition = resource(object, "condition");
             if (function != null) {
+                if (external(function)) out.text(tables.contracts().fingerprint("function", function));
                 var modeled = replacements.get(object);
                 if (modeled != null) {
                     var replacement = modeled.removeFirst();
@@ -688,6 +690,10 @@ public final class MeasurementInputs {
             }
             if (condition != null) condition(out, condition, object);
             var type = resource(object, "type");
+            if (type != null && external(type) && BuiltInRegistries.LOOT_POOL_ENTRY_TYPE.containsKey(type)) {
+                out.text(tables.contracts().fingerprint("entry", type));
+                out.text(tables.contracts().status("entry", type, object));
+            }
             if (type != null) {
                 var provider = BuiltInRegistries.LOOT_NUMBER_PROVIDER_TYPE.get(type);
                 if (!structureOnly && provider != null && provider != NumberProviders.CONSTANT && provider != NumberProviders.UNIFORM
@@ -725,7 +731,9 @@ public final class MeasurementInputs {
 
     private void function(Writer out, ResourceLocation function, JsonObject object) {
         if (external(function)) {
-            if (structureOnly) return;
+            String status = tables.contracts().status("function", function, object);
+            out.text(status);
+            if (structureOnly || status.equals("preserve_identity") || status.equals("set_count")) return;
             throw new UncapturedInput();
         }
         if (structureOnly && !function.getPath().equals("reference")) return;

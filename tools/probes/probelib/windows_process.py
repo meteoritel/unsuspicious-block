@@ -175,6 +175,12 @@ class WindowsProcess:
                 raise ct.WinError(ct.get_last_error())
         return code
 
+    def peak_job_memory(self):
+        """读取本次会话进程树自创建以来的峰值提交内存。"""
+        limits = _ExtendedLimits()
+        _checked(_query_job(self.job, JOB_EXTENDED_LIMITS, ct.byref(limits), ct.sizeof(limits), None))
+        return limits.peakJobMemory
+
     def _active_processes(self):
         accounting = _Accounting()
         _checked(_query_job(self.job, JOB_BASIC_ACCOUNTING, ct.byref(accounting), ct.sizeof(accounting), None))

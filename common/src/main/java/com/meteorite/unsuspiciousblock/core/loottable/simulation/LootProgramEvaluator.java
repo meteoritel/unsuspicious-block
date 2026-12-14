@@ -2,8 +2,9 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology.Route;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ConfirmedRemoval;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
@@ -17,6 +18,12 @@ import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootObservation.Stage;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
+import java.util.*;
+import java.util.concurrent.CancellationException;
+import java.util.function.*;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -26,10 +33,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.*;
-import java.util.concurrent.CancellationException;
-import java.util.function.*;
 
 /**
  * 在同一次抽取中求值各阶段的联合事件，按总权重合并候选组的随机状态。
@@ -54,6 +57,7 @@ final class LootProgramEvaluator {
     private final Set<String> groups;
     private final Map<String, Set<Event>> groupObservations = new HashMap<>();
     private final LootSignaturePolicy signaturePolicy;
+    private @Nullable Map<String, ConfirmedRemoval> removals;
     private final Map<String, Item> signatureItems = new HashMap<>();
     private final Map<Item, Set<Event>> itemObservations = new HashMap<>();
     private final Map<String, Set<Event>> signatureObservations = new HashMap<>();
@@ -161,9 +165,10 @@ final class LootProgramEvaluator {
         try {
             values = evaluateChain(program);
         } catch (BudgetExceeded exceeded) {
+            removals = Map.of();
             values = Vector.opaque(UnknownReason.BUDGET_EXHAUSTED);
         }
-        return new Result(values, childQueries, callQueries, projectionCauses);
+        return new Result(values, childQueries, callQueries, projectionCauses, removals == null ? Map.of() : removals);
     }
 
     private Vector evaluateChain(LootProgram program) {
@@ -190,6 +195,7 @@ final class LootProgramEvaluator {
         requestedObservations = Set.copyOf(additionalObservations);
         Vector result = table(program.root(), use);
         var retained = new ArrayList<LootProgram.Modifier>();
+        var proof = use.path().isEmpty() && collectSignatureItems ? new RemovalProof() : null;
         for (var modifier : program.modifiers()) {
             Gate outer = gate(modifier.outer());
             if (outer.impossible()) continue;
@@ -199,7 +205,7 @@ final class LootProgramEvaluator {
             var outputs = new IdentityHashMap<LootProgram.Effect, Vector>();
             var step = modifier.withPaths(paths);
             retained.add(step);
-            var changed = modify(result, step, outputs, use);
+            var changed = modify(result, step, outputs, use, proof);
             result = outer.known() || outer.conditionRange()
                     ? result.combine(changed, (before, after) -> before.mix(after, outer))
                     : result.combine(changed, (before, after) -> before.envelope(after, outer.reason()));
@@ -207,18 +213,71 @@ final class LootProgramEvaluator {
         if (!retained.isEmpty()) {
             result = projectListReads(new LootProgram(program.root(), retained, program.splitRoot()), result, use);
         }
+        if (proof != null) {
+            var witnesses = proof.finish(result);
+            removals = removals == null ? witnesses : commonRemovals(removals, witnesses);
+        }
         return result;
     }
 
-    private Vector modify(Vector before, LootProgram.Modifier modifier, Map<LootProgram.Effect, Vector> outputs, TableUse use) {
+    private static Map<String, ConfirmedRemoval> commonRemovals(Map<String, ConfirmedRemoval> left,
+                                                                Map<String, ConfirmedRemoval> right) {
+        if (left.isEmpty() || right.isEmpty()) return Map.of();
+        var shared = new LinkedHashMap<>(left);
+        shared.entrySet().retainAll(right.entrySet());
+        return Map.copyOf(shared);
+    }
+
+    // 每个事实赋值独立见证。裁掉的前缀没有前态，列表投影也不能补造它。
+    private final class RemovalProof {
+        private final Map<String, ConfirmedRemoval> witnessed = new LinkedHashMap<>();
+        private boolean opaque;
+
+        void observe(LootProgram.Modifier modifier, LootProgram.Effect effect, Gate selected,
+                     Vector before, Vector after) {
+            if (opaque) return;
+            if (effect.opaqueEffect() != null || effect.operation() != LootProgram.Operation.REMOVE_ITEM
+                    && effect.operation() != LootProgram.Operation.APPEND) {
+                opaque = true;
+                return;
+            }
+            witnessed.keySet().removeIf(key -> !zero(after, key));
+            if (effect.removedItem() == null || !gate(modifier.outer()).equals(Gate.ALWAYS)
+                    || !selected.equals(Gate.ALWAYS) || effect.unreadableCondition()) return;
+            before.events().forEach((event, probability) -> {
+                String key = event.item();
+                if (key == null || event.persistent() || signatureItems.get(key) != effect.removedItem()) return;
+                if (probability.lower() > 0 && !probability.estimated() && !before.gaps().targets().containsKey(event)
+                        && zero(after, key)) {
+                    witnessed.put(key, new ConfirmedRemoval(effect.injectionOwner(), modifier.id(), ConfirmedRemoval.Kind.REMOVE_ITEM));
+                }
+            });
+        }
+
+        private boolean zero(Vector vector, String key) {
+            var event = new Event(key, null, false);
+            return vector.get(event).impossible() && !vector.gaps().targets().containsKey(event);
+        }
+
+        Map<String, ConfirmedRemoval> finish(Vector output) {
+            if (opaque || output.gaps().excluded()) return Map.of();
+            witnessed.keySet().removeIf(key -> !zero(output, key));
+            return Map.copyOf(witnessed);
+        }
+    }
+
+    private Vector modify(Vector before, LootProgram.Modifier modifier, Map<LootProgram.Effect, Vector> outputs,
+                          TableUse use, @Nullable RemovalProof proof) {
         var paths = modifier.paths();
         if (modifier.sequential()) {
             var after = before;
             for (var effect : paths) {
                 var selected = selectedGate(after, effect);
                 if (selected.impossible()) continue;
+                var prior = after;
                 after = apply(after, effect, selected, outputs.computeIfAbsent(effect, path -> generatedSafely(path, use)),
                         modifier, use);
+                if (proof != null) proof.observe(modifier, effect, selected, prior, after);
             }
             return after;
         }
@@ -226,9 +285,12 @@ final class LootProgramEvaluator {
             var path = paths.getFirst();
             Gate gate = selectedGate(before, path);
             if (gate.impossible()) return before;
-            return apply(before, path, gate, outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use)),
+            var after = apply(before, path, gate, outputs.computeIfAbsent(path, effect -> generatedSafely(effect, use)),
                     modifier, use);
+            if (proof != null) proof.observe(modifier, path, gate, before, after);
+            return after;
         }
+        if (proof != null) proof.opaque = true;
         Vector proved = before.scale(modifier.noOpMass());
         double residualMass = 1 - modifier.noOpMass();
         var unresolved = new ArrayList<LootProgram.Effect>();
@@ -413,6 +475,14 @@ final class LootProgramEvaluator {
             for (var option : options) possible = possible.unionConservative(option.output());
             return possible.isolate(unknown);
         }
+        if (options.size() > 1 && options.stream().allMatch(option -> independentChoice(option.gate()))) {
+            try {
+                var aggregated = aggregateChoices(options, fixedWeight, fixed);
+                if (aggregated != null) return aggregated;
+            } catch (WeightWorkLimit exceeded) {
+                // 稀疏权重可能仍有指数个不同的总和，沿用精确枚举的准入边界。
+            }
+        }
         if (options.size() >= Integer.numberOfTrailingZeros(MAX_POOL_WEIGHT_WORK)) {
             var possible = fixed;
             for (var option : options) possible = possible.unionConservative(option.output());
@@ -420,6 +490,97 @@ final class LootProgramEvaluator {
             return possible.isolate(UnknownReason.BUDGET_EXHAUSTED);
         }
         return selectEligible(options, 0, fixedWeight, fixed);
+    }
+
+    private static boolean independentChoice(Gate gate) {
+        return gate.known() && gate.fact() == null && !gate.estimated() && !gate.marginal()
+                && !gate.unreadableCondition() && gate.lower() == gate.chance();
+    }
+
+    private @Nullable Vector aggregateChoices(List<EligibleOutput> choices, double fixedWeight, Vector fixed) {
+        var budget = new WeightWork();
+        double unit = choices.getFirst().weight();
+        if (choices.stream().allMatch(option -> option.weight() == unit)) {
+            return equalChoices(choices, unit, fixedWeight, fixed, budget);
+        }
+
+        // 按 double 的实际二进制值求公约数，不能将接近整数的权重直接取整。
+        var exact = new ArrayList<BigDecimal>();
+        exact.add(new BigDecimal(fixedWeight));
+        for (var option : choices) exact.add(new BigDecimal(option.weight()));
+        int scale = exact.stream().mapToInt(BigDecimal::scale).max().orElseThrow();
+        var weights = new ArrayList<BigInteger>();
+        BigInteger divisor = BigInteger.ZERO;
+        BigInteger total = BigInteger.ZERO;
+        for (var value : exact) {
+            var weight = value.setScale(scale, RoundingMode.UNNECESSARY).unscaledValue();
+            divisor = divisor.gcd(weight);
+            total = total.add(weight);
+            weights.add(weight);
+        }
+        if (total.divide(divisor).bitLength() > 53) return null;
+
+        var groups = new ArrayList<Expansion>();
+        if (fixedWeight > 0) {
+            long weight = weights.getFirst().divide(divisor).longValueExact();
+            var hits = fixed.map(bound -> bound.divide(fixedWeight).scale(weight));
+            groups.add(new Expansion(List.of(new Branch(new State(weight, true), Bounds.ONE, hits)), null));
+        }
+        for (int i = 0; i < choices.size(); i++) {
+            var option = choices.get(i);
+            var chance = Bounds.chance(option.gate());
+            long weight = weights.get(i + 1).divide(divisor).longValueExact();
+            var hit = new Branch(new State(weight, true), chance, option.output().scale(chance.scale(weight)));
+            groups.add(new Expansion(List.of(Branch.FAILED.scale(chance.complement()), hit), null));
+        }
+        return weightedPool(groups, budget);
+    }
+
+    // 等权动态候选只需记录入选数。逆序回代时保留未选中分支，空分母对所有物品贡献零。
+    private Vector equalChoices(List<EligibleOutput> choices, double unit, double fixedWeight, Vector fixed, WeightWork budget) {
+        int size = choices.size();
+        if ((long) size * (size + 1) > MAX_POOL_WEIGHT_WORK) throw new WeightWorkLimit();
+        double[][] prefixes = new double[size + 1][];
+        prefixes[0] = new double[]{1};
+        for (int i = 0; i < size; i++) {
+            budget.charge(i + 1);
+            double probability = choices.get(i).gate().chance();
+            var next = new double[i + 2];
+            for (int count = 0; count <= i; count++) {
+                double mass = prefixes[i][count];
+                next[count] += mass * (1 - probability);
+                next[count + 1] += mass * probability;
+            }
+            prefixes[i + 1] = next;
+        }
+        if (size + 1 > peakWeightStates) {
+            peakWeightStates = size + 1;
+            peakStateWeightSpan = size;
+        }
+        double[] share = new double[size + 1];
+        for (int count = 1; count <= size; count++) {
+            share[count] = unit / (fixedWeight + count * unit);
+        }
+        var hits = new Sum();
+        if (fixedWeight > 0) {
+            double fixedShare = 0;
+            for (int count = 0; count <= size; count++) {
+                fixedShare += prefixes[size][count] * (fixedWeight / (fixedWeight + count * unit));
+            }
+            hits.add(fixed.map(bound -> bound.divide(fixedWeight)), fixedShare);
+        }
+        for (int i = size - 1; i >= 0; i--) {
+            var option = choices.get(i);
+            budget.charge(i + 1 + option.output().size());
+            double probability = option.gate().chance();
+            double factor = 0;
+            for (int count = 0; count <= i; count++) {
+                factor += prefixes[i][count] * probability * share[count + 1];
+                share[count] = (1 - probability) * share[count] + probability * share[count + 1];
+            }
+            hits.add(option.output(), factor);
+        }
+        return hits.finish();
     }
 
     private Vector selectEligible(List<EligibleOutput> options, int index, double weight, Vector hits) {
@@ -1581,9 +1742,9 @@ final class LootProgramEvaluator {
     }
 
     record Result(Vector values, Map<ResourceLocation, Query> childQueries, Map<List<LootCallSite>, Query> callQueries,
-                  Map<Query, Set<LootObservation.Cause>> targetCauses) {
+                  Map<Query, Set<LootObservation.Cause>> targetCauses, Map<String, ConfirmedRemoval> removals) {
         static Result unsupported(UnknownReason reason) {
-            return new Result(Vector.opaque(reason), Map.of(), Map.of(), Map.of());
+            return new Result(Vector.opaque(reason), Map.of(), Map.of(), Map.of(), Map.of());
         }
 
         Result across(Result other) {
@@ -1592,7 +1753,7 @@ final class LootProgramEvaluator {
             var calls = new LinkedHashMap<>(callQueries);
             calls.putAll(other.callQueries);
             return new Result(values.combine(other.values, Bounds::across), children, calls,
-                    mergeCauses(targetCauses, other.targetCauses));
+                    mergeCauses(targetCauses, other.targetCauses), commonRemovals(removals, other.removals));
         }
 
         Probability.Evidence item(String key) {

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "entry",
+  "type": "second_probe:child",
+  "operator": "invoke_table",
+  "call_kind": "native_raw",
+  "context": "inherit",
+  "table_from_codec": "$.target"
+}

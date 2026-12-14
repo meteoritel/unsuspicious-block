@@ -1,0 +1,81 @@
+{
+  "fixtureDatapackGlms": true,
+  "tables": {
+    "usb_loot_probe:archaeology/evolution_binding": {
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/evolution_sparse": {
+      "items": {
+        "minecraft:apple": [
+          0.25,
+          0.25
+        ],
+        "minecraft:quartz": [
+          0.3125,
+          0.3125
+        ],
+        "minecraft:bone": [
+          0.4375,
+          0.4375
+        ]
+      }
+    },
+    "usb_loot_probe:archaeology/evolution_opaque": {
+      "status": "COMPLETE",
+      "completionItems": [
+        "minecraft:stone"
+      ]
+    },
+    "usb_loot_probe:archaeology/evolution_conditional": {
+      "status": "COMPLETE",
+      "items": {
+        "minecraft:apple": [
+          0.5,
+          0.5
+        ]
+      },
+      "completionItems": [
+        "minecraft:apple",
+        "minecraft:stone"
+      ]
+    },
+    "usb_loot_probe:archaeology/evolution_zero": {
+      "status": "COMPLETE"
+    }
+  },
+  "draws": {
+    "usb_loot_probe:archaeology/evolution_binding": [
+      "minecraft:stone:1",
+      "minecraft:bone:1",
+      "minecraft:lapis_lazuli:1",
+      "minecraft:apple:1",
+      "minecraft:quartz:1"
+    ]
+  },
+  "explain": {
+    "usb_loot_probe:archaeology/evolution_binding": {
+      "bindings": {
+        "usb_loot_probe:binding_builtin": {
+          "builtin": "selected",
+          "overlay": "applied",
+          "standalone": "higher_tier"
+        },
+        "usb_loot_probe:binding_spi": {
+          "spi": "selected",
+          "overlay": "applied"
+        },
+        "usb_loot_probe:binding_template": {
+          "template": "selected",
+          "overlay": "applied"
+        },
+        "usb_loot_probe:binding_opaque_fallback": {
+          "opaque_fallback": "selected",
+          "overlay": "applied"
+        }
+      }
+    },
+    "usb_loot_probe:archaeology/evolution_opaque": {},
+    "usb_loot_probe:archaeology/evolution_conditional": {},
+    "usb_loot_probe:archaeology/evolution_zero": {}
+  }
+}

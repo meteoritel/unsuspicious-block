@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "kind": "function",
+  "type": "usb_loot_probe:preserve",
+  "operator": "preserve_identity"
+}

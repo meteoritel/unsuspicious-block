@@ -1,33 +1,21 @@
 package com.meteorite.unsuspiciousblock.core.journal.catalog;
 
-import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionReport;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Target;
-import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionInventory;
-import java.util.UUID;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxLootData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
+import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogDisplayDerivation;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogProjection;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogTopology;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxLootData;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.BlackboxProbeFingerprint;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootMeasurementData;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.LootRuntimeObservationStore;
-import com.meteorite.unsuspiciousblock.core.loottable.cache.MeasurementFingerprint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
@@ -35,9 +23,19 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.C
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranchCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.StaticTableProjection.ChildEntrance;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionInventory;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionReport;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.ExpandedTable;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredInjectionExpansion.NativePathReadability;
@@ -47,35 +45,23 @@ import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePol
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootEvidence;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Position;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.SiteKey;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.BlackboxLootTrial.Target;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootConditionTrials;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootEnchantmentInputs;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker.SimulationRequest;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootConditionTrials;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProbabilitySimulationWorker;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.MeasurementInputs;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootEnchantmentInputs;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationConstraintCatalog;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationMeasurement;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogStreamCodec;
-import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression.SizeLimitException;
+import com.meteorite.unsuspiciousblock.core.network.journal.JournalWireCompression;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogStreamCodec;
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.DynamicOps;
-import net.minecraft.core.RegistryAccess;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.nbt.Tag;
-import net.minecraft.resources.RegistryOps;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.ReloadableServerRegistries;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
-import org.jetbrains.annotations.Contract;
-import org.jetbrains.annotations.Nullable;
-
 import java.io.OutputStream;
 import java.security.DigestOutputStream;
 import java.util.ArrayList;
@@ -91,9 +77,21 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
-
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.ReloadableServerRegistries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
+import org.jetbrains.annotations.Contract;
+import org.jetbrains.annotations.Nullable;
 import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.JournalTransferPayload.Kind.TABLE_DETAIL;
 
 /**
@@ -160,22 +158,26 @@ public final class CatalogGeneration {
         this.structure = structure;
         this.parents = Map.copyOf(parents);
         this.itemIdentity = itemIdentity;
-        this.staticTables = new CatalogQueryIndex(staticTables);
+        this.invocations = new CatalogInvocationIndex(session, topology, staticTables.keySet(), this.parents,
+                invocationResources == null || staticTables.isEmpty() ? Map.of() : invocationResources.analysis().entries());
+        this.staticTables = new CatalogQueryIndex(staticTables, id -> {
+            if (invocationResources == null || invocations.initialEntry(id) == null
+                    || !this.parents.getOrDefault(id, List.of()).isEmpty()) return Set.of();
+            return invocationResources.analysis().rules().permanentRemovals(id);
+        });
         for (var table : staticTables.values()) {
             for (var item : table.items()) registerTarget(item.signature());
         }
         this.rulePool = rulePool;
         this.invocationResources = invocationResources;
         if (invocationResources == null) {
-            conditionInventory = new ConditionInventory(List.of(), List.of(), false);
+            conditionInventory = new ConditionInventory(List.of(), List.of(), false, Map.of());
         } else {
             var analysis = invocationResources.analysis();
             var tables = session.compiledTables().keySet().stream().sorted().toList();
             conditionInventory = ConditionInventory.capture(analysis.sources(), analysis.rules(), tables);
         }
         this.conditionTrials = invocationResources == null ? null : new LootConditionTrials(invocationResources.level());
-        this.invocations = new CatalogInvocationIndex(session, topology, this.staticTables.keySet(), this.parents,
-                invocationResources == null || this.staticTables.isEmpty() ? Map.of() : invocationResources.analysis().entries());
     }
 
     /**
@@ -525,6 +527,10 @@ public final class CatalogGeneration {
     /**
      * 同代静态候选构成的完成资格。
      */
+    List<LootModifierRule> orderedRules(ResourceLocation table) {
+        return Objects.requireNonNull(invocationResources).analysis().rules().forTable(table);
+    }
+
     public List<ItemDefinition> completionItems(ResourceLocation tableId) {
         return completion(tableId).items();
     }
@@ -588,7 +594,7 @@ public final class CatalogGeneration {
 
     List<LootConditionTrials.Outcome> trialOutcomes() {
         return invocationResources == null ? List.of()
-                : conditionTrials().outcomes(invocationResources.analysis().sources());
+                : conditionTrials().outcomes(conditionInventory, generation());
     }
 
     List<LootInvocationAddress> boundAddresses() {
@@ -887,7 +893,7 @@ public final class CatalogGeneration {
                 var table = staticTables.get(id);
                 var hash = detailHash(id);
                 hashes.put(id, hash);
-                tables.add(TableSummary.from(table, invocations.initialEntry(id), hash, completion(id).candidatesComplete()));
+                tables.add(TableSummary.from(table, invocations.initialEntry(id), hash, completion(id)));
             }
             detailHashes = Map.copyOf(hashes);
             var index = new CatalogIndexData(tables, structure, itemIdentity.declarations());

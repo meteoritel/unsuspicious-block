@@ -2,6 +2,7 @@
   "schema_version": 3,
   "condition_type": "usb_loot_probe:compat_scope",
   "necessary_scope": {
+    "scope_basis": "query_id",
     "table_id_from_codec": "$.table"
   },
   "residual": {

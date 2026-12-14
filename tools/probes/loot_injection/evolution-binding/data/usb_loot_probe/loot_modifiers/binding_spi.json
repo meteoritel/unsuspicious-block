@@ -1,0 +1,9 @@
+{
+  "type": "usb_loot_probe:spi_append",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/evolution_binding"
+    }
+  ]
+}

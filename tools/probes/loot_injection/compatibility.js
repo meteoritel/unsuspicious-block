@@ -26,7 +26,6 @@ Probe.compatibilityOnlineScenario = function (table, luck, request) {
     if (player === null) return null;
     var bridge = this.lootCatalogBridge(), id = this.id(table);
     if (request) {
-        this.lootInjectionUnlock([table], player, true);
         // @java static LootCatalogProbe#requestLuck(ServerPlayer,ResourceLocation,float) -> String
         return String(bridge.requestLuck(player, id, luck));
     }
@@ -44,6 +43,8 @@ Probe.compatibilityState = function (tables) {
 Probe.compatibilityUnlock = function (tables) {
     var before = this.compatibilityCounters();
     this.lootInjectionUnlock(tables, lootProbePlayer(), true);
+    var model = 'usb_loot_probe:archaeology/compat_model';
+    if (tables.indexOf(model) >= 0) this.lootInjectionUnlock([model], compatibilityOnlinePlayer(), true);
     return {before: before, after: this.compatibilityCounters()};
 };
 

@@ -30,11 +30,20 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -44,15 +53,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Function;
 
 /**
  * 场景详情页：顶部总览与快捷控制栏 + 原子环境条件勾选与实时分支/物品状态清单。
@@ -230,6 +230,15 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         conditions.setOffset(offset >= 0 ? offset : Integer.MAX_VALUE);
     }
 
+    /** 网格徽标只定位联动行，保持玩家的场景选择。 */
+    public void focusModifier(String owner) {
+        openModifiers();
+        if (conditions == null) return;
+        String label = LootReadableFormat.modDisplayName(owner).getString();
+        int y = findHeadingScreenY(conditions.layoutNodes(), label);
+        if (y >= 0) conditions.setOffset(Math.max(0, y - conditions.bounds().y() + conditions.offset() - 2));
+    }
+
     private static int findModifiersOffset(UiDocumentView view) {
         int foundScreenY = findHeadingScreenY(view.layoutNodes(), ScenarioSession.text("scope.heading").getString());
         if (foundScreenY < 0) {
@@ -241,7 +250,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
 
     private static int findHeadingScreenY(List<UiLayoutNode> nodes, String heading) {
         for (UiLayoutNode node : nodes) {
-            if (node.kind() != UiLayoutNode.Kind.FRAME && heading.equals(node.text().getString())) {
+            if (node.kind() != UiLayoutNode.Kind.FRAME && node.text().getString().startsWith(heading)) {
                 return node.rect().y();
             }
             int nested = findHeadingScreenY(node.children(), heading);

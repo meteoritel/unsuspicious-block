@@ -4,9 +4,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.I
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
-import net.minecraft.resources.ResourceLocation;
-import org.jetbrains.annotations.NotNull;
-
 import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.Collections;
@@ -15,7 +12,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.NotNull;
 
 /** 持有当代的静态表与完成资格，奖励查询可直接读取构代时的候选。 */
 public final class CatalogQueryIndex extends AbstractMap<ResourceLocation, TableDefinition> {
@@ -23,10 +23,11 @@ public final class CatalogQueryIndex extends AbstractMap<ResourceLocation, Table
     private final Map<ResourceLocation, Completion> completions;
 
     /** 冻结静态表索引，并保留每个签名在子树中首次出现的条目。 */
-    public CatalogQueryIndex(Map<ResourceLocation, TableDefinition> tables) {
+    public CatalogQueryIndex(Map<ResourceLocation, TableDefinition> tables,
+                             Function<ResourceLocation, Set<ResourceLocation>> permanentRemovals) {
         this.tables = Collections.unmodifiableMap(new LinkedHashMap<>(tables));
         Map<ResourceLocation, Completion> indexed = new LinkedHashMap<>();
-        this.tables.keySet().forEach(id -> indexed.put(id, indexCompletion(id)));
+        this.tables.keySet().forEach(id -> indexed.put(id, indexCompletion(id, permanentRemovals.apply(id))));
         this.completions = Map.copyOf(indexed);
     }
 
@@ -36,8 +37,9 @@ public final class CatalogQueryIndex extends AbstractMap<ResourceLocation, Table
     }
 
     /** 保留首次出现的展示条目，并提供去重后的签名集合。 */
-    public record Completion(List<ItemDefinition> items, Set<LootResultSignature> signatures, boolean candidatesComplete) {
-        private static final Completion MISSING = new Completion(List.of(), Set.of(), false);
+    public record Completion(List<ItemDefinition> items, Set<LootResultSignature> signatures, boolean candidatesComplete,
+                             Set<ResourceLocation> removedItems) {
+        private static final Completion MISSING = new Completion(List.of(), Set.of(), false, Set.of());
 
         public Completion {
             items = List.copyOf(items);
@@ -63,9 +65,9 @@ public final class CatalogQueryIndex extends AbstractMap<ResourceLocation, Table
         return tables.containsKey(key);
     }
 
-    private Completion indexCompletion(ResourceLocation tableId) {
-        var subtree = collectSubtree(tables, tableId, CatalogQueryIndex::countsForCompletion);
-        return new Completion(List.copyOf(subtree.items().values()), subtree.items().keySet(), subtree.complete());
+    private Completion indexCompletion(ResourceLocation tableId, Set<ResourceLocation> removed) {
+        var subtree = collectSubtree(tables, tableId, item -> countsForCompletion(item) && !removed.contains(item.id()));
+        return new Completion(List.copyOf(subtree.items().values()), subtree.items().keySet(), subtree.complete(), removed);
     }
 
     /** 返回表及后代的展示条目，含运行时发现的物品。 */
@@ -89,9 +91,9 @@ public final class CatalogQueryIndex extends AbstractMap<ResourceLocation, Table
 
     /** 统一索引摘要与完成奖励的单条静态资格。 */
     public static boolean countsForCompletion(ItemDefinition item) {
-        return item.origins().contains(LootOriginKind.STATIC)
-                || item.origins().contains(LootOriginKind.MOD_INTEGRATION)
-                        && item.acquisitionPaths().stream().anyMatch(LootAcquisitionPath::countsForCompletion);
+        if (item.acquisitionPaths().isEmpty()) return item.origins().contains(LootOriginKind.STATIC);
+        return (item.origins().contains(LootOriginKind.STATIC) || item.origins().contains(LootOriginKind.MOD_INTEGRATION))
+                && item.acquisitionPaths().stream().anyMatch(LootAcquisitionPath::countsForCompletion);
     }
 
     /** 目录子树候选齐全时，已知签名集合可用于首次完成奖励。 */

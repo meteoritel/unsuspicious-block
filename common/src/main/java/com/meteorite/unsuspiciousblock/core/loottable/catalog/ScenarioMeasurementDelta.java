@@ -19,9 +19,21 @@ import java.util.stream.Stream;
 public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolean possibleUnlisted, boolean excludedEntries,
                                        Map<LootResultSignature, ItemReading> items,
                                        Map<ResourceLocation, ChildReading> children, Map<String, Probability> sourceGroups,
-                                       Map<ResourceLocation, Probability> identities, Map<String, List<ObservationCause>> causes) {
+                                       Map<ResourceLocation, Probability> identities, Map<String, List<ObservationCause>> causes,
+                                       Map<String, ConfirmedRemoval> removals) {
     public ScenarioMeasurementDelta {
         items = Map.copyOf(items);
+        if (!removals.isEmpty()) {
+            var visible = new LinkedHashMap<String, ConfirmedRemoval>();
+            for (var entry : items.entrySet()) {
+                String key = entry.getKey().toStoredKey();
+                if (removals.containsKey(key) && entry.getValue().probability() instanceof Probability.Exact(double chance)
+                        && chance == 0) visible.put(key, removals.get(key));
+            }
+            removals = Map.copyOf(visible);
+        } else {
+            removals = Map.of();
+        }
         children = Map.copyOf(children);
         sourceGroups = Map.copyOf(sourceGroups);
         identities = Map.copyOf(identities);
@@ -74,13 +86,13 @@ public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolea
         var permittedCauses = new LinkedHashMap<>(causes);
         children.keySet().stream().filter(id -> !visible.containsKey(id)).forEach(id -> permittedCauses.remove(id.toString()));
         return new ScenarioMeasurementDelta(evaluationStatus, possibleUnlisted, excludedEntries, permittedItems,
-                permittedChildren, sourceGroups, identities, permittedCauses);
+                permittedChildren, sourceGroups, identities, permittedCauses, removals);
     }
 
     /** 返回仅更新计算状态后的副本，供客户端将已接收预览升格为终态。 */
     public ScenarioMeasurementDelta withEvaluationStatus(EvaluationStatus status) {
         return status == this.evaluationStatus ? this : new ScenarioMeasurementDelta(
-                status, possibleUnlisted, excludedEntries, items, children, sourceGroups, identities, causes);
+                status, possibleUnlisted, excludedEntries, items, children, sourceGroups, identities, causes, removals);
     }
 
     /** 比较两份测量的实际内容是否完全一致（忽略计算状态字段）。 */
@@ -91,7 +103,8 @@ public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolea
                 && children.equals(other.children)
                 && sourceGroups.equals(other.sourceGroups)
                 && identities.equals(other.identities)
-                && causes.equals(other.causes);
+                && causes.equals(other.causes)
+                && removals.equals(other.removals);
     }
 
     /** 目录概率概览使用发布的测量覆盖范围。 */

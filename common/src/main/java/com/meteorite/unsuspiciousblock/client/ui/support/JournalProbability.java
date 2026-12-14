@@ -63,6 +63,7 @@ public final class JournalProbability {
             case Probability.Exact exact -> Component.literal(percent(exact.fraction(), RoundingMode.HALF_UP));
             case Probability.Interval interval -> Component.literal(range(interval.lower(), interval.upper()));
             case Probability.Baseline baseline -> text("probability_baseline_card", baselineNumeric(baseline));
+            case Probability.Estimated estimated when estimated.isZeroHit() -> text("probability_miss");
             case Probability.Estimated(var lower, var upper) ->
                     text("probability_approximate", lower == upper ? percent(upper, RoundingMode.HALF_UP)
                     : range(lower, upper));
@@ -99,20 +100,14 @@ public final class JournalProbability {
 
     /** 羊皮纸浅底卡片的文字颜色，随概率类型区分。 */
     public static int color(Probability probability) {
-        return switch (probability) {
-            case Probability.Joint joint -> color(joint.primary());
-            case Probability.Exact ignored -> JournalTextColors.PROB_DEFAULT;
-            case Probability.Observed ignored -> JournalTextColors.PROB_RUNTIME;
-            case Probability.Interval ignored -> JournalTextColors.PROB_RUNTIME;
-            case Probability.Baseline baseline -> baseline.referenceReason() == null
-                    ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_RUNTIME;
-            case Probability.Estimated ignored -> JournalTextColors.PROB_PROBABILISTIC;
-            case Probability.Sampled sampled -> sampled.hits() == 0
-                    ? JournalTextColors.PROB_UNKNOWN
-                    : JournalTextColors.PROB_PROBABILISTIC;
-            case Probability.Unknown ignored -> JournalTextColors.PROB_UNKNOWN;
-            case Probability.Excluded ignored -> JournalTextColors.PROB_UNKNOWN;
-            case Probability.NeedsCondition ignored -> JournalTextColors.PROB_UNKNOWN;
+        if (!(probability instanceof Probability.Evidence evidence)) return JournalTextColors.PROB_UNKNOWN;
+        if (evidence instanceof Probability.Joint joint) return color(joint.primary());
+        return switch (evidence.level()) {
+            case IMPOSSIBLE -> JournalTextColors.PROB_IMPOSSIBLE;
+            case EXACT -> evidence instanceof Probability.Baseline ? JournalTextColors.PROB_BASELINE : JournalTextColors.PROB_DEFAULT;
+            case BOUNDED -> JournalTextColors.PROB_RUNTIME;
+            case ESTIMATE -> JournalTextColors.PROB_PROBABILISTIC;
+            case UNKNOWN -> JournalTextColors.PROB_UNKNOWN;
         };
     }
 
@@ -255,9 +250,8 @@ public final class JournalProbability {
                 out.add(new Detail(counts, TooltipBuilder.HINT));
             }
             case Probability.Unknown(var reason) -> {
-                if (reason == UnknownReason.STEP_ONLY || reason == UnknownReason.MISSING_INPUT) {
-                    out.add(new Detail(playerReason(reason), TooltipBuilder.HINT));
-                }
+                out.add(new Detail(playerReason(reason), TooltipBuilder.HINT));
+                if (advanced) out.add(new Detail(advancedReason(reason), TooltipBuilder.HINT));
             }
             case Probability.Excluded ignored ->
                     out.add(new Detail(text("simulation.scope.excluded_hint"), TooltipBuilder.HINT));
@@ -361,7 +355,8 @@ public final class JournalProbability {
             case BOUNDED_TRIGGER -> "unknown_reason.bounded_trigger";
             case UNCOVERED -> "unknown_reason.uncovered";
             case NO_REACHABLE_ENVIRONMENT -> "unknown_reason.no_reachable_environment";
-            case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED, UNMODELED_MODIFIER ->
+            case UNMODELED_MODIFIER -> "unknown_reason.mod_change";
+            case UNPARSED, SIMULATION_FAILED, UNSUPPORTED_EXECUTION, BUDGET_EXHAUSTED ->
                     "unknown_reason.unavailable";
         });
     }

@@ -1,11 +1,8 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.meteosuikit.api.control.UiControls;
-import com.meteorite.meteosuikit.api.render.UiPixelShapes;
-import com.meteorite.meteosuikit.api.text.TextScroll;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControlGroup;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiChildren;
@@ -13,42 +10,36 @@ import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiGridMetrics;
+import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
+import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.meteosuikit.api.text.UiTextMetrics;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.layout.JournalLayout;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
-import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
-import com.meteorite.meteosuikit.api.text.UiTextMetrics;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
+import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ConfirmedRemoval;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.locale.Language;
-import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.ItemStack;
-import org.jetbrains.annotations.Nullable;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
@@ -58,6 +49,15 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 右侧物品网格面板 —— 渲染物品图标、名称、概率与数量角标，补充信息通过 tooltip 展示
@@ -72,11 +72,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     };
     private Consumer<SimulationAssistTarget> onRecommend = target -> {
     };
+    private Consumer<String> focusModifier;
     private Consumer<TooltipData> onInspectItem = data -> {
     };
 
     public void setActions(Runnable navigate, Consumer<SimulationAssistTarget> recommend,
-                           Consumer<TooltipData> inspectItem) {
+                           Consumer<String> focusModifier, Consumer<TooltipData> inspectItem) {
+        this.focusModifier = focusModifier;
         onNavigate = navigate;
         onRecommend = recommend;
         onInspectItem = inspectItem;
@@ -156,6 +158,12 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                             Component label = item.displayName() != null ? item.displayName() : item.stack().getHoverName();
                             configureHotspot(cell.key(), cell.bounds(), label, () -> onInspectItem.accept(data));
                         }
+                    }
+                    if (item.unlocked() && item.removal() != null) {
+                        var bounds = new UiRect(cell.bounds().x() + 1, cell.bounds().y() + 1, 12, 12);
+                        String owner = item.removal().ownerModId();
+                        configureHotspot("removal:" + item.signature().toStoredKey(), bounds,
+                                LootReadableFormat.modDisplayName(owner), () -> focusModifier.accept(owner));
                     }
                     if (recommendable(item)) {
                         String storedKey = item.signature().toStoredKey();
@@ -754,6 +762,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             int textW = this.metrics.measure(font, pendingText.getString()).width();
             guiGraphics.drawString(font, pendingText, centerX - textW / 2,
                     cellY + NAME_Y_OFFSET, PENDING_COLOR, false);
+            renderMask(guiGraphics, item, cellX, cellY);
             return;
         }
 
@@ -810,9 +819,15 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 probColor, hovered, scrollTicks, true);
 
-        // 搜索不匹配：覆盖暖棕半透明遮罩降低视觉权重
-        if (!item.highlighted() || item.probability() instanceof Probability.Excluded) {
-            guiGraphics.fill(cellX, cellY, cellX + cellW, cellY + cellH, JournalPalette.DIM_MASK);
+        renderMask(guiGraphics, item, cellX, cellY);
+    }
+
+    private static void renderMask(GuiGraphics graphics, GridItem item, int x, int y) {
+        if (!item.highlighted() || item.probability() instanceof Probability.Excluded || item.removal() != null) {
+            graphics.fill(x, y, x + JournalLayout.GRID_CELL_WIDTH, y + JournalLayout.GRID_CELL_HEIGHT, JournalPalette.DIM_MASK);
+        }
+        if (item.unlocked() && item.removal() != null) {
+            UiAtlas.icon(UiAtlas.Icon.DISABLED).render(graphics, x + CORNER_BADGE_INSET, y + CORNER_BADGE_INSET);
         }
     }
 
@@ -853,11 +868,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private static TooltipData tooltipData(GridItem item, ItemStack stack,
                                            @Nullable String activeSourceGroup) {
         if (!item.unlocked()) return new TooltipData(ItemStack.EMPTY, null, -1, null, null, List.of(), false,
-                false, List.of(), List.of(), null, null, null);
+                false, List.of(), List.of(), null, null, null, null);
         return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.identityProbability(),
                 item.acquisitionPaths(),
                 item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(),
-                item.signature(), activeSourceGroup);
+                item.signature(), activeSourceGroup, item.removal());
     }
 
     @Nullable
@@ -1037,7 +1052,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                               List<PathHint> adjustmentHints,
                               @Nullable Component displayName,
                               @Nullable LootResultSignature signature,
-                              @Nullable String activeSourceGroup) {
+                              @Nullable String activeSourceGroup, @Nullable ConfirmedRemoval removal) {
     }
 
     /** 物品网格保留签名与物品级测量，名称和进度由已发现签名决定。 */
@@ -1047,7 +1062,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                            List<LootAcquisitionPath> acquisitionPaths,
                            boolean injected,
                            List<DeclaredChance> declaredChances,
-                           List<PathHint> adjustmentHints) implements GridContent {
+                           List<PathHint> adjustmentHints, @Nullable ConfirmedRemoval removal) implements GridContent {
 
         /** 可用的物品概率补充尚无数值的签名。 */
         public boolean showsIdentityProbability() {

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "kind": "function",
+  "type": "artifacts:replace_with_loot_table",
+  "operator": "invoke_table",
+  "table_from_codec": "$.loot_table",
+  "call_kind": "replace_first_stack",
+  "context": "inherit"
+}

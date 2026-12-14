@@ -175,6 +175,10 @@ public final class RightPageContainer implements UiInputContainer {
                     if (currentTableId != null) ScenarioRecommendationOverlay.open(
                             overlays, currentTableId, target);
                 },
+                owner -> {
+                    setActiveTab(Tab.SCENARIO);
+                    scenarioDetailPanel.focusModifier(owner);
+                },
                 itemData -> {
                     if (currentTableId == null) return;
                     var dto = JournalClientConnection.scenario().table(currentTableId);

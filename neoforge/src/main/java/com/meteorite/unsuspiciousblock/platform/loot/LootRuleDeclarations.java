@@ -66,7 +66,6 @@ import net.neoforged.neoforge.common.loot.LootTableIdCondition;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -88,8 +87,9 @@ final class LootRuleDeclarations {
     private static final int MAX_CANDIDATES = 256;
 
     private final AnalysisContext analysisContext;
-    private final Map<ResourceLocation, LootRuleDocument> documents;
-    private final Map<ResourceLocation, String> packConflicts = new HashMap<>();
+    private final Map<Target, LootRuleDocument> documents;
+    private final RuleDataPacks.Sources<Target> sources = new RuleDataPacks.Sources<>();
+    private record Target(ResourceLocation modifier, String mode) {}
     private final Set<ResourceLocation> registeredTables;
 
     @SuppressWarnings("resource") // 结构与战利品表键集合由当前服务端资源代持有。
@@ -101,27 +101,14 @@ final class LootRuleDeclarations {
         knownTables.add(LootTableIdCondition.UNKNOWN_LOOT_TABLE);
         this.registeredTables = Set.copyOf(knownTables);
 
-        this.documents = RuleDataPacks.load(
+        this.documents = RuleDataPacks.ranked(
                 analysisContext.server().getResourceManager(),
                 DIRECTORY,
-                "target_modifier",
-                true,
                 SUPPORTED_SCHEMAS,
-                LootRuleDeclarations::dispatchVersionParser,
-                packConflicts::put
+                json -> new Target(RuleDataPacks.target(json, "target_modifier"), LootRuleJson.string(json, "mode")),
+                LootRuleV5Parser::parse,
+                sources
         );
-    }
-
-    /**
-     * 统一版本分发入口：后续演进新 Schema 版本时只在此新增分发分支，避免重复扫盘。
-     */
-    private static LootRuleDocument dispatchVersionParser(ResourceLocation sourceFile, JsonObject rootJson) {
-        int schemaVersion = rootJson.get("schema_version").getAsInt();
-        return switch (schemaVersion) {
-            case LootRuleV5Parser.SCHEMA_VERSION -> LootRuleV5Parser.parse(sourceFile, rootJson);
-            default -> throw new IllegalArgumentException(
-                    "[file=" + sourceFile + "] Unsupported loot_modifier_rules schema_version: " + schemaVersion);
-        };
     }
 
     /**
@@ -131,7 +118,7 @@ final class LootRuleDeclarations {
                                      @Nullable ResourceLocation codecType,
                                      Supplier<JsonObject> codecSupplier,
                                      List<LootItemCondition> outerConditions) {
-        LootRuleDocument document = lookupDocument(modifierId);
+        LootRuleDocument document = documents.get(new Target(modifierId, "standalone"));
         if (!(document instanceof StandaloneDocument standalone)) {
             return null;
         }
@@ -144,7 +131,7 @@ final class LootRuleDeclarations {
     }
 
     /**
-     * 在 Tier 1/2 已产出的基础领域规则之上，尝试叠加 {@code mode: "overlay"} 声明。
+     * 在选定的基础领域规则之上，尝试叠加 {@code mode: "overlay"} 声明。
      */
     @Nullable Binding bindOverlay(ResourceLocation modifierId,
                                   @Nullable ResourceLocation codecType,
@@ -153,7 +140,7 @@ final class LootRuleDeclarations {
                                   Domain baseDomain,
                                   NeoForgeLootConditionSemantics conditionSemantics) {
         Objects.requireNonNull(baseDomain, "baseDomain");
-        LootRuleDocument document = lookupDocument(modifierId);
+        LootRuleDocument document = documents.get(new Target(modifierId, "overlay"));
         if (!(document instanceof OverlayDocument overlay)) {
             return null;
         }
@@ -164,12 +151,8 @@ final class LootRuleDeclarations {
         return compileOverlay(overlay, codecSupplier, outerConditions, baseDomain, conditionSemantics, documentContext);
     }
 
-    private @Nullable LootRuleDocument lookupDocument(ResourceLocation modifierId) {
-        String conflictMessage = packConflicts.get(modifierId);
-        if (conflictMessage != null) {
-            throw new IllegalArgumentException("[modifier=" + modifierId + "] " + conflictMessage);
-        }
-        return documents.get(modifierId);
+    List<RuleDataPacks.Candidate> candidates(ResourceLocation modifier, String mode) {
+        return sources.candidates(new Target(modifier, mode));
     }
 
     private static void verifyTargetContract(LootRuleDocument document,

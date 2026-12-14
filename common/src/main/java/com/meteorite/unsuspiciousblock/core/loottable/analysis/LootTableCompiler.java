@@ -1,20 +1,29 @@
 package com.meteorite.unsuspiciousblock.core.loottable.analysis;
 
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.FunctionSequence;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
-import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -36,15 +45,6 @@ import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
 import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 
 /** 将单张表编译为带权重、条件及函数链的物品路径与具名引用。 */
 public final class LootTableCompiler {
@@ -285,7 +285,8 @@ public final class LootTableCompiler {
         if (shape.table().getClass() != LootTable.class) state.opaqueEntries = true;
         List<JsonElement> previousFunctions = state.inheritedFunctions;
         try {
-            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.table().functions), previousFunctions);
+            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.sequence().ordinaryFunctions(0)), previousFunctions);
+            recordReplacements(shape.sequence(), state, List.of(), previousFunctions);
             for (int index = 0; index < shape.pools().size(); index++) {
                 walkPool(shape.pools().get(index), state, position + "/pools/" + index);
             }
@@ -308,24 +309,13 @@ public final class LootTableCompiler {
             state.poolBonusRolls = knownNumber(pool.bonusRolls);
             state.inheritedConditions = LootParseUtil.appendConditions(previousConditions,
                     conditions(pool.conditions, state.tableId + position + "/conditions", state));
-            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.ordinaryFunctions(0)), previousFunctions);
+            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.sequence().ordinaryFunctions(0)), previousFunctions);
             int firstEntry = state.events.size();
             for (EntryShape entry : shape.entries()) {
                 walkEntry(entry, state);
             }
             if (state.events.size() > firstEntry || pool.getClass() != LootPool.class || state.opaqueEntries) {
-                for (var replacement : shape.replacements().entrySet()) {
-                    var call = replacement.getValue().call();
-                    var gate = conditions(replacement.getValue().conditions(), state.tableId + call.position() + "/conditions", state);
-                    if (allOf(gate) == NEVER) {
-                        continue;
-                    }
-                    var tail = encodeFunctions(shape.ordinaryFunctions(replacement.getKey() + 1));
-                    var context = new CompiledLootTable.EventContext(gate, tail,
-                            state.inheritedConditions, previousFunctions, state.luckAffected,
-                            state.inheritedLuckSpecs, new LuckSpec(1, 0, state.poolRolls, state.poolBonusRolls));
-                    state.events.add(new CompiledLootTable.ReferenceSite(call, context));
-                }
+                recordReplacements(shape.sequence(), state, List.of(), previousFunctions);
             }
         } finally {
             state.inheritedConditions = previousConditions;
@@ -337,6 +327,20 @@ public final class LootTableCompiler {
     }
 
     // 一张候选票的有效权重会影响同池其他候选，内联表则使用独立的池。
+    private void recordReplacements(FunctionSequence sequence, CompileState state, List<LootConditionInfo> conditions,
+                                    List<JsonElement> inherited) {
+        for (var replacement : sequence.replacements().entrySet()) {
+            var call = replacement.getValue().call();
+            var gate = conditions(replacement.getValue().conditions(), state.tableId + call.position() + "/conditions", state);
+            if (allOf(gate) == NEVER) continue;
+            var tail = encodeFunctions(sequence.ordinaryFunctions(replacement.getKey() + 1));
+            var context = new CompiledLootTable.EventContext(LootParseUtil.appendConditions(conditions, gate), tail,
+                    state.inheritedConditions, inherited, state.luckAffected,
+                    state.inheritedLuckSpecs, new LuckSpec(1, 0, state.poolRolls, state.poolBonusRolls));
+            state.events.add(new CompiledLootTable.ReferenceSite(call, context));
+        }
+    }
+
     private static boolean hasQuality(List<EntryShape> entries) {
         for (EntryShape shape : entries) {
             if (shape.entry() instanceof LootPoolSingletonContainer leaf && leaf.quality != 0
@@ -377,6 +381,7 @@ public final class LootTableCompiler {
                 state.tableId + shape.position() + "/conditions", state);
         LootConditionInfo canRun = allOf(conditions);
         if (canRun == NEVER) return NEVER;
+        recordReplacements(shape.sequence(), state, conditions, state.inheritedFunctions);
         switch (shape.kind()) {
             case ITEM -> {
                 Item item = ((LootItem) shape.entry()).item.value();
@@ -407,6 +412,11 @@ public final class LootTableCompiler {
             case OPAQUE, DEPTH_LIMIT -> {
                 if (shape.kind() == EntryKind.OPAQUE) {
                     state.opaqueEntries = true;
+                    for (var candidate : shape.candidates()) {
+                        var context = new CompiledLootTable.EventContext(conditions, List.of(), state.inheritedConditions,
+                                state.inheritedFunctions, state.luckAffected, state.inheritedLuckSpecs, LuckSpec.DEFAULT);
+                        state.events.add(new CompiledLootTable.OpenCandidate(candidate, context));
+                    }
                 }
                 walkChildren(shape, state, conditions, LootExpansion.GROUP);
                 ResourceLocation type = BuiltInRegistries.LOOT_POOL_ENTRY_TYPE.getKey(shape.entry().getType());
@@ -507,7 +517,7 @@ public final class LootTableCompiler {
 
     private CompiledLootTable.EventContext eventContext(EntryShape shape, CompileState state,
                                                         List<LootConditionInfo> conditions) {
-        return new CompiledLootTable.EventContext(conditions, encodeFunctions(shape.functions()), state.inheritedConditions,
+        return new CompiledLootTable.EventContext(conditions, encodeFunctions(shape.sequence().ordinaryFunctions(0)), state.inheritedConditions,
                 state.inheritedFunctions, state.luckAffected, state.inheritedLuckSpecs, luckSpec(shape, state));
     }
 
@@ -519,7 +529,7 @@ public final class LootTableCompiler {
         List<LuckSpec> outerLuck = state.inheritedLuckSpecs;
         try {
             state.inheritedConditions = LootParseUtil.appendConditions(outerConditions, conditions);
-            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.functions()), outerFunctions);
+            state.inheritedFunctions = prependFunctions(encodeFunctions(shape.sequence().ordinaryFunctions(0)), outerFunctions);
             List<LuckSpec> luck = new ArrayList<>(outerLuck);
             luck.add(luckSpec(shape, state));
             state.inheritedLuckSpecs = List.copyOf(luck);

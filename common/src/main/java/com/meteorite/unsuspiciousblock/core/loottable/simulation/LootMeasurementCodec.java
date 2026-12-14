@@ -1,17 +1,15 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.network.payload.LootInvocationCodec;
+import com.meteorite.unsuspiciousblock.core.network.payload.RemovalCodec;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
-import net.minecraft.network.FriendlyByteBuf;
-import org.jetbrains.annotations.Nullable;
-
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -20,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import net.minecraft.network.FriendlyByteBuf;
+import org.jetbrains.annotations.Nullable;
 
 /** 持久化最终证据，展示提示由当代目录读取测量后重新派生。 */
 public final class LootMeasurementCodec {
@@ -55,6 +55,7 @@ public final class LootMeasurementCodec {
             writeMap(out, value.causes(), LootMeasurementCodec::writeText,
                     (buf, causes) -> writeList(buf, causes, LootMeasurementCodec::writeCause));
             out.writeBoolean(value.possibleUnlisted());
+            RemovalCodec.write(out, value.itemProbabilities().keySet(), value.removals());
             out.writeBoolean(value.excludedEntries());
             var bytes = new byte[out.readableBytes()];
             out.readBytes(bytes);
@@ -90,8 +91,11 @@ public final class LootMeasurementCodec {
                     readMap(buf, LootInvocationCodec.ADDRESS::decode, LootMeasurementCodec::readProbability));
             var causes = readMap(in, LootMeasurementCodec::readText, buf -> readList(buf, LootMeasurementCodec::readCause));
             var reading = new SimulationMeasurement(items, children, groups, discoveries, direct, childSources, inlineSources,
-                    in.readBoolean(), identities, calls, causes, in.readBoolean());
+                    in.readBoolean(), identities, calls, causes, RemovalCodec.read(in, items.keySet()), in.readBoolean());
             if (in.isReadable()) throw new DecoderException("Trailing measurement bytes");
+            for (var key : reading.removals().keySet()) {
+                if (items.get(key).level() != Probability.Level.IMPOSSIBLE) throw new DecoderException("Invalid removal evidence");
+            }
             if (direct.size() != listedDirect.size() || !items.keySet().containsAll(direct)
                     || !items.keySet().containsAll(childSources.keySet())
                     || !items.keySet().containsAll(inlineSources.keySet())

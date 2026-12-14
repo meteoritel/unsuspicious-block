@@ -90,8 +90,11 @@ public record CompatibilityCondition(String kind, String mode, String table, Opt
             if (mode.equals("exception") && failTrial) {
                 throw new IllegalStateException("controlled trial failure");
             }
-            boolean result = mode.equals("undeclared") ? context.hasParam(LootContextParams.THIS_ENTITY)
-                    : chance.isEmpty() || context.getRandom().nextFloat() < chance.get();
+            boolean result = switch (kind) {
+                case "compat_scope" -> context.getQueriedLootTableId().toString().equals(table);
+                default -> mode.equals("undeclared") ? context.hasParam(LootContextParams.THIS_ENTITY)
+                        : chance.isEmpty() || context.getRandom().nextFloat() < chance.get();
+            };
             count("success/" + mode);
             return result;
         } catch (RuntimeException failure) {

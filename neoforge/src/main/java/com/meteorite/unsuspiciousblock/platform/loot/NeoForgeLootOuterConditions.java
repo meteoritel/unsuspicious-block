@@ -74,7 +74,7 @@ record NeoForgeLootOuterConditions(List<LootItemCondition> conditions, TableScop
                 var semantics = binding.result();
                 if (semantics == null) yield UNRESTRICTED;
                 TriggerSpec trigger = semantics.trigger();
-                var tableScope = semantics.scope();
+                var tableScope = semantics.queryScope();
                 boolean disabled = trigger != null && trigger.maximum() == 0;
                 var possible = binding.currentState() == null ? tableScope : ALL;
                 if (disabled && binding.currentState() == null && semantics.cacheable()) possible = EMPTY;

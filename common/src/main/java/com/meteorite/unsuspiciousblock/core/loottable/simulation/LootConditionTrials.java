@@ -1,6 +1,7 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.ConditionInventory;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
@@ -57,16 +58,25 @@ public final class LootConditionTrials {
         this.level = level;
     }
 
-    /** 按已有的语义摘要与查询表关联完成结果，省略未稳定编码的实例和进行中的试探。 */
-    public List<Outcome> outcomes(LootTableSourceSnapshot sources) {
+    private final Map<LootItemCondition, Map<Inputs, Set<LootInvocationAddress>>> locations = new IdentityHashMap<>();
+
+    /** 物理位置与语义输入分别登记，查询占位符不参与物理表筛选。 */
+    public List<Outcome> outcomes(ConditionInventory inventory, long generation) {
         var outcomes = new ArrayList<Outcome>();
         readings.forEach((condition, values) -> {
-            var identity = sources.cachedConditionIdentity(condition);
-            if (identity == null || !identity.semantic()) return;
+            var sites = inventory.trialSites().getOrDefault(condition, List.of());
             values.forEach((input, trial) -> {
-                if (trial instanceof Resolved resolved) {
-                    String query = input.query() == null ? "" : input.query().toString();
-                    outcomes.add(new Outcome(identity.key(), query, resolved.status(), resolved.draws()));
+                if (!(trial instanceof Resolved resolved)) return;
+                String query = input.query() == null ? "" : input.query().toString();
+                String origin = "bound";
+                if (input.unboundQuery() || input.query() == null) origin = "unbound";
+                else if (input.query().equals(Services.PLATFORM.initialLootQueryId())) origin = "placeholder";
+                for (var address : locations.get(condition).get(input)) {
+                    for (var site : sites) {
+                        if (!site.table().equals(address.tableId().toString())) continue;
+                        outcomes.add(new Outcome(generation, site.table(), site.position(), site.type(), address.toString(),
+                                site.digest(), query, origin, resolved.status(), resolved.hits(), resolved.draws()));
+                    }
                 }
             });
         });
@@ -74,15 +84,26 @@ public final class LootConditionTrials {
     }
 
     /** 有效样本只统计形成估计的抽取，失败的中间读数不参与分母。 */
-    public record Outcome(String digest, String query, String status, int draws) {}
+    public record Outcome(long generation, String table, String position, String type, String address,
+                          String digest, String query, String querySource, String status, int hits, int draws) {}
 
     private record Request(LootItemCondition condition, ConditionSampling contract,
-                           Inputs inputs) {}
+                           Inputs inputs, LootInvocationAddress address) {}
+
+    private void recordSite(Request request) {
+        locations.computeIfAbsent(request.condition(), ignored -> new HashMap<>())
+                .computeIfAbsent(request.inputs(), ignored -> new LinkedHashSet<>()).add(request.address());
+    }
 
     /** 编译只登记待解条件。常量折叠可撤销子树的请求，已完成的输入由同代场景共用。 */
     final class Plan {
         private final List<Request> requests = new ArrayList<>();
         private int cursor;
+        private int sites;
+
+        int sites() {
+            return sites;
+        }
         private boolean reproducible = true;
 
         int mark() {
@@ -106,9 +127,10 @@ public final class LootConditionTrials {
         }
 
         Gate request(LootItemCondition condition, ConditionSampling contract,
-                     LootHost host, ItemStack stack,
+                     LootInvocationAddress address, LootHost host, ItemStack stack,
                      @Nullable ResourceLocation query, boolean unboundQuery, float luck,
                      boolean unboundLuck, Gate unresolved) {
+            sites++;
             if (failed.contains(condition)) {
                 reproducible = false;
                 return unresolved;
@@ -121,12 +143,14 @@ public final class LootConditionTrials {
             }
             ItemStack tool = provided.contains(LootContextParams.TOOL) ? stack : null;
             var inputs = new Inputs(host, Set.copyOf(provided), tool, query, unboundQuery, luck, unboundLuck);
+            var request = new Request(condition, contract, inputs.freezeTool(), address);
             var candidates = readings.get(condition);
             if (candidates != null && candidates.get(inputs) instanceof Resolved resolved) {
+                recordSite(request);
                 reproducible &= resolved.reproducible();
                 return resolved.gate() == null ? unresolved : resolved.gate();
             }
-            requests.add(new Request(condition, contract, inputs.freezeTool()));
+            requests.add(request);
             return unresolved;
         }
 
@@ -150,6 +174,7 @@ public final class LootConditionTrials {
         if (failed.contains(condition)) {
             return true;
         }
+        recordSite(request);
         var inputs = request.inputs();
         var candidates = readings.computeIfAbsent(condition, ignored -> new HashMap<>());
         var trial = candidates.computeIfAbsent(inputs,
@@ -207,7 +232,7 @@ public final class LootConditionTrials {
             unavailable(condition, query, "insufficient_samples:" + reading.draws);
             return Resolved.INSUFFICIENT;
         }
-        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, false), true, "estimated", reading.draws);
+        return new Resolved(Gate.estimate((double) reading.hits / reading.draws, false), true, "estimated", reading.hits, reading.draws);
     }
 
     private void unavailable(LootItemCondition condition, @Nullable ResourceLocation query, String reason) {
@@ -314,10 +339,10 @@ public final class LootConditionTrials {
 
     private sealed interface Trial permits Reading, Resolved {}
 
-    private record Resolved(@Nullable Gate gate, boolean reproducible, String status, int draws) implements Trial {
-        private static final Resolved MISSING_INPUT = new Resolved(new Gate(1, UnknownReason.MISSING_INPUT), false, "missing_input", 0);
-        private static final Resolved UNREPRODUCIBLE = new Resolved(null, false, "execution_failed", 0);
-        private static final Resolved INSUFFICIENT = new Resolved(null, false, "insufficient_samples", 0);
+    private record Resolved(@Nullable Gate gate, boolean reproducible, String status, int hits, int draws) implements Trial {
+        private static final Resolved MISSING_INPUT = new Resolved(new Gate(1, UnknownReason.MISSING_INPUT), false, "missing_input", 0, 0);
+        private static final Resolved UNREPRODUCIBLE = new Resolved(null, false, "execution_failed", 0, 0);
+        private static final Resolved INSUFFICIENT = new Resolved(null, false, "insufficient_samples", 0, 0);
     }
 
     private static final class Reading implements Trial {

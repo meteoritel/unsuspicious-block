@@ -30,10 +30,12 @@ public record CatalogIndexData(List<TableSummary> catalog, CatalogStructure stru
     /** 单表导航、签发入口及静态详情的内容寻址键。 */
     public record TableSummary(ResourceLocation id, String type, ProjectionCoverage projectionCoverage,
                                boolean possibleUnlisted, boolean candidatesComplete, List<ResourceLocation> childTables,
-                               @Nullable ResourceLocation initialEntry, String detailHash, List<ItemSummary> items) {
+                               @Nullable ResourceLocation initialEntry, String detailHash, List<ItemSummary> items,
+                               Set<ResourceLocation> removedItems) {
         public TableSummary {
             childTables = List.copyOf(childTables);
             items = List.copyOf(items);
+            removedItems = Set.copyOf(removedItems);
         }
 
         /** 用当前公告恢复调用引用，索引正文可以按摘要跨代复用。 */
@@ -46,12 +48,12 @@ public record CatalogIndexData(List<TableSummary> catalog, CatalogStructure stru
 
         /** 从权威静态候选派生标记及默认名称差异。 */
         public static TableSummary from(TableDefinition table, @Nullable ResourceLocation initialEntry,
-                                        String detailHash, boolean candidatesComplete) {
+                                        String detailHash, CatalogQueryIndex.Completion completion) {
             var items = table.items().stream().map(item -> new ItemSummary(item.signature(),
                     CatalogQueryIndex.hasDirectSource(item), CatalogQueryIndex.countsForCompletion(item),
                     item.origins(), customName(item.id(), item.displayName()))).toList();
             return new TableSummary(table.id(), table.type(), table.projectionCoverage(), table.possibleUnlisted(),
-                    candidatesComplete, table.childTables(), initialEntry, detailHash, items);
+                    completion.candidatesComplete(), table.childTables(), initialEntry, detailHash, items, completion.removedItems());
         }
     }
 
@@ -82,6 +84,7 @@ public record CatalogIndexData(List<TableSummary> catalog, CatalogStructure stru
     /** 无需静态详情即可按服务端的子树遍历顺序计算完成分母。 */
     public static List<ItemSummary> completionItems(Map<ResourceLocation, TableSummary> tables, ResourceLocation root) {
         var items = new LinkedHashMap<LootResultSignature, ItemSummary>();
+        var removed = tables.containsKey(root) ? tables.get(root).removedItems() : Set.<ResourceLocation>of();
         var seen = new HashSet<ResourceLocation>();
         var pending = new ArrayDeque<ResourceLocation>();
         pending.push(root);
@@ -91,7 +94,7 @@ public record CatalogIndexData(List<TableSummary> catalog, CatalogStructure stru
             var table = tables.get(id);
             if (table == null) continue;
             for (var item : table.items()) {
-                if (item.countsForCompletion()) items.putIfAbsent(item.signature(), item);
+                if (item.countsForCompletion() && !removed.contains(item.itemId())) items.putIfAbsent(item.signature(), item);
             }
             pending.addAll(table.childTables().reversed());
         }

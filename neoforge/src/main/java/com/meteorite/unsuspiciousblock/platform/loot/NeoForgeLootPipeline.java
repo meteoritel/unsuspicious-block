@@ -1,37 +1,46 @@
 package com.meteorite.unsuspiciousblock.platform.loot;
 
-import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
-import net.minecraft.server.packs.resources.ResourceManager;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
+import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics.Binding;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierDiagnostics;
 import com.meteorite.unsuspiciousblock.core.loottable.diagnostics.LootModifierRuntimeProfiler;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.RuleDataPacks.Candidate;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.BranchModel;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ItemScope;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Diagnostic;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule.Domain;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance.Tier;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec.ExactChance;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootModifierSemanticsProvider;
-import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry.AnalysisContext;
+import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.ActiveLootModifierAccess;
 import com.meteorite.unsuspiciousblock.platform.mixin.loot.LootModifierManagerAccess;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.storage.loot.predicates.AllOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.AnyOfCondition;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
@@ -40,14 +49,6 @@ import net.minecraft.world.level.storage.loot.predicates.LootItemRandomChanceCon
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import net.neoforged.neoforge.common.loot.IGlobalLootModifier;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 
 /** 以 NeoForge 当前调度顺序向目录发布五层解析得到的领域规则。 */
 public final class NeoForgeLootPipeline {
@@ -321,7 +322,7 @@ public final class NeoForgeLootPipeline {
                         outerChanceUpperBound(phase.phase.conditions(), this.conditions),
                         rule == null ? null : rule.snapshot().codecDigest(),
                         rule != null && rule.rule().domain().cacheable(), rule != null,
-                        encoding.canonical(), diagnostics));
+                        encoding.canonical(), diagnostics, rule == null ? List.of() : rule.bindings()));
             }
             return List.copyOf(result);
         }
@@ -375,53 +376,26 @@ public final class NeoForgeLootPipeline {
         if (type != null && type.failure() != null) diagnostics.add(diagnostic(slot, null, "codec_type", type.failure()));
         var outer = phase.conditions();
         var dependencies = new ArrayList<>(phase.dependencies());
-        LootModifierSemanticsProvider provider = null;
-        Domain domain;
-        boolean overlay = false;
-        if (phase.scope().isEmpty()) {
-            domain = builtIn("phase-0", NeoForgeLootRuleSource.singleEffect(
-                    new RuleEffect.NoOp(), new ExactChance(1)));
-        } else {
-            var builtIn = NeoForgeLootBuiltins.read(generation.context().server(), slot.modifier());
-            if (builtIn != null) {
-                domain = builtIn(codecType == null ? slot.id().toString() : codecType.toString(), builtIn);
-            } else {
-                var spi = spi(slot, codecType, diagnostics);
-                provider = spi.provider();
-                domain = spi.domain();
-                if (domain == null && codecType != null) {
-                    try {
-                        domain = generation.templates().bind(codecType, slot.codec()::copyJson, generation.context().ops());
-                    } catch (RuntimeException | LinkageError | AssertionError failure) {
-                        diagnostics.add(diagnostic(slot, codecType, "codec_type_template", failure.toString()));
-                    }
+        var bindings = new ArrayList<Binding>();
+        var base = chooseBase(slot, phase, codecType, owner, diagnostics, bindings);
+        Domain domain = Objects.requireNonNull(base.domain());
+        if (!phase.scope().isEmpty()) {
+            boolean applied = false;
+            try {
+                var overlay = generation.declarations().bindOverlay(slot.id(), codecType, slot.codec()::copyJson,
+                        outer, domain, conditions);
+                if (overlay != null) {
+                    domain = overlay.domain();
+                    outer = overlay.conditions();
+                    observe(outer, conditions, dependencies);
+                    applied = true;
                 }
-                try {
-                    LootRuleDeclarations.Binding declaration = domain == null
-                            ? generation.declarations().bindStandalone(slot.id(), codecType, slot.codec()::copyJson, outer)
-                            : generation.declarations().bindOverlay(slot.id(), codecType, slot.codec()::copyJson,
-                                    outer, domain, conditions);
-                    if (declaration != null) {
-                        overlay = domain != null;
-                        domain = declaration.domain();
-                        outer = declaration.conditions();
-                    }
-                } catch (RuntimeException | LinkageError | AssertionError failure) {
-                    diagnostics.add(diagnostic(slot, codecType, "loot_modifier_rules", failure.toString()));
-                }
-                if (domain == null) {
-                    String version = ModVersionRange.installed(owner);
-                    String ruleVersion = ModVersionRange.installed(slot.id().getNamespace());
-                    domain = new Domain(new RuleProvenance(Tier.OPAQUE_FALLBACK, owner,
-                            SEMANTIC_VERSION + "/" + version + "/" + ruleVersion), TableScope.Unrestricted.INSTANCE,
-                            new BranchModel.Sequential(List.of(NeoForgeLootRuleSource.singleEffect(
-                                    new RuleEffect.OpaqueEffect(RuleEffect.OpaqueMutationKind.ARBITRARY,
-                                            new ItemScope.Unrestricted(), List.of()), new ExactChance(1)))));
-                    diagnostics.add(diagnostic(slot, codecType, "opaque_fallback", "No matching modifier semantics"));
-                }
+            } catch (RuntimeException | LinkageError | AssertionError failure) {
+                diagnostics.add(diagnostic(slot, codecType, "overlay", failure.toString()));
             }
+            audit(bindings, "overlay", generation.declarations().candidates(slot.id(), "overlay"),
+                    applied ? "applied" : "binding_failed");
         }
-        if (overlay) observe(outer, conditions, dependencies);
         for (var branch : domain.branches().branches()) {
             observe(branch.conditions(), conditions, dependencies);
             if (branch.effect() instanceof RuleEffect.WeightedSelect selection) {
@@ -429,7 +403,7 @@ public final class NeoForgeLootPipeline {
             }
         }
 
-        var encoding = domain.provenance().tier() == Tier.OPAQUE_FALLBACK ? slot.codec().encode() : slot.codec().cached();
+        var encoding = phase.scope().isEmpty() ? slot.codec().cached() : slot.codec().encode();
         if (encoding != null && encoding.failure() != null) {
             diagnostics.add(diagnostic(slot, codecType, "codec_encoding", encoding.failure()));
         }
@@ -448,16 +422,90 @@ public final class NeoForgeLootPipeline {
         var rule = new LootModifierRule(slot.id(), owner, outer, published, diagnostics);
         var snapshot = new SlotSnapshot(slot.index(), slot.id(), codecType, published.provenance(), phase.scope(),
                 digest, encoding == null ? null : encoding.canonical(), diagnostics);
-        return new ResolvedSlot(rule, snapshot, List.copyOf(dependencies), provider, domain.stateTokens());
+        return new ResolvedSlot(rule, snapshot, List.copyOf(dependencies), base.provider(), domain.stateTokens(), List.copyOf(bindings));
     }
 
-    private SpiRule spi(Slot slot, @Nullable ResourceLocation type, List<Diagnostic> diagnostics) {
-        if (type == null) return SpiRule.EMPTY;
+    private BaseRule chooseBase(Slot slot, NeoForgeLootOuterConditions phase, @Nullable ResourceLocation type,
+                                String owner, List<Diagnostic> diagnostics, List<Binding> bindings) {
+        if (phase.scope().isEmpty()) {
+            return new BaseRule(builtIn("phase-0", NeoForgeLootRuleSource.singleEffect(
+                    new RuleEffect.NoOp(), new ExactChance(1))), null);
+        }
+        var direct = NeoForgeLootBuiltins.read(generation.context().server(), slot.modifier());
+        String builtinSource = Objects.toString(type, slot.id().toString());
+        var selected = direct == null ? spi(slot, type, diagnostics)
+                : new BaseRule(builtIn(builtinSource, direct), null);
+        Domain domain = selected.domain();
+        if (direct != null) {
+            bindings.add(new Binding("builtin", builtinSource, "selected"));
+        }
+        if (type != null) {
+            var providers = generation.spi().modifiers().getOrDefault(type, List.of());
+            for (var entry : providers) {
+                String decision = selected.provider() == entry.provider() ? "selected" : "declined";
+                if (providers.size() > 1) decision = "conflict";
+                if (direct != null) decision = "higher_tier";
+                bindings.add(new Binding("spi", entry.target().sourceId(), decision));
+            }
+
+            boolean tryTemplate = domain == null;
+            if (tryTemplate) {
+                try {
+                    domain = generation.templates().bind(type, slot.codec()::copyJson, generation.context().ops());
+                } catch (RuntimeException | LinkageError | AssertionError failure) {
+                    diagnostics.add(diagnostic(slot, type, "codec_type_template", failure.toString()));
+                }
+            }
+            audit(bindings, "template", generation.templates().candidates(type), decision(tryTemplate, domain));
+        }
+
+        boolean tryStandalone = domain == null;
+        if (tryStandalone) {
+            try {
+                var standalone = generation.declarations().bindStandalone(slot.id(), type, slot.codec()::copyJson, phase.conditions());
+                if (standalone != null) domain = standalone.domain();
+            } catch (RuntimeException | LinkageError | AssertionError failure) {
+                diagnostics.add(diagnostic(slot, type, "standalone", failure.toString()));
+            }
+        }
+        audit(bindings, "standalone", generation.declarations().candidates(slot.id(), "standalone"),
+                decision(tryStandalone, domain));
+        if (domain != null) {
+            return new BaseRule(domain, selected.provider());
+        }
+
+        String version = ModVersionRange.installed(owner);
+        String ruleVersion = ModVersionRange.installed(slot.id().getNamespace());
+        var provenance = new RuleProvenance(Tier.OPAQUE_FALLBACK, owner,
+                SEMANTIC_VERSION + "/" + version + "/" + ruleVersion);
+        var effect = new RuleEffect.OpaqueEffect(RuleEffect.OpaqueMutationKind.ARBITRARY,
+                new ItemScope.Unrestricted(), List.of());
+        var fallback = new BranchModel.Sequential(List.of(NeoForgeLootRuleSource.singleEffect(effect, new ExactChance(1))));
+        diagnostics.add(diagnostic(slot, type, "opaque_fallback", "No matching modifier semantics"));
+        bindings.add(new Binding("opaque_fallback", owner, "selected"));
+        return new BaseRule(new Domain(provenance, TableScope.Unrestricted.INSTANCE, fallback), null);
+    }
+
+    private static String decision(boolean attempted, @Nullable Domain domain) {
+        if (!attempted) return "higher_tier";
+        return domain == null ? "binding_failed" : "selected";
+    }
+
+    private static void audit(List<Binding> bindings, String kind, List<Candidate> candidates, String decision) {
+        for (var candidate : candidates) {
+            String source = candidate.file() + "@" + candidate.pack() + "#" + candidate.priority();
+            String reason = candidate.reason().equals("selected") ? decision : candidate.reason();
+            bindings.add(new Binding(kind, source, reason));
+        }
+    }
+
+    private BaseRule spi(Slot slot, @Nullable ResourceLocation type, List<Diagnostic> diagnostics) {
+        if (type == null) return BaseRule.EMPTY;
         var entries = generation.spi().modifiers().getOrDefault(type, List.of());
-        if (entries.isEmpty()) return SpiRule.EMPTY;
+        if (entries.isEmpty()) return BaseRule.EMPTY;
         if (entries.size() > 1) {
             diagnostics.add(diagnostic(slot, type, "spi", "Conflicting modifier SPI providers"));
-            return SpiRule.EMPTY;
+            return BaseRule.EMPTY;
         }
         var entry = entries.getFirst();
         var provider = entry.provider();
@@ -471,16 +519,16 @@ public final class NeoForgeLootPipeline {
             var domain = resolution.domain();
             if (domain == null) {
                 if (resolution.diagnostic() == null) diagnostics.add(diagnostic(slot, type, "spi", "Provider declined"));
-                return SpiRule.EMPTY;
+                return BaseRule.EMPTY;
             }
             var tokens = new ArrayList<>(domain.stateTokens());
             tokens.addAll(resolution.stateTokens());
             var provenance = new RuleProvenance(Tier.SPI, target.sourceId(), target.semanticVersion());
-            return new SpiRule(new Domain(provenance, domain.scope(), domain.branches(), domain.codecDigest(),
+            return new BaseRule(new Domain(provenance, domain.scope(), domain.branches(), domain.codecDigest(),
                     tokens, domain.cacheable()), provider);
         } catch (RuntimeException | LinkageError | AssertionError failure) {
             diagnostics.add(diagnostic(slot, type, "spi", target.sourceId() + ": " + failure));
-            return SpiRule.EMPTY;
+            return BaseRule.EMPTY;
         }
     }
 
@@ -525,7 +573,8 @@ public final class NeoForgeLootPipeline {
 
     private record ResolvedSlot(LootModifierRule rule, SlotSnapshot snapshot,
                                 List<NeoForgeLootConditionSemantics.Resolved> dependencies,
-                                @Nullable LootModifierSemanticsProvider provider, List<DynamicStateToken> tokens) {
+                                @Nullable LootModifierSemanticsProvider provider, List<DynamicStateToken> tokens,
+                                List<Binding> bindings) {
         boolean changed(boolean checkConfig) {
             if (dependencies.stream().anyMatch(dependency -> dependency.changed(checkConfig))) return true;
             if (provider == null || tokens.isEmpty()) return false;
@@ -544,7 +593,7 @@ public final class NeoForgeLootPipeline {
     private record Generation(AnalysisContext context, LootSemanticsRegistry.Snapshot spi,
                               List<Slot> slots, NeoForgeLootTypeTemplates templates, LootRuleDeclarations declarations) {}
 
-    private record SpiRule(@Nullable Domain domain, @Nullable LootModifierSemanticsProvider provider) {
-        private static final SpiRule EMPTY = new SpiRule(null, null);
+    private record BaseRule(@Nullable Domain domain, @Nullable LootModifierSemanticsProvider provider) {
+        private static final BaseRule EMPTY = new BaseRule(null, null);
     }
 }

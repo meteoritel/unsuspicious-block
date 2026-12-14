@@ -2,10 +2,15 @@
   "schema_version": 3,
   "condition_type": "usb_loot_probe:compat_chance",
   "necessary_scope": {
+    "scope_basis": "physical_table",
     "table_id_from_codec": "$.table"
   },
   "residual": {
     "kind": "independent_chance",
     "chance_from_codec": "$.chance"
+  },
+  "display": {
+    "category": "custom",
+    "label_key": "probe.compat"
   }
 }

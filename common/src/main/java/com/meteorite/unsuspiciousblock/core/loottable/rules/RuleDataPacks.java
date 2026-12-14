@@ -21,7 +21,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
-import java.util.function.BiConsumer;
 
 /** 从同一资源代次选取每个声明目标的完整配置。 */
 public final class RuleDataPacks {
@@ -29,39 +28,60 @@ public final class RuleDataPacks {
 
     private RuleDataPacks() {}
 
-    /** 按数据包顺序处理覆盖，同包可用显式优先级区分竞争声明。 */
-    public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, String targetField,
-                                                    boolean usePriority, Set<Integer> versions,
-                                                    BiFunction<ResourceLocation, JsonObject, T> parser) {
-        return load(manager, directory, targetField, usePriority, versions, parser, (target, reason) -> {});
+    /** 保存每个声明槽位的选包依据，供只读诊断使用。 */
+    public static final class Sources<K> {
+        final Map<ResourceLocation, String> packs = new HashMap<>();
+        final Map<ResourceLocation, String> failures = new HashMap<>();
+        final Map<K, List<ResourceLocation>> selected = new HashMap<>();
+        final Map<K, List<ResourceLocation>> visible = new HashMap<>();
+        private final Map<ResourceLocation, Integer> priorities = new HashMap<>();
+
+        /** 每个可见文件分别标明覆盖、冲突或无效原因。 */
+        public List<Candidate> candidates(K target) {
+            var candidates = new ArrayList<Candidate>();
+            var winners = selected.get(target);
+            for (var file : visible.getOrDefault(target, List.of())) {
+                String reason;
+                if (!winners.contains(file)) {
+                    reason = packs.get(file).equals(packs.get(winners.getFirst())) ? "lower_priority" : "lower_pack";
+                } else if (winners.size() > 1) {
+                    reason = "conflict";
+                } else {
+                    reason = failures.getOrDefault(file, "selected");
+                }
+                candidates.add(new Candidate(file, packs.get(file), priorities.get(file), reason));
+            }
+            return List.copyOf(candidates);
+        }
     }
 
-    /** 将最终生效的声明冲突交给指定的诊断接收方。 */
-    public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, String targetField,
-                                                    boolean usePriority, Set<Integer> versions,
-                                                    BiFunction<ResourceLocation, JsonObject, T> parser,
-                                                    BiConsumer<ResourceLocation, String> diagnostics) {
-        return load(manager, directory, usePriority, versions, json -> List.of(target(json, targetField)), parser, diagnostics, null);
+    /** 声明筛选只暴露资源位置和优先级。 */
+    public record Candidate(ResourceLocation file, String pack, int priority, String reason) {}
+
+    /** 同一目标的独立槽位分别按包序和包内优先级选择。 */
+    public static <K, T> Map<K, T> ranked(ResourceManager manager, String directory, Set<Integer> versions,
+                                         Function<JsonObject, K> target, BiFunction<ResourceLocation, JsonObject, T> parser,
+                                         Sources<K> sources) {
+        return load(manager, directory, true, versions, json -> List.of(target.apply(json)), parser, sources);
     }
 
     /** 按表展开声明目标并以数据包优先级选取完整记录。 */
     public static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory,
                                                     Set<Integer> versions, Function<JsonObject, List<ResourceLocation>> targets,
                                                     BiFunction<ResourceLocation, JsonObject, T> parser) {
-        return load(manager, directory, false, versions, targets, parser, (target, reason) -> {}, null);
+        return load(manager, directory, false, versions, targets, parser, null);
     }
 
-    private static <T> Map<ResourceLocation, T> load(ResourceManager manager, String directory, boolean usePriority,
-                                                     Set<Integer> versions, Function<JsonObject, List<ResourceLocation>> targets,
+    private static <K, T> Map<K, T> load(ResourceManager manager, String directory, boolean usePriority,
+                                                     Set<Integer> versions, Function<JsonObject, List<K>> targets,
                                                      BiFunction<ResourceLocation, JsonObject, T> parser,
-                                                     BiConsumer<ResourceLocation, String> diagnostics,
-                                                     Sources sources) {
+                                                     Sources<K> sources) {
         var packs = manager.listPacks().map(PackResources::packId).toList();
-        Map<ResourceLocation, Selection<T>> selected = new HashMap<>();
+        Map<K, Selection<T>> selected = new HashMap<>();
         var resources = manager.listResources(Constants.MOD_ID + "/" + directory, id -> id.getPath().endsWith(".json"));
         for (var id : resources.keySet().stream().sorted().toList()) {
             var resource = resources.get(id);
-            List<ResourceLocation> targetIds = List.of();
+            List<K> targetIds = List.of();
             int priority = 0;
             T value = null;
             try (var input = resource.open()) {
@@ -78,7 +98,7 @@ public final class RuleDataPacks {
                         || !versions.contains(version.getAsBigDecimal().intValueExact())) {
                     throw new IllegalArgumentException("Unsupported schema_version");
                 }
-                if (sources != null && version.getAsInt() == 3) {
+                if (version.getAsInt() == 3 || directory.equals("loot_node_contracts")) {
                     verifyUniqueFields(new JsonReader(new StringReader(text)), 0);
                 }
                 value = parser.apply(id, json);
@@ -91,6 +111,7 @@ public final class RuleDataPacks {
             }
             if (sources != null) {
                 String pack = resource.sourcePackId().replace('\\', '/');
+                sources.priorities.put(id, priority);
                 sources.packs.put(id, pack.substring(pack.lastIndexOf('/') + 1));
                 for (var target : targetIds) {
                     sources.visible.computeIfAbsent(target, ignored -> new ArrayList<>()).add(id);
@@ -108,7 +129,7 @@ public final class RuleDataPacks {
                 });
             }
         }
-        Map<ResourceLocation, T> result = new LinkedHashMap<>();
+        Map<K, T> result = new LinkedHashMap<>();
         selected.forEach((id, entry) -> {
             if (sources != null) {
                 sources.selected.put(id, entry.files());
@@ -117,30 +138,33 @@ public final class RuleDataPacks {
             if (entry.files().size() > 1) {
                 String reason = "conflicting declarations " + entry.files();
                 Constants.LOG.warn("{}{} for {}", Constants.LOG_TAG, reason, id);
-                diagnostics.accept(id, reason);
             }
         });
         return Map.copyOf(result);
     }
 
-    static final class Sources {
-        final Map<ResourceLocation, String> packs = new HashMap<>();
-        final Map<ResourceLocation, String> failures = new HashMap<>();
-        final Map<ResourceLocation, List<ResourceLocation>> selected = new HashMap<>();
-        final Map<ResourceLocation, List<ResourceLocation>> visible = new HashMap<>();
-    }
-
-    static <T> Map<ResourceLocation, T> conditions(ResourceManager manager, Sources sources,
+    static <T> Map<ResourceLocation, T> conditions(ResourceManager manager, Sources<ResourceLocation> sources,
                                                   Function<JsonObject, T> parser) {
         return load(manager, "loot_condition_descriptions", false, Set.of(1, 2, 3),
                 json -> List.of(target(json, "condition_type")), (id, json) -> parser.apply(json),
-                (target, reason) -> {}, sources);
+                sources);
     }
 
-    // v3 只允许嵌套对象和标量，树解析前后的重名字段无法从 JsonObject 区分。
     private static void verifyUniqueFields(JsonReader reader, int depth) throws IOException {
-        if (depth > 2 || reader.peek() != JsonToken.BEGIN_OBJECT) {
-            throw new IllegalArgumentException("Invalid declaration structure");
+        if (depth > 6) {
+            throw new IllegalArgumentException("Declaration exceeds nesting limit");
+        }
+        if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+            reader.beginArray();
+            while (reader.hasNext()) {
+                verifyUniqueFields(reader, depth + 1);
+            }
+            reader.endArray();
+            return;
+        }
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+            reader.skipValue();
+            return;
         }
         reader.beginObject();
         var seen = new HashSet<String>();
@@ -148,16 +172,13 @@ public final class RuleDataPacks {
             if (!seen.add(reader.nextName())) {
                 throw new IllegalArgumentException("Duplicate declaration field");
             }
-            if (reader.peek() == JsonToken.BEGIN_OBJECT) {
-                verifyUniqueFields(reader, depth + 1);
-            } else {
-                reader.skipValue();
-            }
+            verifyUniqueFields(reader, depth + 1);
         }
         reader.endObject();
     }
 
-    private static ResourceLocation target(JsonObject json, String field) {
+    /** 读取声明的注册表标识，拒绝非字符串值。 */
+    public static ResourceLocation target(JsonObject json, String field) {
         var key = json.get(field);
         if (key == null || !key.isJsonPrimitive() || !key.getAsJsonPrimitive().isString()) {
             throw new IllegalArgumentException("Missing target field: " + field);

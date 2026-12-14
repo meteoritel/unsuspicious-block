@@ -267,7 +267,7 @@ public final class LootTableCatalog {
     public record ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
                                  Probability probability, LootResultSignature signature,
                                  List<LootAcquisitionPath> acquisitionPaths, Set<LootOriginKind> origins,
-                                 List<PathHint> adjustmentHints) {
+                                 List<PathHint> adjustmentHints, @Nullable ConfirmedRemoval removal) {
         public ItemDefinition {
             acquisitionPaths = List.copyOf(acquisitionPaths);
             origins = LootOriginKind.normalize(origins, false);
@@ -277,7 +277,7 @@ public final class LootTableCatalog {
         public ItemDefinition(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
                               Probability probability, LootResultSignature signature,
                               List<LootAcquisitionPath> acquisitionPaths, Set<LootOriginKind> origins) {
-            this(id, displayName, tooltipHint, probability, signature, acquisitionPaths, origins, List.of());
+            this(id, displayName, tooltipHint, probability, signature, acquisitionPaths, origins, List.of(), null);
         }
 
         /** 是否含有已知的模组注入来源。 */

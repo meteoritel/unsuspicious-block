@@ -1,16 +1,21 @@
 package com.meteorite.unsuspiciousblock.core.loottable.diagnostics;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.rules.LootConditionDescriptions.Declaration;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionAdmission;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleSet;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleProvenance;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.storage.loot.functions.FilteredFunction;
@@ -23,11 +28,9 @@ import net.minecraft.world.level.storage.loot.predicates.ConditionReference;
 import net.minecraft.world.level.storage.loot.predicates.InvertedLootItemCondition;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
-import java.util.ArrayList;
-import java.util.List;
-
 /** 发布目录时记录不可变的结构位置。导出阶段不再访问原生条件。 */
-public record ConditionInventory(List<Entry> entries, List<Declaration> declarations, boolean truncated) {
+public record ConditionInventory(List<Entry> entries, List<Declaration> declarations, boolean truncated,
+                                 Map<LootItemCondition, List<Entry>> trialSites) {
     private static final int MAX_ENTRIES = 100_000;
     private static final int MAX_NESTING = 48;
 
@@ -40,10 +43,11 @@ public record ConditionInventory(List<Entry> entries, List<Declaration> declarat
     public static ConditionInventory capture(LootTableSourceSnapshot sources, LootRuleSet rules,
                                              Iterable<ResourceLocation> tables) {
         var entries = new ArrayList<Entry>();
+        var sites = new IdentityHashMap<LootItemCondition, List<Entry>>();
         var modifiers = rules.capturedRules();
         boolean truncated = false;
         for (var table : tables) {
-            var scan = new Scan(sources, rules, sources.predicateReferences(), table, entries);
+            var scan = new Scan(sources, rules, sources.predicateReferences(), table, entries, sites);
             scan.table(sources.shape(table), "", 0);
             for (var modifier : modifiers) {
                 if (modifier.domain().scope().includes(table)) {
@@ -55,11 +59,12 @@ public record ConditionInventory(List<Entry> entries, List<Declaration> declarat
                 break;
             }
         }
-        return new ConditionInventory(List.copyOf(entries), rules.declarations(), truncated);
+        sites.replaceAll((condition, positions) -> List.copyOf(positions));
+        return new ConditionInventory(List.copyOf(entries), rules.declarations(), truncated, Collections.unmodifiableMap(sites));
     }
 
     private record Scan(LootTableSourceSnapshot sources, LootRuleSet rules, LootPredicateReferences predicates,
-                        ResourceLocation table, List<Entry> entries) {
+                        ResourceLocation table, List<Entry> entries, Map<LootItemCondition, List<Entry>> sites) {
         private void table(TableShape shape, String path, int depth) {
             if (depth > MAX_NESTING || !shape.known()) {
                 return;
@@ -164,13 +169,17 @@ public record ConditionInventory(List<Entry> entries, List<Declaration> declarat
             if (semantic != null && semantic.description() != null) {
                 description = semantic.origin();
             }
-            entries.add(new Entry(table.toString(), path, String.valueOf(type),
+            var entry = new Entry(table.toString(), path, String.valueOf(type),
                     identity.semantic() ? identity.key() : "", identity.semantic(),
                     semantic == null ? description : semantic.origin(),
                     semantic == null ? reason : semantic.residual().name(),
                     semantic == null ? "unrestricted" : semantic.scope().toString(),
                     reason, description, semantic != null && semantic.cacheable(),
-                    semantic != null && semantic.stateToken() != null, admission(condition), "not_applicable"));
+                    semantic != null && semantic.stateToken() != null, admission(condition), "not_applicable");
+            entries.add(entry);
+            if (identity.semantic() && rules.admission(condition) instanceof ConditionAdmission.Allowed) {
+                sites.computeIfAbsent(condition, ignored -> new ArrayList<>()).add(entry);
+            }
         }
 
         private String admission(LootItemCondition condition) {

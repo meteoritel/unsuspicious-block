@@ -274,7 +274,7 @@ def find_grid_cell(case, predicate):
     grid = lambda: case.client.evaluate('Probe.lootVisibleGrid()')
     state = wait_for(grid, lambda row: row and row['slots'])
     for direction, pages in ((1, state['page']), (-1, state['pageCount'])):
-        for _ in range(pages):
+        for _ in range(int(pages)):
             if direction < 0:
                 cell = next((slot for slot in state['slots'] if predicate(slot)), None)
                 if cell is not None:

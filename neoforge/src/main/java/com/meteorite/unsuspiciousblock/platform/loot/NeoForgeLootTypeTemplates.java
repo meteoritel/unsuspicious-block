@@ -16,7 +16,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,16 +26,18 @@ final class NeoForgeLootTypeTemplates {
     private static final String DIRECTORY = "loot_modifier_types";
     private static final int SCHEMA = 1;
     private final Map<ResourceLocation, Template> templates;
-    private final Map<ResourceLocation, String> conflicts = new HashMap<>();
+    private final RuleDataPacks.Sources<ResourceLocation> sources = new RuleDataPacks.Sources<>();
 
     NeoForgeLootTypeTemplates(ResourceManager manager) {
-        templates = RuleDataPacks.load(manager, DIRECTORY, "modifier_type", true, Set.of(SCHEMA),
-                Template::new, conflicts::put);
+        templates = RuleDataPacks.ranked(manager, DIRECTORY, Set.of(SCHEMA),
+                json -> RuleDataPacks.target(json, "modifier_type"), Template::new, sources);
+    }
+
+    List<RuleDataPacks.Candidate> candidates(ResourceLocation type) {
+        return sources.candidates(type);
     }
 
     @Nullable Domain bind(ResourceLocation type, Supplier<JsonObject> codec, DynamicOps<JsonElement> ops) {
-        var conflict = conflicts.get(type);
-        if (conflict != null) throw new IllegalArgumentException(conflict);
         var template = templates.get(type);
         if (template == null) return null;
         var row = template.json();

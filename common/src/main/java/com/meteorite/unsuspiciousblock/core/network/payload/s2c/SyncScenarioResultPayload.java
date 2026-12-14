@@ -24,7 +24,7 @@ public record SyncScenarioResultPayload(long requestId, boolean simulation, Loot
     private static final int MAX_WIRE_BYTES = JournalWireCompression.maxWireBytes(MAX_BODY_BYTES);
 
     public static final Type<SyncScenarioResultPayload> TYPE =
-            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v18"));
+            new Type<>(ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_result_v19"));
 
     /** 构造预览即终态的零正文确认回执，通知客户端将同票据的 PENDING 预览直接升格为 COMPLETE。 */
     public static SyncScenarioResultPayload confirmPreview(long requestId, LootInvocationRef ref, String inputKey) {

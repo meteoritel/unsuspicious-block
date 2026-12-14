@@ -1,0 +1,12 @@
+{
+  "replace": true,
+  "entries": [
+    "usb_loot_probe:binding_builtin",
+    "usb_loot_probe:binding_spi",
+    "usb_loot_probe:binding_template",
+    "usb_loot_probe:binding_opaque_fallback",
+    "usb_loot_probe:evolution_sparse",
+    "usb_loot_probe:evolution_conditional",
+    "usb_loot_probe:evolution_zero"
+  ]
+}

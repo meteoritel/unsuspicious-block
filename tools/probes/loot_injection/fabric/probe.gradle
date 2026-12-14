@@ -1,0 +1,28 @@
+// Loom 提供与宿主一致的映射和依赖。夹具只进入隔离运行目录。
+gradle.projectsEvaluated {
+    def host = gradle.rootProject.findProject(':fabric')
+    if (host == null) return
+    def fixtures = gradle.rootProject.file('tools/probes/loot_injection')
+    def run = new File(host.providers.gradleProperty('lootProbeDirectory').get()).canonicalFile
+    def output = new File(run, 'classes')
+    def compile = host.tasks.register('compileFabricLootProbe', JavaCompile) {
+        dependsOn host.tasks.named('classes')
+        source new File(fixtures, 'fabric/FabricLootProbe.java'),
+                new File(fixtures, 'fixture/src/main/java/com/meteorite/tools/lootprobe/EvolutionNodes.java')
+        classpath = host.sourceSets.main.compileClasspath + host.sourceSets.main.output
+        destinationDirectory.set(output)
+        options.encoding = 'UTF-8'
+        options.release = 21
+        doLast { new File(output, 'fabric.mod.json').text = new File(fixtures, 'fabric/fabric.mod.json').text }
+    }
+    host.tasks.named('runServer').configure {
+        dependsOn compile
+        classpath output
+        systemProperty 'usb.loot.profile', 'true'
+        systemProperty 'usb.probe.directory', run.absolutePath
+        internalRunDir.set(host.relativePath(run))
+        doFirst {
+            if (host.file(internalRunDir.get()).canonicalFile != run) throw new GradleException('Fabric probe working directory mismatch')
+        }
+    }
+}

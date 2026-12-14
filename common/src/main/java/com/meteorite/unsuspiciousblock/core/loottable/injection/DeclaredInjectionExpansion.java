@@ -112,7 +112,7 @@ public final class DeclaredInjectionExpansion {
             nativeOverrides.forEach((index, original) -> {
                 var item = items.get(index);
                 items.set(index, new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
-                        item.signature(), original.paths(), original.origins(), item.adjustmentHints()));
+                        item.signature(), original.paths(), original.origins(), item.adjustmentHints(), item.removal()));
             });
             return List.copyOf(items);
         }
@@ -426,13 +426,13 @@ public final class DeclaredInjectionExpansion {
 
         private ItemDefinition build() {
             return new ItemDefinition(base.id(), base.displayName(), base.tooltipHint(), base.probability(),
-                    base.signature(), List.copyOf(paths.values()), origins, base.adjustmentHints());
+                    base.signature(), List.copyOf(paths.values()), origins, base.adjustmentHints(), base.removal());
         }
     }
 
     private static ItemDefinition withPaths(ItemDefinition item, List<LootAcquisitionPath> paths) {
         return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(), item.probability(),
                 item.signature(), paths, Set.of(LootOriginKind.MOD_INTEGRATION),
-                item.adjustmentHints());
+                item.adjustmentHints(), item.removal());
     }
 }

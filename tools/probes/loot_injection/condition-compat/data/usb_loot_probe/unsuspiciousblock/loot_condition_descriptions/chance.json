@@ -3,6 +3,5 @@
   "condition_type": "usb_loot_probe:compat_chance",
   "category": "custom",
   "label_key": "probe.compat",
-  "table_id_from_codec": "$.table",
   "chance_from_codec": "$.chance"
 }

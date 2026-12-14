@@ -406,7 +406,7 @@ public final class ScenarioControlsView {
         }
         Map<String, Accumulator> grouped = new LinkedHashMap<>();
         for (ModifierNotice notice : modifiers.notices()) {
-            String modId = notice.id().getNamespace();
+            String modId = notice.owner();
             Component name = resolveModDisplayName(modId, notice.source(), controlMods);
             Accumulator acc = grouped.computeIfAbsent(modId, ignored -> new Accumulator(name));
             for (var condition : notice.conditions()) {

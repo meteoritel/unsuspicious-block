@@ -1,0 +1,31 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone"
+        }
+      ],
+      "functions": []
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:apple"
+        }
+      ],
+      "functions": [
+        {
+          "function": "second_probe:unidentified",
+          "amount": 4,
+          "loot_table": "usb_loot_probe:archaeology/evolution_target"
+        }
+      ]
+    }
+  ]
+}

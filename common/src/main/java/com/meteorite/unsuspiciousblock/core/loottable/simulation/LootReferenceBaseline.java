@@ -86,7 +86,7 @@ final class LootReferenceBaseline {
                 full.discoveredSignatures(), full.discoveredDirectly(), full.discoveredChildSources(),
                 full.discoveredInlineSources(), full.possibleUnlisted(),
                 mergeEvidence(full.identityProbabilities(), reference.identityProbabilities(), excluded),
-                calls, full.causes(), true);
+                calls, full.causes(), Map.of(), true);
     }
 
     private static <K> Map<K, Evidence> mergeEvidence(Map<K, Evidence> full, Map<K, Evidence> reference,

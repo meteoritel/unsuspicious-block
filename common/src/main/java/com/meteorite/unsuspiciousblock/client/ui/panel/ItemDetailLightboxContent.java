@@ -381,6 +381,12 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             };
             entries.add(new StatEntry(UiAtlas.LUCK_ICON, luckLabel, luckColor));
         }
+        if (data.removal() != null) {
+            var owner = LootReadableFormat.modDisplayName(data.removal().ownerModId());
+            entries.add(new StatEntry(UiAtlas.TT_MOD,
+                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.removed_by", owner),
+                    JournalTextColors.COLLECTION));
+        }
         Set<String> sources = new LinkedHashSet<>();
         for (LootAcquisitionPath path : data.acquisitionPaths()) {
             String source = path.flattenedModSource();

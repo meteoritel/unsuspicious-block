@@ -7,7 +7,7 @@ import net.minecraft.resources.ResourceLocation;
 import java.util.List;
 
 /** 单条修改器路径在当前表的影响和已知条件。 */
-public record ModifierNotice(ResourceLocation id, Component source, Impact impact, boolean worldDependent,
+public record ModifierNotice(ResourceLocation id, String owner, Component source, Impact impact, boolean worldDependent,
                              List<LootConditionInfo> conditions, String diagnostic) {
     public static final String DECLARATION_METADATA = "modifier_declaration";
     public static final int MAX_NOTICES = 12;

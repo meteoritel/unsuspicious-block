@@ -193,7 +193,7 @@ public final class NormalizedRulePool {
         /** 通知与静态路径共用条件节点，通知顺序仍由规则捕获决定。 */
         public ModifierNotice.Summary notices(ModifierNotice.Summary summary) {
             return new ModifierNotice.Summary(summary.notices().stream().map(notice ->
-                    new ModifierNotice(notice.id(), notice.source(), notice.impact(), notice.worldDependent(),
+                    new ModifierNotice(notice.id(), notice.owner(), notice.source(), notice.impact(), notice.worldDependent(),
                             conditions(notice.conditions()), notice.diagnostic())).toList(), summary.omitted());
         }
 

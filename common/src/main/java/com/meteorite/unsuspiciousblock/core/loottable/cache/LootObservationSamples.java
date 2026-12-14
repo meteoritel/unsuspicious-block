@@ -105,7 +105,7 @@ public final class LootObservationSamples {
         }
         return new SimulationMeasurement(items, base.childProbabilities(), groupProbabilities, signatures,
                 base.discoveredDirectly(), base.discoveredChildSources(), inline, base.possibleUnlisted(),
-                base.identityProbabilities(), base.callProbabilities(), base.causes(), base.excludedEntries());
+                base.identityProbabilities(), base.callProbabilities(), base.causes(), Map.of(), base.excludedEntries());
     }
 
     private static <T> boolean canCount(Map<T, Integer> counts, T target) {

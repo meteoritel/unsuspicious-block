@@ -1,38 +1,37 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec.Chip;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.DisplayCondition;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.DisplayPath;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.SimplifiedPaths;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
-import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec.Chip;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import static com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability.Scope.CHILD;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
+import static com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability.Scope.CHILD;
 
 /**
  * 考古笔记物品、子表与标签的图标化富文本 Tooltip 构建器。
@@ -58,7 +57,7 @@ public final class JournalTooltipBuilder {
         if (!data.discovered()) {
             return false;
         }
-        if (data.identityProbability() != null || !data.adjustmentHints().isEmpty() || !data.declaredChances().isEmpty()) {
+        if (data.removal() != null || data.identityProbability() != null || !data.adjustmentHints().isEmpty() || !data.declaredChances().isEmpty()) {
             return true;
         }
         if (data.acquisitionPaths().size() > 1) {
@@ -104,6 +103,23 @@ public final class JournalTooltipBuilder {
             spec.line(Component.translatable(KEY_PREFIX + "item_hint.similar_injection_source",
                     LootReadableFormat.modDisplayName(signature.similarInjectionSource())).withStyle(TooltipBuilder.LABEL));
             return spec.build();
+        }
+
+        if (data.removal() != null) {
+            var name = LootReadableFormat.modDisplayName(data.removal().ownerModId());
+            spec.iconLine(UiAtlas.TT_MOD, Component.translatable(KEY_PREFIX + "removed_by", name)
+                    .withStyle(TooltipBuilder.ACCENT), 0, false);
+            spec.line(Component.translatable(KEY_PREFIX + "removal_locate").withStyle(TooltipBuilder.HINT));
+        }
+        if (Minecraft.getInstance().options.advancedItemTooltips) {
+            var invocation = JournalClientConnection.scenario().visibleInvocation();
+            if (invocation != null) {
+                spec.line(Component.literal("/usb journal catalog explain table " + invocation.address().tableId())
+                        .withStyle(TooltipBuilder.HINT));
+            }
+            if (data.removal() != null) {
+                spec.line(Component.literal("remove_item · " + data.removal().modifierId()).withStyle(TooltipBuilder.HINT));
+            }
         }
 
         List<Component> details = new ArrayList<>();

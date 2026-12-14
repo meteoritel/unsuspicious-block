@@ -11,7 +11,23 @@ import java.util.Objects;
 public record LootConditionSemanticResult(@Nullable TriggerSpec trigger, TableScope scope,
                                           @Nullable LootConditionInfo description,
                                           @Nullable DynamicStateToken stateToken, boolean cacheable,
-                                          String origin, String reason) {
+                                          String origin, String reason, ScopeBasis basis) {
+    /** 表域选择的身份独立于条件残余。 */
+    public enum ScopeBasis { PHYSICAL_TABLE, ROOT_ENTRY, QUERY_ID }
+
+    /** 平台谓词和旧声明使用上下文查询 ID。 */
+    public LootConditionSemanticResult(@Nullable TriggerSpec trigger, TableScope scope,
+                                       @Nullable LootConditionInfo description,
+                                       @Nullable DynamicStateToken stateToken, boolean cacheable,
+                                       String origin, String reason) {
+        this(trigger, scope, description, stateToken, cacheable, origin, reason, ScopeBasis.QUERY_ID);
+    }
+
+    /** 修改器索引按查询 ID 建立，只使用同域的必要条件剪枝。 */
+    public TableScope queryScope() {
+        return basis == ScopeBasis.QUERY_ID ? scope : TableScope.Unrestricted.INSTANCE;
+    }
+
     /** 外部条件 SPI 保留原构造入口，来源由捕获端绑定。 */
     public LootConditionSemanticResult(@Nullable TriggerSpec trigger, TableScope scope,
                                        @Nullable LootConditionInfo description,
@@ -35,7 +51,7 @@ public record LootConditionSemanticResult(@Nullable TriggerSpec trigger, TableSc
 
     /** 捕获来源与语义版本，不把展示文本作为测量输入。 */
     public LootConditionSemanticResult attributed(String source, String decision) {
-        return new LootConditionSemanticResult(trigger, scope, description, stateToken, cacheable, source, decision);
+        return new LootConditionSemanticResult(trigger, scope, description, stateToken, cacheable, source, decision, basis);
     }
 
     /** 不能确认的残余保留必要表域。 */

@@ -2,11 +2,11 @@
 
 考古笔记在资源重载时读取数据声明。声明为目录补充条件说明、条件概率/表域语义、修改器模型、候选物品与自然生成地预设，实际掉落仍由生效战利品表和 Loader 执行。
 
-同一目标按数据包加载顺序决定覆盖。NeoForge 的类型模板与修改器声明在同包内还支持 `priority` 比较（默认 `0`）；最高优先级存在冲突时跳过该目标声明并记录告警。修改后执行 `/reload`。
+同一目标按数据包加载顺序决定覆盖。双端节点契约与 NeoForge 的类型模板、修改器声明在同包内还支持 `priority` 比较（默认 `0`）；最高优先级存在冲突时跳过该目标声明并记录告警。修改后执行 `/reload`。
 
 ## 自定义条件说明
 
-Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/<path>.json`，目标为已注册的 `LootItemCondition` 类型。Java 描述器与平台 SPI 条件提供方优先于数据包声明。v1、v2 包含说明，v3 单独声明静态语义。平台模型及 SPI 自带的说明优先。
+Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_descriptions/<path>.json`，目标为已注册的 `LootItemCondition` 类型。Java 描述器与平台 SPI 条件提供方优先于数据包声明。v1、v2 沿用原有说明与字段解释。v3 允许分别声明表域、残余条件、显示和配置。平台模型及 SPI 自带的说明优先。
 
 ```json
 {
@@ -37,25 +37,61 @@ Fabric 和 NeoForge 共用 `data/<namespace>/unsuspiciousblock/loot_condition_de
 
 ### v3 静态语义
 
-v3 仅提供静态条件语义。示例限定表 ID，同时保留表内未知的天气等依赖。
+示例按条件实际所在的表限定作用范围，同时保留表内未知的天气依赖。
 
 ```json
 {
   "schema_version": 3,
   "condition_type": "example:rain_in_table",
-  "necessary_scope": {"table_id_from_codec": "$.table"},
+  "necessary_scope": {"scope_basis": "physical_table", "table_id_from_codec": "$.table"},
+  "display": {"category": "world_fact", "label_key": "example.condition.rain"},
   "residual": {"kind": "unknown"}
 }
 ```
 
 - `necessary_scope` 可省略，表示所有表。声明时必须包含 `table_id_from_codec` 或 `table_prefix_from_codec`，同时出现取交集。路径字符串读取唯一合法表 ID 或路径前缀。
-- `residual.kind` 必填。`pure_scope` 要求有表域且域内恒真。`unknown` 保留域内未知，取反仍未知。`independent_chance` 要求在 residual 内另填 `chance_from_codec` 路径，例如 `$.chance`。路径必须读出唯一有限数值，范围为闭区间 [0, 1]。独立性由作者确认，判定次数遵循原调用位置。
-- 多值、缺字段或概率字符串（例如 `"0.25"`）使该实例降为未知，保留其余可证的必要域。重复或未知字段、非法版本、空域对象以及同包同目标冲突使目标声明失效。v3 不接受显示、配置、脚本或授权字段。
-- 各版本按包序整份覆盖。同资源 ID 仅能看到生效资源。删除高位包后重载恢复低位包。v2 仅声明表域时仍解释为纯表匹配。依赖配置或原有说明的声明应保留对应版本。
+- 声明表域时必须填写 `scope_basis`。`physical_table` 指声明所在的生效表，`root_entry` 指此次调用的入口表，`query_id` 按原生上下文查询。原始子表可以继承父上下文。NeoForge 的引擎占位 ID 是可比对的实际值，缺失的入口或未绑定的查询保留未知。
+- `display` 复用 v1 的 `category`、`label_key` 和可选 `field_bindings`。`config_binding` 复用 v2 只读配置绑定，和 `independent_chance` 互斥。支持该配置源的平台跟踪状态依赖，读取失败时保留必要表域和未知残余。
+- `residual` 可省略，单独给出表域时域内保留未知。填写时指定 `kind`。`pure_scope` 要求有表域且域内恒真。`unknown` 保留域内未知，取反仍未知。`independent_chance` 要求在 residual 内另填 `chance_from_codec` 路径，例如 `$.chance`。路径必须读出唯一有限数值，范围为闭区间 [0, 1]。独立性由作者确认，判定次数遵循原调用位置。
+- 多值、缺字段或概率字符串（例如 `"0.25"`）使该实例降为未知，保留其余可证的必要域。重复或未知字段、非法版本、空域对象以及同包同目标冲突使目标声明失效。各区段只接受声明字段，执行信任由服务端单独控制。
+- 各版本按包序整份覆盖。同资源 ID 仅能看到生效资源。删除高位包后重载恢复低位包。v2 仅声明表域时仍解释为纯表匹配。v1 与 v2 继续使用原格式。
 
 ### 服务端兼容检查
 
-在本地服务器控制台执行 `/usb journal catalog conditions report` 或 `/usb journal catalog conditions preview`，可追加 `table <id>` 或 `type <id>`。查看 `config/unsuspiciousblock/conditions/` 中的 JSON。preview 只读列出迁移动作和字段路径，替换 v2 时须检查说明损失。先核对 `truncated` 及过滤范围，再按 table、position、type 比较重载前后的行，digest 变化表示实例内容变化。按 declarations 中的 target 查包序与可见来源。配置和原始参数值不写入报告。
+在本地服务器控制台执行 `/usb journal catalog conditions report` 或 `/usb journal catalog conditions preview`，可追加 `table <id>` 或 `type <id>`。查看 `config/unsuspiciousblock/conditions/` 中的 JSON。preview 只读列出迁移动作和字段路径，替换 v2 时须核对说明、表域基准与配置依赖。先核对 `truncated` 及过滤范围，再按 table、position、type 比较重载前后的行，digest 变化表示实例内容变化。按 declarations 中的 target 查包序与可见来源。试探结果按物理表与位点关联，`address`、`query`、`querySource`、`generation` 区分不同调用。检查 `status`、`hits` 与 `draws`，配置和原始参数值留在服务器内存中。
+
+## 自定义条目与函数
+
+Fabric 与 NeoForge 从 `data/<namespace>/unsuspiciousblock/loot_node_contracts/<path>.json` 读取类型契约。同一 `(kind, type)` 选择一个完整文件。下例将第三方函数解释为一次原始子表调用，沿用当前上下文。
+
+```json
+{
+  "schema_version": 1,
+  "kind": "function",
+  "type": "example:replace_stack",
+  "operator": "invoke_table",
+  "table_from_codec": "$.loot_table",
+  "call_kind": "replace_first_stack",
+  "context": "inherit"
+}
+```
+
+| kind | operator | 所需字段与效果 |
+| --- | --- | --- |
+| entry | candidate_items | `items_from_codec` 读取物品 ID 集合。仅补充开放候选，保留未知票数与概率，默认不计完成度。 |
+| entry | invoke_table | `table_from_codec` 读取唯一表 ID，`call_kind: native_raw`，`context: inherit`。要求具有原版单条目权重的容器。 |
+| function | invoke_table | 使用上例字段。子表为空时保留原栈，多栈取首栈。[Artifacts 声明](../../common/src/main/resources/data/unsuspiciousblock/unsuspiciousblock/loot_node_contracts/artifacts_replace_with_loot_table.json) |
+| function | preserve_identity | 用于已确认保持物品身份与签名组件的函数。 |
+| function | set_count | `count_from_codec` 读常数，或同时用 `min_from_codec`、`max_from_codec` 读均匀整数区间，端点均含。 |
+| function | opaque_identity | 标记未知的身份改写。保留参考信息，原身份不凭这条路径参与完成度。 |
+
+类型使用注册 ID。字段路径从该节点的 Codec 对象根开始。文件允许可选 `priority`，按算子校验字段。绑定失败的实例按未知处理，服务端按本代类型和原因合并告警。声明只参与分析，不授权执行第三方函数。
+
+### 导出生效表与待审草稿
+
+在服务端执行 `/usb journal catalog explain table <id>`，读取 `config/unsuspiciousblock/explain/` 下的 JSON。`effective_table` 给出生效结构、编码状态和可见包序。缺少回调归属时标记 `unattributed`。`ordered_modifier` 展示 NeoForge 活跃顺序、绑定选择和淘汰原因，或 Fabric 平台规则。`post_generation` 以 `not_observed` 表示缺少后处理观察。已发布基准的 `measurements` 可用于核对概率证据、移除来源和完成资格。
+
+追加 `export-draft` 生成带 `_review_required` 的条目与函数草稿。对照位置、字段形状和模组公开契约，确认算子、填写实际路径并移除辅助字段，再将审定的声明单独放入数据包。导出目录与资源加载目录相互独立。
 
 ## NeoForge 修改器类型模板
 

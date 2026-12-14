@@ -1,6 +1,7 @@
 package com.meteorite.tools.lootprobe;
 
 import com.mojang.serialization.Codec;
+import com.meteorite.unsuspiciousblock.platform.loot.spi.LootSemanticsRegistry;
 import com.mojang.serialization.MapCodec;
 import net.minecraft.core.component.DataComponentType;
 import net.minecraft.core.registries.Registries;
@@ -64,7 +65,18 @@ public final class LootProbe {
         modifiers.register("deep_paths", () -> DeepPaths.CODEC);
         modifiers.register("declaration_scope", () -> DeclarationScope.CODEC);
         modifiers.register("fallback_draws", () -> FallbackDraws.CODEC);
+        modifiers.register("spi_append", () -> SpiAppend.CODEC);
+        LootSemanticsRegistry.registerModifier(new SpiAppend.Provider());
+        modifiers.register("evolution", () -> EvolutionModifier.CODEC);
         modifiers.register(bus);
+        for (var namespace : List.of(ID, "second_probe")) {
+            var entries = DeferredRegister.create(Registries.LOOT_POOL_ENTRY_TYPE, namespace);
+            var functions = DeferredRegister.create(Registries.LOOT_FUNCTION_TYPE, namespace);
+            EvolutionNodes.register(namespace, (name, type) -> entries.register(name, () -> type),
+                    (name, type) -> functions.register(name, () -> type));
+            entries.register(bus);
+            functions.register(bus);
+        }
         var conditions = DeferredRegister.create(Registries.LOOT_CONDITION_TYPE, ID);
         conditions.register("guarded_trial", () -> GuardedTrialCondition.TYPE);
         CompatibilityCondition.register(conditions);

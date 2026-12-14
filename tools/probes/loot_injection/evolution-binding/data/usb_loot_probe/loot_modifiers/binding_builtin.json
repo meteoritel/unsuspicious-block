@@ -1,0 +1,12 @@
+{
+  "type": "unsuspiciousblock:inject_item",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/evolution_binding"
+    }
+  ],
+  "item": "minecraft:bone",
+  "chance": 1.0,
+  "count": 1
+}

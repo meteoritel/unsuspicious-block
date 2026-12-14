@@ -111,7 +111,7 @@ public final class CatalogDisplayDerivation {
         CatalogProjection.sourceGroups(List.copyOf(groupedCandidates.values())).keySet().forEach(source ->
                 groups.put(source, display(reading.groupProbabilities().get(source), List.of())));
         return new ScenarioMeasurementDelta(status, reading.possibleUnlisted() || status == EvaluationStatus.PENDING && scope.possibleUnlisted(),
-                reading.excludedEntries(), items, children, groups, new LinkedHashMap<>(reading.identityProbabilities()), reading.causes());
+                reading.excludedEntries(), items, children, groups, new LinkedHashMap<>(reading.identityProbabilities()), reading.causes(), reading.removals());
     }
 
     private static boolean shouldSuggest(boolean pathsComplete, boolean applicable, @Nullable Probability.Evidence evidence) {
@@ -176,7 +176,8 @@ public final class CatalogDisplayDerivation {
             }
             items.add(new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
                     measured == null ? PENDING : measured.probability(), item.signature(), paths, item.origins(),
-                    measured == null ? List.of() : measured.hints()));
+                    measured == null ? List.of() : measured.hints(),
+                    delta == null ? null : delta.removals().get(item.signature().toStoredKey())));
         }
         if (!remaining.isEmpty()) {
             var published = new LinkedHashMap<LootResultSignature, ItemDefinition>();
@@ -189,7 +190,7 @@ public final class CatalogDisplayDerivation {
                 items.add(new ItemDefinition(id,
                         discovery == null ? known.displayName() : CatalogIndexData.displayName(id, discovery.customName()),
                         discovery == null ? known.tooltipHint() : discovery.tooltipHint(), measured.probability(),
-                        signature, discoveredPaths(measured), Set.of(LootOriginKind.UNKNOWN_RUNTIME), measured.hints()));
+                        signature, discoveredPaths(measured), Set.of(LootOriginKind.UNKNOWN_RUNTIME), measured.hints(), null));
             });
         }
         var childIds = descriptor == null ? scope.childTables() : descriptor.children().stream().map(ChildGroup::tableId).toList();
@@ -224,7 +225,7 @@ public final class CatalogDisplayDerivation {
             if (active.size() == paths.size()) return item;
             return new ItemDefinition(item.id(), item.displayName(), item.tooltipHint(),
                     active.isEmpty() ? excluded : item.probability(), item.signature(), active, item.origins(),
-                    active.isEmpty() ? List.of() : item.adjustmentHints());
+                    active.isEmpty() ? List.of() : item.adjustmentHints(), active.isEmpty() ? null : item.removal());
         }).toList();
         Map<String, Boolean> activeChildren = new LinkedHashMap<>();
         for (ScenarioBranch branch : branches) {

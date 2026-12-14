@@ -218,7 +218,7 @@ final class ScenarioPageBuilder {
         }
 
         resetIcons = appendModIntegrationSection(content, snapshot, options, rows, disabled, input, world, resetIcons,
-                toggleCondition, toggleMod);
+                toggleCondition, toggleMod, locate);
 
         Map<GroupKey, GroupEntry> groups = new LinkedHashMap<>();
         for (ScenarioBranch branch : snapshot.descriptor().branches()) {
@@ -310,7 +310,8 @@ final class ScenarioPageBuilder {
                                                                        Selection world,
                                                                        List<UiNode.InlineIcon> resetIcons,
                                                                        Consumer<String> toggleCondition,
-                                                                       Consumer<String> toggleMod) {
+                                                                       Consumer<String> toggleMod,
+                                                                       BiConsumer<String, String> locate) {
         var structure = snapshot.structure();
         var choice = snapshot.choice();
         Map<String, Component> controlMods = options.controls().mods();
@@ -366,6 +367,7 @@ final class ScenarioPageBuilder {
                     new UiNode.InlineIcon(icon, tip, null, action),
                     label, nameColor, List.of(), tip, null, action));
 
+            addRemovedItems(content, snapshot, modId, locate);
             if (active) {
                 List<Row> modConditions = conditionsByMod.getOrDefault(modId, List.of());
                 for (Row condRow : modConditions) {
@@ -385,10 +387,27 @@ final class ScenarioPageBuilder {
             content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE), tip, null, null),
                     label, TEXT_COLORS.body(), List.of(), tip, null, null));
+            addRemovedItems(content, snapshot, noticeMod.modId(), locate);
         }
 
         content.add(new UiNode.Gap(6));
         return List.of();
+    }
+
+    private static void addRemovedItems(List<UiNode> content, ScenarioTableSnapshot snapshot, String owner,
+                                        BiConsumer<String, String> locate) {
+        var measurement = snapshot.measurement();
+        if (measurement == null || measurement.removals().isEmpty()) return;
+        for (var entry : measurement.removals().entrySet()) {
+            if (!owner.equals(entry.getValue().ownerModId())) continue;
+            var target = snapshot.target("item", entry.getKey());
+            if (!target.visible()) continue;
+            UiAction action = () -> locate.accept("item", entry.getKey());
+            var tip = List.of(target.name(), text("conditions.locate"));
+            content.add(new UiNode.Row(14, UiNode.NO_PARENT,
+                    new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.DISABLED), tip, null, action),
+                    target.name(), TEXT_COLORS.hint(), List.of(), tip, null, action));
+        }
     }
 
     private static void appendSuffix(MutableComponent target, Component badge, int badgeColor) {

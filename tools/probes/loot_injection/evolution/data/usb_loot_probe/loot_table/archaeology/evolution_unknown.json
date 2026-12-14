@@ -1,0 +1,47 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "usb_loot_probe:open",
+          "target": "minecraft:amethyst_shard"
+        }
+      ],
+      "functions": []
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone"
+        }
+      ],
+      "functions": [
+        {
+          "function": "usb_loot_probe:drift",
+          "amount": 4,
+          "loot_table": "usb_loot_probe:archaeology/evolution_target"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:apple"
+        }
+      ],
+      "functions": [
+        {
+          "function": "usb_loot_probe:unidentified",
+          "amount": 4,
+          "loot_table": "usb_loot_probe:archaeology/evolution_target"
+        }
+      ]
+    }
+  ]
+}

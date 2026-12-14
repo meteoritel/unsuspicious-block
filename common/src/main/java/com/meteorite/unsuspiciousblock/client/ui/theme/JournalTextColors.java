@@ -23,6 +23,8 @@ public final class JournalTextColors {
     public static final int PROB_RUNTIME = 0xFF9E4326;
     /** 受未知规则介入的基线概率色（冷石青，与深棕物品名和暖褐常规概率拉开色相，满足浅羊皮纸底 WCAG AA）。 */
     public static final int PROB_BASELINE = 0xFF2B5B7A;
+    /** 已证明当前场景无法获得的结果（暗红）。 */
+    public static final int PROB_IMPOSSIBLE = 0xFF812E3E;
     /** 未计算、需条件或未知状态词颜色（深暖灰）。 */
     public static final int PROB_UNKNOWN = 0xFF4A4038;
     /** 书页内完成态正文本色（深森绿，满足 WCAG AA 对比度）。 */

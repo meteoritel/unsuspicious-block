@@ -18,7 +18,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.level.storage.loot.LootContext;
-import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 import net.minecraft.server.MinecraftServer;
@@ -99,13 +98,6 @@ public interface IPlatformHelper {
     @SuppressWarnings("unused") // 参数由平台覆盖实现消费。
     default @Nullable LootConditionSemanticResult resolveLootCondition(LootItemCondition condition,
                                                                         DynamicOps<JsonElement> ops) {
-        return null;
-    }
-
-    /** 返回会以子表首个原始产物替换非空输入栈的池函数目标。空抽保留输入栈。 */
-    @SuppressWarnings("unused")
-    default @Nullable ResourceLocation lootStackReplacementTarget(LootItemConditionalFunction function,
-                                                                  DynamicOps<JsonElement> ops) {
         return null;
     }
 

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "kind": "function",
+  "type": "second_probe:count",
+  "operator": "set_count",
+  "count_from_codec": "$.amount"
+}

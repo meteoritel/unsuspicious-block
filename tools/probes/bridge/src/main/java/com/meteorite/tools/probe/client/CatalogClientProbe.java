@@ -190,6 +190,7 @@ public final class CatalogClientProbe {
         var reading = presentation == null ? detail : presentation;
         var items = reading == null ? List.of() : reading.items().stream().map(item -> Map.of("id", item.id().toString(),
                 "state", viewKind(item.probability()), "lower", item.probability().lowerBound(),
+                "removedBy", item.removal() == null ? "" : item.removal().ownerModId(),
                 "upper", item.probability().upperBound())).toList();
         var branches = descriptor == null ? List.of() : descriptor.branches().stream().map(branch -> Map.of(
                 "kind", branch.kind(), "target", branch.target(), "source", String.valueOf(branch.injectionSource()),

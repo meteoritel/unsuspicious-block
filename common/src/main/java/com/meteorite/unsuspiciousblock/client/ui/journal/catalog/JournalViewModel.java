@@ -981,7 +981,7 @@ public class JournalViewModel {
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
                 item.probability(), identityProbability, unlocked, count, item.signature(), highlighted,
                 item.acquisitionPaths(), item.injected(),
-                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints());
+                DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(), item.removal());
     }
 
     private ItemGridPanel.GridItem buildPendingGridItem(ItemSummary item, @Nullable ProgressView progress) {
@@ -996,7 +996,7 @@ public class JournalViewModel {
         int count = progress == null ? 0 : progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.itemId(), name, null, probability, null,
                 unlocked, count, item.signature(), highlighted, List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
-                List.of(), List.of());
+                List.of(), List.of(), null);
     }
 
     private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Probability probability,
@@ -1008,7 +1008,7 @@ public class JournalViewModel {
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                 || unlocked && currentSearch.matchesItem(itemId, name.getString());
         return new ItemGridPanel.GridItem(itemId, name, null, probability, null,
-                unlocked, count, signature, highlighted, List.of(), true, List.of(), List.of());
+                unlocked, count, signature, highlighted, List.of(), true, List.of(), List.of(), null);
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {

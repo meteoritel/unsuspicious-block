@@ -18,7 +18,7 @@ public record SyncScenarioCachePayload(long requestId,
     public enum CacheOutcome { HIT, MISS, BUSY, STALE_HASH, REJECTED_INPUT }
 
     public static final Type<SyncScenarioCachePayload> TYPE = new Type<>(
-            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_cache_v3"));
+            ResourceLocation.fromNamespaceAndPath(Constants.MOD_ID, "sync_scenario_cache_v4"));
     public static final StreamCodec<RegistryFriendlyByteBuf, SyncScenarioCachePayload> STREAM_CODEC =
             StreamCodec.of((buffer, payload) -> {
                 buffer.writeVarLong(payload.requestId());

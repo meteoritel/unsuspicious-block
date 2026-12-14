@@ -1,0 +1,68 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:stone"
+        }
+      ],
+      "functions": [
+        {
+          "function": "usb_loot_probe:count",
+          "amount": 4,
+          "loot_table": "usb_loot_probe:archaeology/evolution_target"
+        },
+        {
+          "function": "usb_loot_probe:preserve",
+          "amount": 4,
+          "loot_table": "usb_loot_probe:archaeology/evolution_target"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:apple"
+        }
+      ],
+      "functions": [
+        {
+          "function": "second_probe:count",
+          "amount": 4,
+          "loot_table": "usb_loot_probe:archaeology/evolution_target"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:carrot"
+        }
+      ],
+      "functions": [
+        {
+          "function": "usb_loot_probe:replace",
+          "amount": 4,
+          "loot_table": "usb_loot_probe:archaeology/evolution_target"
+        }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "usb_loot_probe:child",
+          "target": "usb_loot_probe:archaeology/evolution_target"
+        }
+      ],
+      "functions": []
+    }
+  ]
+}

@@ -1,40 +1,42 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.EnchantmentComponent;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootLuck;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.core.loottable.condition.LootWorldCondition;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootHost.Fact;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootInvocationPlan.FreshContext;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Gate;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootProgram.Operation;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.RuleEffect.InvokeTable;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootExpansion;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootPredicateReferences;
-import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryKind;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.EntryShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.FunctionSequence;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.PoolShape;
 import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot.TableShape;
+import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnapshot;
 import com.meteorite.unsuspiciousblock.platform.Services;
+import java.util.*;
+import java.util.function.Consumer;
 import net.minecraft.advancements.critereon.ItemPredicate;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.nbt.StringTag;
-import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.NumericTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.resources.RegistryOps;
-import net.minecraft.world.level.storage.loot.IntRange;
-import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
-import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.IntRange;
 import net.minecraft.world.level.storage.loot.LootContext;
 import net.minecraft.world.level.storage.loot.LootPool;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -44,10 +46,9 @@ import net.minecraft.world.level.storage.loot.functions.*;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParams;
 import net.minecraft.world.level.storage.loot.predicates.*;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
+import net.minecraft.world.level.storage.loot.providers.number.NumberProvider;
+import net.minecraft.world.level.storage.loot.providers.number.NumberProviders;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.*;
-import java.util.function.Consumer;
 
 /**
  * 从正在生效的表中提取可有界计算的规则，保留引用和条件短路。
@@ -76,6 +77,7 @@ final class LootProgramCompiler {
     private final LootConditionTrials.Plan trials;
     private final List<Integer> modifierTrialStarts = new ArrayList<>();
     private int nodes;
+    private LootInvocationAddress address;
     private @Nullable ResourceLocation queriedTable;
     private @Nullable LootCallSite freshScope;
     private boolean unboundFreshLuck;
@@ -103,7 +105,8 @@ final class LootProgramCompiler {
     }
 
     LootProgram compile(LootInvocationPlan plan, boolean observeHistory) {
-        var mode = plan.address().mode();
+        address = plan.address();
+        var mode = address.mode();
         this.freshScope = plan.scope().randomRoot();
         this.unboundFreshLuck = plan.scope().freshContext() == FreshContext.UNBOUND;
         var id = plan.address().tableId();
@@ -252,7 +255,9 @@ final class LootProgramCompiler {
         boolean previousUnboundLuck = this.unboundFreshLuck;
         boolean previousUnboundQuery = this.unboundQuery;
         var previousQuery = this.queriedTable;
+        var parent = address;
         try {
+            address = childAddress(site);
             if (capture != null) {
                 this.queriedTable = Services.PLATFORM.initialLootQueryId();
                 this.unboundQuery = false;
@@ -271,6 +276,7 @@ final class LootProgramCompiler {
             var modifiers = modifiers(site.target(), query, input, rules.forTable(query), depth);
             return new LootProgram.Call(site, table, modifiers);
         } finally {
+            address = parent;
             if (full) fullCalls.remove(site.target());
             this.queriedTable = previousQuery;
             this.unboundQuery = previousUnboundQuery;
@@ -282,8 +288,25 @@ final class LootProgramCompiler {
         }
     }
 
+    private LootInvocationAddress childAddress(LootCallSite site) {
+        if (address.path().size() >= LootInvocationAddress.MAX_PATH || site.position().length() > LootInvocationAddress.MAX_POSITION) {
+            throw new UnsupportedRule("The call exceeds the invocation address budget");
+        }
+        return address.descend(List.of(site));
+    }
+
+    private LootProgram.Table nativeTable(LootCallSite site, int depth) {
+        var parent = address;
+        address = childAddress(site);
+        try {
+            return namedTable(site.target(), depth);
+        } finally {
+            address = parent;
+        }
+    }
+
     private LootProgram.Table namedTable(ResourceLocation id, int depth) {
-        var key = new TableCall(id, this.queriedTable, this.unboundQuery, this.freshScope);
+        var key = new TableCall(id, address.rootTable(), this.queriedTable, this.unboundQuery, this.freshScope);
         boolean shareable = this.sharedTables != null && !this.sensitiveTables.contains(id);
         LootProgram.Table cached = tables.get(key);
         if (cached == null && shareable) {
@@ -293,10 +316,12 @@ final class LootProgramCompiler {
             return cached;
         }
         if (!this.visiting.add(id)) return LootProgram.Table.EMPTY;
+        int trialSites = trials.sites();
         LootProgram.Table body = table(sources.shape(id), depth);
         var compiled = new LootProgram.Table(body.pools(), body.functions(), key);
         this.visiting.remove(id);
         // 未绑定的表仅在本次遍历内复用，不能进入跨区域的冻结表缓存。
+        if (trials.sites() != trialSites) return compiled;
         if (shareable && !trials.pending()) {
             sharedTables.put(key, compiled);
         } else {
@@ -305,7 +330,7 @@ final class LootProgramCompiler {
         return compiled;
     }
 
-    record TableCall(ResourceLocation table, @Nullable ResourceLocation queriedTable, boolean unboundQuery,
+    record TableCall(ResourceLocation table, ResourceLocation root, @Nullable ResourceLocation queriedTable, boolean unboundQuery,
                      @Nullable LootCallSite freshScope) {
     }
 
@@ -318,7 +343,7 @@ final class LootProgramCompiler {
         checkBudget(depth);
         var pools = shape.pools().stream().map(pool -> pool(pool, depth + 1)).toList();
         boolean empty = pools.stream().allMatch(pool -> pool.gate().impossible());
-        return new LootProgram.Table(pools, empty ? List.of() : functions(table.functions));
+        return new LootProgram.Table(pools, empty ? List.of() : functions(shape.sequence(), depth));
     }
 
     private LootProgram.Pool pool(PoolShape shape, int depth) {
@@ -348,25 +373,25 @@ final class LootProgramCompiler {
             trials.discardSince(mark);
             return new LootProgram.Pool(Gate.NEVER, Map.of(), List.of(), List.of());
         }
-        return new LootProgram.Pool(gate, rolls, entries, poolFunctions(shape, depth), opaque);
+        return new LootProgram.Pool(gate, rolls, entries, functions(shape.sequence(), depth), opaque);
     }
 
-    private List<LootProgram.Function> poolFunctions(PoolShape shape, int depth) {
+    private List<LootProgram.Function> functions(FunctionSequence shape, int depth) {
         if (shape.replacements().isEmpty()) {
-            return functions(shape.pool().functions);
+            return functions(shape.steps());
         }
         List<LootProgram.Function> compiled = new ArrayList<>();
         var active = new LinkedHashSet<ResourceKey<LootItemFunction>>();
-        for (int index = 0; index < shape.pool().functions.size(); index++) {
+        for (int index = 0; index < shape.steps().size(); index++) {
             var replacement = shape.replacements().get(index);
             if (replacement == null) {
-                compileFunctions(List.of(shape.pool().functions.get(index)), compiled, active, 0);
+                compileFunctions(List.of(shape.steps().get(index)), compiled, active, 0);
                 continue;
             }
             var gate = all(replacement.conditions());
             if (!gate.impossible()) {
                 var site = replacement.call();
-                var target = namedTable(site.target(), depth + 1);
+                var target = nativeTable(site, depth + 1);
                 compiled.add(LootProgram.Function.replaceStack(gate, site, target, emitsAtMostOneStack(target)));
             }
         }
@@ -466,17 +491,17 @@ final class LootProgramCompiler {
                     .map(item -> new LootProgram.Ticket(weight, List.of(new ItemStack(item)), null, List.of())).toList();
             case TAG_CONTENTS -> List.of(new LootProgram.Ticket(weight,
                     this.sources.tagMembers(shape.tag()).stream().map(ItemStack::new).toList(),
-                    null, functions(shape.functions())));
+                    null, functions(shape.sequence(), depth)));
             case ITEM -> List.of(new LootProgram.Ticket(weight, List.of(new ItemStack(((LootItem) leaf).item)),
-                    null, functions(shape.functions())));
+                    null, functions(shape.sequence(), depth)));
             case EMPTY -> List.of(new LootProgram.Ticket(weight, List.of(), null, List.of()));
             case NAMED_TABLE -> {
                 var site = Objects.requireNonNull(shape.call());
                 yield List.of(new LootProgram.Ticket(weight, List.of(),
-                        new LootProgram.Call(site, namedTable(site.target(), depth + 1)), functions(shape.functions())));
+                        new LootProgram.Call(site, nativeTable(site, depth + 1)), functions(shape.sequence(), depth)));
             }
             case INLINE_TABLE -> List.of(new LootProgram.Ticket(weight, List.of(),
-                    new LootProgram.Call(null, table(Objects.requireNonNull(shape.inline()), depth + 1)), functions(shape.functions())));
+                    new LootProgram.Call(null, table(Objects.requireNonNull(shape.inline()), depth + 1)), functions(shape.sequence(), depth)));
             default -> throw new IllegalStateException("Expected a vanilla singleton entry");
         };
         return new LootProgram.Entry(gate, LootExpansion.LEAF, List.of(), tickets);
@@ -591,7 +616,7 @@ final class LootProgramCompiler {
         if (!(rules.admission(condition) instanceof ConditionAdmission.Allowed admitted)) {
             return mathematical;
         }
-        return trials.request(condition, admitted.contract(), host, tool, queriedTable, unboundQuery,
+        return trials.request(condition, admitted.contract(), address, host, tool, queriedTable, unboundQuery,
                 profile.luck(), unboundFreshLuck, mathematical);
     }
 
@@ -629,15 +654,19 @@ final class LootProgramCompiler {
         if (location != null) return location ? Gate.ALWAYS : Gate.NEVER;
         var semantic = rules.resolvedCondition(condition);
         if (semantic != null) {
-            Gate scope = Gate.ALWAYS;
             if (!(semantic.scope() instanceof TableScope.Unrestricted)) {
-                scope = unboundQuery ? conditionFact(condition, UnknownReason.WORLD_FACT)
-                        : queriedTable != null && semantic.scope().includes(queriedTable) ? Gate.ALWAYS : Gate.NEVER;
+                ResourceLocation subject = switch (semantic.basis()) {
+                    case PHYSICAL_TABLE -> address.tableId();
+                    case ROOT_ENTRY -> address.kind() == LootInvocationAddress.Kind.ENTRY ? address.rootTable() : null;
+                    case QUERY_ID -> unboundQuery ? null : queriedTable;
+                };
+                if (subject == null) return conditionFact(condition, UnknownReason.MISSING_INPUT);
+                if (!semantic.scope().includes(subject)) return Gate.NEVER;
             }
             return switch (semantic.residual()) {
-                case PURE_SCOPE -> scope;
-                case TOOL -> scope.and(toolAbility(condition, semantic.toolAbility()));
-                case CHANCE, UNKNOWN -> scope.and(trigger(Objects.requireNonNull(semantic.trigger())));
+                case PURE_SCOPE -> Gate.ALWAYS;
+                case TOOL -> toolAbility(condition, semantic.toolAbility());
+                case CHANCE, UNKNOWN -> trigger(Objects.requireNonNull(semantic.trigger()));
             };
         }
         Class<?> type = condition.getClass();

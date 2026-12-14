@@ -1,0 +1,9 @@
+{
+  "replace": true,
+  "entries": [
+    "usb_loot_probe:evolution_remove",
+    "usb_loot_probe:evolution_restore",
+    "usb_loot_probe:evolution_fixed",
+    "usb_loot_probe:evolution_equal"
+  ]
+}

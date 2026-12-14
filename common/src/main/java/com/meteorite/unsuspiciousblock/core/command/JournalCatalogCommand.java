@@ -41,6 +41,13 @@ public final class JournalCatalogCommand {
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
                 .then(Commands.literal("rebuild").executes(context -> rebuild(context.getSource())))
                 .then(ConditionReport.commands())
+                .then(Commands.literal("explain").then(Commands.literal("table")
+                        .then(Commands.argument("id", ResourceLocationArgument.id())
+                                .executes(context -> ArchaeologyJournalServerCatalog.explainTable(context.getSource(),
+                                        ResourceLocationArgument.getId(context, "id"), false))
+                                .then(Commands.literal("export-draft")
+                                        .executes(context -> ArchaeologyJournalServerCatalog.explainTable(context.getSource(),
+                                                ResourceLocationArgument.getId(context, "id"), true))))))
                 .then(glm());
     }
 

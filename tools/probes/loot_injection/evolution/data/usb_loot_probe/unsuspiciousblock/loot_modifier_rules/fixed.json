@@ -1,0 +1,35 @@
+{
+  "schema_version": 5,
+  "target_modifier": "usb_loot_probe:evolution_fixed",
+  "mode": "standalone",
+  "tables": {
+    "ids": [
+      "usb_loot_probe:archaeology/evolution_fixed"
+    ]
+  },
+  "branches": [
+    {
+      "id": "choose",
+      "effect": {
+        "kind": "weighted_select",
+        "choices": [
+          {
+            "weight": 1,
+            "item": "minecraft:bone",
+            "conditions": []
+          },
+          {
+            "weight": 3,
+            "item": "minecraft:apple",
+            "conditions": [
+              {
+                "condition": "minecraft:random_chance",
+                "chance": 0.5
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

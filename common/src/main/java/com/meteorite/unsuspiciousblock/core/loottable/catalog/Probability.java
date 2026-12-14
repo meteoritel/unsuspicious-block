@@ -8,8 +8,28 @@ import java.util.Objects;
 
 /** 一次完整抽取至少产出一次的概率，以及目录中的条件提示。 */
 public sealed interface Probability {
+    /** 证据强度与玩家的预览开关、调整建议正交。 */
+    enum Level { IMPOSSIBLE, EXACT, BOUNDED, ESTIMATE, UNKNOWN }
+
     /** 对应一次事件的求值或观测证据，实机观测只在展示时叠加。 */
-    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Observed, Estimated, Joint, Unknown {}
+    sealed interface Evidence extends Probability permits Exact, Interval, Baseline, Sampled, Observed, Estimated, Joint, Unknown {
+        /** 只有完整终态的严格零值可以标作不可能。 */
+        default Level level() {
+            return switch (this) {
+                case Exact exact -> exact.fraction() == 0 ? Level.IMPOSSIBLE : Level.EXACT;
+                case Interval ignored -> Level.BOUNDED;
+                case Baseline baseline -> {
+                    if (baseline.estimated()) yield Level.ESTIMATE;
+                    yield baseline.lower() == baseline.upper() ? Level.EXACT : Level.BOUNDED;
+                }
+                case Joint joint -> joint.primary().level();
+                case Sampled ignored -> Level.ESTIMATE;
+                case Observed ignored -> Level.ESTIMATE;
+                case Estimated ignored -> Level.ESTIMATE;
+                case Unknown ignored -> Level.UNKNOWN;
+            };
+        }
+    }
 
     /** 当前输入下由生效规则确定的数值。 */
     record Exact(double fraction) implements Evidence {

@@ -216,6 +216,10 @@ def collect(runtime, spec, options, record):
             record['warmupSamples'].append(sample())
         for _ in range(options.rounds):
             record['samples'].append(sample())
+        if options.profile == 'true':
+            record['peakJobMemoryBytes'] = {side: process.peak_job_memory()
+                                            for side, process in runtime.processes.items()
+                                            if hasattr(process, 'peak_job_memory')}
     finally:
         errors = case.cleanup()
         if errors:

@@ -2,8 +2,8 @@ package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.*;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice.Impact;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.RuntimeLootLinks.InjectionEdge;
 import com.meteorite.unsuspiciousblock.core.loottable.injection.DeclaredLootInjection;
@@ -15,6 +15,10 @@ import com.meteorite.unsuspiciousblock.core.loottable.source.LootTableSourceSnap
 import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import java.util.*;
+import java.util.LinkedHashSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -26,10 +30,6 @@ import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
 import net.minecraft.world.level.storage.loot.predicates.*;
 import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
 import org.jetbrains.annotations.Nullable;
-
-import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /**
  * 同一资源代次的有序平台规则，按追踪范围懒激活并保持只读快照供后台模拟读取。
@@ -241,7 +241,7 @@ public final class LootRuleSet {
         var semantic = resolvedCondition(condition);
         if (semantic != null) {
             return semantic.trigger() != null && semantic.trigger().maximum() == 0
-                    ? new TableScope.ExactTables(Set.of()) : semantic.scope();
+                    ? new TableScope.ExactTables(Set.of()) : semantic.queryScope();
         }
         if (constantChance(condition) == Truth.FALSE) return new TableScope.ExactTables(Set.of());
         return switch (condition) {
@@ -404,11 +404,11 @@ public final class LootRuleSet {
                 var conditions = describeBranch(table, rule, indexed, null);
                 boolean world = !(branch.trigger() instanceof TriggerSpec.ExactChance)
                         || conditions.stream().anyMatch(LootRuleSet::requiresWorld);
-                if (!(branch.effect() instanceof RuleEffect.OpaqueEffect) && !world
+                if (!(branch.effect() instanceof RuleEffect.OpaqueEffect) && !(branch.effect() instanceof RuleEffect.RemoveItem) && !world
                         && branch.notes().conditions().isEmpty() && diagnostic.isEmpty()) continue;
                 var impact = impact(branch.effect());
                 var key = new NoticeKey(rule.id(), impact, world, conditions.stream().map(LootConditionInfo::identity).toList());
-                matches.computeIfAbsent(key, ignored -> new ModifierNotice(rule.id(), sourceLabel(rule.owner()),
+                matches.computeIfAbsent(key, ignored -> new ModifierNotice(rule.id(), rule.owner(), sourceLabel(rule.owner()),
                         impact, world, conditions, visibleSummary));
             }
         }
@@ -648,17 +648,54 @@ public final class LootRuleSet {
                 && !matchingBranches(rule, id).isEmpty();
     }
 
+    /** 仅供有完整入口且没有其他调用路径的表计算分母。条件、列表测试或环境假设均须对全部输入成立。 */
+    public Set<ResourceLocation> permanentRemovals(ResourceLocation table) {
+        var removed = new LinkedHashSet<ResourceLocation>();
+        for (var rule : forTable(table)) {
+            boolean certain = rule.conditions().stream().allMatch(condition -> truth(condition, table) == Truth.TRUE);
+            var model = rule.domain().branches();
+            boolean ordered = model instanceof BranchModel.Sequential
+                    || model instanceof BranchModel.Exclusive(var branches, var noOp) && branches.size() == 1 && noOp == 0;
+            for (var indexed : matchingBranches(rule, table)) {
+                var branch = indexed.branch();
+                switch (branch.effect()) {
+                    case RuleEffect.RemoveItem(var item) -> {
+                        if (certain && ordered && branch.trigger() instanceof TriggerSpec.ExactChance(double chance)
+                                && chance == 1 && branch.inputTests().isEmpty() && branch.requirements().isEmpty()
+                                && branch.notes().conditions().isEmpty()
+                                && branch.conditions().stream().allMatch(condition -> truth(condition, table) == Truth.TRUE)) {
+                            removed.add(BuiltInRegistries.ITEM.getKey(item));
+                        }
+                    }
+                    case RuleEffect.AppendItems(var items) -> items.forEach(stack -> removed.remove(BuiltInRegistries.ITEM.getKey(stack.getItem())));
+                    case RuleEffect.ReplaceAll(var items) -> items.forEach(stack -> removed.remove(BuiltInRegistries.ITEM.getKey(stack.getItem())));
+                    case RuleEffect.WeightedSelect selection -> {
+                        for (var choice : selection.choices()) {
+                            for (var stack : choice.items()) removed.remove(BuiltInRegistries.ITEM.getKey(stack.getItem()));
+                        }
+                    }
+                    case RuleEffect.InvokeTable ignored -> removed.clear();
+                    case RuleEffect.OpaqueEffect ignored -> removed.clear();
+                    case RuleEffect.NoOp ignored -> { }
+                }
+            }
+        }
+        return Set.copyOf(removed);
+    }
+
     private Truth truth(LootItemCondition condition, ResourceLocation id) {
         var semantic = resolvedCondition(condition);
         if (semantic != null) {
             var trigger = semantic.trigger();
-            if (!semantic.scope().includes(id) || trigger != null && trigger.maximum() == 0) {
+            if (!semantic.queryScope().includes(id) || trigger != null && trigger.maximum() == 0) {
                 return Truth.FALSE;
             }
+            if (!semantic.scope().equals(semantic.queryScope())) return Truth.UNKNOWN;
             return switch (semantic.residual()) {
                 case PURE_SCOPE -> Truth.TRUE;
                 case TOOL, UNKNOWN -> Truth.UNKNOWN;
-                case CHANCE -> Objects.requireNonNull(trigger).maximum() == 1 ? Truth.TRUE : Truth.UNKNOWN;
+                case CHANCE -> trigger instanceof TriggerSpec.ExactChance(double chance) && chance == 1
+                        ? Truth.TRUE : Truth.UNKNOWN;
             };
         }
         return switch (condition) {

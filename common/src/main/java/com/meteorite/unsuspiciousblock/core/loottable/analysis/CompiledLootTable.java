@@ -50,7 +50,7 @@ public record CompiledLootTable(ResourceLocation id, String declaredType, List<E
     }
 
     /** 一次局部产出或具名调用，按生效表中的出现顺序保存。 */
-    public sealed interface Event permits ItemPath, TagPath, ReferenceSite {
+    public sealed interface Event permits ItemPath, OpenCandidate, TagPath, ReferenceSite {
         /** 返回该事件在本表内的执行上下文。 */
         EventContext context();
     }
@@ -74,6 +74,9 @@ public record CompiledLootTable(ResourceLocation id, String declaredType, List<E
 
     /** 产出单个物品的条目。 */
     public record ItemPath(ResourceLocation itemId, EventContext context) implements Event {}
+
+    /** 尚未证明可达或票数的开放候选。 */
+    public record OpenCandidate(ResourceLocation itemId, EventContext context) implements Event {}
 
     /** 共享 tag 成员的产出条目，条目函数遵循原版展开方式。 */
     public record TagPath(TagKey<Item> tag, EventContext context) implements Event {}

@@ -141,11 +141,9 @@ public final class ConditionReport {
         report.add("declarations", declarations);
         var bound = new HashSet<String>();
         for (var address : snapshot.boundAddresses()) bound.add(address.tableId().toString());
-        var digests = new HashSet<String>();
-        for (var entry : sorted) if (entry.stable()) digests.add(entry.digest());
         var trials = new JsonArray();
         for (var trial : snapshot.trials()) {
-            if (!digests.contains(trial.digest()) || !trial.query().isEmpty() && !tables.contains(trial.query())) continue;
+            if (!tables.contains(trial.table()) || !visibleTypes.contains(trial.type())) continue;
             var row = JSON.toJsonTree(trial);
             bytes += JSON.toJson(row).getBytes(StandardCharsets.UTF_8).length + 1;
             if (bytes > MAX_BYTES) {

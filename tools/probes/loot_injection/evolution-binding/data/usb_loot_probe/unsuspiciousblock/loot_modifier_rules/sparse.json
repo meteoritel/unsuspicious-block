@@ -1,0 +1,45 @@
+{
+  "schema_version": 5,
+  "target_modifier": "usb_loot_probe:evolution_sparse",
+  "mode": "standalone",
+  "tables": {
+    "ids": [
+      "usb_loot_probe:archaeology/evolution_sparse"
+    ]
+  },
+  "branches": [
+    {
+      "id": "choose",
+      "effect": {
+        "kind": "weighted_select",
+        "choices": [
+          {
+            "weight": 1,
+            "item": "minecraft:bone",
+            "conditions": []
+          },
+          {
+            "weight": 2,
+            "item": "minecraft:apple",
+            "conditions": [
+              {
+                "condition": "minecraft:random_chance",
+                "chance": 0.5
+              }
+            ]
+          },
+          {
+            "weight": 3,
+            "item": "minecraft:quartz",
+            "conditions": [
+              {
+                "condition": "minecraft:random_chance",
+                "chance": 0.5
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

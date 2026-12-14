@@ -127,6 +127,22 @@
           "table": "usb_loot_probe:archaeology/compat_model"
         }
       ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "minecraft:quartz"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "usb_loot_probe:compat_trial",
+          "mode": "permit",
+          "table": "usb_loot_probe:archaeology/compat_trial"
+        }
+      ]
     }
   ]
 }

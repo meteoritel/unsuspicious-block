@@ -7,12 +7,30 @@ import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.cache.LootCacheDigest;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootCallSite;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress.Kind;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.rules.LootNodeContracts;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootTableContextPrior;
 import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
@@ -25,8 +43,8 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.ReloadableServerRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
@@ -46,36 +64,20 @@ import net.minecraft.world.level.storage.loot.entries.LootPoolSingletonContainer
 import net.minecraft.world.level.storage.loot.entries.NestedLootTable;
 import net.minecraft.world.level.storage.loot.entries.SequentialEntry;
 import net.minecraft.world.level.storage.loot.entries.TagEntry;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import net.minecraft.world.level.storage.loot.functions.ApplyBonusCount;
 import net.minecraft.world.level.storage.loot.functions.EnchantRandomlyFunction;
 import net.minecraft.world.level.storage.loot.functions.EnchantWithLevelsFunction;
 import net.minecraft.world.level.storage.loot.functions.FilteredFunction;
 import net.minecraft.world.level.storage.loot.functions.FunctionReference;
 import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
-import net.minecraft.world.level.storage.loot.functions.SequenceFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunction;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
+import net.minecraft.world.level.storage.loot.functions.SequenceFunction;
+import net.minecraft.world.level.storage.loot.functions.SetItemCountFunction;
 import net.minecraft.world.level.storage.loot.parameters.LootContextParamSets;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
-
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
-import java.util.function.Function;
-import java.util.function.Supplier;
-import java.util.stream.Collectors;
+import net.minecraft.world.level.storage.loot.providers.number.ConstantValue;
+import net.minecraft.world.level.storage.loot.providers.number.UniformGenerator;
 import org.jetbrains.annotations.Nullable;
 
 /** 已注册的生效战利品表及其目录语义，在同一资源代次内共享。 */
@@ -93,6 +95,7 @@ public final class LootTableSourceSnapshot {
     private final Set<ResourceLocation> biomes;
     private final Map<ResourceLocation, Set<ResourceLocation>> dimensionBiomes;
     private final Map<ResourceLocation, EnchantmentDependencies> enchantmentDependencies = new HashMap<>();
+    private final LootNodeContracts contracts;
     private final Map<ResourceLocation, TableShape> shapes = new HashMap<>();
     private final Map<TagKey<Item>, List<Holder<Item>>> itemTags;
     private final Map<TagKey<Item>, List<Holder<Item>>> catalogTags = new HashMap<>();
@@ -108,7 +111,8 @@ public final class LootTableSourceSnapshot {
                                     Map<ResourceLocation, LootTableContextPrior> contextPriors,
                                     Set<ResourceLocation> dimensions, Set<ResourceLocation> biomes,
                                     Map<ResourceLocation, Set<ResourceLocation>> dimensionBiomes,
-                                    Map<TagKey<Item>, List<Holder<Item>>> itemTags) {
+                                    Map<TagKey<Item>, List<Holder<Item>>> itemTags, LootNodeContracts contracts) {
+        this.contracts = contracts;
         this.ids = ids;
         this.registries = registries;
         this.ops = RegistryOps.create(JsonOps.INSTANCE, registries.get());
@@ -134,7 +138,7 @@ public final class LootTableSourceSnapshot {
                 LootTableContextPrior.load(server, registeredIds, dimensions, dimension -> dimensionBiomes.getOrDefault(dimension, biomes)),
                 Set.copyOf(dimensions), biomes, dimensionBiomes,
                 BuiltInRegistries.ITEM.getTags().map(Pair::getSecond)
-                        .collect(Collectors.toUnmodifiableMap(HolderSet.Named::key, tag -> tag.contents)));
+                        .collect(Collectors.toUnmodifiableMap(HolderSet.Named::key, tag -> tag.contents)), LootNodeContracts.load(server.getResourceManager()));
     }
 
     private static Map<ResourceLocation, Set<ResourceLocation>> captureDimensionBiomes(
@@ -166,7 +170,7 @@ public final class LootTableSourceSnapshot {
     /** 空目录使用的生效规则快照。 */
     public static LootTableSourceSnapshot empty() {
         return new LootTableSourceSnapshot(Set.of(), new ReloadableServerRegistries.Holder(RegistryAccess.EMPTY),
-                Map.of(), Set.of(), Set.of(), Map.of(), Map.of());
+                Map.of(), Set.of(), Set.of(), Map.of(), Map.of(), LootNodeContracts.EMPTY);
     }
 
     /** 返回可供静态分析的表 ID，包含合法空表。 */
@@ -301,11 +305,6 @@ public final class LootTableSourceSnapshot {
         return shapes.computeIfAbsent(tableId, id -> shape(id, table(id), "", 0));
     }
 
-    /** 导出只读证据时只接受已经捕获的身份，不触发额外编码。 */
-    public @Nullable ConditionIdentity cachedConditionIdentity(LootItemCondition condition) {
-        return conditionIdentities.get(condition);
-    }
-
     /** 缓存同代次条件对象的语义身份，避免多区域编译重复执行 Codec 编码与摘要计算。 */
     public ConditionIdentity conditionIdentity(LootItemCondition condition) {
         synchronized (this.conditionIdentities) {
@@ -325,6 +324,45 @@ public final class LootTableSourceSnapshot {
         }
     }
 
+    /** 结构、目录、测量及作者诊断共用的本代契约。 */
+    public LootNodeContracts contracts() {
+        return contracts;
+    }
+
+    private FunctionSequence functions(ResourceLocation id, String position, List<LootItemFunction> originals,
+                                       List<LootCallSite> calls, List<StackReplacement> stackReplacements) {
+        if (originals.isEmpty()) return FunctionSequence.EMPTY;
+        var steps = new ArrayList<LootItemFunction>();
+        var replacements = new LinkedHashMap<Integer, StackReplacement>();
+        for (int i = 0; i < originals.size(); i++) {
+            var function = originals.get(i);
+            if (function instanceof SequenceFunction) {
+                steps.add(function);
+                continue;
+            }
+            var effect = contracts.function(function, ops);
+            if (effect == LootNodeContracts.Identity.PRESERVE) continue;
+            if (effect instanceof LootNodeContracts.Call(var target)) {
+                var site = new LootCallSite(id, target, position + "/functions/" + i, LootCallSite.Kind.NATIVE_RAW);
+                var replacement = new StackReplacement(site, function);
+                replacements.put(steps.size(), replacement);
+                calls.add(site);
+                stackReplacements.add(replacement);
+            }
+            if (effect instanceof LootNodeContracts.SetCount(var low, var high)) {
+                var count = low == high ? ConstantValue.exactly(low) : UniformGenerator.between(low, high);
+                var builder = SetItemCountFunction.setCount(count);
+                if (function instanceof LootItemConditionalFunction conditional) {
+                    for (var condition : conditional.predicates) builder.when(() -> condition);
+                }
+                steps.add(builder.build());
+            } else {
+                steps.add(function);
+            }
+        }
+        return new FunctionSequence(List.copyOf(steps), Collections.unmodifiableMap(replacements));
+    }
+
     private TableShape shape(ResourceLocation id, LootTable table, String position, int depth) {
         List<PoolShape> pools = new ArrayList<>(table.pools.size());
         List<LootCallSite> calls = new ArrayList<>();
@@ -334,24 +372,11 @@ public final class LootTableSourceSnapshot {
             String poolPath = position + "/pools/" + index;
             var entries = entries(id, pool.entries, poolPath + "/entries", calls, stackReplacements,
                     depth + TABLE_TO_ENTRY_DEPTH);
-            Map<Integer, StackReplacement> replacements = new LinkedHashMap<>();
-            for (int functionIndex = 0; functionIndex < pool.functions.size(); functionIndex++) {
-                if (!(pool.functions.get(functionIndex) instanceof LootItemConditionalFunction function)) {
-                    continue;
-                }
-                var target = Services.PLATFORM.lootStackReplacementTarget(function, this.ops);
-                if (target != null) {
-                    var call = new LootCallSite(id, target, poolPath + "/functions/" + functionIndex,
-                            LootCallSite.Kind.NATIVE_RAW);
-                    var replacement = new StackReplacement(call, function);
-                    replacements.put(functionIndex, replacement);
-                    calls.add(call);
-                    stackReplacements.add(replacement);
-                }
-            }
-            pools.add(new PoolShape(pool, entries, Collections.unmodifiableMap(replacements)));
+            var functions = functions(id, poolPath, pool.functions, calls, stackReplacements);
+            pools.add(new PoolShape(pool, entries, functions));
         }
-        return new TableShape(table, List.copyOf(pools), List.copyOf(calls), List.copyOf(stackReplacements), false);
+        var functions = functions(id, position, table.functions, calls, stackReplacements);
+        return new TableShape(table, List.copyOf(pools), List.copyOf(calls), List.copyOf(stackReplacements), functions, false);
     }
 
     private List<EntryShape> entries(ResourceLocation id, List<LootPoolEntryContainer> entries,
@@ -362,28 +387,37 @@ public final class LootTableSourceSnapshot {
             LootPoolEntryContainer entry = entries.get(index);
             String position = parent + "/" + index;
             EntryKind kind = entryKind(entry);
-            if (kind == EntryKind.NAMED_TABLE) {
-                var key = ((NestedLootTable) entry).contents.left().orElseThrow();
+            var functions = kind != EntryKind.TAG_MEMBERS && entry instanceof LootPoolSingletonContainer singleton
+                    ? functions(id, position, singleton.functions, calls, stackReplacements) : FunctionSequence.EMPTY;
+            var declared = kind == EntryKind.OPAQUE ? contracts.entry(entry, ops) : LootNodeContracts.Identity.UNKNOWN;
+            if (declared instanceof LootNodeContracts.Call(var target)) {
+                var call = new LootCallSite(id, target, position, LootCallSite.Kind.NATIVE_RAW);
+                calls.add(call);
+                result.add(new EntryShape(entry, EntryKind.NAMED_TABLE, position, List.of(), call, null, functions, List.of()));
+            } else if (declared instanceof LootNodeContracts.Open(var items)) {
+                result.add(new EntryShape(entry, kind, position, List.of(), null, null, functions, items));
+            } else if (entry instanceof NestedLootTable nested && kind == EntryKind.NAMED_TABLE) {
+                var key = nested.contents.left().orElseThrow();
                 var call = new LootCallSite(id, key.location(), position, LootCallSite.Kind.NATIVE_RAW);
                 calls.add(call);
-                result.add(new EntryShape(entry, kind, position, List.of(), call, null));
-            } else if (kind == EntryKind.INLINE_TABLE) {
-                LootTable table = ((NestedLootTable) entry).contents.right().orElseThrow();
+                result.add(new EntryShape(entry, kind, position, List.of(), call, null, functions, List.of()));
+            } else if (entry instanceof NestedLootTable nested && kind == EntryKind.INLINE_TABLE) {
+                LootTable table = nested.contents.right().orElseThrow();
                 TableShape inline = depth + 1 + TABLE_TO_ENTRY_DEPTH > MAX_ENTRY_DEPTH
-                        ? new TableShape(table, List.of(), List.of(), List.of(), true)
+                        ? new TableShape(table, List.of(), List.of(), List.of(), FunctionSequence.EMPTY, true)
                         : shape(id, table, position + "/value", depth + 1);
                 calls.addAll(inline.calls());
                 stackReplacements.addAll(inline.stackReplacements());
-                result.add(new EntryShape(entry, kind, position, List.of(), null, inline));
+                result.add(new EntryShape(entry, kind, position, List.of(), null, inline, functions, List.of()));
             } else if (entry instanceof CompositeEntryBase composite && !composite.children.isEmpty()) {
                 if (depth >= MAX_ENTRY_DEPTH) {
-                    result.add(new EntryShape(entry, EntryKind.DEPTH_LIMIT, position, List.of(), null, null));
+                    result.add(new EntryShape(entry, EntryKind.DEPTH_LIMIT, position, List.of(), null, null, functions, List.of()));
                 } else {
                     result.add(new EntryShape(entry, kind, position,
-                            entries(id, composite.children, position + "/children", calls, stackReplacements, depth + 1), null, null));
+                            entries(id, composite.children, position + "/children", calls, stackReplacements, depth + 1), null, null, functions, List.of()));
                 }
             } else {
-                result.add(new EntryShape(entry, kind, position, List.of(), null, null));
+                result.add(new EntryShape(entry, kind, position, List.of(), null, null, functions, List.of()));
             }
         }
         return List.copyOf(result);
@@ -435,7 +469,7 @@ public final class LootTableSourceSnapshot {
                                           Set<ResourceKey<LootItemFunction>> seen) {
         collectEnchantmentFunctions(shape.table().functions, dependencies, seen);
         for (var pool : shape.pools()) {
-            collectEnchantmentFunctions(pool.ordinaryFunctions(0), dependencies, seen);
+            collectEnchantmentFunctions(pool.sequence().ordinaryFunctions(0), dependencies, seen);
             for (var entry : pool.entries()) {
                 collectEnchantmentReads(entry, dependencies, seen);
             }
@@ -500,7 +534,7 @@ public final class LootTableSourceSnapshot {
 
     /** 生效表的池及其本地具名调用，内联表的调用保留出现顺序。 */
     public record TableShape(LootTable table, List<PoolShape> pools, List<LootCallSite> calls,
-                             List<StackReplacement> stackReplacements, boolean depthCutoff) {
+                             List<StackReplacement> stackReplacements, FunctionSequence sequence, boolean depthCutoff) {
         /** 表的运行时实现是否由共用结构描述。 */
         public boolean known() {
             return !depthCutoff && table.getClass() == LootTable.class && pools.stream().allMatch(PoolShape::known);
@@ -513,29 +547,34 @@ public final class LootTableSourceSnapshot {
     }
 
     /** 池函数的子表调用及其实际触发条件。 */
-    public record StackReplacement(LootCallSite call, LootItemConditionalFunction function) {
+    public record StackReplacement(LootCallSite call, LootItemFunction function) {
         /** 读取同一个生效函数对象的触发条件。 */
         public List<LootItemCondition> conditions() {
-            return function.predicates;
+            return function instanceof LootItemConditionalFunction conditional ? conditional.predicates : List.of();
         }
     }
 
-    /** 生效池及其条目形状。 */
-    public record PoolShape(LootPool pool, List<EntryShape> entries, Map<Integer, StackReplacement> replacements) {
+    /** 保留替换位点和原栈继续执行的后缀，供表、池、条目复用。 */
+    public record FunctionSequence(List<LootItemFunction> steps, Map<Integer, StackReplacement> replacements) {
+        private static final FunctionSequence EMPTY = new FunctionSequence(List.of(), Map.of());
+
         /** 返回指定位置起仍对同一个原物品栈生效的普通函数。 */
         public List<LootItemFunction> ordinaryFunctions(int start) {
             if (replacements.isEmpty()) {
-                return pool.functions.subList(start, pool.functions.size());
+                return steps.subList(start, steps.size());
             }
             List<LootItemFunction> ordinary = new ArrayList<>();
-            for (int index = start; index < pool.functions.size(); index++) {
+            for (int index = start; index < steps.size(); index++) {
                 if (!replacements.containsKey(index)) {
-                    ordinary.add(pool.functions.get(index));
+                    ordinary.add(steps.get(index));
                 }
             }
             return ordinary;
         }
+    }
 
+    /** 生效池及其条目形状。 */
+    public record PoolShape(LootPool pool, List<EntryShape> entries, FunctionSequence sequence) {
         private boolean known() {
             return pool.getClass() == LootPool.class && entries.stream().allMatch(EntryShape::known);
         }
@@ -553,7 +592,8 @@ public final class LootTableSourceSnapshot {
 
     /** 生效条目及其组合、具名或内联子调用。 */
     public record EntryShape(LootPoolEntryContainer entry, EntryKind kind, String position, List<EntryShape> children,
-                             @Nullable LootCallSite call, @Nullable TableShape inline) {
+                             @Nullable LootCallSite call, @Nullable TableShape inline,
+                             FunctionSequence sequence, List<ResourceLocation> candidates) {
         /** 返回组合的展开方式。原版只有一个子项的 group 沿用该子项的结果。 */
         public LootExpansion expansion() {
             return switch (kind) {

@@ -1,11 +1,8 @@
 package com.meteorite.unsuspiciousblock.platform;
 
-import com.google.gson.JsonElement;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.DynamicStateToken;
 import com.meteorite.unsuspiciousblock.platform.plugin.artifacts.ArtifactsLootConditions;
-import com.meteorite.unsuspiciousblock.platform.plugin.artifacts.ArtifactsPoolFunction;
-import com.mojang.serialization.DynamicOps;
 import com.meteorite.unsuspiciousblock.core.item.ModItems;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootModifierRule;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootRuleCapture;
@@ -31,7 +28,6 @@ import net.minecraft.world.item.crafting.Ingredient;
 import com.meteorite.unsuspiciousblock.platform.services.IPlatformHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.SemanticVersion;
-import net.minecraft.world.level.storage.loot.functions.LootItemConditionalFunction;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -48,11 +44,6 @@ public class FabricPlatformHelper implements IPlatformHelper {
                 .map(version -> version instanceof SemanticVersion semantic
                         && semantic.getVersionComponent(0) == SUPPORTED_ARTIFACTS_MAJOR)
                 .orElse(false);
-    }
-
-    @Override
-    public @Nullable ResourceLocation lootStackReplacementTarget(LootItemConditionalFunction function, DynamicOps<JsonElement> ops) {
-        return ArtifactsLoot.ENABLED ? ArtifactsPoolFunction.target(function, ops) : null;
     }
 
     @Override

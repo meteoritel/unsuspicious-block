@@ -1,0 +1,113 @@
+{
+  "fixtureDatapackGlms": true,
+  "tables": {
+    "usb_loot_probe:archaeology/evolution_remove": {
+      "items": {
+        "minecraft:apple": [
+          0,
+          0
+        ]
+      },
+      "completionItems": [
+        "minecraft:stone"
+      ],
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/evolution_restore": {
+      "items": {
+        "minecraft:apple": [
+          1,
+          1
+        ]
+      },
+      "completionItems": [
+        "minecraft:apple",
+        "minecraft:stone"
+      ],
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/evolution_fixed": {
+      "items": {
+        "minecraft:apple": [
+          0.375,
+          0.375
+        ],
+        "minecraft:bone": [
+          0.625,
+          0.625
+        ]
+      },
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/evolution_equal": {
+      "items": {
+        "minecraft:apple": [
+          0.04999995231628418,
+          0.04999995231628418
+        ],
+        "minecraft:bone": [
+          0.9499990940093994,
+          0.9499990940093994
+        ]
+      },
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/evolution_nodes": {
+      "items": {
+        "minecraft:stone": [
+          1,
+          1
+        ],
+        "minecraft:apple": [
+          1,
+          1
+        ],
+        "minecraft:emerald": [
+          1,
+          1
+        ]
+      },
+      "status": "COMPLETE"
+    },
+    "usb_loot_probe:archaeology/evolution_unknown": {
+      "completionItems": [
+        "minecraft:apple",
+        "minecraft:stone"
+      ],
+      "status": "COMPLETE"
+    }
+  },
+  "draws": {
+    "usb_loot_probe:archaeology/evolution_remove": [
+      "minecraft:stone:1"
+    ],
+    "usb_loot_probe:archaeology/evolution_restore": [
+      "minecraft:stone:1",
+      "minecraft:apple:1"
+    ],
+    "usb_loot_probe:archaeology/evolution_nodes": [
+      "minecraft:stone:4",
+      "minecraft:apple:4",
+      "minecraft:emerald:1",
+      "minecraft:emerald:1"
+    ]
+  },
+  "explain": {
+    "usb_loot_probe:archaeology/evolution_remove": {
+      "removed_by": "usb_loot_probe",
+      "bindings": {
+        "usb_loot_probe:evolution_remove": {
+          "standalone": "selected",
+          "overlay": "applied"
+        }
+      }
+    },
+    "usb_loot_probe:archaeology/evolution_restore": {},
+    "usb_loot_probe:archaeology/evolution_unknown": {
+      "drafts": [
+        "usb_loot_probe:drift",
+        "usb_loot_probe:unidentified"
+      ]
+    }
+  }
+}

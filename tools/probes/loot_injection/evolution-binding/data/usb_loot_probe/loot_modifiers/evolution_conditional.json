@@ -1,0 +1,14 @@
+{
+  "type": "usb_loot_probe:evolution",
+  "conditions": [
+    {
+      "condition": "neoforge:loot_table_id",
+      "loot_table_id": "usb_loot_probe:archaeology/evolution_conditional"
+    },
+    {
+      "condition": "minecraft:random_chance",
+      "chance": 0.5
+    }
+  ],
+  "action": "remove"
+}

@@ -153,13 +153,15 @@ public final class LootTableProjector {
             PathContext path = new PathContext(frame.context(), event.context());
             switch (event) {
                 case CompiledLootTable.ItemPath item ->
-                        projectItem(item.itemId(), null, path, frame.route(), walk);
+                        projectItem(item.itemId(), null, path, frame.route(), walk, true);
+                case CompiledLootTable.OpenCandidate candidate ->
+                        projectItem(candidate.itemId(), null, path, frame.route(), walk, false);
                 case CompiledLootTable.TagPath tag -> {
                     for (var member : this.sources.catalogTagMembers(tag.tag())) {
                         if (!walk.budget.spend(Stage.VISIT, 1)) return;
                         var item = member.value();
                         if (item != Items.AIR) {
-                            projectItem(BuiltInRegistries.ITEM.getKey(item), tag.tag().location(), path, frame.route(), walk);
+                            projectItem(BuiltInRegistries.ITEM.getKey(item), tag.tag().location(), path, frame.route(), walk, true);
                         }
                     }
                 }
@@ -314,7 +316,7 @@ public final class LootTableProjector {
     // ==================== 单条物品路径的解析 ====================
 
     private void projectItem(ResourceLocation itemId, @Nullable ResourceLocation itemTag, PathContext path,
-                             Route<ResourceLocation> route, ProjectionWalk walk) {
+                             Route<ResourceLocation> route, ProjectionWalk walk, boolean confirmed) {
         if (!walk.budget.spend(Stage.RULE_REFERENCES, 1L + path.functionCount + path.luckCount)) return;
         if (!walk.budget.spend(Stage.OUTPUT, 2L + path.functionCount)) return;
 
@@ -322,6 +324,7 @@ public final class LootTableProjector {
         ItemStack previewStack = new ItemStack(item);
         String uncertaintyReason = "function";
         boolean signatureUncertain = false;
+        boolean opaqueIdentity = false;
         UncertaintyLevel functionUncertainty = UncertaintyLevel.NONE;
         // 描述与预览解耦：只要解码成功就保留结构化描述，预览失败只额外提升不确定性（F02）
         List<Component> functionHints = new ArrayList<>();
@@ -354,6 +357,7 @@ public final class LootTableProjector {
             LootFunctionHandler handler = LootFunctionHandlers.get(functionId);
 
             if (handler == null) {
+                opaqueIdentity |= sources.contracts().changesIdentity(functionId);
                 // 未知 function：标记为条件 + 近似签名
                 signatureUncertain = true;
                 functionUncertainty = UncertaintyLevel.RUNTIME;
@@ -425,7 +429,7 @@ public final class LootTableProjector {
         accumulator.merge(displayName, tooltipHint, new LootAcquisitionPath(
                 route.child(), itemTag, path.entryConditions(), path.inheritedConditions(),
                 functionUncertainty, path.luckAffected, luckGate(path.local.luckSpec(), luckSpecs),
-                luckSpecs, functions, route.inlineSource(), true, null,
+                luckSpecs, functions, route.inlineSource(), confirmed && !opaqueIdentity, null,
                 LootPathQuantity.evaluate(item, functionChain.executable(), this.lootOps, this.previewContext)), this.lootOps);
     }
 

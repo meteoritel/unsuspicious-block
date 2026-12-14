@@ -173,6 +173,8 @@ def verify_compatibility(runtime, server, expected, result):
     started = monotonic()
     control = runtime.start('server', wait_for_tick=True)
     install(control)
+    client = runtime.start('client')
+    wait_for(lambda: client.evaluate('Probe.ready()'), lambda row: row['player'], timeout=100)
     result['activeOrder'] = bind_order_expectations(control, expected)
     current = wait_for(lambda: catalog_generation(control), lambda value: value > 0, timeout=150)
     result['startupSeconds'] = monotonic() - started
@@ -263,6 +265,8 @@ def verify_compatibility(runtime, server, expected, result):
             stage['referenceDraws'] = action(
                 'reference-draws', expression('lootInjectionDrawSamples', PREFIX + 'references', 0, 64))
             both = sum(count for drops, count in shared.items() if 'minecraft:feather:' in drops)
+            check('D4/query', all('minecraft:diamond:' not in drops and 'minecraft:quartz:1' in drops
+                                  for drops in shared), True, PREFIX + 'model')
             check('D4/joint', 0 < both < 64 and all(('minecraft:feather:' in drops) == ('minecraft:bone:' in drops)
                                                      for drops in shared), True, PREFIX + 'model')
             before = counters(control)
@@ -377,6 +381,14 @@ def verify_compatibility(runtime, server, expected, result):
                 stage['changes'] = compare_positions(reports['all'], reports[phase])
                 check_reload(check, phase, reports[phase], stage, expected['estimatedTrial'])
             if phase == 'overlay':
+                filtered = export('trial-table', 'report table ' + PREFIX + 'trial')
+                hits = [row for row in reports[phase]['trials'] if row['status'] == 'estimated']
+                check('C2/shared_digest', sorted({row['table'] for row in hits}),
+                      [PREFIX + 'invalid', PREFIX + 'trial'])
+                check('C2/distinct_sites', len({row['digest'] for row in hits}), 1)
+                check('C2/filtered', sorted({row['table'] for row in filtered['trials']}), [PREFIX + 'trial'])
+                check('C2/placeholder', all(row['querySource'] == 'placeholder' and
+                                            row['query'] == 'neoforge:unknown_loot_table' for row in hits), True)
                 delta = stage['window']
                 check('C1/allowed', delta['success/permit'] > 0, True)
                 check('C2/failures', delta['failure/exception'] > 0 and delta['test/undeclared'] > 0, True)
@@ -404,7 +416,7 @@ def check_model(check, rows):
         'minecraft:feather': [.25, .25], 'minecraft:bone': [.25, .25], 'minecraft:amethyst_shard': [.25, .25],
         'minecraft:book': [-1, -1], 'minecraft:paper': [-1, -1],
         'minecraft:emerald': [.25, .25], 'minecraft:lapis_lazuli': [.25, .25],
-        'minecraft:diamond': [1, 1], 'minecraft:copper_ingot': [1, 1], 'minecraft:gold_ingot': [1, 1]})
+        'minecraft:diamond': [0, 0], 'minecraft:quartz': [1, 1], 'minecraft:copper_ingot': [1, 1], 'minecraft:gold_ingot': [1, 1]})
     check('S3/shared', rows[PREFIX + 'references']['items'], {
         'minecraft:diamond': [.25, .25], 'minecraft:emerald': [.25, .25]})
 
@@ -445,8 +457,13 @@ def check_reload(check, phase, report_data, stage, estimated):
     origin = 'declaration:v3' if trusted else 'declaration:v2'
     check('D3/chance', sorted({row['origin'] for row in entries if row['type'] == TYPE + 'chance'}), [origin])
     admission = {row['admission'] for row in entries if row['type'] == TYPE + 'trial'}
-    digests = {row['digest'] for row in entries if row['type'] == TYPE + 'trial'}
-    trials = [row for row in report_data['trials'] if row['digest'] in digests]
+    def site(row):
+        return row['table'], row['position'], row['type'], row['digest']
+
+    sites = {site(row) for row in entries if row['type'] == TYPE + 'trial'}
+    trials = [row for row in report_data['trials'] if site(row) in sites]
+    check('C2/address', all(row['generation'] == report_data['generation'] and row['address']
+                            and row['querySource'] and 0 <= row['hits'] <= row['draws'] for row in trials), True)
     if trusted:
         check('C1/decisions', sorted(admission), sorted(['trusted:probe@1', 'DENIED', 'UNDECLARED', 'FAILED']))
         check('D4/conflict', any(row['reason'] == 'declaration_conflict' for row in entries), True)
@@ -458,11 +475,12 @@ def check_reload(check, phase, report_data, stage, estimated):
         for row in entries:
             if row['type'] != TYPE + 'trial' or not row['admission'].startswith('trusted:'):
                 continue
-            matching = [trial for trial in trials if trial['digest'] == row['digest']]
+            matching = [trial for trial in trials if site(trial) == site(row)]
             if row['table'] == PREFIX + 'references':
                 check('C1/short', matching, [], row['table'], row['position'])
                 continue
-            if row['table'] == estimated['table'] and row['position'].endswith(estimated['positionSuffix']):
+            if (row['table'] == estimated['table'] and row['position'].endswith(estimated['positionSuffix'])
+                    or row['table'] == PREFIX + 'invalid'):
                 valid = all(trial['status'] == 'estimated' and trial['draws'] > 0 for trial in matching)
             else:
                 valid = all(trial['status'] in ('execution_failed', 'missing_input') and trial['draws'] == 0

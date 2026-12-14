@@ -11,15 +11,19 @@ import java.util.List;
 public final class LootModifierDiagnostics {
     private LootModifierDiagnostics() {}
 
+    /** 同一活跃槽位的候选绑定。状态仅含公开来源和固定原因码。 */
+    public record Binding(String kind, String source, String decision) {}
+
     /** 单个有序 GLM 槽位的只读事实。 */
     public record Slot(int index, ResourceLocation modifierId, @Nullable ResourceLocation codecTypeId,
                        @Nullable RuleProvenance provenance, TableScope phaseZeroScope,
                        List<String> outerConditions, double outerChanceUpperBound, @Nullable String codecDigest,
                        boolean cacheable, boolean resolved, @Nullable String canonicalCodecJson,
-                       List<String> diagnostics) {
+                       List<String> diagnostics, List<Binding> bindings) {
         public Slot {
             outerConditions = List.copyOf(outerConditions);
             diagnostics = List.copyOf(diagnostics);
+            bindings = List.copyOf(bindings);
         }
     }
 

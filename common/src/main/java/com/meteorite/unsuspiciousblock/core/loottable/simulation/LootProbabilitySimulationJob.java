@@ -57,7 +57,7 @@ import java.util.function.Predicate;
  */
 final class LootProbabilitySimulationJob {
     // 测量概率、候选或抽样语义发生变化时，用新版本隔离已落盘的证据。
-    static final int MEASUREMENT_ALGORITHM_VERSION = 10;
+    static final int MEASUREMENT_ALGORITHM_VERSION = 11;
     private static final int MAX_SAMPLES = 10_000;
     private static final long CAPTURE_WARN_NANOS = TimeUnit.MILLISECONDS.toNanos(80);
     /** 后台提交后在当前 tick 剩余预算内的短时等待上限，消除轻量表的整 tick 空等。 */
@@ -480,8 +480,13 @@ final class LootProbabilitySimulationJob {
             calls.put(target, Map.copyOf(probabilities));
             addCauses(causes, target.toString(), affected);
         });
+        var removals = new LinkedHashMap<>(result.removals());
+        if (invocation.address().mode() != LootInvocationAddress.Mode.FULL || full != null || result.excludedEntries()) {
+            removals.clear();
+        }
+        removals.keySet().removeIf(key -> !(items.get(key) instanceof Probability.Exact(double chance) && chance == 0));
         var exact = new SimulationMeasurement(items, children, groups, discovered, direct, sources, inlineSources,
-                result.unlisted(), identities, calls, causes, result.excludedEntries());
+                result.unlisted(), identities, calls, causes, removals, result.excludedEntries());
         if (!samplingAllowed) return new Evaluation(exact, null);
         var program = programs.getFirst();
         var batches = new LinkedHashMap<LootProgram, ReplayTargets>();
@@ -646,7 +651,7 @@ final class LootProbabilitySimulationJob {
         childSources.forEach((key, sources) -> discoveredChildren.put(key, sources.stream().sorted().toList()));
         return new SimulationMeasurement(items, partial.childProbabilities(), groups, discovered, direct, discoveredChildren,
                 discoveredSources, partial.possibleUnlisted(), identities,
-                partial.callProbabilities(), partial.causes(), partial.excludedEntries());
+                partial.callProbabilities(), partial.causes(), partial.removals(), partial.excludedEntries());
     }
 
     private SimulationMeasurement sampleCalls(LootProgramSampler sampler, SimulationMeasurement partial, int parentDepth,
@@ -697,7 +702,7 @@ final class LootProbabilitySimulationJob {
         return new SimulationMeasurement(partial.itemProbabilities(), children, partial.groupProbabilities(),
                 partial.discoveredSignatures(), partial.discoveredDirectly(), partial.discoveredChildSources(),
                 partial.discoveredInlineSources(), partial.possibleUnlisted(), partial.identityProbabilities(),
-                calls, partial.causes(), partial.excludedEntries());
+                calls, partial.causes(), partial.removals(), partial.excludedEntries());
     }
 
     private SimulationMeasurement unknownMeasurement() {
@@ -708,7 +713,7 @@ final class LootProbabilitySimulationJob {
         Map<String, Evidence> groups = new LinkedHashMap<>();
         this.rawTable.sourceGroups().keySet().forEach(source -> groups.put(source, UNKNOWN));
         return new SimulationMeasurement(items, children, groups, Map.of(), Set.of(), Map.of(), Map.of(), true,
-                Map.of(), Map.of(), Map.of(), false);
+                Map.of(), Map.of(), Map.of(), Map.of(), false);
     }
 
     private void samplingUnavailable(@Nullable String reason) {

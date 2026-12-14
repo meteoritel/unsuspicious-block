@@ -1,19 +1,31 @@
 package com.meteorite.unsuspiciousblock.core.loottable.rules;
 
-import java.util.HashSet;
-import java.util.TreeMap;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
-import com.meteorite.unsuspiciousblock.platform.Services;
 import com.meteorite.unsuspiciousblock.Constants;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult.ScopeBasis;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionSemanticResult;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TableScope;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.TriggerSpec;
+import com.meteorite.unsuspiciousblock.platform.Services;
 import com.mojang.serialization.DynamicOps;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -21,20 +33,9 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.function.Function;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
-
 /** 将代次内的自定义条件描述绑定到生效谓词，只读 Codec 字段。 */
 public final class LootConditionDescriptions {
-    public static final LootConditionDescriptions EMPTY = new LootConditionDescriptions(Map.of(), new RuleDataPacks.Sources());
+    public static final LootConditionDescriptions EMPTY = new LootConditionDescriptions(Map.of(), new RuleDataPacks.Sources<>());
     private static final Pattern LABEL = Pattern.compile("[a-zA-Z0-9_.-]{1,160}");
     private static final int MAX_ARGUMENTS = 8;
     private static final int MAX_VALUE_LENGTH = 96;
@@ -43,16 +44,16 @@ public final class LootConditionDescriptions {
     // 后台模拟线程与服务端主线程共享同一资源代次，按引用缓存需同步保护。
     private final Map<LootItemCondition, LootConditionInfo> resolved = Collections.synchronizedMap(new IdentityHashMap<>());
 
-    private final RuleDataPacks.Sources sources;
+    private final RuleDataPacks.Sources<ResourceLocation> sources;
 
-    private LootConditionDescriptions(Map<ResourceLocation, Description> descriptions, RuleDataPacks.Sources sources) {
+    private LootConditionDescriptions(Map<ResourceLocation, Description> descriptions, RuleDataPacks.Sources<ResourceLocation> sources) {
         this.descriptions = descriptions;
         this.sources = sources;
     }
 
     /** 按数据包优先级捕获整代条件补丁。 */
     public static LootConditionDescriptions load(ResourceManager manager) {
-        var sources = new RuleDataPacks.Sources();
+        var sources = new RuleDataPacks.Sources<ResourceLocation>();
         var selected = RuleDataPacks.conditions(manager, sources, LootConditionDescriptions::parse);
         return new LootConditionDescriptions(selected, sources);
     }
@@ -60,8 +61,17 @@ public final class LootConditionDescriptions {
     private static Description parse(JsonObject json) {
         int version = json.get("schema_version").getAsInt();
         if (version == 3) {
-            return parseStatic(json);
+            return parseDeclaration(json);
         }
+        Semantics semantics = version == 2
+                ? new Semantics(codecPath(json.get("chance_from_codec")), codecPath(json.get("table_id_from_codec")),
+                        codecPath(json.get("table_prefix_from_codec")), configBinding(json.get("config_binding")), ScopeBasis.QUERY_ID)
+                : Semantics.NONE;
+        return new Description(version, display(json, false), semantics, false);
+    }
+
+    private static Display display(JsonObject json, boolean strict) {
+        if (strict) requireFields(json, Set.of("category", "label_key", "field_bindings"));
         var category = switch (string(json.get("category"))) {
             case "world_fact" -> "world_fact";
             case "custom" -> "custom";
@@ -75,6 +85,12 @@ public final class LootConditionDescriptions {
             if (fields.size() > MAX_ARGUMENTS) throw new IllegalArgumentException("Too many condition arguments");
             for (JsonElement field : fields) {
                 var entry = field.getAsJsonObject();
+                if (strict) {
+                    requireFields(entry, Set.of("arg_index", "codec_path", "format"));
+                    if (!(entry.get("arg_index") instanceof JsonPrimitive arg) || !arg.isNumber()) {
+                        throw new IllegalArgumentException("Expected numeric arg_index");
+                    }
+                }
                 int index = entry.get("arg_index") == null ? -1 : entry.get("arg_index").getAsBigDecimal().intValueExact();
                 var path = new CodecPath(string(entry.get("codec_path")));
                 if (!string(entry.get("format")).equals("literal")) throw new IllegalArgumentException("Unknown condition argument format");
@@ -85,25 +101,33 @@ public final class LootConditionDescriptions {
         for (int index = 0; index < bindings.size(); index++) {
             if (bindings.get(index).index() != index) throw new IllegalArgumentException("arg_index values must be consecutive starting from zero");
         }
-        Semantics semantics = json.get("schema_version").getAsInt() == 2
-                ? new Semantics(codecPath(json.get("chance_from_codec")), codecPath(json.get("table_id_from_codec")),
-                        codecPath(json.get("table_prefix_from_codec")), configBinding(json.get("config_binding")))
-                : Semantics.NONE;
-        if (semantics.chance() != null && semantics.config() != null) {
-            throw new IllegalArgumentException("Use only one condition probability source");
-        }
-        return new Description(version, category, label, List.copyOf(bindings), semantics, false);
+        return new Display(category, label, List.copyOf(bindings));
     }
 
-    private static Description parseStatic(JsonObject json) {
-        requireFields(json, Set.of("schema_version", "condition_type", "necessary_scope", "residual"));
+    private static Description parseDeclaration(JsonObject json) {
+        requireFields(json, Set.of("schema_version", "condition_type", "necessary_scope", "residual",
+                "display", "config_binding"));
         var scope = json.has("necessary_scope") ? json.getAsJsonObject("necessary_scope") : new JsonObject();
-        requireFields(scope, Set.of("table_id_from_codec", "table_prefix_from_codec"));
-        if (json.has("necessary_scope") && scope.isEmpty()) {
-            throw new IllegalArgumentException("Empty necessary_scope");
+        requireFields(scope, Set.of("table_id_from_codec", "table_prefix_from_codec", "scope_basis"));
+        ScopeBasis basis = ScopeBasis.QUERY_ID;
+        if (json.has("necessary_scope")) {
+            if (!scope.has("table_id_from_codec") && !scope.has("table_prefix_from_codec")) {
+                throw new IllegalArgumentException("Empty necessary_scope");
+            }
+            basis = switch (string(scope.get("scope_basis"))) {
+                case "physical_table" -> ScopeBasis.PHYSICAL_TABLE;
+                case "root_entry" -> ScopeBasis.ROOT_ENTRY;
+                case "query_id" -> ScopeBasis.QUERY_ID;
+                default -> throw new IllegalArgumentException("Unknown scope_basis");
+            };
         }
-        var residual = json.getAsJsonObject("residual");
-        String kind = string(residual.get("kind"));
+        var display = json.has("display") ? display(json.getAsJsonObject("display"), true) : null;
+        if (json.has("config_binding")) {
+            requireFields(json.getAsJsonObject("config_binding"), Set.of("path", "mod_id", "config_type", "invert", "default"));
+        }
+        var config = configBinding(json.get("config_binding"));
+        var residual = json.has("residual") ? json.getAsJsonObject("residual") : new JsonObject();
+        String kind = json.has("residual") ? string(residual.get("kind")) : "unknown";
         CodecPath chance = null;
         switch (kind) {
             case "unknown" -> requireFields(residual, Set.of("kind"));
@@ -121,7 +145,11 @@ public final class LootConditionDescriptions {
         }
         var table = scope.has("table_id_from_codec") ? new CodecPath(string(scope.get("table_id_from_codec"))) : null;
         var prefix = scope.has("table_prefix_from_codec") ? new CodecPath(string(scope.get("table_prefix_from_codec"))) : null;
-        return new Description(3, "", "", List.of(), new Semantics(chance, table, prefix, null), kind.equals("unknown"));
+        if (display == null && config == null && scope.isEmpty() && !json.has("residual")) {
+            throw new IllegalArgumentException("Empty condition declaration");
+        }
+        var semantics = new Semantics(chance, table, prefix, config, basis);
+        return new Description(3, display, semantics, kind.equals("unknown") && (json.has("residual") || !scope.isEmpty()));
     }
 
     private static void requireFields(JsonObject object, Set<String> allowed) {
@@ -210,22 +238,23 @@ public final class LootConditionDescriptions {
         }
         if (inputs.failure != null) {
             return new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope, info, null, false,
-                    origin, inputs.failure);
+                    origin, inputs.failure, semantics.basis());
         }
         if (semantics.config() != null) {
             var config = configs.apply(semantics.config());
             if (config == null) {
                 return new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope, info, null,
-                        false, origin, "config_unresolved");
+                        false, origin, "config_unresolved", semantics.basis());
             }
             return new LootConditionSemanticResult(config.trigger(), scope.intersect(config.scope()), info,
-                    config.stateToken(), config.cacheable(), origin, "config_binding");
+                    config.stateToken(), config.cacheable(), origin, "config_binding", semantics.basis());
         }
         if (description.unknown()) {
-            return LootConditionSemanticResult.unknown(scope, origin, "declared_unknown");
+            return new LootConditionSemanticResult(new TriggerSpec.WorldFact(null), scope, info, null,
+                    false, origin, "declared_unknown", semantics.basis());
         }
         String reason = trigger == null && description.version() == 2 ? "legacy_scope_only" : "matched";
-        return new LootConditionSemanticResult(trigger, scope, info, null, true, origin, reason);
+        return new LootConditionSemanticResult(trigger, scope, info, null, true, origin, reason, semantics.basis());
     }
 
     private static final class Inputs {
@@ -301,6 +330,9 @@ public final class LootConditionDescriptions {
                 var paths = new TreeMap<String, String>();
                 if (description != null) {
                     var semantics = description.semantics();
+                    if (description.version() == 3 && (semantics.tableId() != null || semantics.prefix() != null)) {
+                        paths.put("scope_basis", semantics.basis().name().toLowerCase(Locale.ROOT));
+                    }
                     addPath(paths, "table_id_from_codec", semantics.tableId());
                     addPath(paths, "table_prefix_from_codec", semantics.prefix());
                     addPath(paths, "chance_from_codec", semantics.chance());
@@ -333,17 +365,17 @@ public final class LootConditionDescriptions {
     public @Nullable LootConditionInfo describe(LootItemCondition condition, DynamicOps<JsonElement> ops) {
         ResourceLocation id = BuiltInRegistries.LOOT_CONDITION_TYPE.getKey(condition.getType());
         Description description = descriptions.get(id);
-        if (description == null || description.version() == 3) return null;
+        if (description == null || description.display() == null) return null;
         LootConditionInfo cached = resolved.get(condition);
         if (cached != null) return cached;
-        LootConditionInfo built = bind(id, description, condition, ops);
+        LootConditionInfo built = bind(id, description.display(), condition, ops);
         synchronized (resolved) {
             LootConditionInfo existing = resolved.putIfAbsent(condition, built);
             return existing != null ? existing : built;
         }
     }
 
-    private static LootConditionInfo bind(ResourceLocation id, Description description, LootItemCondition condition,
+    private static LootConditionInfo bind(ResourceLocation id, Display description, LootItemCondition condition,
                                           DynamicOps<JsonElement> ops) {
         try {
             JsonElement encoded = LootItemCondition.DIRECT_CODEC.encodeStart(ops, condition).getOrThrow();
@@ -371,12 +403,19 @@ public final class LootConditionDescriptions {
         }
     }
 
-    private record Description(int version, String category, String label, List<Binding> bindings,
-                               Semantics semantics, boolean unknown) {}
+    private record Display(String category, String label, List<Binding> bindings) {}
+
+    private record Description(int version, @Nullable Display display, Semantics semantics, boolean unknown) {}
 
     private record Semantics(@Nullable CodecPath chance, @Nullable CodecPath tableId, @Nullable CodecPath prefix,
-                             @Nullable ConfigBinding config) {
-        private static final Semantics NONE = new Semantics(null, null, null, null);
+                             @Nullable ConfigBinding config, ScopeBasis basis) {
+        private static final Semantics NONE = new Semantics(null, null, null, null, ScopeBasis.QUERY_ID);
+
+        Semantics {
+            if (chance != null && config != null) {
+                throw new IllegalArgumentException("Use only one condition probability source");
+            }
+        }
 
         boolean hasCodecInputs() {
             return chance != null || tableId != null || prefix != null;

@@ -223,6 +223,8 @@ def observe_client(runtime, expected, result, frequency_specs):
     client = runtime.start('client')
     client.install((ROOT / 'tools/probes/scripts/catalog_loading.js').read_text(encoding='utf-8'))
     client.install((SOURCE / 'observe-client.js').read_text(encoding='utf-8'))
+    if any('revealRemoval' in row for row in expected.values()):
+        client.install((ROOT / 'tools/probes/scripts/loot_ui_inspect.js').read_text(encoding='utf-8'))
     if frequency_specs:
         client.install((ROOT / 'tools/probes/scripts/simulation.js').read_text(encoding='utf-8'))
         client.install((SOURCE / 'frequency.js').read_text(encoding='utf-8'))
@@ -245,6 +247,36 @@ def observe_client(runtime, expected, result, frequency_specs):
         case.cleanup()
     if record['cleanupErrors']:
         raise ProbeError(f'客户端场景清理失败 {record["cleanupErrors"]}')
+
+
+def reveal_removal(case, table, item):
+    from loot_injection.blackbox_fixture import assert_grid_reveal, find_grid_cell, journal_command, wait_reveal
+
+    def badges():
+        return [row['key'] for row in case.stable_layout()['nodes']
+                if row['visible'] and row['key'].startswith('removal:')]
+
+    key = find_grid_cell(case, lambda slot: f'|{item}|' in slot['key'])['key']
+    assert_grid_reveal(case, key, False)
+    case.equal('隐藏条目不暴露移除来源', badges(), [])
+    case.action('client', 'Probe.dismissNotifications()')
+    case.screenshot('removal-hidden')
+    case.commands('op UsbProbe')
+    journal_command(case, 'unlock items ' + table)
+    wait_reveal(case, table, unlocked=True, all_items=True)
+    case.action('client', 'Probe.dismissNotifications()')
+    case.stable_layout()
+    slot = assert_grid_reveal(case, key, True)
+    case.equal('确认移除显示精确零', slot['renderedProbability'], '0%')
+    badge = 'removal:' + key.removeprefix('item:')
+    case.equal('已解锁时显示唯一可操作移除标记', badges(), [badge])
+    case.hover(badge)
+    case.screenshot('removal-source')
+    case.click(badge)
+    case.equal('来源定位后退出物品网格', badges(), [])
+    case.screenshot('removal-panel')
+    case.click('journal/tab/archaeology')
+    case.stable_layout()
 
 
 def observe_client_tables(case, expected, result, frequency_specs):
@@ -278,9 +310,6 @@ def observe_client_tables(case, expected, result, frequency_specs):
         query = lambda: client.evaluate(expression('catalogView', table))
         view = wait_for(query, lambda row: row and ('search' not in wanted or row['described'] and row['hasDetail']))
         select_default = 'search' in wanted and view['entryIndex'] > 0
-        if select_default:
-            case.click('invocation:select')
-            case.click(f'invocation:entry:{int(view["entryIndex"])}')
         view = wait_for(query, lambda row: row and (
             'search' not in wanted or row['measured'] == 'COMPLETE' and (not select_default or row['preferred'])))
         if 'search' not in wanted:
@@ -306,6 +335,8 @@ def observe_client_tables(case, expected, result, frequency_specs):
                 card = view['scenario']['items'][item]
                 if card['kind'] != kind or card['signatures'] != 1:
                     raise AssertionError(f'客户端 {item} 应有一张 {kind} 卡片，实际 {card}')
+        if 'revealRemoval' in wanted:
+            reveal_removal(case, table, wanted['revealRemoval'])
         if 'gridSources' in wanted:
             back = client.evaluate(expression('label', 'screen.unsuspiciousblock.archaeology_journal.tag_group_back_tooltip'))
             view['gridSources'] = {}
@@ -519,6 +550,9 @@ def verify_blackbox_client(runtime, server, expected, *, fixture):
 
 
 def main(argv):
+    if argv[:1] == ['fabric-nodes']:
+        from loot_injection import fabric_nodes
+        return fabric_nodes.main(argv[1:])
     if argv[:1] == ['relics-unified']:
         from loot_injection import relics_unified
         return relics_unified.main(argv[1:])
@@ -556,7 +590,7 @@ def main(argv):
     if not tables:
         raise ProbeError('至少声明一个待观察的表')
     frequency_fixtures = ('data/usb_probe/function/loot_frequency/relics.mcfunction',) if frequency_specs else ()
-    sides = WITH_CLIENT if 'client' in expected or blackbox_fixture or linked_ui else ('server',)
+    sides = WITH_CLIENT if 'client' in expected or blackbox_fixture or linked_ui or 'phases' in expected else ('server',)
     needs = LaunchNeeds(sides, frequency_fixtures, language=args.language, loot_fixture=args.fixture,
                         loot_fixture_datapack_glms=datapack_glms)
     read_artifact(args.artifact)
@@ -643,6 +677,40 @@ def main(argv):
     return 2 if result['cleanupErrors'] else 0
 
 
+def inspect_explanations(runtime, server, result, expectations):
+    directory = server / 'config/unsuspiciousblock/explain'
+    reports = result['explanations'] = {}
+    for table in expectations:
+        existing = set(directory.glob('draft-*.json'))
+        runtime.console.command(f'usb journal catalog explain table {table} export-draft')
+        runtime.console.wait(lambda line, _: line if f'explain {table} effective_table' in line else None,
+                             timeout=20, description=f'导出 {table} 的生效表与绑定证据')
+        path, = set(directory.glob('draft-*.json')) - existing
+        reports[table] = json.loads(path.read_text(encoding='utf-8'))
+    for table, wanted in expectations.items():
+        report = reports[table]
+        if not contains(report, dict(table=table, post_generation='not_observed',
+                                     effective_table=dict(encoding='complete'))):
+            raise AssertionError(f'{table} 缺失有效诊断阶段')
+        if not report['effective_table']['packs_low_to_high'] or not report['effective_table']['nodes']:
+            raise AssertionError(f'{table} 缺少生效包或结构')
+        readings = [row for sample in report['measurements'] for row in sample['items']]
+        removals = [(row['item'], row['removed_by'], row['evidence'], row['completion'])
+                    for row in readings if 'removed_by' in row]
+        expected = [('minecraft:apple', wanted['removed_by'], 'IMPOSSIBLE', False)] if 'removed_by' in wanted else []
+        if not readings or removals != expected:
+            raise AssertionError(f'{table} 移除归因异常 {removals!r}')
+        for modifier, selected in wanted.get('bindings', {}).items():
+            slot, = [row for row in report['ordered_modifier'] if row['id'] == modifier]
+            if {row['kind']: row['decision'] for row in slot['bindings']} != selected:
+                raise AssertionError(f'{table} 绑定决策异常 {slot!r}')
+        if sorted(row['type'] for row in report['drafts']) != wanted.get('drafts', []) or any(
+                row.get('_review_required') is not True or not row['_observed_fields'] for row in report['drafts']):
+            raise AssertionError(f'{table} 待确认草稿异常')
+        if 'archaeology/evolution_target' in json.dumps(report['drafts']):
+            raise AssertionError(f'{table} 草稿泄露 Codec 实值')
+
+
 def verify_existing_expectations(args, expected, frequency_specs, runtime, server, tables, result):
     control = runtime.start('server', wait_for_tick=True)
     control.install((SOURCE / 'observe.js').read_text(encoding='utf-8'))
@@ -703,12 +771,14 @@ def verify_existing_expectations(args, expected, frequency_specs, runtime, serve
             runtime.console.wait(lambda line, _: marker in line or None, timeout=15,
                                  description=f'真实抽取 {table}')
             result['worldDraws'][table] = control.evaluate('Probe.lootInjectionDrops()')
+    if 'explain' in expected:
+        inspect_explanations(runtime, server, result, expected['explain'])
     if 'client' in expected:
         observe_client(runtime, expected['client'], result, frequency_specs)
-    verdict = {key: value for key, value in expected.items() if key not in ('configuration', 'drawSamples')}
+    verdict = {key: value for key, value in expected.items() if key not in ('configuration', 'drawSamples', 'explain')}
     if 'client' in verdict:
         verdict['client'] = {table: {key: value for key, value in wanted.items()
-                                     if key != 'search'}
+                                     if key not in ('search', 'revealRemoval')}
                              for table, wanted in verdict['client'].items()}
     if not contains(result, verdict):
         raise AssertionError('有效规则或概率不匹配，见 result.json')

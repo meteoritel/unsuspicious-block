@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "kind": "entry",
+  "type": "usb_loot_probe:open",
+  "operator": "candidate_items",
+  "items_from_codec": "$.target"
+}

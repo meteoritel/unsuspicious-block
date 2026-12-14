@@ -1,23 +1,23 @@
 package com.meteorite.unsuspiciousblock.core.loottable.simulation;
 
 import com.google.gson.JsonElement;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ConfirmedRemoval;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Evidence;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability.Exact;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootSignaturePolicy;
 import com.mojang.serialization.DynamicOps;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.ResourceLocation;
-
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * 一次完整输入的物品、子表概率证据及新增产物来源。
@@ -35,8 +35,9 @@ public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
                                     Map<ResourceLocation, Evidence> identityProbabilities,
                                     Map<ResourceLocation, Map<LootInvocationAddress, Probability>> callProbabilities,
                                     Map<String, List<ObservationCause>> causes,
-                                    boolean excludedEntries) {
+                                    Map<String, ConfirmedRemoval> removals, boolean excludedEntries) {
     public SimulationMeasurement {
+        removals = orderedMap(removals);
         itemProbabilities = orderedMap(itemProbabilities);
         childProbabilities = orderedMap(childProbabilities);
         groupProbabilities = orderedMap(groupProbabilities);
@@ -66,7 +67,7 @@ public record SimulationMeasurement(Map<String, Evidence> itemProbabilities,
     /** 空输入的已完成证据。 */
     public static SimulationMeasurement empty() {
         return new SimulationMeasurement(Map.of(), Map.of(), Map.of(), Map.of(), Set.of(), Map.of(), Map.of(), false,
-                Map.of(), Map.of(), Map.of(), false);
+                Map.of(), Map.of(), Map.of(), Map.of(), false);
     }
 
     /** 恢复时核对签名仍符合本代的注册物品和身份组件策略。 */

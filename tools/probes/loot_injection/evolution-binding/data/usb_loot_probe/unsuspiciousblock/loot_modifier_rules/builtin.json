@@ -1,0 +1,6 @@
+{
+  "schema_version": 5,
+  "target_modifier": "usb_loot_probe:binding_builtin",
+  "mode": "overlay",
+  "target_modifier_type": "unsuspiciousblock:inject_item"
+}

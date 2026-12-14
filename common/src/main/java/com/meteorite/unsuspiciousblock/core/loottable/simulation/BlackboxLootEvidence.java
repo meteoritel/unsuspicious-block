@@ -68,7 +68,7 @@ public record BlackboxLootEvidence(Set<LootResultSignature> discoveries, Set<Res
         identities.replaceAll((id, model) -> combine("identity:" + id, model));
         return new SimulationMeasurement(items, base.childProbabilities(), groups, signatures,
                 base.discoveredDirectly(), base.discoveredChildSources(), sources, base.possibleUnlisted(),
-                identities, base.callProbabilities(), base.causes(), base.excludedEntries());
+                identities, base.callProbabilities(), base.causes(), Map.of(), base.excludedEntries());
     }
 
     private Probability.Evidence combine(String key, Probability.Evidence model) {

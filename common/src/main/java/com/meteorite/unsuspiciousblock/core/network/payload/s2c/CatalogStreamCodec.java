@@ -1,65 +1,58 @@
 package com.meteorite.unsuspiciousblock.core.network.payload.s2c;
 
-import com.meteorite.unsuspiciousblock.core.network.payload.JournalTargetCodec;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootMeasurementCodec;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.ChildReading;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.Discovery;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.ItemReading;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.Section;
-import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogRuleCodec.Symbols;
-import com.meteorite.unsuspiciousblock.platform.Services;
-import io.netty.buffer.Unpooled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler.UncertaintyLevel;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.EvaluationStatus;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.ChildGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Entries;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.NormalizedRulePool;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ObservationCause;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ParameterKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ProjectionCoverage;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.ChildReading;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.Discovery;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta.ItemReading;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.TableDetailData;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
-import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
 import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
+import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.LootMeasurementCodec;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioControls;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationScenarioPlanner;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ToolOption;
-import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
+import com.meteorite.unsuspiciousblock.core.network.payload.JournalTargetCodec;
 import com.meteorite.unsuspiciousblock.core.network.payload.LootInvocationCodec;
+import com.meteorite.unsuspiciousblock.core.network.payload.RemovalCodec;
+import com.meteorite.unsuspiciousblock.core.network.payload.SimulationInputCodec;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.Section;
+import com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogRuleCodec.Symbols;
+import com.meteorite.unsuspiciousblock.platform.Services;
+import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
-import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.RegistryFriendlyByteBuf;
-import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
-import org.jetbrains.annotations.Nullable;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -72,7 +65,13 @@ import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.function.Function;
-
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.storage.loot.LootContext.EntityTarget;
+import org.jetbrains.annotations.Nullable;
 import static com.meteorite.unsuspiciousblock.core.network.payload.s2c.CatalogEncodingProfile.section;
 
 /** 四层目录契约共用的线格式，静态内容与调用和测量分别冻结。 */
@@ -101,6 +100,7 @@ public final class CatalogStreamCodec {
             buf.writeBoolean(initialEntry != null);
             if (initialEntry != null) buf.writeResourceLocation(initialEntry);
             writeDigest(buf, table.detailHash());
+            buf.writeCollection(table.removedItems().stream().sorted().toList(), FriendlyByteBuf::writeResourceLocation);
             section(profile, Section.HEADER, start);
             start = CatalogEncodingProfile.mark(profile);
             buf.writeVarInt(table.items().size());
@@ -137,6 +137,7 @@ public final class CatalogStreamCodec {
             var children = readList(in, FriendlyByteBuf::readResourceLocation);
             var initialEntry = in.readNullable(FriendlyByteBuf::readResourceLocation);
             var digest = readDigest(in);
+            var removed = Set.copyOf(readList(in, FriendlyByteBuf::readResourceLocation));
             var items = readList(in, item -> {
                 var signature = JournalTargetCodec.read(item);
                 int flags = item.readUnsignedByte();
@@ -144,7 +145,7 @@ public final class CatalogStreamCodec {
                         originsFromMask(flags >> ORIGIN_SHIFT), (flags & CUSTOM_NAME) == 0 ? null : JournalTextCodec.read(item));
             });
             return new TableSummary(id, type, coverage, (coverageFlags & 1) != 0, (coverageFlags & 2) != 0,
-                    children, initialEntry, digest, items);
+                    children, initialEntry, digest, items, removed);
         });
         var structure = readStructure(buf);
         var declarations = new LinkedHashMap<ResourceLocation, List<ResourceLocation>>();
@@ -212,6 +213,7 @@ public final class CatalogStreamCodec {
             out.writeVarInt(table.modifierNotices().notices().size());
             for (var notice : table.modifierNotices().notices()) {
                 symbols.writeId(out, notice.id());
+                out.writeUtf(notice.owner());
                 JournalTextCodec.write(out, notice.source());
                 out.writeEnum(notice.impact());
                 out.writeBoolean(notice.worldDependent());
@@ -264,11 +266,12 @@ public final class CatalogStreamCodec {
         int omitted = buf.readVarInt();
         var notices = readList(buf, in -> {
             var rule = symbols.readId(in);
+            var owner = in.readUtf();
             var source = JournalTextCodec.read(in);
             var impact = in.readEnum(ModifierNotice.Impact.class);
             boolean worldDependent = in.readBoolean();
             var diagnostic = symbols.read(in);
-            return new ModifierNotice(rule, source, impact, worldDependent, rules.readConditions(in), diagnostic);
+            return new ModifierNotice(rule, owner, source, impact, worldDependent, rules.readConditions(in), diagnostic);
         });
         var nativeCoverage = readCoverage(buf);
         var table = new TableDefinition(id, name, type, items, EvaluationStatus.PENDING, children, childProbabilities,
@@ -434,6 +437,7 @@ public final class CatalogStreamCodec {
                 buf.writeUtf(JournalTextCodec.plain(cause.operation()));
             }
         });
+        RemovalCodec.write(buf, delta.items().keySet().stream().map(LootResultSignature::toStoredKey).toList(), delta.removals());
         section(profile, Section.MEASUREMENTS, start);
         if (profile != null) profile.log("measurement", address);
     }
@@ -473,7 +477,7 @@ public final class CatalogStreamCodec {
         count = readCount(buf);
         for (int i = 0; i < count; i++) identities.put(buf.readResourceLocation(), readProbability(buf));
         return new ScenarioMeasurementDelta(status, possibleUnlisted, excludedEntries, items, children, groups, identities,
-                readObservationCauses(buf));
+                readObservationCauses(buf), RemovalCodec.read(buf, items.keySet().stream().map(LootResultSignature::toStoredKey).toList()));
     }
 
     /** 线上摘要为定长 SHA-256，Java 接口使用十六进制内容键。 */
