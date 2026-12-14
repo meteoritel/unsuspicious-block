@@ -1,17 +1,17 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.FunctionFidelity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandler;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.PathHint;
@@ -414,16 +414,18 @@ public final class AcquisitionPathSimplifier {
     /** 路径终值只替代本路径中唯一、无条件且等值的数量赋值，保留累加和组合规则。 */
     private record QuantityReading(LootPathQuantity range, LootAcquisitionPath source) {
         List<LootFunctionInfo> distinctFunctions(List<LootFunctionInfo> functions) {
-            if (source.functions().size() != 1 || functions.size() != 1) {
-                return functions;
-            }
-            var assignment = functions.getFirst();
+            var setters = source.functions().stream().filter(function -> switch (function.effect()) {
+                case COUNT, UNKNOWN, WRAPPER -> true;
+                default -> false;
+            }).toList();
+            if (setters.size() != 1) return functions;
+            var assignment = setters.getFirst();
             var count = assignment.staticCount();
             if (count == null || count.add() || assignment.hasConditions() || !assignment.children().isEmpty()) {
                 return functions;
             }
             if (count.min() == range.min() && count.max() == range.max()) {
-                return List.of();
+                return functions.stream().filter(function -> function != assignment).toList();
             }
             return functions;
         }

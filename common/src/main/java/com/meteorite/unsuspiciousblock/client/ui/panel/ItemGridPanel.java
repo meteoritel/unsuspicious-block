@@ -40,15 +40,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -58,6 +49,16 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * 右侧物品网格面板 —— 渲染物品图标、名称、概率与数量角标，补充信息通过 tooltip 展示
@@ -162,18 +163,18 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     if (JournalTooltipBuilder.hasLightboxDetail(data)) {
                         configureHotspot(cell.key(), cell.bounds(), item.displayName(), () -> onInspectItem.accept(data));
                     }
-                    if (item.unavailable()) {
-                        String owner = item.sourceOwner();
-                        String key = "source:" + item.signature().toStoredKey();
-                        Runnable sourceAction = owner == null ? resetSimulation : () -> focusModifier.accept(owner);
-                        configureHotspot(key, sourceBounds(cell), item.sourceLabel(), sourceAction);
-                    }
                     if (recommendable(item)) {
                         String storedKey = item.signature().toStoredKey();
                         configureRecommendation(cell, "recommend:item:" + storedKey,
                                 () -> onRecommend.accept(SimulationAssistTarget.item(storedKey)));
                     }
                 }
+            }
+            var badge = cell.badge();
+            if (badge != null) {
+                String owner = badge.owner();
+                Runnable action = owner == null ? resetSimulation : () -> focusModifier.accept(owner);
+                configureHotspot("source:" + cell.key(), sourceBounds(cell), badge.label(), action);
             }
         }
         controls.endUpdate();
@@ -214,19 +215,20 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 ? item.stack() : ItemStack.EMPTY;
         Object identity = stack.isEmpty() ? cell.key() : stack;
         hit = hit.within(this).withRow(this, cell.index(), identity, cell.bounds());
+        var badge = cell.badge();
+        if (badge != null && sourceBounds(cell).contains(x, y)) {
+            var tip = UiRichTooltipSpec.builder().line(badge.label().copy().withStyle(TooltipBuilder.TITLE));
+            if (badge.removal() != null && Minecraft.getInstance().options.advancedItemTooltips) {
+                tip.line(Component.literal(badge.removal().modifierId().toString()).withStyle(TooltipBuilder.HINT));
+            }
+            return JournalRichTooltip.attach(hit, tip.build(), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+        }
         return switch (cell.content()) {
             case Hidden ignored -> JournalRichTooltip.attach(hit, UiRichTooltipSpec.builder()
                     .line(undiscovered().copy().withStyle(TooltipBuilder.LABEL))
                     .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.tooltip.undiscovered_hint")
                             .withStyle(TooltipBuilder.HINT)).build(), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
             case GridItem item -> {
-                if (item.unavailable() && sourceBounds(cell).contains(x, y)) {
-                    var tip = UiRichTooltipSpec.builder().line(item.sourceLabel().copy().withStyle(TooltipBuilder.TITLE));
-                    if (item.removal() != null && Minecraft.getInstance().options.advancedItemTooltips) {
-                        tip.line(Component.literal(item.removal().modifierId().toString()).withStyle(TooltipBuilder.HINT));
-                    }
-                    yield JournalRichTooltip.attach(hit, tip.build(), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
-                }
                 if (recommendable(item) && recommendationBounds(cell).contains(x, y)) {
                     Component name = item.displayName() != null ? item.displayName() : stack.getHoverName();
                     yield JournalRichTooltip.attach(hit, JournalTooltipBuilder.buildRecommendRich(name),
@@ -261,7 +263,34 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     /**
      * 几何、业务身份及内容来自同一个单元投影。
      */
-    private record GridCell(int index, UiRect bounds, GridContent content) {
+    private record SourceBadge(@Nullable String owner, @Nullable ConfirmedRemoval removal) {
+        static @Nullable SourceBadge of(GridContent content) {
+            return switch (content) {
+                case GridItem item when item.unavailable() -> new SourceBadge(item.sourceOwner(), item.removal());
+                case GridGroup group when group.unlocked() && group.probability() != null
+                        && group.probability().primaryReading() instanceof Probability.Excluded ->
+                        new SourceBadge(group.id().kind() == GroupKind.SOURCE ? group.id().value() : null, null);
+                case ChildTableEntry child when child.unlocked()
+                        && child.probability().primaryReading() instanceof Probability.Excluded ->
+                        new SourceBadge(child.excludedOwner(), null);
+                default -> null;
+            };
+        }
+
+        Component label() {
+            if (owner == null) return ScenarioSession.text("scope.excluded_reset");
+            var name = LootReadableFormat.modDisplayName(owner);
+            return ScenarioSession.text(removal == null ? "scope.locate_excluded" : "scope.locate_removal", name);
+        }
+
+        void render(GuiGraphics graphics, UiRect cell) {
+            graphics.fill(cell.x(), cell.y(), cell.right(), cell.bottom(), JournalPalette.DIM_MASK);
+            var icon = removal == null ? UiAtlas.Icon.HIDE_LOCKED : UiAtlas.Icon.DISABLED;
+            UiAtlas.icon(icon).render(graphics, cell.x() + CORNER_BADGE_INSET, cell.y() + CORNER_BADGE_INSET);
+        }
+    }
+
+    private record GridCell(int index, UiRect bounds, GridContent content, @Nullable SourceBadge badge) {
         String key() {
             return switch (content) {
                 case GroupBack back -> "back:" + back.id();
@@ -299,7 +328,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         }
         List<GridCell> cells = new ArrayList<>(pageContents.size());
         for (int index = 0; index < pageContents.size(); index++) {
-            cells.add(new GridCell(index, cellBounds(index), pageContents.get(index)));
+            var content = pageContents.get(index);
+            cells.add(new GridCell(index, cellBounds(index), content, SourceBadge.of(content)));
         }
         visibleCells = List.copyOf(cells);
     }
@@ -582,6 +612,15 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     renderLocation(guiGraphics, cellX, cellY, "item", item.signature().toStoredKey());
                 }
             }
+            if (cell.badge() != null) {
+                cell.badge().render(guiGraphics, cell.bounds());
+            }
+            if (cell.content() instanceof GridItem item && item.focus() == Focus.MATCH
+                    || cell.content() instanceof GridGroup group && group.hasHighlightedMember()) {
+                UiPixelShapes.drawRoundedOutline(guiGraphics, new UiRect(cellX + 1, cellY + 1,
+                        JournalLayout.GRID_CELL_WIDTH - 2, JournalLayout.GRID_CELL_HEIGHT - 3),
+                        UnsuspiciousUiTheme.PARCHMENT.textScheme().accent());
+            }
         }
         int visibleEntryCount = visibleCells.size();
 
@@ -624,7 +663,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             return;
         }
 
-        UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
+        if (group.probability() == null || !(group.probability().primaryReading() instanceof Probability.Excluded)) {
+            UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
+        }
         renderTagPreview(guiGraphics, group, cellX + cellW / 2, cellY + ICON_TOP);
         UiTextMetrics.Measured groupName = hovered
                 ? this.metrics.measure(font, groupTitle(group.id()).getString())
@@ -651,14 +692,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8, JournalProbability.color(probability),
                     hovered, scrollTicks, true);
         }
-
-        if (group.hasHighlightedMember()) {
-            UiPixelShapes.drawRoundedOutline(guiGraphics, cardRect, UnsuspiciousUiTheme.PARCHMENT.textScheme().accent());
-        }
-        if (probability instanceof Probability.Excluded) {
-            guiGraphics.fill(cardRect.x() + 1, cardRect.y() + 1, cardRect.right() - 1, cardRect.bottom() - 1,
-                    JournalPalette.DIM_MASK);
-        }
     }
 
     private void renderTagPreview(GuiGraphics guiGraphics, GridGroup group, int centerX, int iconY) {
@@ -676,7 +709,9 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"));
             return;
         }
-        UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
+        if (!(child.probability().primaryReading() instanceof Probability.Excluded)) {
+            UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
+        }
         renderPreviewStacks(guiGraphics, child.previewItems(), cellX + cellW / 2, cellY + ICON_TOP);
         if (child.luckAffected()) {
             UiAtlas.LUCK_ICON.render(guiGraphics, luckBadgeX(cellX, cellW, !child.adjustmentHints().isEmpty()), cellY + CORNER_BADGE_INSET + 1);
@@ -698,10 +733,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         TextScroll.drawWithEllipsis(guiGraphics, font, probability.text(), probability.width(),
                 cellX + 4, cellY + PROB_Y_OFFSET, cellW - 8,
                 JournalProbability.color(child.probability()), hovered, scrollTicks, true);
-        if (child.probability() instanceof Probability.Excluded) {
-            guiGraphics.fill(cardRect.x() + 1, cardRect.y() + 1, cardRect.right() - 1, cardRect.bottom() - 1,
-                    JournalPalette.DIM_MASK);
-        }
     }
 
     private void renderPreviewStacks(GuiGraphics guiGraphics, List<ItemStack> stacks, int centerX, int iconY) {
@@ -830,21 +861,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         TextScroll.drawWithEllipsis(guiGraphics, font, probText.text(), probText.width(),
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 probColor, hovered, scrollTicks, true);
-
-        renderMask(guiGraphics, item, cellX, cellY);
-    }
-
-    private static void renderMask(GuiGraphics graphics, GridItem item, int x, int y) {
-        if (item.unavailable()) {
-            graphics.fill(x, y, x + JournalLayout.GRID_CELL_WIDTH, y + JournalLayout.GRID_CELL_HEIGHT, JournalPalette.DIM_MASK);
-            var badge = item.availability() == Availability.REMOVED ? UiAtlas.Icon.DISABLED : UiAtlas.Icon.HIDE_LOCKED;
-            UiAtlas.icon(badge).render(graphics, x + CORNER_BADGE_INSET, y + CORNER_BADGE_INSET);
-        }
-        if (item.focus() == Focus.MATCH) {
-            UiPixelShapes.drawRoundedOutline(graphics, new UiRect(x + 1, y + 1,
-                    JournalLayout.GRID_CELL_WIDTH - 2, JournalLayout.GRID_CELL_HEIGHT - 3),
-                    UnsuspiciousUiTheme.PARCHMENT.textScheme().accent());
-        }
     }
 
     // 格式化数量为角标文本：<1000 原样，1K+ 用 1.2K/1.2M/1.2B 简写
@@ -885,7 +901,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                            @Nullable String activeSourceGroup) {
         return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.identityProbability(),
                 item.acquisitionPaths(),
-                item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(),
+                item.injected(), true, item.declaredChances(), recommendable(item) ? item.adjustmentHints() : List.of(), item.displayName(),
                 item.signature(), activeSourceGroup, item.removal());
     }
 
@@ -1026,13 +1042,14 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                   List<ItemStack> previewItems,
                                   boolean luckAffected,
                                   List<PathHint> adjustmentHints, List<LootInvocationRef> calls,
-                                  Map<LootInvocationAddress, Probability> callProbabilities) implements GridContent {
+                                  Map<LootInvocationAddress, Probability> callProbabilities,
+                                  @Nullable String excludedOwner) implements GridContent {
         public ChildTableEntry {
             calls = List.copyOf(calls);
             callProbabilities = Map.copyOf(callProbabilities);
             conditions = List.copyOf(conditions);
             previewItems = List.copyOf(previewItems);
-            adjustmentHints = List.copyOf(adjustmentHints);
+            adjustmentHints = probability.primaryReading() instanceof Probability.Excluded ? List.of() : List.copyOf(adjustmentHints);
         }
     }
 
@@ -1093,7 +1110,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             if (removal != null) {
                 return Availability.REMOVED;
             }
-            return switch (probability) {
+            return switch (probability.primaryReading()) {
                 case Probability.Excluded ignored -> Availability.EXCLUDED;
                 case Probability.NeedsCondition ignored -> Availability.BLOCKED;
                 default -> Availability.NORMAL;
@@ -1106,15 +1123,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
         private @Nullable String sourceOwner() {
             return removal != null ? removal.ownerModId() : excludedOwner;
-        }
-
-        private Component sourceLabel() {
-            String owner = sourceOwner();
-            if (owner == null) {
-                return ScenarioSession.text("scope.excluded_reset");
-            }
-            var name = LootReadableFormat.modDisplayName(owner);
-            return ScenarioSession.text(removal == null ? "scope.locate_excluded" : "scope.locate_removal", name);
         }
 
         /** 排序和卡片使用相同的变体口径。 */

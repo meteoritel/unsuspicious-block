@@ -212,7 +212,15 @@ public final class ScenarioPanel implements UiInputContainer {
             } else {
                 var icon = ready ? UiAtlas.icon(UiAtlas.Icon.HELP) : UiAtlas.statusBadge(status);
                 UiControls.configureIcon(slot, font, icon, tooltip, null);
-                slot.setAccessibleName(ready ? tooltip.getLast() : text("results.status." + status.key()));
+                Component statusLabel = text("results.status." + status.key());
+                if (ready && sources.hasBaseline()) {
+                    statusLabel = text("modifiers.baseline_hint");
+                } else if (ready && !coverage.isEmpty() && !"full".equals(coverage)) {
+                    statusLabel = text("results.coverage." + coverage + ".hint");
+                } else if (ready && !projectionHints.isEmpty()) {
+                    statusLabel = projectionHints.getFirst();
+                }
+                slot.setAccessibleName(statusLabel);
             }
             slot.setEnabled(true);
             actionControl = slot;

@@ -6,31 +6,31 @@ import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
-import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.ConditionKind;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.DisplayCondition;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.DisplayPath;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier.SimplifiedPaths;
+import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalItemDetailAppender;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
-import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootFunctionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
@@ -261,7 +261,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             btnCursorX -= btnW;
             UiRect btnRect = new UiRect(btnCursorX, innerY, btnW, 16);
             actionButtons.add(new ActionButton("item_locate", btnRect, label, null, false, onLocateInGrid));
-            registerHotspot("item_locate", btnRect, null, onLocateInGrid);
+            registerHotspot("item_locate", btnRect, UiRichTooltipSpec.of(List.of(label)), onLocateInGrid);
             btnCursorX -= 4;
         }
         if (onBackToConditions != null) {
@@ -271,7 +271,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
             UiRect btnRect = new UiRect(btnCursorX, innerY, btnW, 16);
             actionButtons.add(new ActionButton("item_back_cond", btnRect, label,
                     UiAtlas.icon(UiAtlas.Icon.BACK), false, onBackToConditions));
-            registerHotspot("item_back_cond", btnRect, null, onBackToConditions);
+            registerHotspot("item_back_cond", btnRect, UiRichTooltipSpec.of(List.of(label)), onBackToConditions);
             btnCursorX -= 4;
         }
 

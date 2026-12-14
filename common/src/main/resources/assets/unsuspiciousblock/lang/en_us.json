@@ -3,6 +3,8 @@
   "screen.unsuspiciousblock.loot_table_management.full_table_id": "Full table ID",
   "unsuspiciousblock.config.loot_tracking.load_without_draft": "Discard Draft and Load Server Values",
   "screen.unsuspiciousblock.loot_table_management.names_recovered": "Unsaved names restored. Review and save to retry.",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.lookup": "Hover an item in your inventory or JEI and press %s to find its source.",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.explore": "Brush suspicious blocks or open chests to unlock entries.",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.excluded_reset": "Excluded from this simulation. Restore defaults",
   "screen.unsuspiciousblock.archaeology_journal.simulation.branch.collapse": "Collapse branches",
   "screen.unsuspiciousblock.archaeology_journal.simulation.branch.expand": "Expand branches",

@@ -1,20 +1,20 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
 import com.meteorite.meteosuikit.api.render.UiIcon;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionIdentity;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Chance;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree.Truth;
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionHandlers;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
@@ -67,10 +67,6 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
         }
         return branch.conditions().stream().anyMatch(condition -> !AcquisitionPathSimplifier.readableCondition(condition))
                 || branch.requirements().stream().anyMatch(condition -> !AcquisitionPathSimplifier.readableCondition(condition));
-    }
-
-    static boolean allUnconditional(List<ScenarioBranch> branches) {
-        return branches.stream().noneMatch(branch -> branch.uncertain() || hasHiddenConditions(branch));
     }
 
     static UiIcon sourceIcon(String source) {
@@ -128,15 +124,6 @@ record ScenarioBranchCondition(ConditionPresentation detail, boolean negated, @N
             detail = detail.displayChildren().getFirst();
         }
         return detail;
-    }
-
-    static String displayKey(LootConditionInfo condition) {
-        if (condition.semantics() instanceof Controlled && ConditionIdentity.isStable(condition)) {
-            return "ctrl:" + condition.identity().key();
-        }
-        String fidelity = condition.metadata().getOrDefault(LootConditionHandlers.FIDELITY_METADATA_KEY, "");
-        return condition.kind() + ":" + condition.description().getString() + "|" + fidelity
-                + condition.logicChildren().stream().map(ScenarioBranchCondition::displayKey).toList();
     }
 
     static @Nullable SimulationAssistTarget recommendableTarget(ScenarioTableSnapshot snapshot,

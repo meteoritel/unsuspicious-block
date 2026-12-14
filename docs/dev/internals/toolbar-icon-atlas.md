@@ -6,6 +6,8 @@
 |---|---|
 | 编辑图标与控件皮肤 | [Aseprite 工程](../../../texture_files/aseprite/ui/ui_atlas.aseprite) |
 | 游戏共享贴图 | [`ui_atlas.png`](../../../common/src/main/resources/assets/unsuspiciousblock/textures/gui/ui_atlas.png)，`256 × 160` RGBA |
+| 目录条目与居中无字锁 | [目录皮肤工程](../../../texture_files/aseprite/ui/catalog_entry.aseprite) · [游戏贴图](../../../common/src/main/resources/assets/unsuspiciousblock/textures/gui/catalog_entry.png) |
+| 空档案发掘插画 | [欢迎页工程](../../../texture_files/aseprite/ui/journal_welcome.aseprite) · [游戏贴图](../../../common/src/main/resources/assets/unsuspiciousblock/textures/gui/journal_welcome.png)，`WelcomeStatsPanel` 按原尺寸绘制 |
 | 运行时切片坐标、尺寸和九宫格边距 | [`UiAtlas`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/UiAtlas.java) |
 | 书本控件状态与按钮皮肤 | [`JournalControls`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/JournalControls.java) · [`UnsuspiciousUiTheme`](../../../common/src/main/java/com/meteorite/unsuspiciousblock/client/ui/theme/UnsuspiciousUiTheme.java) |
 

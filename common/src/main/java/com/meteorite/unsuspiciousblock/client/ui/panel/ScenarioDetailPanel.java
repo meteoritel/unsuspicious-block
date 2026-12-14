@@ -1,20 +1,18 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioPageBuilder.Heading;
-import java.util.EnumSet;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiDocumentView;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiFocusTarget;
 import com.meteorite.meteosuikit.api.input.UiInputContainer;
+import com.meteorite.meteosuikit.api.input.UiInputScope;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiDocumentTarget;
-import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.layout.UiNode;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
@@ -27,7 +25,9 @@ import com.meteorite.unsuspiciousblock.client.ui.layout.LayoutAware;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioPageBuilder.Heading;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
@@ -38,14 +38,6 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -56,6 +48,16 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
 /**
  * 场景详情页：顶部总览与快捷控制栏 + 原子环境条件勾选与实时分支/物品状态清单。
  */
@@ -63,6 +65,8 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private static final int MAX_SAVED_POSITIONS = 512;
 
     private final JournalOverlays overlays;
+    private final UiInputScope scope;
+    private final ScenarioPageFocus pageFocus = new ScenarioPageFocus();
     private final UiChildren<UiInputTarget> children = new UiChildren<>();
     private final UiControl expandButton;
     private final UiControl summary;
@@ -98,7 +102,9 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private Consumer<SimulationAssistTarget> recommendTarget = target -> {
     };
 
-    public ScenarioDetailPanel(BookLayout layout, JournalOverlays overlays) {
+    /** 场景文档随右页共享书签与网格的输入作用域。 */
+    public ScenarioDetailPanel(BookLayout layout, JournalOverlays overlays, UiInputScope scope) {
+        this.scope = scope;
         this.layout = layout;
         this.overlays = overlays;
         Font font = Minecraft.getInstance().font;
@@ -170,6 +176,27 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     }
 
     @Override
+    public void addFocusTargets(Consumer<UiFocusTarget> out) {
+        controls.forEach(out);
+        pageFocus.addTargets(out);
+    }
+
+    @Override
+    public long focusRevision() {
+        return children.focusRevision() * 31 + pageFocus.revision();
+    }
+
+    @Override
+    public boolean hasFocus() {
+        return pageFocus.hasFocus() || children.hasFocus();
+    }
+
+    @Override
+    public boolean keyPressed(int key, int scan, int modifiers) {
+        return pageFocus.keyPressed(key) || children.keyPressed(key, scan, modifiers);
+    }
+
+    @Override
     public void prepareUi() {
         sync(Minecraft.getInstance().font);
     }
@@ -236,28 +263,13 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     /** 网格徽标只定位联动行，保持玩家的场景选择。 */
     public void focusModifier(String owner) {
         var target = new ModifierRowKey(owner);
-        if (revealRow(target)) {
-            locatedModifier = target;
-        }
+        locatedModifier = revealRow(target) ? target : null;
     }
 
     private boolean revealRow(Object target) {
         sync(Minecraft.getInstance().font);
-        var view = ensureConditionView(Minecraft.getInstance().font);
-        for (var node : conditionTree) {
-            if (!(node instanceof UiNode.Row row) || !target.equals(row.payload())) {
-                continue;
-            }
-            // UI Kit 折行时保留原始行标签对象，屏幕坐标随当前滚动偏移变化。
-            var document = view.layoutNodes().getFirst();
-            for (UiLayoutNode layoutRow : document.children()) {
-                if (layoutRow.text() == row.text()) {
-                    int offset = layoutRow.rect().y() - view.bounds().y() + view.offset();
-                    view.setOffset(Math.max(0, offset - 2));
-                    return true;
-                }
-            }
-        }
+        scope.refreshFocus();
+        if (pageFocus.locate(target)) return true;
         locatedModifier = null;
         Minecraft.getInstance().gui.setOverlayMessage(ScenarioSession.text("modifiers.missing"), false);
         return false;
@@ -305,6 +317,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         if (snapshot != null) {
             conditionView.setOffset(previousOffset);
         }
+        pageFocus.update(conditionView, conditionTree, sameTable);
     }
 
     private UiDocumentView ensureConditionView(Font font) {
@@ -384,9 +397,10 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
             control.setVisible(true);
         }
 
-        UiAction expand = () -> ScenarioExpandedOverlay.openScenario(
-                overlays, currentTable, structure.displayName(), locateTarget, viewDrops, itemLookup);
-        var sections = new ScenarioPageBuilder.Sections(folded, this::toggleSection, expand);
+        Consumer<ModifierRowKey> inspectSource = key -> ScenarioExpandedOverlay.openScenario(
+                overlays, currentTable, structure.displayName(), locateTarget, viewDrops, itemLookup, key);
+        UiAction expand = () -> inspectSource.accept(locatedModifier);
+        var sections = new ScenarioPageBuilder.Sections(folded, this::toggleSection, expand, inspectSource);
         conditionTree = ScenarioPageBuilder.buildConditions(snapshot, options,
                 () -> JournalClientConnection.scenario().clearNotes(),
                 () -> JournalClientConnection.scenario().resetControls(currentTable),
@@ -509,6 +523,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private void renderConditionBackground(GuiGraphics graphics, UiDocumentTarget target, boolean selected) {
         UiRect rect = target.contentBounds();
         Object payload = target.hit().payload();
+        selected |= pageFocus.highlights(target);
         if (payload instanceof ScenarioPageBuilder.Heading heading) {
             UiNineSlice pill = switch (heading) {
                 case SECTION_NEUTRAL, SECTION_MODIFIERS -> UiAtlas.STAT_PILL;
@@ -526,7 +541,8 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
             // 为条件树中的候选掉落物与子表图标绘制内凹物品插槽框
             JournalPalette.drawSlot(graphics, rect.x() - 1, rect.y() - 1, Math.max(rect.width(), rect.height()) + 2, selected);
         }
-        if (selected && !(payload instanceof ScenarioBranch) || locatedModifier != null && locatedModifier.equals(payload)) {
+        if (selected && !(payload instanceof ScenarioBranch)
+                || !pageFocus.hasVisibleFocus() && locatedModifier != null && locatedModifier.equals(payload)) {
             ScenarioAtlas.SELECTED.render(graphics, rect);
         }
     }

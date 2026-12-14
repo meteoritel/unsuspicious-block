@@ -1,7 +1,5 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiPaginationState;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
@@ -13,8 +11,9 @@ import com.meteorite.meteosuikit.api.input.UiInputScope;
 import com.meteorite.meteosuikit.api.input.UiInputTarget;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.DetailStatus;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.Status;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
 import com.meteorite.unsuspiciousblock.client.ui.journal.JournalReadingState.PagePositions;
@@ -25,6 +24,7 @@ import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalMirror;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalControls;
+import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.journal.state.ExcavationLogEntry;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
@@ -130,7 +130,7 @@ public final class RightPageContainer implements UiInputContainer {
         this.overlays = overlays;
         this.scenarioPanel = new ScenarioPanel(layout);
         this.scenarioPanel.setOpenScenes(this::openSceneOverlay);
-        this.scenarioDetailPanel = new ScenarioDetailPanel(layout, overlays);
+        this.scenarioDetailPanel = new ScenarioDetailPanel(layout, overlays, scope);
         this.gridPanel = new ItemGridPanel(layout);
         this.scenarioPanel.setOpenModifiers(() -> {
             setActiveTab(Tab.SCENARIO);

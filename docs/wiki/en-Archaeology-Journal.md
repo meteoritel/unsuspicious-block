@@ -19,7 +19,7 @@ Opening the journal lands on the category home page:
 
 ![Archaeology Journal category home and welcome stats page](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-overview-en_us.png)
 
-- **Welcome Stats Page (Right)**: Shows your collection totals (Brushed, Chests, Logs, Notes), Recent Table, and Recent Loot. Click **Recent Table** to jump straight to that table's log details, or click an icon under **Recent Loot** to locate it in the loot grid; when items exceed the visible area, a `+N` overflow indicator appears on the header.
+- **Welcome page**. Before your first discovery, an illustration shows how to start exploring and which key to press to look up loot. Once you have a record, the page shows your totals, **Recent Table** and **Recent Loot**. Select the table to open its log or an item to locate it in the grid. Use `Tab` to move and `Enter` to open. Select `+N` to see the full record.
 - **Catalog Categories (Left)**: Loads categories and table hierarchies immediately while evaluating drop odds in the background (prioritizing whichever table you are viewing). Built-in tracking covers vanilla archaeology, decorated pots, fishing and Mud Dredging, Buried Treasure, Ancient City and Ice Box, all vanilla village chests, Fossil Hunter, and Panning:
   - **Brushing**: Suspicious block loot tables.
   - **Ruins Chests**: Buried Treasure, Ancient City, village chests, and other structure containers.
@@ -34,13 +34,15 @@ Opening the journal lands on the category home page:
 
 The catalog supports continuous scrolling, `WASD` / arrow-key navigation, `Shift + Click` to favorite entries, sorting (Default, Name, Unlock Status, Item Count, Favorites, Updated), and a **Hide Locked** toggle.
 
-If any loot tables match your world's tracking rules but could not enter the current catalog, a notice line appears at the bottom of the catalog and log list; hover over it to inspect affected tables and the diagnostic command (`/usb journal catalog status`).
+A badge on the gear tab flags tables that match tracking rules but are missing from the catalog. Hover over the gear for the list. The management page shows the diagnostic command `/usb journal catalog status`.
 
 ### Search Prefixes
 
+Use the icon next to the search field to search both locations and items, locations only, or discovered items only. Prefixes take priority. Matching items have an outline. If the list is empty, follow the prompt to clear the search or show locked entries.
+
 | Syntax | Searches by |
 |---|---|
-| Plain text | Loot table name |
+| Plain text | Location, table path, full table ID, or the name or registry ID of a discovered item |
 | `@text` | Mod or namespace |
 | `%text` | Loot table type |
 | `$text` | Item name |
@@ -50,7 +52,9 @@ If any loot tables match your world's tracking rules but could not enter the cur
 
 ![Loot grid showing discovered drop rates and unparsed spoiler protection](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-unlocked-en_us.png)
 
-- **Spoiler Protection**: Undiscovered items appear with an unknown icon ("Unparsed") and hide their name, drop odds, and exact rules until you find them.
+- **Undiscovered** items share one placeholder. Find an item to reveal its name, odds and requirements.
+- **Corner badges** explain dimmed cards. Select the removal badge to find the responsible mod. A crossed-out eye means the source is excluded from this simulation. Select it to find the toggle or restore defaults. A star opens a recommended setup. A clover marks items affected by luck.
+- **Reading chances**. Check the header for subtable or preview scope. A variant marker on a card means the number covers all variants. A single value of `>99.9%` still allows a miss.
 - **Drop Odds & Tooltip Chips**: Discovered cards show the chance of getting at least one item in a full draw—supporting exact values, bounds intervals, and reference estimates marked with `≈` or `*`. Hovering displays compact summary chips for chance, total acquired, drop count, and luck trend, followed by simplified routes, effects, and source mod labels.
 - **Item Acquisition Details Lightbox**: Left-clicking a discovered item that carries routes, conditions, or effects opens **Item Acquisition Details** in the widescreen lightbox, listing all acquisition paths, dimensions, biomes, and structures with buttons to locate the entry in the grid or open a **Recommended setup**.
 
@@ -65,7 +69,7 @@ If any loot tables match your world's tracking rules but could not enter the cur
 
 ![Scenario tab showing location controls and branch status](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/intro/journal-scenario-en_us.png)
 
-- **Grid Top Bar**: The left summary button above the item grid opens the **Scenario / Scenario & Mods** overlay. The right button shows **Run** or an integration badge (**Mod Integrations**, **Reference\***, **Dynamic\***, **N Mod(s) Off**, or **Skipped**); clicking it jumps to the matching section on the **Scenario** tab.
+- **Grid header**. Select the scenario summary to edit the simulation. Loading, calculation, coverage and retry controls appear as needed. The separate mod button opens the integration list. These settings only affect journal simulations.
 - **Exclusive Locations & Tri-State Assumptions**: Dimensions, biomes, weather, and time of day are presented as mutually exclusive radio groups. Tables with natural generation priors (such as Ancient City and Buried Treasure) switch between **Natural Spawn** and **Custom**; selecting any specific location switches to Custom and prevents conflicting combinations. Tri-state assumptions with an explicit value can be right-clicked to reset to **Any**.
 - **Mod Integration Toggles**: Toggle individual mod sources—including Unsuspicious Block's own rules—to compare drop odds in the journal preview. Toggling a mod back on restores its previous selections.
 
@@ -86,7 +90,8 @@ Click the expand icon in the top-right corner of the **Scenario** tab to open th
 ![Widescreen Workbench showing live controls and multi-column branch cards](https://raw.githubusercontent.com/meteoritel/unsuspicious-block/1.21.1/docs/image/wiki/en-journal-workbench.png)
 
 - **Canvas Controls**: Supports five zoom levels (`50%`–`200%`, or `Ctrl + scroll` centered on the cursor), left-drag panning, and view reset.
-- **Live Controls & Branch Grid**: The left sidebar offers inline luck stepping (`±1`, or `±0.5` with `Shift`), **Sync**, **Gear**, **Reset**, and live world/mod controls. The right board filters branches by status pills (**Available**, **Needs Setup**, **Uncertain**, **Excluded**) and keywords, allowing you to toggle conditions directly, click **Solve** for a recommended setup, or **Enable** an excluded mod source in one click.
+- **Branches and sources**. The book opens branches that need setup and excluded branches by default. Select a heading to expand or collapse it, or use the adjacent button to open the full board. Both views list discovered items removed by each source, including read-only sources. Select an item to return to its card.
+- **Board controls**. Adjust luck by `±1` or hold `Shift` for `±0.5`. The sidebar also lets you sync your gear, edit the loadout or reset the simulation. Filter cards by status, source and keyword, solve blocked conditions or enable eligible mods. Use `Tab` and `Shift+Tab` to move between controls and `Enter` to activate one.
 
 ## Logs and Coordinates
 

@@ -8,16 +8,18 @@ import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.geometry.UiTransform;
 import com.meteorite.meteosuikit.api.input.UiAction;
 import com.meteorite.meteosuikit.api.input.UiFocusState;
+import com.meteorite.meteosuikit.api.input.UiFocusTarget;
 import com.meteorite.meteosuikit.api.input.UiInputContext;
 import com.meteorite.meteosuikit.api.input.UiInteractionSession;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
 import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
+import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
-import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -27,7 +29,9 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -68,6 +72,41 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         }
     }
 
+    private record FocusRequest(String id, Component missing) {}
+
+    /** 每次重排只更新热点数据，让 UI Kit 跨缩放与语言切换保留同一焦点对象。 */
+    private final class BoardTarget implements UiFocusTarget {
+        private final UiFocusState state = new UiFocusState();
+        private Hotspot spot;
+
+        BoardTarget(Hotspot spot) {
+            this.spot = spot;
+        }
+
+        @Override public UiFocusState focusState() { return state; }
+        @Override public UiRect bounds() { return screenBounds(spot); }
+        @Override public Component accessibleName() { return label(spot); }
+        @Override public boolean canFocus() { return LightboxBoardContent.this.canFocus(); }
+
+        @Override
+        public void focusChanged(boolean focused) {
+            if (focused) {
+                selected = this;
+                if (isFocusVisible()) reveal(this);
+            } else if (selected == this) {
+                selected = null;
+                onPrimaryPress(null);
+            }
+        }
+
+        @Override
+        public boolean activate() {
+            if (!canFocus() || spot.action() == null) return false;
+            spot.action().run();
+            return true;
+        }
+    }
+
     private record VerticalScrollbar(UiRect track, int thumbHeight, double thumbTop) {
         int travel() {
             return track.height() - thumbHeight;
@@ -84,6 +123,10 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     private final Component accessibleTitle;
     private final List<Hotspot> hotspots = new ArrayList<>();
 
+    private Map<String, BoardTarget> targets = Map.of();
+    private long focusRevision;
+    private @Nullable BoardTarget selected;
+    private @Nullable FocusRequest focusRequest;
     private int boardWidth = 1;
     private int boardHeight = 1;
     private boolean layoutDirty = true;
@@ -130,6 +173,69 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
     protected final void registerHotspot(String id, UiRect rect, @Nullable UiRichTooltipSpec tooltip,
                                          @Nullable UiAction action, @Nullable UiAction secondaryAction) {
         hotspots.add(new Hotspot(id, rect, tooltip, action, secondaryAction));
+    }
+
+    /** 只读归因行与操作热点共享键盘导航。 */
+    protected boolean readOnlyStop(String id) {
+        return false;
+    }
+
+    protected final void focusHotspot(String id, Component missing) {
+        focusRequest = new FocusRequest(id, missing);
+    }
+
+    @Override
+    public List<UiFocusTarget> focusTargets() {
+        return targets.isEmpty() ? List.of(this) : List.copyOf(targets.values());
+    }
+
+    @Override
+    public long focusRevision() {
+        return focusRevision;
+    }
+
+    private void syncTargets() {
+        var next = new LinkedHashMap<String, BoardTarget>();
+        for (var spot : hotspots) {
+            if (spot.action() == null && !readOnlyStop(spot.id())) continue;
+            var target = targets.get(spot.id());
+            if (target == null) target = new BoardTarget(spot);
+            target.spot = spot;
+            next.put(spot.id(), target);
+        }
+        targets = next;
+        focusRevision++;
+        if (selected != null && selected.isFocusVisible() && targets.containsValue(selected)) reveal(selected);
+    }
+
+    private void applyFocusRequest() {
+        var request = focusRequest;
+        if (request == null) return;
+        var scope = focusState().scope();
+        if (scope == null) return;
+        scope.refreshFocus();
+        focusRequest = null;
+        var target = targets.get(request.id());
+        if (target == null || !target.focusState().request()) {
+            Minecraft.getInstance().gui.setOverlayMessage(request.missing(), false);
+            return;
+        }
+        reveal(target);
+    }
+
+    private void reveal(BoardTarget target) {
+        stopVerticalScroll();
+        UiRect rect = target.bounds();
+        UiRect viewport = bounds();
+        int dx = revealDelta(rect.x(), rect.right(), viewport.x(), viewport.right() - SCROLLBAR_WIDTH);
+        int dy = revealDelta(rect.y(), rect.bottom(), viewport.y(), viewport.bottom());
+        transform.panBy(dx, dy);
+        clampVerticalScroll();
+    }
+
+    private static int revealDelta(int start, int end, int min, int max) {
+        if (start < min || end - start > max - min) return min - start;
+        return Math.min(0, max - end);
     }
 
     /** 通知子类主键按下位置，供编辑控件管理局部焦点。 */
@@ -180,6 +286,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             layoutDirty = false;
             hotspots.clear();
             rebuildBoard(font, viewport);
+            syncTargets();
         }
     }
 
@@ -248,6 +355,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
             return;
         }
         ensureLayout(font);
+        applyFocusRequest();
         UiRect viewport = bounds();
         VerticalScrollbar scrollbar = verticalScrollbar(viewport);
         boolean inside = viewport.contains(pointer.x(), pointer.y())
@@ -262,6 +370,9 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         transform.push(graphics);
         try {
             renderBoard(graphics, font, localX, localY, inside, hoveredId, activePressed);
+            if (selected != null && (selected.isFocusVisible() || readOnlyStop(selected.spot.id()))) {
+                UiPixelShapes.drawRoundedOutline(graphics, selected.spot.rect(), UnsuspiciousUiTheme.PARCHMENT.textScheme().accent());
+            }
         } finally {
             graphics.pose().popPose();
             UiRenderLayers.disableScissor(graphics);
@@ -584,7 +695,7 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         if (!canFocus() || !bounds().contains(x, y)) {
             return null;
         }
-        UiPointerHit base = UiPointerHit.leaf(this, x, y);
+        UiPointerHit base = UiPointerHit.leaf(this, x, y).preservingFocus();
         VerticalScrollbar scrollbar = verticalScrollbar(bounds());
         if (scrollbar != null && scrollbar.track().contains(x, y)) {
             return base;
@@ -592,10 +703,26 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         double localX = transform.toLocalX(x);
         double localY = transform.toLocalY(y);
         Hotspot hit = findHotspot(localX, localY);
+        if (hit != null && targets.containsKey(hit.id())) {
+            base = new UiPointerHit(List.of(this), x, y, targets.get(hit.id()), null);
+        }
         if (hit == null || hit.tooltip() == null || hit.tooltip().isEmpty()) {
             return base;
         }
         return JournalRichTooltip.attach(base, hit.tooltip(), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+    }
+
+    private Component label(Hotspot spot) {
+        if (spot.tooltip() == null) return accessibleTitle;
+        var lines = spot.tooltip().lines();
+        return lines.isEmpty() ? accessibleTitle : lines.getFirst();
+    }
+
+    private UiRect screenBounds(Hotspot spot) {
+        var rect = spot.rect();
+        return new UiRect((int) Math.round(transform.toScreenX(rect.x())), (int) Math.round(transform.toScreenY(rect.y())),
+                Math.max(1, (int) Math.round(rect.width() * transform.scale())),
+                Math.max(1, (int) Math.round(rect.height() * transform.scale())));
     }
 
     @Override
@@ -603,15 +730,11 @@ abstract class LightboxBoardContent implements UiLightbox.Content, UiStatefulTar
         List<UiLayoutNode> nodes = new ArrayList<>(hotspots.size());
         UiRect clip = bounds();
         for (Hotspot spot : hotspots) {
-            int sx = (int) Math.round(transform.toScreenX(spot.rect().x()));
-            int sy = (int) Math.round(transform.toScreenY(spot.rect().y()));
-            int sw = Math.max(1, (int) Math.round(spot.rect().width() * transform.scale()));
-            int sh = Math.max(1, (int) Math.round(spot.rect().height() * transform.scale()));
-            UiRect screenRect = new UiRect(sx, sy, sw, sh);
+            UiRect screenRect = screenBounds(spot);
             nodes.add(new UiLayoutNode(
                     spot.action() != null || spot.secondaryAction() != null
                             ? UiLayoutNode.Kind.CONTROL : UiLayoutNode.Kind.ROW,
-                    screenRect, Component.empty(), sw, sw, true, true, List.of())
+                    screenRect, label(spot), screenRect.width(), screenRect.width(), true, true, List.of())
                     .identified("lightbox/" + spot.id(), this).clippedTo(clip));
         }
         return List.of(new UiLayoutNode(UiLayoutNode.Kind.FRAME, clip, accessibleTitle, 0, clip.width(),

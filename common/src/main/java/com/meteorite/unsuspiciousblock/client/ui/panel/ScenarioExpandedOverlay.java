@@ -6,6 +6,7 @@ import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioRecommendationOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioUi;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
 import net.minecraft.network.chat.Component;
@@ -82,8 +83,11 @@ final class ScenarioExpandedOverlay {
                              Component tableDisplayName,
                              BiConsumer<String, String> locateTarget,
                              Runnable viewDrops,
-                             Function<String, @Nullable TooltipData> itemLookup) {
-        new ScenarioView(overlays, tableId, tableDisplayName, locateTarget, viewDrops, itemLookup).open();
+                             Function<String, @Nullable TooltipData> itemLookup,
+                             @Nullable ModifierRowKey source) {
+        var view = new ScenarioView(overlays, tableId, tableDisplayName, locateTarget, viewDrops, itemLookup);
+        if (source != null) view.board.focusModifier(source);
+        view.open();
     }
 
     private static final class ScenarioView {
@@ -166,10 +170,7 @@ final class ScenarioExpandedOverlay {
                                                          @Nullable UiAction backAction, @Nullable UiAction locateAction) {
         String storedKey = initialData.signature() != null ? initialData.signature().toStoredKey() : null;
         Supplier<@Nullable TooltipData> supplier = storedKey != null
-                ? () -> {
-                    TooltipData latest = itemLookup.apply(storedKey);
-                    return latest != null ? latest : initialData;
-                }
+                ? () -> itemLookup.apply(storedKey)
                 : () -> initialData;
         UiAction recommendAction = storedKey != null
                 ? () -> recommendTarget.accept(SimulationAssistTarget.item(storedKey))

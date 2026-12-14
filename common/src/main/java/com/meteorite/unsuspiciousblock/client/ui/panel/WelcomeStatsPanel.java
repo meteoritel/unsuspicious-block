@@ -1,22 +1,27 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.meteosuikit.api.control.UiControl;
+import com.meteorite.meteosuikit.api.control.UiControlGroup;
+import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
-import com.meteorite.meteosuikit.api.input.UiInputContext;
-import com.meteorite.meteosuikit.api.input.UiInteractionSession;
+import com.meteorite.meteosuikit.api.input.UiChildren;
+import com.meteorite.meteosuikit.api.input.UiInputContainer;
 import com.meteorite.meteosuikit.api.input.UiPointer;
 import com.meteorite.meteosuikit.api.input.UiPointerHit;
 import com.meteorite.meteosuikit.api.layout.UiGridMetrics;
-import com.meteorite.meteosuikit.api.layout.UiLayoutNode;
-import com.meteorite.meteosuikit.api.layout.UiLayoutSource;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.text.TextScroll;
+import com.meteorite.unsuspiciousblock.Constants;
+import com.meteorite.unsuspiciousblock.client.keybind.ModKeyBindings;
 import com.meteorite.unsuspiciousblock.client.ui.JournalBookBackground;
+import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalFormatHelper;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.client.ui.tooltip.JournalRichTooltip;
+import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState.TableProgress;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.network.journal.JournalLogSummary.Preview;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
@@ -24,14 +29,15 @@ import com.meteorite.unsuspiciousblock.core.world.GameTimeFormatHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -39,10 +45,8 @@ import java.util.function.Predicate;
 /**
  * 考古笔记分类首页的信息面板，负责汇总并渲染玩家统计与最近发现。
  */
-public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiLayoutSource {
-    // 与语义色表同值，直接引用以消除重复字面量（值未变）
+public final class WelcomeStatsPanel implements UiInputContainer {
     private static final int TITLE_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().title();
-    // 次要标签：原字面量 0x8A7358 在书页底色 #E8DCBC 上只有 3.29:1，改引语义色表的 LABEL（5.03:1）。
     private static final int LABEL_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().label();
     private static final int VALUE_COLOR = UnsuspiciousUiTheme.PARCHMENT.textScheme().body();
     private static final int SEPARATOR_COLOR = JournalPalette.SEPARATOR;
@@ -67,11 +71,19 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
     private Component latestRecordText = Component.translatable(
             "screen.unsuspiciousblock.archaeology_journal.welcome.none");
     private List<LatestItem> latestItems = List.of();
-    private @Nullable NavigationTarget pressed;
+    private static final String WELCOME = "screen.unsuspiciousblock.archaeology_journal.welcome.";
+    private static final int ART_WIDTH = 144;
+    private static final int ART_HEIGHT = 54;
+    private static final UiIcon FIRST_VISIT = new UiIcon.Sprite(ResourceLocation.fromNamespaceAndPath(
+            Constants.MOD_ID, "textures/gui/journal_welcome.png"), 0, 0, ART_WIDTH, ART_HEIGHT, ART_WIDTH, ART_HEIGHT);
+    private final UiControlGroup controls = new UiControlGroup();
+    private long lastProgressRevision = Long.MIN_VALUE;
+    private boolean firstVisit;
+    private boolean controlsDirty = true;
+    private boolean navigationAvailable;
+    private Language language;
 
     private record LatestItem(LootResultSignature signature, ItemStack stack) {}
-
-    private record NavigationTarget(Preview record, @Nullable LootResultSignature item) {}
 
     /** 目录决定入口是否可用，根界面负责提交记录和物品导航。 */
     public WelcomeStatsPanel(JournalBookBackground.BookLayout layout, Predicate<ResourceLocation> hasCatalogTable,
@@ -80,13 +92,59 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         this.hasCatalogTable = hasCatalogTable;
         this.openRecord = openRecord;
         this.locateItem = locateItem;
+        controls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT_HOTSPOTS);
     }
 
-    public void applyLayout(JournalBookBackground.BookLayout layout) { this.layout = layout; }
+    /** 按书页重新安排插画和最近记录。 */
+    public void applyLayout(JournalBookBackground.BookLayout layout) {
+        this.layout = layout;
+        controlsDirty = true;
+    }
+
+    @Override
+    public UiChildren<UiControl> inputChildren() {
+        return controls.inputChildren();
+    }
+
+    /** 记录、语言或视口变化时更新同一批鼠标与键盘目标。 */
+    public void prepareUi(Font font) {
+        refreshSnapshot();
+        boolean canNavigate = canNavigate();
+        if (!controlsDirty && navigationAvailable == canNavigate) {
+            return;
+        }
+        navigationAvailable = canNavigate;
+        controlsDirty = false;
+        controls.beginUpdate();
+        if (canNavigate) {
+            var record = Objects.requireNonNull(latest);
+            addTarget("record", font, recentBounds(font), latestRecordText, () -> openRecord.accept(record));
+            var grid = itemGrid();
+            int visible = visibleItemCount(grid, font);
+            int hidden = latestItems.size() - visible;
+            if (hidden > 0) {
+                addTarget("more_items", font, overflowBounds(font, hidden, discoveryY(font)),
+                        moreItemsText(hidden), () -> openRecord.accept(record));
+            }
+            for (int index = 0; index < visible; index++) {
+                var item = latestItems.get(index);
+                addTarget("item/" + item.signature().toStoredKey(), font, itemBounds(grid, index, font),
+                        item.stack().getHoverName(), () -> locateItem.accept(record.tableId(), item.signature()));
+            }
+        }
+        controls.endUpdate();
+    }
+
+    private void addTarget(String id, Font font, UiRect rect, Component label, Runnable navigate) {
+        var target = controls.obtain(id);
+        target.setLayoutKey("journal/welcome/" + id);
+        target.setBounds(rect.x(), rect.y(), rect.width(), rect.height());
+        UiControls.configureIcon(target, font, null, List.of(label), navigate::run);
+        target.setAccessibleName(label);
+    }
 
     /** 按当前书页命中状态绘制统计和可用入口。 */
     public void render(GuiGraphics graphics, Font font, UiPointer pointer) {
-        refreshSnapshot();
         UiPointer pagePointer = pointer.forTarget(this);
         boolean canNavigate = canNavigate();
 
@@ -97,7 +155,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         int titleY = this.layout.rightPageY() + 18;
         drawCenteredTrimmed(graphics, font,
                 Component.translatable("screen.unsuspiciousblock.archaeology_journal.welcome.title"),
-                titleX, titleY, titleWidth, TITLE_COLOR);
+                titleX, titleY, titleWidth);
 
         int separatorLeft = pageX + 14;
         int separatorRight = pageRight - 14;
@@ -106,6 +164,10 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
 
         int contentX = pageX + 12;
         int contentWidth = this.layout.rightPageWidth() - 24;
+        if (firstVisit) {
+            renderGuide(graphics, font, firstSeparatorY, contentX, contentWidth);
+            return;
+        }
         int columnWidth = (contentWidth - COLUMN_GAP) / 2;
         int rightColumnX = contentX + columnWidth + COLUMN_GAP;
         int firstRowY = firstSeparatorY + 10;
@@ -169,6 +231,22 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
 
         int secondSeparatorY = secondSeparatorY();
         graphics.fill(separatorLeft, secondSeparatorY, separatorRight, secondSeparatorY + 1, SEPARATOR_COLOR);
+        controls.render(graphics, font, pointer);
+    }
+
+    private void renderGuide(GuiGraphics graphics, Font font, int top, int left, int width) {
+        FIRST_VISIT.render(graphics, left + (width - ART_WIDTH) / 2, top + 6);
+        int y = top + ART_HEIGHT + 12;
+        var key = ModKeyBindings.JOURNAL_OPEN.getTranslatedKeyMessage();
+        var guidance = List.of(Component.translatable(WELCOME + "explore"),
+                Component.translatable(WELCOME + "lookup", key));
+        for (var message : guidance) {
+            for (var line : font.split(message, width)) {
+                graphics.drawString(font, line, left + (width - font.width(line)) / 2, y, LABEL_COLOR, false);
+                y += font.lineHeight + 2;
+            }
+            y += 5;
+        }
     }
 
     private int recentY(Font font) {
@@ -225,32 +303,14 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
      * 导出与物品命中共用的格子位置。
      */
     @Override
-    public List<UiLayoutNode> layoutNodes() {
-        refreshSnapshot();
-        Font font = Minecraft.getInstance().font;
-        UiGridMetrics grid = itemGrid();
-        int visibleCount = visibleItemCount(grid, font);
-        List<UiLayoutNode> items = new ArrayList<>();
-        for (int index = 0; index < visibleCount; index++) {
-            UiRect cell = itemBounds(grid, index, font);
-            items.add(new UiLayoutNode(UiLayoutNode.Kind.ROW, cell, latestItems.get(index).stack().getHoverName(),
-                    0, 0, true, true, List.of()));
-        }
-        int hiddenCount = Math.max(0, this.latestItems.size() - visibleCount);
-        if (hiddenCount > 0) {
-            UiRect overflow = overflowBounds(font, hiddenCount, discoveryY(font));
-            items.add(new UiLayoutNode(UiLayoutNode.Kind.CONTROL, overflow, moreItemsText(hiddenCount),
-                    0, 0, canNavigate(), true, List.of()).identified("journal/welcome/more_items", this));
-        }
-        UiRect page = new UiRect(layout.rightPageX(), layout.rightPageY(), layout.rightPageWidth(),
-                layout.rightPageBottom() - layout.rightPageY());
-        return List.of(new UiLayoutNode(UiLayoutNode.Kind.FRAME, page, Component.empty(), 0, 0,
-                true, true, items, "journal/welcome", page, this));
-    }
-
-    @Override
     public UiPointerHit hitTest(double x, double y) {
-        refreshSnapshot();
+        if (firstVisit) {
+            return null;
+        }
+        UiPointerHit hit = UiInputContainer.super.hitTest(x, y);
+        if (hit == null) {
+            hit = UiPointerHit.leaf(this, x, y);
+        }
         Font font = Minecraft.getInstance().font;
         UiGridMetrics grid = itemGrid();
         int visibleCount = visibleItemCount(grid, font);
@@ -258,7 +318,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
             UiRect bounds = itemBounds(grid, index, font);
             if (bounds.contains(x, y)) {
                 ItemStack stack = latestItems.get(index).stack();
-                return UiPointerHit.leaf(this, x, y).withRow(this, index, stack, bounds)
+                return hit.withRow(this, index, stack, bounds)
                         .withPresentation((graphics, textFont, px, py) -> graphics.renderTooltip(textFont, stack, px, py));
             }
         }
@@ -274,7 +334,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
                     lines.add(Component.translatable(
                             "screen.unsuspiciousblock.archaeology_journal.welcome.open_record").withStyle(TooltipBuilder.HINT));
                 }
-                return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, overflow), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
+                return JournalRichTooltip.attachText(hit.withTextTooltip(lines, overflow), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
             }
         }
         UiRect recent = recentBounds(font);
@@ -285,40 +345,7 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         List<Component> lines = canNavigate() ? List.of(title, Component.translatable(
                 "screen.unsuspiciousblock.archaeology_journal.welcome.open_record").withStyle(TooltipBuilder.HINT))
                 : List.of(title);
-        return JournalRichTooltip.attachText(UiPointerHit.leaf(this, x, y).withTextTooltip(lines, recent), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
-    }
-
-    @Override
-    public boolean mousePressed(UiInputContext context) {
-        if (context.button() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return false;
-        pressed = navigationTarget(context.hit());
-        if (pressed == null) return false;
-        context.scope().interaction().begin(this, UiInteractionSession.Source.POINTER, GLFW.GLFW_MOUSE_BUTTON_LEFT);
-        return true;
-    }
-
-    @Override
-    public boolean mouseReleased(UiInputContext context) {
-        NavigationTarget original = pressed;
-        if (original == null) return false;
-        pressed = null;
-        UiPointerHit hit = context.scope().content().hitTest(context.pointerX(), context.pointerY());
-        if (original.equals(navigationTarget(hit))) {
-            if (original.item() == null) openRecord.accept(original.record());
-            else locateItem.accept(original.record().tableId(), original.item());
-        }
-        return true;
-    }
-
-    @Override
-    public void interactionEnded(UiInteractionSession.EndReason reason) {
-        pressed = null;
-    }
-
-    private @Nullable NavigationTarget navigationTarget(@Nullable UiPointerHit hit) {
-        if (hit == null || !hit.owns(this) || !canNavigate()) return null;
-        int row = hit.rowIndex(this);
-        return new NavigationTarget(latest, row < 0 ? null : latestItems.get(row).signature());
+        return JournalRichTooltip.attachText(hit.withTextTooltip(lines, recent), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
     }
 
     private boolean canNavigate() {
@@ -329,7 +356,9 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         long epoch = JournalClientConnection.epoch();
         long logRevision = JournalClientConnection.log().summaryRevision();
         long nameRevision = ClientLootTableLanguageStore.revision();
-        if (epoch == this.lastConnectionEpoch && logRevision == this.lastLogRevision && nameRevision == this.lastNameRevision) {
+        long progress = ArchaeologyJournalClientState.getStateRevision();
+        if (epoch == lastConnectionEpoch && logRevision == lastLogRevision && nameRevision == lastNameRevision
+                && progress == lastProgressRevision && language == Language.getInstance()) {
             return;
         }
 
@@ -338,6 +367,11 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         this.currentEntries = totals.count();
         this.notedEntries = totals.noted();
         this.latest = totals.latest();
+        language = Language.getInstance();
+        lastProgressRevision = progress;
+        firstVisit = lifetimeEntries == 0 && totals.containers() == 0 && currentEntries == 0 && latest == null
+                && ArchaeologyJournalClientState.getState().getTables().values().stream().allMatch(TableProgress::isEmpty);
+        controlsDirty = true;
         if (latest == null) {
             this.latestRecordText = Component.translatable(
                     "screen.unsuspiciousblock.archaeology_journal.welcome.none");
@@ -374,10 +408,9 @@ public final class WelcomeStatsPanel implements UiInteractionSession.Target, UiL
         graphics.drawString(font, value, x + width - valueWidth - 1, y, UnsuspiciousUiTheme.PARCHMENT.textScheme().title(), false);
     }
 
-
     private static void drawCenteredTrimmed(GuiGraphics graphics, Font font, Component text,
-                                            int x, int y, int width, int color) {
+                                            int x, int y, int width) {
         String rendered = TextScroll.trimToWidth(font, text.getString(), width, TextScroll.DEFAULT_ELLIPSIS);
-        graphics.drawString(font, rendered, x + (width - font.width(rendered)) / 2, y, color, false);
+        graphics.drawString(font, rendered, x + (width - font.width(rendered)) / 2, y, TITLE_COLOR, false);
     }
 }

@@ -1,7 +1,5 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
-
 import com.meteorite.meteosuikit.api.control.UiTextInput;
 import com.meteorite.meteosuikit.api.geometry.UiRect;
 import com.meteorite.meteosuikit.api.input.UiAction;
@@ -10,6 +8,7 @@ import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.render.UiNineSlice;
 import com.meteorite.meteosuikit.api.render.UiPixelShapes;
 import com.meteorite.meteosuikit.api.render.UiRenderLayers;
+import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.meteosuikit.api.text.TextScroll;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
@@ -18,22 +17,24 @@ import com.meteorite.unsuspiciousblock.client.ui.overlay.JournalOverlays;
 import com.meteorite.unsuspiciousblock.client.ui.overlay.ScenarioParamsOverlay;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.TooltipData;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranchCondition.IndexedCondition;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranches.BranchKind;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranches.EvaluatedGroup;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranches.FilterBucket;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ScenarioBranches.Group;
 import com.meteorite.unsuspiciousblock.client.ui.support.AcquisitionPathSimplifier;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalTooltipBuilder;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
-import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModSummary;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.Row;
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView;
 import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioLabel;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalPalette;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
-import com.meteorite.meteosuikit.api.render.UiRichTooltipSpec;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionTree;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootConditionInfo;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGate;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LuckGrid;
@@ -42,15 +43,12 @@ import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioConditionEvaluator.BranchStatus;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioParams;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationAssistTarget;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -70,8 +68,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -117,73 +115,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private static final int STRIPE_UNCERTAIN = 0xFF8C7A68;
     private static final int STRIPE_EXCLUDED = 0xFF9C9082;
 
-    private enum FilterBucket {
-        ALL, AVAILABLE, BLOCKED, UNCERTAIN, EXCLUDED
-    }
-
-    private enum BranchKind {
-        BLOCKED("branch.unmet", UiAtlas.STATUS_BLOCKED, TooltipBuilder.NEGATIVE, STRIPE_BLOCKED),
-        EXCLUDED("scope.excluded_card", UiAtlas.icon(UiAtlas.Icon.HIDE_LOCKED), TooltipBuilder.HINT, STRIPE_EXCLUDED),
-        UNCERTAIN("branch.uncertain", UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL, STRIPE_UNCERTAIN),
-        NEUTRAL("", UiAtlas.icon(UiAtlas.Icon.BRANCH_ARROW), TooltipBuilder.LABEL, STRIPE_EXCLUDED),
-        TRIGGERABLE("branch.triggerable", UiAtlas.CHANCE_DICE, TooltipBuilder.TITLE, STRIPE_TRIGGERABLE),
-        AVAILABLE("branch.met", UiAtlas.icon(UiAtlas.Icon.ENABLED), TooltipBuilder.POSITIVE, STRIPE_AVAILABLE);
-
-        private final String labelKey;
-        private final UiIcon icon;
-        private final ChatFormatting tooltipStyle;
-        private final int stripeColor;
-
-        BranchKind(String labelKey, UiIcon icon, ChatFormatting tooltipStyle, int stripeColor) {
-            this.labelKey = labelKey;
-            this.icon = icon;
-            this.tooltipStyle = tooltipStyle;
-            this.stripeColor = stripeColor;
-        }
-
-        private static BranchKind from(BranchStatus status, boolean uncertainSource) {
-            if (!status.allDeterministicSatisfied()) return BLOCKED;
-            if (status.hasUnresolvedCondition() || uncertainSource) return UNCERTAIN;
-            return status.hasRandomCondition() ? TRIGGERABLE : AVAILABLE;
-        }
-
-        private FilterBucket bucket() {
-            return switch (this) {
-                case AVAILABLE, TRIGGERABLE -> FilterBucket.AVAILABLE;
-                case BLOCKED -> FilterBucket.BLOCKED;
-                case UNCERTAIN -> FilterBucket.UNCERTAIN;
-                case NEUTRAL -> FilterBucket.ALL;
-                case EXCLUDED -> FilterBucket.EXCLUDED;
-            };
-        }
-
-        List<Component> targetTooltip(Component name, String targetType) {
-            var lines = new ArrayList<Component>();
-            lines.add(name.copy().withStyle(TooltipBuilder.BODY));
-            lines.add(ScenarioSession.text("conditions.target_kind." + targetType).copy().withStyle(TooltipBuilder.LABEL));
-            if (this != NEUTRAL) {
-                lines.add(ScenarioSession.text(labelKey).copy().withStyle(tooltipStyle));
-            }
-            lines.add(ScenarioSession.text("conditions.locate").copy().withStyle(TooltipBuilder.HINT));
-            return List.copyOf(lines);
-        }
-    }
-
-    private record Group(List<LootConditionInfo> conditions, List<LootConditionInfo> extras, LuckGate luck,
-                         boolean uncertain, String source) {
-    }
-
-    private record GroupKey(List<String> conditionKeys, List<String> extraKeys, LuckGate luck,
-                            boolean uncertain, boolean hiddenConditions, String source) {
-    }
-
-    private record GroupEntry(Group group, List<ScenarioBranch> branches) {
-    }
-
-    private record EvaluatedGroup(int ordinal, Group group, List<ScenarioBranch> branches,
-                                  BranchKind kind) {
-    }
-
     private record MiniButton(String id, UiRect rect, @Nullable UiIcon icon, Component label,
                               boolean primary, boolean enabled, boolean selected, int textColor,
                               int selectedBorderColor, @Nullable UiNineSlice pillOverride) {
@@ -209,9 +140,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private record BranchControls(SimulationOptions options, SimulationInput input, Selection world, boolean editable) {
     }
 
-    private record CandidateSlot(String id, UiRect rect, @Nullable ItemStack itemStack,
-                                 @Nullable UiIcon fallbackIcon, boolean visible) {
-    }
+    private record CandidateSlot(String id, UiRect rect, ItemStack itemStack) {}
 
     private record BranchCard(UiRect rect, int stripeColor, @Nullable UiIcon headIcon,
                               @Nullable List<FormattedCharSequence> headLines, @Nullable MiniButton headAction,
@@ -414,7 +343,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         ScenarioSession session = JournalClientConnection.scenario();
         var choice = snapshot.choice();
         ScenarioParams params = choice.params();
-        Set<String> disabled = Set.copyOf(choice.disabledMods());
         int innerX = PAD + CARD_PAD;
         int innerW = width - CARD_PAD * 2;
         int curY = PAD + CARD_PAD;
@@ -578,70 +506,29 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             curY += 4;
         }
 
-        // 6. 模组联动与归属条件区
-        Map<String, Component> controlMods = options.controls().mods();
-        var sources = ScenarioControlsView.Modifiers.current(snapshot);
-        Map<String, ModSummary> modSummaries = sources.summaries();
-        List<ModSummary> noticeOnly = modSummaries.values().stream()
-                .filter(summary -> !controlMods.containsKey(summary.modId()))
-                .toList();
-        if (!controlMods.isEmpty() || !noticeOnly.isEmpty()) {
+        var mods = ScenarioControlsView.modifierRows(snapshot, options, allRows, cachedAdvanced);
+        if (!mods.isEmpty()) {
             curY = addSidebarSection(font, innerX, curY, innerW, ScenarioSession.text("scope.heading"));
-            Map<String, List<Row>> byMod = new LinkedHashMap<>();
-            for (Row row : allRows) {
-                if (!row.base() && row.condition() != null) {
-                    byMod.computeIfAbsent(row.source(), ignored -> new ArrayList<>()).add(row);
-                }
+            curY = addSidebarRow(font, "sb_simulation", innerX, curY, innerW, null,
+                    ScenarioSession.text("params.simulation_only"), TEXT_COLORS.hint(), null, null);
+        }
+        for (var mod : mods) {
+            String id = modifierId(mod.key());
+            UiAction toggle = mod.canToggle() ? () -> session.toggleMod(tableId, mod.key().ownerId()) : null;
+            curY = addSidebarRow(font, id, innerX, curY, innerW, mod.icon(), mod.label(), mod.color(),
+                    UiRichTooltipSpec.of(mod.tooltip()), toggle);
+            for (String signature : mod.removed()) {
+                var name = snapshot.target("item", signature).name();
+                var tip = UiRichTooltipSpec.of(List.of(name, ScenarioSession.text("conditions.locate")));
+                curY = addSidebarRow(font, id + "/removed/" + signature, innerX, curY, innerW,
+                        CHILD_INDENT, 0, false, false, UiAtlas.icon(UiAtlas.Icon.DISABLED), name, TEXT_COLORS.hint(),
+                        tip, () -> locateTarget.accept("item", signature), null);
             }
-            for (var entry : controlMods.entrySet()) {
-                String modId = entry.getKey();
-                Component modName = entry.getValue();
-                ModSummary summary = modSummaries.get(modId);
-                boolean active = !disabled.contains(modId);
-                boolean conflict = options.modConflict(modId, choice.conditions(), disabled, choice.environment());
-                UiIcon icon = conflict ? UiAtlas.icon(UiAtlas.Icon.DISABLED)
-                        : active ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
-                int color = conflict || !active ? TEXT_COLORS.hint() : TEXT_COLORS.title();
-                MutableComponent label = modName.copy();
-                if (conflict) {
-                    appendDotSuffix(label, ScenarioSession.text("scope.location_conflict_short"),
-                            TEXT_COLORS.hint());
-                } else if (!active) {
-                    appendDotSuffix(label, ScenarioSession.text("scope.state_excluded"),
-                            TEXT_COLORS.hint());
-                } else if (summary != null && summary.hasExcludedBaseline()) {
-                    appendDotSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"),
-                            JournalTextColors.PROB_PROBABILISTIC);
-                }
-                List<Component> tip = ScenarioControlsView.modToggleTooltip(modName, active, conflict, summary, cachedAdvanced);
-                UiAction action = conflict ? null : () -> session.toggleMod(tableId, modId);
-                curY = addSidebarRow(font, "sb_mod_" + modId, innerX, curY, innerW,
-                        icon, label, color, UiRichTooltipSpec.of(tip), action);
-                if (active) {
-                    List<Row> modConds = byMod.getOrDefault(modId, List.of());
-                    int guideX = innerX + 6;
-                    for (int i = 0; i < modConds.size(); i++) {
-                        curY = addSidebarConditionRow(font, modConds.get(i), options, input, world, innerX, curY, innerW, CHILD_INDENT,
-                                guideX, true, i == modConds.size() - 1);
-                    }
-                    if (!modConds.isEmpty()) {
-                        curY += 3;
-                    }
-                }
-            }
-            for (ModSummary summary : noticeOnly) {
-                MutableComponent label = summary.displayName().copy();
-                appendDotSuffix(label, summary.impactText(), TEXT_COLORS.label());
-                if (summary.hasExcludedBaseline()) {
-                    appendDotSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
-                }
-                List<Component> tip = ScenarioControlsView.modNoticeTooltip(summary, cachedAdvanced);
-                curY = addSidebarRow(font, "sb_notice_" + summary.modId(), innerX, curY, innerW,
-                        UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE), label,
-                        TEXT_COLORS.body(), UiRichTooltipSpec.of(tip), null);
+            for (int i = 0; i < mod.conditions().size(); i++) {
+                curY = addSidebarConditionRow(font, mod.conditions().get(i), options, input, world,
+                        innerX, curY, innerW, CHILD_INDENT, innerX + 6, true, i == mod.conditions().size() - 1);
             }
         }
-
         return curY + CARD_PAD;
     }
 
@@ -683,6 +570,21 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 icon, label, color, UiRichTooltipSpec.of(lines), action, reset);
     }
 
+    private static final String MODIFIER_PREFIX = "sb_mod_";
+
+    @Override
+    protected boolean readOnlyStop(String id) {
+        return id.startsWith(MODIFIER_PREFIX);
+    }
+
+    private static String modifierId(ModifierRowKey key) {
+        return MODIFIER_PREFIX + key.ownerId();
+    }
+
+    void focusModifier(ModifierRowKey key) {
+        focusHotspot(modifierId(key), ScenarioSession.text("modifiers.missing"));
+    }
+
     private int addSidebarRow(Font font, String id, int x, int y, int width,
                               @Nullable UiIcon icon, Component text, int color,
                               @Nullable UiRichTooltipSpec tooltip, @Nullable UiAction action) {
@@ -709,47 +611,23 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
     private int buildBranchArea(Font font, ScenarioTableSnapshot snapshot, SimulationOptions options,
                                 int x, int width) {
         var choice = snapshot.choice();
-        Set<String> disabled = Set.copyOf(choice.disabledMods());
         var effective = options.resolve(choice.conditions(), choice.disabledMods(), choice.params(), choice.environment()).orElseThrow();
         SimulationInput input = new SimulationInput(
                 effective.enabledConditions(), effective.disabledMods(), choice.params(), choice.environment());
         Selection world = options.worldSelection(input);
 
+        var groupedBranches = ScenarioBranches.evaluate(snapshot, input, world);
         Map<String, Component> sources = new LinkedHashMap<>();
-        for (ScenarioBranch branch : snapshot.descriptor().branches()) {
-            String source = sourceOf(branch);
-            if (source == null) {
-                continue;
+        for (var group : groupedBranches) {
+            String source = sourceOf(group.branches().getFirst());
+            if (source != null) {
+                sources.computeIfAbsent(source, key -> key.equals(ConditionOption.TABLE)
+                        ? lightboxText("source_table") : modName(options, key));
             }
-            sources.computeIfAbsent(source, key -> key.equals(ConditionOption.TABLE)
-                    ? lightboxText("source_table")
-                    : modName(options, key));
-        }
-
-        Map<GroupKey, GroupEntry> groupedBranches = new LinkedHashMap<>();
-        for (ScenarioBranch branch : snapshot.descriptor().branches()) {
-            List<LootConditionInfo> visibleConds = ScenarioBranchCondition.visibleConditions(branch.conditions());
-            List<LootConditionInfo> visibleExtras = ScenarioBranchCondition.visibleConditions(branch.requirements());
-            boolean hidden = ScenarioBranchCondition.hasHiddenConditions(branch);
-            boolean threshold = ScenarioBranchCondition.hasVisibleThreshold(branch, visibleConds, visibleExtras);
-            if (hidden && !threshold && visibleConds.isEmpty() && visibleExtras.isEmpty()) {
-                continue;
-            }
-            if (sources.size() <= 1 && !disabled.contains(branch.sourceKey())
-                    && !threshold && !branch.uncertain()) {
-                continue;
-            }
-            GroupKey key = new GroupKey(
-                    visibleConds.stream().map(ScenarioBranchCondition::displayKey).toList(),
-                    visibleExtras.stream().map(ScenarioBranchCondition::displayKey).toList(),
-                    branch.luck(), branch.uncertain(), hidden, branch.sourceKey());
-            groupedBranches.computeIfAbsent(key, ignored -> new GroupEntry(
-                    new Group(visibleConds, visibleExtras, branch.luck(), hidden || branch.uncertain(), branch.injectionSource()),
-                    new ArrayList<>())).branches().add(branch);
         }
 
         if (groupedBranches.isEmpty()) {
-            if (!ScenarioBranchCondition.allUnconditional(snapshot.descriptor().branches())) {
+            if (!ScenarioBranches.allUnconditional(snapshot, options)) {
                 return PAD;
             }
             emptyBannerRect = new UiRect(x, PAD, width, 64);
@@ -766,23 +644,14 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         int countBlocked = 0;
         int countUncertain = 0;
         int countExcluded = 0;
-        int ordinal = 0;
-        for (GroupEntry entry : groupedBranches.values()) {
-            Group group = entry.group();
-            List<ScenarioBranch> branches = entry.branches();
-            ScenarioBranch first = branches.getFirst();
-            BranchStatus status = ScenarioConditionEvaluator.evaluateBranch(first, input, world, JournalClientConnection.scenario().conditionRegistries());
-            BranchKind kind = disabled.contains(first.sourceKey()) ? BranchKind.EXCLUDED
-                    : ScenarioBranchCondition.hasHiddenConditions(first) ? BranchKind.NEUTRAL
-                    : BranchKind.from(status, group.uncertain());
-            String source = sourceOf(first);
-            EvaluatedGroup evaluated = new EvaluatedGroup(++ordinal, group, branches, kind);
+        for (var evaluated : groupedBranches) {
+            BranchKind kind = evaluated.kind();
+            String source = sourceOf(evaluated.branches().getFirst());
             switch (kind) {
                 case AVAILABLE, TRIGGERABLE -> countAvailable++;
                 case BLOCKED -> countBlocked++;
                 case UNCERTAIN -> countUncertain++;
                 case EXCLUDED -> countExcluded++;
-                case NEUTRAL -> { }
             }
             if ((activeFilter == FilterBucket.ALL || kind.bucket() == activeFilter)
                     && (activeSource == null || activeSource.equals(source))
@@ -837,7 +706,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                                          @Nullable Component source, String query) {
         for (ScenarioBranch branch : evaluated.branches()) {
             var target = snapshot.target(branch.kind(), branch.target());
-            if (target.visible() && matchesText(target.name(), query)) {
+            if (matchesText(target.name(), query)) {
                 return true;
             }
         }
@@ -947,8 +816,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         field.setBounds(inputX, PAD, inputWidth, CONTROL_HEIGHT);
         field.setHint(Component.literal(TextScroll.trimToWidth(font,
                 lightboxText("search_placeholder").getString(), Math.max(0, inputWidth - 8), TextScroll.DEFAULT_ELLIPSIS)));
-        registerHotspot(SEARCH_FIELD_ID, new UiRect(x, PAD, inputRight - x, CONTROL_HEIGHT), null,
-                () -> setSearchFocused(true));
+        registerHotspot(SEARCH_FIELD_ID, new UiRect(x, PAD, inputRight - x, CONTROL_HEIGHT),
+                UiRichTooltipSpec.of(List.of(lightboxText("search_placeholder"))), () -> setSearchFocused(true));
         if (hasClear) {
             UiRect clearRect = new UiRect(searchRect.right() - STEP_BUTTON_WIDTH, PAD, STEP_BUTTON_WIDTH, CONTROL_HEIGHT);
             clearSearchButton = new MiniButton(SEARCH_CLEAR_ID, clearRect, UiAtlas.icon(UiAtlas.Icon.CLOSE),
@@ -1005,15 +874,15 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         MiniButton headAction = layoutCardAction(font, snapshot, options, evaluated, innerX, curY, innerW);
         int headDividerY = -1;
 
-        int constraints = constraintCount(group);
-        boolean singleCondition = isSingleCollapsibleBranch(group, constraints);
+        int constraints = ScenarioBranches.constraintCount(group);
+        boolean singleCondition = ScenarioBranches.isSingleCollapsibleBranch(group, constraints);
         if (kind == BranchKind.UNCERTAIN || kind == BranchKind.EXCLUDED || headAction != null || !singleCondition) {
             int rightReserve = headAction == null ? 0 : headAction.rect().width() + CONTROL_GAP;
             int headHeight = headAction == null ? font.lineHeight + 1 : CONTROL_HEIGHT;
-            headIcon = kind == BranchKind.UNCERTAIN || kind == BranchKind.NEUTRAL
+            headIcon = kind == BranchKind.UNCERTAIN
                     ? ScenarioBranchCondition.sourceIcon(group.source()) : kind.icon;
             MutableComponent title = singleCondition && kind == BranchKind.BLOCKED
-                    ? ScenarioSession.text(kind.labelKey).copy() : summarizeGroup(group, evaluated.ordinal(), constraints);
+                    ? ScenarioSession.text(kind.labelKey).copy() : ScenarioBranches.summarizeGroup(group, evaluated.ordinal(), constraints);
             if (kind == BranchKind.TRIGGERABLE || kind == BranchKind.EXCLUDED) {
                 appendDotSuffix(title, ScenarioSession.text(kind.labelKey),
                         kind == BranchKind.TRIGGERABLE ? JournalTextColors.PROB_PROBABILISTIC : TEXT_COLORS.hint());
@@ -1024,7 +893,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             curY += 5;
         }
 
-        BranchControls controls = new BranchControls(options, input, world, kind != BranchKind.EXCLUDED);
+        BranchControls controls = new BranchControls(options, input, world, evaluated.editable());
         String conditionId = "bc_" + evaluated.ordinal() + "/";
         for (IndexedCondition condition : ScenarioBranchCondition.sortByTruth(group.conditions(), input, world)) {
             curY = appendCardCondition(font, conditionId + condition.index(), condition.condition(), controls,
@@ -1049,7 +918,6 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         int perRow = Math.max(1, (innerW + SLOT_GAP) / (SLOT_SIZE + SLOT_GAP));
         int slotCol = 0;
         int slotRowY = curY;
-        var table = snapshot.structure();
         for (ScenarioBranch branch : evaluated.branches()) {
             String dedupKey = branch.kind() + "#" + branch.target();
             if (!seen.add(dedupKey)) {
@@ -1060,14 +928,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             String slotId = "card_" + evaluated.ordinal() + "/target/" + slots.size();
             var target = snapshot.target(branch.kind(), branch.target());
 
-            if (!target.visible()) {
-                // 未发现目标严格防剧透
-                slots.add(new CandidateSlot(slotId, slotRect, null, UiAtlas.UNKNOWN_ITEM, false));
-                registerHotspot(slotId, slotRect, UiRichTooltipSpec.of(List.of(
-                        ScenarioSession.text("conditions.undiscovered").copy().withStyle(TooltipBuilder.LABEL),
-                        Component.translatable(KEY_PREFIX + "tooltip.undiscovered_hint").withStyle(TooltipBuilder.HINT))),
-                        null);
-            } else if ("item".equals(branch.kind())) {
+            if ("item".equals(branch.kind())) {
                 var signature = LootResultSignature.fromStoredKey(branch.target());
                 if (signature == null) {
                     continue;
@@ -1082,20 +943,15 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                             ? () -> inspectItem.accept(richData)
                             : () -> locateTarget.accept(branch.kind(), branch.target());
                 } else {
-                    Component name = table.items().stream()
-                            .filter(item -> item.signature().equals(signature))
-                            .map(ItemDefinition::displayName)
-                            .findFirst()
-                            .orElse(Component.literal(signature.itemId().toString()));
-                    tip = UiRichTooltipSpec.of(kind.targetTooltip(name, "item"));
+                    tip = UiRichTooltipSpec.of(kind.targetTooltip(target.name(), "item"));
                     action = () -> locateTarget.accept(branch.kind(), branch.target());
                 }
-                slots.add(new CandidateSlot(slotId, slotRect, stack, null, true));
+                slots.add(new CandidateSlot(slotId, slotRect, stack));
                 registerHotspot(slotId, slotRect, tip, action);
             } else {
                 ItemStack iconStack = new ItemStack("table".equals(branch.kind()) ? Items.BOOK : Items.NAME_TAG);
                 UiRichTooltipSpec tip = UiRichTooltipSpec.of(kind.targetTooltip(target.name(), branch.kind()));
-                slots.add(new CandidateSlot(slotId, slotRect, iconStack, null, true));
+                slots.add(new CandidateSlot(slotId, slotRect, iconStack));
                 registerHotspot(slotId, slotRect, tip, () -> locateTarget.accept(branch.kind(), branch.target()));
             }
 
@@ -1111,7 +967,7 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         }
 
         UiRect rect = new UiRect(x, y, width, Math.max(36, slotsBottom - y + CARD_PAD));
-        return new BranchCard(rect, kind.stripeColor, headIcon, headLines, headAction,
+        return new BranchCard(rect, stripeColor(kind), headIcon, headLines, headAction,
                 headDividerY, slotDividerY, lines, slots);
     }
 
@@ -1123,6 +979,9 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
         UiAction action;
         if (evaluated.kind() == BranchKind.EXCLUDED) {
             String source = evaluated.branches().getFirst().sourceKey();
+            if (!ScenarioControlsView.canToggleMod(snapshot, options, source)) {
+                return null;
+            }
             Component name = modName(options, source);
             label = lightboxText("card_enable_mod");
             hint = lightboxText("card_enable_mod_hint", name);
@@ -1431,18 +1290,12 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
             for (CandidateSlot slot : card.slots()) {
                 boolean hovered = slot.id().equals(hoveredId);
                 JournalPalette.drawSlot(graphics, slot.rect().x(), slot.rect().y(), slot.rect().width(), hovered);
-                if (slot.itemStack() != null) {
-                    int ix = slot.rect().x() + 2;
-                    int iy = slot.rect().y() + 2;
-                    UiRenderLayers.item(graphics, new UiRect(ix, iy, 16, 16), local -> {
-                        local.renderItem(slot.itemStack(), ix, iy);
-                        local.renderItemDecorations(font, slot.itemStack(), ix, iy, "");
-                    });
-                } else if (slot.fallbackIcon() != null) {
-                    slot.fallbackIcon().renderScaled(graphics,
-                            new UiRect(slot.rect().x() + 2, slot.rect().y() + 2, 16, 16),
-                            () -> UnsuspiciousUiTheme.PARCHMENT);
-                }
+                int ix = slot.rect().x() + 2;
+                int iy = slot.rect().y() + 2;
+                UiRenderLayers.item(graphics, new UiRect(ix, iy, 16, 16), local -> {
+                    local.renderItem(slot.itemStack(), ix, iy);
+                    local.renderItemDecorations(font, slot.itemStack(), ix, iy, "");
+                });
             }
         }
     }
@@ -1511,27 +1364,14 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
                 .append(badge.copy().withStyle(style -> style.withColor(badgeColor)));
     }
 
-    private static int constraintCount(Group group) {
-        int luck = 0;
-        if (group.luck().minLuck().isPresent()) luck++;
-        if (group.luck().rangeLimited()) luck++;
-        if (group.luck().bonusRollsGate().isPresent()) luck++;
-        return group.conditions().size() + group.extras().size() + luck;
-    }
-
-    private static boolean isSingleCollapsibleBranch(Group group, int constraints) {
-        if (group.uncertain() || !group.source().isEmpty() || constraints != 1) return false;
-        return group.conditions().stream().allMatch(ScenarioBranchCondition::fitsSingleRow)
-                && group.extras().stream().allMatch(ScenarioBranchCondition::fitsSingleRow);
-    }
-
-    private static MutableComponent summarizeGroup(Group group, int ordinal, int constraintCount) {
-        if ("observed".equals(group.source())) return ScenarioSession.text("injection.observed").copy();
-        if (!group.source().isEmpty()) return ScenarioSession.text("injection.known", group.source()).copy();
-        if (constraintCount > 1) return ScenarioSession.text("conditions.combo_summary", constraintCount).copy();
-        if (!group.conditions().isEmpty()) return ScenarioLabel.shortConditionLabel(group.conditions().getFirst()).copy();
-        if (!group.extras().isEmpty()) return ScenarioLabel.shortConditionLabel(group.extras().getFirst()).copy();
-        return ScenarioSession.text("conditions.branch", ordinal).copy();
+    private static int stripeColor(BranchKind kind) {
+        return switch (kind) {
+            case AVAILABLE -> STRIPE_AVAILABLE;
+            case TRIGGERABLE -> STRIPE_TRIGGERABLE;
+            case BLOCKED -> STRIPE_BLOCKED;
+            case UNCERTAIN -> STRIPE_UNCERTAIN;
+            case EXCLUDED -> STRIPE_EXCLUDED;
+        };
     }
 
     private static UiIcon readOnlyTruthIcon(ConditionTree.Truth truth) {

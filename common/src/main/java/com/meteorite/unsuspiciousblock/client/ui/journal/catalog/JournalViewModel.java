@@ -1,46 +1,43 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.RuntimeCandidates;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
-import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.Focus;
-import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.Placement;
-import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
-import java.util.Objects;
-
-import net.minecraft.locale.Language;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
-
 import com.meteorite.unsuspiciousblock.client.ui.entry.ArchaeologyJournalEntry;
 import com.meteorite.unsuspiciousblock.client.ui.panel.DetailOverlayPanel;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.Focus;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.Placement;
 import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioSession.RuntimeCandidates;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState.ProgressView;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery.LowercaseItem;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
 import com.meteorite.unsuspiciousblock.client.ui.support.ArchaeologyJournalClientState;
+import com.meteorite.unsuspiciousblock.client.ui.support.CatalogSorter;
 import com.meteorite.unsuspiciousblock.client.ui.support.ClientLootTableLanguageStore;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalClientConnection;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalUiPreferencesStore;
-import com.meteorite.unsuspiciousblock.client.ui.support.CatalogSorter;
-import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery;
-import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
 import com.meteorite.unsuspiciousblock.client.ui.support.JournalProbability;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery.LowercaseItem;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalSearchQuery;
+import com.meteorite.unsuspiciousblock.client.ui.support.JournalUiPreferencesStore;
+import com.meteorite.unsuspiciousblock.core.journal.state.ArchaeologyJournalState;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.ItemSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData.TableSummary;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogIndexData;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.CatalogQueryIndex;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.DeclaredChance;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootOriginKind;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogCategoryDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.CatalogStructure;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ChildTableProbability;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
-import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.LootAcquisitionPath;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
-import net.minecraft.core.registries.BuiltInRegistries;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.UnknownReason;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationAddress;
+import com.meteorite.unsuspiciousblock.core.loottable.graph.LootInvocationRef;
 import com.meteorite.unsuspiciousblock.core.loottable.signature.LootResultSignature;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -51,14 +48,15 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -590,7 +588,7 @@ public class JournalViewModel {
             }
             return EmptyReason.NO_MATCH;
         }
-        if (hideLocked && structure.rootCategories().containsValue(selectedCategory)) {
+        if (hideLocked && selectedCategory != null && structure.rootCategories().containsValue(selectedCategory)) {
             return EmptyReason.FILTERED;
         }
         return EmptyReason.CATEGORY;
@@ -927,7 +925,7 @@ public class JournalViewModel {
             childEntries.add(new ItemGridPanel.ChildTableEntry(child.tableId(),
                     ClientLootTableLanguageStore.displayName(child.tableId()), !preview.isEmpty(),
                     child.probability(), child.conditions(), preview, luckAffectedChildren.contains(child.tableId()),
-                    child.adjustmentHints(), calls, probabilities));
+                    child.adjustmentHints(), calls, probabilities, excludedChildOwner(snapshot, child)));
         }
         var required = ArchaeologyJournalClientState.completionSignatures(table);
         int parsedCount = progress == null ? 0 : (int) required.stream().filter(progress::isItemUnlocked).count();
@@ -1003,6 +1001,18 @@ public class JournalViewModel {
             });
         }
         return List.copyOf(result);
+    }
+
+    private static @Nullable String excludedChildOwner(@Nullable ScenarioTableSnapshot snapshot, ChildTableProbability child) {
+        if (snapshot == null || !(child.probability().primaryReading() instanceof Probability.Excluded)) return null;
+        String id = child.tableId().toString();
+        for (var branch : snapshot.descriptor().branches()) {
+            if (branch.kind().equals("table") && branch.target().equals(id)
+                    && snapshot.choice().disabledMods().contains(branch.sourceKey())) {
+                return branch.sourceKey();
+            }
+        }
+        return null;
     }
 
     // 测量投影已过滤停用路径，开关归属从当前调用的静态路径读取。

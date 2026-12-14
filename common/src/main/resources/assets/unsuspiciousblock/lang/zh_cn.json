@@ -3,6 +3,8 @@
   "screen.unsuspiciousblock.loot_table_management.full_table_id": "完整表 ID",
   "unsuspiciousblock.config.loot_tracking.load_without_draft": "舍弃草稿并载入服务端值",
   "screen.unsuspiciousblock.loot_table_management.names_recovered": "已恢复未保存的表名草稿。核对后可重新保存。",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.lookup": "在背包或 JEI 中悬停物品，按 %s 查询来源。",
+  "screen.unsuspiciousblock.archaeology_journal.welcome.explore": "刷扫可疑方块或开启宝箱，解锁第一条记录。",
   "screen.unsuspiciousblock.archaeology_journal.simulation.scope.excluded_reset": "本次模拟未计入，恢复默认模拟设置",
   "screen.unsuspiciousblock.archaeology_journal.simulation.branch.collapse": "收起分支",
   "screen.unsuspiciousblock.archaeology_journal.simulation.branch.expand": "展开分支",

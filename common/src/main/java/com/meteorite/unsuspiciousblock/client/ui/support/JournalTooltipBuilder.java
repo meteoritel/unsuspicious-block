@@ -79,6 +79,7 @@ public final class JournalTooltipBuilder {
 
         Component title = data.displayName() != null ? data.displayName() : data.stack().getHoverName();
         spec.line(title.copy().withStyle(TooltipBuilder.BODY));
+        JournalProbability.appendItemEvidence(spec, data.signature(), data.probability(), data.identityProbability());
         if (data.signature() != null && data.signature().isDisplayReference()) {
             var variant = data.signature().variantLabel();
             spec.line(Component.translatable(KEY_PREFIX + "target_variant", variant).withStyle(TooltipBuilder.HINT));
@@ -96,9 +97,6 @@ public final class JournalTooltipBuilder {
             }
             if (!stats.isEmpty()) {
                 spec.statStrip(stats, 0);
-            }
-            if (data.probability() != null) {
-                JournalProbability.appendDetails(spec, data.probability());
             }
             spec.line(Component.translatable(KEY_PREFIX + "item_hint.similar_injection_source",
                     LootReadableFormat.modDisplayName(signature.similarInjectionSource())).withStyle(TooltipBuilder.LABEL));
@@ -150,7 +148,6 @@ public final class JournalTooltipBuilder {
             spec.statStrip(stats, 0);
         }
 
-        JournalProbability.appendItemEvidence(spec, data.signature(), data.probability(), data.identityProbability());
         if (!data.declaredChances().isEmpty()) {
             spec.iconLine(UiAtlas.TT_CHANCE, Component.translatable(KEY_PREFIX + "probability_trigger",
                     ProbabilityFormat.formatDeclaredChances(data.declaredChances())

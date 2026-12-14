@@ -1,27 +1,26 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
-import java.util.Collections;
-import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionPresentation;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.ConditionSemantics.Controlled;
 import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
-import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ModifierNotice;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.Probability;
+import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ConditionOption;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Axis;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup.Option;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.ExclusiveScenarioGroup;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ScenarioWorldConstraints.Selection;
-import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput.Environment;
+import com.meteorite.unsuspiciousblock.core.loottable.simulation.SimulationInput;
 import com.meteorite.unsuspiciousblock.core.text.ClientTooltipBridge;
 import com.meteorite.unsuspiciousblock.core.text.TooltipBuilder;
 import com.meteorite.unsuspiciousblock.platform.Services;
@@ -33,6 +32,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -364,6 +364,70 @@ public final class ScenarioControlsView {
 
     /** 来源键由调用归属决定，与本地化名称无关。 */
     public record ModifierRowKey(String ownerId) {}
+
+    /** 同一来源只占一行。只读来源和冲突开关均可查阅归因。 */
+    public record ModifierRow(ModifierRowKey key, Component label, UiIcon icon, int color,
+                              boolean canToggle, List<Component> tooltip, List<String> removed, List<Row> conditions) {}
+
+    /** 模组行和分支卡片共用同一套控制权限。 */
+    public static boolean canToggleMod(ScenarioTableSnapshot snapshot, SimulationOptions options, String owner) {
+        var choice = snapshot.choice();
+        return options.controls().mods().containsKey(owner)
+                && !options.modConflict(owner, choice.conditions(), choice.disabledMods(), choice.environment());
+    }
+
+    /** 按开关顺序展示可控来源，再补齐仅有通知或已发现移除证据的来源。 */
+    public static List<ModifierRow> modifierRows(ScenarioTableSnapshot snapshot, SimulationOptions options,
+                                                 List<Row> rows, boolean advanced) {
+        var sources = Modifiers.current(snapshot);
+        var controls = options.controls().mods();
+        var conditions = new LinkedHashMap<String, List<Row>>();
+        for (Row row : rows) {
+            if (!row.base() && row.condition() != null) {
+                conditions.computeIfAbsent(row.source(), ignored -> new ArrayList<>()).add(row);
+            }
+        }
+        var result = new ArrayList<ModifierRow>();
+        for (var entry : controls.entrySet()) {
+            String owner = entry.getKey();
+            boolean active = !snapshot.choice().disabledMods().contains(owner);
+            boolean allowed = canToggleMod(snapshot, options, owner);
+            var summary = sources.summaries().get(owner);
+            var icon = !allowed ? UiAtlas.icon(UiAtlas.Icon.DISABLED) : active ? UiAtlas.TOGGLE_ON : UiAtlas.TOGGLE_OFF;
+            int color = active && allowed ? TEXT_COLORS.title() : TEXT_COLORS.hint();
+            var label = entry.getValue().copy();
+            if (!allowed || !active) {
+                appendSuffix(label, ScenarioSession.text(!allowed ? "scope.location_conflict_short" : "scope.state_excluded"),
+                        TEXT_COLORS.hint());
+            } else if (summary != null && summary.hasExcludedBaseline()) {
+                appendSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
+            } else if (summary != null) {
+                appendSuffix(label, summary.impactText(), TEXT_COLORS.label());
+            }
+            result.add(new ModifierRow(new ModifierRowKey(owner), label, icon, color, allowed,
+                    modToggleTooltip(entry.getValue(), active, !allowed, summary, advanced),
+                    sources.removedItems().getOrDefault(owner, List.of()),
+                    active ? List.copyOf(conditions.getOrDefault(owner, List.of())) : List.of()));
+        }
+        for (var summary : sources.summaries().values()) {
+            String owner = summary.modId();
+            if (controls.containsKey(owner)) continue;
+            var label = summary.displayName().copy();
+            appendSuffix(label, summary.impactText(), TEXT_COLORS.label());
+            if (summary.hasExcludedBaseline()) {
+                appendSuffix(label, ScenarioSession.text("modifiers.dynamic_tag"), JournalTextColors.PROB_PROBABILISTIC);
+            }
+            result.add(new ModifierRow(new ModifierRowKey(owner), label, UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE),
+                    TEXT_COLORS.body(), false, modNoticeTooltip(summary, advanced),
+                    sources.removedItems().getOrDefault(owner, List.of()), List.of()));
+        }
+        return List.copyOf(result);
+    }
+
+    private static void appendSuffix(MutableComponent label, Component text, int color) {
+        label.append(Component.literal(" · ").withStyle(style -> style.withColor(TEXT_COLORS.hint())))
+                .append(text.copy().withStyle(style -> style.withColor(color)));
+    }
 
     /** 同一调用、同一输入下的可见模组信息，只有已提交的场景可以提供动态证据。 */
     public record Modifiers(Map<String, ModSummary> summaries, Map<String, List<String>> removedItems,
