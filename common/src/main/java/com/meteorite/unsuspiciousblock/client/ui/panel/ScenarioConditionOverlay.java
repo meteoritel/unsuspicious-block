@@ -99,7 +99,9 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
     private final UiWidgetRow environmentRow = new UiWidgetRow(4, UiWidgetRow.Alignment.START);
     private final UiControlGroup modControls = new UiControlGroup();
     private final Map<String, UiControl> modButtons = new LinkedHashMap<>();
-    private final Map<String, ModSummary> modSummaries;
+    private Map<String, ModSummary> modSummaries = Map.of();
+    private ScenarioTableSnapshot summarySnapshot;
+    private SimulationInput summaryInput;
     private sealed interface ConditionRow permits Heading, GroupChoice, Independent {}
     private record Heading(Component title) implements ConditionRow {}
     private record GroupChoice(ExclusiveScenarioGroup group, Option option, Component title,
@@ -139,7 +141,6 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         draftEnvironment = baseDraft.input().environment();
         hasMods = !options.controls().mods().isEmpty();
         showEnvironmentSelector = ScenarioControlsView.hasEnvironmentSelector(options);
-        modSummaries = buildModSummaries();
         modControls.setTheme(() -> UnsuspiciousUiTheme.PARCHMENT);
 
         Font font = Minecraft.getInstance().font;
@@ -226,16 +227,20 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         });
     }
 
-    private Map<String, ModSummary> buildModSummaries() {
-        var structure = session.table(table);
-        if (structure == null) {
-            return Map.of();
+    private void refreshModSummaries(SimulationInput input) {
+        var current = session.snapshot(table);
+        if (current == summarySnapshot && input.equals(summaryInput)) {
+            return;
         }
-        ScenarioTableSnapshot current = session.snapshot(table);
-        Set<ResourceLocation> excludedRules = ScenarioControlsView.collectBaselineExcludedRules(
-                current == null ? null : current.measurement());
-        return ScenarioControlsView.summarizeModifiers(
-                structure.modifierNotices(), excludedRules, options.controls().mods());
+        summaryInput = input;
+        summarySnapshot = current;
+        if (current == null) {
+            modSummaries = Map.of();
+            return;
+        }
+        var resolved = options.resolve(input.enabledConditions(), input.disabledMods(), input.params(), input.environment());
+        String draftKey = resolved.map(SimulationInput::key).orElse("");
+        modSummaries = ScenarioControlsView.Modifiers.draft(current, draftKey).summaries();
     }
 
     private void renderConditionRow(GuiGraphics graphics, Font rowFont, ConditionRow option, int index, UiRect row,
@@ -589,6 +594,7 @@ final class ScenarioConditionOverlay implements JournalOverlays.Surface, UiInput
         calculation = session.draftCalculation(draft);
         boolean cached = calculation.status() == Status.CACHED;
         rowInput = draft.input();
+        refreshModSummaries(rowInput);
         if (wasCached != cached) {
             Component applyLabel = ScenarioSession.text(cached ? "params.apply" : "params.apply_calculate");
             primaryButton.configure(font, applyLabel, null, List.of(), this::submitPrimary);

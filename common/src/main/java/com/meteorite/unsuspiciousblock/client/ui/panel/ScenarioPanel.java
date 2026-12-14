@@ -154,8 +154,9 @@ public final class ScenarioPanel implements UiInputContainer {
         sceneControl = scene;
 
         boolean canCalculate = status.canCalculate();
-        Set<ResourceLocation> excludedRules = ScenarioControlsView.collectBaselineExcludedRules(result);
-        boolean showModifierAction = ready && (!modifiers.isEmpty() || !options.controls().mods().isEmpty()
+        var sources = ScenarioControlsView.Modifiers.current(presentation);
+        Set<ResourceLocation> excludedRules = sources.excludedRules();
+        boolean showModifierAction = ready && (!sources.summaries().isEmpty() || !modifiers.isEmpty() || !options.controls().mods().isEmpty()
                 || !excludedRules.isEmpty());
         var projectionCoverage = presentation.projectionCoverage();
         List<Component> projectionHints = new ArrayList<>();
@@ -174,7 +175,7 @@ public final class ScenarioPanel implements UiInputContainer {
         UiControl calculate = place("calculate", actionRole, x + width - ACTION_WIDTH, y + 6, ACTION_WIDTH);
         calculate.setFocusable(true);
         if (showModifierAction) {
-            boolean hasBaseline = ScenarioControlsView.hasBaselineProbability(result);
+            boolean hasBaseline = sources.hasBaseline();
             boolean conditionalOnly = hasBaseline && allConditionalAssumptions(modifiers, excludedRules);
             Component scope;
             if (!choice.disabledMods().isEmpty()) {
@@ -182,7 +183,7 @@ public final class ScenarioPanel implements UiInputContainer {
             } else {
                 scope = text("modifiers.affected_button");
             }
-            var modifierTooltip = buildModifierTooltipSpec(modifiers, options.controls().mods(),
+            var modifierTooltip = buildModifierTooltipSpec(sources.summaries(), options.controls().mods(),
                     choice.disabledMods(), hasBaseline, conditionalOnly, excludedRules, advanced);
             List<Component> tooltip = new ArrayList<>(modifierTooltip.lines());
             tooltip.addAll(projectionHints);
@@ -238,7 +239,7 @@ public final class ScenarioPanel implements UiInputContainer {
         return false;
     }
 
-    private static UiRichTooltipSpec buildModifierTooltipSpec(ModifierNotice.Summary modifiers,
+    private static UiRichTooltipSpec buildModifierTooltipSpec(Map<String, ModSummary> summaries,
                                                                Map<String, Component> controlMods,
                                                                List<String> disabledMods,
                                                                boolean hasBaseline,
@@ -255,7 +256,6 @@ public final class ScenarioPanel implements UiInputContainer {
             spec.line(text("modifiers.excluded_hint").copy().withStyle(TooltipBuilder.LABEL));
         }
 
-        Map<String, ModSummary> summaries = ScenarioControlsView.summarizeModifiers(modifiers, excludedRules, controlMods);
         Set<String> disabledSet = Set.copyOf(disabledMods);
         Set<String> shownMods = new LinkedHashSet<>();
         for (var entry : controlMods.entrySet()) {
@@ -265,7 +265,7 @@ public final class ScenarioPanel implements UiInputContainer {
             ModSummary summary = summaries.get(modId);
             Component impact = excluded
                     ? text("scope.state_excluded").copy().withStyle(TooltipBuilder.HINT)
-                    : (summary != null ? summary.baselineImpactText() : text("modifiers.impact_short.add"))
+                    : (summary != null ? summary.baselineImpactText() : text("modifiers.impact_short.may_change"))
                             .copy().withStyle(TooltipBuilder.LABEL);
             spec.iconLine(UiAtlas.TT_MOD, entry.getValue().copy()
                     .withStyle(excluded ? TooltipBuilder.HINT : TooltipBuilder.ACCENT)

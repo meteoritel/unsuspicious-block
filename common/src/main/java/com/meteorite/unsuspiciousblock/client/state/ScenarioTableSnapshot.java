@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.state;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.TableDefinition;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioMeasurementDelta;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootInvocationCatalog.Descriptor;
@@ -44,6 +46,23 @@ public record ScenarioTableSnapshot(TableDetailData detail, Descriptor descripto
     /** 原生调用跳过宿主修改器，因此只在完整调用中展示对应通知。 */
     public ModifierNotice.Summary modifierNotices() {
         return fullScope() ? structure().modifierNotices() : NO_MODIFIERS;
+    }
+
+    /** 确认移除只关联本次调用中玩家已经发现的签名。 */
+    public Map<String, List<String>> removedItemsByOwner() {
+        if (!fullScope() || measurement == null) {
+            return Map.of();
+        }
+        Map<String, List<String>> byOwner = new LinkedHashMap<>();
+        for (var removal : measurement.removals().entrySet()) {
+            String signature = removal.getKey();
+            if (target("item", signature).visible()) {
+                String owner = removal.getValue().ownerModId();
+                byOwner.computeIfAbsent(owner, ignored -> new ArrayList<>()).add(signature);
+            }
+        }
+        byOwner.replaceAll((owner, items) -> items.stream().sorted().toList());
+        return Map.copyOf(byOwner);
     }
 
     /** 当前读数可以补充静态投影所声明的开放产物。 */

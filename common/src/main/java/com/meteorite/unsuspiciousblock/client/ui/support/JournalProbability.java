@@ -31,13 +31,44 @@ import java.util.Set;
 public final class JournalProbability {
     private static final String KEY = "screen.unsuspiciousblock.archaeology_journal.";
     private static final int SIGNIFICANT_DIGITS = 3;
+    private static final BigDecimal MIN_PERCENT = new BigDecimal("0.01");
+    private static final BigDecimal FULL_PERCENT = BigDecimal.valueOf(100);
     private static final MathContext DENOISE = new MathContext(10, RoundingMode.HALF_UP);
 
     /** 按卡片数值的上界与下界排序，同为零时抽样零命中排在可证零之前。 */
     public static final Comparator<Probability> ORDER = Comparator
-            .comparingDouble((Probability value) -> value instanceof Probability.Baseline baseline ? baseline.upper() : value.upperBound())
-            .thenComparingDouble(value -> value instanceof Probability.Baseline baseline ? baseline.lower() : value.lowerBound())
+            .comparingDouble(JournalProbability::displayUpper)
+            .thenComparingDouble(JournalProbability::displayLower)
             .thenComparing(Probability::isZeroHit).reversed();
+
+    /** 保留完整证据供详情展开，数值、排序与操作只读取主证据。 */
+    public record ChanceReading(Scope scope, Probability evidence, boolean allVariants) {
+        /** 签名暂无数值时才借用全部变体的汇总。 */
+        public static ChanceReading item(Probability signature, @Nullable Probability identity) {
+            boolean aggregate = signature instanceof Probability.Unknown && identity != null && hasNumericValue(identity);
+            return new ChanceReading(outputScope(), aggregate ? identity : signature, aggregate);
+        }
+
+        /** 卡片只标明偏离整页口径的变体汇总。 */
+        public Component label() {
+            return allVariants ? text("probability_identity_card", card(evidence)) : card(evidence);
+        }
+
+        /** 未知原因由证据承载，按当前调用的口径输出。 */
+        public Component summary() {
+            return Component.translatable(scope.key, tooltipValue(evidence)).withStyle(TooltipBuilder.LABEL);
+        }
+    }
+
+    private static double displayUpper(Probability value) {
+        var primary = value.primaryReading();
+        return primary instanceof Probability.Baseline baseline ? baseline.upper() : primary.upperBound();
+    }
+
+    private static double displayLower(Probability value) {
+        var primary = value.primaryReading();
+        return primary instanceof Probability.Baseline baseline ? baseline.lower() : primary.lowerBound();
+    }
 
     /** Tooltip 所描述的抽取口径。 */
     public enum Scope {
@@ -84,11 +115,6 @@ public final class JournalProbability {
             case Probability.NeedsCondition needed -> text(ProbabilityFormat.hasUnresolvedConditions(needed.hints())
                     ? "probability_unresolved_condition" : "probability_needs_condition");
         };
-    }
-
-    /** 卡片标明当前数值覆盖该物品的全部变体。 */
-    public static Component identityCard(Probability probability) {
-        return text("probability_identity_card", card(probability));
     }
 
     /** 是否有可呈现的数值、区间、参考值或样本。 */
@@ -139,7 +165,7 @@ public final class JournalProbability {
 
     /** 仅追加「产出概率：…」单行数值，便于调用方将数量等核心数值紧邻排布后再附说明。 */
     public static void appendValue(UiRichTooltipSpec.Builder spec, Scope scope, Probability probability) {
-        spec.line(Component.translatable(scope.key, tooltipValue(probability)).withStyle(TooltipBuilder.LABEL));
+        spec.line(new ChanceReading(scope, probability, false).summary());
     }
 
     /**
@@ -387,10 +413,16 @@ public final class JournalProbability {
 
     private static String percent(double value, RoundingMode rounding) {
         BigDecimal percent = BigDecimal.valueOf(value).movePointRight(2);
-        if (rounding == RoundingMode.HALF_UP) {
-            percent = percent.round(DENOISE);
+        boolean point = rounding == RoundingMode.HALF_UP;
+        var normalized = point ? percent.round(DENOISE) : percent;
+        var displayed = normalized.round(new MathContext(SIGNIFICANT_DIGITS, rounding));
+        if (point && value > 0 && displayed.compareTo(MIN_PERCENT) < 0) {
+            return "<0.01%";
         }
-        return percent.round(new MathContext(SIGNIFICANT_DIGITS, rounding)).stripTrailingZeros().toPlainString() + "%";
+        if (point && value < 1 && displayed.compareTo(FULL_PERCENT) >= 0) {
+            return ">99.9%";
+        }
+        return displayed.stripTrailingZeros().toPlainString() + "%";
     }
 
     private static Component text(String key, Object... args) {

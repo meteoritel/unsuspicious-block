@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.meteosuikit.api.control.UiControl;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiDocumentView;
@@ -30,7 +31,6 @@ import com.meteorite.unsuspiciousblock.client.ui.theme.JournalTextColors;
 import com.meteorite.unsuspiciousblock.client.ui.theme.ScenarioAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UnsuspiciousUiTheme;
-import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootReadableFormat;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.ScenarioBranch;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.SimulationOptions;
 import com.meteorite.unsuspiciousblock.core.loottable.simulation.ProbabilityFormat;
@@ -83,6 +83,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     private String viewKey;
     private boolean documentDirty = true;
     private Language language;
+    private @Nullable ModifierRowKey locatedModifier;
     private List<UiNode> conditionTree = List.of();
     private @Nullable ScenarioTableSnapshot renderedSnapshot;
     private boolean advancedTooltips;
@@ -220,45 +221,40 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
     public void changePage(int delta) {
     }
 
-    /** 定位当前战利品表的修改器分区。 */
+    /** 按实际渲染行的载荷定位，避免翻译和同名来源影响导航。 */
     public void openModifiers() {
-        sync(Minecraft.getInstance().font);
-        if (conditions == null) {
-            return;
-        }
-        int offset = findModifiersOffset(conditions);
-        conditions.setOffset(offset >= 0 ? offset : Integer.MAX_VALUE);
+        locatedModifier = null;
+        revealRow(ScenarioPageBuilder.Heading.SECTION_MODIFIERS);
     }
 
     /** 网格徽标只定位联动行，保持玩家的场景选择。 */
     public void focusModifier(String owner) {
-        openModifiers();
-        if (conditions == null) return;
-        String label = LootReadableFormat.modDisplayName(owner).getString();
-        int y = findHeadingScreenY(conditions.layoutNodes(), label);
-        if (y >= 0) conditions.setOffset(Math.max(0, y - conditions.bounds().y() + conditions.offset() - 2));
+        var target = new ModifierRowKey(owner);
+        if (revealRow(target)) {
+            locatedModifier = target;
+        }
     }
 
-    private static int findModifiersOffset(UiDocumentView view) {
-        int foundScreenY = findHeadingScreenY(view.layoutNodes(), ScenarioSession.text("scope.heading").getString());
-        if (foundScreenY < 0) {
-            return -1;
-        }
-        int contentY = foundScreenY - view.bounds().y() + view.offset();
-        return Math.max(0, contentY - 2);
-    }
-
-    private static int findHeadingScreenY(List<UiLayoutNode> nodes, String heading) {
-        for (UiLayoutNode node : nodes) {
-            if (node.kind() != UiLayoutNode.Kind.FRAME && node.text().getString().startsWith(heading)) {
-                return node.rect().y();
+    private boolean revealRow(Object target) {
+        sync(Minecraft.getInstance().font);
+        var view = ensureConditionView(Minecraft.getInstance().font);
+        for (var node : conditionTree) {
+            if (!(node instanceof UiNode.Row row) || !target.equals(row.payload())) {
+                continue;
             }
-            int nested = findHeadingScreenY(node.children(), heading);
-            if (nested >= 0) {
-                return nested;
+            // UI Kit 折行时保留原始行标签对象，屏幕坐标随当前滚动偏移变化。
+            var document = view.layoutNodes().getFirst();
+            for (UiLayoutNode layoutRow : document.children()) {
+                if (layoutRow.text() == row.text()) {
+                    int offset = layoutRow.rect().y() - view.bounds().y() + view.offset();
+                    view.setOffset(Math.max(0, offset - 2));
+                    return true;
+                }
             }
         }
-        return -1;
+        locatedModifier = null;
+        Minecraft.getInstance().gui.setOverlayMessage(ScenarioSession.text("modifiers.missing"), false);
+        return false;
     }
 
     private void sync(Font font) {
@@ -276,6 +272,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         int previousOffset = sameTable && renderedSnapshot != null
                 ? conditionView.offset() : conditionPositions.getOrDefault(nextViewKey, 0);
         if (!sameTable || snapshot == null) {
+            locatedModifier = null;
             saveCurrentPosition();
         }
         if (language != nextLanguage) {
@@ -314,7 +311,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         }
         UiDocumentView view = new UiDocumentView(TextMeasurer.of(font), () -> UnsuspiciousUiTheme.PARCHMENT,
                 ScenarioSession.text("conditions.heading"));
-        view.setBackground(ScenarioDetailPanel::renderConditionBackground);
+        view.setBackground(this::renderConditionBackground);
         children.add(view);
         conditions = view;
         measuredFont = font;
@@ -496,7 +493,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
         control.configure(font, label, icon, tooltip, action);
     }
 
-    static void renderConditionBackground(GuiGraphics graphics, UiDocumentTarget target, boolean selected) {
+    private void renderConditionBackground(GuiGraphics graphics, UiDocumentTarget target, boolean selected) {
         UiRect rect = target.contentBounds();
         Object payload = target.hit().payload();
         if (payload instanceof ScenarioPageBuilder.Heading heading) {
@@ -516,7 +513,7 @@ public final class ScenarioDetailPanel implements PagePanel, LayoutAware, UiInpu
             // 为条件树中的候选掉落物与子表图标绘制内凹物品插槽框
             JournalPalette.drawSlot(graphics, rect.x() - 1, rect.y() - 1, Math.max(rect.width(), rect.height()) + 2, selected);
         }
-        if (selected && !(payload instanceof ScenarioBranch)) {
+        if (selected && !(payload instanceof ScenarioBranch) || locatedModifier != null && locatedModifier.equals(payload)) {
             ScenarioAtlas.SELECTED.render(graphics, rect);
         }
     }

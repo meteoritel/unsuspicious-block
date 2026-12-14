@@ -261,7 +261,7 @@ public final class RightPageContainer implements UiInputContainer {
     }
 
     /** 索引先更新介绍与导航，详情就绪后再按实际网格恢复阅读位置。 */
-    public void setTable(@Nullable ResourceLocation tableId, List<ItemGridPanel.GridItem> items,
+    public void setTable(@Nullable ResourceLocation tableId, List<ItemGridPanel.Discovery> items,
                          List<ItemGridPanel.ChildTableEntry> childTables,
                          Map<String, Probability> sourceGroups,
                          List<DetailOverlayPanel.IntroItem> introItems,
@@ -272,23 +272,16 @@ public final class RightPageContainer implements UiInputContainer {
         this.detailStatus = detailStatus;
 
         Map<String, ScenarioTableSnapshot.Target> targets = new LinkedHashMap<>();
-        for (var item : items) {
-            targets.put("item#" + item.signature().toStoredKey(), new ScenarioTableSnapshot.Target(item.unlocked(),
-                    item.unlocked() ? item.displayName() : Component.empty()));
-            for (var path : item.acquisitionPaths()) {
-                if (path.inlineSource() != null && sourceGroups.containsKey(path.inlineSource())) {
-                    String key = "source#" + path.inlineSource();
-                    boolean visible = item.unlocked() || targets.containsKey(key) && targets.get(key).visible();
-                    targets.put(key, new ScenarioTableSnapshot.Target(visible,
-                            visible ? LootReadableFormat.modDisplayName(path.inlineSource())
-                                    : Component.empty()));
-                    continue;
-                }
-                if (path.sourceItemTag() == null) continue;
-                String key = "tag#" + path.sourceItemTag();
-                boolean visible = item.unlocked() || targets.containsKey(key) && targets.get(key).visible();
-                targets.put(key, new ScenarioTableSnapshot.Target(visible,
-                        visible ? Component.literal(path.sourceItemTag().toString()) : Component.empty()));
+        for (var entry : items) {
+            if (!(entry instanceof ItemGridPanel.GridItem item)) {
+                continue;
+            }
+            targets.put("item#" + item.signature().toStoredKey(), new ScenarioTableSnapshot.Target(true, item.displayName()));
+            for (var group : item.placement().groups()) {
+                boolean source = group.kind() == ItemGridPanel.GroupKind.SOURCE;
+                String key = (source ? "source#" : "tag#") + group.value();
+                var name = source ? LootReadableFormat.modDisplayName(group.value()) : Component.literal(group.value());
+                targets.put(key, new ScenarioTableSnapshot.Target(true, name));
             }
         }
         for (var child : childTables)

@@ -197,6 +197,11 @@ public sealed interface Probability {
         return new NeedsCondition(hints);
     }
 
+    /** 仅供展示分类取主证据，联合证据本身保留给详情。 */
+    default Probability primaryReading() {
+        return this instanceof Joint joint ? joint.primary().primaryReading() : this;
+    }
+
     /** 给出数值证据的下界。 */
     default double lowerBound() {
         return switch (this) {

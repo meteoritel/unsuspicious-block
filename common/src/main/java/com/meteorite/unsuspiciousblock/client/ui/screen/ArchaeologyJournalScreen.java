@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.screen;
 
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GridItem;
 import com.meteorite.meteosuikit.api.control.UiActions;
 import com.meteorite.meteosuikit.api.control.UiControls;
 import com.meteorite.meteosuikit.api.control.UiProgressBar;
@@ -1058,8 +1059,8 @@ public class ArchaeologyJournalScreen extends UiScreen {
             this.rightPage.setTable(result.tableId(), result.gridItems(), result.childTables(), result.sourceGroups(), result.introItems(),
                     result.parsedCount(), result.totalCount(), result.candidatesComplete(), detailStatus);
             if (detailStatus == DetailStatus.READY && initialItemSearch != null && !initialItemLocated) {
-                for (var item : result.gridItems()) {
-                    if (item.unlocked() && initialItemSearch.equals(item.id())) {
+                for (var entry : result.gridItems()) {
+                    if (entry instanceof GridItem item && initialItemSearch.equals(item.id())) {
                         this.rightPage.locateGridTarget("item", item.signature().toStoredKey());
                         initialItemLocated = true;
                         break;

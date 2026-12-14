@@ -195,7 +195,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
         int cursorY = PAD;
 
         EvaluationContext eval = buildEvaluationContext(cachedSnapshot);
-        SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(cachedData.acquisitionPaths(), false);
+        SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(cachedData.acquisitionPaths(), true);
 
         // 1. 顶部物品档案头 + 操作按钮
         headerCard = layoutHeaderCard(font, cachedData, originX, cursorY, boardW);
@@ -615,7 +615,7 @@ final class ItemDetailLightboxContent extends LightboxBoardContent {
 
     private int appendFunctions(Font font, List<LootFunctionInfo> chain, int x, int startY,
                                 int width, int depth, List<TextBlock> out) {
-        List<LootFunctionInfo> visible = AcquisitionPathSimplifier.visibleFunctions(chain, false);
+        List<LootFunctionInfo> visible = AcquisitionPathSimplifier.visibleFunctions(chain);
         int curY = startY;
         int indentX = x + depth * 8;
         int availW = Math.max(30, width - depth * 8 - 13);

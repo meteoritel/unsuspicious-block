@@ -689,7 +689,7 @@ public final class ScenarioSession {
         if (!active || selected == null) return;
         String input = inputKey(table, selected);
         var reading = result(table, input);
-        if (state.PENDING.containsKey(keyOf(table, input))
+        if (state.FAILURES.containsKey(keyOf(table, input)) || state.PENDING.containsKey(keyOf(table, input))
                 || reading != null && reading.evaluationStatus() == EvaluationStatus.COMPLETE) return;
 
         CacheQuery old = state.CACHE_QUERIES.get(table);
@@ -1100,8 +1100,9 @@ public final class ScenarioSession {
     }
 
     private void beginMeasurement(ResultKey key, long requestId) {
+        state.CACHE_QUERIES.remove(key.ref().address().tableId());
         if (descriptor != null && descriptor.revalidate()) {
-            state.RESULTS.remove(key);
+            publishMeasurement(key, null);
         }
         state.PENDING.put(key, new Pending(requestId, clock.getAsLong()));
         state.FAILURES.remove(key);
@@ -1165,8 +1166,7 @@ public final class ScenarioSession {
             if (previous != null && previous.delta().evaluationStatus() == EvaluationStatus.COMPLETE) {
                 var delta = decodeMeasurement(payload);
                 if (delta != null && !previous.delta().equals(delta)) {
-                    state.RESULTS.put(key, new ReceivedResult(previous.requestId(), delta));
-                    projectionChanged(table);
+                    publishMeasurement(key, new ReceivedResult(previous.requestId(), delta));
                     if (Constants.LOOT_TRACE_ENABLED) {
                         Constants.LOG.info("{}Client observation committed: ref={} input={}",
                                 Constants.LOG_TAG, ref, payload.inputKey());
@@ -1205,15 +1205,28 @@ public final class ScenarioSession {
             if (delta == null) return;
         }
         boolean complete = delta.evaluationStatus() == EvaluationStatus.COMPLETE;
-        var currentTable = visibleTable;
-        var oldMeasurement = currentTable == null ? null : activeMeasurement(currentTable);
-        state.RESULTS.put(key, new ReceivedResult(payload.requestId(), delta));
-        if (state.RESULTS.size() > INPUT_CACHE_CAPACITY) state.RESULTS.pollFirstEntry();
+        publishMeasurement(key, new ReceivedResult(payload.requestId(), delta));
         if (payload.simulation() && complete) {
             state.PENDING.remove(key);
             state.FAILURES.remove(key);
         }
-        if (currentTable != null && oldMeasurement != activeMeasurement(currentTable)) projectionChanged(currentTable);
+    }
+
+    /** 写入、撤销和容量淘汰都以活动读数的身份变化为准，后台输入只更新缓存。 */
+    private void publishMeasurement(ResultKey key, @Nullable ReceivedResult result) {
+        var table = visibleTable;
+        var before = table == null ? null : activeMeasurement(table);
+        if (result == null) {
+            state.RESULTS.remove(key);
+        } else {
+            state.RESULTS.put(key, result);
+            if (state.RESULTS.size() > INPUT_CACHE_CAPACITY) {
+                state.RESULTS.pollFirstEntry();
+            }
+        }
+        if (table != null && before != activeMeasurement(table)) {
+            projectionChanged(table);
+        }
     }
 
     private static void logObservationIgnored(LootInvocationRef ref, String input, String reason,
@@ -1248,6 +1261,7 @@ public final class ScenarioSession {
         var key = rejected.getKey();
         if (!payload.inputKey().isEmpty() && !key.input().equals(payload.inputKey())) return;
         state.PENDING.remove(key);
+        publishMeasurement(key, null);
         state.FAILURES.put(key, payload.reason().name().toLowerCase(Locale.ROOT));
         if (payload.currentGeneration() != generation || payload.reason() == ScenarioRequestRejectedPayload.Reason.STALE_HASH) {
             refreshCatalog.run();
@@ -1529,6 +1543,7 @@ public final class ScenarioSession {
             if (now - entry.getValue().started() < SIMULATION_TIMEOUT_MS) {
                 return false;
             }
+            publishMeasurement(entry.getKey(), null);
             state.FAILURES.put(entry.getKey(), TIMEOUT);
             presentationChanged(entry.getKey().ref().address().tableId());
             return true;
@@ -1572,7 +1587,7 @@ public final class ScenarioSession {
         var committed = commit(draft);
         if (committed.applied()) {
             var key = keyOf(draft.table(), inputKey(draft.table(), Objects.requireNonNull(selection(draft.table()))));
-            state.RESULTS.remove(key);
+            publishMeasurement(key, null);
             state.PENDING.remove(key);
             request(draft.table(), true);
         }

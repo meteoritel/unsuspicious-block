@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.panel;
 
+import com.meteorite.unsuspiciousblock.client.ui.support.ScenarioControlsView.ModifierRowKey;
 import com.meteorite.unsuspiciousblock.core.loottable.catalog.LootTableCatalog.ItemDefinition;
 
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
@@ -39,7 +40,6 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jetbrains.annotations.Nullable;
@@ -138,7 +138,6 @@ final class ScenarioPageBuilder {
                                         BiConsumer<String, String> selectGroup,
                                         BiConsumer<String, String> locate,
                                         Consumer<SimulationAssistTarget> recommendTarget) {
-        var structure = snapshot.structure();
         var choice = snapshot.choice();
         ScenarioParams params = choice.params();
         List<Component> notes = snapshot.notes();
@@ -241,7 +240,7 @@ final class ScenarioPageBuilder {
         }
 
         if (groups.isEmpty()) {
-            if (structure.modifierNotices().isEmpty() && options.controls().mods().isEmpty()
+            if (snapshot.modifierNotices().isEmpty() && snapshot.removedItemsByOwner().isEmpty() && options.controls().mods().isEmpty()
                     && ScenarioBranchCondition.allUnconditional(snapshot.descriptor().branches())) {
                 content.add(sectionHeading(Heading.SECTION_NEUTRAL, text("conditions.branches"), resetIcons, List.of()));
                 content.add(new UiNode.Gap(4));
@@ -312,13 +311,10 @@ final class ScenarioPageBuilder {
                                                                        Consumer<String> toggleCondition,
                                                                        Consumer<String> toggleMod,
                                                                        BiConsumer<String, String> locate) {
-        var structure = snapshot.structure();
         var choice = snapshot.choice();
         Map<String, Component> controlMods = options.controls().mods();
-        Set<ResourceLocation> excludedBaseline = ScenarioControlsView.collectBaselineExcludedRules(snapshot.measurement());
-        Map<String, ModSummary> modSummaries = ScenarioControlsView.summarizeModifiers(
-                structure.modifierNotices(), excludedBaseline, controlMods);
-
+        var sources = ScenarioControlsView.Modifiers.current(snapshot);
+        Map<String, ModSummary> modSummaries = sources.summaries();
         List<ModSummary> noticeOnlyMods = modSummaries.values().stream()
                 .filter(summary -> !controlMods.containsKey(summary.modId()))
                 .toList();
@@ -365,9 +361,9 @@ final class ScenarioPageBuilder {
             List<Component> tip = ScenarioControlsView.modToggleTooltip(modName, active, conflict, summary, advanced);
             content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(icon, tip, null, action),
-                    label, nameColor, List.of(), tip, null, action));
+                    label, nameColor, List.of(), tip, new ModifierRowKey(modId), action));
 
-            addRemovedItems(content, snapshot, modId, locate);
+            addRemovedItems(content, snapshot, sources, modId, locate);
             if (active) {
                 List<Row> modConditions = conditionsByMod.getOrDefault(modId, List.of());
                 for (Row condRow : modConditions) {
@@ -386,23 +382,19 @@ final class ScenarioPageBuilder {
             List<Component> tip = ScenarioControlsView.modNoticeTooltip(noticeMod, advanced);
             content.add(new UiNode.Row(6, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE), tip, null, null),
-                    label, TEXT_COLORS.body(), List.of(), tip, null, null));
-            addRemovedItems(content, snapshot, noticeMod.modId(), locate);
+                    label, TEXT_COLORS.body(), List.of(), tip, new ModifierRowKey(noticeMod.modId()), null));
+            addRemovedItems(content, snapshot, sources, noticeMod.modId(), locate);
         }
 
         content.add(new UiNode.Gap(6));
         return List.of();
     }
 
-    private static void addRemovedItems(List<UiNode> content, ScenarioTableSnapshot snapshot, String owner,
+    private static void addRemovedItems(List<UiNode> content, ScenarioTableSnapshot snapshot, ScenarioControlsView.Modifiers sources, String owner,
                                         BiConsumer<String, String> locate) {
-        var measurement = snapshot.measurement();
-        if (measurement == null || measurement.removals().isEmpty()) return;
-        for (var entry : measurement.removals().entrySet()) {
-            if (!owner.equals(entry.getValue().ownerModId())) continue;
-            var target = snapshot.target("item", entry.getKey());
-            if (!target.visible()) continue;
-            UiAction action = () -> locate.accept("item", entry.getKey());
+        for (String signature : sources.removedItems().getOrDefault(owner, List.of())) {
+            var target = snapshot.target("item", signature);
+            UiAction action = () -> locate.accept("item", signature);
             var tip = List.of(target.name(), text("conditions.locate"));
             content.add(new UiNode.Row(14, UiNode.NO_PARENT,
                     new UiNode.InlineIcon(UiAtlas.icon(UiAtlas.Icon.DISABLED), tip, null, action),

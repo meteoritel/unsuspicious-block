@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.journal.catalog;
 
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.Placement;
+import com.meteorite.unsuspiciousblock.client.ui.panel.ItemGridPanel.GroupKey;
 import java.util.Objects;
 
 import net.minecraft.locale.Language;
@@ -839,11 +841,16 @@ public class JournalViewModel {
                                              @Nullable ScenarioMeasurementDelta measurement) {
         ResourceLocation table = summary.id();
         Map<ResourceLocation, Probability> identities = measurement == null ? Map.of() : measurement.identities();
-        List<ItemGridPanel.GridItem> gridItems = new ArrayList<>();
+        List<ItemGridPanel.Discovery> gridItems = new ArrayList<>();
         Set<ResourceLocation> luckAffectedChildren = new HashSet<>();
         if (definition == null) {
             for (var item : ArchaeologyJournalClientState.directItems(table)) {
-                gridItems.add(buildPendingGridItem(item, progress));
+                var placement = new Placement(true, List.of());
+                if (discovered(progress, item.signature())) {
+                    gridItems.add(buildPendingGridItem(item, progress, placement));
+                } else {
+                    gridItems.add(new ItemGridPanel.Hidden(placement));
+                }
             }
         } else {
             Set<ResourceLocation> splitIdentities = new HashSet<>();
@@ -859,12 +866,19 @@ public class JournalViewModel {
                     }
                 }
                 if (CatalogQueryIndex.hasDirectSource(item)) {
+                    var placement = placement(item, definition.sourceGroups());
+                    if (!discovered(progress, item.signature())) {
+                        gridItems.add(new ItemGridPanel.Hidden(placement));
+                        continue;
+                    }
                     var identityProbability = splitIdentities.contains(item.id()) ? null : identities.get(item.id());
-                    gridItems.add(buildDirectGridItem(item, progress, identityProbability));
+                    gridItems.add(buildDirectGridItem(item, progress, identityProbability, placement));
                 }
             }
         }
-        gridItems.sort(Comparator.comparing(ItemGridPanel.GridItem::cardProbability, JournalProbability.ORDER));
+        gridItems.sort(Comparator.comparing(
+                entry -> entry instanceof ItemGridPanel.GridItem item ? item.reading().evidence() : null,
+                Comparator.nullsLast(JournalProbability.ORDER)));
 
         List<ItemGridPanel.ChildTableEntry> childEntries = new ArrayList<>();
         var childMeasurements = new HashMap<ResourceLocation, Map<LootInvocationAddress, Probability>>();
@@ -945,11 +959,13 @@ public class JournalViewModel {
         List<DetailOverlayPanel.IntroItem> result = new ArrayList<>(candidates.size());
         candidates.forEach((signature, name) -> {
             var itemId = signature.itemId();
-            int count = progress == null ? 0 : progress.getItemCountExact(signature);
-            boolean unlocked = progress != null && progress.isItemUnlockedExact(signature);
+            if (progress == null || !progress.isItemUnlockedExact(signature)) {
+                return;
+            }
+            int count = progress.getItemCountExact(signature);
             boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
                     || currentSearch.matchesItem(itemId, searchName(signature, name));
-            result.add(new DetailOverlayPanel.IntroItem(itemId, name, signature, unlocked, count, highlighted));
+            result.add(new DetailOverlayPanel.IntroItem(itemId, name, signature, true, count, highlighted));
         });
         if (progress != null) {
             progress.historicalItems().forEach((signature, count) -> {
@@ -969,46 +985,74 @@ public class JournalViewModel {
         return List.copyOf(result);
     }
 
-    private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
-            @Nullable ProgressView progress, @Nullable Probability identityProbability) {
-        if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), item.probability(), progress);
+    private static boolean discovered(@Nullable ProgressView progress, LootResultSignature signature) {
+        if (progress == null) {
+            return false;
         }
-        boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
+        return signature.similarInjectionSource() == null
+                ? progress.isItemUnlocked(signature) : progress.isItemUnlockedExact(signature);
+    }
+
+    private static Placement placement(ItemDefinition item, Map<String, Probability> sources) {
+        String similar = item.signature().similarInjectionSource();
+        if (similar != null && sources.containsKey(similar)) {
+            return new Placement(false, List.of(GroupKey.source(similar)));
+        }
+
+        boolean direct = item.acquisitionPaths().isEmpty();
+        var groups = new LinkedHashSet<GroupKey>();
+        for (var path : item.acquisitionPaths()) {
+            if (path.sourceChildTable() != null) {
+                continue;
+            }
+            if (path.inlineSource() != null && sources.containsKey(path.inlineSource())) {
+                groups.add(GroupKey.source(path.inlineSource()));
+            } else if (path.sourceItemTag() != null) {
+                groups.add(GroupKey.tag(path.sourceItemTag()));
+            } else {
+                direct = true;
+            }
+        }
+        return new Placement(direct, List.copyOf(groups));
+    }
+
+    private ItemGridPanel.GridItem buildDirectGridItem(ItemDefinition item,
+            ProgressView progress, @Nullable Probability identityProbability, Placement placement) {
+        if (item.signature().similarInjectionSource() != null) {
+            return buildSimilarGridItem(item.signature(), item.probability(), progress, placement);
+        }
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || unlocked && currentSearch.matchesItem(item.id(), searchName(item.signature(), item.displayName()));
-        int count = progress == null ? 0 : progress.getItemCount(item.signature());
+                || currentSearch.matchesItem(item.id(), searchName(item.signature(), item.displayName()));
+        int count = progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.id(), item.displayName(), item.tooltipHint(),
-                item.probability(), identityProbability, unlocked, count, item.signature(), highlighted,
+                item.probability(), identityProbability, placement, count, item.signature(), highlighted,
                 item.acquisitionPaths(), item.injected(),
                 DeclaredChance.fromPaths(item.acquisitionPaths()), item.adjustmentHints(), item.removal());
     }
 
-    private ItemGridPanel.GridItem buildPendingGridItem(ItemSummary item, @Nullable ProgressView progress) {
+    private ItemGridPanel.GridItem buildPendingGridItem(ItemSummary item, ProgressView progress, Placement placement) {
         var name = CatalogIndexData.displayName(item.itemId(), item.customName());
         var probability = Probability.unknown(UnknownReason.NOT_SIMULATED);
         if (item.signature().similarInjectionSource() != null) {
-            return buildSimilarGridItem(item.signature(), probability, progress);
+            return buildSimilarGridItem(item.signature(), probability, progress, placement);
         }
-        boolean unlocked = progress != null && progress.isItemUnlocked(item.signature());
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || unlocked && currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
-        int count = progress == null ? 0 : progress.getItemCount(item.signature());
+                || currentSearch.matchesItem(item.itemId(), searchName(item.signature(), name));
+        int count = progress.getItemCount(item.signature());
         return new ItemGridPanel.GridItem(item.itemId(), name, null, probability, null,
-                unlocked, count, item.signature(), highlighted, List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
+                placement, count, item.signature(), highlighted, List.of(), item.origins().contains(LootOriginKind.MOD_INTEGRATION),
                 List.of(), List.of(), null);
     }
 
     private ItemGridPanel.GridItem buildSimilarGridItem(LootResultSignature signature, Probability probability,
-                                                        @Nullable ProgressView progress) {
+                                                        ProgressView progress, Placement placement) {
         var itemId = signature.itemId();
         var name = BuiltInRegistries.ITEM.get(itemId).getDescription();
-        boolean unlocked = progress != null && progress.isItemUnlockedExact(signature);
-        int count = progress == null ? 0 : progress.getItemCountExact(signature);
+        int count = progress.getItemCountExact(signature);
         boolean highlighted = currentSearch.mode() != JournalSearchQuery.Mode.ITEM_NAME
-                || unlocked && currentSearch.matchesItem(itemId, name.getString());
+                || currentSearch.matchesItem(itemId, name.getString());
         return new ItemGridPanel.GridItem(itemId, name, null, probability, null,
-                unlocked, count, signature, highlighted, List.of(), true, List.of(), List.of(), null);
+                placement, count, signature, highlighted, List.of(), true, List.of(), List.of(), null);
     }
 
     private int resolveSelectedIndex(@Nullable ResourceLocation selectedId, List<ResourceLocation> selectedPath) {
@@ -1045,7 +1089,7 @@ public class JournalViewModel {
     }
 
     /** 右页共享已提交的表级展示，分页和控件可据此同步刷新。 */
-    public record BuildGridResult(ResourceLocation tableId, List<ItemGridPanel.GridItem> gridItems,
+    public record BuildGridResult(ResourceLocation tableId, List<ItemGridPanel.Discovery> gridItems,
                                   List<ItemGridPanel.ChildTableEntry> childTables,
                                   Map<String, Probability> sourceGroups,
                                   List<DetailOverlayPanel.IntroItem> introItems,

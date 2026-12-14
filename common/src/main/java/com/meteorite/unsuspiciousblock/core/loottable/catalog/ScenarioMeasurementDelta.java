@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import java.util.ArrayList;
 
 /** 一个已签发输入的动态读数，按稳定静态键与目录详情叠加。 */
 public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolean possibleUnlisted, boolean excludedEntries,
@@ -107,12 +107,20 @@ public record ScenarioMeasurementDelta(EvaluationStatus evaluationStatus, boolea
                 && removals.equals(other.removals);
     }
 
+    /** 汇总主展示证据，覆盖与参考来源对联合测量采用相同口径。 */
+    public List<Probability> displayProbabilities() {
+        List<Probability> readings = new ArrayList<>();
+        items.values().forEach(item -> readings.add(item.probability().primaryReading()));
+        children.values().forEach(child -> readings.add(child.probability().primaryReading()));
+        sourceGroups.values().forEach(group -> readings.add(group.primaryReading()));
+        identities.values().forEach(identity -> readings.add(identity.primaryReading()));
+        return readings;
+    }
+
     /** 目录概率概览使用发布的测量覆盖范围。 */
     public String coverage(boolean candidatesComplete) {
         if (evaluationStatus != EvaluationStatus.COMPLETE) return "";
-        var probabilities = Stream.concat(sourceGroups.values().stream(),
-                Stream.concat(items.values().stream().map(ItemReading::probability),
-                        children.values().stream().map(ChildReading::probability))).toList();
+        var probabilities = displayProbabilities();
         boolean candidatesUnknown = excludedEntries || possibleUnlisted || !candidatesComplete;
         if (probabilities.isEmpty()) return candidatesUnknown ? "unknown" : "empty";
         boolean numeric = probabilities.stream().anyMatch(value -> value.upperBound() >= 0 || value instanceof Probability.Baseline);

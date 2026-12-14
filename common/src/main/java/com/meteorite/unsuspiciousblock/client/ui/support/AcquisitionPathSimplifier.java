@@ -1,5 +1,6 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
+import com.meteorite.unsuspiciousblock.core.loottable.analysis.LootPathQuantity;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
 import com.meteorite.unsuspiciousblock.client.ui.theme.UiAtlas;
@@ -225,14 +226,14 @@ public final class AcquisitionPathSimplifier {
     /**
      * 对单个物品的全部获取路径执行去重、同构归并与公共因子提取。
      */
-    public static SimplifiedPaths simplify(List<LootAcquisitionPath> rawPaths, boolean skipPromotedSetCount) {
+    public static SimplifiedPaths simplify(List<LootAcquisitionPath> rawPaths, boolean showPathQuantity) {
         if (rawPaths.isEmpty()) {
             return new SimplifiedPaths(List.of(), List.of(), List.of(), List.of(), Set.of(), List.of(), false, 0);
         }
-        boolean allowSkipSetCount = skipPromotedSetCount && rawPaths.size() == 1;
+        boolean quantityShown = showPathQuantity || rawPaths.size() > 1;
         List<WorkingPath> working = new ArrayList<>(rawPaths.size());
         for (LootAcquisitionPath raw : rawPaths) {
-            working.add(buildWorkingPath(raw, allowSkipSetCount));
+            working.add(buildWorkingPath(raw, quantityShown));
         }
 
         // 阶段 1：完全等价路径去重
@@ -375,10 +376,9 @@ public final class AcquisitionPathSimplifier {
     }
 
     /** 过滤并透传透明包装后的可见函数列表，与 Tooltip 及详情灯箱共用同一口径。 */
-    public static List<LootFunctionInfo> visibleFunctions(List<LootFunctionInfo> functions,
-                                                          boolean skipPromotedSetCount) {
+    public static List<LootFunctionInfo> visibleFunctions(List<LootFunctionInfo> functions) {
         List<LootFunctionInfo> result = new ArrayList<>();
-        appendDisplayFunctions(functions, 0, skipPromotedSetCount, result);
+        appendDisplayFunctions(functions, 0, result);
         return List.copyOf(result);
     }
 
@@ -411,7 +411,25 @@ public final class AcquisitionPathSimplifier {
         };
     }
 
-    private static WorkingPath buildWorkingPath(LootAcquisitionPath path, boolean skipPromotedSetCount) {
+    /** 路径终值只替代本路径中唯一、无条件且等值的数量赋值，保留累加和组合规则。 */
+    private record QuantityReading(LootPathQuantity range, LootAcquisitionPath source) {
+        List<LootFunctionInfo> distinctFunctions(List<LootFunctionInfo> functions) {
+            if (source.functions().size() != 1 || functions.size() != 1) {
+                return functions;
+            }
+            var assignment = functions.getFirst();
+            var count = assignment.staticCount();
+            if (count == null || count.add() || assignment.hasConditions() || !assignment.children().isEmpty()) {
+                return functions;
+            }
+            if (count.min() == range.min() && count.max() == range.max()) {
+                return List.of();
+            }
+            return functions;
+        }
+    }
+
+    private static WorkingPath buildWorkingPath(LootAcquisitionPath path, boolean showPathQuantity) {
         List<ConditionPresentation> combined = new ArrayList<>();
         combined.addAll(ProbabilityFormat.flattenGenericWrappers(readableConditions(path.inheritedConditions())));
         combined.addAll(ProbabilityFormat.flattenGenericWrappers(readableConditions(path.entryConditions())));
@@ -427,7 +445,11 @@ public final class AcquisitionPathSimplifier {
 
         List<Component> sources = collectSources(path);
         List<Component> luckLines = collectPathLuckLines(path);
-        List<LootFunctionInfo> functions = visibleFunctions(path.functions(), skipPromotedSetCount);
+        List<LootFunctionInfo> functions = visibleFunctions(path.functions());
+        if (showPathQuantity && path.quantity() != null) {
+            var quantity = new QuantityReading(path.quantity(), path);
+            functions = quantity.distinctFunctions(functions);
+        }
         String fnSig = buildFunctionSignature(functions, 0);
         return new WorkingPath(List.copyOf(dedup.values()), sources, luckLines, functions,
                 fnSig, Set.copyOf(advancedIds), List.of(path));
@@ -733,17 +755,13 @@ public final class AcquisitionPathSimplifier {
     }
 
     private static void appendDisplayFunctions(List<LootFunctionInfo> functions, int depth,
-                                               boolean skipPromotedSetCount, List<LootFunctionInfo> result) {
+                                               List<LootFunctionInfo> result) {
         boolean showTechnical = Minecraft.getInstance().options.advancedItemTooltips;
         for (LootFunctionInfo info : functions) {
             if (info.semantics().displayNoOp()) {
                 continue;
             }
             if (!showTechnical && info.isTechnicalDetail() && !info.hasConditions()) {
-                continue;
-            }
-            if (skipPromotedSetCount && info.staticCount() != null
-                    && !info.hasConditions() && !info.staticCount().add()) {
                 continue;
             }
             boolean transparent = "minecraft".equals(info.functionType().getNamespace())
@@ -753,7 +771,7 @@ public final class AcquisitionPathSimplifier {
                     && info.fidelity() == FunctionFidelity.FULL
                     && !info.metadata().containsKey(LootFunctionInfo.METADATA_TRUNCATED);
             if (transparent && depth < MAX_FUNCTION_RULE_DEPTH) {
-                appendDisplayFunctions(info.children(), depth + 1, skipPromotedSetCount, result);
+                appendDisplayFunctions(info.children(), depth + 1, result);
             } else {
                 result.add(info);
             }

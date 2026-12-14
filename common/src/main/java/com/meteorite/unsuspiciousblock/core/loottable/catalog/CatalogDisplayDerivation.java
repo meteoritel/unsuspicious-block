@@ -116,7 +116,7 @@ public final class CatalogDisplayDerivation {
 
     private static boolean shouldSuggest(boolean pathsComplete, boolean applicable, @Nullable Probability.Evidence evidence) {
         return pathsComplete && !applicable && !(evidence instanceof Probability.Unknown)
-                && !(evidence instanceof Probability.Baseline)
+                && (evidence == null || !(evidence.primaryReading() instanceof Probability.Baseline))
                 && (evidence == null || evidence.isZeroHit() || evidence.upperBound() <= 0);
     }
 

@@ -97,7 +97,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 case GroupBack ignored -> true;
                 case GridGroup group -> group.unlocked();
                 case ChildTableEntry child -> child.unlocked();
-                case GridItem item -> item.unlocked();
+                case GridItem ignored -> true;
+                case Hidden ignored -> false;
             };
             result.add(new VisibleCellSnapshot(
                     cell.index(),
@@ -112,8 +113,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     /** 按已存储签名键查找当前表中已解锁物品的完整展示数据（未解锁时返回 {@code null}，遵守防剧透契约）。 */
     public @Nullable TooltipData findItemTooltipData(String storedSignatureKey) {
-        for (GridItem item : items) {
-            if (item.unlocked() && item.signature().toStoredKey().equals(storedSignatureKey)) {
+        for (Discovery entry : items) {
+            if (entry instanceof GridItem item && item.signature().toStoredKey().equals(storedSignatureKey)) {
                 return tooltipData(item, item.stack(), null);
             }
         }
@@ -151,15 +152,13 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                                 () -> onRecommend.accept(SimulationAssistTarget.childTable(child.tableId())));
                     }
                 }
+                case Hidden ignored -> { }
                 case GridItem item -> {
-                    if (item.unlocked()) {
-                        TooltipData data = tooltipData(item, item.stack(), activeSourceGroup());
-                        if (JournalTooltipBuilder.hasLightboxDetail(data)) {
-                            Component label = item.displayName() != null ? item.displayName() : item.stack().getHoverName();
-                            configureHotspot(cell.key(), cell.bounds(), label, () -> onInspectItem.accept(data));
-                        }
+                    TooltipData data = tooltipData(item, item.stack(), activeSourceGroup());
+                    if (JournalTooltipBuilder.hasLightboxDetail(data)) {
+                        configureHotspot(cell.key(), cell.bounds(), item.displayName(), () -> onInspectItem.accept(data));
                     }
-                    if (item.unlocked() && item.removal() != null) {
+                    if (item.removal() != null) {
                         var bounds = new UiRect(cell.bounds().x() + 1, cell.bounds().y() + 1, 12, 12);
                         String owner = item.removal().ownerModId();
                         configureHotspot("removal:" + item.signature().toStoredKey(), bounds,
@@ -207,11 +206,15 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         if (cell == null) return null;
         UiPointerHit hit = controls.hitTest(x, y);
         if (hit == null) hit = UiPointerHit.leaf(this, x, y);
-        ItemStack stack = cell.content() instanceof GridItem item && item.unlocked()
+        ItemStack stack = cell.content() instanceof GridItem item
                 ? item.stack() : ItemStack.EMPTY;
         Object identity = stack.isEmpty() ? cell.key() : stack;
         hit = hit.within(this).withRow(this, cell.index(), identity, cell.bounds());
         return switch (cell.content()) {
+            case Hidden ignored -> JournalRichTooltip.attach(hit, UiRichTooltipSpec.builder()
+                    .line(undiscovered().copy().withStyle(TooltipBuilder.LABEL))
+                    .line(Component.translatable("screen.unsuspiciousblock.archaeology_journal.tooltip.undiscovered_hint")
+                            .withStyle(TooltipBuilder.HINT)).build(), UnsuspiciousUiTheme.JOURNAL_TOOLTIP);
             case GridItem item -> {
                 if (recommendable(item)
                         && recommendationBounds(cell).contains(x, y)) {
@@ -236,7 +239,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     /**
      * 网格内容按业务类型区分，返回入口保留所属 tag。
      */
-    private sealed interface GridContent permits GridItem, GridGroup, ChildTableEntry, GroupBack {
+    private sealed interface GridContent permits Discovery, GridGroup, ChildTableEntry, GroupBack {
     }
 
     /**
@@ -254,6 +257,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 case GroupBack back -> "back:" + back.id();
                 case GridGroup group -> "group:" + group.id();
                 case ChildTableEntry child -> "table:" + child.tableId();
+                case Hidden ignored -> "hidden:" + index;
                 case GridItem item -> "item:" + item.signature().toStoredKey();
             };
         }
@@ -326,8 +330,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private static final int TAG_GROUP_TEXT_COLOR = JournalTextColors.COLLECTION;
     private static final int GROUP_MEMBERS_PER_PAGE = JournalLayout.GRID_ITEMS_PER_PAGE - 1;
 
-    private final List<GridItem> items = new ArrayList<>();
-    private final List<GridItem> directItems = new ArrayList<>();
+    private final List<Discovery> items = new ArrayList<>();
+    private final List<Discovery> directItems = new ArrayList<>();
     private final List<ChildTableEntry> childTables = new ArrayList<>();
     private final LinkedHashMap<GroupKey, GridGroup> groups = new LinkedHashMap<>();
     private JournalBookBackground.BookLayout layout;
@@ -371,7 +375,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     // 设置当前展示的战利品表数据
-    public void setTable(List<GridItem> items, List<ChildTableEntry> childTables,
+    public void setTable(List<Discovery> items, List<ChildTableEntry> childTables,
                          Map<String, Probability> sourceGroups) {
         this.items.clear();
         this.items.addAll(items);
@@ -448,7 +452,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
             }
             default -> {
                 for (int position = 0; position < ordered.size(); position++) {
-                    if (ordered.get(position) instanceof GridItem item && item.unlocked()
+                    if (ordered.get(position) instanceof GridItem item
                             && item.signature().toStoredKey().equals(target)) {
                         index = position;
                         break;
@@ -458,8 +462,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                     for (var entry : groups.entrySet()) {
                         var members = entry.getValue().members();
                         for (int position = 0; position < members.size(); position++) {
-                            if (!members.get(position).unlocked()
-                                    || !members.get(position).signature().toStoredKey().equals(target)) continue;
+                            if (!(members.get(position) instanceof GridItem item)
+                                    || !item.signature().toStoredKey().equals(target)) continue;
                             if (!entry.getValue().unlocked()) return false;
                             showPage(entry.getKey(), position / GROUP_MEMBERS_PER_PAGE);
                             return true;
@@ -557,6 +561,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                             hovered, slotScrollTicks[visualIndex]);
                     renderLocation(guiGraphics, cellX, cellY, "table", child.tableId().toString());
                 }
+                case Hidden ignored -> renderHidden(guiGraphics, font, cellX, cellY, undiscovered());
                 case GridItem item -> {
                     renderItemCell(guiGraphics, font, cellX, cellY, item,
                             hovered, slotScrollTicks[visualIndex]);
@@ -600,7 +605,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         (hovered ? ScenarioAtlas.COLLECTION_HOVER : ScenarioAtlas.COLLECTION).render(guiGraphics, cardRect);
 
         if (!group.unlocked()) {
-            renderLockedCollectionCell(guiGraphics, font, cellX, cellY);
+            renderHidden(guiGraphics, font, cellX, cellY,
+                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"));
             return;
         }
 
@@ -649,7 +655,8 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
         UiRect cardRect = new UiRect(cellX + 1, cellY + 1, cellW - 2, cellH - 3);
         (hovered ? ScenarioAtlas.COLLECTION_HOVER : ScenarioAtlas.COLLECTION).render(guiGraphics, cardRect);
         if (!child.unlocked()) {
-            renderLockedCollectionCell(guiGraphics, font, cellX, cellY);
+            renderHidden(guiGraphics, font, cellX, cellY,
+                    Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked"));
             return;
         }
         UiAtlas.icon(UiAtlas.Icon.CHILD_BADGE).render(guiGraphics, cardRect.x() + 2, cardRect.y() + 2);
@@ -705,14 +712,21 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     // 未解锁合集与普通未发现物品共用未知图标；在首个成员被发现前不透露名称与概率。
-    private void renderLockedCollectionCell(GuiGraphics graphics, Font font, int cellX, int cellY) {
+    private static Component undiscovered() {
+        return Component.translatable("screen.unsuspiciousblock.archaeology_journal.undiscovered");
+    }
+
+    private void renderHidden(GuiGraphics graphics, Font font, int cellX, int cellY, Component label) {
         int cellW = JournalLayout.GRID_CELL_WIDTH;
         UiAtlas.UNKNOWN_ITEM.renderScaled(graphics, new UiRect(cellX + (cellW - ICON_SIZE) / 2,
                 cellY + ICON_TOP, ICON_SIZE, ICON_SIZE), () -> UnsuspiciousUiTheme.PARCHMENT);
-        Component label = Component.translatable("screen.unsuspiciousblock.archaeology_journal.collection_locked");
         int labelWidth = this.metrics.measure(font, label.getString()).width();
-        graphics.drawString(font, label, cellX + (cellW - labelWidth) / 2,
-                cellY + NAME_Y_OFFSET, PENDING_COLOR, false);
+        float scale = Math.min(1f, (cellW - 2f) / labelWidth);
+        graphics.pose().pushPose();
+        graphics.pose().translate(cellX + cellW / 2f, cellY + NAME_Y_OFFSET, 0);
+        graphics.pose().scale(scale, scale, 1f);
+        graphics.drawString(font, label, -labelWidth / 2, 0, PENDING_COLOR, false);
+        graphics.pose().popPose();
     }
 
     private void renderGroupBackCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
@@ -738,32 +752,14 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private void renderItemCell(GuiGraphics guiGraphics, Font font, int cellX, int cellY,
                                 GridItem item, boolean hovered, int scrollTicks) {
-        boolean unlocked = item.unlocked();
         int cellW = JournalLayout.GRID_CELL_WIDTH;
         int cellH = JournalLayout.GRID_CELL_HEIGHT;
-        int centerX = cellX + cellW / 2;
         int iconX = cellX + (cellW - ICON_SIZE) / 2;
         int iconY = cellY + ICON_TOP;
 
         // 单元格背景（留出底部分隔线呼吸边距）
-        int bgColor = unlocked
-                ? (hovered ? JournalPalette.CARD_SUBTLE_HOVER : 0x00000000)
-                : (hovered ? JournalPalette.CARD_MUTED_HOVER : 0x00000000);
-        if (bgColor != 0) {
-            guiGraphics.fill(cellX + 1, cellY + 1, cellX + cellW - 1, cellY + cellH - 2, bgColor);
-        }
-
-        if (!unlocked) {
-            // 未解锁：渲染未知物品图标（放大到 ICON_SIZE），下方显示"未解析"
-            UiAtlas.UNKNOWN_ITEM.renderScaled(guiGraphics, new UiRect(iconX, iconY, ICON_SIZE, ICON_SIZE),
-                    () -> UnsuspiciousUiTheme.PARCHMENT);
-            Component pendingText = Component.translatable(
-                    "screen.unsuspiciousblock.archaeology_journal.pending_analysis");
-            int textW = this.metrics.measure(font, pendingText.getString()).width();
-            guiGraphics.drawString(font, pendingText, centerX - textW / 2,
-                    cellY + NAME_Y_OFFSET, PENDING_COLOR, false);
-            renderMask(guiGraphics, item, cellX, cellY);
-            return;
+        if (hovered) {
+            guiGraphics.fill(cellX + 1, cellY + 1, cellX + cellW - 1, cellY + cellH - 2, JournalPalette.CARD_SUBTLE_HOVER);
         }
 
         ItemStack stack = item.stack();
@@ -808,13 +804,11 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                 cellX + 3, cellY + NAME_Y_OFFSET, nameMaxWidth,
                 NAME_COLOR, hovered, scrollTicks, true);
 
-        Probability cardProbability = item.cardProbability();
-        String label = probabilityTextCache.computeIfAbsent(item, ignored -> (item.showsIdentityProbability()
-                ? JournalProbability.identityCard(cardProbability) : JournalProbability.card(cardProbability)).getString());
+        String label = probabilityTextCache.computeIfAbsent(item, ignored -> item.reading().label().getString());
         UiTextMetrics.Measured probText = hovered
                 ? this.metrics.measure(font, label)
                 : this.metrics.fit(label, cellW - 6, font);
-        int probColor = JournalProbability.color(cardProbability);
+        int probColor = JournalProbability.color(item.reading().evidence());
         TextScroll.drawWithEllipsis(guiGraphics, font, probText.text(), probText.width(),
                 cellX + 3, cellY + PROB_Y_OFFSET, cellW - 6,
                 probColor, hovered, scrollTicks, true);
@@ -823,10 +817,10 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     private static void renderMask(GuiGraphics graphics, GridItem item, int x, int y) {
-        if (!item.highlighted() || item.probability() instanceof Probability.Excluded || item.removal() != null) {
+        if (!item.highlighted() || item.availability() == Availability.EXCLUDED || item.availability() == Availability.REMOVED) {
             graphics.fill(x, y, x + JournalLayout.GRID_CELL_WIDTH, y + JournalLayout.GRID_CELL_HEIGHT, JournalPalette.DIM_MASK);
         }
-        if (item.unlocked() && item.removal() != null) {
+        if (item.availability() == Availability.REMOVED) {
             UiAtlas.icon(UiAtlas.Icon.DISABLED).render(graphics, x + CORNER_BADGE_INSET, y + CORNER_BADGE_INSET);
         }
     }
@@ -840,7 +834,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     }
 
     private static boolean recommendable(GridItem item) {
-        return item.unlocked() && item.signature().similarInjectionSource() == null
+        return item.signature().similarInjectionSource() == null
                 && (!item.adjustmentHints().isEmpty() || item.probability() instanceof Probability.Excluded);
     }
 
@@ -867,8 +861,6 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
 
     private static TooltipData tooltipData(GridItem item, ItemStack stack,
                                            @Nullable String activeSourceGroup) {
-        if (!item.unlocked()) return new TooltipData(ItemStack.EMPTY, null, -1, null, null, List.of(), false,
-                false, List.of(), List.of(), null, null, null, null);
         return new TooltipData(stack, item.tooltipHint(), item.count(), item.probability(), item.identityProbability(),
                 item.acquisitionPaths(),
                 item.injected(), true, item.declaredChances(), item.adjustmentHints(), item.displayName(),
@@ -917,46 +909,31 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     private void rebuildGroups(Map<String, Probability> sourceGroups) {
         this.directItems.clear();
         this.groups.clear();
-        Map<GroupKey, Map<LootResultSignature, GridItem>> groupedItems = new LinkedHashMap<>();
-        for (GridItem item : this.items) {
-            String blackBoxSource = item.signature().similarInjectionSource();
-            if (blackBoxSource != null && sourceGroups.containsKey(blackBoxSource)) {
-                groupedItems.computeIfAbsent(GroupKey.source(blackBoxSource), ignored -> new LinkedHashMap<>())
-                        .putIfAbsent(item.signature(), item);
-                continue;
+        Map<GroupKey, List<Discovery>> groupedItems = new LinkedHashMap<>();
+        for (Discovery item : items) {
+            if (item.placement().direct()) {
+                directItems.add(item);
             }
-            boolean hasDirectPath = item.acquisitionPaths().isEmpty();
-            for (LootAcquisitionPath path : item.acquisitionPaths()) {
-                if (path.sourceChildTable() != null) continue;
-                GroupKey key;
-                if (path.inlineSource() != null && sourceGroups.containsKey(path.inlineSource())) {
-                    key = GroupKey.source(path.inlineSource());
-                } else if (path.sourceItemTag() != null) {
-                    key = GroupKey.tag(path.sourceItemTag());
-                } else {
-                    hasDirectPath = true;
-                    continue;
-                }
-                groupedItems.computeIfAbsent(key, ignored -> new LinkedHashMap<>()).putIfAbsent(item.signature(), item);
+            for (GroupKey group : item.placement().groups()) {
+                groupedItems.computeIfAbsent(group, ignored -> new ArrayList<>()).add(item);
             }
-            if (hasDirectPath) this.directItems.add(item);
         }
         sourceGroups.keySet().stream().sorted().forEach(source -> {
             GroupKey key = GroupKey.source(source);
             var members = groupedItems.get(key);
-            if (members != null) addGroup(key, List.copyOf(members.values()), sourceGroups.get(source));
+            if (members != null) addGroup(key, List.copyOf(members), sourceGroups.get(source));
         });
         groupedItems.forEach((key, members) -> {
-            if (key.kind() == GroupKind.TAG) addGroup(key, List.copyOf(members.values()), null);
+            if (key.kind() == GroupKind.TAG) addGroup(key, List.copyOf(members), null);
         });
         this.groupView = List.copyOf(this.groups.values());
     }
 
-    private void addGroup(GroupKey key, List<GridItem> members, @Nullable Probability probability) {
-        int discovered = (int) members.stream().filter(GridItem::unlocked).count();
-        this.groups.put(key, new GridGroup(key, members, discovered > 0, probability, discovered,
-                members.stream().anyMatch(GridItem::highlighted),
-                members.stream().filter(GridItem::unlocked).limit(3).map(GridItem::stack).toList()));
+    private void addGroup(GroupKey key, List<Discovery> members, @Nullable Probability probability) {
+        var discovered = members.stream().filter(GridItem.class::isInstance).map(GridItem.class::cast).toList();
+        this.groups.put(key, new GridGroup(key, members, !discovered.isEmpty(), probability, discovered.size(),
+                discovered.stream().anyMatch(GridItem::highlighted),
+                discovered.stream().limit(3).map(GridItem::stack).toList()));
     }
 
     private static Component groupTitle(GroupKey key) {
@@ -1013,7 +990,7 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
     public enum GroupKind { TAG, SOURCE }
 
     /** 按当前玩家进度派生的分组内容。 */
-    private record GridGroup(GroupKey id, List<GridItem> members, boolean unlocked, @Nullable Probability probability,
+    private record GridGroup(GroupKey id, List<Discovery> members, boolean unlocked, @Nullable Probability probability,
                             int discoveredCount, boolean hasHighlightedMember,
                             List<ItemStack> previewStacks) implements GridContent {
     }
@@ -1055,24 +1032,44 @@ public final class ItemGridPanel implements PagePanel, UiInputContainer {
                               @Nullable String activeSourceGroup, @Nullable ConfirmedRemoval removal) {
     }
 
+    /** 目录结构决定格子归属，隐藏内容只保留排版所需的分组。 */
+    public record Placement(boolean direct, List<GroupKey> groups) {}
+
+    /** 发现门禁在构建展示内容前生效。 */
+    public sealed interface Discovery extends GridContent permits Hidden, GridItem {
+        Placement placement();
+    }
+
+    /** 未发现格只占据位置。 */
+    public record Hidden(Placement placement) implements Discovery {}
+
+    /** 物品在本次场景中受到的限制。 */
+    public enum Availability { NORMAL, BLOCKED, EXCLUDED, REMOVED }
+
     /** 物品网格保留签名与物品级测量，名称和进度由已发现签名决定。 */
     public record GridItem(ResourceLocation id, Component displayName, @Nullable Component tooltipHint,
-                           Probability probability, @Nullable Probability identityProbability, boolean unlocked, int count,
+                           Probability probability, @Nullable Probability identityProbability, Placement placement, int count,
                            LootResultSignature signature, boolean highlighted,
                            List<LootAcquisitionPath> acquisitionPaths,
                            boolean injected,
                            List<DeclaredChance> declaredChances,
-                           List<PathHint> adjustmentHints, @Nullable ConfirmedRemoval removal) implements GridContent {
+                           List<PathHint> adjustmentHints, @Nullable ConfirmedRemoval removal) implements Discovery {
 
-        /** 可用的物品概率补充尚无数值的签名。 */
-        public boolean showsIdentityProbability() {
-            return identityProbability != null && JournalProbability.hasNumericValue(identityProbability)
-                    && !JournalProbability.hasNumericValue(probability);
+        /** 计算状态与可获得性独立于搜索聚焦。 */
+        public Availability availability() {
+            if (removal != null) {
+                return Availability.REMOVED;
+            }
+            return switch (probability) {
+                case Probability.Excluded ignored -> Availability.EXCLUDED;
+                case Probability.NeedsCondition ignored -> Availability.BLOCKED;
+                default -> Availability.NORMAL;
+            };
         }
 
-        /** 网格数值和排序使用同一口径。 */
-        public Probability cardProbability() {
-            return showsIdentityProbability() ? Objects.requireNonNull(identityProbability) : probability;
+        /** 排序和卡片使用相同的变体口径。 */
+        public JournalProbability.ChanceReading reading() {
+            return JournalProbability.ChanceReading.item(probability, identityProbability);
         }
 
         public ItemStack stack() {

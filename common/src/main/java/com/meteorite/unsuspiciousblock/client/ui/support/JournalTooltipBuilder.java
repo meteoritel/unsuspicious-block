@@ -182,9 +182,7 @@ public final class JournalTooltipBuilder {
             spec.line(data.hint().copy().withStyle(TooltipBuilder.HINT, ChatFormatting.ITALIC));
         }
 
-        boolean hidePromotedSingleCount = countSummarized && data.acquisitionPaths().size() == 1
-                && simpleCountRule(data.acquisitionPaths().getFirst());
-        SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), hidePromotedSingleCount);
+        SimplifiedPaths simplified = AcquisitionPathSimplifier.simplify(data.acquisitionPaths(), countSummarized);
         boolean canOpenLightbox = hasLightboxDetail(data);
         if (canOpenLightbox) {
             spec.overflowHint(omitted -> Component.translatable(KEY_PREFIX + "tooltip.overflow_lightbox", omitted)
@@ -467,7 +465,7 @@ public final class JournalTooltipBuilder {
 
     private static void appendFunctionList(UiRichTooltipSpec.Builder spec, List<LootFunctionInfo> chain,
                                            int indent, boolean accentBar, int depth) {
-        List<LootFunctionInfo> visible = AcquisitionPathSimplifier.visibleFunctions(chain, false);
+        List<LootFunctionInfo> visible = AcquisitionPathSimplifier.visibleFunctions(chain);
         if (visible.isEmpty()) {
             return;
         }
@@ -544,12 +542,6 @@ public final class JournalTooltipBuilder {
         if (quantity == null || quantity.min() == 1 && quantity.max() == 1) return null;
         return quantity.min() == quantity.max() ? Integer.toString(quantity.min())
                 : quantity.min() + "–" + quantity.max();
-    }
-
-    private static boolean simpleCountRule(LootAcquisitionPath path) {
-        List<LootFunctionInfo> visible = AcquisitionPathSimplifier.visibleFunctions(path.functions(), false);
-        return visible.size() == 1 && visible.getFirst().staticCount() != null
-                && !visible.getFirst().hasConditions() && !visible.getFirst().staticCount().add();
     }
 
     private static @Nullable LootPathQuantity sharedQuantity(List<LootAcquisitionPath> paths) {

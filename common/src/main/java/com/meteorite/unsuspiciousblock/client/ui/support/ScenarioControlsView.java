@@ -1,5 +1,7 @@
 package com.meteorite.unsuspiciousblock.client.ui.support;
 
+import java.util.Collections;
+import com.meteorite.unsuspiciousblock.client.state.ScenarioTableSnapshot;
 import com.meteorite.meteosuikit.api.render.UiIcon;
 import com.meteorite.meteosuikit.api.style.UiTextScheme;
 import com.meteorite.unsuspiciousblock.client.state.ScenarioSession;
@@ -360,42 +362,49 @@ public final class ScenarioControlsView {
         }
     }
 
-    /** 检查当前测值中是否存在带星标的参考基线概率。 */
-    public static boolean hasBaselineProbability(@Nullable ScenarioMeasurementDelta result) {
-        if (result == null) return false;
-        return result.items().values().stream().anyMatch(item -> item.probability() instanceof Probability.Baseline)
-                || result.children().values().stream().anyMatch(child -> child.probability() instanceof Probability.Baseline)
-                || result.sourceGroups().values().stream().anyMatch(Probability.Baseline.class::isInstance);
+    /** 来源键由调用归属决定，与本地化名称无关。 */
+    public record ModifierRowKey(String ownerId) {}
+
+    /** 同一调用、同一输入下的可见模组信息，只有已提交的场景可以提供动态证据。 */
+    public record Modifiers(Map<String, ModSummary> summaries, Map<String, List<String>> removedItems,
+                            boolean hasBaseline, Set<ResourceLocation> excludedRules) {
+        /** 普通页和工作台共用当前测量与已发现移除清单。 */
+        public static Modifiers current(ScenarioTableSnapshot snapshot) {
+            return project(snapshot, snapshot.measurement(), snapshot.removedItemsByOwner());
+        }
+
+        /** 正在编辑的新输入仅显示静态规则。 */
+        public static Modifiers draft(ScenarioTableSnapshot snapshot, String draftKey) {
+            if (snapshot.inputKey().equals(draftKey)) {
+                return current(snapshot);
+            }
+            return project(snapshot, null, Map.of());
+        }
+
+        private static Modifiers project(ScenarioTableSnapshot snapshot, @Nullable ScenarioMeasurementDelta reading,
+                                         Map<String, List<String>> removedItems) {
+            var rules = new LinkedHashSet<ResourceLocation>();
+            boolean hasBaseline = false;
+            if (reading != null && snapshot.descriptor().ref().address().mode().runsModifiers()) {
+                for (Probability chance : reading.displayProbabilities()) {
+                    if (chance instanceof Probability.Baseline baseline) {
+                        hasBaseline = true;
+                        rules.addAll(baseline.excludedRules());
+                    }
+                }
+            }
+            var controls = Objects.requireNonNull(snapshot.descriptor().options()).controls().mods();
+            var summaries = summarizeModifiers(snapshot.modifierNotices(), rules, controls, removedItems.keySet());
+            return new Modifiers(summaries, removedItems, hasBaseline, Set.copyOf(rules));
+        }
     }
 
-    /** 汇总当前测值中被参考基线略过的全部外部规则 ID。 */
-    public static Set<ResourceLocation> collectBaselineExcludedRules(@Nullable ScenarioMeasurementDelta result) {
-        if (result == null) return Set.of();
-        Set<ResourceLocation> rules = new LinkedHashSet<>();
-        for (var item : result.items().values()) {
-            if (item.probability() instanceof Probability.Baseline baseline) {
-                rules.addAll(baseline.excludedRules());
-            }
-        }
-        for (var child : result.children().values()) {
-            if (child.probability() instanceof Probability.Baseline baseline) {
-                rules.addAll(baseline.excludedRules());
-            }
-        }
-        for (var probability : result.sourceGroups().values()) {
-            if (probability instanceof Probability.Baseline baseline) {
-                rules.addAll(baseline.excludedRules());
-            }
-        }
-        return Set.copyOf(rules);
-    }
+    private static final String UNKNOWN_OWNER = "?";
 
-    /**
-     * 按模组命名空间聚合所有外部战利品规则与基线略过规则，确保每个模组只产出一条清晰摘要且必含模组展示名。
-     */
-    public static Map<String, ModSummary> summarizeModifiers(ModifierNotice.Summary modifiers,
-                                                             Set<ResourceLocation> excludedBaselineRules,
-                                                             Map<String, Component> controlMods) {
+    private static Map<String, ModSummary> summarizeModifiers(ModifierNotice.Summary modifiers,
+                                                              Set<ResourceLocation> excludedBaselineRules,
+                                                              Map<String, Component> controlMods,
+                                                              Set<String> removalOwners) {
         record Accumulator(Component name, EnumSet<ModifierNotice.Impact> impacts, boolean[] worldDependent,
                            Set<ResourceLocation> excludedIds, Set<ResourceLocation> modeledIds,
                            Set<Component> declarations) {
@@ -405,7 +414,11 @@ public final class ScenarioControlsView {
             }
         }
         Map<String, Accumulator> grouped = new LinkedHashMap<>();
+        Set<ResourceLocation> attributed = new LinkedHashSet<>();
         for (ModifierNotice notice : modifiers.notices()) {
+            if (!attributed.add(notice.id())) {
+                continue;
+            }
             String modId = notice.owner();
             Component name = resolveModDisplayName(modId, notice.source(), controlMods);
             Accumulator acc = grouped.computeIfAbsent(modId, ignored -> new Accumulator(name));
@@ -423,20 +436,23 @@ public final class ScenarioControlsView {
             }
         }
         for (ResourceLocation ruleId : excludedBaselineRules) {
-            String modId = ruleId.getNamespace();
-            Component name = resolveModDisplayName(modId, null, controlMods);
-            Accumulator acc = grouped.computeIfAbsent(modId, ignored -> new Accumulator(name));
-            if (acc.impacts().isEmpty()) {
-                acc.impacts().add(ModifierNotice.Impact.MAY_CHANGE);
+            if (!attributed.contains(ruleId)) {
+                Accumulator unknown = grouped.computeIfAbsent(UNKNOWN_OWNER,
+                        ignored -> new Accumulator(ScenarioSession.text("modifiers.unknown_owner")));
+                unknown.excludedIds().add(ruleId);
             }
-            acc.excludedIds().add(ruleId);
+        }
+        for (String owner : removalOwners) {
+            var source = grouped.computeIfAbsent(owner,
+                    id -> new Accumulator(resolveModDisplayName(id, null, controlMods)));
+            source.impacts().add(ModifierNotice.Impact.REMOVE);
         }
         Map<String, ModSummary> result = new LinkedHashMap<>();
         grouped.forEach((modId, acc) -> result.put(modId, new ModSummary(
                 modId, acc.name(), acc.impacts(), acc.worldDependent()[0],
                 List.copyOf(acc.excludedIds()), List.copyOf(acc.modeledIds()),
                 List.copyOf(acc.declarations()))));
-        return Map.copyOf(result);
+        return Collections.unmodifiableMap(result);
     }
 
     /** 解析外部来源对应的玩家可读模组名。 */

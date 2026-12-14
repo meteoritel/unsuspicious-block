@@ -580,10 +580,8 @@ final class ScenarioLightboxContent extends LightboxBoardContent {
 
         // 6. 模组联动与归属条件区
         Map<String, Component> controlMods = options.controls().mods();
-        Set<ResourceLocation> excludedBaseline = ScenarioControlsView.collectBaselineExcludedRules(snapshot.measurement());
-        Map<String, ModSummary> modSummaries = ScenarioControlsView.summarizeModifiers(
-                snapshot.modifierNotices(),
-                excludedBaseline, controlMods);
+        var sources = ScenarioControlsView.Modifiers.current(snapshot);
+        Map<String, ModSummary> modSummaries = sources.summaries();
         List<ModSummary> noticeOnly = modSummaries.values().stream()
                 .filter(summary -> !controlMods.containsKey(summary.modId()))
                 .toList();
